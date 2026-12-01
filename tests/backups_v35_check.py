@@ -55,6 +55,7 @@ SCRIPTS = nw.SCRIPTS
 FAILED, SKIPPED, N = [], [], [0]
 D5 = datetime(2026, 6, 4)
 CARD_TWO = [(D5.replace(hour=18), 3)]
+SHOT = [False]              # --shot: keep pictures of the page in the work folder (use with --work)
 
 
 def check(what, ok, detail=""):
@@ -414,7 +415,12 @@ def chrome_checks(w, work):
                    " fol: document.getElementById('bkFolderTop').textContent, where: document.getElementById('where').innerText.replace(/\\s+/g, ' ').trim(),"
                    " whereHidden: document.getElementById('where').hidden, months: [...document.querySelectorAll('.month')].map(x => x.textContent),"
                    " font: getComputedStyle(document.body).fontFamily, bg: getComputedStyle(document.body).backgroundColor, accent: getComputedStyle(document.getElementById('bkOpen')).backgroundColor,"
-                   " firstHidden: document.getElementById('first').hidden, heads: document.querySelectorAll('th, .colh').length}))()")
+                   " firstHidden: document.getElementById('first').hidden, heads: document.querySelectorAll('th, .colh').length,"
+                   " home: (h => ({t: h.textContent, bg: getComputedStyle(h).backgroundColor, color: getComputedStyle(h).color, to: h.getAttribute('href')}))(document.querySelector('.homelink'))}))()")
+        check("← Home, a plain underlined link in dark words (not the other pages' dark pill), to the home page",
+              top["home"] == {"t": "← Home", "bg": "rgba(0, 0, 0, 0)", "color": "rgb(17, 17, 17)", "to": "/home"}, top["home"])
+        if SHOT[0]:
+            c.screenshot("backups-1-list.png")
         check("her heading and line", top["h1"] == "Your backups" and top["sub"] == "Every card you've backed up, newest first.", top)
         check("the orange + Back up a card, and Back up a folder instead under it", top["nb"] == "+ Back up a card" and top["fol"] == "Back up a folder instead" and top["accent"] == "rgb(217, 96, 58)", top)
         check("\"Saving to G PAPA › CLIENT WORK · each shoot gets its own folder, named your way · Change\": names, never a path",
@@ -514,6 +520,8 @@ def chrome_checks(w, work):
         c.wait_for("!document.getElementById('bk').hidden && !!document.getElementById('bkJoin')", 15)
         join = c.js("({line: document.getElementById('bkJoin').textContent, title: document.getElementById('bkT').textContent, who: document.querySelector('.bkwho label').textContent,"
                     " small: document.querySelectorAll('.bkwho label small').length, recent: getComputedStyle(document.getElementById('bkLab')).display, join: BK.state().JOIN})")
+        if SHOT[0]:
+            c.screenshot("backups-2-next-card-box.png")
         check("the next card opens THE SAME BOX as the home page, saying this card is part of the same shoot", join["title"] == "Back up a card" and "same shoot" in join["line"] and join["join"] is True, join)
         check("the box: \"What would you like to name this shoot?\" with no \"Optional. Leave it blank...\" line under it", join["who"] == "What would you like to name this shoot?" and join["small"] == 0, join)
         check("... and the box's own list of the last backups is not drawn on this page (the page is that list)", join["recent"] == "none")
@@ -568,7 +576,7 @@ def chrome_checks(w, work):
                 job()
                 b = bar_now("!document.getElementById('bkJob').hidden")
                 check("a backup whose records do NOT say every copy was checked: only \"Done.\" and see the report; never checked, never safe to format, no second copy, no next card",
-                      b["text"].startswith("Done. Something needs a look: see the report") and "checked" not in b["text"] and "Safe to format" not in b["text"]
+                      b["text"].startswith("Done. Something needs a look: see the report") and "Every photo checked" not in b["text"] and "Safe to format" not in b["text"]
                       and b["btns"] == ["See the report", "Close"], b)
             finally:
                 (Path(rec["records"]) / "manifest.json").write_bytes(keep)
@@ -585,6 +593,8 @@ def chrome_checks(w, work):
         c.reload()
         c.wait_for("document.querySelectorAll('.srow').length > 0", 20)
         time.sleep(0.3)
+        if SHOT[0]:
+            c.screenshot("backups-3-phone.png")
         check("at phone width nothing scrolls sideways, and the pen is always shown", c.js("document.documentElement.scrollWidth <= window.innerWidth + 1")
               and c.js("getComputedStyle(document.querySelector('.srow .pen')).opacity") == "1", c.js("[document.documentElement.scrollWidth, window.innerWidth]"))
         c.cdp("Emulation.clearDeviceMetricsOverride", {})
@@ -599,6 +609,8 @@ def chrome_checks(w, work):
             c.wait_for("!document.getElementById('first').hidden", 20)
             first = c.js("({p: document.querySelector('#first p').textContent, steps: [...document.querySelectorAll('#first .step b')].map(b => b.textContent), go: document.getElementById('firstGo').textContent,"
                          " tools: getComputedStyle(document.querySelector('.tools')).display, top: getComputedStyle(document.querySelector('.head .go')).display})")
+            if SHOT[0]:
+                c.screenshot("backups-4-brand-new.png")
             check("someone brand new: her three steps and + Back up my first card, with the search and the top button put away",
                   first["steps"] == ["Put your memory card in.", "Pick where your backups go.", "Press Start the backup."] and first["go"] == "+ Back up my first card"
                   and first["tools"] == "none" and first["top"] == "none", first)
@@ -617,7 +629,9 @@ def main():
     ap.add_argument("--port", type=int, default=9940)
     ap.add_argument("--chrome", action="store_true", help="also press the page in a hidden Chrome (run under tests/guard.py)")
     ap.add_argument("--no-chrome", action="store_true", help="the default: no browser")
+    ap.add_argument("--shot", action="store_true", help="keep pictures of the page (backups-*.png) in the work folder; use with --work and --chrome")
     a = ap.parse_args()
+    SHOT[0] = a.shot
     nw.this_computer.utf8_output()
     if any(p in (8790, 8791, 8792, 8799) for p in range(a.port, a.port + 20)):
         print("STOP: that port is one a person's own page server uses")

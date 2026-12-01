@@ -189,7 +189,7 @@ button{font:inherit;letter-spacing:inherit;color:inherit}
 .brand{white-space:nowrap;min-width:0}
 .brand b{font:700 12px/1 var(--sans);letter-spacing:.02em;text-transform:uppercase;color:var(--accent)}
 .brand small{display:inline;margin:0 0 0 8px;font:400 12px/1 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink-2)}
-.bar .homelink{margin-left:auto;font:400 12px/1 var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.bar .homelink,.bar .homelink:hover{display:inline;margin-left:auto;font:400 12px/1 var(--sans);color:var(--ink);background:none;padding:0;border-radius:0;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .bar .when{font:400 12px/1 var(--sans);color:var(--ink-2);white-space:nowrap}
 .lnk{background:none;border:0;padding:0;color:var(--ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:34px 0 6px}
@@ -228,7 +228,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .chips button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .month{margin:26px 0 0;font:700 13px/1 var(--sans);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);padding-bottom:8px;border-bottom:1px solid var(--ink)}
 .rows{display:flex;flex-direction:column}
-.srow{display:grid;grid-template-columns:150px minmax(0,1.6fr) 110px minmax(0,1.1fr) 132px auto;gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid #d8d3cb}
+.srow{display:grid;grid-template-columns:150px minmax(0,1fr) 84px 158px 120px auto;gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid #d8d3cb}
 .srow:hover{background:rgba(255,255,255,.35)}
 .srow .ims{display:flex;gap:3px;border:0;background:none;padding:0;cursor:pointer}
 .srow .ims span{width:48px;height:48px;background:var(--placeholder) center/cover no-repeat;flex:none}
@@ -243,7 +243,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .srow .rsay{display:block;font-size:12.5px;color:var(--ink);margin-top:3px;overflow-wrap:anywhere}
 .srow .rsay:empty{display:none}
 .srow .rsay.ok{color:#2f7d57;font-weight:700}
-.srow .when2{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.srow .when2{font-size:12.5px;color:var(--ink-2);margin-top:2px}.srow .when2 span{white-space:nowrap}
 .srow .num{font-size:14px}
 .srow .num small{display:block;font-size:12px;color:var(--ink-2)}
 .srow .chk{font-size:13px;color:#2f7d57;font-weight:700}
@@ -306,7 +306,8 @@ function rowHtml(s){
   const ims = (th.length ? th : ['']).map(t => t ? `<span style="background-image:url('/${esc(seg(t))}')"></span>` : '<span></span>').join('');
   const can = s.plugged && s.found;
   const st = s.state === 'wait' ? `<button class="st wait" type="button" data-a="queue">${esc(W.waiting)}</button>` : s.state === 'done' ? `<span class="st done">${esc(W.edited)}</span>` : '';
-  const cards = s.cards > 1 ? ' · ' + fill(W.from_cards, {n: s.cards}) + (s.card_no ? ' (' + fill(W.which_card, {n: s.card_no}) + ')' : '') : '';
+  const cards = s.cards > 1 ? fill(W.from_cards, {n: s.cards}) + (s.card_no ? ' (' + fill(W.which_card, {n: s.card_no}) + ')' : '') : '';
+  const when = [s.shot ? fill(W.shot, {day: niceDay(s.shot)}) : '', cards].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · ');
   let acts;
   if (!s.plugged) acts = `<p class="warn">${esc(fill(W.b_unplugged, {drive: s.drive || W.another_drive}))}</p>`;
   else if (!s.found) acts = `<p class="warn">${esc(W.b_moved)}</p>`;
@@ -315,7 +316,7 @@ function rowHtml(s){
     <button class="ims" type="button" ${can ? 'data-a="rep"' : 'disabled'} title="${esc(W.see_report)}" aria-label="${esc(W.see_report)}">${ims}</button>
     <div><div class="nm"><b>${esc(s.name)}</b>${s.can_rename ? `<button class="pen" type="button" data-a="pen" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: s.name}))}">✎</button>` : ''}</div>
       <span class="rsay" role="status"></span>
-      <div class="when2">${esc(s.shot ? fill(W.shot, {day: niceDay(s.shot)}) : '')}${esc(s.shot ? cards : cards.replace(/^ · /, ''))}</div></div>
+      <div class="when2">${when}</div></div>
     <div class="num">${countCell(s)}</div>
     ${checkCell(s)}
     <div class="stc">${st}</div>
