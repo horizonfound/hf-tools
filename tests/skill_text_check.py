@@ -1829,6 +1829,37 @@ def check_vault_search():
     case("the PC gap is on the PC part's list and the PC guide's list, in the same words", ("> - Photo tags for search. " + first) in pcp and ("- **Photo tags for search.** " + first) in guide)
 
 
+def check_vault_points():
+    """The vault points to files (Nicole's v35, section 4): what the parts say, held to the code."""
+    print("\nMy vault points to files, it never copies them (v35, Dec 1)")
+    kitp, where, core = read(SM / "parts" / "post-kit.md"), read(SM / "parts" / "where-things-live.md"), read(SM / "SKILL.md")
+    src, pts, tc = read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "vault_points.py"), read(SM / "scripts" / "this_computer.py")
+    sec = kitp.split("## My vault: one post kit for every shoot", 1)[-1].split("\n## ", 1)[0]
+    for cmd, parser in (('`python3 <scripts>/vault.py point "<file>" "<file>"`', 'add_parser("point"'), ("`python3 <scripts>/vault.py keep --photo <its vault number>`", 'add_parser("keep"'),
+                        ("`python3 <scripts>/vault.py points`", 'add_parser("points"')):
+        case(f"the part names a command vault.py has: {cmd}", cmd in sec and parser in src)
+    for key, line in (("away", "This one's on Big Kahuna. Plug it in to use it."), ("cloud_many", "Getting 3 clips from iCloud"),
+                      ("cloud_offline", "This one's in iCloud. Connect to the internet to use it."), ("cloud_getting", "Getting it from iCloud · 40%")):
+        case(f"her line is in the part as the script says it: {line}", line in sec and line.replace("Big Kahuna", "{drive}").replace("3 clips", "{n} clips").replace("40%", "{n}%") in pts)
+    for key in ("changed", "gone", "kept", "cloud_getting_plain"):
+        line = re.search(r'"%s": "([^"]+)"' % key, pts).group(1)
+        case(f"our draft line is in the part word for word ({key})", line in sec, line)
+    case("it says when the full file is copied (only when used, or Keep a copy), and that nobody runs a command for it",
+         "**When the full file is copied.** Only when it is used" in sec and "you never run a command for it" in sec and "def use(vault_kit, numbers=(), ids=()):" in pts)
+    case("it says what is not built, plainly: the Photos app's library and a phone are not read, nothing drops in by itself, a PC only names a cloud file",
+         "the Photos app's library and a phone are not read" in sec and "nothing drops in by itself" in sec and "on a PC a cloud-only file is only named as one" in sec)
+    case("it never tells the Assistant to say or print a folder path for a pointed file", "it never prints a folder path, and neither do you" in sec)
+    case("where-things-live names the record, its version before, what a line holds and what is never read",
+         "**What the vault points to (Dec 1).**" in where and "`.kit/vault-points.json`" in where and "`vault-points.prev.json`" in where and "`pt:<id>`" in where
+         and "`.kit/vault-cloud.json`" in where and "Not read at all: the Photos app's library, and a phone." in where
+         and 'POINTS = "vault-points.json"' in pts and 'PREV = "vault-points.prev.json"' in pts and 'CLOUD = "vault-cloud.json"' in pts)
+    case("the core's table has a row for the new things they say (keep a copy, plug it in, getting it from iCloud)",
+         '| "keep a copy of that one", "why does it say plug it in?"' in core and '"My vault" ("When the full file is copied", "Plug it in", "Changed or gone", "In iCloud") |' in core)
+    case("the computer's differences are in this_computer.py (the drive's own number, a cloud placeholder, the fetch), not in the vault's scripts",
+         "def drive_of(path):" in tc and "def drive_there(drive):" in tc and "def cloud_only(path):" in tc and "def cloud_fetch(path):" in tc
+         and "brctl" not in pts and "diskutil" not in pts and "st_flags" not in pts)
+
+
 def check_vault_page():
     """My vault on the pages (Nicole's v29, 1.3; stage 7): what the parts say, held to the code."""
     print("\nMy vault: the card, its page and adding a folder (Nov 19)")
@@ -1843,16 +1874,20 @@ def check_vault_page():
     for line in ("My favorite maternity photos this year", "Behind the scenes at the beach", "Moms laughing, from any shoot"):
         case(f"her example is in the part and on the page, whole: {line}", line in sec and line in page)
     case("add this folder to my vault: `vault.py add`, a command vault.py has", '`python3 <scripts>/vault.py add "<the folder>"`' in sec and 'add_parser("add"' in src)
-    case("it says only finished photos are copied, each checked, and the originals are never moved, renamed or changed",
-         "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "every copy checked against its original" in sec and "**the originals are never moved, renamed or changed.**" in sec)
-    case("it says twice copies nothing, a cut-off copy is finished by the next, and nothing is written over",
-         "the second time copies nothing" in sec and "finished by the next one" in sec and "nothing is written over" in sec and "IMG_0001 (2).jpg" in sec)
-    case("the lines it tells the assistant to say are the ones vault.py prints", "Copied 48 finished photos into your vault. Your originals weren't moved." in sec
-         and "Copied {n} finished photo{s} into your vault. Your originals weren't moved." in src and "That shoot is already in your vault, from its post kit." in sec
+    points = read(SM / "scripts" / "vault_points.py")
+    case("(v35) it says the vault POINTS: finished photos and videos, nothing copied or moved, the originals never moved, renamed or changed",
+         "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "it copies nothing and moves nothing" in sec and "**the originals are never moved, renamed or changed.**" in sec)
+    case("(v35) it says twice adds nothing; the full copy, made only when used, is checked, finished by the next when cut off, and nothing is written over",
+         "the second time adds nothing" in sec and "finished by the next one" in sec and "never over a file" in sec and "IMG_0001 (2).jpg" in sec)
+    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your vault. They stay where they are: nothing was copied or moved." in sec
+         and '"added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
          and '"from_kit": "That shoot is already in your vault, from its post kit."' in src)
+    case("(v35) the old way is still a command, asked for by name: `vault.py add \"<the folder>\" --copy`, and its line is still vault.py's",
+         '`python3 <scripts>/vault.py add "<the folder>" --copy`' in sec and 'ad.add_argument("--copy"' in src
+         and "Copied {n} finished photo{s} into your vault. Your originals weren't moved." in src)
     case("the exit codes the part names are the ones vault.py gives (4 not a folder to add, 1 a copy stopped or did not match)",
          "Exit 4 means" in sec and "Exit 1 means" in sec and "return 4" in src and "return 0 if res[\"ok\"] else 1" in src)
-    case("+ Add clips: no video is copied, and the line is the page's own", "The Assistant copies no video." in sec
+    case("+ Add clips: no video is copied, and the line is the page's own", "the Assistant copies no video for that button" in sec
          and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in sec
          and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in page)
     case("the core's table sends show my vault, open my vault and add this folder to my vault to that section",
@@ -2312,7 +2347,7 @@ def check_v35_post_kits_page():
 def main():
     for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
-               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
+               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:
             fn()
         except Exception as e:  # noqa: BLE001

@@ -2291,6 +2291,24 @@ def commit(kit, did, token, rev=None, drawn=None, kind=CAROUSEL, one=None):
             return trouble("drive", why=kit_mod._plain_os(e))
 
 
+def _vault_use(kit, state):
+    """My vault only (v35): the photos on these slides that the vault only POINTS at get their full, checked copy
+    in the vault now that they are used (vault.use: twice copies nothing). Returns the plain line when one of
+    them can't be used as it is right now (its drive away, in iCloud, changed, gone), else "". Any other post
+    kit: "" and nothing is done."""
+    try:
+        if kit_mod.load_rec(kit).get("vault") is not True:
+            return ""
+        used = sorted({b["n"] for b in state["blocks"] if b.get("type") != "text" and type(b.get("n")) is int})
+        if not used:
+            return ""
+        import vault
+        got = vault.use(kit, used)
+        return "" if got["ok"] else str(got["words"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 def _commit(kit, did, token, rev, drawn=None, kind=CAROUSEL, one=None):
     """With the slides lock held. In order: finish any save an earlier run was cut off in (under the name it
     had written down); clear old scratch; if this very set is already in, say so again; refuse if the design
@@ -2318,6 +2336,9 @@ def _commit(kit, did, token, rev, drawn=None, kind=CAROUSEL, one=None):
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, PHOTO_NEWER))
+    stuck = _vault_use(kit, d["state"])            # after the marks are read: a copy under another name is still this photo
+    if stuck:
+        return _result("problem", why="vault", words=stuck)
     last = last_done(kit, did, kind)
     if last and _same_as(kit, d, last, drawn, kind):
         if (last["design"], last["token"]) in finished_now:
@@ -2365,6 +2386,9 @@ def _commit_one(kit, d, token, rev, drawn, mine, i, kind=CAROUSEL):
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, ONE_WHY["photos"]))
+    stuck = _vault_use(kit, d["state"])            # My vault (v35): what it only points at is copied in, or says why not
+    if stuck:
+        return _result("problem", why="vault", words=stuck)
     stag = staging_dir(kit, kind) / f"{did}-{token}"
     p = stag / f"slide-{i:02d}.jpg"
     try:

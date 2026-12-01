@@ -378,6 +378,8 @@ def photo_key(row):
     kit and its number there as well ("<kit folder>#<its number>/<file name>"). Never sent to a page."""
     if isinstance(row.get("kit"), str) and row["kit"]:
         return f"{row['kit']}#{row.get('src')}/{photo_name(row)}"
+    if isinstance(row.get("kit"), str) and isinstance(row.get("pt"), str) and row["pt"]:
+        return f"pt:{row['pt']}/{photo_name(row)}"      # a photo the vault points at (v35): two folders may both hold IMG_0001.jpg
     return photo_name(row)
 
 

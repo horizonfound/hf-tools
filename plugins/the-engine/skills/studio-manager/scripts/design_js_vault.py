@@ -99,6 +99,9 @@ _JS = r"""
   if (thumbs.nextSibling) tray.insertBefore(none, thumbs.nextSibling); else tray.appendChild(none);
   thumbs.classList.add('vpwait');
   var CAT = null, home = {}, text = {}, only = null, open = {}, loading = false, failed = false, laid = '', pollT = null, restTries = 0;
+  // v35: a photo the vault points at that can't be used right now is dimmed with the drive's name on it, and a
+  // press says why instead of putting it on a slide (vault_points.AWAY_JS, the reel page's own)
+  var at = {}, away = window.vaultAway ? vaultAway({root: thumbs, tile: '.th', at: function(n){ return at[n] || null; }, load: function(){ load(); }}) : null;
 __WORDS_FN__
   function nPhotos(n){ return n === 1 ? W.vp_from_one : fill(W.vp_from, {n: n}); }
   function tilesNow(){ return Array.prototype.slice.call(thumbs.querySelectorAll('.th')); }
@@ -177,6 +180,7 @@ __WORDS_FN__
     });
     thumbs.querySelectorAll('.vgrid.rest .th').forEach(function(t){ t.classList.toggle('off', on); });
     none.hidden = !(on && !total);
+    if (away) away.mark();
   }
   function behind(){ return !!CAT && CAT.can && CAT.shoots.some(function(s){ return s.tagged < s.photos; }); }
   function load(){
@@ -185,8 +189,8 @@ __WORDS_FN__
     fetch('/reel-vault-photos?' + Q, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
       loading = false;
       if (!j || !j.ok) { failed = !CAT; layout(); return; }
-      failed = false; CAT = j; home = {}; text = {};
-      j.photos.forEach(function(p){ home[p.n] = p.kit; text[p.n] = p.text; });
+      failed = false; CAT = j; home = {}; text = {}; at = {};
+      j.photos.forEach(function(p){ home[p.n] = p.kit; text[p.n] = p.text; if (p.at) at[p.n] = p.at; });
       var now = JSON.stringify(j.shoots.map(function(s){ return [s.kit, s.name, s.photos, s.thumb]; }));
       if (now !== laid || !thumbs.classList.contains('vp') || thumbs.querySelector('.vgrid.rest')) layout(); else filter();
       clearTimeout(pollT);
@@ -202,6 +206,7 @@ __WORDS_FN__
   D.vaultTray = {
     look: function(){
       return {ready: !!CAT && thumbs.classList.contains('vp'), only: only, photos: CAT ? CAT.photos.length : 0,
+              away: Object.keys(at).map(Number), said: away ? away.said() : '',
               folds: Array.prototype.map.call(thumbs.querySelectorAll('details.vfold'), function(d){
                 return {kit: d.dataset.g, open: d.open, nohit: d.classList.contains('nohit'),
                         shown: Array.prototype.filter.call(d.querySelectorAll('.th'), function(t){ return !t.classList.contains('off'); }).map(function(t){ return +t.dataset.n; }),
@@ -215,4 +220,12 @@ __WORDS_FN__
 
 def vault_js():
     """The script, with the reel page's own search-words function in it."""
-    return _JS.replace("__WORDS_FN__", search_words_js().strip("\n"))
+    import vault_points
+    return vault_points.AWAY_JS + _JS.replace("__WORDS_FN__", search_words_js().strip("\n"))
+
+
+try:                                    # v35: the styles of a vault photo that can't be used right now (the reel page's own)
+    import vault_points as _vault_points
+    DESIGN_VAULT_CSS += _vault_points.AWAY_CSS
+except Exception:  # noqa: BLE001  (the tray still works; such a photo is then only refused when the slides are saved)
+    pass

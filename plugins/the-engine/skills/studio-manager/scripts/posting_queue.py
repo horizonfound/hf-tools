@@ -2619,7 +2619,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Your backups: a shoot's pen and its Save (Nicole's v35). backups_page.py checks it the way arrange.py does
             import backups_page
             return backups_page.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/vault-open", "/vault-add", "/vault-clips", "/vault-remove"):
+        if path in ("/vault-open", "/vault-add", "/vault-clips", "/vault-remove", "/vault-ask", "/vault-keep"):
             # My vault: its card's one press, + Add a shoot and + Add clips. vault_page.py checks each the way arrange.py does
             import vault_page
             return vault_page.handle_post(self, path, urlsplit(self.path).query)

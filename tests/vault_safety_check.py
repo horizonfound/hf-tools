@@ -216,7 +216,7 @@ def check_record(w, vault, v):
         except vault.Trouble as t:
             got = str(t)
         case("ensure stops in plain words", got is not None and "can't read" in got and "/" not in got, got)
-        code, out = w.cmd("vault.py", "add", str(src))
+        code, out = w.cmd("vault.py", "add", str(src), "--copy")
         case("`vault.py add` says STOP (exit 2) and copies nothing", code == 2 and "STOP" in out and "Copied" not in out, (code, out[-300:]))
     finally:
         os.chmod(rec, 0o644)
@@ -236,7 +236,7 @@ def check_unread(w, vault, v):
     can = unreadable(src / "locked-b.jpg")
     try:
         res = vault.add(v, src)
-        code, out = w.cmd("vault.py", "add", str(src))
+        code, out = w.cmd("vault.py", "add", str(src), "--copy")
     finally:
         os.chmod(src / "locked-b.jpg", 0o644)
     want_unread = {"alias-d.jpg"} | ({"locked-b.jpg"} if can else set())
@@ -368,7 +368,7 @@ def check_counts(w, vault, v):
     src = w.folder("While busy", {"busy-1.jpg": w.pic("busy1")})
     with kit_mod._held(v / ".kit" / "vault-add.lock", 2.0) as got:
         if got == "held":
-            code, out = w.cmd("vault.py", "add", str(src))
+            code, out = w.cmd("vault.py", "add", str(src), "--copy")
             case("another copy running: \"being copied right now\", exit 2 (4 means not a folder to add)",
                  code == 2 and "being copied into your vault right now" in out and not (v / "Photos" / "busy-1.jpg").exists(), (code, out[-300:]))
         else:
