@@ -621,7 +621,7 @@ def check_routes(s):
     TR = s.TR
     kit = s.make_kit(ROUTES_KIT)
     empty = s.make_kit(EMPTY_KIT)
-    bare = s.make_kit(NO_SHEET, sheet=False)
+    bare = s.make_kit(NO_SHEET, photos=0, sheet=False)      # no photos at all: a kit that truly can't be used (with photos, the page makes the list itself since v32: tests/kit_ready_check.py)
     q, host = s.q(ROUTES_KIT), {"Host": "127.0.0.1:%d" % s.port}
     k1 = s.add_talk(kit, V1)
     k2 = s.add_talk(kit, V2)
@@ -654,11 +654,12 @@ def check_routes(s):
              code == 404 and j.get("words") == s.tp.CANT_FIND and b"startBtn" not in raw2 and s.tp.CANT_FIND in html.unescape(raw2.decode("utf-8")) and code3 == 404, (code, j, code3))
     code, _j, raw, _h = s.http("GET", "/talking.html" + s.q(NO_SHEET))
     code2, j2, _raw, _h = s.http("GET", "/talking-state" + s.q(NO_SHEET))
-    case("a kit whose photos aren't numbered yet: the pickers' own \"not ready\" page, and the state says the same",
-         code == 200 and b"startBtn" not in raw and s.tp.NOT_READY in html.unescape(raw.decode("utf-8")) and code2 == 404 and j2 == {"ok": False, "words": s.tp.NOT_READY}, (code, code2, j2))
-    case("...in this page's own words: \"the Assistant\", never \"Claude\" (the pickers' line says \"to Claude\")",
-         "claude" not in raw.decode("utf-8").lower() and "claude" not in json.dumps(j2).lower() and "the Assistant" in s.tp.NOT_READY
-         and s.tp.NOT_READY == s.tp.OUR_WORDS["not_ready"][0], j2)
+    no_photos = __import__("kit_ready").NO_PHOTOS
+    case("a kit with no photos and no numbered list: a plain page with her \"no photos\" line (Nicole's v32), and the state says the same",
+         code == 200 and b"startBtn" not in raw and no_photos in html.unescape(raw.decode("utf-8")) and code2 == 404 and j2 == {"ok": False, "words": no_photos}, (code, code2, j2))
+    case("...never \"Claude\", never \"make posts from this shoot\": the old \"not ready\" line is gone from this page",
+         "claude" not in raw.decode("utf-8").lower() and "claude" not in json.dumps(j2).lower() and "make posts" not in html.unescape(raw.decode("utf-8"))
+         and not hasattr(s.tp, "NOT_READY") and "not_ready" not in s.tp.OUR_WORDS, j2)
 
     # ---- the state, whole and short
     st = s.state(ROUTES_KIT)
@@ -872,7 +873,7 @@ def check_routes(s):
     case("GET /reel-footage?for=talking: the Footage list with no \"not ready\", and the reel page's record is neither made nor written",
          code == 200 and j["ok"] and [v["name"] for v in j["videos"]] == ["bts.mp4"] and j["moments"] == [] and not reel_rec.exists(), (code, j))
     code, j = s.http("GET", "/reel-footage" + s.q(NO_SHEET))[:2]
-    case("...the reel page's own question is as it was (not ready, for a kit with no numbered photos)", code == 404 and j == {"ok": False, "words": __import__("arrange").NOT_READY}, (code, j))
+    case("...the reel page's own question says her \"no photos\" line (a kit with no photos and no numbered list)", code == 404 and j == {"ok": False, "words": __import__("kit_ready").NO_PHOTOS}, (code, j))
 
     if not MAC:
         skip("the job behind Edit my video, by request: turning talking into words is a Mac's (the PC line is checked above)")

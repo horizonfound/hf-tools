@@ -1062,6 +1062,7 @@ def main_photos(a):
 
 # ====================== part `empty`: a vault with video clips and no photo at all (B-roll from clips alone) ======================
 
+OLD_NOT_READY = "isn't ready for this yet"   # the line no page says since v32 (kit_ready.py)
 PLAIN_EMPTY = "2026-11-02 Nothing yet"       # a plain post kit whose numbered list reads and holds no photo
 
 
@@ -1101,11 +1102,11 @@ def check_empty_opens(s):
     page = raw.decode("utf-8", "replace")
     cards = re.findall(r"<a class='kind' id='(\w+)' href='([^']+)'><b>([^<]+)</b>", page)
     case("the chooser opens for a vault with clips and no photo: her title and her four cards, not the \"isn't ready\" page",
-         code == 200 and R.NOT_READY not in html_mod.unescape(page) and [c[2] for c in cards] == ["Behind the scenes", "Just photos", "Talking to camera", "B-roll"]
+         code == 200 and OLD_NOT_READY not in html_mod.unescape(page) and [c[2] for c in cards] == ["Behind the scenes", "Just photos", "Talking to camera", "B-roll"]
          and "Make my reel" in flat(page), (code, flat(page)[:6]))
     pv = s.get("/reel.html?kit=%s&kind=broll" % VQ)[2].decode("utf-8", "replace")
     case("the B-roll page opens with its own steps (clips, song, watch) and her panel", steps_of(pv) == STEPS["broll"] and "id='vcFind'" in pv and "id='ed'" in pv
-         and R.NOT_READY not in html_mod.unescape(pv), steps_of(pv))
+         and OLD_NOT_READY not in html_mod.unescape(pv), steps_of(pv))
     st = s.state()
     case("the page's state answers: ok, no photos, the list's own stamp", bool(st) and st.get("ok") is True and st.get("photos") == [] and bool(st.get("stamp"))
          and st["stamp"] == hashlib.sha1((v / ".kit" / "sheet.json").read_bytes()).hexdigest()[:12], st and {k: st.get(k) for k in ("ok", "words", "stamp")})
@@ -1189,7 +1190,7 @@ def check_empty_others(s, ids, sid):
     case("nothing was written by any of those", sha(v / ".kit" / "reel-page.json") == before)
     for kind in ("photos", "bts"):
         code, _, raw = s.get("/reel.html?kit=%s&kind=%s" % (VQ, kind))
-        case("the %s address still opens a page (the open reel is B-roll, so its own kind wins)" % kind, code == 200 and R.NOT_READY not in html_mod.unescape(raw.decode("utf-8", "replace")), code)
+        case("the %s address still opens a page (the open reel is B-roll, so its own kind wins)" % kind, code == 200 and OLD_NOT_READY not in html_mod.unescape(raw.decode("utf-8", "replace")), code)
     g = s.get("/reel-vault-photos?kit=" + VQ)[1]
     case("what the photos step searches: nothing yet, and it answers", bool(g) and g.get("ok") is True and g.get("photos") == [] and g.get("shoots") == [], g)
     line = R.VAULT_OUR_WORDS.get("talk_no_photos", "(no such line)")
@@ -1218,18 +1219,21 @@ def check_empty_chat(s):
 
 
 def check_empty_plain(s):
-    """Only the vault changed: a plain post kit whose list is empty is told it isn't ready, on every route."""
+    """Only the vault changed: a plain post kit whose list is empty and whose Photos folder holds nothing can't be
+    used, on every route. Since Nicole's v32 it is told so in her words ("There are no photos in this shoot's
+    Photos folder yet..."), never "say make posts from this shoot"."""
     R = rp(s)
+    NO_PHOTOS = __import__("kit_ready").NO_PHOTOS
     q = quote(PLAIN_EMPTY)
     k = s.content / PLAIN_EMPTY
     for path in ("/reel.html?kit=" + q, "/reel.html?kit=%s&kind=broll" % q):
         code, _, raw = s.get(path)
-        case("a plain post kit with an empty list: %s is the \"isn't ready\" page, as before" % path.split("?")[0] + ("" if "kind" not in path else " (B-roll)"),
-             code == 200 and R.NOT_READY in html_mod.unescape(raw.decode("utf-8", "replace")) and "id='ed'" not in raw.decode("utf-8", "replace"), code)
+        case("a plain post kit with an empty list: %s is the plain \"no photos\" page" % path.split("?")[0] + ("" if "kind" not in path else " (B-roll)"),
+             code == 200 and NO_PHOTOS in html_mod.unescape(raw.decode("utf-8", "replace")) and "id='ed'" not in raw.decode("utf-8", "replace"), code)
     code, j, _ = s.get("/reel-state?kit=" + q)
-    case("...its state: 404, not ready", code == 404 and (j or {}).get("words") == R.NOT_READY, (code, j))
+    case("...its state: 404, her no-photos line", code == 404 and (j or {}).get("words") == NO_PHOTOS, (code, j))
     code, j, _ = s.get("/reel-footage?kit=" + q)
-    case("...its footage: 404, not ready", code == 404 and (j or {}).get("words") == R.NOT_READY, (code, j))
+    case("...its footage: 404, her no-photos line", code == 404 and (j or {}).get("words") == NO_PHOTOS, (code, j))
     stamp = hashlib.sha1((k / ".kit" / "sheet.json").read_bytes()).hexdigest()[:12]
     for path, body in (("/reel-version", {"op": "new", "kind": "broll", "name": "No"}),
                        ("/reel-moment", {"do": "add", "video": "0123456789ab", "start": 0.5, "seconds": 2.0}),
@@ -1237,11 +1241,12 @@ def check_empty_plain(s):
                        ("/reel-make", {"stamp": stamp, "picks": [], "song": None, "vibe": "beat", "test": True, "footage": True, "style": "broll", "clips": []}),
                        ("/reel-preview", {"stamp": stamp, "picks": [], "song": None, "vibe": "beat", "footage": True, "style": "broll", "clips": []})):
         code, j = s.post(path, dict({"kit": PLAIN_EMPTY}, **body))
-        case("...POST %s: 404, not ready" % path, code == 404 and (j or {}).get("words") == R.NOT_READY, (code, j))
+        case("...POST %s: 404, her no-photos line" % path, code == 404 and (j or {}).get("words") == NO_PHOTOS, (code, j))
     case("...and nothing was written into it", not (k / ".kit" / "reel-page.json").exists(), sorted(p.name for p in (k / ".kit").iterdir()))
     code, _, raw = s.get("/talking.html?kit=" + q)
     page = html_mod.unescape(raw.decode("utf-8", "replace"))
-    case("its talking page is the plain \"isn't ready\" page too, not the vault's line", "make posts from this shoot" in page and R.VAULT_OUR_WORDS.get("talk_no_photos", "(no such line)") not in page, None)
+    case("its talking page is the plain \"no photos\" page too, not the vault's line", NO_PHOTOS in page and "make posts from this shoot" not in page
+         and R.VAULT_OUR_WORDS.get("talk_no_photos", "(no such line)") not in page, None)
 
 
 def check_empty_page(c, s, ids):

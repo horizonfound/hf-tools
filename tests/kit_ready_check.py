@@ -410,6 +410,27 @@ def check_in_process(w):
          and "Tell the Assistant: make posts from this shoot" not in src, None)
 
 
+def check_instructions():
+    """What the Assistant is told (parts/arrange.md, parts/post-kit.md, parts/where-things-live.md)."""
+    parts = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "parts"
+    arr = (parts / "arrange.md").read_text(encoding="utf-8")
+    kit = (parts / "post-kit.md").read_text(encoding="utf-8")
+    where = (parts / "where-things-live.md").read_text(encoding="utf-8")
+    import kit_ready
+    case("the instructions: a page never sends them to the chat to get a shoot ready, and the Assistant never says it either",
+         "A page never sends them to the chat to get a shoot ready" in arr and "numbers the photos itself" in arr and "you never tell them to say that either" in arr, None)
+    case("... each line a page can say is quoted there word for word, with what to do",
+         all(x in arr for x in (kit_ready.GETTING, kit_ready.NO_PHOTOS, kit_ready.AWAY, kit_ready.FAILED, kit_ready.VAULT_NONE)), None)
+    every = "".join(p.read_text(encoding="utf-8") for p in sorted(parts.glob("*.md"))) + (parts.parent / "SKILL.md").read_text(encoding="utf-8") \
+        + (parts.parent.parent / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
+    case("... no part still says a page reads \"isn't ready for this yet\" when photos were never numbered",
+         "when its photos have never been numbered" not in every and "fixes the second by itself" not in every, None)
+    case("the instructions: the reel page opens a brought reel when the open one holds nothing, once, and the queue's post is not re-pointed",
+         "the reel page opens the brought one" in kit and "the open talking reel has no video" in kit and "still points at the reel it pointed at" in kit
+         and "leaves them there" in kit, None)
+    case("... where-things-live names the two small notes", "`brought_opened`" in where and "`passed_over`" in where, None)
+
+
 # ---------------------------------------------------------------- section 2: a brought reel opens
 
 SAVED = {"picks": [{"n": 2, "h": ""}, {"n": 5, "h": "+"}, {"n": 3, "h": ""}], "mine": True, "vibe": "calm", "kind": "photos"}
@@ -599,6 +620,7 @@ def main():
                 group("the waiting page in a browser", check_browser, c, w)
         w.stop()
         group("kit_ready itself", check_in_process, w)
+        group("what the Assistant is told", check_instructions)
     finally:
         w.stop()
         chrome_drive.stop_all()

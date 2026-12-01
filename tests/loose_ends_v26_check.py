@@ -88,7 +88,11 @@ def check_assistant():
     import arrange
     import kit
     import reminders
-    said = {"the pickers' not-ready page": arrange.NOT_READY, "the pickers' can't-reach line": arrange.CANT_REACH,
+    import kit_ready
+    case("the pickers' old not-ready line is gone (v32: the page makes the list itself), and what is said instead never says Claude",
+         not hasattr(arrange, "NOT_READY") and not any("Claude" in x or "make posts" in x for x in
+                                                         (kit_ready.GETTING, kit_ready.NO_PHOTOS, kit_ready.AWAY, kit_ready.FAILED, kit_ready.VAULT_NONE)))
+    said = {"the pickers' can't-reach line": arrange.CANT_REACH,
             "slides not finished": arrange.NOT_FINISHED, "a name in the way": arrange.IN_THE_WAY,
             "the kit page's can't-reach line": kit.OUR_KIT_WORDS["unreached"], "the kit's saved copy": kit.OUR_KIT_WORDS["saved_copy"],
             "the kit that can't be built": kit.OUR_KIT_WORDS["cant_build"], "a reminder stopped here": reminders.STOPPED_HERE}
