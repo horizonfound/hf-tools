@@ -1545,12 +1545,15 @@ def check_second_copy():
          "## A second copy, after the backup" in read(SM / "parts" / "after-the-report.md")
          and "second_copy.py \"<the backup's folder>\" --to \"<that drive>\" --check" in a
          and a.index("--to \"<that drive>\" --check") < a.index("# in the background") and "Run `--check` first, every time." in a)
-    case("after-the-report.md: what the report's button and panel say, word for word",
-         all(x in a for x in ("Anything you'd like to change?", "Your photos are safe either way. These are here if you want them.",
-                              "**Make a second copy**", "Which drive should the second copy go on?", "**Look again**",
-                              "**Make the second copy**", "Keep your card in until this is done.")))
+    # (her v35, Dec 1: one line on the report, and Make a second copy opens a box of its own)
+    case("after-the-report.md: what the report's line and its box say, word for word (v35)",
+         all(x in a for x in ("Want a second backup, for extra security?", "**Make a second copy**",
+                              "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it's done.",
+                              "Don't see your drive? Plug it in and it shows up here.", "**Make the second copy**", "Keep your card in until this is done.",
+                              "✓ Second copy made on LaCie Rugged. Every photo checked.", "✓ Two copies: Big Kahuna and LaCie Rugged"))
+         and "**Look again**" not in a)
     case("after-the-report.md: no tick box for every backup, and nothing about it is remembered (Nicole, Nov 23: ask each time)",
-         "**Do this after every backup**" not in a and "There is no tick box for every backup any more." in a
+         "**Do this after every backup**" not in a and "There is no tick box for every backup." in a
          and "no drive is saved for the next backup" in a and "there is no such setting any more" in a
          and "`--always` is still taken by the command and saves nothing" in a
          and "I ask each time now instead: press Make a second copy whenever you want one." in a)
@@ -1604,38 +1607,43 @@ def check_backup_options():
                                  "What the report lets them change")))
     case("after-the-report.md: the section, and that a press on the page needs nothing run",
          "## What the report lets them change" in read(SM / "parts" / "after-the-report.md")
-         and "You never need to run anything for a press on the page." in a)
+         and "\"Anything you'd like to change?\" is gone from the report" in a and "Never tell them to press one of those three on the report." in a)
     case("after-the-report.md: another card, word for word, with the chat way and what it does not do",
-         all(x in a for x in ("**This shoot continues on another card.**", "Which backup is the other card?", "**Put them on one report**",
-                              "Done. Both cards are on one report now.", "Each card's photos stay in their own folders.",
-                              "Back up the other card first: put it in and say backup now. Then come back here and pick it.",
-                              "shoot_report.py link \"<card 1's backup>\" \"<card 2's backup>\"", "nothing can merge two cards' photos into one folder today")))
+         all(x in a for x in ("**Back up the next card**", "**Back up a new shoot**", "This card goes on the same report as <the shoot's name>.", "**Not the same shoot**",
+                              "next_card.py show | note", "Each card's photos stay in their own folders.",
+                              "shoot_report.py link \"<card 1's backup>\" \"<card 2's backup>\"", "nothing can merge two cards' photos into one folder today"))
+         and "Which backup is the other card?" not in a)
     case("after-the-report.md: naming, word for word, with the chat ways",
-         all(x in a for x in ("**Change how my shoots are named.**", "How should a shoot folder be named?", "**Rename this backup's shoots to match**",
-                              "Name them your own way? Copy this into the chat:", "studio_file.py set --example", "studio_file.py set --offered 1",
-                              "--offered 2", "studio_file.py set --file-names original", "the photos keep their names")))
+         all(x in a for x in ("\"change how my shoots are named\"", "No longer a button on the report (v35)", "studio_file.py set --example", "studio_file.py set --offered 1",
+                              "--offered 2", "studio_file.py set --file-names shoot", "Photos keep the camera's own names when they are backed up",
+                              "rename_shoot.py \"<backup>\" --shoot s1 --files \"Smith\"", "Your files will be named Smith_0001.CR2", "✓ Saved. 231 files renamed."))
+         and "How should a shoot folder be named?" not in a)
     case("after-the-report.md: the next drive, word for word, and that nothing is ever moved",
-         all(x in a for x in ("**Use a different drive next time.**", "Where should your next backup go?",
-                              "Saved. Your next backup goes to LaCie Rugged. The photos from this backup stay where they are.",
-                              "studio_file.py set --drive", "no button and no command moves a finished backup to another drive")))
+         all(x in a for x in ("\"use a different drive next time\"", "The Back up a card box on the home page shows where backups go",
+                              "studio_file.py set --drive", "no button and no command moves a finished backup to another drive"))
+         and "Where should your next backup go?" not in a)
     case("after-the-report.md: no Write a note to my client button any more (Nov 23), and where to read if they ask outright",
          "There is no Write a note to my client button any more" in a and "Write a note for the <shoot's name> shoot" not in a
-         and "Never offer one" in a and "parts/client-note.md" in a and "A first look at your shoot." in a)
+         and "Never offer one" in a and "parts/client-note.md" in a and "has no **Pick again** or **Show me more**" in a)
     case("after-the-report.md: the own-disk line as the report says it, and never a speech",
          "Your photos are on this Mac's own disk. An external drive is safer: if anything happens to the computer, the photos on it go too. "
-         "Plug one in and press Use a different drive next time." in a and "Never say it before a backup" in a)
+         "Plug one in before your next backup and pick it in Back up a card." in a and "Never say it before a backup" in a)
     case("first-backup-setup.md: the table names each button",
-         all(x in f for x in ("**Use a different drive next time** on the report", "**Change how my shoots are named** on the report",
-                              "**This shoot continues on another card** on the report"))
-         and "**Write a note to my client**" not in f)
+         all(x in f for x in ("The Back up a card box on the home page changes it for the next backup", "The Back up a card box on the home page shows how folders are named",
+                              "**Back up the next card** on a backup's report"))
+         and "**Use a different drive next time** on the report" not in f and "**Write a note to my client**" not in f)
     sys.path.insert(0, str(SM / "scripts"))
     try:
         import report_page
         import first_look
-        W, F = report_page.OUR_WORDS, first_look.OUR_WORDS
-        said = all(x in a for x in (W["oc_button"], W["oc_which"], W["oc_go"], W["oc_done"], W["oc_quiet"], W["oc_none"], W["nm_button"], W["nm_q"],
-                                    W["nm_apply"], W["nm_own"], W["nd_button"], W["nd_q"], F["note_button"], F["note_how"],
-                                    W["own_disk"].format(computer="Mac")))
+        R, V, O = report_page.V35, first_look.V35, report_page.OUR_V35
+        import next_card
+        said = all(x in a for x in (R["next_q"], R["next_small"], R["next_btn"], R["new_q"], R["new_small"], R["new_btn"], R["two_q"], R["two_btn"], R["two_p"],
+                                    R["two_plug"], R["two_go"], R["two_done"].format(drive="LaCie Rugged"), V["two_days"].format(n=2), V["one_instead"],
+                                    V["one_ask"], V["one_yes"], V["one_done"], V["folder_saved"], V["files_will"].format(example="Smith_0001.CR2"),
+                                    V["files_saved"].format(n=231), V["start"], V["come_back"], first_look.OUR_V35["two_shoots"].format(n=2),
+                                    next_card.OUR_WORDS["box_line"].format(name="<the shoot's name>"), next_card.OUR_WORDS["box_off"],
+                                    O["own_disk"].format(computer="Mac")))
     except Exception as ex:  # noqa: BLE001
         said = False
         print("        ", ex)
@@ -1656,8 +1664,8 @@ def check_backup_zero():
          "Found your card: 3,931 photos, 127 GB. Copying to Big Kahuna now. Nothing on your card will be changed." in b
          and "**You can walk away. I'll have the report ready when you're back.**" in b)
     case("backup.md: the one extra sentence on a first backup, word for word",
-         "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy, rename your shoots, and change where the next backup goes." in b
-         and "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy, rename your shoots, and change where the next backup goes." in f)
+         "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy and rename your shoots." in b
+         and "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy and rename your shoots." in f)
     case("backup.md: the quiet check comes before the starting message and speaks only on a STOP; every STOP's words are still there",
          b.index("night.py --source \"<the card's path>\" --check") < b.index("Copying to Big Kahuna now.")
          and "It speaks only on a STOP" in b
@@ -2092,7 +2100,7 @@ def check_nov23_engine():
     part = lambda n: read(SM / "parts" / n)   # noqa: E731
     skill, b, s, c, a, w = read(SM / "SKILL.md"), part("backup.md"), part("sneak-peeks.md"), part("client-note.md"), part("after-the-report.md"), part("where-things-live.md")
     case("sneak-peeks.md is the first look now: the page's line, six per shoot, the close look and the checked lines kept",
-         "A first look at your shoot." in s and "six per shoot, always" in s and "peek_sheets.py closer" in s and "--checked" in s
+         "a first look, so the photographer sees what they got" in s and "has no Pick again or Show me more button" in s and "six per shoot, always" in s and "peek_sheets.py closer" in s and "--checked" in s
          and "peek_sheets.py taste" in s)
     case("... and it never says the six are for a client, are sneak peeks to send, or are marked in Lightroom",
          "send your client" not in s and "marks each pick in Lightroom" not in s and "to send the client" not in s
@@ -2119,7 +2127,7 @@ def check_nov23_engine():
     case("backup.md: how a page-started backup went is read with backup_job.py status --words, and never a path read out",
          "backup_job.py status --words" in sec and "Never read a path from it out loud" in sec and "serve_report.py" in sec)
     case("... split by time at four quiet hours, placeholder names, the six chosen by a script",
-         "quiet for four hours" in sec and "\"Shoot 1\", \"Shoot 2\"" in sec and "chosen by a script" in sec and "past midnight stays one shoot" in sec)
+         "quiet for four hours" in sec and "\"Shoot 1\", \"Shoot 2\"" in sec and "No first-look photos are chosen for it" in sec and "past midnight stays one shoot" in sec)
     case("... a problem is carried on with Try again or backup_job.py start, under the same name",
          "**Try again**" in sec and "backup_job.py start --source" in sec and "picks up under the same name" in sec)
     case("... one backup at a time, and eject's own line while a backup runs from the card",
@@ -2222,8 +2230,9 @@ def check_home_v34():
     case("... and they are in the plugin: her five photos, her samples.json, the README", names == ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg", "README.txt", "samples.json"], names)
     come = re.search(r'"come_back": "([^"]+)"', read(SCRIPTS / "first_look.py")).group(1)
     reel_skill = read(SM.parent / "assistant-make-a-reel" / "SKILL.md")
-    case("the report's come-back line names the three tiles that make something, and the backup part, the part after the report and the reel skill say it word for word",
-         come == "When your edits are done, come back to your home base and click Reels, Carousels or Stories."
+    # (her v35, Dec 1: the next step in her own words; it names no button on the home page any more)
+    case("the report's come-back line is her v35 next step, and the backup part, the part after the report and the reel skill say it word for word",
+         come == "When your edits are done, come back to your home base to start creating your content."
          and all(come in t for t in (read(SM / "parts" / "backup.md"), read(SM / "parts" / "after-the-report.md"), reel_skill)))
 
 

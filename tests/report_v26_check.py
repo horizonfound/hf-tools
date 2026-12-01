@@ -247,22 +247,23 @@ def check_words():
     # photo tiles that are there, in the report, the backup's closing words, the part after the report and the reel skill)
     reel_skill = (PARTS.parent.parent / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
     # (her v34, Nov 30: Captions is off the home page, so the line names the three tiles that make something)
-    case("the come-back line names the home page's photo tiles that make something (Reels, Carousels, Stories; no Captions since her v34), never the Make posts from a shoot button that is gone",
-         "Make posts from a shoot" not in O["come_back"] and all(w in O["come_back"] for w in ("Reels", "Carousels", "Stories")) and "Captions" not in O["come_back"]
+    # (her v35, Dec 1: the next step in her own words, which names no button at all)
+    case("the come-back line is her v35 next step (to start creating your content), never the Make posts from a shoot button that is gone",
+         "Make posts from a shoot" not in O["come_back"] and O["come_back"] == first_look.V35["come_back"] == "When your edits are done, come back to your home base to start creating your content."
          and "click Make posts from a shoot" not in b and O["come_back"] in reel_skill and "click Make posts from a shoot" not in reel_skill, O["come_back"])
     a = part("after-the-report.md")
     case("after-the-report.md: Open this folder, the look-right line, and the honest answer for a moved folder",
          "**Open this folder**" in a and HERS["look_right"] in a and "no command that re-points" in a and O["come_back"] in a)
     s = part("sneak-peeks.md")
-    case("sneak-peeks.md: the six are a first look, the page's own line, and never 'marked in Lightroom' or for a client",
-         O["first_look"] in s and HERS["peeks"] not in s and "no keyword, no mark in Lightroom" in s
+    case("sneak-peeks.md: the six are a first look (with no line on the report since v35), and never 'marked in Lightroom' or for a client",
+         "a first look, so the photographer sees what they got" in s and "has no Pick again or Show me more button" in s and HERS["peeks"] not in s and "no keyword, no mark in Lightroom" in s
          and "never suggest sending the six to anyone" in s)
     f = part("first-backup-setup.md")
     # Since Nov 19 (Dustin: nothing is asked before the copy) the first backup has no opening speech and no
     # folder-naming question: these two cases held the old run of questions, and now hold that it is gone. Why there
     # are several folders is said on the report itself (WORDS["why_days"], checked above) and in backup.md's closing.
     case("first-backup-setup.md: no questions before the copy; the starting message says what the report lets them change, and no more",
-         "**Question " not in f and "On the report afterwards you can add a second copy, rename your shoots, and change where the next backup goes." in f)
+         "**Question " not in f and "On the report afterwards you can add a second copy and rename your shoots." in f and "change where the next backup goes" not in f)
     case("first-backup-setup.md: folder naming is not asked; year first is the usual way and the other ways are changed on ask",
          '"2026-10-18 Smith Family"' in f and "studio_file.py set --offered 2" in f and "studio_file.py set --example" in f)
     reel = (ROOT / "plugins/the-engine/skills/assistant-make-a-reel/SKILL.md").read_text(encoding="utf-8")
@@ -279,7 +280,8 @@ def check_pages(work):
         {"name": "Beach", "day": "2026-06-24", "n": 12, "ext": "cr3", "peeks": RAW6},
         {"name": "Palm grove", "day": "2026-06-25", "n": 10, "ext": "cr3", "peeks": RAW6}])
     p = page(two_days)
-    case("two shoots on two days: her line says why there are two folders", text_of(p, "why-folders") == [HERS["why"]], text_of(p, "why-folders"))
+    # (her v35: "They were taken on 2 different days, so each one has its own folder.", with Put them in one folder instead)
+    case("two shoots on two days: her v35 line says why there are two folders", text_of(p, "why-folders") == [first_look.V35["two_days"].format(n=2)], text_of(p, "why-folders"))
     case("... and it takes the place of the older line about folders (said once, not twice)", "Each one is already in its own folder" not in p)
     case("each shoot has its own Open this folder, by the shoot's id, with no place on the drive in it",
          p.count("class='open-row' data-shoot='s1'") == 1 and p.count("class='open-row' data-shoot='s2'") == 1
@@ -290,11 +292,12 @@ def check_pages(work):
     case("above Add to my editing queue: her line, once per shoot, right before the button",
          p.count("<span class='q-ask'>" + HERS["look_right"] + "</span><button class='add' type='button'>Add to my editing queue</button>") == 2)
     lines = text_of(p, "peeks-line")
-    case("RAW shooters: the first-look line, then the way to change them",
-         len(lines) == 2 and all(x == O["first_look"] + " " + O["peeks_change"] for x in lines), lines)
+    # (her v35: the first look's line and its two buttons are gone; the six picks are simply the shoot's pictures)
+    case("RAW shooters: no first-look line any more; the six picks are the shoot's pictures",
+         lines == [] and p.count("<div class='pics six'>") == 2, lines)
     case("nothing on the page says sneak peek, Lightroom or a note to a client",
          not re.search(r"sneak peek|Lightroom|note to (my|your) client", re.sub(r"<(style|script)[^>]*>.*?</\1>", "", p, flags=re.S), re.I))
-    case("Pick again and Show me more are still under it", p.count("class='pk again'") == 2 and p.count("class='pk more'") == 2)
+    case("Pick again and Show me more are gone (v35)", "class='pk again'" not in p and "class='pk more'" not in p and "peekPicker" not in p)
     case("under the shoots, once: open the folder to start editing, and where to come back to",
          text_of(p, "next-step") == [W["start"] + " " + O["come_back"]], text_of(p, "next-step"))
     case("the page never says Claude, never offers a reel, and has no em dash in its new lines",
@@ -305,25 +308,24 @@ def check_pages(work):
         {"name": "Family two", "day": "2026-06-24", "hour": 15, "n": 8, "ext": "jpg", "peeks": JPG6}])
     p = page(one_day)
     why = text_of(p, "why-folders")
-    case("two shoots in ONE day: the line never says days", why == [O["why_shoots"].format(n="two")] and "day" not in why[0].lower(), why)
+    case("two shoots in ONE day: the line never says days", why == [first_look.OUR_V35["two_shoots"].format(n=2)] and "day" not in why[0].lower(), why)
     lines = text_of(p, "peeks-line")
-    case("JPEG shooters: the very same first-look line (there is no mark to be honest about any more)",
-         len(lines) == 2 and all(x == O["first_look"] + " " + O["peeks_change"] for x in lines), lines)
+    case("JPEG shooters: no first-look line either (v35), and nothing about a mark", lines == [] and "Lightroom" not in p, lines)
 
     across = make_backup(work / "2026-06-26 across", [
         {"name": "Wedding", "day": "2026-06-24", "n": 8, "ext": "cr3", "peeks": RAW6},
         {"name": "Brunch", "day": "2026-06-25", "n": 8, "ext": "cr3", "peeks": RAW6},
         {"name": "Portraits", "day": "2026-06-25", "hour": 16, "n": 8, "ext": "cr3", "peeks": RAW6}])
     why = text_of(page(across), "why-folders")
-    case("three shoots over two days: three folders, and no claim that they were three days", why == [O["why_shoots"].format(n="three")], why)
+    case("three shoots over two days: three folders, and no claim that they were three days", why == [first_look.OUR_V35["two_shoots"].format(n=3)], why)
 
     single = make_backup(work / "2026-06-24 single", [
         {"name": "Garcia", "day": "2026-06-24", "n": 10, "ext": "cr3", "peeks": ["cr3", "cr3", "jpg", "cr3", "jpg", "cr3"]}])
     p = page(single)
-    case("one shoot: no line about several folders, the older line stays", text_of(p, "why-folders") == [] and "Each one is already in its own folder" in p)
+    case("one shoot: no line about several folders, no number, and the older 'named by date' line is gone too (v35)",
+         text_of(p, "why-folders") == [] and "Each one is already in its own folder" not in p and "<span class='n'>" not in p)
     lines = text_of(p, "peeks-line")
-    case("four RAW picks and two JPEG: the first-look line, and nothing about marks",
-         lines == [O["first_look"] + " " + O["peeks_change"]], lines)
+    case("four RAW picks and two JPEG: no first-look line, and nothing about marks", lines == [] and p.count("<div class='pics six'>") == 1, lines)
     case("one shoot still has its Open this folder, the look-right line and the next step",
          p.count("class='open-shoot'") == 1 and p.count("class='q-ask'") == 1 and len(text_of(p, "next-step")) == 1)
 
@@ -331,8 +333,8 @@ def check_pages(work):
         {"name": "Minis", "day": "2026-06-24", "n": 10, "ext": "cr3", "peeks": ["cr3"] * 4}])
     p = page(four)
     lines = text_of(p, "peeks-line")
-    case("a shoot with four first-look photos: the same line under the eyebrow 'A first look', and no buttons to lead into",
-         lines == [O["first_look"]] and "class='pk again'" not in p and "<span class='eyebrow'>A first look</span>" in p
+    case("a shoot with four first-look photos: three frame the shoot and the fourth is in a row under it, with no words and no buttons (v35)",
+         lines == [] and "class='pk again'" not in p and "A first look" not in p and p.count("src='sneak-peeks/") == 4
          and "Sneak peeks" not in p, lines)
 
     clips_only = make_backup(work / "2026-06-24 clips", [
@@ -374,7 +376,7 @@ def check_cards(work):
     case("(two backups are linked as one shoot on two cards)", code == 0, said[-300:])
     card = page(c1, "report-card.html")
     case("a card's section of the shoot's page: why two folders, Open this folder on each shoot, the look-right line",
-         text_of(card, "why-folders") == [HERS["why"]] and card.count("class='open-shoot'") == 2 and card.count("class='q-ask'") == 2)
+         text_of(card, "why-folders") == [first_look.V35["two_days"].format(n=2)] and card.count("class='open-shoot'") == 2 and card.count("class='q-ask'") == 2)
     case("... and no next-step line of its own (the shoot's page says it once)", text_of(card, "next-step") == [])
     shoot = page(c1, "shoot-report.html")
     case("the shoot's page says the next step once, for every card", text_of(shoot, "next-step") == [W["start"] + " " + O["come_back"]]
@@ -465,7 +467,7 @@ def check_browser(c, base, night):
     c.open(base + "/report.html")
     c.wait_for("document.querySelectorAll('article.shoot').length === 2", 15)
     shown = lambda sel: c.js("(() => { const e = document.querySelector(%s); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; })()" % json.dumps(sel))   # noqa: E731
-    case("in the browser: her line about the two folders shows above the shoots", shown(".why-folders") and c.text(".why-folders") == HERS["why"], c.text(".why-folders"))
+    case("in the browser: her line about the two folders shows above the shoots", shown(".why-folders") and c.text(".why-folders") == first_look.V35["two_days"].format(n=2), c.text(".why-folders"))
     case("each shoot shows its Open this folder button, inside that shoot's own block, above its queue line",
          c.js("Array.from(document.querySelectorAll('article.shoot')).every(a => { const o = a.querySelector('.open-row .open-shoot'), q = a.querySelector('.queue');"
               " return o && q && o.textContent.trim().startsWith('Open this folder') && (o.compareDocumentPosition(q) & Node.DOCUMENT_POSITION_FOLLOWING) && o.getBoundingClientRect().height > 20; })"))
@@ -490,19 +492,10 @@ def check_browser(c, base, night):
          and c.js("!document.querySelector('article.shoot:nth-of-type(2) .q-ask') && !document.querySelector('article.shoot:nth-of-type(2) .add')"))
     q = json.loads((Path(ENV["STUDIO_HOME"]) / "queue.json").read_text(encoding="utf-8"))
     case("... and it really is in the scratch queue with that date", any(x.get("shoot") == "s2" and x.get("due") == "2027-02-03" for x in q["shoots"]))
-    # the sneak peeks
-    line = c.text("article.shoot:nth-of-type(1) .peeks-line")
-    case("the first-look line in the browser, then the way to change them; only its first sentence is bold",
-         line == O["first_look"] + " " + O["peeks_change"]
-         and c.text("article.shoot:nth-of-type(1) .peeks-line b") == O["first_look"], line)
-    c.click("article.shoot:nth-of-type(1) .pk.again")
-    case("Pick again still opens its box", shown("article.shoot:nth-of-type(1) .peeks-ask"))
-    c.click("article.shoot:nth-of-type(1) .peeks-ask input")
-    c.type_text("more wide shots")
-    c.click("article.shoot:nth-of-type(1) .peeks-ask .send")
-    c.wait_for("document.querySelector('article.shoot:nth-of-type(1) .peeks-state').textContent.length > 0", 10)
-    asks = Path(night) / "_studio" / "peeks-asks.json"
-    case("... and sending a note still reaches the Assistant", asks.exists() and "more wide shots" in asks.read_text(encoding="utf-8"), c.text("article.shoot:nth-of-type(1) .peeks-state"))
+    # (her v35: the first-look line, Pick again and Show me more are gone from the page; the picks are the shoot's pictures)
+    case("no first-look line and no Pick again or Show me more on the page; the six picks are the shoot's pictures",
+         c.js("document.querySelectorAll('.peeks-line, .pk.again, .pk.more, .peeks-wrap').length") == 0
+         and c.js("document.querySelectorAll('article.shoot:nth-of-type(1) .pics.six .ph').length") == 6)
     case("the next step is under the shoots and above the details", c.text(".next-step") == W["start"] + " " + O["come_back"]
          and c.js("(() => { const n = document.querySelector('.next-step').getBoundingClientRect(), s = document.querySelector('.shoots').getBoundingClientRect(), d = document.querySelector('.cards').getBoundingClientRect(); return n.top >= s.bottom - 1 && n.bottom <= d.top + 1; })()"))
     case("nothing the page shows says Claude or offers a reel", c.js("!/Claude|into a reel/.test(document.body.innerText)"))
@@ -556,13 +549,9 @@ def check_fake_night(c, work, port):
     try:
         c.open(srv.base + "/report.html")
         c.wait_for("document.querySelectorAll('article.shoot').length === 2", 15)
-        case("two JPEG shoots in one day: no 'days', and the six are a first look with nothing about Lightroom",
-             c.text(".why-folders") == first_look.OUR_WORDS["why_shoots"].format(n="two") and "Lightroom" not in c.text("article.shoot:nth-of-type(1) .peeks-line")
-             and c.text("article.shoot:nth-of-type(1) .peeks-line").startswith(first_look.OUR_WORDS["first_look"]))
-        c.click("article.shoot:nth-of-type(1) .pk.more")
-        c.wait_for("document.querySelectorAll('article.shoot:nth-of-type(1) .peeks-more .slot .cand').length === 6", 15)
-        case("Show me more still opens their six in six spots", True)
-        c.click("article.shoot:nth-of-type(1) .pk.cancel2")
+        case("two JPEG shoots in one day: no 'days', nothing about Lightroom, and no Show me more (v35)",
+             c.text(".why-folders") == first_look.OUR_V35["two_shoots"].format(n=2) and c.js("!/Lightroom|first look/i.test(document.body.innerText)")
+             and c.js("document.querySelectorAll('.pk.more, .peeks-more').length") == 0)
         # Rename on the page: the press still reaches the Assistant and the card says what happened, in plain
         # words that say "the Assistant" (Nicole, Nov 22). (The pretend backup has no sorted-photo records, so the rename itself
         # stops, as it should; a rename followed by Open this folder is checked on the routes.)
