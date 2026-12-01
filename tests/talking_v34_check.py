@@ -396,8 +396,10 @@ def record_part():
     TR.put_words(KIT, "talk.mp4", key, WORDS, info={"dur": 3.0, "w": 1080, "h": 1920}, more={"quiet": [[1.3, 1.9]], "quiet_db": -35.0}, first_cut=True)
     r = rec()
     check("a script that lands from the job is cut by rule, as the Assistant's own cut: cut and claude_cut the same, the reasons kept, cut_by 'rule'",
-          r["cut"] == RULE_CUT and r["claude_cut"] == RULE_CUT and r["claude_why"] == ["the warm-up", "words said twice (1)"] and r["cut_by"] == "rule", r)
+          r.get("cut") == RULE_CUT and r.get("claude_cut") == RULE_CUT and r.get("claude_why") == ["the warm-up", "words said twice (1)"] and r.get("cut_by") == "rule", r)
     check("...and its pauses close by the sound from here on, because its sound was measured", r.get("tight") is True)
+    if r.get("cut") != RULE_CUT:
+        raise SystemExit("the first cut did not land: the rest of this part stands on it")
     words_file = json.loads((KIT / ".kit" / "talking-words.json").read_text(encoding="utf-8"))
     check("the measure is kept with the video's words (never in the record a page saves), and joined on when the record is read",
           words_file["videos"]["talk.mp4"]["quiet"] == [[1.3, 1.9]] and "quiet" not in r and TR.load(KIT)["quiet"] == [[1.3, 1.9]]

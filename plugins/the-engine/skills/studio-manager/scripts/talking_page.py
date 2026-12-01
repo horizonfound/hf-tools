@@ -406,6 +406,11 @@ OUR_WORDS["finer_cut_say"] = (
 OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
                             "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
 OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
+OUR_WORDS["made_circle_square"] = (
+    "One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click that small clip of "
+    "you, then Mask, then Circle.",
+    "talking_make.CIRCLE_SQUARE, said after the made line in the result box when CapCut's own Circle mask could not be "
+    "written (none found on this computer, or the switch is off): the page says so honestly")
 OUR_WORDS["made_only"] = (
     "Made \"{project}\" in CapCut.",
     "talking_make.MADE_ONLY: the reel is made but could not be added to CapCut's list of projects, so neither of her "
@@ -499,7 +504,8 @@ def start_from_page(body):
       - the video the page is already on, its script ready and made from the file as it is now: nothing to do
         ({"ok": True, "already": True}); the page scrolls to the edit instead of asking;
       - another video whose script was made before: it comes back with its edit and NOTHING is transcribed
-        again ({"ok": True, "back": True});
+        again ({"ok": True, "back": True}); a script that comes back with no edit of its own (another talking
+        reel of the same video, say) is cut by rule there and then, as a script just made is (her v33);
       - anything else: talking_rec.start, a job of its own."""
     kit, bad = _kit_only(body, ("kit", "video"))
     if bad:
@@ -521,7 +527,7 @@ def start_from_page(body):
         if not on_it:                          # no transcriber is needed for this: it works on a PC too
             entry = TR.words_for(kit, talk["name"])
             if isinstance(entry, dict) and entry.get("words") and entry.get("key") == talk["key"]:
-                TR.use_video(kit, talk["name"])
+                TR.use_video(kit, talk["name"], first_cut=True)
                 return 200, {"ok": True, "back": True}
     except TR.Busy:
         return 503, {"ok": False, "why": "busy", "words": TR.BUSY}
@@ -962,10 +968,9 @@ def page_html(kit_name):
     circle = {"w": eng.ME_CIRCLE_W, "x": (50 + cw * eng.ME_CIRCLE_W / 2) / cw, "y": (ch - 60 - cw * eng.ME_CIRCLE_W / 2) / ch,
               "none": dict(eng.CIRCLE_NO_FACE)}
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
-            "circle": circle,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
-            "previewDone": list(reel_page.DONE_STATES)}
+            "previewDone": list(reel_page.DONE_STATES), "circle": circle}
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"

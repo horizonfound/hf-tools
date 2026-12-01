@@ -55,6 +55,7 @@ OLD = tpp.KIT                                   # a script made the old way: nev
 KIT = "2026-11-30 Circle and cut"
 SHORT = KIT[11:]
 TALK = "talk.mp4"
+OTHER = "other take.mp4"
 # 0 Um 1 hello 2 hello 3 there. | 4 It 5 works 6 well.      "there." is heard from 0.60 to 1.60: the voice stops at 0.85.
 WORDS = [{"w": "Um", "start": 0.05, "end": 0.15, "conf": 0.9}, {"w": "hello", "start": 0.20, "end": 0.32, "conf": 0.9},
          {"w": "hello", "start": 0.36, "end": 0.50, "conf": 0.9}, {"w": "there.", "start": 0.60, "end": 1.60, "conf": 0.9},
@@ -95,6 +96,8 @@ def make(s):
         return kit
     kit = s.make_kit(KIT, photos=4)
     key = s.add_talk(kit, TALK)
+    other = s.add_talk(kit, OTHER)
+    s.TR.put_words(kit, OTHER, other, WORDS, info={"dur": 3.0})        # a second video's script, made the old way: nobody cut it
     # as the job's own save does it: the words with the sound's measure, cut by rule there and then
     s.TR.put_words(kit, TALK, key, WORDS, info={"dur": 3.0, "w": 320, "h": 180}, more={"quiet": QUIET, "quiet_db": -35.0}, first_cut=True)
     return kit
@@ -120,6 +123,9 @@ def run_python(s):
          and not [k for k in new if "claude" in w[k].lower() or "your assistant" in w[k].lower()])
     case("her 'Full screen, you in the corner' is word for word as it was, and the circle's name sits beside it",
          tp.WORDS["spot_pip"] == "Full screen, you in the corner" and w["spot_circle"] == "Full screen, you in a circle" and w["spot_short_circle"] == "You in circle")
+    import talking_make
+    case("the line the result box adds when a circle had to come into CapCut as a square is the maker's own, listed among our words",
+         tp.OUR_WORDS["made_circle_square"][0] == talking_make.CIRCLE_SQUARE and "Mask, then Circle" in talking_make.CIRCLE_SQUARE)
     data = json.loads(html.split("id='talkData'>", 1)[1].split("</script>", 1)[0])
     case("the page is handed the circle's own numbers from the engine: its width, where it sits (50 px from the left, 60 from the bottom) and the sensible middle",
          data["circle"]["w"] == eng.ME_CIRCLE_W and abs((data["circle"]["x"] - data["circle"]["w"] / 2) * 1080 - 50) < 1e-6
@@ -131,6 +137,19 @@ def run_python(s):
     # words 2-3 ("hello there."): from 0.36-0.08 = 0.28 to where the voice stops, 0.85+0.14 = 0.99 (not 1.60+): 0.71 s
     case("the tight reel's first clip ends where the voice stops (0.99 s into the video, not 1.65), and the next starts at its own word",
          [(p["from"], p["to"]) for p in st["pieces"]] == [(0.28, 0.99), (1.62, 2.54)], st["pieces"])
+    # Edit my video on the other video, whose script is there and was never cut: no job runs, and it is cut by rule
+    keys = {v["name"]: v["key"] for v in st["videos"]}
+    code, ans = s.post("/talking-start", {"kit": KIT, "video": keys[OTHER]})
+    r = s.rec(KIT)
+    case("Edit my video on a video whose script is there and was never cut: nothing is transcribed again, and it is cut by rule there and then "
+         "(not tight: its sound was never measured)",
+         (code, ans) == (200, {"ok": True, "back": True}) and r["video"] == OTHER and r["cut"] == RULE_CUT and r["cut_by"] == "rule" and "tight" not in r
+         and not s.job(KIT), (code, ans, r.get("cut")))
+    code, ans = s.post("/talking-start", {"kit": KIT, "video": keys[TALK]})
+    r = s.rec(KIT)
+    case("...and back on the first video its own edit comes back exactly as it was (cut by rule, tight)",
+         (code, ans) == (200, {"ok": True, "back": True}) and r["video"] == TALK and r["cut"] == RULE_CUT and r["cut_by"] == "rule" and r["tight"] is True, (code, ans))
+    st = s.state(KIT)
     code, ans = s.post("/talking-save", {"kit": KIT, "base": st["rev"], "page": "abcdefgh1234",
                                          "saved": {"shots": [{"a": 2, "b": 3, "ns": [1], "v": None, "from": 0, "spot": "oval", "pos": None, "me": None}]}})
     case("a spot that is none of the page's is refused whole by the save", code == 400 and s.state(KIT)["rev"] == st["rev"], (code, ans))
