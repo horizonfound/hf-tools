@@ -100,6 +100,8 @@ def tree(folder):
     out = {}
     for d, _dirs, files in os.walk(folder):
         for f in files:
+            if f.endswith("design.lock"):            # a lock another process holds can't be read on Windows
+                continue
             p = Path(d) / f
             out[str(p.relative_to(folder))] = hashlib.sha1(p.read_bytes()).hexdigest()
     return out
