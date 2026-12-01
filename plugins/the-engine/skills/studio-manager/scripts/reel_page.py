@@ -4359,8 +4359,11 @@ def relist_if_changed(kit):
             arrange.start_previews(kit)
             return True
         rows = arrange.sheet_rows(kit)
-        if not rows:
+        if not rows and not (kit_mod.is_single(rec) and has_list(kit, rows)):
             return False
+        # (a single post, v33: its list is a real list with no photo on it yet, so the first photos put into its
+        # Photos folder are numbered here like any later ones. Review, Nov 30: an empty list was always "nothing to
+        # compare", and photos added to a single post never showed up on any page.)
         folder = kit_mod.photos_dir(kit, rec)
         reel = _reel_module("reel")
         listed = {reel._photo_key(arrange.photo_name(x)) for x in rows}
@@ -8056,7 +8059,10 @@ def cmd_open(kit):
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in Your Content, so the page can't show it.")
         return 1
-    if not arrange.sheet_rows(kit):
+    if (not arrange.sheet_rows(kit) and is_single_kit(kit) and has_list(kit)
+            and not kit_mod.photo_files(kit_mod.photos_dir(kit))):
+        pass        # a single post with no photo (v33): nothing to number, and its page opens on its video alone
+    elif not arrange.sheet_rows(kit):
         # (the vault with no photo yet still opens: its list reads and is empty, and B-roll needs clips alone)
         if kit_mod.sheet(kit) != 0 or not has_list(kit):
             say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
@@ -8073,6 +8079,8 @@ def cmd_open(kit):
         return 2
     if not got["of"] and is_vault_kit(kit):
         say("No photos in the vault yet. A B-roll reel works from its video clips alone; the other kinds need photos first.")
+    elif not got["of"] and is_single_kit(kit):
+        say("A single post: one video and no photos. A B-roll reel works from its video alone; the other kinds need photos first.")
     else:
         say(f"{got['of']} photos in the shoot.")
     kind = reel_kind((as_reel(load(kit), None).get("saved")))

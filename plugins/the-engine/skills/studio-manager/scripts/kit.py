@@ -1856,6 +1856,8 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 # the Assistant; the folder buttons say what the Assistant's own folder opener answers (it knows when the window
 # opened behind this one), where hers says "The Photos folder is open in Finder."
 OUR_KIT_WORDS = {
+    # a single post's own page (v33, one_video.py: one video, no photos): its lede, in place of "this shoot"
+    "single_lede": "Everything you need to post this one video.",
     "singles": "{n} single photos sized for Instagram",
     "single": "1 single photo sized for Instagram",
     "cover": "The reel cover",
@@ -2738,8 +2740,15 @@ def build_page(kit):
                 f"<p class='sub'>{html.escape(sub)}</p>{strip}{status}" + ("<p class='went'></p>" if went else "")
                 + "</div>" + (f"<div class='words'>{wrds}</div>" if wrds is not None else "") + "</a>")
 
+    # A single post with no photo (v33, one_video.py): only its Reels card. The Carousel and Stories cards, the
+    # Photos folder's button and the photo-search line all need photos it has not got (review, Nov 30: the two
+    # designer links opened "This shoot isn't ready... say make posts from this shoot"). With photos in its list
+    # it is a post kit like any other and shows everything.
+    import arrange as _arrange
+    bare = is_single(rec) and not _arrange.sheet_rows(kit)
     # the Stories card is as it was: no words box and no queue step (no words for stories; they aren't on the grid)
     cards = (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,
+                  reel_sub, reel_strip, reel_status, steps_col("reel", bool(f["reel"])), went=True)) if bare else (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,
                   reel_sub, reel_strip, reel_status, steps_col("reel", bool(f["reel"])), went=True)
              + card("carousel", design_door(kit.name), KIT_WORDS["carousel"], "4:5", car_cta, car_sub,
                     car_strip, _status(html.escape(car_status), bool(slides)),
@@ -2772,7 +2781,7 @@ def build_page(kit):
 
     # her three buttons under the lede, and the line that says what happened; the queue is a page of this same server
     folders = (f"<p class='folders'><button class='go' type='button' data-sub=''>{html.escape(KIT_WORDS['open_kit'])}</button> "
-               f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> "
+               + ("" if bare else f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> ") +
                f"<a class='go' id='queueLink' href='/posting.html'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
@@ -2781,9 +2790,11 @@ def build_page(kit):
     # copy for fuller descriptions (photo_words.py). The page works the same without it.
     try:
         import photo_words
-        pw_html, pw_css, pw_tail = photo_words.page_parts(kit, rec)
+        pw_html, pw_css, pw_tail = ("", "", "") if bare else photo_words.page_parts(kit, rec)
     except Exception:  # noqa: BLE001
         pw_html, pw_css, pw_tail = "", "", ""
+    if bare:
+        lede = OUR_KIT_WORDS["single_lede"]
     if vp is not None:
         # her vault page has the strip where a shoot's page has its folder buttons (screenshot 03); the line
         # that says what a press did is inside the strip. #folderWent stays, empty, for the page's own script.

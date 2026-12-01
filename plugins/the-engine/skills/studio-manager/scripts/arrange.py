@@ -132,6 +132,22 @@ ORIGIN_ENFORCED = True
 
 CANT_FIND = "I can't find that shoot's posts. Is the drive plugged in?"
 NOT_READY = "This shoot isn't ready for this yet. Say \"make posts from this shoot\" to the Assistant first."
+# Ours, a draft: a single post (v33, one_video.py: one video, no photos) asked for a page that works from photos.
+# Never "say ... to the Assistant": there is nothing the chat could do about it.
+SINGLE_NO_PHOTOS = "This single post is one video and has no photos yet, so there is nothing to lay out here."
+
+
+def single_without_photos(kit):
+    """Is this a single post (its record's mark) whose numbered list has no photo? Then the pages that work from
+    photos (the pickers, the designers) say SINGLE_NO_PHOTOS, never "say make posts from this shoot"."""
+    try:
+        return kit_mod.is_single(kit_mod.load_rec(kit)) and not sheet_rows(kit)
+    except (OSError, ValueError):
+        return False
+
+
+def not_ready_words(kit):
+    return SINGLE_NO_PHOTOS if kit is not None and single_without_photos(kit) else NOT_READY
 CANT_REACH = "Could not reach the Assistant. Tell the Assistant in the chat instead."
 PHOTOS_CHANGED = "The photos in this shoot changed since this page opened."
 NEWER = "This order was changed somewhere else. Here's the newest."
@@ -1255,7 +1271,7 @@ def _get_state(handler, q):
         return _send_json(handler, {"ok": False, "words": NOT_READY}, 404)
     st = state_for_page(kit, piece) if sheet_rows(kit) else None
     if st is None:
-        return _send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return _send_json(handler, {"ok": False, "words": not_ready_words(kit)}, 404)
     _send_json(handler, st)
 
 
@@ -1267,7 +1283,7 @@ def _get_page(handler, q):
     piece = _one(q, "piece")
     rows = sheet_rows(kit)
     if piece not in PIECES or not rows:
-        return _send_page(handler, arrange_page.plain_page(NOT_READY))
+        return _send_page(handler, arrange_page.plain_page(not_ready_words(kit)))
     st = state_for_page(kit, piece)
     if st is None:
         return _send_page(handler, arrange_page.plain_page(NOT_READY))
@@ -1542,6 +1558,9 @@ def cmd_open(kit, piece):
     listed = kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
+        say("STOP: " + SINGLE_NO_PHOTOS)        # nothing to number: said plainly, never "couldn't number"
         return 1
     if not sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not sheet_rows(kit):

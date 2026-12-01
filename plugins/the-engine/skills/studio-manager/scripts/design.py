@@ -2533,7 +2533,7 @@ def _get_page(handler, q):
         return _send_page(handler, design_page.plain_page(CANT_FIND))
     st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else None
     if st is None:
-        return _send_page(handler, design_page.plain_page(NOT_READY))
+        return _send_page(handler, design_page.plain_page(arrange.not_ready_words(kit)))
     to_make = any(not x["have"] and not x["missing"] for x in st["photos"])
     if to_make:
         # a PC without Pillow, or a kit too deep in folders for a PC: said so, as the pickers say it, rather than
@@ -2567,7 +2567,7 @@ def _get_state(handler, q):
         return arrange._send_json(handler, {"ok": False, "why": "deep", "words": deep}, 409)
     st = state_for_page(kit, want if ID.fullmatch(want) else None, kind)
     if st is None:
-        return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return arrange._send_json(handler, {"ok": False, "words": arrange.not_ready_words(kit)}, 404)
     if want and not ID.fullmatch(want):
         st["fell_back"] = True
     arrange._send_json(handler, st)
@@ -3351,6 +3351,9 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
     listed = arrange.kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if arrange.single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
+        say("STOP: " + arrange.SINGLE_NO_PHOTOS)    # a single post with no photo: nothing to lay out, said plainly
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):

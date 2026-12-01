@@ -25,6 +25,15 @@ Create a reel box.
     safe to run twice: the same file picked again goes back to the single post it made (nothing copied again; asked
     for the other kind, the same single post gets the video in that page's folder too); a run cut off part way is
     finished by the next;
+    a run is tied to ITS folder, never to a folder of the same name: each run has an id, written into the folder's
+    own mark (.kit/single-post) from its first moment and into its record; a folder of that name that does not
+    carry the run's id (theirs was put in the Trash and another video of the same file name took the name) is
+    another video's single post, and this video gets one of its own. "Already in" also needs the copy there to be
+    the size the log noted, not only a file of that name;
+    the file is followed first: a link is resolved before any check, so what is checked is what would be copied;
+    a log that can't be read is never taken for an empty one: one that is there and can't be read right now stops
+    the run; a damaged one is kept aside (one-videos.damaged-<date>.json) and the version before
+    (one-videos.prev.json, kept at every write) is carried on from;
     a name that is taken (a shoot, or another video of the same name) never asks anything: the single post takes
     the name with a number after it;
     the record last: a folder without .kit/kit.json is not a post kit, so a run cut off leaves nothing a page opens.
@@ -40,6 +49,7 @@ a path: `kit` is the single post's folder name, `go` the page addresses for it.
 import argparse
 import json
 import os
+import secrets
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +65,7 @@ HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 JOB = HOME / "one-video-job.json"
 LOCK = HOME / "one-video.lock"
 LOG_NAME = "one-videos.json"            # in the Assistant folder's hidden .studio, beside new-shoots.json
+LOG_PREV = "one-videos.prev.json"       # the log as it was before the newest write
 MARK = "single"                         # the kit record's mark: {"single": true}
 MAKING = "single-post"                  # an empty file in the folder's .kit, from its first moment (posts.kits reads it)
 KINDS = ("talking", "clip")
@@ -89,6 +100,7 @@ WORDS = {
     "busy": "A video is being copied in right now. One moment.",
     "stopped": "The copy stopped before it finished. Nothing is lost; pick the same video again to finish.",
     "unread": "I can't read that single post's record right now, so nothing was changed. Try again in a moment.",
+    "log_unread": "I can't read my own notes about your single posts right now, so nothing was copied. Try again in a moment.",
 }
 
 
@@ -135,11 +147,13 @@ def refusal(h, src, kind):
     Checked before anything is written: not a file that is there; not a video the pages play; empty; one of the
     Assistant's own (in Your Content or its records: it already has a home). On a PC a talking reel can't be made
     yet, so nothing is copied for one."""
-    src = Path(src)
     try:
+        # followed first (review, Nov 30): a link named holiday.mov that points at a pdf, or at a video already in
+        # Your Content, was checked by the link's own name and place and then copied from what it points at
+        src = Path(src).expanduser().resolve()
         if not src.is_file():
             return "no_file"
-    except OSError:
+    except (OSError, RuntimeError):
         return "no_file"
     if src.suffix.lower() not in VIDEO_EXTS or src.name.startswith("."):
         return "not_video"
@@ -213,23 +227,97 @@ def log_path(h):
     return h / ".studio" / LOG_NAME
 
 
+def _log_file(p):
+    """One log file read strictly: ("ok", the log) | ("none", None) when it is not there | ("damaged", None) when it
+    is there and is not a log (empty, cut short, not ours). Raises OSError when it is there and can't be READ right
+    now: that is never "empty" (the vault's lesson)."""
+    p = Path(p)
+    try:
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return "none", None
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return "damaged", None
+    if not isinstance(d, dict) or not isinstance(d.get("runs"), list):
+        return "damaged", None
+    return "ok", d
+
+
+def _keep_damaged(p):
+    """A damaged log is kept beside the log under a dated name (a checked copy, never over a file), so nothing of
+    it is lost when the log is next written."""
+    p = Path(p)
+    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+    names = _listing(p.parent)
+    base = f"{Path(LOG_NAME).stem}.damaged-{stamp}"
+    cand, i = base + ".json", 2
+    while _listed(names, cand) is not None:
+        cand, i = f"{base} ({i}).json", i + 1
+    try:
+        raw = p.read_bytes()
+        with open(p.parent / cand, "xb") as f:
+            f.write(raw)
+    except OSError:
+        raise Trouble(WORDS["log_unread"])
+
+
 def read_log(h):
-    d = _json(log_path(h))
-    runs = d.get("runs") if isinstance(d.get("runs"), list) else []
-    return {"runs": [r for r in runs if isinstance(r, dict) and isinstance(r.get("kit"), str) and isinstance(r.get("copies"), list)]}
+    """The log of every run. Not there yet: no runs. There and can't be read right now: the run stops, nothing is
+    written (review, Nov 30: it was taken for an empty log and written over, so every earlier run was forgotten
+    and a video picked again made a second single post). Damaged: kept aside under a dated name, and the version
+    before carries on (it is at most one write behind)."""
+    try:
+        state, d = _log_file(log_path(h))
+        if state == "ok":
+            pass
+        else:
+            if state == "damaged":
+                _keep_damaged(log_path(h))
+            pstate, d = _log_file(log_path(h).with_name(LOG_PREV))
+            if pstate != "ok":
+                d = {"runs": []}
+            if state == "damaged":
+                _write_whole(log_path(h), d)        # the damaged one is kept aside; the log is a log again
+    except OSError:
+        raise Trouble(WORDS["log_unread"])
+    return {"runs": [r for r in d["runs"] if isinstance(r, dict) and isinstance(r.get("kit"), str) and isinstance(r.get("copies"), list)]}
 
 
 def write_log(h, log):
-    _write_whole(log_path(h), log)
+    """Whole or not at all, and the log as it was is kept beside it (one-videos.prev.json) when it was a good one."""
+    p = log_path(h)
+    try:
+        state, was = _log_file(p)
+    except OSError:
+        raise Trouble(WORDS["log_unread"])
+    if state == "ok" and was != log:
+        _write_whole(p.with_name(LOG_PREV), was)
+    _write_whole(p, log)
     try:
         posts.hide(h / ".studio")
     except Exception:  # noqa: BLE001
         pass
 
 
+def folder_run(kit):
+    """The id of the run that made this folder: its own mark (.kit/single-post, written before anything else is in
+    the folder), else its record. "" when it carries none."""
+    try:
+        got = (Path(kit) / ".kit" / MAKING).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        got = ""
+    if not got:
+        got = _json(Path(kit) / ".kit" / "kit.json").get("run")
+    return got if isinstance(got, str) else ""
+
+
 def earlier_run(h, src, log):
-    """The run that made a single post from this very file before, when its single post is still in Your Content
-    (the exact name in the listing, a real folder). Newest first."""
+    """The run that made a single post from this very file before, when ITS single post is still in Your Content:
+    the exact name in the listing, a real folder, and the folder carries this run's id (review, Nov 30: a folder
+    of the same name was enough, so after theirs went to the Trash and another IMG_7.MOV took the name, picking the
+    first again "went back" to the other video's single post). Newest first."""
     content = h / posts.CONTENT_NAME
     names = _listing(content)
     where = str(Path(src).resolve())
@@ -237,10 +325,29 @@ def earlier_run(h, src, log):
         if not this_computer.same_place(run.get("from", ""), where):
             continue
         spelled = _listed(names, run["kit"])
-        if spelled is not None and (content / spelled).is_dir() and not (content / spelled).is_symlink():
-            run["kit"] = spelled
-            return run
+        if spelled is None or not (content / spelled).is_dir() or (content / spelled).is_symlink():
+            continue
+        if not isinstance(run.get("id"), str) or not run["id"] or folder_run(content / spelled) != run["id"]:
+            continue                    # a folder of that name, and not the one this run made
+        run["kit"] = spelled
+        return run
     return None
+
+
+def _copy_there(into, entry):
+    """Is this entry's copy in the folder: a file of that exact name, and the size the log noted for it?"""
+    if not isinstance(entry.get("dst"), str):
+        return None
+    spelled = _listed(_listing(into), entry["dst"])
+    if spelled is None:
+        return None
+    try:
+        f = Path(into) / spelled
+        if f.is_symlink() or not f.is_file() or f.stat().st_size != entry.get("size"):
+            return None
+    except OSError:
+        return None
+    return spelled
 
 
 def _same_file(entry, st):
@@ -335,8 +442,8 @@ def make(file, kind, progress=None):
     in_already = False
     if old:
         e = next((c for c in old["copies"] if isinstance(c, dict) and c.get("as") == kind), None)
-        in_already = bool(e and e.get("done") and _same_file(e, st) and isinstance(e.get("dst"), str)
-                          and _listed(_listing(h / posts.CONTENT_NAME / old["kit"] / folder), e["dst"]) is not None)
+        in_already = bool(e and e.get("done") and _same_file(e, st)
+                          and _copy_there(h / posts.CONTENT_NAME / old["kit"] / folder, e) is not None)
     if not in_already:
         _room(h if there else h.parent, st.st_size)
     h, made_home = new_shoot.ensure_home()
@@ -352,7 +459,7 @@ def make(file, kind, progress=None):
         kit = content / folder_name
         if this_computer.WINDOWS and kit_mod._kit_too_long(kit):
             raise Trouble(WORDS["too_deep"])
-        run = {"from": str(src), "picked": src.name, "kit": folder_name, "name": name, "date": when[:10],
+        run = {"id": secrets.token_hex(8), "from": str(src), "picked": src.name, "kit": folder_name, "name": name, "date": when[:10],
                "started": datetime.now().isoformat(timespec="seconds"), "status": "copying", "copies": []}
         log["runs"].append(run)
         say(f"A single post: \"{folder_name}\" from {src.name}.")
@@ -376,9 +483,25 @@ def make(file, kind, progress=None):
     if not entry.get("done"):
         entry.update(size=st.st_size, mtime_ns=st.st_mtime_ns)
     write_log(h, log)                               # the plan first, before a byte is copied
+    if not kit.exists():
+        # the folder is made HERE, by this run: under a hidden name of the run's own first, with its mark (the run's
+        # id) inside, then given its name in one step. So a folder of this name never exists without its mark: until
+        # its record is written (last) no list of shoots takes it for a shoot, and no other run takes it for its own.
+        # The name was read free from the exact listing under the lock; a rename onto a folder with anything in it
+        # is refused by the computer itself.
+        making = content / f".single-post-{run['id']}"
+        try:
+            (making / ".kit").mkdir(parents=True, exist_ok=True)
+            (making / ".kit" / MAKING).write_text(run["id"], encoding="utf-8")
+            if _listed(_listing(content), run["kit"]) is not None:
+                raise FileExistsError(run["kit"])
+            os.rename(making, kit)
+        except OSError as ex:
+            raise Trouble(WORDS["held"].format(why=posts.could_not(ex)))
+    elif folder_run(kit) != run["id"]:
+        raise Trouble(WORDS["unread"])              # never into a folder this run did not make
     (kit / ".kit").mkdir(parents=True, exist_ok=True)
-    try:                                            # the folder's own mark, before anything else is in it: until its
-        (kit / ".kit" / MAKING).touch()             # record is written (last), no list of shoots takes it for a shoot
+    try:
         posts.hide(kit / ".kit")
     except OSError:
         pass
@@ -386,7 +509,7 @@ def make(file, kind, progress=None):
         (kit / sub).mkdir(parents=True, exist_ok=True)
     aside = kit / ".kit" / "copies-set-aside"
     spelled = _listed(_listing(into), entry["dst"])
-    if entry.get("done") and spelled is not None:
+    if entry.get("done") and _copy_there(into, entry) is not None:
         pass                                        # copied and checked before, and the video has not changed: left as it is
     else:
         progress(state="working", words=WORDS["working"])
@@ -424,7 +547,7 @@ def make(file, kind, progress=None):
             rec["single_as"] = kind
         kit_mod.update_rec(kit, note)
     else:                                           # the record last: without it the folder is no post kit at all
-        kit_mod.save_rec(kit, {"name": run["name"], "date": run["date"], "folder": run["kit"], MARK: True, "source": "one-video",
+        kit_mod.save_rec(kit, {"name": run["name"], "date": run["date"], "folder": run["kit"], MARK: True, "source": "one-video", "run": run["id"],
                                "picked_from": run["picked"], "single_as": kind, "photos": [],
                                "made": datetime.now().isoformat(timespec="seconds")})
     run["status"] = "done"
