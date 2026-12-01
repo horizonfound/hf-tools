@@ -80,6 +80,8 @@ HERS_NOT_OURS = {
     # her v30 (Nov 21, pages/home-new-look.html): the hello lost its corner link, and Watch its arrow
     "↻ Another hello": "gone in her v30 (it was for her to flip through samples, not for customers)",
     "▶ Watch": "her v30 reads Watch",
+    # her v34 (Nov 30): Captions is off the home page; the line under the heading lost "and captions"
+    "Turn your shoot into reels, carousels, stories, and captions.": "her v34 reads: Turn your shoot into reels, carousels, and stories.",
 }
 
 
@@ -114,6 +116,10 @@ class World:
         self.pretend = work / "faces-pretend.json"
         self.env = dict(os.environ, STUDIO_HOME=str(self.home), STUDIO_TODAY=TODAY, PYTHONIOENCODING="utf-8",
                         ASSISTANT_TEST_OPEN="front", STUDIO_CARD_FOR_TESTS="EOS_DIGITAL:233", FACES_PRETEND=str(self.pretend))
+        # (her v34 ships starter photos in the plugin's samples folder: a test that does not ask for them reads an
+        # empty folder of its own instead, so "no post kits" here still means grey placeholders)
+        self.env.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(work / "no-samples"))
+        os.environ.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(work / "no-samples"))
 
     def build(self):
         for name, n in (("Hannah", 8), ("Katie Austin Maternity", 14)):
@@ -352,16 +358,19 @@ def check_page_words(w, home):
     case("her four cards, posts first (v29): posts, the posting queue, then backing up and the editing queue", -1 not in order and order == sorted(order), order)
     case("the numbered steps, Your workflow and the three old button labels are gone (v29)",
          not any(("¦" + x + "¦") in shown for x in ("Your workflow", "Back up →", "Open my editing queue →", "Make posts →")) and "Start wherever you are" not in page and "flow4" not in page and "class='k'" not in page)
-    for line in ("See all my post kits →",
+    # (her v34, Nov 30: "See all my post kits →" is gone, the Post kits tile does its job; the line under the heading
+    # reads "..., carousels, and stories.")
+    for line in ("Post kits",
                  "Copies your card to your drive, checks every photo, and sorts it into shoots.", "The shoots you need to edit and when they're due.",
-                 "Turn your shoot into reels, carousels, stories, and captions.", "Your posts ready to go, and how your grid will look.",
+                 "Turn your shoot into reels, carousels, and stories.", "Your posts ready to go, and how your grid will look.",
                  "Open my posting queue →", "Open my Assistant folder"):
         case("her words: %s" % line, ("¦" + line + "¦") in shown, line)
     case("gone by her v30: Another hello, the heading Also in your Assistant, the Newest box",
          not any(x in page for x in ("Another hello", "Also in your Assistant", "Newest:", "id='again'", "id='n3'")))
     case("each step where hers sends it: the Back up a card box on this page (her v31) with See all my backups as its link, the editing queue (a button), its own screen, the posting queue",
          "id='s1' data-item='backup' role='button'" in page and "<a class='seeall' id='seeAll' href='/backups'>" in page and "<button class='row' id='s2' data-item='queue'" in page
-         and "id='kitsBtn' data-item='posts' href='/make-posts'" in page and "id='s4' data-item='posting' href='/posting.html'" in page)
+         and "id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in page and "kitsBtn" not in page
+         and "id='s4' data-item='posting' href='/posting.html'" in page)
     case("the bar: the name, the date, Open my Assistant folder; no Today list, no welcome paragraphs, no folder card",
          "<span class='when' id='when'>Tuesday, November 17</span>" in page and "id='folder' data-item='folder'" in page
          and not re.search(r"Welcome to your|class='todayl'|item minor|Your workflow, step by step", page))
@@ -418,7 +427,9 @@ def check_page_words(w, home):
     case("her v28 hello's reminder lines are gone from ours (her v30: the hello only lifts them up)", not any(r in page for r in reminders) and "hellos(F" not in ours_js,
          [r for r in reminders if r in page])
     script = raw.split("<script>", 1)[1]
-    gone_v30 = ("No post kits yet", "Start with any finished shoot")       # the Newest box's lines: gone in her v30
+    # the Newest box's lines: gone in her v30. "post kit" is her script's count word for that same box ("1 post kit");
+    # it only ever matched ours through the button's words, which went in her v34.
+    gone_v30 = ("No post kits yet", "Start with any finished shoot", "post kit")
     lost = sorted(p for p in pieces(script) if p not in ours_pieces and p not in gone_v30 and not any(x in p for x in code_bits + ("img src", "<i>", "wrapped.html")))
     case("every line her page's script writes in the boxes and the recap card is in ours", not lost, lost[:8])
 
@@ -460,7 +471,7 @@ def check_boxes(w, home):
     late = home.page_html()
     case("... red when it is late", "<i class='dot red'></i>" in box(late, 2) and "<small class='late'>" in box(late, 2))
     at(TODAY)
-    case("step 3: no box beside See all my post kits (her v30: no Newest line)", "id='n3'" not in page and "Newest" not in page and f["newest"]["short"] == "Katie Austin Maternity")
+    case("step 3: no Newest box (her v30), and no See all my post kits button for it to sit beside (her v34)", "id='n3'" not in page and "Newest" not in page and f["newest"]["short"] == "Katie Austin Maternity")
     case("step 4: today's post with its picture, and the one that missed its day (red)",
          box_words(page, 4) == ["Today: Katie’s reel", "The beach day single post is late too"] and "<img src='/posting-thumbs/p5.jpg' alt=''>" in box(page, 4)
          and "<small class='late'>" in box(page, 4), box_words(page, 4))

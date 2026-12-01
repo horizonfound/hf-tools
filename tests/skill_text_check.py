@@ -610,7 +610,10 @@ def check_whole_build():
     base = read(SCRIPTS / "home_base.py")
     cards = re.findall(r'"s3_p": "([^"]+)"', read(SCRIPTS / "home.py")) + re.findall(r'"m_lede": "([^"]+)"', base)
     case("the home base's Make posts card and screen promise no captions that 'sound like you' or are 'written the way you write'",
-         len(cards) == 2 and not any(banned.search(c) for c in cards) and all("captions" in c for c in cards), cards)
+         len(cards) == 2 and not any(banned.search(c) for c in cards)
+         # (her v34, Nov 30: Captions is off the HOME PAGE, so its line under the heading names none; the post kits
+         # screen's own line still does, since the words page stays in the post kit)
+         and "caption" not in cards[0] and cards[0] == "Turn your shoot into reels, carousels, and stories." and "captions" in cards[1], cards)
     case("... and name what the kit makes, in her words (v26)",
          len(cards) == 2 and all(all(w in c for w in ("reels", "carousels", "stories")) for c in cards))
     # (Nov 17, Nicole's v27 section 8) the Make posts screen says what a post kit is, and its third step happens inside the kit
@@ -642,7 +645,7 @@ def check_whole_build():
          and "use the Select the folder button on the Make posts screen" in flat("on-a-pc.md")
          and not re.search(r"home page's \"Select the folder|Select the folder button on the home page", flat("photos-in.md") + flat("on-a-pc.md")))
     # a press on step 1 or 3 opens a screen that also lists backups and kits: it may be someone only looking
-    case("hello.md: a press on See all my post kits may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
+    case("hello.md: a press on the Post kits tile (See all my post kits before her v34) may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
          "may only be someone looking" in flat("hello.md") and "answer what they asked, say nothing about the press, and run `home.py seen`" in flat("hello.md")
          and "may only be someone looking" in re.sub(r"\s+", " ", read(SM / "SKILL.md")))
     # the PC's "what can't you do" list names reminders, and the PC part points at the reminder section
@@ -1923,8 +1926,10 @@ def check_create_tiles():
     for line in ("Which shoot do you want to make it from?", "Pick the folder with your finished photos", "Mix photos and clips from all your shoots",
                  "Start with a shoot: pick the folder with your finished photos.", "Search your shoots"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
-    case("hello.md says where each tile lands", all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer",
-                                                                         "Stories to the stories designer", "Captions to the words page")))
+    case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing)",
+         all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer", "Stories to the stories designer",
+                                  "four photo tiles: Reels, Carousels, Stories, Post kits", "it just opens the post kits screen"))
+         and "Captions to the words page" not in hello and '"t_kits": "Post kits"' in home and "t_captions" not in home)
     case("hello.md and photos-in.md say + A new shoot copies, never moves, and lands on the page they tapped",
          "copied and checked, never moved" in hello and "not on the post kit" in hello and "the folder they picked is only read" in photos)
     case("photos-in.md's by-hand line is a command new_shoot.py has", '`python3 <scripts>/new_shoot.py make "<folder>"`' in photos and 'add_parser("make"' in ns)
@@ -2001,7 +2006,8 @@ def check_chat_no_reminders():
     case("home.py's hello words for getting-started and regular no longer ask for the day's rundown, and say never what is due",
          "The day in" not in hw and hw.count("never what is due") + hw.count("Never what is due") == 2, hw)
     case("the core no longer counts a tile press among presses that may only be someone looking (tiles never reach pending)",
-         "See all my post kits or a tile may only be" not in skill and "a press on See all my post kits may only be someone looking" in skill
+         "See all my post kits or a tile may only be" not in skill and "a press on the Post kits tile may only be someone looking" in skill
+         and "a press on See all my post kits may only be" not in skill   # (her v34, Nov 30: that button is the Post kits tile now)
          and "Back up a card or See all my post kits may only be someone looking" not in skill)
     case("posting-queue.md says the grid shows up to 12 posts in four rows (not 12 to 15, not five rows)",
          "12 to 15 posts" not in pq and "up to five rows" not in pq and "up to 12 posts show at once, four rows" in pq
@@ -2156,8 +2162,49 @@ def check_backup_box_nov23():
          "Back up a card screen" not in hello and "**What the Your backups screen says about a backup" in hello)
 
 
+def check_home_v34():
+    """The home page after Nicole's v34 and v32 section 3 (Nov 30): what the parts say, held to the code."""
+    print("\nThe home page, her v34 and v32: the first hello, Post kits, her starter photos, photos they chose (Nov 30)")
+    hello, photos, pc, where = (read(SM / "parts" / n) for n in ("hello.md", "photos-in.md", "on-a-pc.md", "where-things-live.md"))
+    home, hl, hp, sm = (read(SCRIPTS / n) for n in ("home.py", "hello_lines.py", "home_photos.py", "samples.py"))
+    heading = re.search(r'FIRST_HEADING = "([^"]+)"', hl).group(1)
+    under = re.search(r'FIRST_LINE = "([^"]+)"', hl).group(1)
+    case("hello.md says the first hello's two lines exactly as the page says them, for everyone",
+         heading == "Hi! I\u2019m your Assistant." and under == "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."
+         and f'"{heading}"' in hello and f'"{under}"' in hello and "the same two lines for everyone" in hello
+         and "and I\u2019m so glad you\u2019re here.\", with no greeting over it" not in hello)
+    case("hello.md says the line under the heading as the page has it, and that the button under the tiles is gone",
+         '"Turn your shoot into reels, carousels, and stories."' in hello and '"s3_p": "Turn your shoot into reels, carousels, and stories."' in home
+         and "no button under the tiles" in hello and "s3_see" not in home and "s3_create" not in home)
+    case("hello.md says Captions is off the home page only: the post kit's own words page still has Your words",
+         "there is no Captions tile" in hello and "only the home page stopped offering them" in hello and "Your words" in hello)
+    case("hello.md's chat hellos name the three tiles that make something, never Captions",
+         hello.count("Click Reels (or Carousels or Stories) on the page") + hello.count("click Reels (or Carousels or Stories) on the page") == 3
+         and "Click Reels, Carousels or Stories on the page" in hello and "Stories or Captions" not in hello)
+    case("a press on Post kits is kept as posts in the code, and hello.md and the core say so",
+         'TILE_KITS_ITEM = "posts"' in home and "the Post kits tile (which took the place of the See all my post kits button on Nov 30) is recorded as posts" in hello
+         and "A press on the Post kits tile may only be someone looking" in hello)
+    case("photos-in.md and on-a-pc.md name the tiles as they are now", "Reels, Carousels or Stories; since Nov 30 there is no Captions tile" in photos
+         and "Reels, Carousels, Stories and, since Nov 30, Post kits" in pc)
+    case("hello.md says the home photos are the ones they chose, a new set about every three hours, and that there is no picker on purpose",
+         "the ones they already chose" in hello and "about every three hours" in hello and "SET_HOURS = 3" in hp and "There is no picker for these, on purpose" in hello
+         and "home_photos.py show" in hello and 'if args[:1] != ["show"]' in hp)
+    case("where-things-live.md names the kept set and its earlier version, and says a post kit's records are only read",
+         "`~/.studio/home-photos.json`" in where and "`home-photos.prev.json`" in where and "never written there" in where
+         and 'STATE = HOME / "home-photos.json"' in hp and 'STATE_PREV = HOME / "home-photos.prev.json"' in hp)
+    case("hello.md and where-things-live.md say the starter photos ship now, framed by Nicole (no more 'none ship yet')",
+         "none ship yet" not in hello and "five starter photos" in hello and "five starter photos" in where and "`samples.json`" in where and 'LAYOUT = "samples.json"' in sm)
+    names = sorted(x.name for x in (SM / "samples").iterdir())
+    case("... and they are in the plugin: her five photos, her samples.json, the README", names == ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg", "README.txt", "samples.json"], names)
+    come = re.search(r'"come_back": "([^"]+)"', read(SCRIPTS / "first_look.py")).group(1)
+    reel_skill = read(SM.parent / "assistant-make-a-reel" / "SKILL.md")
+    case("the report's come-back line names the three tiles that make something, and the backup part, the part after the report and the reel skill say it word for word",
+         come == "When your edits are done, come back to your home base and click Reels, Carousels or Stories."
+         and all(come in t for t in (read(SM / "parts" / "backup.md"), read(SM / "parts" / "after-the-report.md"), reel_skill)))
+
+
 def main():
-    for fn in (check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole):
         try:

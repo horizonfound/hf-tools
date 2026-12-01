@@ -10,8 +10,9 @@ real kit, no /Volumes, no window on the screen):
     no button, no "Another hello"; the words as text, never markup;
   * one hello photo, the kit's 1600 px copy (size=l), a wide favorite first, never the photo itself, never a path;
   * Turn your shoots into posts (into posts in her accent), her line, four photo tiles Reels / Carousels / Stories /
-    Captions, each with data-make (reel, carousel, stories, captions), each a photo from a different shoot when
-    there are shoots enough, none the photo the hello opens on; See all my post kits alone (no Newest line);
+    Post kits (her v34, Nov 30: Captions is off the home page; the three that make something have data-make, Post
+    kits opens the post kits screen itself), each a photo from a different shoot when there are shoots enough,
+    none the photo the hello opens on; nothing under the tiles (her v34: no See all my post kits button);
   * My posting queue on the left with the last three posts of their grid ("Your grid, newest first"), Back up a
     card and My editing queue stacked on the right, each on its light card; the recap card on her tan;
   * her look: Helvetica, warm paper, black words, one accent, square corners, a thin black line under the bar, and
@@ -19,8 +20,8 @@ real kit, no /Volumes, no window on the screen):
   * in a HIDDEN Chrome at 1440 x 900: all of the above on the screen, the page fitting about one laptop screen,
     a tile's press asking which shoot and recorded for the chat, phone width (375 and 336) with no
     sideways scroll, reduced motion (the photo never changes), and a brand-new Assistant (grey placeholders);
-  * Nicole's Nov 22 decisions: the very first hello is her one line alone ("Hi! I'm your Assistant, and I'm so glad
-    you're here.", no greeting over it); a tile's press is recorded as "tile", which `home.py pending` leaves out
+  * the first hello is her two lines for everyone (her v34: "Hi! I'm your Assistant." over "I'm so glad you're
+    here. I can't wait to get started with you."); Nicole's Nov 22 decisions: a tile's press is recorded as "tile", which `home.py pending` leaves out
     (no first-time explanation in the chat) and the hello stage counts as posts started; the four tiles put the
     faces' middle about 30% from the top, above the word (her v31 section 7), and a photo whose faces can't be
     brought there gives way to the next photo with a face; the hello keeps its faces in the middle.
@@ -55,8 +56,11 @@ import nicole_nov22  # noqa: E402  Nicole, Nov 22: everything is the Assistant
 
 TODAY = v28.TODAY
 A, B = v28.A, v28.B
-MAKES = ["reel", "carousel", "stories", "captions"]
-TILE_WORDS = ["Reels", "Carousels", "Stories", "Captions"]
+# Her v34 (Nov 30): Captions is off the home page; the fourth tile is Post kits, which makes nothing (no data-make)
+# and opens the post kits screen; the See all my post kits button under the tiles is gone.
+MAKES = ["reel", "carousel", "stories"]
+TILE_WORDS = ["Reels", "Carousels", "Stories", "Post kits"]
+HERS_GONE_V34 = ("Turn your shoot into reels, carousels, stories, and captions.", "See all my post kits &rarr;", "'Captions'")
 # words that would make the hello a reminder (her section 3: "it's not a reminder header")
 REMINDERS = ("waiting", "late", "due", "pressure", "card", "Still up", "Late-night", "left ready", "back up", "queue", "Psst", "Heads up", "Today’s the day", "goes out today")
 
@@ -129,6 +133,7 @@ class Kits:
 # ---------------------------------------------------------------- what the server draws
 
 def check_page(w, home):
+    import home_base
     v28.at(TODAY, "EOS_DIGITAL:233")
     f = home.facts()
     page = home.page_html()
@@ -162,18 +167,28 @@ def check_page(w, home):
     # Turn your shoots into posts and the tiles
     s3 = part(page, "<section id='s3'>", "</section>")
     case("Turn your shoots into posts, 'into posts' the accent word, and her line", "<h1 class='big'>Turn your shoots <em>into posts</em></h1>" in s3
-         and "<p class='sub'>Turn your shoot into reels, carousels, stories, and captions.</p>" in s3)
+         and "<p class='sub'>Turn your shoot into reels, carousels, and stories.</p>" in s3 and "caption" not in s3.lower())
     makes = re.findall(r"data-make='(\w+)'", s3)
-    case("four photo tiles, Reels, Carousels, Stories, Captions, each with data-make (what stage C opens)",
+    case("four photo tiles, Reels, Carousels, Stories, Post kits (her v34: no Captions); the three that make something have data-make",
          makes == MAKES and flat(part(s3, "id='tiles'>", "</div>")) == TILE_WORDS, (makes, flat(part(s3, "id='tiles'>", "</div>"))))
-    case("... each a link to the post kits screen (a saved copy, a new tab), its press asking which shoot and recorded as a tile press (Nov 22; See all my post kits stays posts)",
-         s3.count("class='tl' href='/make-posts'") == 4 and s3.count("data-item='tile'") == 4 and s3.count("data-item='posts'") == 1)
+    case("... each a link to the post kits screen (a saved copy, a new tab); the three ask which shoot and are recorded as a tile press (Nov 22)",
+         s3.count("class='tl' href='/make-posts'") + s3.count("class='tl' id='kitsTile' href='/make-posts'") == 4 and s3.count("data-item='tile'") == 3)
+    case("... Post kits is the plain link to the post kits screen: no data-make (it asks no shoot), its press kept as posts, as the button it replaced",
+         "<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='posts' aria-label='Post kits: every post kit you have, and how to make one'><img alt=''><b>Post kits</b></a>" in s3
+         and s3.count("data-item='posts'") == 1 and home.TILE_KITS_ITEM == "posts")
+    case("... the label is one word in her words list, so a rename is one edit", home.WORDS.get("t_kits") == "Post kits" and "t_captions" not in home.WORDS
+         and page.count(">Post kits<") == 1)
+    case("... the tiles' script opens the which-shoot box only for a tile that makes something", "document.querySelectorAll('#tiles .tl[data-make]').forEach(t => t.addEventListener('click'" in page)
     tiles = data["tiles"]
     case("... a photo from a different shoot for each pair of neighbours (two shoots: they take turns)", [t.get("kit") for t in tiles] == [B, A, B, A], [t.get("kit") for t in tiles])
     used = [(t["kit"], c["n"]) for t in tiles for c in t["cands"]]
     case("... no tile offers a photo another tile offers, nor the photo the hello opens on", len(used) == len(set(used)) and (hp[0]["kit"], hp[0]["n"]) not in used, used)
-    case("See all my post kits alone: no Newest line, no box beside it", "<div class='go-row'><a class='btn solid' id='kitsBtn' data-item='posts' href='/make-posts'>See all my post kits →</a></div>" in s3
-         and "Newest" not in page and "id='n3'" not in page)
+    case("her v34: no See all my post kits / Create your post kits button under the tiles (the tile does its job); still no Newest line",
+         "kitsBtn" not in page and "go-row" not in page and "See all my post kits" not in page and "Create your post kits" not in page
+         and s3.rstrip().endswith("</a></div>") and "Newest" not in page and "id='n3'" not in page
+         and "s3_see" not in home.WORDS and "s3_create" not in home.WORDS)
+    case("her v34: no Captions on the home page a photographer sees (the Create box's unused words are drawn hidden, never shown)",
+         "Captions" not in page.split("<body", 1)[1].split("<div class='mk'", 1)[0] and ">Captions<" not in page)
     # the cards
     pq = part(page, "<a class='pq' id='s4'", "</a>")
     case("My posting queue: her words, what is going on, the little row of their grid with her line",
@@ -193,7 +208,6 @@ def check_page(w, home):
     case("no serif, no em dash, never Claude, nothing from the internet", "Fraunces" not in page and "serif" not in page.replace("sans-serif", "") and "—" not in page
          and "claude" not in page.lower() and "https://" not in page and "http://" not in page and "<link" not in page)
     case("none of her test-only lines (Preview of a look, Trying ideas, samples links)", not re.search(r"Preview of a look|Trying ideas|samples\.html|try 1|home=test|8790|8799", page))
-    import home_base
     other = home_base.backups_html() + home_base.make_posts_html()
     case("the look is the home page's alone: the other screens keep look.py's", "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other)
     # no post kits: grey placeholders
@@ -201,8 +215,9 @@ def check_page(w, home):
         f0 = home.facts()
         p0 = home.page_html()
     d0 = json.loads(part(p0, "id='facts'>", "</script>"))
-    case("a brand-new Assistant (no post kits): the hello and the tiles are grey placeholders with nothing to load, Create your post kits",
-         d0 == {"hello_photos": [], "tiles": [], "samples": None} and p0.count("class='tl'") == 4 and "Create your post kits →" in p0 and "--placeholder:#D3CDC4" in p0, d0)
+    case("a brand-new Assistant (no post kits, no sample photos): the hello and the tiles are grey placeholders with nothing to load; Post kits still opens the post kits screen, which says how to make one",
+         d0 == {"hello_photos": [], "tiles": [], "samples": None} and p0.count("class='tl'") == 4 and "id='kitsTile' href='/make-posts'" in p0 and "--placeholder:#D3CDC4" in p0
+         and "Select the folder with your finished photos" in home_base.make_posts_html(), d0)
     case("... and the hello still says hello", f0.get("hello") is None or len(flat(part(p0, "<h2", "</h2>"))) >= 1)
     # a tile's press, for the chat (Nov 22): left out of pending; the hello stage counts it as posts started
     jp = home.JOURNEY
@@ -222,9 +237,9 @@ def check_page(w, home):
         elif jp.exists():
             jp.unlink()
     case("a tile's press is kept as tile, and pending leaves it out (no first-time explanation in the chat)", pend == [], pend)
-    case("... while See all my post kits (posts) still shows in pending, as before", [x["item"] for x in pend2] == ["posts"] and pend2[0]["first_time"], pend2)
+    case("... while Post kits (posts, as See all my post kits was) still shows in pending, as before", [x["item"] for x in pend2] == ["posts"] and pend2[0]["first_time"], pend2)
     case("... and the hello counts a tile's press as posts started", "posts" in before["not_tried"] and "posts" not in after["not_tried"], (before, after))
-    # the very first hello (Nicole, Nov 22): her one line alone, nothing stacked over it
+    # the first hello (Nicole's v34, Nov 30): her two lines, the heading and the line under it, for everyone
     import hello_lines
     saved = hello_lines.STATE.read_bytes() if hello_lines.STATE.exists() else None
     real_gather = hello_lines.gather
@@ -238,11 +253,13 @@ def check_page(w, home):
         hello_lines.gather = real_gather
         if saved is not None:
             hello_lines.STATE.write_bytes(saved)
-    only = "Hi! I\u2019m your Assistant, and I\u2019m so glad you\u2019re here."
     h1 = part(p1, "<section class='hello'", "</section>")
-    case("the very first hello: only her line, as the heading, with no greeting over it and no line under it (Nov 22)",
-         flat("<h2" + part(h1, "<h2", "</h2>") + "</h2>") == [only] and "<p>" not in part(h1, "<div class='tx'>", "</div>") and "data-only=1" in h1
-         and "Nicole" not in h1, flat("<x" + h1))
+    case("the first hello: 'Hi! I\u2019m your Assistant.' as the heading and her line under it, the same for everyone (her v34, section 1)",
+         "<div class='tx'><h2 id='hi'>Hi! I\u2019m your Assistant.</h2><p>I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you.</p></div>" in h1
+         and "data-only=1" in h1 and "Nicole" not in h1 and "<em>" not in h1, flat("<x" + h1))
+    case("... in her look: the heading in bold up to 40 px (39 px at her 1313 px wide), the line under it regular at 15 px",
+         ".hello h2{margin:0;font:700 clamp(26px,3vw,40px)/1.04 var(--sans)" in p1 and ".hello p{margin:.4rem 0 0;font-size:15px;color:#fff" in p1
+         and abs(1313 * .03 - 39) < 1)
     case("... and a reload keeps it", part(p2, "<section class='hello'", "</section>") == h1)
     # her mock-up's words
     hers = her_mock()
@@ -250,10 +267,15 @@ def check_page(w, home):
         skip("her words compared with her mock-up: her v30 handoff is not on this computer")
         return
     raw = nicole_nov22.read(hers)   # Nicole, Nov 22: everything is the Assistant
-    for t in ("Turn your shoots <em>into posts</em>", "Turn your shoot into reels, carousels, stories, and captions.", "Your grid, newest first", "See all my post kits &rarr;",
+    # (her v30 mock-up still has "..., stories, and captions.", the Captions tile and See all my post kits: all three
+    # went in her v34, so they are no longer compared; HERS_GONE_V34 names them and holds that they are off our page)
+    for t in ("Turn your shoots <em>into posts</em>", "Your grid, newest first",
               "Your posts ready to go, and how your grid will look.", "Open my posting queue &rarr;", "Copies your card to your drive, checks every photo, and sorts it into shoots.",
-              "The shoots you need to edit and when they're due.", ">Watch<", "Open my Assistant folder", "'Reels', 'Carousels', 'Stories', 'Captions'", "#D9603A", "#EDEAE4", "#F5F3EF", "#DED8CD", "#6E6A64"):
-        case("hers and ours: %s" % html_mod.unescape(t), t in raw and (html_mod.unescape(t).replace("'Reels', 'Carousels', 'Stories', 'Captions'", "Captions") in html_mod.unescape(page)), t)
+              "The shoots you need to edit and when they're due.", ">Watch<", "Open my Assistant folder", "#D9603A", "#EDEAE4", "#F5F3EF", "#DED8CD", "#6E6A64"):
+        case("hers and ours: %s" % html_mod.unescape(t), t in raw and (html_mod.unescape(t) in html_mod.unescape(page)), t)
+    seen = html_mod.unescape(page.split("<body", 1)[1].split("<div class='mk'", 1)[0])
+    for t in HERS_GONE_V34:
+        case("hers in v30, gone by her v34: %s" % html_mod.unescape(t), t in raw and html_mod.unescape(t) not in seen, t)
 
 
 # ---------------------------------------------------------------- the page in a browser
@@ -311,12 +333,14 @@ def check_browser(c, w, shot):
              "srcs: el.map(x => x.querySelector('img').getAttribute('src')), color: getComputedStyle(el[0].querySelector('b')).color, font: getComputedStyle(el[0].querySelector('b')).fontFamily, "
              "weight: getComputedStyle(el[0].querySelector('b')).fontWeight, faces: el.map(x => x.querySelector('img').dataset.faces), tops: el.map(x => Math.round(x.getBoundingClientRect().top)), "
              "em: getComputedStyle(document.querySelector('#s3 h1 em')).color, h1: getComputedStyle(document.querySelector('#s3 h1')).fontFamily}; })()")
-    case("four photo tiles in a row: Reels, Carousels, Stories, Captions, the word in white Helvetica Bold", t["makes"] == MAKES and t["words"] == TILE_WORDS and len(set(t["tops"])) == 1
+    case("four photo tiles in a row: Reels, Carousels, Stories, Post kits, the word in white Helvetica Bold", t["makes"] == MAKES + [None] and t["words"] == TILE_WORDS and len(set(t["tops"])) == 1
          and t["color"] == "rgb(255, 255, 255)" and t["font"].startswith('"Helvetica Neue"') and t["weight"] == "700", t)
     case("... four different photos, each the 1600 px copy, none the hello's own", len(set(t["srcs"])) == 4 and all("&size=l&" in s for s in t["srcs"]) and h["src"] not in t["srcs"], t["srcs"])
     case("... each tile chose a photo with a face when it had one (the pretend faces are on the odd photos)", all(x == "1" for x in t["faces"]), t["faces"])
     case("'into posts' in her accent, the heading in Helvetica", t["em"] == "rgb(217, 96, 58)" and t["h1"].startswith('"Helvetica Neue"'), t)
-    case("See all my post kits alone under the tiles", c.text("#kitsBtn") == "See all my post kits →" and c.count(".go-row > *") == 1 and c.count("#n3") == 0)
+    case("her v34: nothing under the tiles (no See all my post kits button), no Captions anywhere in sight",
+         c.count("#kitsBtn") == 0 and c.count(".go-row") == 0 and c.count("#n3") == 0
+         and "Captions" not in c.js("document.querySelector('.wrap').innerText") and c.js("document.querySelector('#s3').lastElementChild.id") == "tiles")
     # the cards side by side
     m = c.js("(() => { const R = %s; return {s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), tiles: R('#tiles'), rc: R('#rc'), stack: R('#stack')}; })()" % R)
     case("My posting queue on the left, Back up a card and My editing queue stacked on the right, the same height in all",
@@ -325,7 +349,7 @@ def check_browser(c, w, shot):
     case("... the posting queue's little row of their grid", c.count("#stack img") == 1 and c.text("#stack small") == "Your grid, newest first" and m["stack"]["l"] > m["s4"]["l"] + m["s4"]["w"] / 3)
     look = c.js("(() => { const g = s => getComputedStyle(document.querySelector(s)); return {body: g('body').backgroundColor, font: g('body').fontFamily, ls: g('body').letterSpacing, "
                 "cards: ['#s4', '#s1', '#s2'].map(s => g(s).backgroundColor), rc: g('#rc').backgroundColor, ink: g('body').color, "
-                "corners: ['#s4', '#s1', '#s2', '#rc', '.tl', '#kitsBtn', '#hello'].map(s => parseFloat(g(s).borderTopLeftRadius))}; })()")
+                "corners: ['#s4', '#s1', '#s2', '#rc', '.tl', '#kitsTile', '#hello'].map(s => parseFloat(g(s).borderTopLeftRadius))}; })()")
     case("her look on the screen: warm paper, light cards, tan recap, black words, Helvetica at -1%, square corners",
          look["body"] == "rgb(237, 234, 228)" and look["cards"] == ["rgb(245, 243, 239)"] * 3 and look["rc"] == "rgb(222, 216, 205)" and look["ink"] == "rgb(17, 17, 17)"
          and look["font"].startswith('"Helvetica Neue"') and look["ls"] in ("-0.15px", "-0.01em") and all(x <= 2 for x in look["corners"]), look)
@@ -363,6 +387,13 @@ def check_browser(c, w, shot):
          clicks(w)[before:] == ["tile"] and c.js("document.getElementById('mkT').textContent") == "Create a carousel" and c.js("location.pathname") == "/home", clicks(w)[before:])
     case("... home.py pending leaves it out: no first-time explanation and no Want to dive in? in the chat", not any(x["item"] == "tile" for x in home.pending()), home.pending())
     c.key("Escape")
+    # Post kits (her v34): no box, straight to the post kits screen, recorded as posts
+    before = len(clicks(w))
+    c.click("#kitsTile")
+    c.wait_for("location.pathname === '/make-posts'", 15)
+    chrome_drive.wait_until(lambda: clicks(w)[before:] == ["posts"], 10, what="the Post kits press recorded")
+    case("Post kits opens the post kits screen itself: no 'which shoot?' box, the press kept as posts",
+         c.js("location.pathname") == "/make-posts" and clicks(w)[before:] == ["posts"] and c.count("#mk") == 0, clicks(w)[before:])
     # the photo changes every few seconds
     c.open(w.url("/home"))
     ready(c)
@@ -404,9 +435,9 @@ def check_browser(c, w, shot):
         c.wait_for("!!document.querySelector('.hello h2')", 15)
         time.sleep(1.2)
         e = c.js("({imgs: document.querySelectorAll('.hello img[src], #tiles img[src]').length, tile: getComputedStyle(document.querySelector('.tl')).backgroundColor, "
-                 "hello: getComputedStyle(document.getElementById('hello')).backgroundColor, btn: document.getElementById('kitsBtn').textContent, errors: 0})")
-    case("a brand-new Assistant: grey placeholders for the hello and the tiles, nothing broken, Create your post kits",
-         e["imgs"] == 0 and e["tile"] == "rgb(211, 205, 196)" and e["hello"] == "rgb(211, 205, 196)" and e["btn"] == "Create your post kits →" and not c.page_errors(), e)
+                 "hello: getComputedStyle(document.getElementById('hello')).backgroundColor, btn: document.getElementById('kitsTile').textContent, errors: 0})")
+    case("a brand-new Assistant (no sample photos here): grey placeholders for the hello and the tiles, nothing broken, the Post kits tile there",
+         e["imgs"] == 0 and e["tile"] == "rgb(211, 205, 196)" and e["hello"] == "rgb(211, 205, 196)" and e["btn"] == "Post kits" and not c.page_errors(), e)
 
 
 def summary():

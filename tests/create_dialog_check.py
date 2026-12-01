@@ -328,7 +328,13 @@ def ready(c):
 
 
 def open_box(c, make):
-    c.click("#tiles .tl[data-make=%s]" % make)
+    if make == "captions":
+        # Her v34 (Nov 30): Captions is off the home page, so no tile opens the box for captions. The box's own
+        # captions code is kept, unused (home.py), and is opened here the way a tile would, so it is known to
+        # still work should Captions come back.
+        c.js("MK.open('captions', null)")
+    else:
+        c.click("#tiles .tl[data-make=%s]" % make)
     c.wait_for("!document.getElementById('mk').hidden && document.querySelectorAll('#mkL .mkr').length + (document.getElementById('mkLab').hidden ? 1 : 0) > 0", 15)
     time.sleep(0.2)
 
@@ -356,6 +362,9 @@ def closed(c):
 def check_browser(c, w, shot=None):
     c.open(w.url("/home"))
     ready(c)
+    case("her v34: no Captions tile on the home page (three tiles open this box: Reels, Carousels, Stories; Post kits is a plain link)",
+         c.js("[...document.querySelectorAll('#tiles .tl')].map(t => t.dataset.make || '')") == ["reel", "carousel", "stories", ""]
+         and c.count("#tiles .tl[data-make=captions]") == 0)
     for make in ("reel", "carousel", "stories", "captions"):
         open_box(c, make)
         s = box_state(c)

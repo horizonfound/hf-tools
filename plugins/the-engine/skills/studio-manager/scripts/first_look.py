@@ -58,7 +58,7 @@ OUR_WORDS = {
     "peeks_change": "Not feeling them? Just say what you'd rather see.",   # Dustin's line of Nov 5, kept for the two buttons
     # (since Nov 22, v30: the home page has no Make posts from a shoot button any more, so the line names the four
     # photo tiles that are there; before it named that old button)
-    "come_back": "When your edits are done, come back to your home base and click Reels, Carousels, Stories or Captions.",
+    "come_back": "When your edits are done, come back to your home base and click Reels, Carousels or Stories.",
     "opening": "Opening it...",
     "not_live": "Ask the Assistant to show the report, and this will work.",
     "not_running": "The Assistant is not running right now. Ask the Assistant to show the report, then try again.",

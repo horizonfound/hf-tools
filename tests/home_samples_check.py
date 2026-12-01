@@ -10,8 +10,16 @@ plugin's own samples folder, never the real ~/.studio. It holds: the samples are
 kit (archived ones count), by file name only, with her line; they count in nothing; the route serves only a photo
 in the folder by its exact name, only to this server's own page; an empty folder keeps the grey placeholders; and in
 a browser, the hello and the four tiles show them with her line, and they go by themselves when a first kit comes in.
+
+Her v34 (Nov 30, section 4): the plugin's own samples folder ships her five starter photos and her samples.json
+(read here, never changed; for the browser a COPY of the folder stands in). It holds: the five files are hers byte
+for byte (when her pack is on this computer), 01 header on the hello and 02 to 05 on the four tiles in her order,
+each framed as SHE framed it (object-position x% y%, zoom z, the transform-origin at the same point) and never by
+the faces guess; a samples.json that names a file that is not there, a path, or a number out of range is trusted
+for nothing; and with no samples.json the photos are laid out as v30 did.
 """
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -83,6 +91,97 @@ def faces_table(w):
     w.put(w.pretend, t)
 
 
+SHOT = None             # --shot <png>: a picture of the brand-new home page with her starter photos, at 1440 x 900
+HERS = ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg"]
+# her samples.json's framing (UPDATE-v34 section 4), written out here so a change to the shipped file is seen
+HER_FRAMING = {"01 header.jpg": {"x": 50, "y": 18.45, "z": 1}, "02 reels.jpg": {"x": 27.55, "y": 75.75, "z": 1.66},
+               "03 carousels.jpg": {"x": 65.53, "y": 43.26, "z": 1}, "04 stories.jpg": {"x": 50, "y": 61.66, "z": 1},
+               "05 post kits.jpg": {"x": 23.85, "y": 100, "z": 1.03}}
+
+
+def skip(line):
+    print("SKIP  " + line, flush=True)
+
+
+def her_pack():
+    for r in (ROOT / "reference-private", ROOT.parent / "hf-tools" / "reference-private"):
+        for p in sorted(r.glob("nicole-handoff-v34-*/*/starter photos")):
+            if (p / "samples.json").is_file():
+                return p
+    return None
+
+
+class Folder:
+    """The test's samples folder swapped for another for a while (the page server reads the same place), then put back."""
+
+    def __init__(self, w, d, fill):
+        self.d, self.hold, self.fill = d, w.work / "samples-away", fill
+
+    def __enter__(self):
+        self.d.rename(self.hold)
+        self.d.mkdir()
+        self.fill(self.d)
+        return self.d
+
+    def __exit__(self, *a):
+        shutil.rmtree(str(self.d))
+        self.hold.rename(self.d)
+
+
+def copy_hers(to):
+    import samples
+    for p in samples.FOLDER.iterdir():
+        if p.is_file():
+            shutil.copy(str(p), str(to / p.name))
+
+
+def check_her_layout(w, d, samples, home):
+    """Her v34 section 4: which photo goes where, and her framing, from her samples.json (a copy of the shipped folder)."""
+    with v30.Kits(w), Folder(w, d, copy_hers) as f:
+        s = samples.for_home()
+        case("her starter photos: 01 header on the hello, 02 to 05 on the four tiles in her order (Reels, Carousels, Stories, Post kits)",
+             s and s["hello"] == HERS[:1] and s["tiles"] == [[n] for n in HERS[1:]], s)
+        case("... each with HER framing, number for number (x and y the object-position in %, z the zoom)", s and s["framing"] == HER_FRAMING, s and s["framing"])
+        page = home.page_html()
+        data = json.loads(v30.part(page, "id='facts'>", "</script>"))["samples"]
+        case("... the page carries the names and her framing, and no path", data == {"hello": s["hello"], "tiles": s["tiles"], "framing": HER_FRAMING}
+             and str(f) not in page and "/samples/" not in page, data)
+        case("... drawn as she framed it: her object-position, the transform-origin at the same point, her zoom, never the 1.22 faces guess",
+             "if (x.hers) {" in page and "const o = `${x.hers.x}% ${x.hers.y}%`;" in page
+             and "img.style.objectPosition = o; img.style.transformOrigin = o; img.style.transform = `scale(${x.hers.z})`;" in page)
+        case("... with her line, and still counted in nothing", s["note"] == NOTE and NOTE in page and home.facts()["kits"] == 0 and home.facts()["hello_photos"] == [])
+        # her file is trusted for nothing
+        good = json.loads((f / "samples.json").read_text(encoding="utf-8"))
+
+        def with_json(obj):
+            (f / "samples.json").write_text(obj if isinstance(obj, str) else json.dumps(obj), encoding="utf-8")
+            return samples.for_home()
+        bad = dict(good, hello=["01 header.jpg", "../outside.jpg", "nope.jpg", "README.txt", 7, str(f / "02 reels.jpg")],
+                   tiles=[["02 reels.jpg", "/etc/passwd"], "x", ["04 stories.jpg"]],
+                   framing=dict(good["framing"], **{"02 reels.jpg": {"x": 140, "y": 10, "z": 1}, "03 carousels.jpg": {"x": 10, "y": 10, "z": 40},
+                                                      "04 stories.jpg": {"x": "50", "y": 5, "z": 1}, "nope.jpg": {"x": 1, "y": 1, "z": 1},
+                                                      "05 post kits.jpg": {"x": 10, "y": 20}}))
+        b = with_json(bad)
+        case("a samples.json that names a path, a file that is not a photo in the folder, or a thing that is no name: those are left out, the rest stand",
+             b and b["hello"] == ["01 header.jpg"] and b["tiles"] == [["02 reels.jpg"], [], ["04 stories.jpg"], []], b)
+        case("... a framing number out of range (or not a number) drops that photo's framing; a missing zoom is 1; a name not in the folder is no framing",
+             b and b["framing"] == {"01 header.jpg": HER_FRAMING["01 header.jpg"], "05 post kits.jpg": {"x": 10.0, "y": 20.0, "z": 1.0}}, b and b["framing"])
+        for what, obj in (("not JSON", "{nope"), ("a list", "[1, 2]"), ("naming nothing that is there", {"hello": ["x.jpg"], "tiles": [["y.jpg"]]})):
+            v = with_json(obj)
+            case("a samples.json that is %s: the photos are laid out as v30 did (wide ones on the hello), with no framing" % what,
+                 v and v["framing"] == {} and v["hello"] and v["hello"][0] in ("01 header.jpg", "02 reels.jpg", "05 post kits.jpg") and len(v["tiles"]) == 4 and all(v["tiles"]), v)
+        (f / "samples.json").unlink()
+        os.symlink(str(samples.FOLDER / "samples.json"), str(f / "samples.json"))
+        v = samples.for_home()
+        case("a samples.json that is a link is never followed (laid out as v30 did)", v and v["framing"] == {}, v)
+        (f / "samples.json").unlink()
+        v = samples.for_home()
+        case("no samples.json at all: as v30 (the wide ones on the hello, the rest taking turns on the tiles)", v and v["framing"] == {} and len(v["hello"]) >= 1 and all(v["tiles"]), v)
+        st, _ = w.http("GET", "/home-sample?name=samples.json") if getattr(w, "port", None) else (404, b"")
+        case("samples.json itself is never served as a sample", st == 404, st)
+    case("the shipped folder was only read: her samples.json is as it was", json.loads((samples.FOLDER / "samples.json").read_text(encoding="utf-8"))["framing"] == HER_FRAMING)
+
+
 def check_python(w, d, outside):
     import samples
     import home
@@ -90,10 +189,22 @@ def check_python(w, d, outside):
     case("the samples are read from the test's own folder, never the plugin's", samples.folder() == d and samples.FOLDER != d)
     names = [n for n, _ in samples.listed()]
     case("only the photos in the folder itself, in name order: no hidden file, text file, folder, link or file too big", names == list(PHOTOS), names)
-    case("the plugin's own samples folder ships with no photos, only its README", sorted(p.name for p in samples.FOLDER.iterdir()) == ["README.txt"],
-         sorted(p.name for p in samples.FOLDER.iterdir()))
-    case("the README says Nicole chooses 8 to 10, 1600 px, a few MB, licensed to ship inside a product",
-         all(t in (samples.FOLDER / "README.txt").read_text(encoding="utf-8") for t in ("Nicole chooses", "8 to 10", "1600 px", "a few MB", "inside a product")))
+    case("the plugin's own samples folder ships her five starter photos, her samples.json and its README (her v34), nothing else",
+         sorted(p.name for p in samples.FOLDER.iterdir()) == HERS + ["README.txt", "samples.json"], sorted(p.name for p in samples.FOLDER.iterdir()))
+    readme = (samples.FOLDER / "README.txt").read_text(encoding="utf-8")
+    case("the README names the five, the four tiles as they are now (Post kits, no Captions), her framing, 1600 px, a few MB, licensed to ship inside a product",
+         all(t in readme for t in HERS + ["Reels, Carousels, Stories, Post kits", "framed by her hand", "samples.json", "1600 px", "a few MB", "inside a product"])
+         and "Captions" not in readme)
+    sizes = {n: (samples.FOLDER / n).stat().st_size for n in HERS}
+    case("the five are small enough to ship: each well under 1 MB, under 2 MB in all", all(0 < v < 1_000_000 for v in sizes.values()) and sum(sizes.values()) < 2_000_000, sizes)
+    case("... each a JPEG about 1600 px on its long side", all(max(samples._dims(samples.FOLDER / n) or (0, 0)) == 1600 for n in HERS), {n: samples._dims(samples.FOLDER / n) for n in HERS})
+    pack = her_pack()
+    if pack:
+        case("her five photos and her samples.json are in the plugin byte for byte",
+             all((pack / n).read_bytes() == (samples.FOLDER / n).read_bytes() for n in HERS + ["samples.json"]))
+    else:
+        skip("her starter photos compared byte for byte: her v34 handoff is not on this computer")
+    check_her_layout(w, d, samples, home)
     case("a picture's size is read from its own header (JPEG and PNG)", samples._dims(d / "01 beach.jpg") == (1600, 1000) and samples._dims(d / "08 dune.png") == (1200, 1600))
     case("with post kits, no samples: the home page is theirs", samples.for_home() is None and home.facts()["samples"] is None)
     with v30.Kits(w):
@@ -170,13 +281,13 @@ def check_browser(c, w, d):
         g = c.js("(function(){ const on = document.querySelector('.hello .bgs img.on'), n = document.getElementById('sampleNote'), r = n.getBoundingClientRect();"
                  " return {hello: on.getAttribute('src'), faces: on.dataset.faces, tiles: [...document.querySelectorAll('#tiles img')].map(i => i.getAttribute('src')),"
                  " note: n.textContent, shown: !n.hidden && r.width > 0 && r.height > 0, inHello: n.closest('#hello') !== null,"
-                 " btn: document.getElementById('kitsBtn').textContent}; })()")
+                 " btn: document.getElementById('kitsTile').textContent, old: document.querySelectorAll('#kitsBtn').length}; })()")
         case("a brand-new Assistant: the hello opens on the first wide sample, its face aimed at", g["hello"] == "/home-sample?name=01%20beach.jpg" and g["faces"] == "1", g)
         case("...the four tiles show samples, four different ones, none the hello's",
              all(t and t.startswith("/home-sample?name=") for t in g["tiles"]) and len(set(g["tiles"])) == 4 and g["hello"] not in g["tiles"], g["tiles"])
         case("...her line shows on the hello, whole", g["note"] == NOTE and g["shown"] and g["inHello"], g)
-        case("...still 'Create your post kits', nothing broken, nothing from the internet",
-             g["btn"] == "Create your post kits →" and not c.page_errors() and not c.outside_requests(), (g["btn"], c.page_errors()))
+        case("...the fourth tile is Post kits (her v34: no button under the tiles), nothing broken, nothing from the internet",
+             g["btn"] == "Post kits" and g["old"] == 0 and not c.page_errors() and not c.outside_requests(), (g["btn"], c.page_errors()))
         asked = c.js("window.__asked")
         case("...no kit photo or kit face is asked for", not any("/kit-photo" in u or "/kit-faces" in u for u in asked), asked)
         # the first post kit comes in: the page reloads itself (the 4-second look), and the samples are gone
@@ -206,6 +317,43 @@ def check_browser(c, w, d):
         finally:
             d.rmdir()
             hold.rename(d)
+        # her five starter photos, framed by her hand (her v34, section 4): a copy of the folder the plugin ships
+        with Folder(w, d, copy_hers):
+            w.queue(shoots=[])              # no backup either: a brand-new Assistant, so the hello is her first hello
+            time.sleep(1.2)
+            c.js("window.__asked = []")
+            c.open(w.url("/home"))
+            c.wait_for("document.querySelectorAll('.hello .bgs img.on').length === 1 && document.querySelectorAll('#tiles img[src]').length === 4 "
+                       "&& [...document.querySelectorAll('#tiles img[src], .hello .bgs img.on')].every(i => i.complete && i.naturalWidth > 0)", 25)
+            time.sleep(0.5)
+            fr = c.js("(function(){ const one = i => ({src: decodeURIComponent(i.getAttribute('src')), pos: i.style.objectPosition, origin: i.style.transformOrigin, tf: i.style.transform,"
+                      " hers: i.dataset.hers || '', fit: getComputedStyle(i).objectFit, w: i.naturalWidth});"
+                      " return {hello: one(document.querySelector('.hello .bgs img.on')), tiles: [...document.querySelectorAll('#tiles .tl')].map(t => Object.assign(one(t.querySelector('img')), {word: t.querySelector('b').textContent})),"
+                      " note: !document.getElementById('sampleNote').hidden, asked: window.__asked, hi: [...document.querySelectorAll('.hello .tx > *')].map(x => x.textContent)}; })()")
+            want = lambda n: {"pos": "%g%% %g%%" % (HER_FRAMING[n]["x"], HER_FRAMING[n]["y"]), "tf": "scale(%g)" % HER_FRAMING[n]["z"]}  # noqa: E731
+            hh = fr["hello"]
+            case("her starter photos on the screen: 01 header on the hello, framed as she framed it (50% 18.45%, no zoom)",
+                 hh["src"] == "/home-sample?name=01 header.jpg" and hh["pos"] == want(HERS[0])["pos"] and hh["origin"].startswith(want(HERS[0])["pos"]) and hh["tf"] == "scale(1)"
+                 and hh["hers"] == "1" and hh["fit"] == "cover" and hh["w"] == 1600, hh)
+            case("... 02 to 05 on Reels, Carousels, Stories, Post kits, in her order",
+                 [(t["word"], t["src"]) for t in fr["tiles"]] == list(zip(["Reels", "Carousels", "Stories", "Post kits"], ["/home-sample?name=" + n for n in HERS[1:]])), fr["tiles"])
+            case("... each tile with her object-position, the transform-origin at the same point, and her zoom (the Reels tile 1.66: the model is not cut off at the neck)",
+                 all(t["pos"] == want(n)["pos"] and t["origin"].startswith(want(n)["pos"]) and t["tf"] == want(n)["tf"] and t["hers"] == "1" for t, n in zip(fr["tiles"], HERS[1:]))
+                 and fr["tiles"][0]["tf"] == "scale(1.66)", fr["tiles"])
+            case("... never the faces guess for them: the faces are not even asked for", not any("home-sample-faces" in u or "kit-faces" in u for u in fr["asked"]), fr["asked"])
+            case("... under the first hello's two lines, with her sample line showing, nothing broken",
+                 fr["hi"] == ["Hi! I\u2019m your Assistant.", "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."] and fr["note"] and not c.page_errors(), (fr["hi"], c.page_errors()))
+            sz = c.js("[...document.querySelectorAll('.hello .tx > *')].map(x => [x.tagName, Math.round(parseFloat(getComputedStyle(x).fontSize)), getComputedStyle(x).fontWeight, getComputedStyle(x).fontFamily.split(',')[0]])")
+            case("... the two lines in her look: the heading big and bold (40 px at 1440 wide), the line under it regular at 15 px, Helvetica",
+                 sz == [["H2", 40, "700", '"Helvetica Neue"'], ["P", 15, "400", '"Helvetica Neue"']], sz)
+            if SHOT:
+                Path(SHOT).write_bytes(base64.b64decode(c.cdp("Page.captureScreenshot", {"format": "png"})["data"]))
+            c.desktop((900, 700))
+            time.sleep(0.8)
+            again = c.js("[...document.querySelectorAll('#tiles .tl img')].map(i => [i.style.objectPosition, i.style.transform])")
+            case("... and her framing holds when the window changes size", again == [[want(n)["pos"], want(n)["tf"]] for n in HERS[1:]], again)
+            c.desktop((1440, 900))
+            w.queue()
     # their own kits: no samples at all
     time.sleep(1.2)
     c.js("window.__asked = []")
@@ -226,7 +374,10 @@ def main():
     ap.add_argument("--work", help="a folder under /private/tmp for this run, kept afterwards")
     ap.add_argument("--port", type=int, default=9990)
     ap.add_argument("--no-chrome", action="store_true", help="everything but the page in a browser")
+    ap.add_argument("--shot", help="write a screenshot of the brand-new home page with her starter photos here")
     a = ap.parse_args()
+    global SHOT
+    SHOT = a.shot
     if any(p in chrome_drive.NEVER_PORTS or p in (8790, 8791, 8792, 8799) for p in range(a.port, a.port + 20)):
         print("STOP: that port is one a person's own page server uses")
         return 2
