@@ -179,6 +179,10 @@ class World:
                         STUDIO_CARD_FOR_TESTS="none", REMINDERS_BACKEND="none",
                         # nothing this test's server is asked may open a window, a folder picker or another server
                         STUDIO_NO_WINDOWS_FOR_TESTS="1")
+        # (her v34 ships starter photos in the plugin's samples folder: a test that does not ask for them reads an
+        # empty folder of its own instead, so "no post kits" here still means grey placeholders)
+        self.env.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(self.home.parent / "no-samples"))
+        os.environ.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(self.home.parent / "no-samples"))
         self.proc = None
         self.shoots = []            # the queue's records
         self.records = {}           # a backup's name -> its records folder

@@ -116,6 +116,10 @@ class World:
         self.pretend = work / "faces-pretend.json"
         self.env = dict(os.environ, STUDIO_HOME=str(self.home), STUDIO_TODAY=TODAY, PYTHONIOENCODING="utf-8",
                         ASSISTANT_TEST_OPEN="front", STUDIO_CARD_FOR_TESTS="EOS_DIGITAL:233", FACES_PRETEND=str(self.pretend))
+        # (her v34 ships starter photos in the plugin's samples folder: a test that does not ask for them reads an
+        # empty folder of its own instead, so "no post kits" here still means grey placeholders)
+        self.env.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(work / "no-samples"))
+        os.environ.setdefault("STUDIO_SAMPLES_FOR_TESTS", str(work / "no-samples"))
 
     def build(self):
         for name, n in (("Hannah", 8), ("Katie Austin Maternity", 14)):
