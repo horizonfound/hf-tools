@@ -196,7 +196,27 @@ def new_places(session, plan):
             + [(f, False, True) for f in kept] + [(d, True, True) for d in sorted({f.parent for f in kept})])
 
 
-def make_plan(session, studio):
+def started_as(session, before):
+    """How an earlier sort that never finished was naming this backup's photos, when it had already moved some:
+    True for the camera's own names, False for shoot names, None when there is nothing to carry on (no such
+    log, or not one file moved). A sort is finished the way it was started: the Studio File may say something
+    else by now (the one-time switch to camera names, or `set --file-names`), and a plan made from today's
+    setting would look for the moved photos under names they were never given, call them missing, and stop for
+    good with the backup never sorted (review of Dec 1). The log is written only now and then while files move,
+    so "moved" is read from the drive itself: the file is at the place the log planned and gone from its old."""
+    moves = [m for m in (before or {}).get("moves") or [] if m.get("from") and m.get("to")]
+    if not any(not (session / m["from"]).exists() and (session / m["to"]).exists() for m in moves):
+        return None
+    if before.get("file_names") in ("camera", "shoot"):
+        return before["file_names"] == "camera"
+    # a log from before this was written down: a shoot-named photo is <First word>_<NNNN>_<the camera's name>
+    for m in moves:
+        if Path(m["from"]).suffix.lower() != ".xmp":
+            return not re.match(r"^.+_\d{4}_" + re.escape(Path(m["from"]).name) + "$", Path(m["to"]).name)
+    return None
+
+
+def make_plan(session, studio, as_started=None):
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
     groups = {g["id"]: g for g in load(studio, "groups.json")["groups"]}
@@ -214,7 +234,7 @@ def make_plan(session, studio):
     # their naming, from the Studio File: how folders are named, and whether photos keep the camera's own names
     # (they do, unless the photographer asked for shoot names in the chat)
     naming = studio_file.load().get("naming", {})
-    keep_names = studio_file.camera_names(naming)
+    keep_names = studio_file.camera_names(naming) if as_started is None else as_started
     # a photo the sorter already placed carries its original path; it is never planned again
     already = sum(1 for p in index["photos"] if p.get("original"))
     moves, used_dest, stems, planned_from = [], set(), Stems(), set()
@@ -267,7 +287,8 @@ def make_plan(session, studio):
     # untouched: files still sitting at their card path (housekeeping, undated), not the ones already sorted
     untouched = [k for k in files if k not in planned and (session / k).exists()]
     return {"session": manifest.get("session"), "planned": datetime.now().isoformat(timespec="seconds"),
-            "moves": moves, "already_sorted": already, "untouched": untouched}
+            "moves": moves, "already_sorted": already, "untouched": untouched,
+            "file_names": "camera" if keep_names else "shoot"}
 
 
 def check_plan(session, plan):
@@ -386,7 +407,11 @@ def main():
     session = Path(a.session).expanduser().resolve()
     studio = session / "_studio"
 
-    plan = make_plan(session, studio)
+    as_started = started_as(session, earlier_stop(studio / "sort-log.json"))
+    plan = make_plan(session, studio, as_started)
+    if as_started is not None and as_started != studio_file.camera_names(studio_file.load().get("naming", {})):
+        say("  (finishing a sort that was cut off: its photos keep the kind of name that sort was already giving them, "
+            + ("the camera's own" if as_started else "the shoot's name with the camera's inside") + ")")
     carried = carried_over(session, studio, plan, studio / "sort-log.json")
     if carried:
         plan["moves"] = carried + plan["moves"]
@@ -432,7 +457,7 @@ def main():
         if m.get("already") and (m["from"], m["to"], m["sha256"]) in proved:
             m["ident"] = proved[(m["from"], m["to"], m["sha256"])]
     log = {"session": plan["session"], "started": datetime.now().isoformat(timespec="seconds"),
-           "moves": plan["moves"], "done": 0, "verified": 0, "problems": []}
+           "moves": plan["moves"], "done": 0, "verified": 0, "problems": [], "file_names": plan["file_names"]}
     if before.get("stopped"):
         log["stopped_before"] = before["stopped"]
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
@@ -460,6 +485,8 @@ def main():
                 break
             m["moved"] = True
             log["done"] += 1
+            if log["done"] == 3:
+                _stop_for_tests("after-three-moves")
             if log["done"] % 200 == 0:
                 log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
                 say(f"  {log['done']} of {len(plan['moves'])} moved")

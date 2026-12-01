@@ -181,8 +181,11 @@ def plain(work):
     records_right(w, b, "after the rename", ["s1", "s3"])
     code, out = join(w, b, "--all", "--name", "Mini sessions")
     got = [x for x in listing(w["drive"]) if x.endswith(".JPG")]
-    check("--all puts every shoot of the backup in one folder, numbered on across all of them",
-          code == 0 and got == [f"Mini sessions_06-04-26/Mini_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 13)]
+    # (review of Dec 1: the files of s1 were just given a name of their own, Aurora_0001 ...; the join used to name
+    # every file back to Mini_NNNN_<camera name> without a word. Now every file keeps the name it has.)
+    check("--all puts every shoot of the backup in one folder; files that were given a name on the report keep it, and so do the rest",
+          code == 0 and got == [f"Mini sessions_06-04-26/Aurora_{n:04d}.JPG" for n in range(1, 10)]
+          + [f"Mini sessions_06-04-26/Garden_{n:04d}_IMG_{4479 + n}.JPG" for n in range(1, 4)] and "keeps the name it has now" in out
           and [x for x in os.listdir(w["drive"]) if not x.startswith(".")] == ["Mini sessions_06-04-26"], out + str(got))
     sh = records_right(w, b, "after joining them all", ["s1"])
     check("the one shoot remembers both joins", [j["id"] for j in (sh[0].get("joined") or [])] == ["s2", "s3"] if sh else False, sh)

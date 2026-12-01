@@ -21,6 +21,7 @@
 Everything is pretend: a scratch STUDIO_HOME, pretend drives and cards (temp folders), whole pretend backups made
 by night.py itself. No window, nothing on the real ~/.studio, no real card or drive.
 
+    (fixes: the review's fixes of Dec 1)
     python3 tests/report_v35_check.py [--only words,page,routes,next,nopicks] [--chrome]
 """
 import json
@@ -30,6 +31,7 @@ import shutil
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -203,8 +205,19 @@ def page(work):
     check("4. the another-card box is right under the numbers, above the shoots", 0 < at_stats < at_nx < at_shoots)
     box = html_[at_nx:html_.find("</div></div>", html_.find("id='nx-say'"))]
     check("4. her two questions, each with its line and its button, the first one coral",
-          all(HERS[k] in box for k in ("next_q", "next_small", "next_btn", "new_q", "new_small", "new_btn"))
+          all(HERS[k] in box for k in ("next_q", "next_btn", "new_q", "new_small", "new_btn"))
           and "class='rp-pill coral' data-k='next'" in box and "class='rp-pill' data-k='new'" in box, box)
+    # (review of Dec 1) the small line says what really happens: the same report, a folder of its own. Her sentence
+    # ("...the same folder as these") is kept in the table for the day it is true, behind one switch.
+    check("4. under 'Got another card', the page says what happens today (same report, its own folder), not 'the same folder as these'",
+          report_page.NEXT_CARD_SAME_FOLDER is False and report_page.OUR_V35["next_small_report"] in box and HERS["next_small"] not in seen
+          and "same report" in report_page.OUR_V35["next_small_report"] and "folder of their own" in report_page.OUR_V35["next_small_report"], box)
+    was = report_page.NEXT_CARD_SAME_FOLDER
+    report_page.NEXT_CARD_SAME_FOLDER = True
+    try:
+        check("4. ... and the one switch puts her sentence back", HERS["next_small"] in report_page.next_card_box() and report_page.OUR_V35["next_small_report"] not in report_page.next_card_box())
+    finally:
+        report_page.NEXT_CARD_SAME_FOLDER = was
     check("4. what a press did is said inside the box itself", "id='nx-say' role='status'" in box)
     # 5. gone
     check("5. gone: Just tell me who's who (and its made-up names)", "who's who" not in seen and "Lani" not in seen and "class='talk'" not in html_)
@@ -498,6 +511,111 @@ def nopicks(work):
           "NEEDS THE PICKS" in src and "sys.exit(7)" in src and all(x in (t.SCRIPTS / "peek_sheets.py").read_text(encoding="utf-8") for x in ("def candidates", '"closer"', '"pick"')))
 
 
+def fixes(work):
+    print("The review's fixes (Dec 1)")
+    sys.path.insert(0, str(t.SCRIPTS))
+    import ast
+    import first_look
+    import report_page
+    # nothing in the report's code is written twice (a block of 218 lines was, and the later copy quietly won)
+    for name in ("report_page.py", "first_look.py", "serve_report.py"):
+        tree = ast.parse((t.SCRIPTS / name).read_text(encoding="utf-8"))
+        seen_, twice = set(), []
+        for node in tree.body:
+            got = [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else \
+                [x.id for x in node.targets if isinstance(x, ast.Name)] if isinstance(node, ast.Assign) else []
+            for n in got:
+                if n in seen_:
+                    twice.append(n)
+                seen_.add(n)
+        allowed = {"REFRESH_SCRIPT"} if name == "report_page.py" else set()      # filled in once, right under its own text
+        check(f"{name}: no function or table is defined twice at the top of the file", not (set(twice) - allowed), twice)
+    # the reload waits while a box they opened is open
+    rs = report_page.REFRESH_SCRIPT
+    check("the page's own reload waits while the second copy's box, the one-folder ask, the File names box or the due date is open",
+          all(x in rs for x in ("#sc-panel:not([hidden])", ".tg-ask:not([hidden])", ".fl-ed:not([hidden])", ".queue .pick:not([hidden])"))
+          and "!inUse()" in rs and "__OPEN__" not in rs and "document.activeElement.matches('input,textarea')" in rs, rs)
+
+    # a name that starts with a dash, from the report (it went to the command as a flag, and failed with nothing useful said)
+    w, b = world(work, "fix-dash", groups=(4, 3))
+    if not b:
+        return
+    st = b["records"]
+    srv, base = r.serve(w, st)
+    try:
+        for name, stem in (("-Smith", "Smith"), ("--dry-run", "dry-run")):
+            code, j = r.jpost(base, "/rename-files", {"shoot": "s1", "name": name}, Origin=base)
+            got = wait(lambda: (r.jget(base, "/rename-status").get("files:s1") or {}).get("state") in ("done", "problem") and r.jget(base, "/rename-status")["files:s1"], 60)
+            names = sorted(Path(x).name for x in listing(w["place"]) if x.startswith("Beach_06-04-26/"))
+            check(f"File names with the name {name!r}: the files are renamed {stem}_0001 ... and the page says Saved",
+                  code == 200 and got and got.get("state") == "done" and got.get("line") == "✓ Saved. 4 files renamed."
+                  and names == [f"{stem}_{n:04d}.JPG" for n in range(1, 5)], str(got) + str(names))
+        code, j = r.jpost(base, "/rename", {"shoot": "s2", "name": "-Garden party"}, Origin=base)
+        got = wait(lambda: (r.jget(base, "/rename-status").get("s2") or {}).get("state") in ("done", "problem") and r.jget(base, "/rename-status")["s2"], 60)
+        check("a FOLDER name that starts with a dash is a name too", got and got.get("state") == "done"
+              and any(p.name.endswith("Garden party_06-04-26") for p in w["place"].iterdir()), str(got) + str(sorted(p.name for p in w["place"].iterdir())))
+    finally:
+        srv.terminate()
+
+    # "Done. They're in one folder now." is never said over two folders
+    w, b = world(work, "fix-left", groups=(4, 3))
+    if not b:
+        return
+    st = b["records"]
+    (w["place"] / "Palms_06-04-26" / "notes.txt").write_text("the couple's shot list", encoding="utf-8")
+    srv, base = r.serve(w, st)
+    try:
+        code, j = r.jpost(base, "/join-all", {}, Origin=base)
+        got = wait(lambda: r.jget(base, "/join-status").get("state") in ("done", "problem") and r.jget(base, "/join-status"), 90)
+        left = [x for x in listing(w["place"]) if x.startswith("Palms_06-04-26")]
+        check("(their notes file is still in its folder, untouched, and every photo is in the other folder)",
+              "Palms_06-04-26/notes.txt" in left and not [x for x in left if x.endswith(".JPG")]
+              and (w["place"] / "Palms_06-04-26" / "notes.txt").read_text(encoding="utf-8") == "the couple's shot list", left)
+        check("the line beside the button says the photos are in one folder AND that Palms_06-04-26 is still there, and why",
+              got and got.get("state") == "done" and got.get("line") != HERS["one_done"] and "Palms_06-04-26 is still there" in got.get("line", "")
+              and "didn't put there" in got["line"] and "Nothing in it was touched" in got["line"] and "/" not in got["line"], got)
+        seen = visible(page_of(w, b))
+        check("the report afterwards says so too, under 'together in one folder'",
+              first_look.OUR_V35["together_plain"].replace("’", "'") in seen.replace("’", "'") and "Palms_06-04-26 is still there" in seen, seen[:900])
+        # once they have moved their file and the empty folder is gone, the line goes
+        (w["place"] / "Palms_06-04-26" / "notes.txt").rename(w["base"] / "notes.txt")
+        (w["place"] / "Palms_06-04-26").rmdir()
+        check("... and no longer once that folder is gone", "is still there" not in visible(page_of(w, b)))
+    finally:
+        srv.terminate()
+    w, b = world(work, "fix-left-clean", groups=(4, 3))
+    if b:
+        srv, base = r.serve(w, b["records"])
+        try:
+            r.jpost(base, "/join-all", {}, Origin=base)
+            got = wait(lambda: r.jget(base, "/join-status").get("state") in ("done", "problem") and r.jget(base, "/join-status"), 90)
+            check("a join that leaves no folder behind still says her line, word for word", got and got.get("line") == HERS["one_done"], got)
+        finally:
+            srv.terminate()
+
+    # a FOLDER backed up while a Back up the next card note is waiting is not "card 2"
+    w, b = world(work, "fix-folder", groups=(3,), shoots=("Wedding",))
+    if not b:
+        return
+    env = w["env"]
+    t.run("next_card.py", "note", b["records"], env=env)
+    exports = w["base"] / "My exports"
+    exports.mkdir()
+    for i in range(2):
+        (exports / f"a{i}.JPG").write_bytes(t.jpeg_bytes(600, 400, lambda x, y: (9, 9, 200), t.exif_blob(datetime(2024, 1, 2, 8, i, 0))))
+    snippet = ("import sys, json; sys.path.insert(0, %r); import backup_job; print(json.dumps(backup_job.start(%r, %r, as_folder=True)))"
+               % (str(t.SCRIPTS), str(exports), str(w["place"])))
+    code, out = t.run_python(["-c", snippet], env=env)
+    check("(a folder is backed up the way Back up a folder instead starts one)", code == 0 and '"ok": true' in out, out)
+    done = wait(lambda: (jread(w["home"] / "backup-job.json", {}) or {}).get("state") in ("done", "problem"), seconds=240, every=0.5)
+    job = jread(w["home"] / "backup-job.json", {}) or {}
+    check("(it finishes)", done and job.get("state") == "done", {k: job.get(k) for k in ("state", "line", "step")})
+    check("the folder's backup is NOT put on the card's report: no link, no shoot page saying 'both cards'",
+          not (b["records"] / "shoot.json").exists() and not (b["records"] / "shoot-report.html").exists()
+          and not (job.get("private") or {}).get("with"), jread(b["records"] / "shoot.json"))
+    check("the note is still waiting for the card it was pressed for", "the same report as Wedding" in t.run("next_card.py", "show", env=env)[1])
+
+
 def browser(work, port=None):
     print("The report, pressed in a hidden browser")
     import chrome_drive
@@ -580,6 +698,34 @@ def browser(work, port=None):
             c.wait_for("document.querySelector(%r) && document.querySelector(%r).textContent === 'The-Smiths_0001.JPG'" % (F + "code", F + "code"), 30)
             check("... and the example on the page is the new name once the report has reloaded itself", True)
 
+            # (review of Dec 1) the page's own reload never shuts a box they have just opened: it waits, then happens
+            c.click("#s2")
+            c.type_text("Garden two")
+            c.click("article.shoot:nth-of-type(2) .go")
+            c.js("window.__same_page = 1; document.getElementById('sc-open').scrollIntoView({block:'center'}); true")
+            c.click("#sc-open")
+            c.wait_for("document.querySelector('.state[data-for=s2]').textContent.indexOf('Saved') >= 0", 60)
+            time.sleep(10)      # the report has been rebuilt, and the page has looked for a newer one at least twice
+            check("a folder Rename, then Make a second copy straight away: the box is still open ten seconds on (the page did not reload under it)",
+                  c.js("!document.getElementById('sc-panel').hidden && window.__same_page === 1"), c.js("[document.getElementById('sc-panel').hidden, window.__same_page]"))
+            c.key("Escape")
+            c.wait_for("window.__same_page === undefined && !!document.querySelector('#s2') && document.querySelector('#s2').value === 'Garden two'", 30)
+            check("... and once the box is closed the page reloads itself and shows the new folder name", c.js("document.querySelector('#s2').value") == "Garden two")
+            c.wait_for("!!document.querySelector('.tg-open')", 10)
+            c.js("window.__same_page = 1; document.querySelector('.tg-open').scrollIntoView({block:'center'}); true")
+            F2 = "article.shoot:nth-of-type(2) .files "
+            c.click(F2 + ".fl-open")
+            c.set_value(F2 + ".fl-ed input", "Lopez")
+            c.click(F2 + ".fl-save")
+            c.click(".tg-open")
+            c.wait_for("document.querySelector(%r).textContent.indexOf('Saved') >= 0" % (F2 + ".fl-state"), 60)
+            time.sleep(10)
+            check("a File names Save, then Put them in one folder instead straight away: the ask is still there ten seconds on",
+                  c.js("!document.querySelector('.tg-ask').hidden && window.__same_page === 1"), c.js("[document.querySelector('.tg-ask').hidden, window.__same_page]"))
+            c.click(".tg-no")
+            c.wait_for("window.__same_page === undefined && !!document.querySelector(%r) && document.querySelector(%r).textContent === 'Lopez_0001.JPG'" % (F2 + "code", F2 + "code"), 30)
+            check("... and after Cancel the page reloads itself and shows the new file names", True)
+
             # the second copy: its own box
             c.wait_for("!!document.getElementById('sc-open')", 10)
             c.js("document.getElementById('sc-open').scrollIntoView({block:'center'}); true")
@@ -638,7 +784,7 @@ def browser(work, port=None):
 
 def main():
     work = Path(tempfile.mkdtemp(prefix="report-v35-check-"))
-    parts = {"words": words, "page": page, "routes": routes, "next": next_, "nopicks": nopicks}
+    parts = {"words": words, "page": page, "routes": routes, "next": next_, "nopicks": nopicks, "fixes": fixes}
     only = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
     try:
         for name, part in parts.items():

@@ -324,8 +324,14 @@ V35 = {
     "two_both": "\u2713 Two copies: {main} and {second}",
     "free": "{free} free",
 }
+# Her small line under "Got another card from this shoot?" says its photos go in the same folder as these. They do
+# not yet: the next card goes on the same REPORT, and its photos get folders of their own beside these (no button
+# joins the shoots of two backups). Until they do, the page says what happens, in a line of ours (review of Dec 1;
+# theirs to turn round: True shows her sentence, for the day the photos really land in the same folder).
+NEXT_CARD_SAME_FOLDER = False
 # ... and ours where hers has no line (drafts for Dustin and Nicole)
 OUR_V35 = {
+    "next_small_report": "It goes on this same report. Its photos get a folder of their own, next to these.",
     "next_opening": "Opening Back up a card...",
     "next_cant": "I couldn't open Back up a card just now. Go back to home and press Back up a card.",
     "next_not_live": "Ask the Assistant to show the report, and this button will work.",
@@ -596,288 +602,7 @@ def next_card_box():
     e = html.escape
     words = {k: OUR_V35[k] for k in ("next_opening", "next_cant", "next_not_live")}
     return ("<div class='wrap'><div class='nx' id='nx'>"
-            f"<div class='nx-line'><div><b>{e(V35['next_q'])}</b><span>{e(V35['next_small'])}</span></div>"
-            f"<button type='button' class='rp-pill coral' data-k='next'>{e(V35['next_btn'])}</button></div>"
-            f"<div class='nx-line'><div><b>{e(V35['new_q'])}</b><span>{e(V35['new_small'])}</span></div>"
-            f"<button type='button' class='rp-pill' data-k='new'>{e(V35['new_btn'])}</button></div>"
-            "<p class='nx-say' id='nx-say' role='status' aria-live='polite'></p></div></div>"
-            "<script type='application/json' id='nx-words'>" + json.dumps(words).replace("</", "<\\/") + "</script>")
-
-
-def two_copies_words(manifest, second):
-    """ "\u2713 Two copies: G PAPA and Big Kahuna": the photo drive and the second drive, each by its name."""
-    import second_copy
-    return V35["two_both"].format(main=second_copy.drive_name(manifest.get("dest") or ""), second=second_copy.drive_name(second))
-
-
-def second_line(manifest, studio):
-    """(html, script) for the one line the options became (v35, item 9): "Want a second backup, for extra
-    security?" with Make a second copy, which opens its own box. A backup that already has a second copy, every
-    file checked, says "Two copies" in place of the question. Nothing on a backup that has not finished clean or
-    was a sample (there is nothing to offer there)."""
-    import second_copy
-    if second_copy.whole(manifest):
-        return "", ""
-    e = html.escape
-    W = OUR_WORDS
-    had = second_copy.has_second(manifest)
-    try:    # a copy that still has the folders and names from before a rename (its drive was out), said under the line
-        st = second_copy.status(studio)
-    except Exception:  # noqa: BLE001  (the report is still written)
-        st = {}
-    behind = str(st.get("behind") or "")
-    # a second copy made before Nov 23 is laid out as the card was, not as their shoots: said plainly, once, here
-    old = second_copy.OUR_WORDS["card_layout"] if had and manifest.get("second_layout") != second_copy.LAYOUT_MAIN else ""
-    a_folder = manifest.get("source_kind") == "folder"
-    words = dict({k: W[k] for k in ("sc_cant", "sc_not_live")}, free=V35["free"])
-    h1, h2 = V35["two_h"]
-    out = ["<section class='wrap' id='opts'><div class='two' id='opt-second'>",
-           f"<span id='sc-q'{' hidden' if had else ''}>{e(V35['two_q'])}</span>",
-           f"<button type='button' class='rp-pill' id='sc-open'{' hidden' if had else ''}>{e(V35['two_btn'])}</button>",
-           f"<span class='ok' id='sc-made'{'' if had else ' hidden'}>{e(two_copies_words(manifest, had) if had else '')}</span>",
-           "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>",
-           "<div class='two-notes'>",
-           f"<p id='sc-keep' hidden>{e(second_copy.OUR_WORDS['keep_card'])}</p>",
-           f"<p id='sc-behind' role='status'{'' if behind else ' hidden'}>{e(behind)}</p>",
-           *([f"<p id='sc-old'>{e(old)}</p>"] if old else []),
-           "</div>",
-           "<div class='two-pop' id='sc-panel' hidden><div class='two-box' role='dialog' aria-modal='true' aria-labelledby='sc-h' tabindex='-1'>",
-           f"<h3 id='sc-h'>{e(h1)}<em>{e(h2)}</em></h3>",
-           f"<p>{e(OUR_V35['two_p_folder'] if a_folder else V35['two_p'])}</p>",
-           "<div class='two-drives' id='sc-drives'></div>",
-           f"<p class='small' id='sc-none'>{e(V35['two_plug'])}</p>",
-           f"<div class='two-go' id='sc-gorow'><button type='button' class='rp-pill coral' id='sc-go' disabled>{e(V35['two_go'])}</button>"
-           f"<button type='button' class='rp-link' id='sc-cancel'>{e(V35['two_cancel'])}</button></div>",
-           "<div class='two-bar' id='sc-bar' hidden><i></i></div>",
-           "<p class='small' id='sc-msg' role='status' aria-live='polite'></p>",
-           "<p class='ok' id='sc-done' hidden></p>",
-           "</div></div></section>",
-           "<script type='application/json' id='sc-words'>" + json.dumps(words).replace("</", "<\\/") + "</script>"]
-    return "\n".join(out), TWO_SCRIPT
-
-
-OPTIONS_SCRIPT = r"""<script>
-(function(){
-  var box=document.getElementById('opt-second'); if(!box) return;
-  var W=JSON.parse(document.getElementById('sc-words').textContent);
-  function $(id){ return document.getElementById(id); }
-  var open=$('sc-open'), say=$('sc-say'), keep=$('sc-keep'), panel=$('sc-panel'), list=$('sc-drives'), none=$('sc-none'),
-      look=$('sc-look'), always=$('sc-always'), go=$('sc-go'), made=$('sc-made'), behind=$('sc-behind');
-  var live=location.protocol==='http:'||location.protocol==='https:', drives=[], timer=null;
-  function tell(t){ say.textContent=t||''; }
-  function chosen(){ var r=list.querySelector('input:checked'); return r?parseInt(r.value,10):-1; }
-  function show(st){
-    clearTimeout(timer);
-    if(behind){ behind.textContent=st.behind||''; behind.hidden=!st.behind; }
-    if(st.state==='copying'){
-      panel.hidden=true; open.disabled=true; tell(st.line); keep.hidden=!st.card;
-      timer=setTimeout(ask,1500);
-    } else if(st.state==='done'){
-      keep.hidden=true; panel.hidden=true; open.hidden=true; tell('');
-      made.hidden=false; if(st.line) made.textContent=st.line;
-    } else if(st.state==='stopped'){
-      keep.hidden=true; open.disabled=false; tell(st.line);
-    } else { keep.hidden=true; }
-    // a copy waiting for its drive to take the new names: looked at again, so the line goes once it has caught up
-    if(st.behind && st.state!=='copying') timer=setTimeout(ask,6000);
-  }
-  function ask(){
-    fetch('second-status',{cache:'no-store'}).then(function(r){ return r.json(); }).then(show)
-      .catch(function(){ timer=setTimeout(ask,4000); });
-  }
-  function lookAgain(){
-    tell(W.sc_looking); go.disabled=true;
-    fetch('second-drives',{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
-      drives=j.drives||[]; list.textContent=''; tell('');
-      drives.forEach(function(d){
-        var l=document.createElement('label'), i=document.createElement('input'), t=document.createElement('span');
-        i.type='radio'; i.name='sc-drive'; i.value=String(d.i); t.textContent=d.name+', '+d.free;
-        if(drives.length===1) i.checked=true;
-        i.addEventListener('change',function(){ go.disabled=chosen()<0; });
-        l.appendChild(i); l.appendChild(t); list.appendChild(l);
-      });
-      none.hidden=drives.length>0; go.disabled=chosen()<0;
-    }).catch(function(){ tell(W.sc_cant); });
-  }
-  open.addEventListener('click',function(){
-    if(!live){ tell(W.sc_not_live); return; }
-    panel.hidden=!panel.hidden; if(!panel.hidden) lookAgain();
-  });
-  look.addEventListener('click',lookAgain);
-  go.addEventListener('click',function(){
-    var i=chosen(), d=drives.filter(function(x){ return x.i===i; })[0]; if(!d) return;
-    go.disabled=true;
-    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},
-           body:JSON.stringify({drive:d.i,name:d.name,always:!!(always&&always.checked)})})
-      .then(function(r){ return r.json(); }).then(function(j){
-        if(j.ok){ panel.hidden=true; open.disabled=true; tell(j.words); timer=setTimeout(ask,800); }
-        else { tell(j.words||W.sc_cant); go.disabled=false; }
-      }).catch(function(){ tell(W.sc_cant); go.disabled=false; });
-  });
-  if(live) ask();
-})();
-</script>"""
-
-
-MORE_V35_CSS = """
-.hero .h1{max-width:none;text-wrap:initial}.hero .lede{max-width:none}
-/* the headline on one line (v35, item 2): a little smaller, so "All 3,931 files, safely backed up and verified." fits the column */
-.hero .h1:not(.bad){font-size:clamp(30px,4.6vw,56px)}
-.bar .homelink.plain{background:transparent;color:var(--ink);border:1.5px solid var(--ink);padding:8.5px 14px}
-.bar .homelink.plain:hover{background:var(--ink);color:#fff}
-.nx{margin:28px 0 0;background:var(--paper);border-radius:22px;box-shadow:0 18px 40px -30px rgba(31,36,48,.45);padding:4px 22px}
-.nx-line{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:16px 0}
-.nx-line+.nx-line{border-top:1px solid var(--line)}
-.nx-line b{display:block;font:600 17px/1.25 var(--sans)}
-.nx-line span{display:block;font-size:14px;color:var(--ink-2);margin-top:2px}
-.nx-say{font-size:14px;color:var(--ink-2);margin:0;padding:0 0 12px}.nx-say:empty{display:none}
-.rp-pill{font:600 14px/1 var(--sans);border-radius:999px;padding:11px 17px;cursor:pointer;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);white-space:nowrap}
-.rp-pill:hover{background:var(--ink);color:#fff}
-.rp-pill.coral{background:var(--coral);border-color:var(--coral);color:#fff;box-shadow:0 14px 28px -18px rgba(240,127,90,.9)}
-.rp-pill.coral:hover{background:var(--coral-2);border-color:var(--coral-2)}
-.rp-pill:disabled{opacity:.45;cursor:default}
-.rp-link{background:none;border:0;padding:0;font:600 14px/1 var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer;color:var(--ink)}
-.two{margin:26px 0 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:15px}
-.two [hidden],.two-pop [hidden]{display:none}
-.two .ok,.two-box .ok{color:#2f7d57;font-weight:600}
-.two-notes{display:grid;gap:.3rem;margin:.5rem 0 0}.two-notes p{font-size:14px;color:var(--ink-2)}.two-notes p[hidden]{display:none}
-.two-pop{position:fixed;inset:0;z-index:90;background:rgba(31,36,48,.45);display:grid;place-items:center;padding:16px}
-.two-pop[hidden]{display:none}
-.two-box{width:min(540px,100%);background:var(--cream);border-radius:24px;padding:26px;max-height:calc(100vh - 32px);overflow:auto}
-.two-box h3{margin:0;font:600 26px/1.15 var(--sans)}.two-box h3 em{font-style:normal;color:var(--coral-2)}
-.two-box p{margin:10px 0 0;font-size:15px;color:var(--ink-2)}
-.two-box p.small{font-size:13.5px}
-.two-drives{display:grid;gap:8px;margin-top:16px}
-.two-drv{display:flex;gap:12px;align-items:center;background:#fff;border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;cursor:pointer;text-align:left;font:inherit;color:var(--ink);width:100%}
-.two-drv[aria-pressed=true]{border-color:var(--ink)}
-.two-drv i{width:46px;height:32px;background:#222;border-radius:6px;flex:none}
-.two-drv b{display:block;font:600 16px/1.25 var(--sans)}.two-drv small{color:var(--ink-2);font-size:13.5px}
-.two-go{display:flex;gap:10px;margin-top:16px;align-items:center;flex-wrap:wrap}
-.two-bar{height:6px;background:var(--line);border-radius:6px;margin-top:16px;overflow:hidden}.two-bar i{display:block;height:100%;width:0;background:var(--coral);transition:width .25s}
-.where-card .path{word-break:normal;overflow-wrap:anywhere}
-"""
-# The "another card" box, right under the numbers (v35, item 4). Each button asks this report's server, which
-# notes which backup the next card belongs with (Back up the next card) or clears that note (Back up a new shoot)
-# and answers with the address of the home page's Back up a card box. Never a path.
-NEXT_SCRIPT = r"""<script>
-(function(){
-  var box=document.getElementById('nx'); if(!box) return;
-  var W=JSON.parse(document.getElementById('nx-words').textContent), say=document.getElementById('nx-say');
-  var live=location.protocol==='http:'||location.protocol==='https:', busy=false;
-  box.addEventListener('click',function(ev){
-    var b=ev.target.closest('button[data-k]'); if(!b||busy) return;
-    if(!live){ say.textContent=W.next_not_live; return; }
-    busy=true; say.textContent=W.next_opening;
-    fetch('next-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:b.dataset.k})})
-      .then(function(r){ return r.json(); }).then(function(j){ busy=false;
-        if(j&&j.ok&&j.url&&/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(j.url)){ (window.top||window).location.href=j.url; }
-        else say.textContent=(j&&j.words)||W.next_cant;
-      }).catch(function(){ busy=false; say.textContent=W.next_cant; });
-  });
-})();
-</script>"""
-# "Want a second backup, for extra security?" and its own box (v35, item 9; her screenshot 09). The routes are the
-# ones Make a second copy has always used (second-drives, second-status, POST second-copy): a drive is a name and
-# its place in the list the server gave, never a path, and the list is looked at again while the box is open, so a
-# drive plugged in shows up by itself.
-TWO_SCRIPT = r"""<script>
-(function(){
-  var line=document.getElementById('opt-second'); if(!line) return;
-  var W=JSON.parse(document.getElementById('sc-words').textContent);
-  function $(id){ return document.getElementById(id); }
-  var open=$('sc-open'), q=$('sc-q'), say=$('sc-say'), keep=$('sc-keep'), made=$('sc-made'), behind=$('sc-behind'),
-      pop=$('sc-panel'), list=$('sc-drives'), none=$('sc-none'), go=$('sc-go'), row=$('sc-gorow'), bar=$('sc-bar'), done=$('sc-done'), msg=$('sc-msg');
-  var live=location.protocol==='http:'||location.protocol==='https:', drives=[], pick=null, timer=null, looker=null, copying=false, last='';
-  function tell(t){ say.textContent=t||''; }
-  function close(){ pop.hidden=true; clearInterval(looker); looker=null; try{ open.focus(); }catch(e){} }
-  function draw(){
-    list.textContent='';
-    drives.forEach(function(d){
-      var b=document.createElement('button'), i=document.createElement('i'), t=document.createElement('span'), n=document.createElement('b'), f=document.createElement('small');
-      b.type='button'; b.className='two-drv'; b.dataset.i=String(d.i); i.setAttribute('aria-hidden','true');
-      n.textContent=d.name; f.textContent=W.free.replace('{free}',String(d.free||'').replace(/ free$/,'')); t.appendChild(n); t.appendChild(f); b.appendChild(i); b.appendChild(t);
-      var on=!!pick&&pick.i===d.i&&pick.name===d.name; b.setAttribute('aria-pressed',on?'true':'false');
-      b.addEventListener('click',function(){ pick={i:d.i,name:d.name}; draw(); });
-      list.appendChild(b);
-    });
-    go.disabled=!pick||copying;
-  }
-  function look(){
-    fetch('second-drives',{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
-      var now=j.drives||[], key=JSON.stringify(now); if(key===last&&list.childNodes.length===now.length) return;
-      last=key; drives=now;
-      if(pick&&!drives.some(function(d){ return d.i===pick.i&&d.name===pick.name; })) pick=null;
-      if(!pick&&drives.length===1) pick={i:drives[0].i,name:drives[0].name};
-      draw();
-    }).catch(function(){});
-  }
-  function show(st){
-    clearTimeout(timer);
-    if(behind){ behind.textContent=st.behind||''; behind.hidden=!st.behind; }
-    copying=st.state==='copying';
-    if(copying){
-      open.disabled=true; tell(st.line); keep.hidden=!st.card;
-      row.hidden=true; bar.hidden=false; msg.textContent=st.line||'';
-      var f=st.total?Math.min(1,(st.done||0)/st.total):0; bar.firstChild.style.width=Math.round(100*f)+'%';
-      timer=setTimeout(ask,1500);
-    } else if(st.state==='done'){
-      keep.hidden=true; open.hidden=true; if(q) q.hidden=true; tell('');
-      made.hidden=false; made.textContent=st.both||st.line||made.textContent;
-      bar.hidden=true; row.hidden=true; msg.textContent='';
-      if(!pop.hidden){ done.hidden=false; done.textContent=st.made||st.line||''; setTimeout(close,1400); }
-    } else if(st.state==='stopped'){
-      keep.hidden=true; open.disabled=false; tell(st.line); bar.hidden=true; row.hidden=false; msg.textContent=st.line||''; go.disabled=!pick;
-    } else { keep.hidden=true; }
-    // a copy waiting for its drive to take the new names: looked at again, so the line goes once it has caught up
-    if(st.behind && st.state!=='copying') timer=setTimeout(ask,6000);
-  }
-  function ask(){
-    fetch('second-status',{cache:'no-store'}).then(function(r){ return r.json(); }).then(show)
-      .catch(function(){ timer=setTimeout(ask,4000); });
-  }
-  open.addEventListener('click',function(){
-    if(!live){ tell(W.sc_not_live); return; }
-    tell(''); msg.textContent=''; done.hidden=true; pop.hidden=false; last=''; look();
-    clearInterval(looker); looker=setInterval(function(){ if(!copying) look(); },3000);
-    try{ pop.querySelector('.two-box').focus(); }catch(e){}
-  });
-  $('sc-cancel').addEventListener('click',close);
-  pop.addEventListener('click',function(ev){ if(ev.target===pop) close(); });
-  document.addEventListener('keydown',function(ev){ if(ev.key==='Escape'&&!pop.hidden){ ev.preventDefault(); close(); } });
-  go.addEventListener('click',function(){
-    if(!pick) return; var d=pick;
-    go.disabled=true; msg.textContent='';
-    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:d.i,name:d.name,always:false})})
-      .then(function(r){ return r.json(); }).then(function(j){
-        if(j.ok){ copying=true; row.hidden=true; bar.hidden=false; msg.textContent=j.words||''; open.disabled=true; tell(j.words); timer=setTimeout(ask,800); }
-        else { msg.textContent=j.words||W.sc_cant; go.disabled=false; last=''; look(); }
-      }).catch(function(){ msg.textContent=W.sc_cant; go.disabled=false; });
-  });
-  if(live) ask();
-})();
-</script>"""
-
-
-def path_words(place):
-    """A folder as a photographer says it: "G PAPA \u203a CLIENT WORK", the drive by its name and each folder on
-    the way, never "/Volumes/G PAPA/CLIENT WORK" (v35, item 11). A folder on the computer's own disk leads with
-    the computer ("This Mac \u203a Pictures \u203a Shoots"). "" for nothing."""
-    if not place:
-        return ""
-    try:
-        import backup_job
-        drive, folders = backup_job.place_words(place)
-        return " \u203a ".join([str(drive)] + [str(f) for f in folders])
-    except Exception:  # noqa: BLE001  (a path is never shown: with nothing better, the folder's own name)
-        return Path(str(place)).name or ""
-
-
-def next_card_box():
-    """The "another card" box under the numbers: her two questions, each with its button."""
-    e = html.escape
-    words = {k: OUR_V35[k] for k in ("next_opening", "next_cant", "next_not_live")}
-    return ("<div class='wrap'><div class='nx' id='nx'>"
-            f"<div class='nx-line'><div><b>{e(V35['next_q'])}</b><span>{e(V35['next_small'])}</span></div>"
+            f"<div class='nx-line'><div><b>{e(V35['next_q'])}</b><span>{e(V35['next_small'] if NEXT_CARD_SAME_FOLDER else OUR_V35['next_small_report'])}</span></div>"
             f"<button type='button' class='rp-pill coral' data-k='next'>{e(V35['next_btn'])}</button></div>"
             f"<div class='nx-line'><div><b>{e(V35['new_q'])}</b><span>{e(V35['new_small'])}</span></div>"
             f"<button type='button' class='rp-pill' data-k='new'>{e(V35['new_btn'])}</button></div>"
@@ -1373,11 +1098,15 @@ REFRESH_SCRIPT = """
 (function(){
   if(location.protocol!=='http:' && location.protocol!=='https:') return;
   var seen=null;
+  // a box they have just opened (the second copy's, the one-folder ask, File names, the due date) is never shut
+  // under their hand by the reload: it waits until the box is closed, then happens at the next look
+  var OPEN='__OPEN__';
+  function inUse(){ return document.activeElement.matches('input,textarea') || !!document.querySelector(OPEN); }
   function check(){
     fetch(location.href,{method:'HEAD',cache:'no-store'}).then(function(r){
       var m=r.headers.get('Last-Modified'); if(!m) return;
       if(seen===null){ seen=m; return; }
-      if(m!==seen && !document.activeElement.matches('input,textarea')){ location.reload(); }
+      if(m!==seen && !inUse()){ location.reload(); }
     }).catch(function(){});
   }
   check();   // at once, so a rebuild in the page's first seconds (a second rename right after the first) is not missed
@@ -1385,6 +1114,10 @@ REFRESH_SCRIPT = """
 })();
 </script>
 """
+
+
+RELOAD_WAITS_FOR = "#sc-panel:not([hidden]),.tg-ask:not([hidden]),.fl-ed:not([hidden]),.queue .pick:not([hidden])"
+REFRESH_SCRIPT = REFRESH_SCRIPT.replace("__OPEN__", RELOAD_WAITS_FOR)
 
 
 def home_link():

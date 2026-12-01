@@ -496,7 +496,9 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False):
         # (next_card.py; the note is taken here, by the one backup that uses it). Never for a Try again's own resume.
         try:
             import next_card
-            nxt = next_card.take()
+            # (only by a memory card: a folder backed up meanwhile is not "card 2" of anything, and the note waits
+            # for the card it was pressed for. Review of Dec 1: a folder was linked and its page said "both cards".)
+            nxt = next_card.take() if private["is_card"] else None
             if nxt:
                 private["with"] = nxt["with"]
         except Exception:  # noqa: BLE001  (a note that cannot be read never stops a backup)

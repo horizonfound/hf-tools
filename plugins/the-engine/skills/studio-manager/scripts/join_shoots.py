@@ -133,6 +133,13 @@ def fold(name):
     return unicodedata.normalize("NFC", name).casefold()
 
 
+def sorter_named(p):
+    """True when a photo still has the name the sorter gives a photographer on shoot names: <First word>_<NNNN>_<the
+    camera's own name>. False once its shoot's files were given a name of their own on the report."""
+    m = rename_shoot.NUMBERED.match(Path(p["file"]).name)
+    return bool(m) and fold(m["orig"]) == fold(Path(p["original"]).name)
+
+
 def named_like(parent, name):
     """Every entry in `parent` a drive could take for `name`: read from the folder's own listing."""
     try:
@@ -281,6 +288,12 @@ def make_plan(session, studio, ids, name=None):
     if not photos:
         raise Stop(WORDS["missing"].format(name=folders[0]))
     photos.sort(key=lambda p: (p.get("taken") or "", p["original"]))
+    kept_given = False
+    if not keep_names and any(not sorter_named(p) for p in photos):
+        # a photographer on shoot names (asked for in the chat) who has since given a shoot's files a name on the
+        # report (File names, Rename): the join would have named every file back to <First word>_<NNNN>_<camera
+        # name> without a word. The names the files have are kept instead, for all of them (review of Dec 1).
+        keep_names = kept_given = True
     shoot_date = min((p["taken"] for p in photos if p.get("taken")), default=None)
     final = Path(safe_folder(studio_file.render(naming, name, shoot_date)) if naming.get("folder_pattern") and shoot_date
                  else safe_folder(name))
@@ -375,7 +388,8 @@ def make_plan(session, studio, ids, name=None):
     if long or this_computer.path_too_long(session / staging, folder=True):
         raise Stop(WORDS["too_long"].format(app=this_computer.FILES_APP))
 
-    return {"ids": [s["id"] for s in chosen], "kept": kept["id"], "name": name,
+    return {**({"kept_given_names": True} if kept_given else {}),
+            "ids": [s["id"] for s in chosen], "kept": kept["id"], "name": name,
             "from_names": {s["id"]: shoot_name(s, names) for s in chosen},
             "folders": {s["id"]: s["folder"] for s in chosen},
             "shoots_before": [dict(s) for s in chosen], "names_before": {s["id"]: names.get(s["id"]) for s in chosen},
@@ -889,6 +903,8 @@ def join(session, studio, ids, name=None, dry=False, deep=False):
     say(f"  ->  {entry['final']}/   {clips.words(entry['photos'], entry['clips'])}, {len(entry['moves'])} files")
     first = entry["moves"][0]
     say(f"  e.g. {first['from']}  ->  {first['to']}")
+    if entry.get("kept_given_names"):
+        say("  (files that were given a name of their own keep it, so every file keeps the name it has now)")
     if entry.get("gone"):
         n = len(entry["gone"])
         say(f"  ({n} of these shoots' photos {'is' if n == 1 else 'are'} no longer in {'its' if n == 1 else 'their'} folder "

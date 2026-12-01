@@ -290,6 +290,22 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
             if files_base:
                 sys.exit("STOP: " + FILES_WORDS["taken"].format(name=to_name))
             sys.exit(f"STOP: {to_name} is already in {Path(x['from']).parent}. Nothing renamed.")
+    if files_base:
+        # ... and no photo may land beside a stranger: a file already in the folder under the new STEM that is not
+        # one of this rename's own (a sidecar left behind by a photo that was culled, Smith_0001.xmp, would be
+        # paired with the new Smith_0001.JPG by Lightroom). Found before the first move (review of Dec 1).
+        ours = {x["from"].lower() for x in moves}
+        by_stem = {}
+        for folder in {Path(x["from"]).parent for x in moves}:
+            for low, real in names_in(folder).items():
+                by_stem.setdefault((folder.as_posix().lower(), Path(low).stem), []).append(real)
+        for x in moves:
+            if Path(x["to"]).name.lower() == Path(x["from"]).name.lower():
+                continue
+            folder = Path(x["from"]).parent
+            for real in by_stem.get((folder.as_posix().lower(), Path(x["to"]).stem.lower()), []):
+                if (folder / real).as_posix().lower() not in ours:
+                    sys.exit("STOP: " + FILES_WORDS["taken"].format(name=real))
     if same_text(new_folder, old_folder) and all(Path(x["to"]).name == Path(x["from"]).name for x in moves):
         return shoot, old_folder, new_folder, []
     # on a PC, a place longer than File Explorer can open would stop the rename part way: found now, before anything

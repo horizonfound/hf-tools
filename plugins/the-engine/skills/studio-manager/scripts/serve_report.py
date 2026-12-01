@@ -108,16 +108,18 @@ class Renames:
             if kind == "join":
                 cmd = [sys.executable, str(HERE / "join_shoots.py"), self.session, "--all"]
             elif kind == "files":
-                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--files", name]
+                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--files=" + name]      # "=": a name that starts with a dash is a name, never a flag
             else:
-                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name", name]
+                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name=" + name]
             r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
             out = (r.stdout + r.stderr).strip().splitlines()
             last = out[-1] if out else ""
             ok = r.returncode == 0
             nothing = any("Nothing to do" in x or "Nothing to join" in x for x in out[-2:])
             if ok and kind == "join":
-                st = {"state": "done", "line": V["one_done"], "ok": True, "ended": time.monotonic()}
+                still = first_look.join_left(self.studio)     # a joined-away folder with something of theirs in it stays
+                st = {"state": "done", "line": first_look.left_words(still, "one_done_left") if still else V["one_done"],
+                      "ok": True, "ended": time.monotonic()}
             elif ok and kind == "files":
                 n = next((int(m.group(1)) for x in reversed(out) for m in [re.match(r"\s*RENAMED (\d+)\s*$", x)] if m), None)
                 if nothing or n is None:

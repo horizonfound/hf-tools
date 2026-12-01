@@ -13,6 +13,7 @@ in _studio/names.json by serve_report.py and shown filled in next time.
     python3 first_look.py "<session folder>"     writes a one-line page that just opens report.html
 """
 import html
+import os
 import re
 import json
 import sys
@@ -101,6 +102,12 @@ OUR_V35 = {
     "two_shoots": "They looked like {n} different shoots, so each one has its own folder.",
     "one_ask_many": "Put all {n} in one folder?",
     "together_plain": "They\u2019re together in one folder.",
+    # a joined-away shoot's folder that is still on the drive because something of theirs is in it: said beside
+    # the Done line and on the page afterwards, so "one folder" is never said over two (review of Dec 1)
+    "one_done_left": ("\u2713 Done. Your photos are in one folder now. {folders} still there, because {it} something in "
+                      "it that I didn't put there. Nothing in it was touched."),
+    "one_left": ("{folders} still there, because {it} something in it that I didn't put there. Your photos are not in "
+                 "it any more, and nothing in it was touched."),
     "one_working": "Putting them in one folder...",
     "one_cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
     "one_not_live": "Ask the Assistant to show the report, and this button will work.",
@@ -138,6 +145,32 @@ def together_line(shoot, groups):
         return ""
     days = {groups[g]["start"][:10] for g in shoot.get("groups", []) if g in groups}
     return V35["together"] if len(days) > 1 else OUR_V35["together_plain"]
+
+
+def join_left(studio):
+    """The folders of shoots that were joined away and are STILL on the drive, because something the Assistant did
+    not put there is in them (join_shoots keeps them under "left" in its log). By name only, as the drive lists
+    them now; [] when there are none, when the drive is unplugged, or when nothing was joined."""
+    try:
+        log = json.loads((Path(studio) / "join-log.json").read_text(encoding="utf-8"))
+        from where import locate
+        root, _ = locate(studio)
+        there = set(os.listdir(root))
+    except Exception:  # noqa: BLE001  (nothing to say is the safe answer)
+        return []
+    out = []
+    for entry in log.get("joins") or []:
+        for f in (entry.get("left") or []) if isinstance(entry, dict) else []:
+            if isinstance(f, str) and f in there and (Path(root) / f).is_dir() and f not in out:
+                out.append(f)
+    return out
+
+
+def left_words(folders, key="one_left"):
+    """The line for those folders ("Shoot 2_07-13-26 is still there, because it has something in it ...")."""
+    names = folders[0] if len(folders) == 1 else ", ".join(folders[:-1]) + " and " + folders[-1]
+    one = len(folders) == 1
+    return OUR_V35[key].format(folders=names + (" is" if one else " are"), it="it has" if one else "each has")
 
 
 def file_base(name):
@@ -880,8 +913,10 @@ def shoots_section(studio, closing=True):
                    "<span class='tg-state' role='status' aria-live='polite'></span></div>")
     elif joined:
         # the shoots of this backup were put in one folder: said, with the line that says the button did it
+        still = join_left(studio)
         out.append(f"<p class='lede why-folders'>{e(joined)}</p>"
-                   "<div class='together' id='together'><span class='tg-state' role='status' aria-live='polite'></span></div>")
+                   + (f"<p class='lede tg-left'>{e(left_words(still))}</p>" if still else "")
+                   + "<div class='together' id='together'><span class='tg-state' role='status' aria-live='polite'></span></div>")
     elif not filed:
         out.append("<p class='lede'>Give each one a name and it is filed, named and ready for you.</p>")
     out.append("</div><div class='shoots'>")

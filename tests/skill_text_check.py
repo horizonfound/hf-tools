@@ -1638,7 +1638,7 @@ def check_backup_options():
         import first_look
         R, V, O = report_page.V35, first_look.V35, report_page.OUR_V35
         import next_card
-        said = all(x in a for x in (R["next_q"], R["next_small"], R["next_btn"], R["new_q"], R["new_small"], R["new_btn"], R["two_q"], R["two_btn"], R["two_p"],
+        said = all(x in a for x in (R["next_q"], O["next_small_report"], R["next_btn"], R["new_q"], R["new_small"], R["new_btn"], R["two_q"], R["two_btn"], R["two_p"],
                                     R["two_plug"], R["two_go"], R["two_done"].format(drive="LaCie Rugged"), V["two_days"].format(n=2), V["one_instead"],
                                     V["one_ask"], V["one_yes"], V["one_done"], V["folder_saved"], V["files_will"].format(example="Smith_0001.CR2"),
                                     V["files_saved"].format(n=231), V["start"], V["come_back"], first_look.OUR_V35["two_shoots"].format(n=2),
