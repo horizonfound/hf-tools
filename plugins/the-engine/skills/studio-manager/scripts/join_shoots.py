@@ -11,8 +11,10 @@ folder.").
 
 What it does: every photo and video clip of the chosen shoots goes into one folder, named for the joined shoot
 the way their folders are named (the Studio File's pattern, dated by the earliest photo). The photos are numbered
-on in shooting order across the whole joined shoot, each named <first word of the name>_<NNNN>_<the camera's own
-name> (sort.prefix_for), or left under the camera's own name when that is how they keep them. A sidecar (.xmp)
+left under the names they have (the camera's own, since version 12; two photos with one name never land on each
+other: the later one gets "-2" before its ending). For a photographer who asked for shoot names in the chat they are
+numbered on in shooting order across the whole joined shoot, each named <first word of the name>_<NNNN>_<the
+camera's own name> (sort.prefix_for). A sidecar (.xmp)
 travels with its photo under the same new stem. Photos and clips together become Photos and Videos inside the
 folder, each numbered on its own; one kind only stays one flat folder.
 
@@ -53,7 +55,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from sort import safe_folder, prefix_for, sha256_of, load, say  # noqa: E402
+from sort import safe_folder, prefix_for, sha256_of, load, say, Stems  # noqa: E402
 from rename_shoot import on_disk, top, inside, same_text  # noqa: E402
 import rename_shoot  # noqa: E402
 import studio_file  # noqa: E402
@@ -257,7 +259,8 @@ def make_plan(session, studio, ids, name=None):
     kept = chosen[0]
     name = " ".join((name or shoot_name(kept, names)).split())
     naming = studio_file.load().get("naming", {})
-    keep_names = naming.get("file_names", "shoot") == "original"
+    keep_names = studio_file.camera_names(naming)
+    stems = Stems()      # photos that keep their names: two with one name never land on each other (sort.Stems)
     folders = [Path(s["folder"]) for s in chosen]
     photos = [p for p in index["photos"] if p.get("original") and top(p["file"]) in folders]
     # every file the chosen shoots' groups name must be one of those photos: the records and the folders agree
@@ -310,7 +313,14 @@ def make_plan(session, studio, ids, name=None):
             raise Stop(WORDS["no_record"].format(name=cur.name))
         if cur.name not in names_in(cur.parent) and not on_disk(session / cur):
             raise Stop(WORDS["missing"].format(name=cur.name))
-        new = into / (orig_name if keep_names else f"{prefix}_{n:04d}_{orig_name}")
+        twin = False
+        if keep_names:
+            # the name the photo has now (the camera's own, or one they gave their files on the report); a photo of
+            # another of these shoots with the same name takes the next free one: IMG_0001-2.CR2
+            stem, twin = stems.take(into, cur.stem, cur.with_suffix("").as_posix())
+            new = into / (stem + cur.suffix)
+        else:
+            new = into / f"{prefix}_{n:04d}_{orig_name}"
         cands = [(cur, new, p["original"], rec["sha256"], None)]
         # its sidecar travels with it under the same new stem: the one the backup copied, the Assistant's own, or
         # one their editing program wrote since. Found in the folder's own listing; hashed now, since an editing
@@ -329,6 +339,8 @@ def make_plan(session, studio, ids, name=None):
             dests.add(key)
             planned_from.add(a.as_posix())
             m = {"from": a.as_posix(), "to": b.as_posix(), "sha256": digest}
+            if twin:
+                m["same_name"] = True
             if original:
                 m["original"] = original
             if kind:

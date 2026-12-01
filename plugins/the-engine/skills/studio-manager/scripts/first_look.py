@@ -58,7 +58,9 @@ OUR_WORDS = {
     "peeks_change": "Not feeling them? Just say what you'd rather see.",   # Dustin's line of Nov 5, kept for the two buttons
     # (since Nov 22, v30: the home page has no Make posts from a shoot button any more, so the line names the four
     # photo tiles that are there; before it named that old button)
-    "come_back": "When your edits are done, come back to your home base and click Reels, Carousels or Stories.",
+    # (since Dec 1, v35: her own words for the next step, V35["come_back"] below; this key says the same so
+    # every place that reads it says hers)
+    "come_back": "When your edits are done, come back to your home base to start creating your content.",
     "opening": "Opening it...",
     "not_live": "Ask the Assistant to show the report, and this will work.",
     "not_running": "The Assistant is not running right now. Ask the Assistant to show the report, then try again.",
@@ -72,6 +74,81 @@ OUR_WORDS = {
     "copied": "Copied. Paste it in the chat.",
     "copy_cant": "I couldn't copy it for you. Select the line and copy it yourself.",
 }
+# Nicole's v35 (Nov 30 to Dec 1, section 7): Dustin's report design with her fixes. Her words, whole. {n} is a
+# number as she writes it there ("2 different days").
+V35 = {
+    "two_days": "They were taken on {n} different days, so each one has its own folder.",
+    "one_instead": "Put them in one folder instead",
+    "one_ask": "Put both in one folder?",
+    "one_yes": "Yes, put them together",
+    "cancel": "Cancel",
+    "one_done": "\u2713 Done. They're in one folder now.",
+    "together": "They were taken on different days, and they\u2019re together in one folder.",
+    "folder_name": "Folder name",
+    "folder_ph": "Type a new folder name",
+    "folder_saved": "\u2713 Saved. The folder is renamed.",
+    "file_names": "File names",
+    "rename": "Rename",
+    "save": "Save",
+    "files_will": "Your files will be named {example}",
+    "files_saved": "\u2713 Saved. {n} files renamed.",
+    "files_saved_one": "\u2713 Saved. 1 file renamed.",
+    "start": "Open your folder to start editing.",
+    "come_back": "When your edits are done, come back to your home base to start creating your content.",
+}
+# ... and ours beside them, where hers has no line (drafts for Dustin and Nicole)
+OUR_V35 = {
+    "two_shoots": "They looked like {n} different shoots, so each one has its own folder.",
+    "one_ask_many": "Put all {n} in one folder?",
+    "together_plain": "They\u2019re together in one folder.",
+    "one_working": "Putting them in one folder...",
+    "one_cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
+    "one_not_live": "Ask the Assistant to show the report, and this button will work.",
+    "folder_working": "Renaming the folder...",
+    "folder_same": "Already called that.",
+    "files_working": "Renaming your files...",
+    "files_same": "Your files are already named that.",
+    "files_type": "Type a name first. Letters and numbers work best.",
+    "files_aria": "Name your files",
+    "files_cant": "Could not reach the Assistant. Tell the Assistant the name in the chat instead.",
+    "files_not_live": "Open this page through the Assistant to rename here, or just tell the Assistant the name.",
+    "in_two": "Inside its folder, your photos are in {photos} and your video clips in {videos}.",
+}
+SHOW_PICKER = False        # True puts the Show me more grid's script back on the page (its buttons are gone since v35)
+SHOW_PICKS = True          # a backup that has six first-look picks (an older one, or one made from the chat) shows them as
+                           # its collage, as her screenshot 07 does; the line and the two buttons under them are gone.
+                           # False: every shoot shows three previews.
+
+
+def why_folders_v35(shoots, groups):
+    """Her line for why a card is in several folders ("They were taken on 2 different days, so each one has its
+    own folder."), used only when that is what happened (every shoot on a day of its own); any other split gets
+    ours, which claims no days. "" when it is one shoot or nothing is filed yet."""
+    if len(shoots) < 2 or not all(s.get("folder") for s in shoots):
+        return ""
+    per = [sorted({groups[g]["start"][:10] for g in s.get("groups", []) if g in groups}) for s in shoots]
+    by_day = all(len(d) == 1 for d in per) and len({d[0] for d in per}) == len(shoots)
+    return (V35["two_days"] if by_day else OUR_V35["two_shoots"]).format(n=len(shoots))
+
+
+def together_line(shoot, groups):
+    """For a backup whose shoots were put in one folder (join_shoots keeps the joined-away shoots under "joined"):
+    her line when its groups span more than one day, ours when they do not. "" for a shoot nothing was joined into."""
+    if not shoot.get("joined"):
+        return ""
+    days = {groups[g]["start"][:10] for g in shoot.get("groups", []) if g in groups}
+    return V35["together"] if len(days) > 1 else OUR_V35["together_plain"]
+
+
+def file_base(name):
+    """What the File names box starts with: the shoot's name the way a file can carry it (rename_shoot.file_base)."""
+    try:
+        import rename_shoot
+        return rename_shoot.file_base(name)
+    except Exception:  # noqa: BLE001  (the box then starts empty)
+        return ""
+
+
 NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
 
@@ -124,7 +201,7 @@ def closing_html(photos=True, wrap=True):
     where to come back to when the edits are done. In place of the old chat line about a reel. wrap=False inside
     the shoots section, which is already as wide as the page's column."""
     e = html.escape
-    line = ("<p class='next-step'><b>" + e(WORDS["start"]) + "</b>" + (" " + e(OUR_WORDS["come_back"]) if photos else "") + "</p>")
+    line = ("<p class='next-step'><b>" + e(V35["start"]) + "</b>" + (" " + e(V35["come_back"]) if photos else "") + "</p>")
     return f"<div class='wrap'>{line}</div>" if wrap else line
 
 
@@ -285,6 +362,29 @@ body.pk-drag,body.pk-drag *{cursor:grabbing!important}
 @media(max-width:900px){.shoot .top,.shoot:nth-child(even) .top{grid-template-columns:1fr}.shoot:nth-child(even) .pics{order:0}.talk{grid-template-columns:1fr}.more .row{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:600px){.more .row{grid-template-columns:repeat(2,1fr)}}
 """
+# v35: the two-folders-or-one line and the File names box, in the report's own look (look.py's colours and font)
+CSS += """
+.shoots-head .h2{text-wrap:initial}.shoots-head .lede{max-width:none}
+.together{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:.4rem 0 0;font-size:15px}
+.together [hidden]{display:none}
+.tg-pill{font:600 14px/1 var(--sans);border-radius:999px;padding:11px 17px;cursor:pointer;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);white-space:nowrap}
+.tg-pill:hover{background:var(--ink);color:#fff}
+.tg-pill.coral{background:var(--coral);border-color:var(--coral);color:#fff;box-shadow:0 14px 28px -18px rgba(240,127,90,.9)}
+.tg-pill.coral:hover{background:var(--coral-2);border-color:var(--coral-2)}
+.tg-pill:disabled{opacity:.45;cursor:default}
+.tg-ask{display:inline-flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tg-state{font-size:14.5px;color:var(--ink-2)}.tg-state.ok,.fl-state.ok,.name .state.ok{color:#2f7d57;font-weight:600}.tg-state.bad,.fl-state.bad{color:#b4472e}
+.fl-link{background:none;border:0;padding:0;font:600 14px/1 var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer;color:var(--ink)}
+.files{display:grid;gap:6px}
+.files [hidden]{display:none}
+.fl-lab{display:block;font:600 11px/1.3 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--coral-2)}
+.fl-val{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.fl-val code{font:500 15px/1.3 var(--sans);background:var(--sun-l);padding:6px 10px;border-radius:10px;overflow-wrap:anywhere}
+.fl-ed{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fl-ed input{flex:1;min-width:190px;font:500 17px/1.2 var(--sans);padding:11px 14px;border:1.5px solid var(--coral);border-radius:14px;background:#fff;color:var(--ink);outline:0}
+.fl-note{margin:0;font-size:13.5px;color:var(--ink-2);overflow-wrap:anywhere}.fl-state{min-height:1.2em}
+.name small.in-two{display:block}
+"""
 # the next-step line's look, on its own so the shoot's page (several cards) can wear it too
 NEXT_CSS = """
 .next-step{font:400 16.5px/1.55 var(--sans);color:var(--ink-2);background:var(--sun-l);border-radius:var(--r);padding:1.1rem 1.4rem;margin:.4rem 0 1.6rem;text-wrap:pretty}
@@ -387,17 +487,22 @@ window.peekPicker=function(more,id,d,say){
 SCRIPT = """<script>
 (()=>{
 const OPEN_WORDS=__OPEN_WORDS__;
-const states={};
-const stateEl=id=>document.querySelector('.state[data-for="'+id+'"]');
-function show(id,st){const el=stateEl(id);if(!el)return;el.textContent=st.line||'';el.className='state'+(st.state==='problem'?' bad':(st.state==='done'?' on':''));
- const b=document.querySelector('.go[data-shoot="'+id+'"]');if(b)b.disabled=(st.state==='queued'||st.state==='running');}
+const V=__V35__;
+const live=location.protocol.startsWith('http');
+const stateEl=id=>document.querySelector('[data-for="'+id+'"]');
+// what a rename did is said right under the box it was asked in, and stays there when the report reloads itself
+function show(id,st){const el=stateEl(id);if(!el)return;const files=id.indexOf('files:')===0;
+ el.textContent=st.line||'';el.className=(files?'fl-note fl-state':'state')+(st.state==='problem'?' bad':(st.state==='done'?(st.ok?' ok':' on'):''));
+ const busy=(st.state==='queued'||st.state==='running');
+ if(files){const w=el.closest('.files');if(w){w.querySelectorAll('button').forEach(b=>{b.disabled=busy});}}
+ else{const b=document.querySelector('.go[data-shoot="'+id+'"]');if(b)b.disabled=busy;}}
 async function rename(id){const inp=document.getElementById(id);const name=inp.value.trim()||(inp.dataset.was||'').trim();
  if(name){inp.value=name;inp.dataset.was=name;inp.placeholder=inp.dataset.hint||inp.placeholder;inp.classList.remove('hint');inp.blur();}
  if(!name){show(id,{state:'problem',line:'Type a name first.'});return;}
- if(!location.protocol.startsWith('http')){show(id,{state:'problem',line:'Open this page through the Assistant to rename here, or just tell the Assistant the name.'});return;}
+ if(!live){show(id,{state:'problem',line:V.files_not_live});return;}
  try{const r=await fetch('rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shoot:id,name})});
-  if(!r.ok)throw 0;show(id,{state:'queued',line:'Renaming...'});poll();}
- catch(e){show(id,{state:'problem',line:'Could not reach the Assistant. Tell the Assistant the name in the chat instead.'});}}
+  if(!r.ok)throw 0;show(id,{state:'queued',line:V.folder_working});poll();}
+ catch(e){show(id,{state:'problem',line:V.files_cant});}}
 let timer=null;
 async function poll(){if(timer)return;timer=setInterval(async()=>{try{const r=await fetch('rename-status',{cache:'no-store'});const st=await r.json();let busy=false;
  for(const id in st){show(id,st[id]);if(st[id].state==='queued'||st[id].state==='running')busy=true;}
@@ -409,7 +514,44 @@ document.querySelectorAll('.name input').forEach(i=>{i.addEventListener('keydown
  // click away without pressing Rename (or Enter): back to the name it had, typed or not. Only Rename makes a name stick.
  i.addEventListener('blur',ev=>{if(ev.relatedTarget&&ev.relatedTarget.dataset&&ev.relatedTarget.dataset.shoot===i.id)return;
   if(i.dataset.was!==undefined){i.value=i.dataset.was;i.placeholder=i.dataset.hint||'';i.classList.remove('hint');}});});
-if(location.protocol.startsWith('http'))poll();
+// File names (Nicole, v35): one example of how this shoot's files are named, and a Rename link that opens a box with
+// its own Save and Cancel. What they will be called is shown as they type; nothing is renamed until Save.
+const fileBase=v=>{let b=(v||'').normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9_-]+/g,'-');
+ const trim=x=>x.replace(/^[-_]+|[-_]+$/g,'');return trim(trim(b).slice(0,60));};
+document.querySelectorAll('.files').forEach(w=>{
+ const id=w.dataset.shoot,suf=w.dataset.suffix||'',val=w.querySelector('.fl-val'),ed=w.querySelector('.fl-ed'),inp=ed.querySelector('input'),
+  pv=w.querySelector('.fl-pv'),st=w.querySelector('.fl-state');
+ const draw=()=>{const b=fileBase(inp.value);pv.textContent=b?V.files_will.replace('{example}',b+'_0001'+suf):V.files_type;};
+ const open=on=>{val.hidden=on;ed.hidden=!on;pv.hidden=!on;if(on){st.textContent='';st.className='fl-note fl-state';inp.value=inp.dataset.start||'';draw();inp.focus();inp.select();}};
+ const save=async()=>{const b=fileBase(inp.value);if(!b){draw();inp.focus();return;}
+  if(!live){open(false);show('files:'+id,{state:'problem',line:V.files_not_live});return;}
+  try{const r=await fetch('rename-files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shoot:id,name:inp.value})});
+   if(!r.ok)throw 0;open(false);show('files:'+id,{state:'queued',line:V.files_working});poll();}
+  catch(e){open(false);show('files:'+id,{state:'problem',line:V.files_cant});}};
+ w.querySelector('.fl-open').addEventListener('click',()=>open(true));
+ w.querySelector('.fl-cancel').addEventListener('click',()=>open(false));
+ w.querySelector('.fl-save').addEventListener('click',save);
+ inp.addEventListener('input',draw);
+ inp.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();save();}if(ev.key==='Escape'){ev.preventDefault();open(false);}});
+});
+// Two folders or one (Nicole, v35): "Put them in one folder instead" asks first, then the Assistant puts every shoot
+// of this backup in one folder (join_shoots.py); what happened, or why not, is said right beside the button.
+(()=>{const t=document.getElementById('together');if(!t)return;
+ const open=t.querySelector('.tg-open'),ask=t.querySelector('.tg-ask'),st=t.querySelector('.tg-state');let jt=null;
+ const say=(line,cls)=>{st.textContent=line||'';st.className='tg-state'+(cls?' '+cls:'');};
+ const showJoin=j=>{if(!j||!j.state||j.state==='none')return false;const busy=(j.state==='queued'||j.state==='running');
+  say(j.line,j.state==='done'?'ok':(j.state==='problem'?'bad':''));
+  if(open){open.hidden=busy||j.state==='done';open.disabled=busy;}if(ask)ask.hidden=true;return busy;};
+ const watch=()=>{clearTimeout(jt);jt=setTimeout(async()=>{try{const r=await fetch('join-status',{cache:'no-store'});if(showJoin(await r.json()))watch();}catch(e){watch();}},1200);};
+ if(open){open.addEventListener('click',()=>{if(!live){say(V.one_not_live,'bad');return;}say('');open.hidden=true;ask.hidden=false;});
+  t.querySelector('.tg-no').addEventListener('click',()=>{ask.hidden=true;open.hidden=false;});
+  t.querySelector('.tg-yes').addEventListener('click',async()=>{ask.hidden=true;say(V.one_working);
+   try{const r=await fetch('join-all',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();
+    if(!r.ok||!j.ok){say(j.words||V.one_cant,'bad');open.hidden=false;return;}watch();}
+   catch(e){say(V.one_cant,'bad');open.hidden=false;}});}
+ if(live)fetch('join-status',{cache:'no-store'}).then(r=>r.json()).then(j=>{if(showJoin(j))watch();}).catch(()=>{});
+})();
+if(live)poll();
 // the editing queue button: a calendar opens right there, they pick a date, it saves (Dustin, Oct 28)
 function niceDate(iso){const d=new Date(iso+'T12:00:00');return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}
 // "Show my editing queue": ask the Assistant for the queue page's address (it starts the page if it isn't up) and open it
@@ -418,26 +560,6 @@ async function wireShow(a,st){if(!a)return;a.addEventListener('click',async ev=>
   try{const r=await fetch('queue-url',{cache:'no-store'});const d=await r.json();if(!d.url)throw 0;(window.top||window).location.href=d.url;}
   catch(e){st.textContent='Could not open the queue page. Ask the Assistant to show your editing queue.';st.className='qstate bad';}});}
 document.querySelectorAll('.queue .show-queue').forEach(a=>wireShow(a,a.closest('.queue').querySelector('.qstate')));
-// The first-look photos are a first pass (Dustin, Nov 5): Pick again with a note, or Show me more and choose your own six.
-document.querySelectorAll('.peeks-wrap').forEach(w=>{
- const id=w.dataset.shoot,ask=w.querySelector('.peeks-ask'),more=w.querySelector('.peeks-more'),st=w.querySelector('.peeks-state'),inp=ask.querySelector('input');
- const live=location.protocol.startsWith('http');
- const say=(t,c)=>{st.textContent=t;st.className='peeks-state'+(c?' '+c:'')};
- w.querySelector('.again').addEventListener('click',()=>{more.hidden=true;ask.hidden=!ask.hidden;if(!ask.hidden)inp.focus()});
- ask.querySelector('.cancel').addEventListener('click',()=>{ask.hidden=true});
- ask.querySelector('.send').addEventListener('click',async()=>{
-  if(!live){say('Open this page through the Assistant for this, or just tell the Assistant: "pick different first-look photos for the beach shoot."','bad');return;}
-  try{const r=await fetch('peeks-again',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shoot:id,note:inp.value})});
-   if(!r.ok)throw 0;const d=await r.json();ask.hidden=true;say(d.words||'Got it.','on');}
-  catch(e){say('Could not reach the Assistant. Tell the Assistant in the chat instead.','bad');}});
- w.querySelector('.more').addEventListener('click',async()=>{
-  ask.hidden=true;if(!more.hidden){more.hidden=true;return;}
-  if(!live){say('Open this page through the Assistant for this, or tell the Assistant "show me more from the beach shoot."','bad');return;}
-  say('');
-  try{const r=await fetch('peeks-more?shoot='+encodeURIComponent(id),{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();
-   window.peekPicker(more,id,d,say);more.hidden=false;}
-  catch(e){say('Could not load more right now. Tell the Assistant "show me more from this shoot."','bad');}});
-});
 document.querySelectorAll('.queue').forEach(q=>{
  const id=q.dataset.shoot,pick=q.querySelector('.pick'),inp=q.querySelector('input'),save=q.querySelector('.save'),st=q.querySelector('.qstate');
  const open=()=>{pick.hidden=false;const a=q.querySelector('.add');if(a)a.hidden=true;inp.focus();try{inp.showPicker()}catch(e){}};
@@ -462,7 +584,7 @@ document.querySelectorAll('.queue').forEach(q=>{
 // said right under the button.
 document.querySelectorAll('.open-row').forEach(row=>{const b=row.querySelector('.open-shoot'),st=row.querySelector('.open-state');
  b.addEventListener('click',async()=>{
-  if(!location.protocol.startsWith('http')){st.textContent=OPEN_WORDS.not_live;return;}
+  if(!live){st.textContent=OPEN_WORDS.not_live;return;}
   st.textContent=OPEN_WORDS.opening;
   try{const r=await fetch('open-shoot?shoot='+encodeURIComponent(row.dataset.shoot),{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();st.textContent=j.words||(j.ok?'':OPEN_WORDS.no_shoot);}
   catch(e){st.textContent=OPEN_WORDS.not_running;}});});
@@ -695,8 +817,6 @@ def shoots_section(studio, closing=True):
     filed = all(s.get("folder") for s in shoots)
     n = len(shoots)
     peeks = peeks_by_shoot(studio)
-    marks = peek_marks(studio)
-    why = why_folders(shoots, groups)   # why there are several folders, true to how the card was split
     try:
         from client_note import all_notes
         notes = all_notes(studio)
@@ -716,20 +836,32 @@ def shoots_section(studio, closing=True):
     except (OSError, ValueError, AttributeError):
         a_folder = False
     over = e(OUR_WORDS["in_folder"]) if a_folder else "What's on the card"
+    why = why_folders_v35(shoots, groups)   # why there are several folders, true to how the card was split
+    joined = together_line(shoots[0], groups) if n == 1 and shoots else ""
     out = [f"<div class='wrap'><div class='shoots-head'><span class='eyebrow'>{over}</span>",
-           f"<h2 class='h2'>{n} shoot{'s' if n != 1 else ''}, <span class='swap'>{total}</span>, across {len(days)} day{'s' if len(days) != 1 else ''} of shooting.</h2>",
-           (f"<p class='lede why-folders'>{e(why)}</p>" if why else
-            f"<p class='lede'>{'Each one is already in its own folder, named by date. Give it a better name and everything is renamed to match.' if filed else 'Give each one a name and it is filed, named and ready for you.'}</p>"),
-           f"<div class='talk'><span class='mic'>{MIC}</span><div><h3>Just tell me who's who.</h3>"
-           "<p>Say it the way you'd say it to a person. I'll sort out which is which and fill the names in.</p>"
-           "<p class='eg'>“The big one is the Lani swim shoot, the sunset one is for Kaia, and the yoga day is Marisol's.”</p></div></div>",
-           "</div><div class='shoots'>"]
+           f"<h2 class='h2'>{n} shoot{'s' if n != 1 else ''}, <span class='swap'>{total}</span>, across {len(days)} day{'s' if len(days) != 1 else ''} of shooting.</h2>"]
+    if why:
+        # two folders or one (Nicole, v35): her sentence, and one button that asks first
+        ask = V35["one_ask"] if n == 2 else OUR_V35["one_ask_many"].format(n=n)
+        out.append(f"<p class='lede why-folders'>{e(why)}</p>"
+                   "<div class='together' id='together'>"
+                   f"<button type='button' class='tg-pill tg-open'>{e(V35['one_instead'])}</button>"
+                   f"<span class='tg-ask' hidden>{e(ask)} <button type='button' class='tg-pill coral tg-yes'>{e(V35['one_yes'])}</button> "
+                   f"<button type='button' class='fl-link tg-no'>{e(V35['cancel'])}</button></span>"
+                   "<span class='tg-state' role='status' aria-live='polite'></span></div>")
+    elif joined:
+        # the shoots of this backup were put in one folder: said, with the line that says the button did it
+        out.append(f"<p class='lede why-folders'>{e(joined)}</p>"
+                   "<div class='together' id='together'><span class='tg-state' role='status' aria-live='polite'></span></div>")
+    elif not filed:
+        out.append("<p class='lede'>Give each one a name and it is filed, named and ready for you.</p>")
+    out.append("</div><div class='shoots'>")
     for i, s in enumerate(shoots, 1):
         gs = [groups[g] for g in s["groups"]]
         start = gs[0]["start"]
         for g in gs:
             clip_stills(studio, g)
-        mine = peeks.get(s["id"], [])
+        mine = peeks.get(s["id"], []) if SHOW_PICKS else []
         if len(mine) >= 6:   # the six sneak peeks as one mosaic: the hero, two beside it, three under
             pics = [(p, None) for p in mine[:6]]
             rest = []
@@ -784,39 +916,50 @@ def shoots_section(studio, closing=True):
                if n_clips and not n_photos else "")
             + f"<span class='chip f-sun' style='--rot:-5deg;top:-1.55rem;left:-.7rem'>{how_many}</span>"
             + "</div>")   # no "outfits or breaks" chip: a nice touch, not needed (Dustin, Oct 28)
-        if len(pics) == 6:
-            out.append(f"<div class='peeks-wrap' data-shoot='{e(s['id'])}'>"
-                       f"<p class='peeks-line'>{peeks_line(6, marks.get(s['id'], 0), OUR_WORDS['peeks_change'])}</p>"
-                       "<div class='peeks-act'><button class='pk again' type='button'>Pick again</button><button class='pk more' type='button'>Show me more</button></div>"
-                       "<div class='peeks-ask' hidden><input type='text' maxlength='300' placeholder='What would you rather see? (more wide shots, more of the kids, nothing backlit...)'>"
-                       "<button class='pk send' type='button'>Pick again</button><button class='pk cancel' type='button'>Never mind</button></div>"
-                       "<div class='peeks-more' hidden></div>"
-                       "<p class='peeks-state'></p></div>")
         if n_clips:
-            # a way to reach every clip, and the line that says what a click did, right under the pictures
+            # the line that says what a click on a clip's picture did, right under the pictures; with several clips,
+            # a way to reach them all. (v35: no "Open the folder this video clip is in" for a lone clip: it is in the
+            # shoot's own folder, and the link made it sound as if it were somewhere else.)
             shown = sum(1 for p, g in pics if is_still(p, g))
-            link = (f"See all {n_clips:,} video clips" if n_clips > 1 else "Open the folder this video clip is in")
+            link = (f"<button class='all-clips' type='button'>See all {n_clips:,} video clips <span aria-hidden='true'>\u2197</span></button>"
+                    if n_clips > 1 else "")
             hint = "Click a picture to play that clip." if shown else ""
-            out.append(f"<div class='clips-row' data-shoot='{e(s['id'])}'><button class='all-clips' type='button'>{link} <span aria-hidden='true'>↗</span></button>"
-                       + (f"<span class='clips-hint'>{hint}</span>" if hint else "") + "<span class='clips-state' aria-live='polite'></span></div>")
+            if link or hint:
+                out.append(f"<div class='clips-row' data-shoot='{e(s['id'])}'>{link}"
+                           + (f"<span class='clips-hint'>{hint}</span>" if hint else "") + "<span class='clips-state' aria-live='polite'></span></div>")
         out.append("</div>")   # gal
         out.append("<div class='copy'>")
-        out.append(f"<span class='n'>{i:02d}</span>")
+        if n > 1:        # 01 / 02 only when there are two or more shoots (v35)
+            out.append(f"<span class='n'>{i:02d}</span>")
         out.append("<div class='meta'>"
                    f"<span class='tag sun'>{e(day(start))}</span>"
                    + (f"<span class='tag ocean'>{bodies} cameras</span>" if bodies > 1 else "")
                    + "".join(f"<span class='tag'>{e(l)}</span>" for l in lenses[:2]) + "</div>")
         out.append(f"<p class='recap'>{e(s.get('recap', ''))}</p>")
-        out.append(f"<div class='name'><label for='{s['id']}'>What should I call this one?</label>"
+        # Folder name (v35): Dustin's name field exactly, her label, no "Filed as..." line; Rename renames the folder
+        # and nothing else, and says so right under the box
+        out.append(f"<div class='name'><label for='{s['id']}'>{e(V35['folder_name'])}</label>"
                    f"<div class='field'><span class='pen'>&#9998;</span>"
-                   f"<input id='{s['id']}' name='{s['id']}' value='{e(val)}' title='{e(val)}' placeholder='Type a name here, or just tell the Assistant' autocomplete='off'>"
-                   f"<button class='go' type='button' data-shoot='{e(s['id'])}'>Rename</button></div>"
-                   f"<span class='state' data-for='{e(s['id'])}'></span>"
-                   + (f"<small>Filed as <b>{e(s.get('name') or s.get('suggested', ''))}</b>. Give it a better name and everything gets renamed to match."
-                      + (f" Inside its folder, your photos are in <b>{clips.PHOTOS_FOLDER}</b> and your video clips in <b>{clips.VIDEOS_FOLDER}</b>." if both_folders(s, groups) else "")
-                      + "</small></div>"
+                   f"<input id='{s['id']}' name='{s['id']}' value='{e(val)}' title='{e(val)}' placeholder='{e(V35['folder_ph'])}' autocomplete='off'>"
+                   f"<button class='go' type='button' data-shoot='{e(s['id'])}'>{e(V35['rename'])}</button></div>"
+                   f"<span class='state' data-for='{e(s['id'])}' role='status' aria-live='polite'></span>"
+                   + ((f"<small class='in-two'>" + e(OUR_V35["in_two"]).format(photos=f"<b>{clips.PHOTOS_FOLDER}</b>", videos=f"<b>{clips.VIDEOS_FOLDER}</b>") + "</small>"
+                       if both_folders(s, groups) else "") + "</div>"
                       if s.get("folder") else
                       f"<small>Blank means it's filed as <b>{e(s.get('suggested', ''))}</b> until you say otherwise.</small></div>"))
+        # File names (v35): one example of how this shoot's files are named now, and a Rename link that opens a box
+        # with its own Save and Cancel. Only for a shoot that is filed in its folder.
+        first_file = next((Path(f).name for g in gs for f in g.get("files", [])), "")
+        if s.get("folder") and first_file:
+            sid = e(s["id"])
+            out.append(f"<div class='files' data-shoot='{sid}' data-suffix='{e(Path(first_file).suffix)}'>"
+                       f"<span class='fl-lab'>{e(V35['file_names'])}</span>"
+                       f"<div class='fl-val'><code>{e(first_file)}</code><button type='button' class='fl-link fl-open'>{e(V35['rename'])}</button></div>"
+                       f"<div class='fl-ed' hidden><input type='text' maxlength='60' aria-label='{e(OUR_V35['files_aria'])}' data-start='{e(file_base(val))}' autocomplete='off'>"
+                       f"<button type='button' class='tg-pill coral fl-save'>{e(V35['save'])}</button>"
+                       f"<button type='button' class='fl-link fl-cancel'>{e(V35['cancel'])}</button></div>"
+                       "<p class='fl-note fl-pv' hidden></p>"
+                       f"<p class='fl-note fl-state' data-for='files:{sid}' role='status' aria-live='polite'></p></div>")
         # the shoot's own folder, right here with the shoot (Nicole, Nov 13), once it is filed in one
         if s.get("folder"):
             out.append(f"<div class='open-row' data-shoot='{e(s['id'])}'><button class='open-shoot' type='button' "
@@ -840,9 +983,6 @@ def shoots_section(studio, closing=True):
         out.append("</div></div>")   # copy, top
         if mine:
             out.append("<div class='more'>")
-            if 3 <= len(mine) < 6:   # fewer than six (an older backup): what they are for is said here, with no buttons
-                out.append(f"<span class='eyebrow'>{e(OUR_WORDS['first_look_eyebrow'] if not PEEKS_ARE_MARKED else 'Sneak peeks')}</span>"
-                           f"<p class='line peeks-line'>{peeks_line(len(mine[:6]), min(marks.get(s['id'], 0), len(mine[:6])))}</p>")
             if rest:
                 out.append("<div class='row'>" + "".join(
                     f"<div class='ph' data-g='{e(s['id'])}' style='--rot:{ROTS[(j + 3) % len(ROTS)]}deg' title='Click to see it bigger'><img src='sneak-peeks/{e(p)}' alt=''></div>"
@@ -856,7 +996,13 @@ def shoots_section(studio, closing=True):
     if closing:
         out.append(closing_html(photos=any(a for a, _ in counts.values()), wrap=False))
     open_words = json.dumps({k: OUR_WORDS[k] for k in ("opening", "not_live", "not_running", "no_shoot")}).replace("</", "<\\/")
-    return "\n".join(out), PICKER + SCRIPT.replace("__OPEN_WORDS__", open_words) + CLIPS_SCRIPT + COPY_SCRIPT
+    v35 = dict(V35, **OUR_V35)
+    v35_words = json.dumps({k: v35[k] for k in ("files_will", "files_type", "files_working", "files_cant", "files_not_live", "folder_working",
+                                                 "one_working", "one_cant", "one_not_live")}).replace("</", "<\\/")
+    # (PICKER, the Show me more grid, is no longer on the page: v35. It stays in this file for the routes that
+    # still answer, and SHOW_PICKER puts it back.)
+    return "\n".join(out), ((PICKER if SHOW_PICKER else "") + SCRIPT.replace("__OPEN_WORDS__", open_words).replace("__V35__", v35_words)
+                            + CLIPS_SCRIPT + COPY_SCRIPT)
 
 
 def write_page(session_dir):
