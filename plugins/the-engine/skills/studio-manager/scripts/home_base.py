@@ -534,6 +534,15 @@ def backups_html():
 
 
 def make_posts_html():
+    """The post kits page. Since Nicole's v35 (Dec 1) it is post_kits.py's: the post kits first, in the home look.
+    This address (/make-posts) is unchanged, so the home page's Post kits tile and every link still land on it."""
+    import post_kits
+    return post_kits.page_html()
+
+
+def make_posts_html_v34():
+    """The screen as it was through version 11 ("Turn your shoots into posts.", the explanation and the steps
+    first). Drawn nowhere now; kept until the v35 lanes are joined, then it and JS_MAKE can go."""
     e = html.escape
     body = (f"<header class='head'><h1>{W('m_h1')}</h1>"
             f"<p class='lede wide'>{W('m_lede')}</p></header>"

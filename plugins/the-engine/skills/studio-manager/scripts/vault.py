@@ -266,7 +266,7 @@ def members(vault_kit=None):
         sheet = d / ".kit" / "sheet.json"
         rows = _rows(sheet)
         day = rec.get("date") if isinstance(rec.get("date"), str) else ""
-        out.append({"folder": d.name, "name": str(rec.get("name") or d.name), "date": day, "photos": len(rows),
+        out.append({"folder": d.name, "name": posts.shown_name(rec, d.name), "date": day, "photos": len(rows),
                     "listed": sheet.is_file(), "path": d})
     out.sort(key=lambda m: (m["date"], m["folder"]), reverse=True)
     return out

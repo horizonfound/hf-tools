@@ -195,8 +195,9 @@ def _made_named(m):
     return isinstance(m, dict) and any(isinstance(m.get(k), str) and m.get(k) for k in ("project", "video"))
 
 
-def _reel_days(kit, rec_kit):
-    """The day of every reel made from this kit (see the top of this file), as [(day, which reel)]."""
+def _reel_days(kit, rec_kit, each=None, which_too=False):
+    """The day of every reel made from this kit (see the top of this file), sorted. each: count every make (None:
+    as COUNT_EACH_MAKE says). which_too: [(day, "reel:<id>" | "talk:<id>")] instead of the days alone."""
     out = []
     page = _json(kit / ".kit" / "reel-page.json")
     known = set()
@@ -224,12 +225,27 @@ def _reel_days(kit, rec_kit):
                 d = _day(m.get("when"))
                 if d:
                     out.append((d, "talk:" + vid))
-    if not COUNT_EACH_MAKE:
+    if each is None:
+        each = COUNT_EACH_MAKE
+    if not each:
         first = {}
         for d, which in out:
             first[which] = min(d, first.get(which, d))
         out = [(d, which) for which, d in first.items()]
-    return sorted(d for d, _ in out)
+    return sorted(out) if which_too else sorted(d for d, _ in out)
+
+
+def made_counts(kit, rec_kit=None):
+    """What was made from one post kit, for its card on the post kits page (Nicole's v35: "3 reels · 2 carousels ·
+    5 stories"): {"reels", "talking", "carousels", "stories"}. Counted the way the recap counts, with each reel
+    counted ONCE however many times Make was pressed: a reel or talking reel that was made, a carousel design
+    slides were saved from, a set of stories that was saved. Only reads; a kit with nothing made is all zeros."""
+    kit = Path(kit)
+    rec_kit = rec_kit if isinstance(rec_kit, dict) else _json(kit / ".kit" / "kit.json")
+    made = _reel_days(kit, rec_kit, each=False, which_too=True)
+    return {"reels": sum(1 for _, w in made if w.startswith("reel:")), "talking": sum(1 for _, w in made if w.startswith("talk:")),
+            "carousels": len(_set_days(rec_kit, "laid_out", "carousel_set")),
+            "stories": len(_set_days(rec_kit, "stories_laid_out", "stories_set"))}
 
 
 def _set_days(rec_kit, all_key, set_key):
@@ -292,7 +308,9 @@ def _kits():
             except (Exception, SystemExit):  # noqa: BLE001
                 photos = 0
             day = "" if is_vault else (_day(k.get("date")) or _day(k["folder"]) or "")
-            out.append({"folder": k["folder"], "short": look.short_name(k["folder"]) or k["folder"], "date": day, "photos": photos,
+            # the name on the stories: what they renamed the post kit to (v35), else the folder's name without its date
+            short = posts.shown_name(rec) if posts.clean_shown_name(rec.get("shown_name")) else (look.short_name(k["folder"]) or k["folder"])
+            out.append({"folder": k["folder"], "short": short, "date": day, "photos": photos,
                         "vault": is_vault,
                         "reel_days": _reel_days(d, rec), "carousel_days": _set_days(rec, "laid_out", "carousel_set"),
                         "story_days": _set_days(rec, "stories_laid_out", "stories_set"), "favs": _favs(d, rec), "path": d})

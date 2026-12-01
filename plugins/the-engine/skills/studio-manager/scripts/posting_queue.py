@@ -581,7 +581,7 @@ def add_for_kit(p, kit_dir, reel=None):
     import kit as kit_mod
     kit_dir = Path(kit_dir)
     rec = kit_mod.load_rec(kit_dir)
-    name = rec.get("name") or kit_dir.name
+    name = kit_mod.posts.shown_name(rec, kit_dir.name)      # a NEW piece is named for the kit as it is shown (v35); one already in the queue keeps its name
     sid = kit_sid(p, kit_dir)
     THUMBS.mkdir(parents=True, exist_ok=True)
     photos = kit_mod.photo_list(kit_dir, rec)       # the vault: the photos its list points at
@@ -2183,6 +2183,10 @@ class Handler(SimpleHTTPRequestHandler):
             # the home base's two screens (Nicole's v26): every one of their requests is home_base.py's to answer
             import home_base
             return home_base.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/post-kits-data", "/kit-cover"):
+            # the post kits page (Nicole's v35, section 1): post_kits.py's to answer
+            import post_kits
+            return post_kits.handle_get(self, path, urlsplit(self.path).query)
         if path in ("/name-shoots.html", "/name-shoots-data", "/name-shoots-pic"):
             # Name your shoots, the page after a backup (Nicole's v31, section 6): name_shoots.py's to answer
             import name_shoots
@@ -2588,6 +2592,11 @@ class Handler(SimpleHTTPRequestHandler):
             # the Make posts screen's Archive and Bring it back: home_base.py checks it the way arrange.py does
             import home_base
             return home_base.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/kit-rename":
+            # Rename on a post kit's card and at the top of the kit: only the name the Assistant shows (v35).
+            # post_kits.py checks it the way arrange.py does
+            import post_kits
+            return post_kits.handle_post(self, path, urlsplit(self.path).query)
         if path == "/name-shoots-save":
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots

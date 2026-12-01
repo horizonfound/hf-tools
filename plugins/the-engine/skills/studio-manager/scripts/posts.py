@@ -947,6 +947,36 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
 
 # ---------- what's there ----------
 
+# The name the Assistant SHOWS for a post kit (Nicole's v35, section 1: "I have a typo, I should be able to edit the
+# name"). Renaming a post kit changes only this: a "shown_name" in the kit's own record. The kit's folder, the
+# record's own "name" (what it was made as) and their photo folder are never renamed. Every page that shows a kit's
+# name reads it through shown_name() here (kit.shown_name(kit) is the same thing from a kit folder).
+SHOWN_NAME_MAX = 60                     # her box: maxlength 60
+
+
+def clean_shown_name(text):
+    """A typed name as it is kept: one line of plain text, spaces tidied. None when it is not text. Never cut here:
+    a name over SHOWN_NAME_MAX is refused by the one writer (kit.set_shown_name), in plain words."""
+    if not isinstance(text, str):
+        return None
+    import unicodedata
+    text = unicodedata.normalize("NFC", text)
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def shown_name(rec, fallback=""):
+    """THE one place a post kit's name is read for showing: what they renamed it to, else the name it was made
+    under, else `fallback` (its folder's name). A shown_name changed by hand into something that is not a line of
+    text is passed over; one longer than the cap is shown cut, never trusted whole."""
+    rec = rec if isinstance(rec, dict) else {}
+    s = clean_shown_name(rec.get("shown_name"))
+    if s:
+        return s[:SHOWN_NAME_MAX]
+    n = rec.get("name")
+    return str(n) if isinstance(n, str) and n else str(fallback or "")
+
+
 def kits(h, vault=False, single=False):
     """Every shoot folder in Your Content, newest first. The vault (v29: the one post kit that draws from every
     shoot; its record says "vault": true) is not a shoot, so it is left out of every list of shoots unless asked
@@ -978,7 +1008,7 @@ def kits(h, vault=False, single=False):
         if is_single and not single:
             continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0
-        out.append({"folder": d.name, "path": str(d), "name": info.get("name", d.name), "date": info.get("date"), "photos": photos,
+        out.append({"folder": d.name, "path": str(d), "name": shown_name(info, d.name), "date": info.get("date"), "photos": photos,
                     "kit": (d / ".kit" / "Post kit.html").exists() or (d / "Post kit.html").exists()})
         if is_vault:
             out[-1]["vault"] = True

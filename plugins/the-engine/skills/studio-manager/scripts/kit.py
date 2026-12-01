@@ -198,6 +198,14 @@ def _write_text_whole(path, text):
         raise
 
 
+def _rec_or_none(kit):
+    try:
+        r = load_rec(kit)
+        return r if isinstance(r, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def find_kit(words):
     """A kit folder in Content from a few words of its name (or the exact folder name, or a path)."""
     p = Path(words)
@@ -208,8 +216,14 @@ def find_kit(words):
     if (content / words).is_dir():
         return content / words
     w = [x for x in re.split(r"[^a-z0-9]+", words.lower()) if x]
-    hits = [d for d in content.iterdir() if d.is_dir() and not d.name.startswith(".") and all(x in d.name.lower() for x in w)]
-    exact = [d for d in hits if load_rec(d).get("name", "").lower() == words.strip().lower()]
+    def _shown(d):                              # the name they renamed it to (v35): asked for by that name too
+        try:
+            return posts.shown_name(load_rec(d), "").lower()
+        except (OSError, ValueError, AttributeError):
+            return ""
+    dirs = [d for d in content.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    hits = [d for d in dirs if all(x in d.name.lower() for x in w) or (w and all(x in _shown(d) for x in w))]
+    exact = [d for d in hits if _shown(d) == words.strip().lower() or str(_rec_or_none(d).get("name") or "").lower() == words.strip().lower()]
     if len(exact) == 1:
         return exact[0]
     if len(hits) == 1:
@@ -240,6 +254,79 @@ def is_vault(rec):
 def is_single(rec):
     """A single post (v33, one_video.py): one video with a home the Assistant made for it, and no photos."""
     return isinstance(rec, dict) and rec.get("single") is True
+
+
+# ---------- the name the Assistant shows (Nicole's v35, section 1) ----------
+# Renaming a post kit changes ONE thing: "shown_name" in the kit's own record. Never the kit's folder, never the
+# record's "name" or "folder" (what it was made as, and how it is found), never their photo folder. The names it
+# had before are kept in the record ("shown_names_before", the last SHOWN_BEFORE_KEEP). Ours, every line a draft.
+SHOWN_BEFORE_KEEP = 12
+RENAME_LOCK_WAIT = 10.0                 # seconds a rename waits for another writer of the kit's record
+RENAME_WORDS = {
+    "empty": "Type a name first.",
+    "long": "That name is too long. Keep it under {n} letters.",
+    "vault": "My vault keeps its name.",
+    "busy": "This post kit is busy right now. Try again in a moment.",
+    "unread": "I can't read this post kit's record right now, so nothing was changed.",
+    "not_text": "That didn't arrive the way it should have. Reload the page and try again.",
+}
+
+
+class RenameTrouble(Exception):
+    """A rename that was refused. .why is a key of RENAME_WORDS; str() is the plain words."""
+
+    def __init__(self, why, **fill):
+        self.why = why
+        super().__init__(RENAME_WORDS[why].format(**fill))
+
+
+def shown_name(kit, rec=None):
+    """The name the Assistant shows for this kit: posts.shown_name, the ONE place it is read (what they renamed
+    it to, else the name it was made under, else the folder's name without its date)."""
+    if rec is None:
+        try:
+            rec = load_rec(kit)
+        except (OSError, ValueError):
+            rec = {}
+    return posts.shown_name(rec, short_name(Path(kit).name))
+
+
+def set_shown_name(kit, name):
+    """Rename what the Assistant shows for this post kit. Returns {"name", "changed"}. Only "shown_name" (and the
+    list of names before it) in the kit's own record is written, under kit.lock; the same name again writes
+    nothing (safe twice). Refused (RenameTrouble, nothing written): not text, empty, over posts.SHOWN_NAME_MAX,
+    the vault, a record that can't be read, a lock held by another writer for too long."""
+    kit = Path(kit)
+    new = posts.clean_shown_name(name)
+    if new is None:
+        raise RenameTrouble("not_text")
+    if not new:
+        raise RenameTrouble("empty")
+    if len(new) > posts.SHOWN_NAME_MAX:
+        raise RenameTrouble("long", n=posts.SHOWN_NAME_MAX)
+    with _held(kit / ".kit" / "kit.lock", RENAME_LOCK_WAIT) as got:
+        if got is False:
+            raise RenameTrouble("busy")
+        try:
+            if not rec_path(kit).is_file():
+                raise RenameTrouble("unread")
+            rec = load_rec(kit)
+        except (OSError, ValueError):
+            raise RenameTrouble("unread") from None
+        if not isinstance(rec, dict):
+            raise RenameTrouble("unread")
+        if is_vault(rec):
+            raise RenameTrouble("vault")
+        now = shown_name(kit, rec)
+        if new == now:
+            return {"name": now, "changed": False}
+        before = [x for x in (rec.get("shown_names_before") if isinstance(rec.get("shown_names_before"), list) else [])
+                  if isinstance(x, dict)]
+        before.append({"name": now, "until": datetime.now().isoformat(timespec="seconds")})
+        rec["shown_names_before"] = before[-SHOWN_BEFORE_KEEP:]
+        rec["shown_name"] = new
+        save_rec(kit, rec)
+        return {"name": new, "changed": True}
 
 
 def photo_list(kit, rec=None):
@@ -1856,6 +1943,15 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 # the Assistant; the folder buttons say what the Assistant's own folder opener answers (it knows when the window
 # opened behind this one), where hers says "The Photos folder is open in Finder."
 OUR_KIT_WORDS = {
+    # v35: Rename at the top of the kit. Only the name the Assistant shows changes (Nicole: "their own photo folder
+    # is never renamed"); the words are ours, drafts.
+    "rename_go": "Rename",
+    "rename_label": "Name",
+    "rename_save": "Save",
+    "rename_cancel": "Cancel",
+    "rename_note": "This changes the name the Assistant shows. Your folders keep their names.",
+    "rename_saved": "✓ Saved.",
+    "rename_didnt": "That didn't work. Try again in a moment.",
     # a single post's own page (v33, one_video.py: one video, no photos): its lede, in place of "this shoot"
     "single_lede": "Everything you need to post this one video.",
     # ... and its Reels card (review, Nov 30): hers speaks of "this shoot", four kinds of reel and picking the reel
@@ -2692,7 +2788,7 @@ def build_page(kit):
     vp = None
     if is_vault(rec):
         import vault_page as vp
-    name = rec.get("name") or short_name(kit.name)
+    name = shown_name(kit, rec)                  # what they renamed it to (v35), else the name it was made under
     when = rec.get("date") if isinstance(rec.get("date"), str) and rec.get("date") else ""   # a date changed by hand into a number is left out
     when = when or (kit.name[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", kit.name) else "")
     try:
@@ -2872,17 +2968,77 @@ def build_page(kit):
     page_words.update({k: OUR_KIT_WORDS[k] for k in ("opening", "unreached")})
     page_words["saved_copy"] = OUR_KIT_WORDS["saved_copy"].format(name=name)
     page_words["rhythms"] = list(words_page.RHYTHMS)          # her five chips, the words page's own list
+    # v35: Rename at the top of the kit itself (not the vault: it keeps its name). Only the name the Assistant shows
+    # changes; a kit they renamed says so in the path at the top too.
+    rename_html = rename_tail = ""
+    if vp is None:
+        rw = {"go": OUR_KIT_WORDS["rename_go"], "save": OUR_KIT_WORDS["rename_save"], "cancel": OUR_KIT_WORDS["rename_cancel"],
+              "label": OUR_KIT_WORDS["rename_label"], "note": OUR_KIT_WORDS["rename_note"], "saved": OUR_KIT_WORDS["rename_saved"],
+              "didnt": OUR_KIT_WORDS["rename_didnt"], "max": posts.SHOWN_NAME_MAX}
+        rename_html = (f"<div class='rnkit' id='rnKit'><button class='rnk-go' type='button' id='rnGo'>&#9998; {html.escape(rw['go'])}</button>"
+                       f"<form class='rnk-form' id='rnForm' hidden><label class='rnk-lab' for='rnName'>{html.escape(rw['label'])}</label>"
+                       f"<input id='rnName' type='text' maxlength='{posts.SHOWN_NAME_MAX}' autocomplete='off'>"
+                       f"<button class='go small' type='submit' id='rnSave'>{html.escape(rw['save'])}</button>"
+                       f"<button class='rnk-go' type='button' id='rnNo'>{html.escape(rw['cancel'])}</button>"
+                       f"<span class='rnk-note'>{html.escape(rw['note'])}</span></form>"
+                       f"<span class='went' id='rnWent' role='status'></span></div>")
+        rename_tail = (f"<script type='application/json' id='kit-rename-words'>{json.dumps(rw, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
+                       f"<script>{RENAME_SCRIPT}</script>")
+        style += RENAME_CSS
+        if trail is None and posts.clean_shown_name(rec.get("shown_name")):
+            trail = [(look.CRUMB_WORDS["post_kit"].format(shoot=name), None)]
     page = (_head(name + " · Post kit", style + pw_css)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
             + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
-            + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>"
+            + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
             f"<p class='lede'>{html.escape(lede)}</p>{folders}</header>{pw_html}"
             f"<div id='pieces'>{cards}</div>{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}</body></html>")
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}</body></html>")
     return page, need_previews
+
+
+# Rename at the top of the kit (v35): a small link under the name opens a box with its own Save right there. The
+# save is POST /kit-rename (post_kits.py, through the pickers' guard); the page is drawn again with the new name.
+RENAME_CSS = """
+.rnkit{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:-.2rem}
+.rnk-go{background:none;border:0;padding:2px 0;font:500 13px/1.2 var(--sans);color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.rnk-go:hover{color:var(--ink)}
+.rnk-form{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.rnk-form[hidden]{display:none}
+.rnk-lab{font-size:13px;color:var(--ink-2)}
+.rnk-form input{font:600 16px/1.2 var(--sans);padding:8px 11px;border-radius:10px;border:1.5px solid var(--line);background:var(--paper);color:var(--ink);min-width:0;width:min(22em,70vw)}
+.rnk-form input:focus{outline:none;border-color:var(--coral)}
+.rnk-note{flex-basis:100%;font-size:12.5px;color:var(--ink-2)}
+.rnkit .went{margin:0}
+body:not(.live) .rnkit{display:none}
+"""
+RENAME_SCRIPT = r"""
+(function(){
+  const go = document.getElementById('rnGo'), form = document.getElementById('rnForm'), box = document.getElementById('rnName'),
+        went = document.getElementById('rnWent'), save = document.getElementById('rnSave');
+  if (!go || !form) return;
+  let RW = {}; try { RW = JSON.parse(document.getElementById('kit-rename-words').textContent); } catch (e) {}
+  const kit = document.body.dataset.kit, old = document.body.dataset.name || '';
+  function shut(){ form.hidden = true; go.hidden = false; }
+  go.onclick = function(){ went.textContent = ''; form.hidden = false; go.hidden = true; box.value = old; box.focus(); box.select(); };
+  document.getElementById('rnNo').onclick = shut;
+  box.onkeydown = function(e){ if (e.key === 'Escape') shut(); };
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    const v = box.value.trim();
+    if (v === old) { shut(); return; }
+    save.disabled = true;
+    let r = null;
+    try { r = await (await fetch('/kit-rename', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({shoot: kit, name: v})})).json(); }
+    catch (err) { r = null; }
+    save.disabled = false;
+    if (r && r.ok) { went.textContent = RW.saved || ''; shut(); if (r.changed) location.reload(); return; }
+    went.textContent = (r && r.words) || RW.didnt || '';
+  });
+})();
+"""
 
 
 def page_html(kit):
@@ -2962,6 +3118,8 @@ def main():
     w = sub.add_parser("words"); w.add_argument("words", nargs="?"); w.add_argument("--file")     # the old way: only says where the words are written now
     sub.add_parser("page").add_argument("words")
     sub.add_parser("show").add_argument("words")
+    rn = sub.add_parser("rename", help="change the name the Assistant shows for a post kit (its folders are never renamed)")
+    rn.add_argument("words"); rn.add_argument("--to", required=True)
     v = sub.add_parser("voice"); v.add_argument("--sample-file"); v.add_argument("--never-file"); v.add_argument("--audience", choices=["clients", "photographers", "both"])
     a = ap.parse_args()
 
@@ -3020,6 +3178,15 @@ def main():
         say(json.dumps(facts(kit), indent=1, ensure_ascii=False)); return 0
     if a.cmd == "page":
         say(str(write_page(kit))); return 0
+    if a.cmd == "rename":
+        try:
+            r = set_shown_name(kit, a.to)
+        except RenameTrouble as e:
+            say(f"STOP: {e} Nothing was changed."); return 2
+        if not r["changed"]:
+            say(f"Already called \"{r['name']}\". Nothing was changed."); return 0
+        say(f"Renamed. The Assistant now shows this post kit as \"{r['name']}\". Its folder and their photo folder keep their names: nothing on the drive was renamed.")
+        return 0
     if a.cmd == "show":
         show(kit); return 0
 
