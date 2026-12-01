@@ -618,17 +618,20 @@ def check_whole_build():
          len(cards) == 2 and all(all(w in c for w in ("reels", "carousels", "stories")) for c in cards))
     # (Nov 17, Nicole's v27 section 8) the Make posts screen says what a post kit is, and its third step happens inside the kit
     wk = re.search(r'"m_what_h": "([^"]+)",\s*"m_what_p": "([^"]+)"', base)
-    case("the Make posts screen says what a post kit is, in her v27 words, and has a third step inside the post kit",
-         wk is not None and wk.group(1) == "What's a post kit?" and wk.group(2).startswith("It's one place for everything you'll post from a shoot.")
-         and wk.group(2).endswith("Nothing is ever posted for you.") and '"m_s3": "<b>Make your posts inside your post kit.</b>"' in base
-         and '"m_steps": "How to make a post kit from a shoot"' in base and "we'll build you a <b>post kit</b>" in base)
+    # (her v35, Dec 1: that screen is the post kits page, post_kits.py: a What's a post kit? link that opens her two
+    # sentences, and no steps before the kits)
+    pkp = read(SCRIPTS / "post_kits.py")
+    wk = re.search(r'"what": "([^"]+)",\s*"what_p": "([^"]+)"', pkp)
+    case("the post kits page says what a post kit is, in her v35 words, behind a What's a post kit? link",
+         wk is not None and wk.group(1) == "What's a post kit?" and wk.group(2).startswith("One place for everything you'll post from a shoot.")
+         and wk.group(2).endswith("Nothing is ever posted for you.") and "return post_kits.page_html()" in base)
     hello_flat = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
     # (Nov 30, the review of version 11) the screen's button makes the shoot itself, so its paste step is not drawn:
     # two steps, and neither part tells anyone to paste "make my posts" on that screen
-    case("hello.md knows the screen's What's a post kit? box and its two steps (no line to paste since Nov 30), and answers \"what's a post kit?\" in her words",
-         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "has its two steps" in hello_flat
-         and "Make your posts inside your post kit" in hello_flat and "never tell them to paste it there" in hello_flat
-         and "shows the steps and the words to paste" not in hello_flat and "PASTE_STEP = False" in base)
+    case("hello.md knows the page's What's a post kit? link and its one + New post kit button (no steps before the kits, no line to paste), and answers \"what's a post kit?\" in her v35 words",
+         "What's a post kit?" in hello_flat and "One place for everything you'll post from a shoot. Inside it you make your reels" in hello_flat and "**+ New post kit**" in hello_flat
+         and "shows only to someone with no post kit yet" in hello_flat and "never tell them to paste it there" in hello_flat
+         and "shows the steps and the words to paste" not in hello_flat and "It's one place for everything you'll post from a shoot." not in hello_flat)
     case("photos-in.md: \"make my posts\" only brings the photos in and opens the post kit, and the screen's own button does the same with no chat",
          "The post kits screen's own button does the same for one folder with no chat" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
     plug = json.loads(read(PLUGIN / ".claude-plugin" / "plugin.json"))["description"]
@@ -643,10 +646,10 @@ def check_whole_build():
     case("no page script promises captions that sound like them", not pages, pages)
     # (Nov 14, the home base's review round) the folder picker's button is on the Make posts screen, not the home page
     flat = lambda p: re.sub(r"\s+", " ", read(SM / "parts" / p))  # noqa: E731
-    case("photos-in.md and on-a-pc.md send them to the Make posts screen for the Select the folder button, never to the home page",
-         "the Make posts screen's \"Select the folder with your finished photos\" button opens it" in flat("photos-in.md")
-         and "use the Select the folder button on the Make posts screen" in flat("on-a-pc.md")
-         and not re.search(r"home page's \"Select the folder|Select the folder button on the home page", flat("photos-in.md") + flat("on-a-pc.md")))
+    case("photos-in.md and on-a-pc.md send them to the post kits page for its + New post kit button (her v35), never to the home page, and no part still names the old button as the page's",
+         "the post kits page's **+ New post kit** button opens it" in flat("photos-in.md")
+         and "use the + New post kit button on the post kits page" in flat("on-a-pc.md")
+         and not re.search(r"home page's \"Select the folder|Select the folder button on the home page|Make posts screen's \"Select the folder", flat("photos-in.md") + flat("on-a-pc.md") + flat("hello.md")))
     # a press on step 1 or 3 opens a screen that also lists backups and kits: it may be someone only looking
     case("hello.md: a press on the Post kits tile (See all my post kits before her v34) may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
          "may only be someone looking" in flat("hello.md") and "answer what they asked, say nothing about the press, and run `home.py seen`" in flat("hello.md")
@@ -1519,10 +1522,10 @@ def check_posted_and_path_v27():
     case("the kit page's and the words page's bars are built by look.crumbs (else the parts' path is a story)",
          "trail if trail is not None else [(here, None)]" in read(SCRIPTS / "kit.py") and "look.crumbs(trail)" in read(SCRIPTS / "kit.py") and "look.crumbs(look.kit_trail(kit_name) + [(w[\"crumb_captions\"], None)])" in read(SCRIPTS / "words_page.py"))
     # --- "What's a post kit?": her Make posts paragraph, whole ---
-    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in Nicole\'s words from the Make posts screen, whole: "([^"]+)"', kitp)
+    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in Nicole\'s words from the post kits page, whole: "([^"]+)"', kitp)
     case("post-kit.md answers \"What's a post kit?\" with one quoted paragraph", bool(m))
     hers = [f for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools"))     # a worktree looks beside the main checkout, as the kit tests do
-            for f in sorted((base / "reference-private").glob("nicole-handoff-v2[7-9]-*/Carousel designer and reel picker/pages/make-posts.html"), reverse=True)]
+            for f in sorted((base / "reference-private").glob("nicole-handoff-v35-*/*/mock-ups/post-kits.html"), reverse=True)]
     if m and hers:
         page = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", read(hers[0]))).split())
         case(f"... and it is her paragraph, word for word ({hers[0].parent.parent.parent.name})", m.group(1) in page, m.group(1))
@@ -1854,10 +1857,12 @@ def check_vault_page():
          and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in page)
     case("the core's table sends show my vault, open my vault and add this folder to my vault to that section",
          '| "show my vault", "open my vault", "what\'s my vault?", "add this folder to my vault", "put these photos in my vault" | `parts/post-kit.md`, "My vault" |' in core)
-    case("hello.md says My vault is first on the post kits list, with no Archive, and names the screen by its new title",
-         "**My vault** first, a dark card on a row of its own" in hello and "it has no Archive and the search never hides it" in hello and "**Turn your shoots into posts**; **Make posts from a shoot** before Nov 19" in hello)
-    hb = read(SM / "scripts" / "home_base.py")
-    case("... and the screen's title in the code is that one", '"m_h1": "Turn your shoots <em>into posts.</em>"' in hb and "m_eyebrow" not in hb.replace('"m_eyebrow" not', ""))
+    # (her v35, Dec 1: My vault is a cream row on the post kits page, not the dark card; the page is headed Your post kits)
+    case("hello.md says My vault is first on the post kits page, a cream row of its own, with no Archive, and names the page",
+         "**My vault** first, a cream row of its own" in hello and "it has no Archive and the search never hides it" in hello and "a dark card" not in hello
+         and "the **post kits page** since Dec 1" in hello and "**Turn your shoots into posts** from Nov 19" in hello)
+    hb = read(SM / "scripts" / "post_kits.py")
+    case("... and the page's title in the code is hers", '"h1": "Your <em>post kits</em>"' in hb and '"v_open": "Open my vault"' in hb)
     case("where-things-live names the add log and what the page follows, as vault.py names them",
          "`.kit/vault-adds.json`" in where and 'ADDS = "vault-adds.json"' in src and "`.kit/vault-add-job.json`" in where and 'ADD_JOB = "vault-add-job.json"' in src)
     for key in ("status", "size", "mtime", "sha256"):
@@ -2259,14 +2264,41 @@ def check_v34_review_fixes():
          and "Make a reel from this one video: talking to camera, or B-roll." in kitp and "offers only Talking to camera and B-roll" in kitp
          and 'SINGLE_NEEDS_PHOTOS = ("bts", "photos")' in rp and "only once a video is in its Footage folder" in kitp
          and "its talking page does not offer \"The Assistant places them\"," not in kitp)
-    case("photos-in.md no longer says a single post is nowhere on the post kits screen (it is listed there under Single posts)",
-         "under Single posts" in photos and '"m_singles_h": "Single posts"' in read(SCRIPTS / "home_base.py"))
+    # (her v35, Dec 1: the post kits page has a Single posts ROW above the kits, post_kits.py)
+    case("photos-in.md no longer says a single post is nowhere on the post kits page (it has a Single posts row there)",
+         "**Single posts** row above the kits" in photos and '"sp_name": "Single posts"' in read(SCRIPTS / "post_kits.py"))
+
+
+def check_v35_post_kits_page():
+    """Nicole's v35, section 1 (Dec 1): the post kits page and Rename, as the parts tell the Assistant."""
+    print("The post kits page and renaming a post kit (v35, Dec 1)")
+    kitp = re.sub(r"\s+", " ", read(SM / "parts" / "post-kit.md"))
+    core = read(SM / "SKILL.md")
+    where = re.sub(r"\s+", " ", read(SM / "parts" / "where-things-live.md"))
+    kit_py = read(SCRIPTS / "kit.py")
+    case("post-kit.md has the post kits page as a section, with its button, its two rows and what a card shows",
+         "## The post kits page" in read(SM / "parts" / "post-kit.md") and all(x in kitp for x in ("**+ New post kit**", "**Open my vault**", "**+ Single post**", "See archived", "Nothing made yet", "each reel once")))
+    case("... renaming: the three places and the chat command, and that only the shown name changes",
+         'kit.py rename "<a few words of the kit>" --to "<the new name>"' in kitp and "**It changes only the name the Assistant shows.**" in kitp
+         and "Never rename a kit's folder or their photo folder yourself" in kitp and "**My vault keeps its name.**" in kitp
+         and 'sub.add_parser("rename"' in kit_py and "def set_shown_name(kit, name):" in kit_py)
+    case("... and it says honestly what keeps the earlier name (a piece already in the queue, the other pages' path, CapCut projects)",
+         "What keeps the earlier name: a piece already in the posting queue" in kitp and "CapCut projects already made" in kitp)
+    case("... the name's cap in the part is the code's", "up to 60 letters" in kitp and re.search(r"^SHOWN_NAME_MAX = 60\b", read(SCRIPTS / "posts.py"), re.M))
+    case("... the page's own cap for the kits shown at first is the code's", "Past 40 post kits" in kitp and re.search(r"^SHOWN_AT_FIRST = 40\b", read(SCRIPTS / "post_kits.py"), re.M))
+    case("the core's table sends rename a post kit and show my post kits to that section",
+         '"rename the Hannah kit"' in core and '`parts/post-kit.md`, "The post kits page" |' in core)
+    case("where-things-live names shown_name and that the folders are never changed by a rename",
+         "`shown_name` in the kit's own `.kit/kit.json`" in where and "`shown_names_before`" in where and "are never changed by a rename" in where
+         and re.search(r"^SHOWN_BEFORE_KEEP = 12\b", kit_py, re.M) and "the last 12 names" in where)
+    case("no part still sends anyone to paste make my posts on the page", not re.search(r"Then paste this in the chat: make my posts\"? on", kitp)
+         and "nothing on that page asks them to paste anything" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
 
 
 def main():
     for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
-               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole):
+               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:
             fn()
         except Exception as e:  # noqa: BLE001

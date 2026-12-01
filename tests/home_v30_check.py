@@ -208,8 +208,10 @@ def check_page(w, home):
     case("no serif, no em dash, never Claude, nothing from the internet", "Fraunces" not in page and "serif" not in page.replace("sans-serif", "") and "—" not in page
          and "claude" not in page.lower() and "https://" not in page and "http://" not in page and "<link" not in page)
     case("none of her test-only lines (Preview of a look, Trying ideas, samples links)", not re.search(r"Preview of a look|Trying ideas|samples\.html|try 1|home=test|8790|8799", page))
-    other = home_base.backups_html() + home_base.make_posts_html()
-    case("the look is the home page's alone: the other screens keep look.py's", "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other)
+    # (her v35, Dec 1: the post kits page wears the home look too, in one block of its own, from the very same tokens)
+    other = home_base.backups_html()
+    case("the look is the home page's and, since her v35, the post kits page's (the same block of tokens): a screen not rebuilt yet keeps look.py's",
+         "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other and home.HOME_LOOK in home_base.make_posts_html())
     # no post kits: grey placeholders
     with Kits(w):
         f0 = home.facts()
@@ -217,7 +219,7 @@ def check_page(w, home):
     d0 = json.loads(part(p0, "id='facts'>", "</script>"))
     case("a brand-new Assistant (no post kits, no sample photos): the hello and the tiles are grey placeholders with nothing to load; Post kits still opens the post kits screen, which says how to make one",
          d0 == {"hello_photos": [], "tiles": [], "samples": None} and p0.count("class='tl'") == 4 and "id='kitsTile' href='/make-posts'" in p0 and "--placeholder:#D3CDC4" in p0
-         and "Select the folder with your finished photos" in home_base.make_posts_html(), d0)
+         and "+ Make my first post kit" in home_base.make_posts_html(), d0)
     case("... and the hello still says hello", f0.get("hello") is None or len(flat(part(p0, "<h2", "</h2>"))) >= 1)
     # a tile's press, for the chat (Nov 22): left out of pending; the hello stage counts it as posts started
     jp = home.JOURNEY

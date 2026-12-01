@@ -555,7 +555,7 @@ def check_home_with_kits(w, single):
     code, raw = w.http("GET", "/make-posts")
     mp = html_mod.unescape(raw.decode("utf-8", "replace")).split("<script>", 1)[0]
     case("the post kits screen (where the Post kits tile lands): no \"paste this in the chat\", and the single post is listed for it under Single posts",
-         code == 200 and "paste this in the chat" not in mp and "class='paste'" not in mp and "id='singles'" in mp
+         code == 200 and "paste this in the chat" not in mp and "class='paste'" not in mp and "id='single'" in mp
          and [x.get("folder") for x in (d or {}).get("singles") or []] == [single] and single not in json.dumps((d or {}).get("kits") or []), (code, (d or {}).get("singles")))
     code, raw = w.http("GET", "/home")
     text = raw.decode("utf-8", "replace")

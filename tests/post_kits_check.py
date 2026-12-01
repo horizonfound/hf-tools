@@ -587,6 +587,18 @@ def check_page(c, w):
         said = None
     case("a rename that can't be done says why on that card, and the name stays", said == "That post kit isn't in your content folder anymore.", said)
     shutil.move(str(w.work / "Older 1 (moved by the test)"), str(w.content / "2026-07-19 Older 1"))
+    # a kit that has gone meanwhile: Archive says so on that card too (in her words)
+    shutil.move(str(w.content / "2026-07-19 Older 1"), str(w.work / "Older 1 (moved by the test)"))
+    c.js(card_js("Older 1") + ".querySelector('.more').click()")
+    c.js(card_js("Older 1") + ".querySelector('.menu [data-a=arch]').click()")
+    try:
+        c.wait_for("!!(" + card_js("Older 1") + " && " + card_js("Older 1") + ".querySelector('.err') && " + card_js("Older 1") + ".querySelector('.err').textContent.indexOf('shoot') > 0)", 8)
+    except chrome_drive.Timeout:
+        pass
+    said = c.js("(k => k && k.querySelector('.err') ? k.querySelector('.err').textContent : null)(" + card_js("Older 1") + ")")
+    case("Archive on a kit that is no longer there says so by that kit (her words), and archives nothing",
+         said == "That shoot isn't in your content folder." and "Older 1" not in ((w.home / "kit-archive.json").read_text(encoding="utf-8") if (w.home / "kit-archive.json").exists() else ""), said)
+    shutil.move(str(w.work / "Older 1 (moved by the test)"), str(w.content / "2026-07-19 Older 1"))
     # archive, See archived, Put it back
     case("See archived is a link at the bottom, with its count, and the archived kits are not shown", c.text("#archBtn") == "See archived (0)" and c.js("document.getElementById('arch').hidden")
          and c.js("document.getElementById('archBtn').getBoundingClientRect().top > document.getElementById('grid').getBoundingClientRect().bottom"))
@@ -647,6 +659,19 @@ def check_page(c, w):
          and c.js("document.querySelector('#spList a').getAttribute('href')") == "/content/My%20%3Cb%3Etalk/Post%20kit.html" and c.js("window.__got === undefined"),
          c.js("document.getElementById('spList').innerHTML")[:200])
     case("no page errors", not c.page_errors(), c.page_errors()[:2])
+    # when the kits can't be read just now: the list it had stays; with no list yet it says so, never "no post kits"
+    c.open(w.url("/make-posts"))
+    c.wait_for("document.querySelectorAll('#grid .kit').length > 0", 15)
+    had = c.count("#grid .kit")
+    c.js("(() => { const real = window.fetch; window.fetch = function(u, o){ if (String(u).split('?')[0] === '/post-kits-data') return Promise.resolve(new Response(JSON.stringify({ok: true, kits: [], vault: null, singles: {count: 0, pics: [], list: []}, problem_kits: 'KeyError', stamp: ''}), {status: 200})); return real.apply(this, arguments); }; })()")
+    c.js("load()")
+    time.sleep(0.4)
+    case("the kits could not be read just now: the list it had stays, and the how-to does not appear", c.count("#grid .kit") == had and had > 0 and c.js("document.getElementById('first').hidden"), (had, c.count("#grid .kit")))
+    c.js("got = false; document.getElementById('grid').innerHTML = ''")
+    c.js("load()")
+    time.sleep(0.4)
+    case("... and with no list yet it says it can't reach them, never that there are none", c.text("#grid") == "I can't reach your post kits right now." and c.js("document.getElementById('first').hidden")
+         and not c.js("document.body.classList.contains('empty')"), c.text("#grid"))
     # the whole card opens the kit
     c.open(w.url("/make-posts"))
     c.wait_for("document.querySelectorAll('#grid .kit').length > 0", 15)
@@ -692,6 +717,21 @@ def check_empty(c, w):
     c.wait_for("window.__asked.length >= 1", 8)
     case("... + Make my first post kit does what + New post kit does", c.js("window.__asked[0]") == "/make-new", c.js("window.__asked"))
     case("no page errors", not c.page_errors(), c.page_errors()[:2])
+    # many post kits: the newest SHOWN_AT_FIRST at first, a button for the rest (ours; her page has no such button)
+    sys.path.insert(0, str(SCRIPTS))
+    import post_kits
+    n = post_kits.SHOWN_AT_FIRST + 3
+    for i in range(n):
+        w.kit("2026-%02d-%02d Many %02d" % (1 + i // 28, 1 + i % 28, i), "Many %02d" % i, "2026-%02d-%02d" % (1 + i // 28, 1 + i % 28))
+    c.open(w.url("/make-posts"))
+    c.wait_for("document.querySelectorAll('#grid .kit').length > 0", 15)
+    case("with post kits the how-to goes and the kits show", c.js("document.getElementById('first').hidden") and not c.js("document.body.classList.contains('empty')"))
+    case("past %d post kits: the newest %d, the count of all of them, and a button for the rest" % (post_kits.SHOWN_AT_FIRST, post_kits.SHOWN_AT_FIRST),
+         c.count("#grid .kit") == post_kits.SHOWN_AT_FIRST and c.text("#count") == "%d post kits, newest first" % n and c.text("#older") == "Show 3 older post kits", (c.count("#grid .kit"), c.text("#count")))
+    c.click("#older")
+    case("... the button shows them all, and puts them away again", c.count("#grid .kit") == n and c.text("#older") == "Show only the %d most recent" % post_kits.SHOWN_AT_FIRST)
+    hbc.search(c, "many 4")
+    case("... the search looks through all of them, shown or not", len(texts(c, "#grid .kit .nm b")) == 3, texts(c, "#grid .kit .nm b"))
 
 
 def check_phone(c, w):

@@ -58,6 +58,7 @@ Your instructions come in parts, so each moment reads only what it needs (Dustin
 | "make a single post", "a post with just one photo" (one slide on its own is a single post) | `parts/arrange.md`, "A single post" |
 | `home.py pending` prints a line starting ARRANGED | `parts/arrange.md` |
 | "show my post kit", "show me the beach kit", "open the post kit" | `parts/post-kit.md`, "Show my post kit" |
+| "show my post kits", "rename the Hannah kit", "I have a typo in a post kit's name", "call that kit ...", "why does my queue still say the old name?", "archive that post kit", "what's + New post kit?" | `parts/post-kit.md`, "The post kits page" |
 | "show my vault", "open my vault", "what's my vault?", "add this folder to my vault", "put these photos in my vault" | `parts/post-kit.md`, "My vault" |
 | "see everything in it", "show me everything in my vault", "what's in my vault?", "take this out of my vault", "remove that clip from my vault", "put it back in my vault" | `parts/post-kit.md`, "My vault" ("See everything in it", "Take this out of my vault", "Put it back") |
 | "Pick my reel photos from my vault" (the line on the vault's reel page; the reel's name and ", and follow my note" may follow), "pick photos from my vault for a reel", "moms laughing, from any shoot" | the reel skill's Step 2, "In My vault the line is..." (`../assistant-make-a-reel/SKILL.md`), and `parts/arrange.md`, "The vault's reel page" |
