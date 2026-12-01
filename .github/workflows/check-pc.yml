@@ -277,6 +277,23 @@ name: Check it on a Windows PC
 #   tests/bring_older_check.py      Reels and talking reels made on the older pages, brought into their post kits
 #                                   (bring_older.py, Nov 18): look changes nothing, photo numbers matched by file
 #                                   name, nothing written over, safe to run twice, a cut-off run finished by the next
+#   tests/bring_older_designs_check.py  Carousel designs, sets of stories and templates made on the older pages,
+#                                   brought into their post kits (bring_older_designs.py, Nicole's v32): look writes
+#                                   nothing, photos matched by file name, each under its own name beside theirs,
+#                                   nothing twice, a cut-off run finished by the next. No server, no browser: Windows
+#                                   and the Mac.
+#   tests/home_photos_check.py      The home page's photos (her v32, section 3): drawn from what they chose in every
+#                                   shoot, a new set every few hours, kept by the Assistant. Plain on Windows and the
+#                                   Mac; --page (the real home page; the pretend kits are drawn with sips) on the Mac.
+#   tests/kit_ready_check.py        A post kit with no numbered list gets its list made by the page (her v32, section
+#                                   1), and a brought reel opens when the open one is empty. A Mac (sips).
+#   tests/one_video_check.py        Just one video (her v33, section 1): a single post from one video, copied and
+#   tests/one_video_fixes_check.py  checked, never a shoot; its review's nine fixes. A Mac (sips).
+#   tests/talking_v34_check.py      The talking reel's v33 and v34: the first cut by rule, pauses closed by the sound,
+#   tests/talking_v34_page_check.py videos placed from the chat, the circle; and its page. A Mac (the job, the clips).
+#   tests/v34_whole_check.py        Version 11 as one thing: what the five lanes do together (the brand-new home with
+#                                   Just one video, a single post on every page, the talking cut on it, a kit with no
+#                                   list, old designs into a kit with no list). A Mac; whole on a page job.
 #   tests/trash_check.py            The Trash helper (Nicole's v27, Nov 17): this_computer.trash moves a file or a
 #                                   folder to the computer's own Trash (Finder's on a Mac; the Recycle Bin on a PC by
 #                                   Windows' own call, nothing installed) and is never a delete; it refuses a link, a
@@ -338,12 +355,12 @@ on:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
             "tests/video_check.py", "tests/video_fixes_check.py", "tests/talking_*.py", "tests/reels_check.py", "tests/bring_older_check.py", "tests/kit_reels_queue_check.py", "tests/picks_ask_check.py", "tests/reel_trim_select_check.py", "tests/reel_v27_page_check.py", "tests/reel_watch_check.py", "tests/reel_footage_check.py", "tests/songs_check.py", "tests/trash_check.py", "tests/loose_ends_v26_check.py", "docs/SETUP-GUIDE*.md", "tests/transcribe_check.py", "tests/capcut_even.py", "tests/guard.py", "tests/guard_check.py", "tests/posting_posted_check.py",
             "tests/design_preview_check.py", "tests/design_v26_check.py", "tests/design_check.py", "tests/design_v27_check.py", "tests/kit_cards_check.py", "tools/check_pc.py",
-            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
+            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
   pull_request:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
             "tests/video_check.py", "tests/video_fixes_check.py", "tests/talking_*.py", "tests/reels_check.py", "tests/bring_older_check.py", "tests/kit_reels_queue_check.py", "tests/picks_ask_check.py", "tests/reel_trim_select_check.py", "tests/reel_v27_page_check.py", "tests/reel_watch_check.py", "tests/reel_footage_check.py", "tests/songs_check.py", "tests/trash_check.py", "tests/loose_ends_v26_check.py", "docs/SETUP-GUIDE*.md", "tests/transcribe_check.py", "tests/capcut_even.py", "tests/guard.py", "tests/guard_check.py", "tests/posting_posted_check.py",
             "tests/design_preview_check.py", "tests/design_v26_check.py", "tests/design_check.py", "tests/design_v27_check.py", "tests/kit_cards_check.py", "tools/check_pc.py",
-            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
+            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
 jobs:
@@ -535,6 +552,12 @@ jobs:
       - name: Reels brought over from the older pages (bring_older.py - look changes nothing, numbers matched by file name, nothing written over, safe to run twice, a cut-off run finished by the next)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/bring_older_check.py
+      - name: Old stories and carousels brought over from the older pages (bring_older_designs.py, Nicole's v32 - look writes nothing, photos matched by file name, each beside theirs under its own name, nothing twice, a cut-off run finished by the next)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/bring_older_designs_check.py
+      - name: The home page's photos, the choosing only (Nicole's v32 - from what they chose in every shoot, a new set every few hours, never the same photo twice running; the real page is checked on the Mac)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/home_photos_check.py
       - name: The post kit and the posting queue with several reels, captions optional (Nicole's v25 - each reel its own piece, no id renamed, the cover picker's photos per reel, the chat's ready --reel, reminders on a pretend calendar; the pages in a browser are checked on the Mac)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/kit_reels_queue_check.py --no-chrome
@@ -754,6 +777,24 @@ jobs:
       - name: Reels brought over from the older pages (bring_older.py - look changes nothing, numbers matched by file name, nothing written over, safe to run twice, a cut-off run finished by the next)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/bring_older_check.py
+      - name: Old stories and carousels brought over from the older pages (bring_older_designs.py, Nicole's v32 - look writes nothing, photos matched by file name, each beside theirs under its own name, nothing twice, a cut-off run finished by the next)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/bring_older_designs_check.py
+      - name: The home page's photos, the choosing only (Nicole's v32 - from what they chose in every shoot, a new set every few hours, never the same photo twice running)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/home_photos_check.py
+      - name: A page never sends them to the chat, everything but the page in a browser (Nicole's v32 - a post kit with no numbered list gets its list made by the page, her waiting line, a brought reel opens when the open one is empty)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/kit_ready_check.py --no-chrome
+      - name: Just one video, everything but the box in a browser (Nicole's v33 - one picked video makes one single post, copied and checked, never moved, the same video twice one single post, every stop with nothing made, never a shoot, its pages opening with no photo)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/one_video_check.py --no-chrome
+      - name: Just one video, the review's nine fixes, everything but the page in a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/one_video_fixes_check.py --no-chrome
+      - name: The talking reel page after Nicole's v33 and v34, by request (cut by rule, tight, the circle's numbers, a spot that is none of the page's refused)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/talking_v34_page_check.py --no-chrome
       - name: The words for a post (the record, Nicole's rules for writing and asking)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/words_check.py
@@ -837,6 +878,12 @@ jobs:
       - name: The same on the newest Python this machine carries
         if: ${{ !cancelled() }}
         run: python3 tests/guard.py 800 python3 tests/transcribe_check.py
+      - name: The talking reel's v33 and v34 (the first cut by rule, pauses closed by the sound, Footage videos placed from the chat, the circle, the job with the pretend transcriber), on the Mac's own Python 3.9
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/guard.py 800 /usr/bin/python3 tests/talking_v34_check.py
+      - name: The same on the newest Python this machine carries
+        if: ${{ !cancelled() }}
+        run: python3 tests/guard.py 800 python3 tests/talking_v34_check.py
   mac-page:
     # The talking reel's real page, and the designer's small preview picture for the post kit, in a hidden Chrome on
     # GitHub's Mac. A job of its own that may fail without failing the check, as windows-page: nobody has seen these
@@ -996,6 +1043,40 @@ jobs:
       - name: The footage editor and clip naming (Nicole's v27, Lane A stage 3, on the real page - one player, the Footage drop-down, Start here, End here and Add clip with the orange trim dragged on the timeline, Your clips in two columns, footage.py picks and describe; the PC's way with no stills)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 800 /tmp/v/bin/python tests/reel_footage_check.py --work /private/tmp/reel-footage-ci
+  mac-page-v34:
+    # Nicole's v32, v33 and v34 (version 11) in a hidden Chrome on GitHub's Mac: the home page's photos, a post kit
+    # with no numbered list, Just one video, the talking reel's page, and the five lanes together. A job of its
+    # own from the start (the lesson of Nov 23: one long page job ran past its time). Same rules as mac-page: may
+    # fail without failing the check, one hidden Chrome at a time, under the guard.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Which Chrome this machine carries
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/chrome_drive.py --where
+      - name: The home page's photos on the real home page (Nicole's v32 - drawn from what they chose across shoots, a new set after a few hours, the hello never opening on the same photo twice running)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/home_photos_check.py --page
+      - name: A page never sends them to the chat, whole (Nicole's v32 - her waiting line in a hidden Chrome, the page opening by itself when the list is there, a brought reel opened)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/kit_ready_check.py
+      - name: Just one video, whole (Nicole's v33 - the choice in Create a reel only, which kind, landing on the reel page's B-roll or the talking page, Single posts in the box)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/one_video_check.py
+      - name: Just one video, the review's nine fixes, whole
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/one_video_fixes_check.py
+      - name: The talking reel page after Nicole's v33 and v34, whole (shown cut, the finer cut's small line, the circle beside the square, dragged and sized)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/talking_v34_page_check.py
+      - name: Version 11 as one thing (the brand-new home with her starter photos, Post kits fourth, Just one video; a single post on every page; the talking cut on it; a kit with no list; old designs into a kit with no list)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v34_whole_check.py
   mac-page-design:
     # The designers and the post kit's cards in a hidden Chrome on GitHub's Mac.
     # Split from mac-page (Nov 23): as one job the page tests ran past its 50 minutes on GitHub's Mac, so the job
