@@ -74,6 +74,7 @@ import arrange          # noqa: E402
 import brand            # noqa: E402
 import look             # noqa: E402
 import reel_page        # noqa: E402
+import kit_ready        # noqa: E402
 import this_computer    # noqa: E402
 import talking_rec as TR  # noqa: E402
 import talking_css      # noqa: E402
@@ -402,21 +403,20 @@ OUR_WORDS["made_only_note"] = (
     "Made \"{project}\" in CapCut. {note}",
     "the same, with capcut.py's own note after it on the same line (what to do so the reel shows up in CapCut), as "
     "the photo reel's page shows it")
-OUR_WORDS["not_ready"] = (
-    "This shoot isn't ready for this yet. Tell the Assistant: make posts from this shoot.",
-    "the pickers' own line said \"to Claude\" when this page was built, which no line on this page may; the same page, reworded")
+# (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
+# that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
 OUR_WORDS.update({"make_" + k: v for k, v in TR.OUR_MAKE_WORDS.items()})
 
 CANT_FIND = arrange.CANT_FIND
-NOT_READY = OUR_WORDS["not_ready"][0]   # the pickers' own "not ready" page (arrange.NOT_READY), in this page's own words (theirs said "to Claude" when this page was built)
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 
 
 def not_ready_words(kit):
-    """What this page says for a post kit with no numbered photos: the pickers' "not ready" line, as ever; for the
-    vault with video clips and no photo yet (v29), that a talking reel needs photos, and that B-roll does not."""
-    return reel_page.VAULT_OUR_WORDS["talk_no_photos"] if reel_page.has_list(kit) else NOT_READY
+    """What this page says for a post kit with no numbered photos: why it can't be used, or that its photos are
+    being got ready (kit_ready.py: the page makes the list itself, Nicole's v32); for the vault with video clips
+    and no photo yet (v29), that a talking reel needs photos, and that B-roll does not."""
+    return reel_page.VAULT_OUR_WORDS["talk_no_photos"] if reel_page.has_list(kit) else kit_ready.words(kit)
 
 
 def say(msg):
@@ -618,7 +618,20 @@ def _get_page(handler, q):
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
     rows = arrange.sheet_rows(kit)
     if not rows:
-        return arrange._send_page(handler, arrange_page.plain_page(not_ready_words(kit)))
+        # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the page
+        # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+        # (the vault with no photo yet has a list, an empty one: its own plain line, as before)
+        instead = None if reel_page.has_list(kit) else kit_ready.page_instead(kit, arrange_page.plain_page)
+        rows = arrange.sheet_rows(kit)
+        if not rows:
+            if instead is None or reel_page.has_list(kit):
+                instead = arrange_page.plain_page(not_ready_words(kit))
+            return arrange._send_page(handler, instead)
+    if TR.OPEN_BROUGHT:
+        try:
+            TR.open_brought(kit)     # v32: the open talking reel has no video and one brought from the older pages is there
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the page still opens, on the reel it was on)
+            arrange.log(f"talking page: the brought talking reel couldn't be opened ({e.__class__.__name__})")
     try:
         photos, _made = arrange.page_photos(kit, TR.kitmod.load_rec(kit), rows)
         if any(not x["have"] and not x["missing"] for x in photos) and not arrange.cant_make(kit, rows):

@@ -725,6 +725,17 @@ def _get_page(handler, q):
     piece = _one(q, "piece") or "reel"
     if kit is None or piece not in PIECES:
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
+    # Nicole's v32: a kit with photos and no numbered list yet gets its list made by the page (her "Getting your
+    # photos ready…" while it does), so the strip under the tabs has its photos. This page works without the list,
+    # so a kit that can't have one (no photos, a drive unplugged) opens as it always did.
+    try:
+        import kit_ready
+        instead = kit_ready.page_instead(kit, arrange_page.plain_page, opens_without=True)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the strip only; the page still opens)
+        arrange.log(f"words page: the photos couldn't be got ready ({e.__class__.__name__})")
+        instead = None
+    if instead is not None:
+        return arrange._send_page(handler, instead)
     rec_kit, project, slides = kit_facts(kit)
     # which reel this page is about, fixed for as long as it is open: the one its address names, else the reel
     # being worked on; None for a shoot with one reel. An id that isn't one of the shoot's reels opens the reel

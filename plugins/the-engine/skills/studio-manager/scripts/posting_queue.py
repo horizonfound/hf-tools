@@ -2503,7 +2503,7 @@ class Handler(SimpleHTTPRequestHandler):
             body, code = kit_mod.unreachable_html(), HTTPStatus.NOT_FOUND
         else:
             try:
-                body, need = kit_mod.build_page(kit)
+                body, need = kit_mod.page_for_server(kit)   # build_page, after the photos are numbered if they never were (v32)
                 if need:
                     arrange.start_previews(kit)        # a reel photo on the card has no small copy yet: made in the background
                 import photo_words

@@ -2555,6 +2555,24 @@ def card_facts(kit, rec=None):
     }
 
 
+def page_for_server(kit):
+    """What the page server sends for /content/<kit>/Post kit.html: build_page's own answer, (the page, whether a
+    small copy is still to be made). Nicole's v32: a kit with photos and no numbered list yet gets its list made
+    first (kit_ready.py: `sheet` below, the one way photos get numbered, in the background), and while that takes
+    more than a moment the page is her "Getting your photos ready…", which reloads itself into the real page. A
+    kit that can't have a list (no photos yet, its drive unplugged) opens as it always did: this page works
+    without one. Never used by `kit.py page`, which writes the real page or nothing."""
+    try:
+        import kit_ready
+        instead = kit_ready.page_instead(kit, unreachable_html, opens_without=True)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the cards' photos only; the page still opens)
+        say(f"kit page: the photos of {kit.name!r} couldn't be got ready ({e.__class__.__name__}: {str(e)[:120]})")
+        instead = None
+    if instead is not None:
+        return instead, False
+    return build_page(kit)
+
+
 FAN_MOST = 9          # hers: 9 photos pile up and fan out
 
 

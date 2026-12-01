@@ -169,6 +169,7 @@ import kit as kit_mod  # noqa: E402
 import reels  # noqa: E402
 import brand  # noqa: E402
 import look  # noqa: E402
+import kit_ready  # noqa: E402  (v32: a kit with no numbered list gets one made by the page)
 
 this_computer.utf8_output()
 
@@ -1059,7 +1060,6 @@ def trash_words(s):
 
 
 CANT_FIND = WORDS["reach"]
-NOT_READY = arrange.NOT_READY
 NOT_YET = "This part isn't ready yet."            # the later stages' routes, until they are built
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 
@@ -1454,7 +1454,7 @@ def version_from_page(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         try:
             changed = reels.op(rec, ask, REEL_LIVE, reel_fresh, REEL_FIRST, REEL_WORD)
         except reels.Wrong as e:
@@ -1469,6 +1469,68 @@ def version_from_page(body):
         out = {"ok": True, "rev": int(rec.get("rev") or 0), "kind": reel_kind(rec.get("saved"))}
         out.update(reels.info(rec, REEL_FIRST))
     return 200, out
+
+
+# ---------- Nicole's v32, section 2: the reel that is open is empty, and one brought from the older pages is there ----------
+# bring_older.py adds an older reel BESIDE the reel that is here whenever that one can't be filled (a queued post
+# or a reel made from the chat belongs to it), and leaves the one that was open, open. So Aurora and Hannah opened
+# on a "Reel 1" that holds nothing, with the real reel out of sight under Your reels as "Reel 1 (older)". She
+# offered two ways: open the brought one, or say at the top that it is there. Built: open it.
+#   * "Open" IS the record's `current` (every save, clip and make goes by it, and a page that shows another reel
+#     is refused), so opening the brought reel is the same change the Your reels menu makes: reels.switch, under
+#     the record's lock, the version before kept, the counter moved on. Nothing else is written, and nothing on a
+#     page that has nothing to switch.
+#   * Which reel a queued post points at is its piece's own id in the posting queue; that file is not touched, and
+#     no reel's id or name changes.
+#   * Once: the record notes that it did so (BROUGHT_OPENED), so a photographer who goes back to the empty reel
+#     on purpose stays there.
+OPEN_BROUGHT = True                    # theirs to confirm: False leaves the page on the reel it was on, as before
+BROUGHT_MARK = "brought_from"          # bring_older.MARK: {reel id: {file, id, when}} at the top of the record
+BROUGHT_OPENED = "brought_opened"      # ours: {"from": the empty reel's id, "to": the brought one's, "when"}
+
+
+def _holds_nothing(rec, vid, rec_kit):
+    """Is reel `vid` empty as the page shows it: no photo, song, note or clip of its own (bring_older.reel_blank),
+    and, for the first reel, no pick of the Assistant's waiting in the kit's record? Whether a reel was ever MADE
+    from it does not count: that is exactly why an empty "Reel 1" is kept beside a brought one."""
+    import bring_older
+    found = {m.get("id") for m in (rec.get("moments_found") if isinstance(rec.get("moments_found"), list) else [])
+             if isinstance(m, dict) and isinstance(m.get("id"), str)}
+    if not bring_older.reel_blank(reels.data_of(rec, vid, REEL_LIVE, REEL_FIRST), found):
+        return False
+    if vid == reels.FIRST_ID and arrange.kit_pick(rec_kit, "reel")[0]:
+        return False
+    return True
+
+
+def open_brought(kit):
+    """When the reel being worked on holds nothing and a reel brought from the older pages is there, work on the
+    brought one (the first of them in the list that holds something). Returns its id, or None when nothing was
+    changed: no brought reel, the open reel holds something or is itself a brought one, or this was done before."""
+    with arrange.locked(lock_path(kit)):
+        rec, rows, stamp = sync(kit)
+        if not stamp or rec.get(BROUGHT_OPENED):
+            return None
+        marks = rec.get(BROUGHT_MARK)
+        if not isinstance(marks, dict) or not marks or not reels.several(rec):
+            return None
+        cur = reels.current(rec, REEL_FIRST)
+        if cur in marks:
+            return None
+        rec_kit = kit_mod.load_rec(kit)
+        if not _holds_nothing(rec, cur, rec_kit):
+            return None
+        to = next((v["id"] for v in reels.listed(rec, REEL_FIRST)
+                   if v["id"] != cur and isinstance(marks.get(v["id"]), dict) and not _holds_nothing(rec, v["id"], rec_kit)), None)
+        if to is None:
+            return None
+        reels.switch(rec, to, REEL_LIVE, REEL_FIRST)
+        rec[BROUGHT_OPENED] = {"from": cur, "to": to, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+        rec["rev"] = int(rec.get("rev") or 0) + 1
+        rec.pop("from", None)
+        _stamp_names(rec, rows, stamp)
+        save(kit, rec)
+        return to
 
 
 def state(kit, reel=None):
@@ -2763,7 +2825,7 @@ def change_moments(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if _other_reel(body, rec):
             return _bad(OUR_WORDS["newer"], 409, why="newer")
         on_sheet = {x["n"] for x in rows}
@@ -2899,7 +2961,7 @@ def add_from(kit, pairs, reel=None, page_reel=None, page=False):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if page_reel is not None and page_reel != reels.current(rec, REEL_FIRST):
             return _bad(OUR_WORDS["newer"], 409, why="newer")
         on_sheet = {x["n"] for x in rows}
@@ -3304,7 +3366,7 @@ def save_from_page(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if body.get("stamp") != stamp:
             return _bad(OUR_WORDS["photos_changed"], 409, why="photos")
         other = _other_reel(body, rec)
@@ -3505,7 +3567,7 @@ def _ask_from_page(body, kit, allowed):
         return _bad()
     rows = arrange.sheet_rows(kit)
     if not has_list(kit, rows):
-        return _bad(NOT_READY, 404)
+        return _bad(kit_ready.words(kit), 404)
     if body.get("stamp") != arrange.sheet_stamp(kit):
         return _bad(OUR_WORDS["photos_changed"], 409, why="photos")
     on_sheet = {x["n"] for x in rows}
@@ -4299,10 +4361,20 @@ def _get_page(handler, q):
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
     rows = arrange.sheet_rows(kit)
     if not has_list(kit, rows):
-        return arrange._send_page(handler, arrange_page.plain_page(NOT_READY))
+        # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the page
+        # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+        instead = kit_ready.page_instead(kit, arrange_page.plain_page)
+        rows = arrange.sheet_rows(kit)
+        if not has_list(kit, rows):
+            return arrange._send_page(handler, instead or arrange_page.plain_page(kit_ready.words(kit, start=False)))
+    if OPEN_BROUGHT:
+        try:
+            open_brought(kit)      # v32: the open reel holds nothing and a reel brought from the older pages is there
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the page still opens, on the reel it was on)
+            arrange.log(f"reel page: the brought reel couldn't be opened ({e.__class__.__name__}: {str(e)[:120]})")
     st = state(kit)
     if st is None:
-        return arrange._send_page(handler, arrange_page.plain_page(NOT_READY))
+        return arrange._send_page(handler, arrange_page.plain_page(kit_ready.words(kit, start=False)))
     if any(not x["have"] and not x["missing"] for x in st["photos"]):
         # a PC without Pillow, or a kit too deep in folders for a PC: say so. A Mac: never.
         cant = arrange.cant_make(kit, rows)
@@ -4387,7 +4459,7 @@ def _get_state(handler, q):
     relist_if_changed(kit)
     st = state(kit) if has_list(kit) else None
     if st is None:
-        return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return arrange._send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
     arrange._send_json(handler, st)
 
 
@@ -4438,7 +4510,7 @@ def _get_footage(handler, path, q):
         if _one(q, "for") == "talking":          # the talking reel page's video picker: the list, and nothing written
             return arrange._send_json(handler, footage_for_page(kit, read_only=True))
         if not has_list(kit):
-            return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+            return arrange._send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
         return arrange._send_json(handler, footage_for_page(kit))
     if path == "/reel-moment-still":
         mid = _one(q, "id")

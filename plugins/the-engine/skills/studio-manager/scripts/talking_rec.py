@@ -1167,6 +1167,64 @@ def version_op(kit, ask):
         return 200, out
 
 
+# Nicole's v32, section 2, for the talking reels bar: the same case as the reel page's (reel_page.open_brought). When
+# the talking reel being worked on has no video at all and one brought from the older pages is there (bring_older.py
+# adds it beside what is here and leaves the open one open), the page opens the brought one. The same change the
+# "Your talking reels" bar makes (reels.switch, through change(): the lock, the version before kept, the counter
+# moved on), done once: the empty reel is marked as passed over (PASSED_OVER, in that reel's own fields), so a
+# photographer who goes back to it on purpose stays there. Never while a script or a reel is being made.
+OPEN_BROUGHT = True                    # theirs to confirm: False leaves the page on the reel it was on, as before
+BROUGHT_MARK = "brought_from"          # bring_older.MARK, in a brought talking reel's own fields
+PASSED_OVER = "passed_over"            # ours: when the empty reel was stepped past for a brought one
+
+
+def open_brought(kit):
+    """Returns the id of the brought talking reel now being worked on, or None when nothing was changed."""
+    kit = Path(kit)
+    try:
+        slim = _slim(kit)
+    except (Unreadable, OSError):
+        return None
+    if not reels.several(slim) or slim.get("video") or slim.get(PASSED_OVER) or slim.get(BROUGHT_MARK):
+        return None                    # one reel only, or the open one has a video, was passed over before, or is a brought one
+    with _START, _MAKE_ROUTE:
+        try:
+            settle(kit)
+            if job_running(kit) or _starting(read_job(kit)) or make_running(kit):
+                return None
+        except (Unreadable, OSError):
+            return None
+        got = {}
+
+        def fn(rec):
+            if not reels.several(rec) or rec.get("video") or rec.get(PASSED_OVER) or rec.get(BROUGHT_MARK):
+                return False
+            cur = reels.current(rec, TALK_FIRST)
+            to = None
+            for v in reels.listed(rec, TALK_FIRST):
+                d = reels.data_of(rec, v["id"], TALK_LIVE, TALK_FIRST)
+                if v["id"] != cur and isinstance(d.get(BROUGHT_MARK), dict) and isinstance(d.get("video"), str) and d["video"]:
+                    to = v["id"]
+                    break
+            if to is None:
+                return False
+            for k in WORD_FIELDS:                         # the words are the video's, kept beside (version_op's own way)
+                rec.pop(k, None)
+            rec[PASSED_OVER] = time.strftime("%Y-%m-%d %H:%M:%S")
+            reels.switch(rec, to, TALK_LIVE, TALK_FIRST)
+            entry = words_for(kit, rec.get("video"))
+            _join(rec, entry)
+            _stale_edit(rec, entry, "its script was made again")
+            got["to"] = to
+            return None
+        try:
+            change(kit, fn)
+        except (Busy, Unreadable, OSError, reels.Wrong, Stop) as e:
+            log(f"{kit.name}: the brought talking reel could not be opened ({e.__class__.__name__}: {e})")
+            return None
+        return got.get("to")
+
+
 def start(kit, video):
     """Edit my video: turn `video` (its key as the page sends it, or its file name) into a script, in a job of
     its own. (status, answer): {"ok": True} when the job was started, else {"ok": False, "why", "words"} with the
