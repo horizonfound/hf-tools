@@ -246,8 +246,9 @@ def check_words():
     # (Nov 22, v30: the home page has no Make posts from a shoot button any more; the come-back line names the four
     # photo tiles that are there, in the report, the backup's closing words, the part after the report and the reel skill)
     reel_skill = (PARTS.parent.parent / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
-    case("the come-back line names the home page's four photo tiles, never the Make posts from a shoot button that is gone",
-         "Make posts from a shoot" not in O["come_back"] and all(w in O["come_back"] for w in ("Reels", "Carousels", "Stories", "Captions"))
+    # (her v34, Nov 30: Captions is off the home page, so the line names the three tiles that make something)
+    case("the come-back line names the home page's photo tiles that make something (Reels, Carousels, Stories; no Captions since her v34), never the Make posts from a shoot button that is gone",
+         "Make posts from a shoot" not in O["come_back"] and all(w in O["come_back"] for w in ("Reels", "Carousels", "Stories")) and "Captions" not in O["come_back"]
          and "click Make posts from a shoot" not in b and O["come_back"] in reel_skill and "click Make posts from a shoot" not in reel_skill, O["come_back"])
     a = part("after-the-report.md")
     case("after-the-report.md: Open this folder, the look-right line, and the honest answer for a moved folder",

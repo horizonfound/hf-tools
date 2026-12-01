@@ -333,7 +333,7 @@ def gather():
 #                    button, what it did shown beside it)
 #   the hello        one wide photo framed on its faces (faces.py), 1.22x toward them, changing every few seconds;
 #                    a greeting and one line from her approved lines (hello_lines.py), kept for a visit
-#   posts first      Turn your shoots into posts, the four tiles (data-make: what each makes), See all my post kits;
+#   posts first      Turn your shoots into posts, the four tiles (data-make: what each makes; Post kits makes nothing);
 #                    My posting queue beside Back up a card and My editing queue, each with what is going on now
 #   the recap card   the month's numbers (wrapped.py), Watch, and the x that hides it (kept in home-recap.json)
 #   Your year        the bar, only in its dates (Dec 1 to Jan 15, after about a year: wrapped.home_answers)
@@ -621,7 +621,8 @@ def _thumb_src(t):
 # Since her v32 (section 3: "the selections of the photos don't look great, like at the header... change the header
 # every now and then"): the photos are the ones they already CHOSE (their reels' orders, their carousel and stories
 # designs, their grid picks), a shoot's favorites only when nothing was chosen in it, and the set on the page is a
-# new one every few hours, kept by the Assistant (home_photos.py holds the rules; no picker, by her say).
+# new one every few hours, kept by the Assistant (home_photos.py holds the rules; nothing for them to choose by
+# hand, by her say: "it should just look great").
 import home_photos  # noqa: E402
 HELLO_MOST = home_photos.HELLO_MOST     # photos the hello goes through
 HELLO_FEW = home_photos.HELLO_FEW       # fewer wide photos than this: photos of any shape join after them

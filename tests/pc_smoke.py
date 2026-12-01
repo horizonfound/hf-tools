@@ -1593,8 +1593,11 @@ def server_checks(work, home, kit, env, built):
                 return None, str(e).encode()
         code, body = get("/home")
         text = body.decode("utf-8", "replace")
-        check("it serves the home page (UTF-8; her cards, and the button's arrow as a letter of its own)",
-              code == 200 and "/home-state" in text and "id='s3'" in text and "id='s4'" in text and "post kits \u2192" in text, f"{code} {text[:200]}")
+        # (her v34, Nov 30: the "See all my post kits \u2192" button under the tiles is gone, the Post kits tile took its
+        # place; the arrow that must come through whole is the posting queue link's)
+        check("it serves the home page (UTF-8; her cards, the Post kits tile, and a link's arrow as a letter of its own)",
+              code == 200 and "/home-state" in text and "id='s3'" in text and "id='s4'" in text and "id='kitsTile'" in text
+              and "Open my posting queue \u2192" in text and "post kits \u2192" not in text, f"{code} {text[:200]}")
         code, body = get("/home-data")
         text = body.decode("utf-8", "replace")
         check("and what the Make posts screen draws from (UTF-8, the kit's name in it)",

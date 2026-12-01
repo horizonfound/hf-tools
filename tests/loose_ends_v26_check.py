@@ -193,7 +193,8 @@ def check_parts():
     case("the hello part describes the home base: the four cards, posts first and not numbered, and the two screens",
          "**1 Back up a card**" not in h and "Your workflow" not in h.replace('says "Your workflow"', "") and
          all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "**Make posts from a shoot**", "**My posting queue**",
-                              "four photo tiles: Reels, Carousels, Stories, Captions", "**Create your post kits**", "**See all my post kits**", "never listed on the home page",
+                              # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles)
+                              "four photo tiles: Reels, Carousels, Stories, Post kits", "**Post kits**", "never listed on the home page",
                               "Your backups", "Your post kits", "/backups", "/make-posts")))
     a = texts["arrange.md"]
     case("the stories part speaks of sets of stories", "set of stories" in a or "sets of stories" in a)
