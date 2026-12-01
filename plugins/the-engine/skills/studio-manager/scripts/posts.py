@@ -952,6 +952,9 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
 # record's own "name" (what it was made as) and their photo folder are never renamed. Every page that shows a kit's
 # name reads it through shown_name() here (kit.shown_name(kit) is the same thing from a kit folder).
 SHOWN_NAME_MAX = 60                     # her box: maxlength 60
+# Invisible characters a shown name never keeps: the ones that turn the reading direction round (so a name could
+# show as other than it was typed), and the zero-width space, word joiner, byte-order mark and soft hyphen.
+SHOWN_NAME_UNSEEN = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff\u00ad")
 
 
 def clean_shown_name(text):
@@ -961,8 +964,15 @@ def clean_shown_name(text):
         return None
     import unicodedata
     text = unicodedata.normalize("NFC", text)
-    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in text)
-    return re.sub(r"\s+", " ", text).strip()
+    # Control characters and line breaks become spaces, and so do the few invisible characters that could make a
+    # name read as something it is not (SHOWN_NAME_UNSEEN). Every OTHER invisible "format" character stays: the
+    # joiner inside a family emoji or a flag, and the non-joiner Persian and other languages spell words with
+    # (review, Dec 1: turning every one into a space broke a family emoji into three faces, without a word).
+    text = "".join(" " if (unicodedata.category(c) in ("Cc", "Zl", "Zp") or c in SHOWN_NAME_UNSEEN) else c for c in text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not any(unicodedata.category(c) not in ("Cf", "Mn", "Me", "Zs") for c in text):
+        return ""                       # nothing anyone could see (only joiners or marks) is an empty name
+    return text
 
 
 def shown_name(rec, fallback=""):

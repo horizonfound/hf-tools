@@ -317,6 +317,94 @@ def check_names(w):
     code, out = w.run("kit.py", "rename", "Hannah", "--to", "Hannah")
     case("renaming back to the name it was made under works too", code == 0 and w.rec("2026-09-23 Hannah")["shown_name"] == "Hannah", out)
 
+    # --- the review's four findings (Dec 1)
+    # 1. a writer that read the record BEFORE a rename and saves it AFTER never puts the earlier name back
+    race = w.content / "2026-07-19 Older 1"
+    kit_mod.set_shown_name(race, "Before the race")
+    stale = kit_mod.load_rec(race)                       # an older writer reads the whole record ...
+    kit_mod.set_shown_name(race, "Renamed meanwhile")    # ... the photographer renames on the page ...
+    stale["photos"] = ["kept.jpg"]
+    kit_mod.save_rec_keeping_name(race, stale)           # ... and the older writer saves what it read
+    after = w.rec(race.name)
+    case("a record read before a rename and saved after it keeps the NEW name and its list of names before, and the writer's own change",
+         after.get("shown_name") == "Renamed meanwhile" and [x["name"] for x in after["shown_names_before"]][-1] == "Before the race" and after.get("photos") == ["kept.jpg"], after)
+    import canva_kit
+    real_load = kit_mod.load_rec
+
+    def renamed_under(fn, to):
+        """Run one of the older writers with a rename landing right after its first read of the record."""
+        state = {"n": 0}
+
+        def load(k):
+            rec = real_load(k)
+            state["n"] += 1
+            if state["n"] == 1:
+                kit_mod.set_shown_name(race, to)
+            return rec
+        kit_mod.load_rec = load
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001
+            return "%s: %s" % (e.__class__.__name__, e)
+        finally:
+            kit_mod.load_rec = real_load
+        return w.rec(race.name).get("shown_name")
+    said, kit_mod.say = kit_mod.say, (lambda *a, **k: None)
+    numbered_was, kit_mod.numbered = kit_mod.numbered, (lambda k: {})     # this pretend kit has no numbered list; the pick itself is empty
+    csaid, canva_kit.say = canva_kit.say, (lambda *a, **k: None)
+    try:
+        for label, fn in (("the reel's note (kit.py reel-made)", lambda: kit_mod.note_reel(race, "Race reel", picks=[1])),
+                          ("a pick (kit.py picks)", lambda: kit_mod.set_picks(race, None, None, None, None)),
+                          ("a Canva note (canva_kit.py note)", lambda: canva_kit.note(race, "cover", "D1", "https://example.invalid/d", "T1"))):
+            to = "Under " + label.split(" (")[0]
+            got = renamed_under(fn, to)
+            case("a rename that lands while %s is being written is still there afterwards" % label, got == to, got)
+    finally:
+        kit_mod.say, canva_kit.say = said, csaid
+        kit_mod.numbered = numbered_was
+    src = (SCRIPTS / "kit.py").read_text(encoding="utf-8") + (SCRIPTS / "canva_kit.py").read_text(encoding="utf-8")
+    bare = [m.start() for m in re.finditer(r"(?<![\w.])(?:kit_mod\.)?save_rec\(kit, rec\)", src)]
+    case("every writer of a kit's record saves under kit.lock (set_shown_name, update_rec, the keep-the-name save): the only bare save_rec calls are those three and its own def",
+         len(bare) == 4, len(bare))
+    kit_mod.set_shown_name(race, "Older 1")
+
+    # 3. the cleaner keeps joined emoji and the non-joiner; it still drops what could mislead
+    cl = posts.clean_shown_name
+    fam, flag, persian = "Fam \U0001F468‍\U0001F469‍\U0001F467 day", "\U0001F3F3️‍\U0001F308", "می‌خواهم"
+    case("the name cleaner keeps a family emoji, a rainbow flag and a Persian word with its non-joiner exactly as typed",
+         cl(fam) == fam and cl(flag) == flag and cl(persian) == persian, [ascii(cl(x)) for x in (fam, flag, persian)])
+    r = kit_mod.set_shown_name(race, "Fam \U0001F468‍\U0001F469‍\U0001F467")
+    case("... and a rename saves it that way", r["name"] == "Fam \U0001F468‍\U0001F469‍\U0001F467" and w.rec(race.name)["shown_name"] == r["name"], ascii(r))
+    case("the name cleaner still turns direction-override characters, the zero-width space, the byte-order mark and a soft hyphen into spaces",
+         cl("abc‮gpj.exe") == "abc gpj.exe" and cl("a⁦b⁩c") == "a b c" and cl("a​b﻿c­d") == "a b c d", ascii(cl("abc‮gpj.exe")))
+    case("a name of only joiners or marks is an empty name (refused), never an invisible one",
+         cl("‍‌ ‍") == "" and cl("️") == "" and refused("‍‍", "empty", race))
+    kit_mod.set_shown_name(race, "Older 1")
+
+    # 2. a single post they renamed is listed under the new name on the post kits page
+    one = w.content / "2026-11-20 Studoi tour"
+    (one / ".kit").mkdir(parents=True)
+    (one / ".kit" / "kit.json").write_text(json.dumps({"name": "Studoi tour", "date": "2026-11-20", "folder": one.name, "single": True, "single_as": "clip",
+                                                        "made": "2026-11-20T10:00:00"}), encoding="utf-8")
+    before = [x["name"] for x in post_kits.singles_row()["list"]]
+    kit_mod.set_shown_name(one, "Studio tour")
+    row = post_kits.singles_row()
+    case("the Single posts list shows a renamed single post under its new name, still by its folder",
+         before == ["Studoi tour"] and [(x["folder"], x["name"]) for x in row["list"]] == [(one.name, "Studio tour")], (before, row["list"]))
+    shutil.rmtree(str(one))
+
+    # 4. the path at the top of the pages inside a kit (look.kit_trail) names the kit as its own page does
+    import look
+    case("the path on the reel, words, talking and designer pages names a renamed kit by its new name, linked by its folder as before",
+         look.kit_trail("2026-11-23 Assistant ohotos") == [("Assistant photos post kit", "/content/2026-11-23%20Assistant%20ohotos/Post%20kit.html")], look.kit_trail("2026-11-23 Assistant ohotos"))
+    case("... a kit nobody renamed, one that isn't there, and a name that is not a folder's name are the folder name without its date, as before",
+         look.kit_trail("2026-10-14 Aurora Family")[0][0] == "Aurora Family post kit" and look.kit_trail("2026-01-01 Nobody")[0][0] == "Nobody post kit"
+         and look.kit_trail("../2026-11-23 Assistant ohotos")[0][0] == look.short_name("../2026-11-23 Assistant ohotos") + " post kit")
+    import words_page
+    wp = words_page.page_html("2026-11-23 Assistant ohotos", "reel")
+    if wp:
+        case("the words page of a renamed kit carries the new name in its path", "Assistant photos post kit" in html_mod.unescape(wp), re.findall(r"[^<>]*post kit[^<>]*", wp)[:3])
+
     # --- what was made, counted as the recap counts
     mk = wrapped.made_counts(w.content / "2026-08-20 Katie Austin Maternity")
     case("what's made: 3 reels (one made twice counts once; a saved video counts; one named nothing doesn't), 2 carousels (a design saved twice is one), 5 sets of stories",

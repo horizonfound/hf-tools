@@ -666,7 +666,17 @@ def singles_row():
     is no Single posts page (SINGLES_HREF). Today a single post is version 11's (one_video.py: one video with a
     home of its own); when her "one standing post kit" is built this is the one function to point at it."""
     import one_video
-    items = [{"folder": x["folder"], "name": x["name"], "date": x["date"], "as": x["as"]} for x in one_video.singles()]
+    import posts
+    import kit as kit_mod
+    h = posts.home()
+    content = (h / posts.CONTENT_NAME) if h else None
+
+    def shown(x):       # a single post they renamed (its own page has Rename) is listed under that name here too
+        try:
+            return kit_mod.shown_name(content / x["folder"]) if content else x["name"]
+        except Exception:  # noqa: BLE001
+            return x["name"]
+    items = [{"folder": x["folder"], "name": shown(x) or x["name"], "date": x["date"], "as": x["as"]} for x in one_video.singles()]
     return {"count": len(items), "pics": [cover_url(x["folder"], 1) for x in items[:ROW_PREVIEWS]], "list": items}
 
 

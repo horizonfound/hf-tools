@@ -431,7 +431,7 @@ def start_from_folder(folder, name=None):
     rec = load_rec(kit) or {"name": nm, "date": when[:10], "folder": folder_name, "source": "folder", "made": datetime.now().isoformat(timespec="seconds")}
     rec["photos_dir"] = str(folder)
     rec["photos"] = [f.name for f in files]
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return kit
 
 
@@ -466,7 +466,7 @@ def start_from_night(night, shoot_id):
     rec = load_rec(kit) or {"name": name, "date": (s.get("start") or "")[:10], "folder": folder_name, "source": "backup",
                             "made": datetime.now().isoformat(timespec="seconds")}
     rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": [f.name for f in photo_files(folder)]})
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return kit
 
 
@@ -643,7 +643,7 @@ def set_picks(kit, singles, stories, carousel, reel, cover=None):
         if marks is not None:
             rec["reel_marks"] = marks       # replaced whole whenever --reel is given
     rec["picks"] = picks
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return picks
 
 
@@ -978,6 +978,30 @@ def update_rec(kit, change):
         change(rec)
         save_rec(kit, rec)
         return rec
+
+
+NAME_KEYS = ("shown_name", "shown_names_before")    # set_shown_name's own keys: no other writer ever decides them
+
+
+def save_rec_keeping_name(kit, rec):
+    """Save a record that was read a moment ago WITHOUT kit.lock (the older whole-record writers: a pick, the
+    reel's note, kit.py start, the Canva notes), so that it can never put an earlier name back over a rename
+    that landed in between (review, Dec 1: 3 of 60 renames that said "Renamed" were undone by a pick made in the
+    chat at the same moment). Under kit.lock the record on the drive is read again, and the name the Assistant
+    shows (NAME_KEYS) is taken from THERE, never from the copy in hand; everything else is saved as the writer
+    has it, as before. A record on the drive that can't be read leaves the copy in hand as it is."""
+    with _held(kit / ".kit" / "kit.lock", 10.0):
+        try:
+            now = load_rec(kit)
+        except (OSError, ValueError):
+            now = None
+        if isinstance(now, dict) and now:
+            for key in NAME_KEYS:
+                if key in now:
+                    rec[key] = now[key]
+                else:
+                    rec.pop(key, None)
+        save_rec(kit, rec)
 
 
 def _pid_gone(pid):
@@ -1728,7 +1752,7 @@ def note_reel(kit, project_name, picks=None, picks_text=None):
         rec["reel"]["picks_text"] = picks_text
     elif not picks:
         rec["reel"]["picks_text"] = reel_picks_text(rec)      # the same picks with Longer (+) and Quicker (-) in place
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     _write_text_whole(own_file(kit, "Reel.txt"), f"The reel for this shoot is the CapCut project \"{project_name}\".\nOpen CapCut, style it the way you like, and export it from there.\n"
                       + ("Photos in it, in order: " + ", ".join(str(n) for n in rec["reel"]["picks"]) + "\n" if rec["reel"]["picks"] else ""))
     write_page(kit)
@@ -3148,7 +3172,7 @@ def main():
             rec = load_rec(kit)
             if not rec.get("photos"):
                 rec["photos"] = [f.name for f in photo_files(photos_dir(kit, rec))]
-                save_rec(kit, rec)
+                save_rec_keeping_name(kit, rec)
         else:
             say("STOP: say which shoot (a few words, --night/--shoot, or --folder).")
             return 1

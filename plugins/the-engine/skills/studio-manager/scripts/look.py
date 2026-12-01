@@ -163,7 +163,26 @@ def kit_page_path(kit_name):
 def kit_trail(kit_name):
     """The first step after Home on every page of a kit: 'Hannah post kit', linked to the kit page. A page adds its
     own steps after it: kit_trail(kit) + [('Reels', '/reel.html?kit=...'), ('B-roll', None)]."""
-    return [(CRUMB_WORDS["post_kit"].format(shoot=short_name(kit_name)), kit_page_path(kit_name))]
+    return [(CRUMB_WORDS["post_kit"].format(shoot=kit_shown(kit_name)), kit_page_path(kit_name))]
+
+
+def kit_shown(kit_name):
+    """The kit's name in the path: what they renamed it to (posts.shown_name's rule, v35), so the reel, words,
+    talking and designer pages name the kit as its own page does; a kit nobody renamed is the folder name without
+    its date, exactly as before. Only ever read; a kit that can't be found or read is its folder's name. posts is
+    imported here, at the moment of asking, so the look itself still imports nothing of the post kit."""
+    try:
+        if isinstance(kit_name, str) and kit_name not in ("", ".", "..") and not re.search(r"[/\\\x00]", kit_name):
+            import json
+            import posts
+            h = posts.home()
+            if h:
+                rec = json.loads((Path(h) / posts.CONTENT_NAME / kit_name / ".kit" / "kit.json").read_text(encoding="utf-8"))
+                if isinstance(rec, dict) and posts.clean_shown_name(rec.get("shown_name")):
+                    return posts.shown_name(rec, short_name(kit_name))
+    except Exception:  # noqa: BLE001  (a path at the top never stops a page)
+        pass
+    return short_name(kit_name)
 
 
 def font_css(route=FONT_ROUTE):
