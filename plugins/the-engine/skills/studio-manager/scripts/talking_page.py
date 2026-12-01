@@ -395,6 +395,23 @@ OUR_WORDS = {
     "pace_instant": ("Instant", "a punch in that is simply closer from its first frame: hers"),
     "pace_push": ("Quick push", "a punch in that pushes in over about a third of a second and then holds"),
 }
+# v33 and v34 (Nov 30): the first cut is the Assistant's own, made the moment the script is; the chat's cut is a
+# small, optional way to improve it; and a circle beside "you in the corner". All drafts for Nicole.
+OUR_WORDS["first_cut_say"] = (
+    "The Assistant has already cut your script: the warm-up, filler, words said twice and restarts. What it cut is "
+    "crossed out in your script below. Highlight any of it and press Bring back.",
+    "her v33: \"The assistant cuts it every single time\"; her page has no line for a cut that is already made")
+OUR_WORDS["finer_cut_say"] = (
+    "Want a closer cut? Copy this into the chat and the Assistant goes through it like an editor:",
+    "the chat's cut is no longer the required next step (her v33, section 2): a small line, for those who want it")
+OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
+                            "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
+OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
+OUR_WORDS["made_circle_square"] = (
+    "One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click that small clip of "
+    "you, then Mask, then Circle.",
+    "talking_make.CIRCLE_SQUARE, said after the made line in the result box when CapCut's own Circle mask could not be "
+    "written (none found on this computer, or the switch is off): the page says so honestly")
 OUR_WORDS["made_only"] = (
     "Made \"{project}\" in CapCut.",
     "talking_make.MADE_ONLY: the reel is made but could not be added to CapCut's list of projects, so neither of her "
@@ -494,7 +511,8 @@ def start_from_page(body):
       - the video the page is already on, its script ready and made from the file as it is now: nothing to do
         ({"ok": True, "already": True}); the page scrolls to the edit instead of asking;
       - another video whose script was made before: it comes back with its edit and NOTHING is transcribed
-        again ({"ok": True, "back": True});
+        again ({"ok": True, "back": True}); a script that comes back with no edit of its own (another talking
+        reel of the same video, say) is cut by rule there and then, as a script just made is (her v33);
       - anything else: talking_rec.start, a job of its own."""
     kit, bad = _kit_only(body, ("kit", "video"))
     if bad:
@@ -516,7 +534,7 @@ def start_from_page(body):
         if not on_it:                          # no transcriber is needed for this: it works on a PC too
             entry = TR.words_for(kit, talk["name"])
             if isinstance(entry, dict) and entry.get("words") and entry.get("key") == talk["key"]:
-                TR.use_video(kit, talk["name"])
+                TR.use_video(kit, talk["name"], first_cut=True)
                 return 200, {"ok": True, "back": True}
     except TR.Busy:
         return 503, {"ok": False, "why": "busy", "words": TR.BUSY}
@@ -830,6 +848,11 @@ def _step1(w, short):
         "<div id='askCut' hidden><p class='say sm' style='margin:.7rem 0 .2rem'>" + e(w["cut_say"]) + "</p>"
         "<div class='line'><span id='cutLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
         "<button class='btn main' id='copyCut' type='button'>" + e(w["copy"]) + "</button></div></div>"
+        # ours (her v33, section 2): once the Assistant's first cut is on the script, the chat's cut is small and optional
+        "<div id='askFiner' class='finer' hidden><p class='say sm'>" + e(w["first_cut_say"]) + "</p>"
+        "<p class='say sm'>" + e(w["finer_cut_say"]) + "</p>"
+        "<div class='line small'><span id='finerLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
+        "<button class='btn small' id='copyFiner' type='button'>" + e(w["copy"]) + "</button></div></div>"
         "</div><div class='who'><b class='who-h'>" + e(w["who_h"]) + "</b>"
         "<p class='say sm' style='margin:.15rem 0 .1rem'>" + e(w["who_say"]) + "</p>"
         "<div class='who-row'>"
@@ -966,10 +989,13 @@ def page_html(kit_name):
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
+    cw, ch = 1080, 1920                                # the reel's frame; the circle sits where capcut.ME_CIRCLE puts it
+    circle = {"w": eng.ME_CIRCLE_W, "x": (50 + cw * eng.ME_CIRCLE_W / 2) / cw, "y": (ch - 60 - cw * eng.ME_CIRCLE_W / 2) / ch,
+              "none": dict(eng.CIRCLE_NO_FACE)}
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
-            "previewDone": list(reel_page.DONE_STATES)}
+            "previewDone": list(reel_page.DONE_STATES), "circle": circle}
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"

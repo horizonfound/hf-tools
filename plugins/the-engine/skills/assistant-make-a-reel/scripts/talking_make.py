@@ -37,7 +37,15 @@ Every path stays on this side: the plan is kept in the shoot's hidden folder (.k
 Assistant's own working file, replaced by each make), and no path is ever printed.
 
 NOT YET SEEN IN CAPCUT BY ANYONE (docs/handoff-v24-build-2026-11-12.md, section 5, item 3): the project is
-written the way Nicole read her own CapCut projects; nobody has opened one of these.
+written the way Nicole read her own CapCut projects; nobody has opened one of these. (Three were opened on
+Nov 12; see CLAUDE.md.)
+
+A stretch that is "you in a circle" (her v34, Nov 30): the plan carries which square of the talking video the
+circle shows ("circle", talking_rec.circle_for: the answer the page's preview draws) and CapCut's own Circle mask
+as this computer's CapCut names it ("circle_mask", capcut.circle_mask_resource, by the projects folder written
+to). When there is no mask to write, the reel is made all the same with the small square-cornered copy, and the
+ONE line ends with CIRCLE_SQUARE, which says so and how to make it a circle in CapCut. A CIRCLE IN A PROJECT OF
+OURS HAS NEVER BEEN OPENED IN CAPCUT.
 
 Exit: 0 made (or a dry run) · 2 STOP (nothing was written).
 
@@ -75,6 +83,10 @@ MADE_ONLY = "Made \"{project}\" in CapCut."      # ours: only when neither of he
 DRY_PLAN = ("Plan: {pieces} pieces of talking, {secs:.1f} seconds, {photos} photos, {videos} videos, {zooms} zooms, "
             "{sped} sped-up pieces, {captions} caption lines.")
 DRY_DONE = "Dry run: nothing made in CapCut."
+# Ours (her v34, section 6): said after the made line when a circle had to be written as the small square-cornered
+# copy (CapCut's own Circle mask was not found on this computer, or capcut.CIRCLE_AS is "square"). A draft.
+CIRCLE_SQUARE = ("One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click "
+                 "that small clip of you, then Mask, then Circle.")
 
 
 def say(msg):
@@ -187,12 +199,19 @@ def plan_for(kit, rec=None):
     caps = talking.captions(rec) if rec.get("captions", True) is not False else None
     cp = rec.get("cap_pos")
     cp = {"x": float(cp["x"]), "y": float(cp["y"])} if isinstance(cp, dict) and all(talking._num(cp.get(k)) is not None for k in ("x", "y")) else None
-    return {"name": f"{talking_rec.short_name(kit)} talking reel", "photos": [], "song": None, "hook": None,
+    plan = {"name": f"{talking_rec.short_name(kit)} talking reel", "photos": [], "song": None, "hook": None,
             "files": sorted(set(files)), "cover": cover,
             "video": {"path": str(src), "w": vw, "h": vh, "length": length},
             "pieces": [{k: p[k] for k in ("from", "to", "speed", "zoom", "sentence", "at", "dur")} for p in pcs],
             "zooms": talking.zooms(rec), "shots": shots, "captions": caps,
             "cap_pos": cp, "cap_size": float(talking._num(rec.get("cap_size")) or 1)}
+    if any(x["spot"] == "circle" for x in shots):
+        # them in a circle (her v34): which square of the video it shows, from where their face is (looked for once
+        # per video; the same answer the page's preview draws). A reel with no circle carries neither key.
+        talking_rec.look_for_face(kit, rec.get("video"))
+        plan["circle"] = talking_rec.circle_for(kit, rec)
+        plan["circle_mask"] = None                     # cmd_make fills it in: CapCut's own Circle, by the store it writes to
+    return plan
 
 
 def plan_facts(plan):
@@ -280,6 +299,8 @@ def cmd_make(a):
         except OSError:
             pass                                       # a convenience; the reel is made either way
         store = Path(a.store).expanduser() if a.store else capcut.default_store()
+        if "circle" in plan:
+            plan["circle_mask"] = capcut.circle_mask_resource(store)
         # capcut.write stops by itself (exit 2, a STOP line) when CapCut's projects folder is not there or a file
         # went in the last moment: nothing is written then, and its words never name one of their files' places.
         try:
@@ -287,11 +308,15 @@ def cmd_make(a):
         except Exception as e:  # noqa: BLE001  (a number CapCut could not read, say: nothing is left in CapCut's folder)
             return _trouble(a, kit, "project could not be written", e, "went_wrong")
         line = made_line(dest.name)
+        circle = getattr(capcut.build_talking, "circle", None)
+        if circle == "square":                         # the circle could not be written as a circle: say so, honestly
+            line += " " + CIRCLE_SQUARE
         no_frame = int(getattr(capcut.build_talking, "no_frame", 0) or 0)
         if no_frame:                                   # 30 photos on half a second: the rest have no frame to be on
             talking_rec.log(f"{kit.name}: \"{dest.name}\": {no_frame} photo(s) had no frame to be on (more photos than frames on their words)")
         write_status(a, ok=True, project=dest.name, line=line, plan=facts, listed=bool(capcut.write.listed),
-                     left_to_capcut=bool(capcut.write.left_to_capcut), waiting=bool(capcut.write.waiting), photos_no_frame=no_frame)
+                     left_to_capcut=bool(capcut.write.left_to_capcut), waiting=bool(capcut.write.waiting), photos_no_frame=no_frame,
+                     circle=circle)
         try:                                           # hers: the record keeps what was made, and when
             talking_rec.note_made(kit, dest.name)
         except (talking_rec.Busy, talking_rec.Unreadable, OSError) as e:

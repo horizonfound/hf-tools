@@ -748,8 +748,8 @@ def check_talking():
     # each command the part names is one the script takes
     src = read(SCRIPTS / "talking_rec.py")
     cmds = re.findall(r"python3 <scripts>/talking_rec\.py (\w+)", part)
-    case("every talking_rec.py command the part names is a command (show, cut, photos, place, status, setup)",
-         set(cmds) == {"show", "cut", "photos", "place", "status", "setup"} and all(('"%s"' % c) in src for c in set(cmds)), sorted(set(cmds)))
+    case("every talking_rec.py command the part names is a command (show, cut, photos, place, status, setup, and listen since v34)",
+         set(cmds) == {"show", "cut", "photos", "place", "status", "setup", "listen"} and all(('"%s"' % c) in src for c in set(cmds)), sorted(set(cmds)))
     case("the part opens the page with talking_page.py open, in the pane, never Chrome",
          'python3 <scripts>/talking_page.py open' in part and hasattr(talking_page, "cmd_open") and "Never Chrome" in part and "mcp__ccd_view__show_pane" in part)
     # talking_page.py open finds the shoot as every other command does (talking_rec.find -> kit.find_kit), so two
@@ -767,13 +767,34 @@ def check_talking():
          "Saved: 4 cuts. The reel is now 28.4 seconds of talking. The page shows it in a few seconds." in flat
          and 'say(f"Saved: {n} cuts. The reel is now {secs:.1f} seconds of talking. The page shows it in a few seconds.")' in src
          and "Saved: 12 photo stretches, 21 photos. The page shows them in a few seconds." in flat
-         and 'say(f"Saved: {n} photo stretches, {m} photos. The page shows them in a few seconds.")' in src)
+         # since v33 a place may hold videos: her line word for word when there is none, ours when there is
+         and 'what = (f"{n} photo stretches, {m} photos" if not nv else' in src
+         and 'say(f"Saved: {what}. The page shows them in a few seconds.")' in src
+         and "Saved: 14 stretches, 21 photos and 2 videos." in flat
+         and "f\"{n} stretches, {m} photos and {nv} video{'s' if nv != 1 else ''}\")" in src)
     case("the part's two STOP lines are the commands' own", ("`STOP: " + talking_rec.THEIR_CUTS.split(". ")[0] + ".`") in part
          and ("`STOP: " + talking_rec.THEIR_PHOTOS.split(". ")[0] + ".`") in part and talking_rec.PHOTOS_PLACED in flat)
     spots = re.search(r"The spots, as the page names them: (.*?)Stretches go in order", flat)
-    case("the four spots, in the script's order, each with the page's own name for it",
+    all_w = talking_page.page_words()                    # hers and ours: the circle's name is ours (her v34 names none)
+    case("the spots (her four, and the circle since v34), in the script's order, each with the page's own name for it",
          bool(spots) and re.findall(r"`(\w+)` is \"([^\"]+)\"", spots.group(1))
-         == [(s, W["spot_" + s]) for s in talking_rec.PLACE_SPOTS], spots and spots.group(1)[:200])
+         == [(s, all_w["spot_" + s]) for s in talking_rec.PLACE_SPOTS], spots and spots.group(1)[:200])
+    # v33 and v34 (Nov 30): the part says what the page now does by itself, and what is and is not proven
+    case("v33: the part says the script is cut by rule the moment it is made, that nobody has to ask, and what a rule cannot catch",
+         "The Assistant cuts it every single time" in flat and "## The first cut, by rule" in part
+         and "What a rule cannot catch" in flat and "Never call the first cut finished or perfect." in flat
+         and "Never tell them to copy a line so that it gets cut: it is cut already." in flat
+         and talking_rec.FIRST_CUT is True)
+    case("v33: place takes Footage videos by key and start point, chosen by what they say; when it can't tell, it asks",
+         '"v"' in part and '"from"' in part and "ask them, one short question, and never guess" in flat
+         and "place takes photos only" not in part and "place takes photos only" not in src
+         and "Photos only:" not in part)
+    case("v34: the pauses close by the sound; an older reel is as it was until `listen`; never cut a word to close a pause",
+         "## The pauses" in part and "So never cut a word to close a pause." in flat and "talking_rec.py listen" in part
+         and "is exactly as it was" in flat and hasattr(talking_rec, "cmd_listen"))
+    case("v34: the circle is named as the page names it, and the part says nobody has seen it in CapCut",
+         ("**" + all_w["spot_circle"] + "**") in part and "nobody has seen one of ours open in CapCut yet" in flat
+         and "click the small clip, Mask, Circle" in flat)
 
     # the things the assistant never does
     for what, words in (

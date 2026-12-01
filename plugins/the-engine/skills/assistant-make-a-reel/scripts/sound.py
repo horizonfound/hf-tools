@@ -827,6 +827,77 @@ def silences(samples, rate, noise_db=LEAD_NOISE_DB, least=LEAD_GAP):
     return out
 
 
+# Where a TALKING video's sound is quiet (her v34, section 5, Nov 30: "close the pauses by listening to the sound").
+# She measured her own video with ffmpeg's silencedetect at -35 dB; this is the same measure in plain Python (no
+# ffmpeg), on the small sound file the transcriber listens to (speech_wav), read from file in blocks so a
+# 30-minute talk is never held in memory. A stretch is quiet when no sample in it reaches the line; the line is
+# her -35 dB, or QUIET_BELOW_PEAK under how loud the talk itself is (QUIET_TALK_PART, never one clap or laugh)
+# when that is lower (a talk recorded quietly must not read as all quiet). Measured in windows of QUIET_WINDOW, so every edge is right to a
+# hundredth of a second. talking.py does the arithmetic with what this finds (talking.voiced).
+QUIET_DB = -35.0             # hers
+QUIET_BELOW_PEAK = 30.0      # ours: never a line less than this far under how loud the talk itself is
+QUIET_TALK_PART = 0.95       # "how loud the talk is": this far up its loud windows, not the single loudest one, so
+#                              one clap, laugh or door does not move the line and clip soft speech (review, Nov 30)
+QUIET_TALK_RANGE = 40.0      # the loud windows: those within this many dB of the loudest moment
+QUIET_LEAST = 0.15           # the shortest quiet worth noting (a stretched word's tail can be this short)
+QUIET_WINDOW = 0.01          # seconds
+QUIET_TOO_MUCH = 0.9         # more of the talk than this "quiet": the measure can't be trusted, nothing is noted
+
+
+def quiet_stretches(wav, noise_db=QUIET_DB, least=QUIET_LEAST, window=QUIET_WINDOW, below_peak=QUIET_BELOW_PEAK):
+    """The quiet stretches of a plain 16-bit .wav (speech_wav's): {"quiet": [[start, end], ...] in seconds, in
+    order, each at least `least` long; "db": the line that was used; "length": the sound's seconds}. None when the
+    file can't be read as such a sound, is empty, or reads as nearly all quiet (QUIET_TOO_MUCH): no measure is
+    better than a wrong one, and the reel is then worked out from the word times alone. The file is only read."""
+    import wave
+    from array import array
+    try:
+        with wave.open(str(wav), "rb") as f:
+            if f.getsampwidth() != 2 or f.getnchannels() < 1 or f.getframerate() <= 0:
+                return None
+            rate, ch = f.getframerate(), f.getnchannels()
+            per = max(1, int(round(window * rate)))                # frames in one window
+            peaks = []
+            while True:
+                raw = f.readframes(per * 200)
+                if not raw:
+                    break
+                a = array("h")
+                a.frombytes(raw[:len(raw) - (len(raw) % 2)])
+                if sys.byteorder == "big":
+                    a.byteswap()
+                step = per * ch
+                for i in range(0, len(a), step):
+                    part = a[i:i + step]
+                    peaks.append(max(max(part), -min(part)))
+    except (OSError, EOFError, wave.Error, ValueError):
+        return None
+    if not peaks or max(peaks) <= 0:
+        return None
+    win = per / float(rate)
+    floor = max(peaks) * (10.0 ** (-QUIET_TALK_RANGE / 20.0))
+    loud = sorted(v for v in peaks if v >= floor and v > 0)
+    talk = loud[min(len(loud) - 1, int(QUIET_TALK_PART * len(loud)))]
+    top_db = 20.0 * math.log10(talk / 32767.0)
+    db = min(float(noise_db), top_db - float(below_peak))
+    limit = (10.0 ** (db / 20.0)) * 32767.0
+    need = max(1, int(round(least / win)))
+    out, run = [], 0
+    for i, v in enumerate(peaks):
+        if v < limit:
+            run += 1
+            continue
+        if run >= need:
+            out.append([round((i - run) * win, 2), round(i * win, 2)])
+        run = 0
+    if run >= need:
+        out.append([round((len(peaks) - run) * win, 2), round(len(peaks) * win, 2)])
+    length = len(peaks) * win
+    if sum(b - a for a, b in out) > QUIET_TOO_MUCH * length:
+        return None
+    return {"quiet": out, "db": round(db, 1), "length": round(length, 2)}
+
+
 def lead_in(path, rate=11025):
     """Where the music really starts in a song: the end of the last silent gap that ends in the first 12 seconds,
     to a hundredth of a second (hers), or 0.0 when there is none, or when the song can't be read (hers: 0 with no

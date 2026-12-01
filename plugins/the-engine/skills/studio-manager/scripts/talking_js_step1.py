@@ -96,6 +96,8 @@ function showWho(){
   $('placeSay').textContent = hasWords() ? W.place_say : W.place_say_wait;
   // the cut line: once there is a script the assistant has not cut; hidden when one line does both
   $('askCut').hidden = !hasWords() || wasCut() || (m === 'assistant' && cutFirst);
+  // ours (her v33): the Assistant's first cut is on the script already; the chat's cut is a small, optional line
+  $('askFiner').hidden = !(hasWords() && T.REC.cut_by === 'rule');
 }
 
 T.on('apply', function(){ troubled = null; if (T.ST.working) said = null; showVideos(); showWho(); });
@@ -142,6 +144,7 @@ $('whoAsst').addEventListener('click', function(){            // click again to 
 });
 $('copyPlace').addEventListener('click', function(){ T.copy($('placeLine').textContent); });
 $('copyCut').addEventListener('click', function(){ T.copy($('cutLine').textContent); });
+$('copyFiner').addEventListener('click', function(){ T.copy($('finerLine').textContent); });
 T.step1 = {show: showVideos, chosen: function(){ return chosen; }};
 })();
 """

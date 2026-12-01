@@ -1144,21 +1144,27 @@ def check_edit(c, s, kit, k1, k2):
          c.js("parseInt(document.body.style.paddingBottom) === document.getElementById('dock').offsetHeight + 24 && document.getElementById('dock').offsetHeight > 100"))
 
     # ---- the lines to copy, and the empty-list rule
-    case("a script the assistant has not cut: her cut line shows (I'll add them is chosen: no place line)",
-         not c.js("document.getElementById('askCut').hidden") and c.text("#cutLine") == "Cut my talking reel for " + SHORT and c.js("document.getElementById('placeAsk').hidden"), c.text("#cutLine"))
-    c.click("#copyCut")
+    # Since v33 (Nov 30: "The assistant cuts it every single time") a script the job has just made is cut by rule there
+    # and then. Her big cut line is for a script nobody cut (one made before; tests/talking_v34_page_check.py holds
+    # it, and the one line that does both); here the small, optional line shows instead.
+    case("a script just made is cut already, by rule: her big cut line does NOT show, the small optional line does (I'll add them is chosen: no place line)",
+         c.js("document.getElementById('askCut').hidden") and not c.js("document.getElementById('askFiner').hidden")
+         and c.text("#finerLine") == "Cut my talking reel for " + SHORT and c.js("document.getElementById('placeAsk').hidden")
+         and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list), (c.text("#finerLine"), s.rec(KIT).get("cut_by")))
+    c.click("#copyFiner")
     c.wait_for("window.Talk.lastCopied === %s" % json.dumps("Cut my talking reel for " + SHORT), 5)
-    case("...and Copy copies it", toast(c) == W["copied"], toast(c))
+    case("...and its Copy copies the line", toast(c) == W["copied"], toast(c))
     c.click("#whoAsst")
     c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("The Assistant places them and nothing cut yet: ONE line does both, and the cut line hides",
-         c.text("#placeLine") == "Cut my talking reel and place the photos for " + SHORT and c.text("#placeSay") == W["place_say"] and c.js("document.getElementById('askCut').hidden"),
+    case("The Assistant places them, the script cut already: the line is the plain place line (never 'Cut ... and place': nobody has to ask for the cut)",
+         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.text("#placeSay") == W["place_say"] and c.js("document.getElementById('askCut').hidden"),
          c.text("#placeLine"))
     s.cut(KIT, [])
     poll(c)
-    c.wait_for("document.getElementById('placeLine').textContent.indexOf('Place the photos') === 0", 10)
-    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos in my talking reel for <short>\", no cut line",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == [], c.text("#placeLine"))
+    c.wait_for("document.getElementById('askFiner').hidden", 10)
+    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos in my talking reel for <short>\", no cut line, and the small line is gone (the cut is the chat's own now)",
+         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == []
+         and "cut_by" not in s.rec(KIT), c.text("#placeLine"))
     c.click("#whoMe")
     c.wait_for("document.getElementById('placeAsk').hidden", 5)
     case("...and with I'll add them, no line at all once it is cut", c.js("document.getElementById('askCut').hidden && document.getElementById('placeAsk').hidden"))

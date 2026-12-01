@@ -192,7 +192,7 @@ function runsOf(list){
 }
 function pieceOf(w0){ var ps = T.P(); for (var i = 0; i < ps.length; i++) if (ps[i].words[0] === w0) return ps[i]; return null; }
 function zoomKind(p){ return p && p.zoom != null && T.ZL[p.zoom] ? T.ZL[p.zoom].kind : ''; }
-function spotName(s){ return s === 'full' ? W.spot_full : s === 'pip' ? W.spot_pip : s === 'center' ? W.spot_center : s === 'corner' ? W.spot_corner : ''; }
+function spotName(s){ return s === 'full' ? W.spot_full : s === 'pip' ? W.spot_pip : s === 'circle' ? W.spot_circle : s === 'center' ? W.spot_center : s === 'corner' ? W.spot_corner : ''; }
 function round_x(title){ var b = el('b', 'tl-x', '×'); b.title = title; b.setAttribute('role', 'button'); b.setAttribute('aria-label', title); return b; }
 
 // ---- drawing ----
@@ -681,8 +681,12 @@ function trimClip(d, R){
     p.words.slice(0, k).forEach(take);
   } else {                                         // out: the cut words right beside it
     var extra = (d.cedge === 'b' ? R - end : p.at - R) * p.speed;
-    if (d.cedge === 'b') { for (j = p.words[n - 1] + 1; j < words.length && cs.has(j) && words[j].start <= p.to + extra; j++) take(j); }
-    else { var back = []; for (j = p.words[0] - 1; j >= 0 && cs.has(j) && words[j].end >= p.from - extra; j--) back.unshift(j); back.forEach(take); }
+    // ours (her v34, section 5): a clip whose pauses are closed by the sound ends where the VOICE stops, which can
+    // be well inside its last word's stretched time. A drag outward is still measured from where that word's own
+    // time ends (and starts), so the cut word beside it comes back at the same reach as before.
+    var pto = T.ST.tight ? Math.max(p.to, words[p.words[n - 1]].end) : p.to, pfrom = T.ST.tight ? Math.min(p.from, words[p.words[0]].start) : p.from;
+    if (d.cedge === 'b') { for (j = p.words[n - 1] + 1; j < words.length && cs.has(j) && words[j].start <= pto + extra; j++) take(j); }
+    else { var back = []; for (j = p.words[0] - 1; j >= 0 && cs.has(j) && words[j].end >= pfrom - extra; j--) back.unshift(j); back.forEach(take); }
     if (!list.length) { T.toast(W.nothing_back); renderTimeline(); return; }
     saveCut(list, false).then(function(ok){ if (ok !== true) renderTimeline(); });
     T.toast(T.fill(W.brought_back, {words: said.join(' ')}));

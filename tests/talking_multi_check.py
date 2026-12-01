@@ -744,9 +744,16 @@ def check_lines():
     capcut_lines = ["// ---- Make it in CapCut, and the result box ----", "function box(lines, bad){",
                     "    var say = el('p', 'say', W.made_say); say.style.marginTop = '.6rem'; s.appendChild(say);",
                     "  if (m.state === 'done') box((m.words || []).map(String), false);"]
-    named = CHANGED_LINES + MENU_LINES + zoom_set_lines + capcut_lines
+    # Nov 30, Nicole's v34 (Lane D): three more of her lines changed. The spot's name knows the circle; and a clip's
+    # end dragged OUT measures its reach from the last (or first) word's own time when the reel's pauses are closed by
+    # the sound (in any other reel the two lines do exactly what they did: pto is p.to and pfrom is p.from).
+    v34_lines = ["function spotName(s){ return s === 'full' ? W.spot_full : s === 'pip' ? W.spot_pip : s === 'center' ? W.spot_center : s === 'corner' ? W.spot_corner : ''; }",
+                 "    if (d.cedge === 'b') { for (j = p.words[n - 1] + 1; j < words.length && cs.has(j) && words[j].start <= p.to + extra; j++) take(j); }",
+                 "    else { var back = []; for (j = p.words[0] - 1; j >= 0 && cs.has(j) && words[j].end >= p.from - extra; j--) back.unshift(j); back.forEach(take); }"]
+    named = CHANGED_LINES + MENU_LINES + zoom_set_lines + capcut_lines + v34_lines
     case("every line of the timeline's script as it was before several clips (%d lines) is still there, in order, but for the %d lines named in this test "
-         "(%d changed for several clips, %d for the two small menus that took the chips' place, 1 for a zoom's amount and pace, 4 for Open CapCut)" % (len(old), len(named), len(CHANGED_LINES), len(MENU_LINES)),
+         "(%d changed for several clips, %d for the two small menus that took the chips' place, 1 for a zoom's amount and pace, 4 for Open CapCut, "
+         "3 for the circle's name and a tight reel's clip end)" % (len(old), len(named), len(CHANGED_LINES), len(MENU_LINES)),
          sorted(missing) == sorted(named), [x for x in missing if x not in named][:4] or [x for x in named if x not in missing][:4])
     src = "\n".join(new)
 

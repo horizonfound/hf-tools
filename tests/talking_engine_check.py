@@ -331,7 +331,8 @@ check("shots: in order of first word; Behind you reads as Full screen, Across th
 check("shots: a spot that isn't one, and a stretch with no photo and no video, are left out", len(s) == 4, s)
 check("shots: a video stretch keeps its name and start, and no photos", s[2] == want[2], s[2])
 check("shots: a video name that is a path or a hidden file is not a video (photos, if any, stand)", s[3] == want[3], s[3])
-check("SPOTS are her four; behind and top are only read", set(T.SPOTS) == {"full", "pip", "center", "corner"} and T.OLD_SPOTS == {"behind": "full", "top": "center"})
+check("SPOTS are her four, and the circle beside 'you in the corner' (her v34, Nov 30); behind and top are only read",
+      set(T.SPOTS) == {"full", "pip", "center", "corner", "circle"} and T.ME_SPOTS == ("pip", "circle") and T.OLD_SPOTS == {"behind": "full", "top": "center"})
 oldp = {"sentences": [[0, 1], [2, 4], [5, 5]], "photos": {"1": {"n": 4, "spot": "behind"}, "0": {"n": "9", "spot": "weird"}, "2": {"n": 3, "spot": "top"}, "8": {"n": 1}}}
 got = T.shots(oldp)
 check("shots: v23's photos (one per sentence) are read when there are no shots",

@@ -635,9 +635,12 @@ def build(plan, parts, platform):
 #                  "at", "dur" (seconds on the reel)}, …]                            talking.pieces(), in play order
 #      "zooms": [{"a", "b", "kind": "punch" | "zoom", and only when set: "amount", "pace"}],   talking.zooms()
 #      "shots": [{"at", "dur" (on the reel), "spot": "full" | "pip" | "center" | "corner",
+#                 ("circle" too, her v34: full screen, them in a circle; see "you in a circle" below)
 #                 "pos": {x, y, w} or None, "me": {x, y, w} or None,
 #                 "photos": [{"path", "w", "h"}, …]  or  "video": {"path", "w", "h", "length", "from"}}, …],
-#      "captions": [{"text", "start", "end"}, …] or None (captions off), "cap_pos": {x, y} or None, "cap_size": 1}
+#      "captions": [{"text", "start", "end"}, …] or None (captions off), "cap_pos": {x, y} or None, "cap_size": 1,
+#      and only when a stretch is a circle: "circle": {x, y, s} (talking.circle_crop) and "circle_mask": CapCut's
+#      own Circle on this computer (circle_mask_resource) or None}
 #
 # Layers, bottom to top, hers: the talking video (the main track); the photos and videos (flag 2); the small
 # copies of the talking clip for "you in the corner" (flag 2, muted); the captions (text).
@@ -672,6 +675,141 @@ ZOOM_CLOCK = "video"
 ZOOM_STEP = 0.15
 ZOOM_MIN_STEPS = 4
 ZOOM_MAX_STEPS = 40
+
+
+# ---- you in a circle (her v34, section 6, Nov 30): "lets keep how it is now and add a circle as well" ----
+# Their face and shoulders in a circle on top of the photo or video, where "you in the corner" puts a tall box.
+# The small copy of the talking clip is the same clip as the corner's; what makes it a circle is CapCut's own
+# Circle mask on it, placed on the square of the video that talking.circle_crop chose (just above the head).
+#
+# NOBODY HAS SEEN THIS IN CAPCUT. No project on Dustin's Mac holds a mask, so nothing here was copied from one
+# CapCut wrote. What is known, read (only read) from CapCut 9.6's own files on that Mac on Nov 30, 2026:
+#   - a project's materials have a list called "common_mask" (empty in every project there), and every clip
+#     carries "enable_video_mask": true;
+#   - CapCut keeps its mask shapes in <User Data>/Config/Modules/complex_video_mask.ini, one section a shape;
+#     [Circle] names its effectID, its resourceID, its md5 and the folder it is kept in on THAT computer
+#     (<User Data>/Cache/effect/<effectID>/<md5>, there without a mask ever having been used).
+# The shape of the mask's own entry (CIRCLE_MASK below) is typed from how these project files have described a
+# mask for years (a "config" with centerX/centerY in half-pictures from the middle, width and height as parts of
+# the picture, "resource_type": "circle"), NOT from a file CapCut 9.6 wrote. So it sits behind one switch:
+#   CIRCLE_AS = "mask"     write the mask (when the photographer's own CapCut names its Circle; else the square)
+#   CIRCLE_AS = "square"   never write a mask: the circle comes into CapCut as the small square-cornered copy,
+#                          where "you in the corner" would be, and the page says so
+# Whenever the mask is not written, build_talking.circle says "square" and talking_make tells the photographer.
+CIRCLE_AS = "mask"
+MASK_INI = ("Config", "Modules", "complex_video_mask.ini")      # under CapCut's "User Data", beside its Projects
+MASK_SECTION = "Circle"
+ME_CIRCLE = {"x": (50 + CANVAS[0] * talking.ME_CIRCLE_W / 2) / CANVAS[0],        # ours: the circle, bottom left,
+             "y": (CANVAS[1] - 60 - CANVAS[0] * talking.ME_CIRCLE_W / 2) / CANVAS[1],   # as far from the edges as
+             "w": talking.ME_CIRCLE_W}                                           # her corner box (50 px, 60 px)
+CIRCLE_MASK = {
+    "category": "video", "category_id": "", "category_name": "",
+    "config": {"aspectRatio": 1.0, "centerX": 0.0, "centerY": 0.0, "expansion": 0.0, "feather": 0.0, "height": 1.0,
+               "invert": False, "rotation": 0.0, "roundCorner": 0.0, "width": 1.0},
+    "id": "", "name": "Circle", "path": "", "platform": "all", "position_info": "", "resource_id": "",
+    "resource_type": "circle", "type": "mask"}
+
+
+def _qt_unescape(text):
+    """The bytes of one value of a Qt settings file (@Variant(...)), which writes them as text with backslash
+    escapes (a backslash and 0, a backslash and x and two hex digits, and the usual ones)."""
+    out, i, n = bytearray(), 0, len(text)
+    simple = {"n": 10, "r": 13, "t": 9, "v": 11, "f": 12, "a": 7, "b": 8, "0": 0}
+    while i < n:
+        c = text[i]
+        if c != "\\" or i + 1 >= n:
+            out += c.encode("utf-8")
+            i += 1
+            continue
+        e = text[i + 1]
+        if e == "x":
+            j = i + 2
+            while j < n and j < i + 4 and text[j] in "0123456789abcdefABCDEF":
+                j += 1
+            if j == i + 2:
+                out += b"x"
+            else:
+                out.append(int(text[i + 2:j], 16))
+            i = j
+        elif e in simple:
+            out.append(simple[e])
+            i += 2
+        else:
+            out += e.encode("utf-8")
+            i += 2
+    return bytes(out)
+
+
+def _qt_string_after(blob, key):
+    """The text stored under `key` in a Qt variant map: the key (UTF-16), then a string's mark and its length."""
+    k = key.encode("utf-16-be")
+    at = blob.find(k)
+    if at < 0:
+        return None
+    j = at + len(k)
+    if blob[j:j + 4] != b"\0\0\0\n":                       # a QString (type 10), as Qt's settings write one: its
+        return None                                        # type, then its length in bytes, then UTF-16
+    size = int.from_bytes(blob[j + 4:j + 8], "big")
+    if not (0 < size <= 4096) or j + 8 + size > len(blob):
+        return None
+    try:
+        return blob[j + 8:j + 8 + size].decode("utf-16-be")
+    except UnicodeDecodeError:
+        return None
+
+
+def circle_mask_resource(store):
+    """CapCut's own Circle mask on this computer, read from CapCut's settings beside the projects folder `store`:
+    {"resource_id", "effect_id", "path"} or None when CapCut does not name one here, its folder is not there, or
+    CIRCLE_AS says never. Only ever read; nothing of CapCut's is opened, changed or downloaded."""
+    if CIRCLE_AS != "mask":
+        return None
+    try:
+        ini = Path(store).parent.parent.joinpath(*MASK_INI)
+        text = ini.read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return None
+    body, inside = None, False
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("[") and t.endswith("]"):
+            inside = t[1:-1] == MASK_SECTION
+        elif inside and t.startswith("data="):
+            body = t[len("data="):].strip()
+            break
+    if not body:
+        return None
+    if len(body) >= 2 and body[0] == '"' and body[-1] == '"':
+        body = body[1:-1]
+    if not body.startswith("@Variant(") or not body.endswith(")"):
+        return None
+    blob = _qt_unescape(body[len("@Variant("):-1])
+    rid, eid, where = (_qt_string_after(blob, k) for k in ("resourceID", "effectID", "path"))
+    if not rid or not rid.isdigit() or not where:
+        return None
+    if not os.path.isdir(where):
+        return None                                    # CapCut has not fetched its Circle here: the square instead
+    return {"resource_id": rid, "effect_id": eid or "", "path": where}
+
+
+def circle_copy(vw, vh, me, crop):
+    """Where the small copy of the talking clip sits so that the square `crop` of it ({x, y, s}: talking.circle_crop)
+    lands in the circle `me` ({x, y, w}: its middle and its width, as parts of the screen): (scale, the clip's
+    position, the mask's config). The circle is me.w of the canvas across; the clip is scaled until the square is
+    that big, and moved until the square's middle is the circle's."""
+    cw, ch = CANVAS
+    f = fit_scale(vw, vh)
+    across = me["w"] * cw
+    side = max(1e-6, float(crop["s"])) * vw                # the square's side in the video's own pixels
+    if not f:
+        return 1.0, canvas_xy(me["x"] * cw, me["y"] * ch), None
+    scale = across / (f * side)
+    px = f * scale                                         # canvas pixels per pixel of the video
+    cx = me["x"] * cw - (crop["x"] - 0.5) * vw * px
+    cy = me["y"] * ch - (crop["y"] - 0.5) * vh * px
+    conf = {"centerX": round((crop["x"] - 0.5) * 2, 6), "centerY": round((0.5 - crop["y"]) * 2, 6),
+            "width": round(side / vw, 6), "height": round(side / vh, 6)}
+    return round(scale, 6), canvas_xy(cx, cy), conf
 
 
 def fit_scale(w, h):
@@ -913,6 +1051,10 @@ def build_talking(plan, parts, platform):
 
     photos, copies = [], []
     build_talking.no_frame = 0                         # photos left out because their stretch has fewer frames than photos
+    build_talking.circle = None                        # "mask" or "square" once a circle was written (her v34)
+    mask_res = plan.get("circle_mask") if CIRCLE_AS == "mask" and isinstance(plan.get("circle_mask"), dict) else None
+    crop = plan.get("circle") if isinstance(plan.get("circle"), dict) else None
+    crop = {k: _held(crop.get(k), 0.02, 1.0, talking.CIRCLE_NO_FACE[k]) for k in ("x", "y", "s")} if crop else dict(talking.CIRCLE_NO_FACE)
     for sh in plan.get("shots") or []:
         fa, fb = _on_grid(float(sh["at"]), pieces, grid), _on_grid(float(sh["at"]) + float(sh["dur"]), pieces, grid)
         if fb <= fa:
@@ -920,8 +1062,8 @@ def build_talking(plan, parts, platform):
         spot = sh.get("spot")
 
         def placed(w, h, sh=sh, spot=spot):            # (scale, position): hers
-            if spot in ("full", "pip"):
-                return cover_scale(w, h), None         # Full screen and "you in the corner" fill the frame
+            if spot in ("full", "pip", "circle"):
+                return cover_scale(w, h), None         # Full screen and "you in the corner" (or in a circle) fill the frame
             box = _held_box(sh.get("pos"), default_place(spot, w, h))
             return box_scale(w, h, box["w"] * cw), canvas_xy(box["x"] * cw, box["y"] * ch)
 
@@ -967,6 +1109,30 @@ def build_talking(plan, parts, platform):
                     seg["volume"] = 0.0                # the sound is the main piece's; no zoom on the copy (hers)
                     _set_speed(seg, mats, sp)
                     copies.append(seg)
+        elif spot == "circle":                         # themselves in a circle (her v34): the same small copy, masked
+            me = _held_box(sh.get("me"), ME_CIRCLE)
+            lo, hi = float(sh["at"]) - SLACK, float(sh["at"]) + float(sh["dur"]) + SLACK
+            for p, (target, source, sp) in zip(pieces, spans):
+                if not (float(p["at"]) >= lo and float(p["at"]) + float(p["dur"]) <= hi):
+                    continue
+                scale, where, conf = circle_copy(vw, vh, me, crop)
+                if mask_res and conf and isinstance(mats.get("common_mask"), list):
+                    seg = _segment(P, mats, vmat["id"], dict(target), dict(source), scale)
+                    seg["clip"]["transform"] = where
+                    mask = copy.deepcopy(CIRCLE_MASK)
+                    mask["config"].update(conf)
+                    mask.update({"id": uid(), "path": native(mask_res["path"]), "resource_id": mask_res["resource_id"]})
+                    mats["common_mask"].append(mask)
+                    seg["extra_material_refs"].append(mask["id"])
+                    seg["enable_video_mask"] = True
+                    build_talking.circle = "mask"
+                else:                                  # no mask to write: the small copy, square-cornered, the circle's width
+                    seg = _segment(P, mats, vmat["id"], dict(target), dict(source), round(me["w"], 6))
+                    seg["clip"]["transform"] = canvas_xy(me["x"] * cw, me["y"] * ch)
+                    build_talking.circle = build_talking.circle or "square"
+                seg["volume"] = 0.0
+                _set_speed(seg, mats, sp)
+                copies.append(seg)
     k = 1
     for segs in (photos, copies):
         if segs:

@@ -656,9 +656,14 @@ def part_rules():
           err is not None and rec_of(kl).get("status") == "working" and TR.words_for(kl, "t.mov"))
     changed = TR.settle(kl)
     r = TR.load(kl)
-    check("...then the page's next look finishes that save: ready on the new script, no \"I was stopped\" line, the old edit kept in \"replaced\"",
+    # since the review of Nov 30 that save also makes the first cut by rule, as the job's own save would have (her
+    # v33: the Assistant cuts every time); before, the script came back uncut and nothing would ever cut it
+    rule_cut = TR._engine().first_cut(TIDY)[0]
+    check("...then the page's next look finishes that save: ready on the new script, no \"I was stopped\" line, the old edit kept in \"replaced\", "
+          "and the new script cut by rule like any other",
           changed and r.get("status") == "ready" and r.get("problem") == "" and r.get("words") == TIDY and r.get("words_of")
-          and not r.get("cut") and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []), (changed, r.get("status"), r.get("problem"), r.get("cut")))
+          and r.get("cut") == rule_cut and r.get("claude_cut") == rule_cut and (r.get("cut_by") == "rule")
+          and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []), (changed, r.get("status"), r.get("problem"), r.get("cut"), rule_cut))
     ko = make_kit("2026-11-04 Old script")
     TR.put_words(ko, "t.mov", KA, WORDS, {"dur": 6.0})
     time.sleep(0.05)
@@ -1093,8 +1098,10 @@ def part_job(clips):
     r = TR.load(kit)
     check("Edit my video again on the same video (by name): the small copy already made is used as it is",
           ans == {"ok": True} and st and r.get("status") == "ready" and copy.stat().st_mtime_ns == copy_time)
-    check("...and the edit starts afresh, with what was there kept in \"replaced\"",
-          not r.get("cut") and any(x.get("cut") == [[1, 2]] for x in r.get("replaced") or []), (r.get("cut"), r.get("replaced")))
+    # since v33 (Nov 30) the fresh script is cut by rule the moment it lands: "um" (2) and the first "when" (9)
+    check("...and the edit starts afresh, with what was there kept in \"replaced\"; the fresh script is cut by rule (their cut is not carried over)",
+          r.get("cut") == [[2, 2], [9, 9]] and r.get("cut_by") == "rule" and r.get("claude_cut") == r.get("cut")
+          and any(x.get("cut") == [[1, 2]] for x in r.get("replaced") or []), (r.get("cut"), r.get("replaced")))
 
     # ---- every problem a transcriber can stop with: its plain line, never a Python error
     kit2 = make_kit("2026-10-01 Second shoot")
@@ -1377,7 +1384,8 @@ def part_job(clips):
     check("Edit my video again: a new small copy for the new file, the old one kept, and the record on the new key",
           ans == {"ok": True} and new_copy.is_file() and copy.is_file() and new_copy != copy and r.get("video_key") == key2
           and st["video_state"] == "here" and video.facts(new_copy)["w"] == 640, (ans, r.get("video_key")))
-    check("...the old edit is kept in \"replaced\" and the new script starts clean", not r.get("cut") and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []))
+    check("...the old edit is kept in \"replaced\" and the new script starts clean of it (cut by rule only, since v33: \"um\" and the first \"when\")",
+          r.get("cut") == [[2, 2], [9, 9]] and r.get("cut_by") == "rule" and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []), (r.get("cut"), r.get("replaced")))
     check("...and it may be made again", TR.can_make(kit) == (True, ""))
     talk.unlink()                                        # the test's own copy
     ok, why = TR.can_make(kit)
