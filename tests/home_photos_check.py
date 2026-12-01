@@ -226,6 +226,22 @@ def check_sets(work):
     case("over a dozen sets the tiles went through far more than one set's photos", len(tiles_all) >= 30, len(tiles_all))
     openers = [tuple(s["hello"][0]) for s in sets]
     case("... and the hello never opened on the same photo twice running", all(a != b for a, b in zip(openers, openers[1:])), openers)
+    # the shoot the hello's words name leads the hello (v30), but never the same opener twice running
+    reset(hp)
+    odd = [("B", [1, 2, 4, 6, 8, 10]), ("A", list(range(1, 21)))]          # B has ONE wide photo (1)
+    s1 = hp.current(odd, pics, now=t0, first="B")
+    case("the shoot the hello's words name leads the hello", s1["hello"][0] == ["B", 1], s1["hello"][:3])
+    case("... and no tile offers the photo the hello opens on", ("B", 1) not in [(t["kit"], n) for t in s1["tiles"] if t for n in t["cands"]], s1["tiles"])
+    s1b = hp.current(odd, pics, now=hours(1), first="A")
+    case("the hello's words now name the other shoot (same set): that shoot leads, with the same photos, and no tile offers its opener",
+         s1b["kept"] and s1b["hello"][0][0] == "A" and sorted(map(tuple, s1b["hello"])) == sorted(map(tuple, s1["hello"]))
+         and tuple(s1b["hello"][0]) not in [(t["kit"], n) for t in s1b["tiles"] if t for n in t["cands"]], (s1b["hello"][:2], s1b["tiles"]))
+    s1c = hp.current(odd, pics, now=hours(1.5), first="B")
+    s2 = hp.current(odd, pics, now=hours(4.6), first="B")
+    case("a named shoot with one wide photo only: the next set does not open on that same photo again (another photo opens, the named one follows)",
+         s1c["hello"][0] == ["B", 1] and not s2["kept"] and s2["hello"][0] != ["B", 1] and ["B", 1] in s2["hello"], s2["hello"][:3])
+    s2b = hp.current(odd, pics, now=hours(5), first="B")
+    case("... and a reload keeps that opener", s2b["kept"] and s2b["hello"] == s2["hello"] and s2b["tiles"] == s2["tiles"])
     # a new post kit: a new set sooner, the new shoot leading
     reset(hp)
     s1 = hp.current(four, pics, now=t0)

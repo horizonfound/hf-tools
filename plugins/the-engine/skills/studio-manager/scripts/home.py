@@ -646,13 +646,12 @@ def photo_set(pics, shoots, first=None, now=None):
     """(the hello's photos [{kit, n, v}], the four tiles [{kit, cands: [{n, v}]}]) from the set the Assistant is
     keeping right now (home_photos.current: a new one every few hours), the hello's own shoot (first) leading the
     hello when the set holds photos of it."""
-    st = home_photos.current(shoots, pics, now=now)
+    st = home_photos.current(shoots, pics, now=now, first=first)
     hello = []
     for k, n in st["hello"]:
         p = pics.one(k, n)
         if p:
             hello.append({"kit": k, "n": p["n"], "v": p["v"]})
-    hello.sort(key=lambda x: x["kit"] != first)                 # stable: the rest stay in the set's order
     tiles = []
     for t in st["tiles"]:
         cands = [{"n": p["n"], "v": p["v"]} for p in (pics.one(t["kit"], n) for n in t.get("cands") or []) if p] if t else []

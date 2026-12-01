@@ -29,6 +29,9 @@ Kept as v30 and v31 had it: wide photos for the hello, a different shoot on each
 enough, the page choosing among a tile's few candidates by its faces (a face above the word; no face before a
 covered face), the 1600 px copies.
 
+The hello's own shoot (the one its words name) leads the hello, as in v30, but the hello never opens on the photo
+the set before opened on while it has another, and no tile offers the photo the hello opens on.
+
 What the kept record can't know (said plainly): which of a tile's candidates the page ended up showing (that is
 decided in the browser, by the faces). All of a tile's candidates count as shown for that set.
 
@@ -389,27 +392,60 @@ def _usable(st, shoots, pics, now):
     return {"hello": [list(x) for x in hello], "tiles": tiles}
 
 
-def current(shoots, pics, now=None, write=True):
+def _drawn(raw, first, before):
+    """The set as the page draws it: the hello's own shoot (first: the shoot its words name) leads the hello, as
+    in v30; but the hello never opens on the photo the set before opened on while it has another (the named shoot
+    may have one wide photo only); and no tile offers the photo the hello opens on while it has another."""
+    hello = sorted((list(x) for x in raw["hello"]), key=lambda x: x[0] != first)       # stable: the rest stay in the set's order
+    if before and len(hello) > 1 and hello[0] == list(before):
+        hello = hello[1:] + hello[:1]
+    op = hello[0] if hello else None
+    tiles = []
+    for t in raw["tiles"]:
+        if t and op and t["kit"] == op[0] and op[1] in t["cands"] and len(t["cands"]) > 1:
+            t = dict(t, cands=[n for n in t["cands"] if n != op[1]])
+        tiles.append(t)
+    return hello, tiles
+
+
+def _pair(v):
+    return [v[0], v[1]] if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and type(v[1]) is int else None
+
+
+def current(shoots, pics, now=None, write=True, first=None):
     """The set the home page shows now: {"hello": [[kit, n]], "tiles": [{"kit", "cands": [n]} x 4], "kept": bool,
-    "turn": n}. shoots: [(kit folder, numbers)], newest first (shoots_from). pics: the page's own reader of small
-    copies (home._Photos: .one(kit, n) answers a photo that can be shown, or None). The kept set while it holds;
-    else a new one, which is then kept. A record that can't be saved is no trouble: the set is still shown."""
+    "turn": n}, as it is drawn (_drawn). shoots: [(kit folder, numbers)], newest first (shoots_from). pics: the
+    page's own reader of small copies (home._Photos: .one(kit, n) answers a photo that can be shown, or None).
+    first: the post kit the hello's words name, if any. The kept set while it holds; else a new one, which is then
+    kept. A record that can't be saved is no trouble: the set is still shown."""
     now = now or datetime.now()
     with _LOCK:
         st = load_state()
     kept = _usable(st, shoots, pics, now)
     turn = st.get("turn") if type(st.get("turn")) is int and st["turn"] >= 0 else -1
     if kept is not None:
-        return dict(kept, kept=True, turn=max(turn, 0))
+        hello, tiles = _drawn(kept, first, _pair(st.get("before")))
+        if write and hello and _pair(st.get("opener")) != hello[0]:      # the hello's words now name another shoot: note what it opens on
+            try:
+                with _LOCK:
+                    st2 = load_state()
+                    if st2.get("at") == st.get("at") and st2.get("turn") == st.get("turn"):
+                        st2["opener"] = hello[0]
+                        save_state(st2)
+            except OSError:
+                pass
+        return {"hello": hello, "tiles": tiles, "kept": True, "turn": max(turn, 0)}
     if not shoots:                       # no shoot with photos: nothing to show, nothing to keep, no turn used up
         return {"hello": [], "tiles": [], "kept": False, "turn": max(turn, 0)}
     names = sorted(f for f, _ in shoots)
-    before = st.get("kits") if isinstance(st.get("kits"), list) else None
-    new = [f for f, _ in shoots if before is not None and f not in before]     # newest first, as shoots is
+    before_kits = st.get("kits") if isinstance(st.get("kits"), list) else None
+    new = [f for f, _ in shoots if before_kits is not None and f not in before_kits]     # newest first, as shoots is
     shown = {k: v for k, v in (st.get("shown") if isinstance(st.get("shown"), dict) else {}).items()
              if isinstance(k, str) and type(v) is int}
     turn += 1
     made = _build(shoots, pics, shown, turn, lead=new[0] if new else None)
+    if not (made["hello"] or any(made["tiles"])):      # no photo can be shown just now (small copies still being made)
+        return dict(made, kept=False, turn=max(turn - 1, 0))
     for k, n in made["hello"]:
         shown[_key(k, n)] = turn
     for t in made["tiles"]:
@@ -417,15 +453,16 @@ def current(shoots, pics, now=None, write=True):
             shown[_key(t["kit"], n)] = turn
     if len(shown) > SHOWN_KEEP:
         shown = dict(sorted(shown.items(), key=lambda x: x[1])[-SHOWN_KEEP // 2:])
-    if not (made["hello"] or any(made["tiles"])):      # no photo can be shown just now (small copies still being made)
-        return dict(made, kept=False, turn=max(turn - 1, 0))
+    before = _pair(st.get("opener"))                   # what the set before opened on, as it was drawn
+    hello, tiles = _drawn(made, first, before)
     if write:
         try:
             with _LOCK:
-                save_state({"v": 1, "at": _iso(now), "turn": turn, "kits": names, "set": made, "shown": shown})
+                save_state({"v": 1, "at": _iso(now), "turn": turn, "kits": names, "set": made, "shown": shown,
+                            "before": before, "opener": hello[0] if hello else None})
         except OSError:
             pass
-    return dict(made, kept=False, turn=turn)
+    return {"hello": hello, "tiles": tiles, "kept": False, "turn": turn}
 
 
 def main():
