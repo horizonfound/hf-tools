@@ -344,6 +344,9 @@ def walk(work, port, chrome=False):
         items = (d or {}).get("items") or []
         check("Choose a folder: every photo in it, by id and name (never a path), the name filled in from the folder",
               code == 200 and len(items) == 3 and (d or {}).get("suggest") == "Fashion finals" and nw.no_path(w, d), str(d)[:300])
+        # (the kit made from the queue has its shoot's day since the review of version 12, the same day as these
+        # photos: of two kits of one day the one made last is first, and "made" is kept to the second)
+        time.sleep(1.1)
         code, d = w.post("/box-make", {"tray": tray, "ticked": [i["id"] for i in items[:2]], "name": "Fashion finals"})
         j = wait_box(w, tray)
         new_kit = j.get("kit") or ""

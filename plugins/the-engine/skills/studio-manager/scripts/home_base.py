@@ -702,8 +702,10 @@ def kits():
             photos = 0
         day = k.get("date") if isinstance(k.get("date"), str) else ""
         out.append({"folder": k["folder"], "name": str(k.get("name") or k["folder"]), "date": day or "", "photos": photos,
-                    "archived": k["folder"] in arch})
-    out.sort(key=lambda k: (k["date"], k["folder"]), reverse=True)
+                    "archived": k["folder"] in arch, "_made": str(k.get("made") or "")})
+    out.sort(key=lambda k: (k["date"], k["_made"], k["folder"]), reverse=True)     # (as posts.kits: of one day, the kit made last first)
+    for k in out:
+        del k["_made"]
     return out
 
 

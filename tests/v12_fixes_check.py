@@ -201,9 +201,20 @@ def kit_date(got):
     code, out = py(w, "import json, home_base\nprint(json.dumps([(k['folder'], k['date']) for k in home_base.kits()]))")
     rows = jread_text("{\"rows\": " + out.strip().splitlines()[-1] + "}").get("rows") if out.strip() else None
     check("... and the post kits page has it by that day", rows == [["Smith family_06-20-26", "2026-06-20"]], out)
+    # of two shoots of one day, the kit made last is first ("newest first"), whatever its folder is called
+    import time
+    ex = w["folders"] / "Pictures" / "Aardvark day"
+    ex.mkdir(parents=True)
+    (ex / "a.jpg").write_bytes(f.photo(1, datetime(2026, 6, 20, 15), 70))
+    time.sleep(1.1)
+    code, out = t.run("new_kit_box.py", "new", "Aardvark", ex, env=w["env"])
+    c2, out2 = py(w, "import json, home_base\nprint(json.dumps([(k['folder'], k['date']) for k in home_base.kits()]))")
+    rows = jread_text("{\"rows\": " + out2.strip().splitlines()[-1] + "}").get("rows") if out2.strip() else None
+    check("of two shoots of the same day, the post kit made last comes first (before: by how its folder is spelled)",
+          code == 0 and rows and [x[1] for x in rows] == ["2026-06-20", "2026-06-20"] and rows[0][0].startswith("Aardvark") and rows[1][0] == "Smith family_06-20-26", (rows, out[-300:]))
     # a kit whose record has no day (made before this fix) falls back to the day it was made, never to nothing
     code, out = py(w, "import json, sys, kit\nfrom pathlib import Path\nk = Path(sys.argv[1])\n"
-                      "kit.update_rec(k, lambda r: r.update(date=''))\nimport posts\nprint(json.dumps([x['date'] for x in posts.kits(posts.home())]))", kit)
+                      "kit.update_rec(k, lambda r: r.update(date=''))\nimport posts\nprint(json.dumps([x['date'] for x in posts.kits(posts.home()) if x['folder'] == k.name]))", kit)
     check("a kit record with no day shows the day it was made", out.strip().splitlines()[-1:] == [json.dumps([datetime.now().strftime("%Y-%m-%d")])], out)
 
 

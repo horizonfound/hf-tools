@@ -697,6 +697,15 @@ def check_pages_scope(w, kit, raw):
     code, ds = w.get_json("/design-state?kit=" + quote(kit.name) + "&design=" + raw["carousel"]["design"])
     case("the designer of a single post's carousel shows only its photos in the tray, one to a slide",
          code == 200 and sorted(x["n"] for x in ds.get("photos", [])) == [2, 4] and [b["n"] for b in ds["design"]["state"]["blocks"]] == [4, 2], ds and ds.get("design", {}).get("state"))
+    # the tooltip on + Add photos says what the press does there: a box, never a folder in Finder (review of v12)
+    import design_page
+    c9, dp = w.http("GET", "/design.html?kit=" + quote(kit.name) + "&design=" + raw["carousel"]["design"])
+    dp = dp.decode("utf-8", "replace")
+    c8, dp2 = w.http("GET", "/design.html?kit=" + quote(A))
+    dp2 = dp2.decode("utf-8", "replace")
+    case("a single post's designer: + Add photos' tooltip says a box opens; a post kit's designer keeps her line about the Photos folder",
+         c9 == 200 and "id='add-photos' type='button' title='" + design_page.ADD_PHOTOS_TITLE_SINGLE + "'" in dp and "Photos folder in" not in dp.split("id='add-photos'")[1][:200]
+         and c8 == 200 and "title='Opens this shoot&#x27;s Photos folder in " in dp2.split("id='add-photos'")[1][:200], (c9, c8))
     case("... another website gets nothing from these", post(w, "/single-open", {"id": raw["photos"]["id"]}, headers={"Origin": "http://evil.example"})[0] == 403
          and w.get_json("/single-posts-data", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403 and w.http("GET", "/single-posts", host="evil.example")[0] == 403)
     code, data = w.get_json("/single-posts-data")
@@ -754,6 +763,13 @@ def check_talking(w, src):
     case("Talking to camera: its video goes to the kit's Talking folder and it gets a talking reel of its own on that video",
          o and o["code"] == 0 and o["job"].get("go") == "/talking.html?kit=Single%20posts" and names(kit / "Talking") == ["talk.mp4"]
          and raw.get("talking", {}).get("talk") and talk.get("video") == "talk.mp4", (s[-400:], talk.get("video")))
+    sys.path.insert(0, str(SCRIPTS))
+    import talking_page
+    import talking_js_pick
+    case("a talking single post: + Add more photos' tooltip says a box opens (the page sets it where the press opens the box)",
+         talking_page.page_words().get("add_photos_title_single") == "Opens a box where you choose more photos for this post"
+         and "if (document.body.dataset.single && W.add_photos_title_single) $('addPhotos').title = W.add_photos_title_single" in "".join(
+             v for v in vars(talking_js_pick).values() if isinstance(v, str)))
 
 
 def check_words(w):

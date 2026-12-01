@@ -1022,12 +1022,15 @@ def kits(h, vault=False, single=False):
         if not day and isinstance(info.get("made"), str):
             day = info["made"][:10]             # a kit whose record has no day (made before v12 from a backed-up shoot): the day it was made
         out.append({"folder": d.name, "path": str(d), "name": shown_name(info, d.name), "date": day, "photos": photos,
+                    "made": info["made"] if isinstance(info.get("made"), str) else "",
                     "kit": (d / ".kit" / "Post kit.html").exists() or (d / "Post kit.html").exists()})
         if is_vault:
             out[-1]["vault"] = True
         if is_single:
             out[-1]["single"] = True
-    out.sort(key=lambda k: (k["date"] if isinstance(k["date"], str) else "", k["folder"]), reverse=True)
+    # newest first: by the day of the shoot, and of two shoots of one day the kit made last (review of v12: a kit
+    # just made sat under an older one of the same day, by the spelling of its folder)
+    out.sort(key=lambda k: (k["date"] if isinstance(k["date"], str) else "", k["made"], k["folder"]), reverse=True)
     return out
 
 

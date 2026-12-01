@@ -160,9 +160,15 @@ def pretend_backup(drive):
 
 def exports(folder, n, count=5, ext=".jpg"):
     """Edited copies of shoot n's photos, named as Lightroom leaves them."""
+    # Each carries the moment its photo was taken, as a real export does: since version 12 a file name alone no
+    # longer proves a folder is this shoot's edits (every card starts at IMG_0001; tests/v12_fixes_check.py).
+    import pc_smoke
+    from datetime import datetime
     folder.mkdir(parents=True, exist_ok=True)
     for i in range(count):
-        (folder / ("IMG_%d%03d%s" % (n, i, ext))).write_bytes(b"edited %d %d" % (n, i))
+        when = datetime(2026, 6, 24, 10 + n, 0, i)
+        body = pc_smoke.jpeg_bytes(16, 16, lambda bx, by: (40 + n, 90 + i, 120), pc_smoke.exif_blob(when)) if ext == ".jpg" else b""
+        (folder / ("IMG_%d%03d%s" % (n, i, ext))).write_bytes(body + b"edited %d %d" % (n, i))
     return folder
 
 
