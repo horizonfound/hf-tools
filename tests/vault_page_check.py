@@ -178,7 +178,7 @@ class World(core.Run):
     def add(self, folder, env=None):
         e = dict(self.env)
         e.update(env or {})
-        return self.cmd("vault.py", "add", str(folder), env=e)
+        return self.cmd("vault.py", "add", str(folder), "--copy", env=e)     # v35: the copying way is now asked for by name
 
     def adds(self):
         return json.loads((self.vault() / ".kit" / "vault-adds.json").read_text())["adds"]
@@ -479,16 +479,20 @@ def check_routes(s):
     picked = s.folder("Wedding exports", {"wed-01.jpg": pic(s, "w1"), "wed-02.jpg": pic(s, "w2")}, extra=("wed.psd",))
     pt = tree(picked)
     code, j = s.post("/vault-add")
-    case("the press starts the copy as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
+    case("the press starts the add as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
     j = wait_job(s)
-    case("the job ends with the line for beside the button: Copied 2 finished photos into your vault. Your originals weren't moved. 1 file left where it is: not finished photos.",
-         j.get("state") == "done" and j.get("words") == "Copied 2 finished photos into your vault. Your originals weren't moved. 1 file left where it is: not finished photos.", j)
+    own_before = s.own()
+    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
+         j.get("state") == "done" and j.get("words") == "Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
     own = s.own()
-    case("the two photos are in, identical, and the originals untouched", own.get("wed-01.jpg") == pt["wed-01.jpg"] and own.get("wed-02.jpg") == pt["wed-02.jpg"] and tree(picked) == pt)
+    pts = json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"]
+    case("no photo was copied into the vault's Photos folder, the vault's record points at the two, and the originals are untouched",
+         "wed-01.jpg" not in own and "wed-02.jpg" not in own and own == own_before
+         and sorted(x["name"] for x in pts.values() if x["place"].startswith(str(picked))) == ["wed-01.jpg", "wed-02.jpg"] and tree(picked) == pt, sorted(own))
     case("the status the page follows carries no path", not s.no_path(json.dumps(j)), j)
     code, j = s.post("/vault-add")
     j2 = wait_job(s)
-    case("the same folder picked again: nothing copied, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
+    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
     code, j = s.post("/vault-clips")
     case("+ Add clips answers with the line for right beside it: Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
          code == 200 and j.get("ok") and j.get("words") == "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.", j)

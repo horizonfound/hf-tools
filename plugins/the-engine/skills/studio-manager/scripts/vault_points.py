@@ -354,6 +354,16 @@ def where(vault_kit, pt):
     c = copy_of(vault_kit, pt)
     if c is not None:
         return {"state": "copied", "path": c, "drive": ""}
+    w = _where_now(pt)
+    if w["state"] == "gone" and isinstance(pt.get("drive"), dict):
+        # "which drives are plugged in" is remembered for a moment: a drive pulled a second ago is asked about
+        # again before its file is called gone
+        _ROOTS.pop((pt["drive"].get("id"), pt["drive"].get("name")), None)
+        w = _where_now(pt)
+    return w
+
+
+def _where_now(pt):
     p, away = place_now(pt)
     if p is None:
         return {"state": "away", "path": None, "drive": away}
@@ -773,6 +783,7 @@ def use(vault_kit, numbers=(), ids=()):
     Numbers and ids that are not pointed items are none of this function's business (they are skipped)."""
     V = _vault()
     vault_kit = Path(vault_kit)
+    forget_drives()                             # a press: which drives are plugged in is asked afresh, never remembered
     res = {"ok": True, "copied": [], "stuck": [], "words": ""}
     nums = number_ids(vault_kit)
     want, n_of = [], {}
@@ -967,6 +978,7 @@ def ask_from_page(vault_kit, body):
     pt = load(vault_kit).get(number_ids(vault_kit).get(body["n"]) or "")
     if pt is None:
         return 200, {"ok": True, "words": ""}
+    forget_drives()                             # a press: asked afresh
     w = where(vault_kit, pt)
     if w["state"] in USABLE:
         return 200, {"ok": True, "words": ""}
