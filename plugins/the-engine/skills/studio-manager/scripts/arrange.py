@@ -378,6 +378,8 @@ def photo_key(row):
     kit and its number there as well ("<kit folder>#<its number>/<file name>"). Never sent to a page."""
     if isinstance(row.get("kit"), str) and row["kit"]:
         return f"{row['kit']}#{row.get('src')}/{photo_name(row)}"
+    if isinstance(row.get("kit"), str) and isinstance(row.get("pt"), str) and row["pt"]:
+        return f"pt:{row['pt']}/{photo_name(row)}"      # a photo the vault points at (v35): two folders may both hold IMG_0001.jpg
     return photo_name(row)
 
 
@@ -1666,6 +1668,8 @@ def _job_line(res, n):
         return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
+    if res.get("why") == "vault" and res.get("detail"):
+        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud
     photos = res.get("photos") or []
     if res.get("why") in ("photo", "make") and photos:
         if res.get("detail"):   # a PC only: kit.rebuild_carousel names the real reason (pictures.why_not); never set on a Mac

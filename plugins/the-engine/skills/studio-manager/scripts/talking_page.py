@@ -425,6 +425,8 @@ OUR_WORDS["made_only_note"] = (
 # no Footage video. With Footage videos in the kit the page says these instead, {things} and {one} filled in for
 # what the kit holds: photos and videos, or (a single post: one video and no photos) videos alone. Drafts for Nicole.
 OUR_WORDS["things_both"] = ("photos and videos", "what the Assistant places, in a post kit with photos and Footage videos")
+OUR_WORDS["add_photos_title_single"] = ("Opens a box where you choose more photos for this post",
+                                        "a talking single post: + Add more photos opens the box that adds photos (v35), never a folder, so its tooltip can't name Finder (review of v12)")
 OUR_WORDS["things_videos"] = ("videos", "the same, in a post with Footage videos and no photos (a single post)")
 OUR_WORDS["one_both"] = ("A photo or a video", "the start of the option's small line, beside her \"A photo with each part.\"")
 OUR_WORDS["one_videos"] = ("A video", "the same, with no photos in the post")
@@ -622,6 +624,17 @@ def _to_draw(kit, st):
             strip = []
         if strip:
             stills[v["key"]] = strip[0]["n"]
+    # the standing Single posts kit (v35): this talking single post's own photos and videos, not every single post's
+    # (only what the page draws; every save is still checked against the whole list)
+    try:
+        import single_posts
+        own = single_posts.scope(kit, "talk", TR.reel_info(kit)["current"])
+    except (Exception, SystemExit):  # noqa: BLE001
+        own = None
+    if own is not None:
+        photos = [p for p in photos if p["n"] in own["photos"]]
+        if isinstance(st.get("videos"), list):
+            st["videos"] = [v for v in st["videos"] if isinstance(v, dict) and v.get("name") in own["videos"]]
     st["photos"], st["stills"] = photos, stills
     st["footage"] = footage_count(kit)
 
@@ -776,6 +789,10 @@ def version_from_page(body):
     kit = arrange.kit_by_name(body.get("kit"))
     if kit is None:
         return _bad(CANT_FIND, 404)
+    if reel_page._standing(kit.name):
+        # the standing Single posts kit (v35): each talking reel is one single post, started from Single posts
+        import single_posts
+        return _bad(single_posts.OUR_WORDS["one_piece"], 409)
     return TR.version_op(kit, {k: v for k, v in body.items() if k != "kit"})
 
 
@@ -1021,6 +1038,7 @@ def page_html(kit_name):
     w = page_words()
     short = reel_page.short_name(kit_name)
     kq = quote(kit_name, safe="")
+    single = reel_page._standing(kit_name)            # the standing Single posts kit (v35): this talking reel is one single post
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
@@ -1036,7 +1054,7 @@ def page_html(kit_name):
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>" + e(w["doc_title"].replace("{short}", short)) + "</title>"
         "<style>" + look.head_css() + talking_css.css() + "</style></head>"
-        "<body data-kit='" + e(kit_name, quote=True) + "'>"
+        "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + ">"
         "<div class='wrap'>"
         # her v27 bar: her Back pill kept and hidden (style="display:none", as hers), then the path at the top
         # (look.crumbs: every link a path of this server, the kit by its folder name, never a path on the disk)
@@ -1046,11 +1064,12 @@ def page_html(kit_name):
         + brand.bar() + "</div>"
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(w["title"].replace("{short}", short)) + "<em>.</em></h1>"
-        "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w) + "</header>"
+        "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
         + _step1(w, short) + _step2(w) + _step3(w) +
         "<div class='result' id='result'></div></div>"
         + _floating(w) + _dock(w) +
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
+        + ("<script src='/box.js'></script>" if single else "") +       # + Add more photos opens the one box, for this single post
         "<script>" + reel_page.REELS_JS + "</script>"
         "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script></body></html>")
 

@@ -441,6 +441,7 @@ def check_shoots(studio):
 # A backup started from the home page has no Claude turn, so nothing can read the contact sheet (exit 4) or the
 # first-look pages (exit 7). There the card is split by time alone, and the photographer names the shoots after.
 BY_TIME_GAP_MIN = 240           # Nicole, Nov 23: "i think the gap should be more like four hours"
+BY_TIME_PICKS = False        # True: a page-started backup has a script choose six first-look photos per shoot (off since v35)
 BY_TIME_NEW_DAY_SPLITS = False  # a new day alone starts no new shoot: a wedding that runs past midnight stays one.
 #                                 (Two days of shooting are always more than four quiet hours apart unless the
 #                                 camera kept going through midnight. Ours to turn round: True splits at midnight.)
@@ -946,7 +947,10 @@ def main():
     # 6b. the sneak peeks: the script thins each shoot to its moments and lays them on numbered pages;
     # Claude picks six per shoot (exit 7, then run again); then they are marked for Lightroom and shown
     # on the report. Nothing is on screen yet: Claude shows the report once, after the picks and the notes.
-    if not a.no_peeks and not (studio / "sneak-peeks.json").exists():
+    # (v35: a backup started from a page, with nobody looking, no longer chooses first-look photos at all: the report
+    # shows three previews of each shoot, as it always has before the picks. BY_TIME_PICKS puts the script's six back.
+    # The chat's own backup still stops for the Assistant's picks, as before.)
+    if not a.no_peeks and not (a.by_time and not BY_TIME_PICKS) and not (studio / "sneak-peeks.json").exists():
         if not (studio / "peek-sheets.json").exists():
             say("6b. Thinning each shoot to its moments, for the first look")
             if run("peek_sheets.py", "make", studio) != 0:

@@ -302,8 +302,10 @@ def check_states(s, k):
     top = p.root.find("p", class_="folders")[0]
     btns = [(b.text(), b.attrs.get("data-sub")) for b in top.find("button")]
     link = top.find("a")
-    case("her three buttons: Open the kit folder, Open the Photos folder, My posting queue →",
-         btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos")] and len(link) == 1
+    # (+ Add photos is ours, since the review of version 12: the box that adds photos, on this kit's own page)
+    case("her three buttons: Open the kit folder, Open the Photos folder, My posting queue →, and our + Add photos before the link",
+         btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos"), ("+ Add photos", None)] and len(link) == 1
+         and top.find("button")[2].attrs.get("id") == "kitAdd"
          and link[0].text() == "My posting queue →" and link[0].attrs.get("href") == "/posting.html", (btns, [a.attrs for a in link]))
     case("...and the line under them that says what happened", [n.attrs.get("id") for n in p.root.find("p", class_="went") if n.parent.tag == "header"] == ["folderWent"])
     for piece in ("reel", "carousel"):

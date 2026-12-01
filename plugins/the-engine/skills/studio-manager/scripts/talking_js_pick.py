@@ -140,8 +140,15 @@ $('pick').addEventListener('click', function(e){ if (e.target === $('pick')) clo
 // + Add more photos (her v27): the shoot's Photos folder, through the posting server's own route (the kit by its
 // name, never a path). Her line when it opened (ours after it when it opened behind this window); her "plugged
 // in" line only when the folder truly isn't there; this page's own line for anything else
+if (document.body.dataset.single && W.add_photos_title_single) $('addPhotos').title = W.add_photos_title_single;   // what the press does there (the box)
 $('addPhotos').addEventListener('click', function(){
   var say = $('addPhotosSay');
+  // a talking single post (the standing Single posts kit, v35): the one box that adds photos anywhere, for THIS
+  // single post; the pop-up's own look brings the new photos in
+  if (document.body.dataset.single && window.open_new_kit_box) {
+    window.open_new_kit_box({mode: 'add', kit: T.KIT, piece: 'talk', onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }});
+    return;
+  }
   say.textContent = W.add_photos_opening;
   T.ask('/open?' + Q + '&sub=Photos').then(function(res){
     var j = res.j || {}, words = String(j.words || '');

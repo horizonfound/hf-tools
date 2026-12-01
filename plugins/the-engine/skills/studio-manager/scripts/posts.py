@@ -947,6 +947,46 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
 
 # ---------- what's there ----------
 
+# The name the Assistant SHOWS for a post kit (Nicole's v35, section 1: "I have a typo, I should be able to edit the
+# name"). Renaming a post kit changes only this: a "shown_name" in the kit's own record. The kit's folder, the
+# record's own "name" (what it was made as) and their photo folder are never renamed. Every page that shows a kit's
+# name reads it through shown_name() here (kit.shown_name(kit) is the same thing from a kit folder).
+SHOWN_NAME_MAX = 60                     # her box: maxlength 60
+# Invisible characters a shown name never keeps: the ones that turn the reading direction round (so a name could
+# show as other than it was typed), and the zero-width space, word joiner, byte-order mark and soft hyphen.
+SHOWN_NAME_UNSEEN = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff\u00ad")
+
+
+def clean_shown_name(text):
+    """A typed name as it is kept: one line of plain text, spaces tidied. None when it is not text. Never cut here:
+    a name over SHOWN_NAME_MAX is refused by the one writer (kit.set_shown_name), in plain words."""
+    if not isinstance(text, str):
+        return None
+    import unicodedata
+    text = unicodedata.normalize("NFC", text)
+    # Control characters and line breaks become spaces, and so do the few invisible characters that could make a
+    # name read as something it is not (SHOWN_NAME_UNSEEN). Every OTHER invisible "format" character stays: the
+    # joiner inside a family emoji or a flag, and the non-joiner Persian and other languages spell words with
+    # (review, Dec 1: turning every one into a space broke a family emoji into three faces, without a word).
+    text = "".join(" " if (unicodedata.category(c) in ("Cc", "Zl", "Zp") or c in SHOWN_NAME_UNSEEN) else c for c in text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not any(unicodedata.category(c) not in ("Cf", "Mn", "Me", "Zs") for c in text):
+        return ""                       # nothing anyone could see (only joiners or marks) is an empty name
+    return text
+
+
+def shown_name(rec, fallback=""):
+    """THE one place a post kit's name is read for showing: what they renamed it to, else the name it was made
+    under, else `fallback` (its folder's name). A shown_name changed by hand into something that is not a line of
+    text is passed over; one longer than the cap is shown cut, never trusted whole."""
+    rec = rec if isinstance(rec, dict) else {}
+    s = clean_shown_name(rec.get("shown_name"))
+    if s:
+        return s[:SHOWN_NAME_MAX]
+    n = rec.get("name")
+    return str(n) if isinstance(n, str) and n else str(fallback or "")
+
+
 def kits(h, vault=False, single=False):
     """Every shoot folder in Your Content, newest first. The vault (v29: the one post kit that draws from every
     shoot; its record says "vault": true) is not a shoot, so it is left out of every list of shoots unless asked
@@ -978,13 +1018,19 @@ def kits(h, vault=False, single=False):
         if is_single and not single:
             continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0
-        out.append({"folder": d.name, "path": str(d), "name": info.get("name", d.name), "date": info.get("date"), "photos": photos,
+        day = info.get("date")
+        if not day and isinstance(info.get("made"), str):
+            day = info["made"][:10]             # a kit whose record has no day (made before v12 from a backed-up shoot): the day it was made
+        out.append({"folder": d.name, "path": str(d), "name": shown_name(info, d.name), "date": day, "photos": photos,
+                    "made": info["made"] if isinstance(info.get("made"), str) else "",
                     "kit": (d / ".kit" / "Post kit.html").exists() or (d / "Post kit.html").exists()})
         if is_vault:
             out[-1]["vault"] = True
         if is_single:
             out[-1]["single"] = True
-    out.sort(key=lambda k: (k["date"] if isinstance(k["date"], str) else "", k["folder"]), reverse=True)
+    # newest first: by the day of the shoot, and of two shoots of one day the kit made last (review of v12: a kit
+    # just made sat under an older one of the same day, by the spelling of its folder)
+    out.sort(key=lambda k: (k["date"] if isinstance(k["date"], str) else "", k["made"], k["folder"]), reverse=True)
     return out
 
 

@@ -187,24 +187,24 @@ def the_words(w, b):
     print("The report: the options, the note line, the words")
     t.run("report_page.py", b["records"], env=w["env"])
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
-    at = page.find("<section class='wrap opts'")
+    # (Nicole's v35, Dec 1: "Anything you'd like to change?" became one line, Make a second copy. This shoot continues
+    # on another card, Change how my shoots are named and Use a different drive next time are off the report; the
+    # routes behind them still answer, for the chat's own commands and for a page that asks, and are checked below.)
+    at = page.find("<section class='wrap' id='opts'>")
     section = page[at:page.find("</section>", at)] if at >= 0 else ""
     for words in ("This shoot continues on another card", "Which backup is the other card?", "Put them on one report",
-                  "Back up the other card first: put it in and say backup now. Then come back here and pick it.",
-                  "Each card&#x27;s photos stay in their own folders.",
                   "Change how my shoots are named", "How should a shoot folder be named?", "Rename this backup&#x27;s shoots to match",
-                  "Name them your own way? Copy this into the chat:",
-                  "Use a different drive next time", "Where should your next backup go?"):
-        check(f"the section says: {words.replace('&#x27;', chr(39))}", words in section)
-    check("Make a second copy is still there, first", 0 < section.find("id='opt-second'") < section.find("id='opt-card'") < section.find("id='opt-naming'") < section.find("id='opt-drive'"))
-    check("every panel starts closed", all(f"id='{i}-panel' hidden" in section for i in ("oc", "nm", "nd")))
-    check("each button has its line right beside it (the same row)",
-          all(f"id='{i}-open'" in row and f"id='{i}-say'" in row for i in ("oc", "nm", "nd")
-              for row in [section[section.find(f"id='{i}-open'") - 200:section.find(f"id='{i}-say'") + 80]] if "opt-row" in row)
-          and section.count("class='opt-row'") == 4)
-    check("no path, no em dash, no 'Claude' in the section", no_path(w, section) and "—" not in section and "Claude" not in section)
-    check("the routes are asked for by relative address, so they work inside /card/N/",
-          all(f"('{r}'" in page for r in ("other-backups", "link-card", "naming", "next-drives", "next-drive")) and "fetch('/" not in page)
+                  "Use a different drive next time", "Where should your next backup go?", "Anything you&#x27;d like to change?"):
+        check(f"the report no longer says: {words.replace('&#x27;', chr(39))}", words not in page)
+    check("Make a second copy is what is left of the section: one line, her question and the button",
+          "id='opt-second'" in section and "Want a second backup, for extra security?" in section and "id='sc-open'>Make a second copy</button>" in section
+          and all(f"id='{i}'" not in page for i in ("opt-card", "opt-naming", "opt-drive", "oc-open", "nm-open", "nd-open")))
+    check("its box starts closed", "id='sc-panel' hidden" in section)
+    check("no path, no em dash, no 'Claude' in the section", no_path(w, section) and "\u2014" not in section and "Claude" not in section)
+    check("the page asks its routes by relative address, so they work inside /card/N/",
+          all(f"('{r}'" in page for r in ("second-drives", "second-status", "second-copy", "rename-files", "join-all", "next-card")) and "fetch('/" not in page)
+    check("the routes behind the three options that left the page are still in the report's server",
+          all(x in (t.SCRIPTS / "serve_report.py").read_text(encoding="utf-8") for x in ('"/other-backups"', '"/link-card"', '"/naming"', '"/next-drives"', '"/next-drive"')))
     # the note line, per shoot
     # no note to a client any more (Nicole and Dustin, Nov 23): no button, no line to copy, no card
     check("no shoot has Write a note to my client, and no line to copy for one",
@@ -252,7 +252,9 @@ def the_guard(w, b, base, prefix=""):
               "/peeks-again": {"shoot": "s1", "note": "x"}, "/peeks-choose": {"shoot": "s1", "nums": [1, 2, 3, 4, 5, 6]},
               "/names": {"s1": "Hacked"}, "/second-copy": {"drive": 0, "name": "LaCie Rugged", "always": True},
               "/link-card": {"backup": 0, "name": "second card"}, "/naming": {"offered": 2, "apply": True},
-              "/next-drive": {"drive": 1, "name": "LaCie Rugged"}}
+              "/next-drive": {"drive": 1, "name": "LaCie Rugged"},
+              # (v35) the report's new presses
+              "/rename-files": {"shoot": "s1", "name": "Hacked"}, "/join-all": {}, "/next-card": {"kind": "next"}}
     for path, body in bodies.items():
         c1, _ = post(base, prefix + path, body, Origin="https://evil.example")
         c2, _ = post(base, prefix + path, body, **{"Sec-Fetch-Site": "cross-site"})
@@ -398,9 +400,9 @@ def naming(w, b, base):
           len(mine) >= 2 and all(r.get("verified") == len(r.get("moves", [])) and not r.get("problems") for r in mine[-2:]),
           str([(r.get("shoot"), r.get("verified"), len(r.get("moves", [])), r.get("problems")) for r in log]))
     status = jread_text(get(base, "/rename-status")[1])
-    check("each shoot's own line says it was renamed", all(status.get(s, {}).get("line") == "Done. Folder and photos renamed." for s in ("s1", "s2")), str(status))
+    check("each shoot's own line says it was renamed", all(status.get(s, {}).get("line") == "\u2713 Saved. The folder is renamed." for s in ("s1", "s2")), str(status))
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
-    check("the report was rebuilt with nothing lost: both shoots, their names, the options", page.count("<article class='shoot'>") == 2 and "id='opt-naming'" in page)
+    check("the report was rebuilt with nothing lost: both shoots, their names, the second-copy line", page.count("<article class='shoot'>") == 2 and "id='opt-second'" in page)
     # The report is put in place whole (Nov 23). Until then it was written straight over itself, so for an instant
     # it was empty or half there; GitHub's PC read it in that instant once (the check above failed), and an open
     # report reloading itself could have got a blank page. Here: at the moment the new report takes its name, the
@@ -482,7 +484,7 @@ def another_card(w, b, base):
     c1, p1 = get(base, "/card/1/report-card.html")
     c2, p2 = get(base, "/card/2/report-card.html")
     check("each card's own report is served in its frame, options and all",
-          c1 == 200 and c2 == 200 and "Card 1 of 2" in p1 and "Card 2 of 2" in p2 and "Ceremony" in p2 and "id='opt-naming'" in p2 and "Beach" in p1)
+          c1 == 200 and c2 == 200 and "Card 1 of 2" in p1 and "Card 2 of 2" in p2 and "Ceremony" in p2 and "id='opt-second'" in p2 and "Beach" in p1)
     code, again = get(base, "/report.html")
     check("it survives a reload", "2 cards" in again and "card/2/report-card.html" in again)
     check("linking moved no photo: each card's shoots stay in their own folders", photos_on(w["drive"]) == drive0)
@@ -521,10 +523,11 @@ def own_disk(work):
         return
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
     line = (f"Your photos are on this {this_computer.COMPUTER}&#x27;s own disk. An external drive is safer: if anything happens to the computer, "
-            "the photos on it go too. Plug one in and press Use a different drive next time.")
-    check("the line is on the report, once, under the where-card, with the button it names on the page",
+            "the photos on it go too. Plug one in before your next backup and pick it in Back up a card.")
+    # (v35: Use a different drive next time is off the report, so the line names the Back up a card box instead)
+    check("the line is on the report, once, under the where-card, and names no button the page does not have",
           page.count(line) == 1 and page.count("id='own-disk'") == 1 and page.find("where-card'>") < page.find("id='own-disk'")
-          and "id='nd-open'" in page, page[page.find("where-card'>"):][:600])
+          and "Use a different drive next time" not in page, page[page.find("where-card'>"):][:600])
     m = b["records"] / "manifest.json"
     mm = json.loads(m.read_text(encoding="utf-8"))
     mm["problems"] = ["a pretend problem"]
@@ -553,65 +556,43 @@ def in_a_browser(work):
     try:
         with chrome_drive.Chrome(work=str(work / "chrome"), size=(1280, 900)) as c:
             c.open(base + "/report.html")
-            check("the three options are on the page, panels closed, nothing said",
-                  c.js("['oc','nm','nd'].every(i => document.getElementById(i+'-panel').hidden && document.getElementById(i+'-say').textContent === '')"))
-            # no note to a client any more (Nicole and Dustin, Nov 23)
+            # (v35: the three options are off the report. What a page of this report's own address can still ask of
+            # the routes behind them is pressed here from the page itself, by fetch; the buttons the report has now
+            # are pressed in tests/report_v35_check.py.)
+            check("the three options are not on the page any more; Make a second copy is, as one line",
+                  c.js("['oc','nm','nd'].every(i => !document.getElementById(i+'-open') && !document.getElementById(i+'-panel'))")
+                  and c.js("document.getElementById('sc-q').textContent") == "Want a second backup, for extra security?")
             check("no Write a note to my client button anywhere on the page",
                   c.js("document.querySelectorAll('.note-open, .note-ask, .note-wrap').length") == 0
                   and c.js("!/Write a note/.test(document.body.innerText)") is True)
-            # a different drive next time
-            c.js("document.getElementById('nd-open').click(); true")
-            c.wait_for("document.querySelectorAll('#nd-list label').length > 0", seconds=20)
-            labels = c.js("[...document.querySelectorAll('#nd-list label')].map(l => l.textContent)")
-            check("Use a different drive next time opens right there: each drive, the one in use marked, the computer last",
-                  labels == ["Big Kahuna, 2.0 TB free (where they go now)", "LaCie Rugged, 1.0 TB free", f"This {this_computer.COMPUTER}"], str(labels))
-            if os.environ.get("REPORT_OPTIONS_SHOT"):
-                c.js("document.getElementById('opts').scrollIntoView({block:'start'}); true")
-                shutil.copy(c.screenshot("report-options.png"), os.environ["REPORT_OPTIONS_SHOT"])
-            c.js("document.querySelectorAll('#nd-list input')[1].click(); document.getElementById('nd-go').click(); true")
-            c.wait_for("/^Saved\\./.test(%s)" % (say % "nd-say"), seconds=30)
-            check("Save: the line shows beside the button, the panel closed",
-                  c.js(say % "nd-say") == "Saved. Your next backup goes to LaCie Rugged. The photos from this backup stay where they are."
-                  and c.js("document.getElementById('nd-panel').hidden") and c.js(beside % ("nd", "nd")), c.js(say % "nd-say"))
+            ask = "(async () => { const r = await fetch(%s, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(%s)}); return await r.json(); })()"
+            rows = c.js("(async () => (await (await fetch('next-drives', {cache: 'no-store'})).json()).drives)()")
+            check("asked from the page: next-drives still lists each drive, the one in use marked, the computer last",
+                  [x["name"] + ("|now" if x.get("now") else "") for x in rows] == ["Big Kahuna|now", "LaCie Rugged", f"This {this_computer.COMPUTER}"], str(rows))
+            j = c.js(ask % (json.dumps("next-drive"), json.dumps({"drive": 1, "name": "LaCie Rugged"})))
+            check("next-drive from the page still saves, in the same words",
+                  j.get("words") == "Saved. Your next backup goes to LaCie Rugged. The photos from this backup stay where they are.", str(j))
             check("and the Studio File names that drive", Path(jread(w["home"] / "studio.json", {})["drives"]["session"]).resolve() == w["lacie"].resolve())
-            # naming
-            c.js("document.getElementById('nm-open').click(); true")
-            c.wait_for("document.querySelectorAll('#nm-list label').length === 2", seconds=20)
-            labels = c.js("[...document.querySelectorAll('#nm-list label')].map(l => l.textContent)")
-            check("Change how my shoots are named: the two ways with this backup's own shoot, the one in use marked, the tick box ticked",
-                  labels == ["Beach_06-04-26 (how they're named now)", "2026-06-04 Beach"] and c.js("document.getElementById('nm-apply').checked && !document.getElementById('nm-apply-row').hidden"), str(labels))
-            check("with the line to copy for their own way", c.js("document.querySelector('#nm-panel .copy-text').textContent") == "Change how my shoots are named")
-            c.js("document.querySelectorAll('#nm-list input')[1].click(); document.getElementById('nm-go').click(); true")
-            c.wait_for("/^Done\\./.test(%s)" % (say % "nm-say"), seconds=90)
-            check("Save: the shoots are renamed, and the line beside the button says so (through the page's own reloads)",
-                  c.js(say % "nm-say") == "Done. This backup's shoots are renamed to match, and your next backup's will be named like 2026-06-04 Beach."
-                  and c.js(beside % ("nm", "nm")), c.js(say % "nm-say"))
+            n = c.js("(async () => await (await fetch('naming', {cache: 'no-store'})).json())()")
+            check("naming from the page still shows the two ways with this backup's own shoot",
+                  [x["example"] for x in n.get("ways", [])] == ["Beach_06-04-26", "2026-06-04 Beach"] and n.get("current") == 1, str(n))
+            j = c.js(ask % (json.dumps("naming"), json.dumps({"offered": 2, "apply": True})))
+            check("naming with 'rename this backup's shoots to match' is taken", j.get("ok") is True, str(j))
+            wait_naming(base)
             folders = sorted(p.name for p in w["drive"].iterdir() if p.is_dir() and not p.name.startswith("."))
-            check("on the drive too", "2026-06-04 Beach" in folders and "Beach_06-04-26" not in folders, str(folders))
-            check("nothing in the section holds a path", no_path(w, c.js("document.getElementById('opts').innerText")))
-            # another card, last: the page becomes the shoot's page
-            c.wait_for("!document.getElementById('nm-open').disabled", seconds=20)
-            c.js("document.getElementById('oc-open').click(); true")
-            c.wait_for("document.querySelectorAll('#oc-list label').length > 0", seconds=30)
-            labels = c.js("[...document.querySelectorAll('#oc-list label')].map(l => l.textContent)")
-            day = this_computer.strftime(datetime.fromisoformat(DAY2), "%b %-d")
-            check("This shoot continues on another card: the other backup by name, day and count, and the quiet line",
-                  labels == [f"second card · {day} · 3 photos"] and c.js("document.getElementById('oc-none').hidden && !document.getElementById('oc-quiet').hidden")
-                  and c.js(say % "oc-quiet") == "Each card's photos stay in their own folders.", str(labels))
-            c.js("document.getElementById('oc-go').click(); true")
-            c.wait_for("/^Done\\./.test(%s)" % (say % "oc-say"), seconds=60)
-            check("Put them on one report: 'Done. Both cards are on one report now.' beside the button",
-                  c.js(say % "oc-say") == "Done. Both cards are on one report now. Picked the wrong one? Tell the Assistant and it will take them apart.")
+            check("on the drive too: the folders take the new shape", "2026-06-04 Beach" in folders and "Beach_06-04-26" not in folders, str(folders))
+            others = c.js("(async () => (await (await fetch('other-backups', {cache: 'no-store'})).json()).backups)()")
+            check("other-backups from the page still offers the other card", [x["name"] for x in others] == ["second card"], str(others))
+            j = c.js(ask % (json.dumps("link-card"), json.dumps({"backup": 0, "name": "second card"})))
+            check("link-card from the page: both cards on one report",
+                  j.get("words") == "Done. Both cards are on one report now. Picked the wrong one? Tell the Assistant and it will take them apart.", str(j))
+            c.open(base + "/report.html")
             c.wait_for("document.querySelectorAll('iframe.card-frame').length === 2", seconds=30)
-            check("and the page reloads into the shoot's page, both cards in their frames",
+            check("and the report is the shoot's page, both cards in their frames",
                   "2 cards" in c.js("document.querySelector('.eyebrow').textContent") and c.js("location.pathname") == "/report.html")
-            c.wait_for("(() => { const d = document.querySelectorAll('iframe.card-frame')[1].contentDocument; return !!(d && d.getElementById('oc-open')); })()", seconds=30)
-            c.js("document.querySelectorAll('iframe.card-frame')[1].contentDocument.getElementById('oc-open').click(); true")
-            c.wait_for("!document.querySelectorAll('iframe.card-frame')[1].contentDocument.getElementById('oc-none').hidden", seconds=30)
-            check("inside card 2's frame the button works too, and with no backup left it says to back the other card up first",
-                  c.js("document.querySelectorAll('iframe.card-frame')[1].contentDocument.getElementById('oc-none').textContent")
-                  == "Back up the other card first: put it in and say backup now. Then come back here and pick it."
-                  and c.js("document.querySelectorAll('iframe.card-frame')[1].contentDocument.getElementById('oc-go').hidden"))
+            c.wait_for("(() => { const d = document.querySelectorAll('iframe.card-frame')[1].contentDocument; return !!(d && d.getElementById('sc-open')); })()", seconds=30)
+            check("inside card 2's frame the report has its own second-copy line, and none of the three old options",
+                  c.js("(() => { const d = document.querySelectorAll('iframe.card-frame')[1].contentDocument; return !!d.getElementById('sc-open') && !d.getElementById('oc-open') && !d.getElementById('nx'); })()"))
             c.reload()
             c.wait_for("document.querySelectorAll('iframe.card-frame').length === 2", seconds=30)
             check("a reload keeps the shoot's page", True)

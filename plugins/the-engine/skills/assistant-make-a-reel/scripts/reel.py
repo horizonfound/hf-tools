@@ -685,7 +685,46 @@ def write_status(a, **what):
             pass
 
 
+def pick_numbers(picks):
+    """The PHOTO numbers in a --picks line, in order, marks dropped: "c1,7+,2,c2,11-" gives [7, 2, 11]. A clip
+    token (c1, c2...) is a clip, never photo 1 or 2 (review of v12: a B-roll reel's c1,c2 were read as vault
+    photos 1 and 2, and those were copied into the vault, or stopped the make, though no photo was in the reel)."""
+    out = []
+    for tok in re.split(r"[,\s]+", (picks or "").strip()):
+        m = re.fullmatch(r"(\d+)[+-]?", tok)
+        if m:
+            out.append(int(m.group(1)))
+    return out
+
+
+def _vault_use(a):
+    """--kit the vault (v35): the photos picked that the vault only POINTS at get their full, checked copy in the
+    vault before anything is made (vault.use; twice copies nothing). One that can't be used as it is right now
+    (its drive away, in iCloud, changed since it was added, gone) stops the make in plain words, and no reel is
+    ever made from another file in its place (review of v12: a changed original was cut straight into the reel).
+    A dry run copies nothing. Any other kit, or no kit: nothing is done. Only the photo numbers are the vault's
+    business: a clip token (c1) names a clip in --clips, never vault photo 1."""
+    if not a.kit or a.dry_run:
+        return
+    kit = Path(a.kit).expanduser()
+    try:
+        d = json.loads((kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return
+    if not isinstance(d, dict) or d.get("vault") is not True:
+        return
+    numbers = pick_numbers(a.picks)
+    if not numbers:
+        return                                  # a reel of clips only: nothing of the vault's photos is used
+    import vault
+    got = vault.use(kit, numbers)
+    if not got["ok"]:
+        say("STOP: " + got["words"])
+        sys.exit(2)
+
+
 def cmd_make(a):
+    _vault_use(a)
     clips = read_clips(a.clips) if a.clips else []
     by_n, picks, hints, order = read_picks(a, len(clips))
     photos = []

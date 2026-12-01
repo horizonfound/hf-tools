@@ -235,8 +235,12 @@ def a_finished_backup(work, sidecars=1):
     listing = base / "drives.json"
     listing.write_text(json.dumps([{"path": str(drive), "name": "Big Kahuna", "shown": "Big Kahuna", "total": 4000 * GB,
                                     "free": 2000 * GB, "system": False, "removable": False, "id": None}]), encoding="utf-8")
+    # (v35: renaming a shoot's folder no longer renames its photos. This test is about the second copy FOLLOWING
+    # photos that change names and folders, so its renames are made the earlier way, which is still in
+    # rename_shoot.py behind its one switch; that the copy also follows the report's File names Rename is
+    # checked in tests/file_names_check.py and tests/nov23_whole_check.py.)
     env = {"STUDIO_HOME": str(home), "STUDIO_DRIVES_FOR_TESTS": str(listing),
-           "STUDIO_FOLDERS_FOR_TESTS": str(folders), "STUDIO_NO_WINDOWS_FOR_TESTS": "1"}
+           "STUDIO_FOLDERS_FOR_TESTS": str(folders), "STUDIO_NO_WINDOWS_FOR_TESTS": "1", "STUDIO_FOLDER_RENAMES_FILES_FOR_TESTS": "1"}
     card = base / "CARD"
     photos = t.make_card(card, groups=(5, 4))
     (photos[0].with_suffix(".xmp")).write_bytes(b"<x:xmpmeta>a rating made in the camera</x:xmpmeta>")   # a sidecar from the card
@@ -311,8 +315,8 @@ def from_the_card(b):
     check("the backup is still safe to format, and now has a second copy", safe_before.get("safe") is True and now.get("safe") is True
           and safe_before.get("second") is False and now.get("second") is True, f"{safe_before} {now}")
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
-    check("the report was rebuilt and says Second copy made on LaCie Rugged, in place of the button",
-          "Second copy made on LaCie Rugged." in page and "id='sc-open' hidden" in page, page[-1500:] if "sc-open" not in page else "")
+    check("the report was rebuilt and says Two copies, by both drives' names, in place of the question and the button (v35)",
+          "\u2713 Two copies: Big Kahuna and LaCie Rugged" in page and "id='sc-open' hidden" in page, page[-1500:] if "sc-open" not in page else "")
     check("and does not call it a copy of the earlier kind", "the earlier way" not in page)
     st = status_of(b)
     check("the status for the page is done, with the honest line, nothing behind, and no path",
@@ -1061,14 +1065,15 @@ def the_page(b):
     print("The report's button and its routes")
     code, out = t.run("report_page.py", b["records"], env=b["env"])
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
-    start_at = page.find("<section class='wrap opts'")
+    start_at = page.find("<section class='wrap' id='opts'>")
     section = page[start_at:page.find("</section>", start_at)] if start_at >= 0 else ""
-    check("the report has the section under the shoots: the heading and its line",
-          "Anything you&#x27;d like to change?" in section and "Your photos are safe either way. These are here if you want them." in section
-          and 0 < page.find("class='shoot") < start_at, section[:300])
-    for words in ("Make a second copy", "Which drive should the second copy go on?", "Look again",
-                  "Make the second copy", "Keep your card in until this is done.", "I can&#x27;t see another drive. Plug one in, then press Look again."):
-        check(f"the panel says: {words.replace('&#x27;', chr(39))}", words in section)
+    # (v35: "Anything you'd like to change?" became one line, and Make a second copy opens a box of its own)
+    check("the report has the one line under the shoots: her question and the button",
+          "Want a second backup, for extra security?" in section and ">Make a second copy</button>" in section
+          and "like to change?" not in page and 0 < page.find("class='shoot") < start_at, section[:300])
+    for words in ("Make a <em>second copy</em>", "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it&#x27;s done.",
+                  "Don&#x27;t see your drive? Plug it in and it shows up here.", "Make the second copy", "Cancel", "Keep your card in until this is done."):
+        check(f"the box says: {words.replace('&#x27;', chr(39))}", words in section)
     check("Do this after every backup is no longer offered (Nicole, Nov 23: the second drive is asked each time)",
           "Do this after every backup" not in page and "sc-always'" not in section and "id='sc-always'" not in page)
     check("no path is written anywhere in the section, and no em dash", str(b["base"]) not in section and "/Volumes" not in section and "—" not in section)
@@ -1117,7 +1122,7 @@ def the_page(b):
         wrong = next(r for r in rows if r["name"] != "LaCie Page")
         code, body = post("/second-copy", {"drive": wrong["i"], "name": "LaCie Page", "always": False})
         check("a drive index whose name does not match is refused, in plain words", code == 409 and json.loads(body).get("ok") is False
-              and "Look again" in json.loads(body).get("words", ""), f"{code} {body}")
+              and "Pick your drive again" in json.loads(body).get("words", ""), f"{code} {body}")
         code, body = post("/second-copy", {"drive": "0", "name": "LaCie Page"})
         check("a body that is not {drive, name, always} is refused", code == 400, f"{code} {body}")
         code, body = post("/second-copy", {"drive": 99, "name": "LaCie Page", "always": False})
@@ -1148,8 +1153,8 @@ def the_page(b):
         check("a press that asks for 'always' (an older page still open) saves nothing: no second drive in the Studio File",
               not sf.get("drives", {}).get("second"), str(sf.get("drives")))
         code, page = get("/report.html")
-        check("the report now shows Second copy made on LaCie Page in place of the button",
-              "Second copy made on LaCie Page." in page and "id='sc-open' hidden" in page)
+        check("the report now says Two copies, by both drives' names, in place of the question and the button",
+              "\u2713 Two copies: Big Kahuna and LaCie Page" in page and "id='sc-open' hidden" in page and "id='sc-q' hidden" in page)
         code, body = get("/second-drives")
         me = next(r for r in json.loads(body)["drives"] if r["name"] == "LaCie Page")
         code, body = post("/second-copy", {"drive": me["i"], "name": "LaCie Page", "always": False})
@@ -1178,40 +1183,38 @@ def the_page_in_a_browser(b, work):
         base = line.split("Report:", 1)[1].strip().rsplit("/", 1)[0]
         with chrome_drive.Chrome(work=str(work / "chrome"), size=(1280, 900)) as c:
             c.open(base + "/report.html")
-            check("the section is on the page, its panel closed and nothing said yet",
-                  c.js("document.querySelector('#opts h2').textContent") == "Anything you'd like to change?"
+            check("the one line is on the page, its box closed and nothing said yet",
+                  c.js("document.getElementById('sc-q').textContent") == "Want a second backup, for extra security?"
                   and c.js("document.getElementById('sc-panel').hidden && !document.getElementById('sc-open').hidden && document.getElementById('sc-say').textContent === ''"),
-                  c.js("JSON.stringify([document.querySelector('#opts h2').textContent, document.getElementById('sc-panel').hidden, document.getElementById('sc-open').hidden, document.getElementById('sc-say').textContent])"))
+                  c.js("JSON.stringify([document.getElementById('sc-q').textContent, document.getElementById('sc-panel').hidden, document.getElementById('sc-open').hidden, document.getElementById('sc-say').textContent])"))
             c.js("document.getElementById('sc-open').click(); true")
-            c.wait_for("document.querySelectorAll('#sc-drives label').length > 0", seconds=15)
-            labels = c.js("[...document.querySelectorAll('#sc-drives label')].map(l => l.textContent)")
-            check("a press opens the panel right there, with each other drive by name and free space",
+            c.wait_for("document.querySelectorAll('#sc-drives .two-drv').length > 0", seconds=15)
+            labels = c.js("[...document.querySelectorAll('#sc-drives .two-drv')].map(l => l.querySelector('b').textContent + ', ' + l.querySelector('small').textContent)")
+            check("a press opens the box, with each other drive by name and free space",
                   c.js("!document.getElementById('sc-panel').hidden") and any(x.startswith("LaCie Browser, ") and x.endswith(" free") for x in labels)
                   and not any("Big Kahuna" in x or "/" in x for x in labels), str(labels))
-            check("the panel has no tick box: nothing is offered for every backup",
+            check("the box has no tick box: nothing is offered for every backup",
                   c.js("document.getElementById('sc-always') === null && !/every backup/.test(document.getElementById('sc-panel').innerText)") is True)
-            check("Make the second copy waits for a drive to be chosen", c.js("document.getElementById('sc-go').disabled") is True)
-            if os.environ.get("SECOND_COPY_SHOT"):      # a picture of the open panel, for a person to look at
-                c.js("document.getElementById('opts').scrollIntoView({block:'center'}); true")
+            check("Make the second copy waits for a drive to be chosen (more than one is plugged in)", c.js("document.getElementById('sc-go').disabled") is True)
+            if os.environ.get("SECOND_COPY_SHOT"):      # a picture of the open box, for a person to look at
                 shutil.copy(c.screenshot("second-copy-panel.png"), os.environ["SECOND_COPY_SHOT"])
-            c.js("[...document.querySelectorAll('#sc-drives label')].find(l => l.textContent.startsWith('LaCie Browser')).querySelector('input').click(); true")
+            c.js("[...document.querySelectorAll('#sc-drives .two-drv')].find(l => l.textContent.startsWith('LaCie Browser')).click(); true")
             check("and is ready once one is", c.js("document.getElementById('sc-go').disabled") is False)
             c.js("document.getElementById('sc-go').click(); true")
             c.wait_for("/^Copying to LaCie Browser: \\d+ of \\d+\\.$/.test(document.getElementById('sc-say').textContent)", seconds=30)
-            check("the progress is said beside the button, the panel closed and the button resting",
-                  c.js("document.getElementById('sc-panel').hidden && document.getElementById('sc-open').disabled")
-                  and c.js("(() => { const a = document.getElementById('sc-open').getBoundingClientRect(), s = document.getElementById('sc-say').getBoundingClientRect();"
-                           " return Math.abs(a.top - s.top) < 60 && s.width > 0; })()"),
-                  c.js("JSON.stringify([document.getElementById('sc-panel').hidden, document.getElementById('sc-open').disabled, document.getElementById('sc-open').getBoundingClientRect().top, document.getElementById('sc-say').getBoundingClientRect().top, document.getElementById('sc-say').getBoundingClientRect().width])"))
+            check("the progress is said in the box, with a bar, and beside the button on the report, which rests",
+                  c.js("!document.getElementById('sc-bar').hidden && document.getElementById('sc-gorow').hidden && document.getElementById('sc-open').disabled")
+                  and c.js("/^Copying to LaCie Browser/.test(document.getElementById('sc-msg').textContent)"),
+                  c.js("JSON.stringify([document.getElementById('sc-bar').hidden, document.getElementById('sc-gorow').hidden, document.getElementById('sc-open').disabled, document.getElementById('sc-msg').textContent])"))
             check("with the keep-your-card-in line while it reads the card",
                   c.js("!document.getElementById('sc-keep').hidden && document.getElementById('sc-keep').textContent") == "Keep your card in until this is done.")
             c.reload()
             c.wait_for("/^Copying to LaCie Browser/.test(document.getElementById('sc-say').textContent)", seconds=30)
             check("a reload picks the running copy up again", True)
-            c.wait_for("!document.getElementById('sc-made').hidden && /every one checked/.test(document.getElementById('sc-made').textContent)", seconds=120)
-            check("when it is done the page says so in place of the button, with the honest line",
-                  c.js("document.getElementById('sc-open').hidden && document.getElementById('sc-keep').hidden")
-                  and f"Second copy made on LaCie Browser: {b['n']} files, every one checked." in c.js("document.getElementById('sc-made').textContent"),
+            c.wait_for("!document.getElementById('sc-made').hidden", seconds=120)
+            check("when it is done the page says Two copies, by both drives' names, in place of the question and the button",
+                  c.js("document.getElementById('sc-open').hidden && document.getElementById('sc-q').hidden && document.getElementById('sc-keep').hidden")
+                  and c.js("document.getElementById('sc-made').textContent") == "\u2713 Two copies: Big Kahuna and LaCie Browser",
                   c.js("document.getElementById('sc-made').textContent"))
             check("and nothing is said to be behind", c.js("document.getElementById('sc-behind').hidden") is True)
             check("nothing on the page holds a path", str(b["base"]) not in c.js("document.getElementById('opts').innerText"))
@@ -1261,7 +1264,7 @@ def the_earlier_kind(b):
     t.run("report_page.py", b["records"], env=b["env"])
     page = (b["records"] / "report.html").read_text(encoding="utf-8")
     check("the report says truthfully what it is: laid out as the memory card was, every file checked",
-          "Second copy made on Old Copy Drive." in page and "its folders and names are the memory card&#x27;s, not your shoots&#x27;" in page, page[page.find("sc-made") - 100:][:600])
+          "\u2713 Two copies: Big Kahuna and Old Copy Drive" in page and "its folders and names are the memory card&#x27;s, not your shoots&#x27;" in page, page[page.find("sc-made") - 100:][:600])
     code, got_, out = follow(b)
     check("follow leaves it alone and says why", code == 0 and got_.get("state") == "card" and "left as it is" in got_.get("words", "") and stamps(to) == held, out)
     code, out = rename(b, "s1", "Old copy rename")

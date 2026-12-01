@@ -341,6 +341,9 @@ OPEN_STORIES = "Open folder"           # hers, v27, the same button beside Save 
 # numbers that are there stay). Her words name Finder; a PC's name File Explorer (this_computer.FILES_APP).
 ADD_PHOTOS = "+ Add photos"
 ADD_PHOTOS_TITLE = "Opens this shoot's Photos folder in {app}"
+# On a single post's own design the press opens the box that adds photos (v35), never a folder, so the button's
+# tooltip says that (review of v12: it still named Finder). Ours, a draft.
+ADD_PHOTOS_TITLE_SINGLE = "Opens a box where you choose more photos for this post"
 ADD_PHOTOS_OPENING = "Opening your Photos folder in {app}..."
 ADD_PHOTOS_OPEN = "Your Photos folder is open in {app}. Drag your finished photos in, and they show up here at the end."
 ADD_PHOTOS_CANT = "Could not open the folder. Is the photo drive plugged in?"
@@ -389,13 +392,34 @@ def vault_part():
             "<script>" + design_js_vault.vault_js() + "</script>")
 
 
+def _standing(kit_name):
+    try:
+        import single_posts
+        return single_posts.is_standing_name(kit_name)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+# In the standing Single posts kit (v35) a design is ONE single post: nothing on its page starts another design or
+# goes to another single post's (those would belong to no single post; + Single post is the way), and + Add photos
+# opens the one box (new_kit_box.py) so what comes in joins this single post. Put on the page only for that kit.
+# The box's script is written INTO the page (the designer's own rule lets no script be loaded by address, ever:
+# design.PAGE_CSP), exactly as /box.js serves it.
+def single_part():
+    import new_kit_box_js
+    return ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
+            "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
+            "<script>" + new_kit_box_js.script().replace("</script", "<\\/script") + "</script>")
+
+
 def page_html(kit_name, kind="carousel", vault=False):
     """The designer for one shoot (kind "stories": the stories designer). Everything else arrives by /design-state.
     vault: the shoot is My vault, whose photo tray is grouped by shoot (vault_part)."""
     import design
     from urllib.parse import quote
     story = kind == design.STORIES
-    attrs = " data-kit='" + html.escape(kit_name, quote=True) + "'" + (" data-kind='stories'" if story else "")
+    single = _standing(kit_name)        # the standing Single posts kit (v35): this design is one single post
+    attrs = " data-kit='" + html.escape(kit_name, quote=True) + "'" + (" data-kind='stories'" if story else "") + (" data-single='1'" if single else "")
     U = _story if story else (lambda x: x)
     title = STORY_TITLE if story else "Carousel designer"
     lede = STORY_LEDE if story else LEDE
@@ -451,7 +475,7 @@ def page_html(kit_name, kind="carousel", vault=False):
         # "+ Add photos" (hers, v27) and "Let my assistant choose the photos", beside the photos' heading: stories (hers, v26)
         # and carousels (hers, v27), the same box worded for each. Add photos' three lines go on the page as data, in this
         # computer's own words (Finder or File Explorer), for the script that says them.
-        "<span class='tray-btns'><button class='tb add-photos' id='add-photos' type='button' title='" + html.escape(ADD_PHOTOS_TITLE.format(app=this_computer.FILES_APP), quote=True) + "'>" + html.escape(ADD_PHOTOS) + "</button>"
+        "<span class='tray-btns'><button class='tb add-photos' id='add-photos' type='button' title='" + html.escape(ADD_PHOTOS_TITLE_SINGLE if single else ADD_PHOTOS_TITLE.format(app=this_computer.FILES_APP), quote=True) + "'>" + html.escape(ADD_PHOTOS) + "</button>"
         "<button class='tb ask-btn' id='ask-pick' type='button' aria-expanded='false' aria-controls='ask-box'>" + html.escape(ASK_BUTTON) + "</button></span>"
         "</div>"
         "<p class='hint' id='add-photos-line' role='status' hidden data-opening='" + html.escape(ADD_PHOTOS_OPENING.format(app=this_computer.FILES_APP), quote=True)
@@ -504,6 +528,7 @@ def page_html(kit_name, kind="carousel", vault=False):
     # anything a page sent; "<" is written so that it can't end the script early.
     limits = json.dumps(design.limits_for(kind), separators=(",", ":")).replace("<", "\\u003c")
     scripts = ("<script>window.DESIGN_LIMITS=" + limits + ";</script>"
+               + (single_part() if single else "")
                + "".join("<script>" + src + "</script>" for _, src in SCRIPTS) + (vault_part() if vault else "")
                + "<script>" + DESIGN_START_JS + "</script>")
     crumbs = look.crumbs(look.kit_trail(kit_name) + [(CRUMB_STORIES if story else CRUMB_CAROUSEL, None)])

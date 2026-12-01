@@ -485,11 +485,13 @@ def check_page(c, s):
     c.js("window.scrollTo(0, 0)")
     case("the two adds are folded away until asked for", c.js("document.getElementById('addRow').hidden"))
     c.click("#add")
-    case("+ Add clips or photos offers a folder of finished photos and videos", not c.js("document.getElementById('addRow').hidden")
-         and c.text("#addPhotos").strip() == "Add a folder of finished photos" and c.text("#addVideos").strip() == "Add videos")
+    case("+ Add clips or photos offers a folder of photos and videos (v35: pointed at, not copied) and the vault's own video folder, and says nothing is copied or moved",
+         not c.js("document.getElementById('addRow').hidden")
+         and c.text("#addPhotos").strip() == "Add a folder of photos and videos" and c.text("#addVideos").strip() == "Open my vault's video folder"
+         and "nothing is copied or moved" in c.text("#addRow .msg"), (c.text("#addPhotos"), c.text("#addVideos")))
     c.click("#addVideos")
     c.wait_for("document.getElementById('addWent').textContent.length > 0", 10)
-    case("Add videos opens the vault's Footage folder and says where they show up (the line is stage 7's)", c.text("#addWent").strip().startswith(vp.OUR_WORDS["clips_opened"]), c.text("#addWent"))
+    case("Open my vault's video folder opens the vault's Footage folder and says where they show up (the line is stage 7's)", c.text("#addWent").strip().startswith(vp.OUR_WORDS["clips_opened"]), c.text("#addWent"))
     body = c.js("document.body.innerText")
     case("no path anywhere on the page", no_path(body) and no_path(c.js("document.documentElement.outerHTML.replace(/<script[^]*?<\\/script>/g, '')")))
     errs = [e for e in c.page_errors() if "favicon" not in str(e)]

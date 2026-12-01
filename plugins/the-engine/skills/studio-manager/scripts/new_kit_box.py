@@ -1,0 +1,1896 @@
+#!/usr/bin/env python3
+"""+ New post kit: adding photos is like Lightroom, everywhere (Nicole's v35, sections 2 and 3; screenshots 02, 03).
+
+Nicole: "you should be able to add 1 photo, you should be able to add 10 photos... just like you would in
+Lightroom... You don't have to do a full folder." ONE box, on any page that includes /box.js and calls
+
+    open_new_kit_box({mode: 'kit' | 'single' | 'add' | 'vault', kit: '<a post kit's folder name>', make: 'reel' |
+                      'carousel' | 'stories', kind: '<a single post's kind>', piece: 'reel' | 'talk' | 'design:<id>',
+                      onDone: fn})
+    (`piece`, with mode 'add' on the standing Single posts kit only: whose page asked, so what comes in joins THAT
+    single post: single_posts.piece_now)
+
+    kit      a new post kit: drag photos and videos in, Choose photos (any number, from anywhere), Choose a folder
+             (everything in it ticked; untick what you don't want); the name fills in from the folder and can be
+             changed; Make my post kit. `make`: the page it opens on (the home page's Create a reel box), else the
+             post kit itself
+    add      the same box adds photos and videos to a post kit that is there (`kit`)
+    vault    the same box adds to My vault. Since her v35 section 4 the vault POINTS at files where they are
+             (VAULT_POINTS; vault.point, vault_points.py): what was chosen with Choose photos / Choose a folder is
+             pointed at and nothing is copied until it is used. A file that was DRAGGED in has no place of its own
+             the Assistant can point at (a page is only ever given its bytes), so that one is copied into the
+             vault's own Photos / Footage, checked, as before.
+    single   Single posts (her section 3; single_posts.py): no folder button, no name; "What do you want to make?"
+
+HOW THE FILES REACH THE ASSISTANT WITHOUT A PATH ON THE PAGE. Two ways in, one tray:
+  (a) Choose photos / Choose a folder open the computer's OWN window (this_computer.pick_files / pick_folder). The
+      paths stay on this computer's side, in the tray's record; the page is given an id, a file name and a small
+      preview for each (GET /box-thumb). Nothing is copied until Make: the originals are read where they are, once.
+  (b) A drag gives a web page the file's BYTES and never its path (a browser's own rule). So a dragged file is sent
+      to this computer's own page server (127.0.0.1) in pieces of CHUNK bytes: each piece carries its place in the
+      file and its own SHA-256 (the page works it out; the server checks it before a byte is kept, and takes a
+      piece only at exactly the place the file has reached, so a piece sent twice or out of order changes
+      nothing), written straight to a hidden staging folder on the computer's own disk (~/.studio/box/<tray>/
+      staged), never held whole in memory. Room is checked first. A dragged file over DROP_MOST is refused with a
+      line that says to use Choose photos for it (a big video would be written twice: staging, then the post kit).
+      From there a staged file is one more original: it is placed by the same checked copy, and our own staged
+      scratch copy is cleared once its copy is in and checked.
+
+THE COPY (Make my post kit / Add / Start my ...), the backup's way, as new_shoot.py and one_video.py:
+    COPIED, never moved: what they chose is only read (a link is followed first, so what is checked is what is
+    copied); finished photos (JPEG, HEIC, PNG, WebP) go to the kit's Photos, videos (.mov, .mp4, .m4v) to its
+    Footage (a single post's talking video to Talking); anything else is named and left where it is;
+    checked: posts.copy_checked (a hash while writing to a partial name, put in place, read back and compared); a
+    copy that does not match is set aside (.kit/copies-set-aside) and named, never left as the photo;
+    never over a file, and nothing twice: the same bytes already in the folder under ANY name are "already in"
+    (found by size first, so a file is read only when one of exactly its size is there); a name taken by different
+    bytes is left alone and the new one comes in under a free name ("name (2).jpg"); My vault never takes a photo it
+    already has from a shoot's post kit (vault.py's rule);
+    the log first: <the Assistant folder>/.studio/box-adds.json (the version before beside it) says what will be
+    copied where before the first byte is written AND before a new kit's folder is made, and each copy's hash as it goes;
+    what can't be reached is SAID and waited for: a chosen file that is not where it was when its copy comes (a
+    drive unplugged) is never passed over: the box says how many are in and which are not, the run stays in the log
+    as "waiting", and the button again, the next run of any tray, or `finish` brings it in once it is back;
+    room first: the drive must hold it all with ROOM_SPARE left over, or nothing is written;
+    safe to run twice: a tray made again goes back to the run it made (what is in is left as it is);
+    a run cut off part way is finished by the next run of any tray (finish_unfinished: it still knows where every
+    file was; one whose originals are out of reach just then is kept, not given up, until WAIT_KEEP), and a kit
+    that was being made is never left marked as "making";
+    a new kit is made (once its run is in the log) under a hidden name with its own mark and then given its name in
+    one step, and its record is written at once (with "making"), so the kit appears first, with a bar, while the
+    photos come in;
+    a name that is taken asks for another, in the box, before anything is copied;
+    one copy at a time on this computer (a lock).
+
+Routes (the posting server hands them over; every POST behind arrange.guard, every GET refuses another website
+and any other Host; never a path in an answer):
+    GET  /box.js                       the box itself: its look, its markup and open_new_kit_box (new_kit_box_js.py)
+    POST /box-open  {mode, kit?, piece?}   a new tray: {ok, tray, mode, title, talking_ok, ...}
+    POST /box-choose {tray, what}      "photos" | "folder": the computer's own window, then the tray as the page draws it
+    POST /box-drop-start {tray, name, size}   a dragged file is coming: {ok, id} (room and the cap checked first)
+    POST /box-drop?tray=&id=&at=&sha=  the next piece of it (application/octet-stream)
+    GET  /box-thumb?tray=&id=          a small JPEG of a chosen photo
+    POST /box-make  {tray, ticked, name?, make?, kind?}   start the copy (detached): {ok, state}
+    GET  /box-status[?tray=]           what the page follows: {state, words, done, of, name, kit, go}; with no
+                                       tray, every kit being made right now: {making: [{kit, name, done, of}]}
+    and single_posts.py's own (GET /single-posts, /single-posts-data, /single-cover; POST /single-rename, /single-open)
+
+Commands (the page server runs `job`; the others are for a person or the chat):
+    new_kit_box.py job <tray>                    the detached copy of one tray
+    new_kit_box.py new "<name>" <files or folders...> [--for reel|carousel|stories]    the chat's way: a new post kit
+    new_kit_box.py add "<post kit>" <files or folders...>     the chat's way: add photos and videos to a post kit
+    new_kit_box.py single <kind> <files...>      the chat's way: a single post (photos | bts | talking | broll | carousel | stories)
+    new_kit_box.py finish                        finish any run that was cut off
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qs, quote
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import new_shoot  # noqa: E402
+import posts  # noqa: E402
+import this_computer  # noqa: E402
+
+HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
+BOX = HOME / "box"                      # the trays: <tray>/tray.json, job.json, staged/, thumbs/ (the computer's own disk)
+LOCK = HOME / "box.lock"                # one copy at a time
+LOG_NAME = "box-adds.json"              # in the Assistant folder's hidden .studio, beside new-shoots.json
+LOG_PREV = "box-adds.prev.json"
+RUN_MARK = "box-run"                    # <kit>/.kit/box-run: the id of the run that MADE this kit (a new kit only)
+MODES = ("kit", "single", "add", "vault")
+MAKES = ("reel", "carousel", "stories")
+PHOTO_EXTS = tuple(sorted(posts.PHOTO))
+VAULT_POINTS = True                     # My vault through the box: chosen files are pointed at (vault.point), never copied
+VIDEO_EXTS = (".mov", ".mp4", ".m4v")   # the videos the reel pages play (reel_page.VIDEO_EXTS; a test holds them equal)
+TRAY_ID = re.compile(r"[0-9a-f]{16}")
+ITEM_ID = re.compile(r"[0-9a-f]{10}")
+SHA = re.compile(r"[0-9a-f]{64}")
+CHUNK = 4 << 20                         # a dragged file comes in pieces of this many bytes
+CHUNK_CAP = CHUNK + 1024                # the most one piece's body may be
+DROP_MOST = 2 << 30                     # ours: a dragged file over 2 GB is refused, with the line that says to use Choose photos
+TRAY_MOST = 2000                        # the most files one box holds
+NAME_MOST = new_shoot.NAME_MOST
+FILE_NAME_MOST = 150
+ROOM_SPARE = 1 << 30                    # 1 GB left free on a drive after what is written to it
+THUMB = 320                             # the long edge of a tile's small picture
+TRAY_KEEP = 2 * 86400                   # a tray nobody has touched for this long is cleared (our own scratch only)
+SAVE_EVERY = 10
+KIT_NEEDS_PHOTO = True                  # theirs to confirm: a new post kit needs at least one photo (a video alone is a single post)
+WAIT_KEEP = 30 * 86400                  # ours: a run still waiting for its originals after this long is given up (what is in is in)
+STOP_FOR_TESTS = "STUDIO_BOX_STOP_FOR_TESTS"    # only a test sets it: the job ends, hard, after this many copies
+POST_CAP = 60000                        # /box-make's body: up to TRAY_MOST ids
+_PICKING = threading.Lock()             # one of the computer's windows at a time from this server
+
+# Hers (UPDATE-v35 sections 2 and 3, mock-ups/post-kits.html), whole.
+WORDS = {
+    "kit_title": "New <em>post kit</em>",
+    "kit_lede": "Add the finished photos and videos from your shoot. One, ten or all of them. Your files are never moved or changed.",
+    "lab": "Your photos and videos",
+    "drop": "Drag photos and videos here",
+    "choose_photos": "Choose photos",
+    "choose_folder": "Choose a folder",
+    "kit_tip": "A folder adds everything in it, and you can untick any you don't want.",
+    "selected": "{on} of {of} selected",
+    "select_all": "Select all",
+    "select_none": "Select none",
+    "add_more": "Add more",
+    "name_lab": "Name",
+    "name_empty": "Add photos first",
+    "name_new": "New shoot",
+    "name_tiny": "You can change it any time.",
+    "kit_go": "Make my post kit",
+    "to_single_ask": "Just one thing, not a whole shoot?",
+    "to_single": "Make a single post instead",
+    "single_title": "Single <em>post</em>",
+    "single_lede": "Add a video you just took or a few photos, from anywhere on your computer. No shoot or folder needed.",
+    "single_tip": "A video you just took, a few clips, a handful of photos.",
+    "make_lab": "What do you want to make?",
+    "make_reel": "A reel",
+    "make_or": "Or",
+    "m_photos": "Just photos", "m_photos_small": "Your photos, cut on the beat.",
+    "m_bts": "Behind the scenes", "m_bts_small": "Video clips mixed with your photos.",
+    "m_talking": "Talking to camera", "m_talking_small": "You talk, and it cuts the video for you.",
+    "m_broll": "B-roll", "m_broll_small": "Only video clips, cut on the beat.",
+    "m_carousel": "Carousel", "m_carousel_small": "Photos to swipe through.",
+    "m_stories": "Stories", "m_stories_small": "Made for your stories.",
+    "start": "Start",
+    "start_my": "Start my {what}",
+    "what_photos": "photo reel", "what_bts": "behind the scenes reel", "what_talking": "talking reel",
+    "what_broll": "B-roll reel", "what_carousel": "carousel", "what_stories": "stories",
+    "to_kit_ask": "Photos from a whole shoot?",
+    "to_kit": "Make a post kit instead",
+    "bringing": "Bringing your photos in. You can keep working.",
+    "video_tag": "VIDEO",
+    "close": "Close",
+}
+
+# Ours, every one a draft for Dustin and Nicole. The page shows them as they are; never a path.
+OUR_WORDS = {
+    "add_title": "Add to <em>{name}</em>",
+    "add_lede": "Add more finished photos and videos to this post kit. One, ten or a whole folder. Your files are never moved or changed.",
+    "add_go": "Add to my post kit",
+    "vault_title": "Add to <em>my vault</em>",
+    "vault_lede": "Add photos and videos to your vault. One, ten or a whole folder. Your files are never moved or changed.",
+    "vault_go": "Add to my vault",
+    "picking_photos": "Pick your photos and videos in the window that opened. Hold Command to pick more than one.",
+    "picking_photos_pc": "Pick your photos and videos in the window that opened. Hold Ctrl to pick more than one.",
+    "picking_folder": "Pick the folder in the window that opened.",
+    "no_window": "The window didn't open. Drag your photos and videos in here instead, or tell the Assistant where they are.",
+    "picking_busy": "A window is already open for picking. Finish there first.",
+    "none_in_folder": "No finished photos (JPEGs) or videos in that folder. Nothing was added.",
+    "none_usable": "None of those are finished photos (JPEGs) or videos, so nothing was added.",
+    "left": "{n} left out: not a finished photo or a video ({names}).",
+    "left_inside": "{n} left out: already in your Assistant folder.",
+    "too_many": "That's more than one box holds ({most}). The first {most} are in; add the rest afterwards with Add photos.",
+    "drop_big": "{name} is big for dragging in ({size}). Use Choose photos for it: it's quicker, and nothing is copied twice.",
+    "drop_room": "There isn't room on this computer to bring {name} in by dragging. Use Choose photos for it.",
+    "drop_not": "{name} isn't a finished photo (JPEG) or a video, so it was left out.",
+    "drop_failed": "{name} didn't come in whole, so it was left out. Drag it in again, or use Choose photos.",
+    "drop_cant": "Dragging in isn't working in this window. Use Choose photos instead.",
+    "uploading": "Bringing in {n} of {of}…",
+    "wait_uploads": "Still bringing in what you dragged. One moment…",
+    "need_photo": "A post kit needs at least one photo. Got just a video?",
+    "need_photos": "{what} needs at least one photo. Add a photo, or pick another.",
+    "need_video": "{what} needs a video. Add a video, or pick another.",
+    "need_any": "Tick at least one photo or video first.",
+    "name_first": "Type a name for this post kit first.",
+    "taken": "You already have a shoot called \"{name}\". Type a new name for this one. Nothing is copied until you do.",
+    "starting": "Getting ready…",
+    "working": "Copying {n} of {of}…",
+    "pointing": "Adding to your vault…",
+    "numbering": "Getting your post kit ready…",
+    "opening": "Done. Opening it now…",
+    "added": "Done. {n} added.",
+    "added_there": "Done. {n} added; {m} already there.",
+    "all_there": "All of those were already there. Nothing was copied twice.",
+    "busy": "Something is being copied in right now. One moment, then press it again.",
+    "gone": "That box isn't open any more: it was closed, or it sat open a long while and was cleared. Open it again and add your photos.",
+    # the box asked to add to a post kit it can't add to (the reason shows alone, under this title)
+    "add_plain_title": "Add photos",
+    "open_there": "Open that folder",
+    "opening_there": "Opening it…",
+    "opened_there": "That folder is open.",
+    "cant_there": "Could not open the folder. Is the photo drive plugged in?",
+    "no_kit": "I can't find that post kit right now. Check that its drive is plugged in, then try again.",
+    "kit_elsewhere": "This shoot's photos live in the folder you exported them to, not in the post kit. Export the new photos into that same folder and they'll show up here.",
+    "src_gone": "{name} isn't where it was anymore, so nothing was copied. If it's on a drive that isn't plugged in, plug it in, then press the button again.",
+    "waiting_one": "{n} of {of} are in, each one checked. 1 wasn't where it was when I went to copy it ({names}). If it's on a drive that isn't plugged in, plug it in, then press the button again to finish. Your originals weren't moved.",
+    "waiting_many": "{n} of {of} are in, each one checked. {k} weren't where they were when I went to copy them ({names}). If they're on a drive that isn't plugged in, plug it in, then press the button again to finish. Your originals weren't moved.",
+    "left_folder": "{n} left where {they}: not a finished photo or a video ({names}).",
+    "room": "There isn't room for these on the drive your Assistant folder is on: they need about {need}, and {free} is free. Nothing was copied.",
+    "held": "Something stopped the copy part way: {why}. {n} of {of} are in, each one checked. Nothing is lost and your originals weren't moved; press the button again to finish.",
+    "mismatch": "{n} did not match the original after copying, so {they} not in. Your originals weren't moved. Add {them} again, or tell the Assistant.",
+    "unnumbered": "Your photos are in, but I couldn't get the post kit ready. Tell the Assistant.",
+    "stopped": "The copy stopped before it finished. Nothing is lost; press the button again to finish.",
+    "log_unread": "I can't read my own notes about what was added right now, so nothing was copied. Try again in a moment.",
+    "too_deep": "That post kit's folder would sit too deep in folders for this PC. Tell the Assistant.",
+    "didnt": "That didn't work. Try again in a moment.",
+    "making_card": "Making {name}",
+    "talking_pc": this_computer.NO_TALKING_PC,
+    "one_of": "1 file",
+    "many_of": "{n} files",
+}
+
+
+class Trouble(Exception):
+    """A stop in plain words (the page shows them as they are)."""
+
+
+class Waiting(Trouble):
+    """Some of what was chosen could not be reached when its copy came (a drive unplugged, a file moved). What is in
+    is in and checked; the run stays in the log as "waiting" and the next run, or the button again, finishes it."""
+
+
+class NeedsName(Trouble):
+    """The name is taken (or came to nothing): nothing was copied, and the box asks for another."""
+
+
+def say(msg):
+    try:
+        print(msg, flush=True)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+
+
+def _log(msg):
+    say("box: " + msg)
+
+
+_json = new_shoot._json
+_write_whole = new_shoot._write_whole
+_fold = new_shoot._fold
+_listing = new_shoot._listing
+_listed = new_shoot._listed
+_size = new_shoot._size
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def kind_of(name):
+    """"photo", "video" or None, by the file's ending (never by what a page says it is)."""
+    ext = Path(name).suffix.lower()
+    if ext in posts.PHOTO:
+        return "photo"
+    if ext in VIDEO_EXTS:
+        return "video"
+    return None
+
+
+def clean_file_name(name):
+    """A file name a page sent (a dragged file's), made a plain name for any drive: no folder in it, no leading
+    dot, its ending kept. "" when nothing usable is left."""
+    if not isinstance(name, str):
+        return ""
+    name = name.replace("\\", "/").rsplit("/", 1)[-1].strip().replace("\x00", "")
+    stem, ext = os.path.splitext(name)
+    ext = ext.lower() if kind_of(name) else ""
+    if not ext:
+        return ""
+    stem = this_computer.safe_name(stem, limit=FILE_NAME_MOST, fallback="photo").lstrip(".") or "photo"
+    return stem + ext
+
+
+# ---------------------------------------------------------------- the tray
+
+def tray_dir(tid):
+    return BOX / tid
+
+
+def tray_ok(tid):
+    return isinstance(tid, str) and bool(TRAY_ID.fullmatch(tid))
+
+
+_TRAY = threading.RLock()               # this server's own threads; a job reads the tray once and never writes it
+
+
+def tray_load(tid):
+    """The tray's record, or None when it is not there (cleared, or never was)."""
+    if not tray_ok(tid):
+        return None
+    d = _json(tray_dir(tid) / "tray.json")
+    if d.get("id") != tid or d.get("mode") not in MODES or not isinstance(d.get("items"), list):
+        return None
+    d["items"] = [it for it in d["items"] if isinstance(it, dict) and isinstance(it.get("id"), str)]
+    return d
+
+
+def tray_save(tray):
+    tray["touched"] = time.time()
+    _write_whole(tray_dir(tray["id"]) / "tray.json", tray)
+
+
+def sweep():
+    """Clear trays nobody has touched for TRAY_KEEP (our own scratch: the tray's record, its small pictures and any
+    staged copy of a dragged file). Never one whose job is running, never one whose run is still to be finished
+    (its staged files are that run's originals)."""
+    try:
+        names = os.listdir(BOX)
+    except OSError:
+        return
+    unfinished = None
+    for n in names:
+        d = BOX / n
+        if not TRAY_ID.fullmatch(n) or d.is_symlink() or not d.is_dir():
+            continue
+        t = _json(d / "tray.json")
+        try:
+            touched = float(t.get("touched") or d.stat().st_mtime)
+        except (OSError, TypeError, ValueError):
+            continue
+        if time.time() - touched < TRAY_KEEP:
+            continue
+        j = _json(d / "job.json")
+        if j.get("state") == "working" and new_shoot._alive(j.get("pid")) is not False:
+            continue
+        if unfinished is None:
+            unfinished = _unfinished_ids()
+        if unfinished is False or n in unfinished:
+            continue                    # its run is still to be finished, or that can't be told right now
+        _clear_tray(d)
+
+
+def _clear_tray(d):
+    """Remove one tray's folder: only our own scratch files, two folders deep, never a link followed."""
+    try:
+        for sub in ("staged", "thumbs"):
+            s = d / sub
+            if s.is_dir() and not s.is_symlink():
+                for f in os.listdir(s):
+                    try:
+                        (s / f).unlink()
+                    except OSError:
+                        pass
+                s.rmdir()
+        for f in os.listdir(d):
+            try:
+                (d / f).unlink()
+            except OSError:
+                pass
+        d.rmdir()
+    except OSError:
+        pass
+
+
+def tray_new(mode, kit=None):
+    """A new, empty tray. `kit` (add): the post kit's folder name, checked by the caller."""
+    BOX.mkdir(parents=True, exist_ok=True)
+    try:
+        sweep()
+    except Exception:  # noqa: BLE001  (clearing old scratch never stops a new box)
+        pass
+    tid = secrets.token_hex(8)
+    tray = {"id": tid, "mode": mode, "kit": kit, "items": [], "suggest": "", "made": _now()}
+    (tray_dir(tid) / "staged").mkdir(parents=True, exist_ok=True)
+    tray_save(tray)
+    return tray
+
+
+def _new_item_id(tray):
+    have = {it["id"] for it in tray["items"]}
+    while True:
+        i = secrets.token_hex(5)
+        if i not in have:
+            return i
+
+
+def tray_for_page(tray, note=""):
+    """The tray as the page draws it: ids, names and kinds. Never a path."""
+    return {"ok": True, "tray": tray["id"], "mode": tray["mode"], "suggest": tray.get("suggest") or "", "note": note,
+            "items": [{"id": it["id"], "name": it["name"], "kind": it["kind"], "ready": bool(it.get("ready")),
+                       "dropped": it.get("from") == "dropped", "size": it.get("size") or 0} for it in tray["items"]]}
+
+
+def _assistant_home():
+    """The Assistant folder when there is one and it can be seen, else None."""
+    try:
+        h = posts.home()
+        return h if h is not None and h.is_dir() else None
+    except OSError:
+        return None
+
+
+def _in_assistant(path, h):
+    """Is this file one of the Assistant's own (in Your Content or its records)? It already has a home there."""
+    if h is None:
+        return False
+    return new_shoot._inside(Path(path).parent, h / posts.CONTENT_NAME) or new_shoot._inside(Path(path).parent, h / ".studio")
+
+
+def add_paths(tray, paths, base=None):
+    """Put chosen files in the tray (the computer's own window named them; a page never does). Each is followed
+    first (a link is resolved), must be a plain file that is there, a finished photo or a video by its ending, and
+    not one of the Assistant's own. The same file twice is in once. Returns the note for the page ("" when every
+    one came in). `base`: the folder they chose, for the names two files of one name take later."""
+    h = _assistant_home()
+    have = {it.get("src") for it in tray["items"] if it.get("from") == "picked"}
+    left, inside, over = [], 0, False
+    for p in paths:
+        try:
+            src = Path(p).expanduser().resolve()
+            if not src.is_file() or src.name.startswith("."):
+                continue
+            st = src.stat()
+        except (OSError, RuntimeError):
+            continue
+        kind = kind_of(src.name)
+        if kind is None:
+            left.append(src.name)
+            continue
+        if st.st_size <= 0:
+            left.append(src.name)
+            continue
+        if _in_assistant(src, h):
+            inside += 1
+            continue
+        if str(src) in have:
+            continue
+        if len(tray["items"]) >= TRAY_MOST:
+            over = True
+            break
+        have.add(str(src))
+        rel = ""
+        if base is not None:
+            try:
+                rel = src.relative_to(base).as_posix()
+            except ValueError:
+                rel = ""
+        tray["items"].append({"id": _new_item_id(tray), "name": src.name, "kind": kind, "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                              "src": str(src), "from": "picked", "rel": rel, "ready": True})
+    notes = []
+    if left:
+        shown = ", ".join(left[:3]) + ("…" if len(left) > 3 else "")
+        notes.append(OUR_WORDS["left"].format(n=len(left), names=shown))
+    if inside:
+        notes.append(OUR_WORDS["left_inside"].format(n=inside))
+    if over:
+        notes.append(OUR_WORDS["too_many"].format(most=TRAY_MOST))
+    return " ".join(notes)
+
+
+def folder_files(folder):
+    """Every finished photo and video under a folder they chose (posts.walk: hidden files, catalogs and libraries
+    skipped), and the names of what is left where it is."""
+    folder = Path(folder)
+    use, left = [], []
+    for rel in posts.walk(folder):
+        (use if kind_of(rel) else left).append(rel)
+    return use, left
+
+
+def suggest_name(folder_name):
+    """The name the box fills in from a chosen folder: the folder's own name with a date and export words left off
+    (posts.date_name, as + A new shoot named it; and the date their own folder pattern puts after a name)."""
+    try:
+        own = re.sub(r"_\d{2}-\d{2}-\d{2}$", "", folder_name)     # hers: "Fashion shoot_11-21-26" is "Fashion shoot"
+        return posts.clean_name(posts.date_name([{"folders": [own]}])) or new_shoot.typed_name(own) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ---------------------------------------------------------------- a dragged file, in pieces
+
+def drop_start(tray, name, size):
+    """A dragged file is coming. (item id, "") or (None, the line that says why not). Nothing is written yet but
+    the tray's own note of it."""
+    clean = clean_file_name(name)
+    shown = str(name)[:80] if isinstance(name, str) else "That file"
+    if not clean:
+        return None, OUR_WORDS["drop_not"].format(name=shown)
+    if type(size) is not int or size <= 0:
+        return None, OUR_WORDS["drop_failed"].format(name=shown)
+    if size > DROP_MOST:
+        return None, OUR_WORDS["drop_big"].format(name=shown, size=_size(size))
+    if len(tray["items"]) >= TRAY_MOST:
+        return None, OUR_WORDS["too_many"].format(most=TRAY_MOST)
+    waiting = sum((it.get("size") or 0) - (it.get("got") or 0) for it in tray["items"] if it.get("from") == "dropped" and not it.get("ready"))
+    free = _free(BOX)
+    if free is not None and size + waiting + ROOM_SPARE > free:
+        return None, OUR_WORDS["drop_room"].format(name=shown)
+    iid = _new_item_id(tray)
+    tray["items"].append({"id": iid, "name": clean, "kind": kind_of(clean), "size": size, "from": "dropped", "got": 0, "ready": False})
+    tray_save(tray)
+    return iid, ""
+
+
+def staged_path(tid, iid):
+    return tray_dir(tid) / "staged" / iid
+
+
+def drop_piece(tid, iid, at, sha, stream, length):
+    """The next piece of a dragged file, read from `stream` (never more than CHUNK_CAP at once in memory). Kept
+    only when the tray and the file are known, the piece starts exactly where the file has reached, does not run
+    past the size that was said, and its SHA-256 is the one the page sent. (status, answer)."""
+    with _TRAY:
+        tray = tray_load(tid)
+        it = next((x for x in (tray or {}).get("items", []) if x["id"] == iid and x.get("from") == "dropped"), None) if tray else None
+        if it is None:
+            _drain(stream, length)
+            return 404, {"ok": False, "words": OUR_WORDS["gone"]}
+        p = staged_path(tid, iid)
+        try:
+            have = p.stat().st_size if p.exists() else 0
+        except OSError:
+            have = 0
+        if it.get("ready") or at != have or at + length > it["size"]:
+            # sent twice, out of order, or past the end: nothing is written; the page is told where the file stands
+            _drain(stream, length)
+            return 409, {"ok": False, "at": have, "ready": bool(it.get("ready"))}
+        data = stream.read(length)
+        if len(data) != length or hashlib.sha256(data).hexdigest() != sha:
+            return 400, {"ok": False, "at": have, "words": OUR_WORDS["drop_failed"].format(name=it["name"])}
+        try:
+            with open(p, "ab") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            return 507, {"ok": False, "at": have, "words": OUR_WORDS["drop_room"].format(name=it["name"])}
+        have += length
+        it["got"] = have
+        if have == it["size"]:
+            it["ready"] = True
+            it["src"] = str(p)
+        tray_save(tray)
+        return 200, {"ok": True, "at": have, "ready": bool(it.get("ready"))}
+
+
+def _drain(stream, length):
+    left = length
+    try:
+        while left > 0:
+            got = stream.read(min(65536, left))
+            if not got:
+                break
+            left -= len(got)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- the log
+
+def log_path(h):
+    return h / ".studio" / LOG_NAME
+
+
+def _log_file(p):
+    """("ok", the log) | ("none", None) | ("damaged", None). Raises OSError when it is there and can't be READ right
+    now: that is never "empty" (the vault's lesson, and one_video.py's)."""
+    try:
+        raw = Path(p).read_bytes()
+    except FileNotFoundError:
+        return "none", None
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return "damaged", None
+    if not isinstance(d, dict) or not isinstance(d.get("runs"), list):
+        return "damaged", None
+    return "ok", d
+
+
+def read_log(h):
+    """The log of every run. Not there: no runs. There and unreadable right now: the run stops and nothing is
+    written. Damaged: kept aside under a dated name, never over a file, and the version before carries on."""
+    p = log_path(h)
+    try:
+        state, d = _log_file(p)
+        if state != "ok":
+            if state == "damaged":
+                stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+                names = _listing(p.parent)
+                cand, i = f"box-adds.damaged-{stamp}.json", 2
+                while _listed(names, cand) is not None:
+                    cand, i = f"box-adds.damaged-{stamp} ({i}).json", i + 1
+                with open(p.parent / cand, "xb") as f:
+                    f.write(p.read_bytes())
+            pstate, d = _log_file(p.with_name(LOG_PREV))
+            if pstate != "ok":
+                d = {"runs": []}
+            if state == "damaged":
+                _write_whole(p, d)
+    except OSError:
+        raise Trouble(OUR_WORDS["log_unread"])
+    d["runs"] = [r for r in d["runs"] if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("kit"), str)
+                 and isinstance(r.get("moves"), list)]
+    return d
+
+
+def write_log(h, log):
+    p = log_path(h)
+    try:
+        state, was = _log_file(p)
+    except OSError:
+        raise Trouble(OUR_WORDS["log_unread"])
+    if state == "ok" and was != log:
+        _write_whole(p.with_name(LOG_PREV), was)
+    _write_whole(p, log)
+    try:
+        posts.hide(h / ".studio")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _unfinished_ids():
+    h = _assistant_home()
+    if h is None:
+        return set()
+    try:
+        return {r["id"] for r in read_log(h)["runs"] if r.get("status") in UNFINISHED}
+    except Trouble:
+        return False                    # can't tell right now: nothing is cleared
+
+
+UNFINISHED = ("copying", "waiting")     # "copying": cut off; "waiting": some originals could not be reached. Both are finished by a later run
+
+
+def still_waiting():
+    """The names of the post kits whose run is still to be finished (for the chat's `finish`)."""
+    h = _assistant_home()
+    if h is None:
+        return []
+    try:
+        return [str(r.get("name") or r["kit"]) for r in read_log(h)["runs"] if r.get("status") in UNFINISHED]
+    except Trouble:
+        return []
+
+
+# ---------------------------------------------------------------- the job record the page follows
+
+def job_path(tid):
+    return tray_dir(tid) / "job.json"
+
+
+def job_write(tid, **facts):
+    try:
+        _write_whole(job_path(tid), dict(facts, pid=os.getpid(), when=_now()))
+    except OSError:
+        pass                            # the page's progress line is a courtesy; the copy never waits on it
+
+
+def job(tid):
+    """What the page follows for one tray: {state: none | working | done | stopped | taken, words, done, of, name,
+    kit, go}. A job whose process is gone while its record says working is "stopped" (pressing the button again
+    finishes it). Never a path."""
+    d = _json(job_path(tid)) if tray_ok(tid) else {}
+    state = d.get("state") if d.get("state") in ("working", "done", "stopped", "taken") else "none"
+    out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0,
+           "name": str(d.get("name") or "")}
+    if state == "working" and new_shoot._alive(d.get("pid")) is False:
+        out.update(state="stopped", words=OUR_WORDS["stopped"])
+    if isinstance(d.get("kit"), str):
+        out["kit"] = d["kit"]
+    if state == "done" and isinstance(d.get("go"), str):
+        out["go"] = d["go"]
+    return out
+
+
+def making():
+    """Every post kit being made right now, for a page that lists kits (the post kits page draws a bar on its
+    card): [{kit, name, done, of}]. Names only."""
+    out = []
+    try:
+        names = os.listdir(BOX)
+    except OSError:
+        return out
+    for n in names:
+        if not TRAY_ID.fullmatch(n):
+            continue
+        j = job(n)
+        if j["state"] == "working" and j.get("kit"):
+            out.append({"kit": j["kit"], "name": j["name"], "done": j["done"], "of": j["of"]})
+    return out
+
+
+# ---------------------------------------------------------------- where the files go
+
+def kit_page(folder):
+    return "/content/" + quote(folder, safe="") + "/Post%20kit.html"
+
+
+def photo_date(paths):
+    """The first photo's date (what the camera wrote), else the oldest file time, as ISO text."""
+    import exif_read
+    taken, times = [], []
+    for p in paths[:new_shoot.DATE_READS]:
+        try:
+            t = (exif_read.read(Path(p)) or {}).get("taken") if kind_of(p) == "photo" else None
+        except Exception:  # noqa: BLE001  (one odd photo never stops the kit)
+            t = None
+        if t:
+            taken.append(t)
+        try:
+            times.append(Path(p).stat().st_mtime)
+        except OSError:
+            pass
+    if taken:
+        return min(taken)
+    return datetime.fromtimestamp(min(times) if times else time.time()).isoformat(timespec="seconds")
+
+
+def kit_folder_for(name, when, content):
+    """(name, folder name) for a new post kit, in their folder pattern. NeedsName when the name came to nothing or
+    a folder of that name is there (any capitals, any accent spelling)."""
+    given = new_shoot.typed_name(name)
+    if not given:
+        raise NeedsName(OUR_WORDS["name_first"])
+    folder = posts.folder_name(given, when)
+    if not folder or folder.startswith("."):
+        raise NeedsName(OUR_WORDS["name_first"])
+    if _fold(folder) in {_fold(n) for n in _listing(content)}:
+        raise NeedsName(OUR_WORDS["taken"].format(name=given))
+    return given, folder
+
+
+def _folder_run(kit):
+    try:
+        return (Path(kit) / ".kit" / RUN_MARK).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def _make_kit_folder(content, folder, run_id):
+    """A new kit's folder: under a hidden name of the run's own first, with its mark inside, then given its name in
+    one step (one_video.py's way). The name was read free from the exact listing under the lock; a rename onto a
+    folder with anything in it is refused by the computer itself."""
+    kit = content / folder
+    making = content / f".new-kit-{run_id}"
+    try:
+        (making / ".kit").mkdir(parents=True, exist_ok=True)
+        (making / ".kit" / RUN_MARK).write_text(run_id, encoding="utf-8")
+        if _listed(_listing(content), folder) is not None:
+            raise FileExistsError(folder)
+        os.rename(making, kit)
+    except OSError as ex:
+        raise Trouble(OUR_WORDS["held"].format(why=posts.could_not(ex), n=0, of=0))
+    try:
+        posts.hide(kit / ".kit")
+    except Exception:  # noqa: BLE001
+        pass
+    return kit
+
+
+def target_dirs(kit, mode, kind=None):
+    """Where a photo and a video go in this kit: its Photos and its Footage (a single post's talking video: Talking)."""
+    return {"photo": "Photos", "video": "Talking" if (mode == "single" and kind == "talking") else "Footage"}
+
+
+def _existing_kit(folder):
+    import arrange
+    return arrange.kit_by_name(folder)
+
+
+def add_refusal(kit):
+    """Why photos can't be added to this post kit from the box, as words, or None."""
+    import kit as kit_mod
+    try:
+        rec = kit_mod.load_rec(kit)
+    except (OSError, ValueError):
+        return OUR_WORDS["no_kit"]
+    if rec.get("photos_dir"):
+        try:
+            if not new_shoot._inside(Path(rec["photos_dir"]), kit):
+                return OUR_WORDS["kit_elsewhere"]
+        except OSError:
+            return OUR_WORDS["kit_elsewhere"]
+    return None
+
+
+# ---------------------------------------------------------------- the copy
+
+def _plan_moves(run, items, kit, dirs):
+    """Give every chosen file its place: {item, src, from, into, dst, size, mtime_ns}. A file planned by an earlier
+    try of this run keeps its line. Two of one name keep apart (the second takes its folder's name in front when
+    it came from a subfolder, else " (2)")."""
+    by_item = {m.get("item"): m for m in run["moves"] if isinstance(m, dict)}
+    taken = {}
+    for m in run["moves"]:
+        taken.setdefault(m["into"], set()).add(_fold(m["dst"]))
+    for it in items:
+        if it["id"] in by_item:
+            continue
+        into = dirs[it["kind"]]
+        seen = taken.setdefault(into, set())
+        name = it["name"]
+        if _fold(name) in seen and "/" in (it.get("rel") or ""):
+            name = it["rel"].rsplit("/", 1)[0].replace("/", "_") + "_" + name
+        stem, ext = os.path.splitext(name)
+        cand, i = name, 2
+        while _fold(cand) in seen:
+            cand, i = f"{stem} ({i}){ext}", i + 1
+        seen.add(_fold(cand))
+        m = {"item": it["id"], "src": it["src"], "from": it["from"], "into": into, "dst": cand, "kind": it["kind"],
+             "size": it.get("size"), "mtime_ns": it.get("mtime_ns")}
+        run["moves"].append(m)
+        by_item[it["id"]] = m
+
+
+def _stop_for_tests(copied):
+    v = os.environ.get(STOP_FOR_TESTS)
+    if v and v.isdigit() and copied >= int(v):
+        os._exit(9)                     # a test's own hard stop, as if the computer went off mid-copy
+
+
+def _sha_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class _Have:
+    """What a folder of the kit holds already, by SIZE (one listing, one stat each; a file is read only when a file
+    coming in has exactly its size), so the same bytes are never copied in twice under two names: a photo added
+    again after its name was taken by another, the same file chosen and also dragged in, a file dragged in twice."""
+
+    def __init__(self):
+        self.by = {}                    # folder -> {size: [names]}
+        self.sha = {}                   # path -> hash (None: can't be read)
+
+    def _index(self, folder):
+        key = str(folder)
+        if key not in self.by:
+            idx = {}
+            for n in _listing(folder):
+                if n.startswith(".") or n.endswith(".studio-partial") or n.endswith(".studio-mismatch"):
+                    continue
+                f = folder / n
+                try:
+                    if f.is_symlink() or not f.is_file():
+                        continue
+                    idx.setdefault(f.stat().st_size, []).append(n)
+                except OSError:
+                    continue
+            self.by[key] = idx
+        return self.by[key]
+
+    def landed(self, folder, name, size):
+        names = self._index(folder).setdefault(size, [])
+        if name not in names:
+            names.append(name)
+
+    def same(self, folder, src):
+        """The name of a file in `folder` that is byte for byte `src`, or None."""
+        try:
+            size = src.stat().st_size
+        except OSError:
+            return None
+        cands = self._index(folder).get(size) or []
+        if not cands:
+            return None
+        try:
+            want = _sha_file(src)
+        except OSError:
+            return None
+        for n in cands:
+            key = str(folder / n)
+            if key not in self.sha:
+                try:
+                    self.sha[key] = _sha_file(folder / n)
+                except OSError:
+                    self.sha[key] = None
+            if self.sha[key] == want:
+                return n
+        return None
+
+
+def _vault_has(kit, state, src, name):
+    """Adding to My vault: the folder name of a shoot's post kit that already holds this very photo (same name, same
+    size, same bytes), or None. Such a photo is in the vault already, from its shoot, and is not copied a second
+    time (the vault's own rule since Nov 19: vault.py add). `state` keeps the index and the hashes for one run."""
+    try:
+        import vault
+        if "idx" not in state:
+            state["idx"], state["seen"] = vault._shoot_index(kit), {}
+        size = src.stat().st_size
+        if not state["idx"].get((vault._nfc(name).casefold(), size)):
+            return None
+        return vault._in_a_shoot(state["idx"], name, size, _sha_file(src), state["seen"])
+    except (Exception, SystemExit):  # noqa: BLE001  (a look that can't be had never stops the copy)
+        return None
+
+
+def _todo(m):
+    """Is this line of the plan still to copy? (Not one already in, and not one they unticked before pressing again.)"""
+    return not m.get("done") and not m.get("skip")
+
+
+def copy_run(h, log, run, progress):
+    """Do every copy of a run that is still to do. Each by posts.copy_checked; the same bytes already in the folder
+    under ANY name are "already there" (nothing copied twice); a name taken by a different file is left alone and
+    the new one comes in under a free name; a copy that does not match is set aside and named.
+    Returns (copied now, already there, [names that went wrong], [names whose original could not be reached])."""
+    content = h / posts.CONTENT_NAME
+    kit = content / run["kit"]
+    aside = kit / ".kit" / "copies-set-aside"
+    moves = run["moves"]
+    copied = there = 0
+    bad, gone = [], []
+    have, vault_state = _Have(), {}
+    progress(done=sum(1 for m in moves if m.get("done")), of=len(moves))
+    if os.environ.get(STOP_FOR_TESTS) == "0":
+        os._exit(9)                     # a test's own hard stop before the first byte: the plan must already be in the log
+    for i, m in enumerate(moves, 1):
+        into = kit / m["into"]
+        if m.get("skip"):
+            continue
+        if m.get("done") and (m.get("in_shoot") or _listed(_listing(into), m["dst"]) is not None):
+            continue
+        src = Path(m["src"])
+        try:
+            ok = src.is_file()
+        except OSError:
+            ok = False
+        if not ok:
+            gone.append(Path(m["src"]).name if m.get("from") == "picked" else Path(m["dst"]).name)
+            m["gone"] = True
+            m["done"] = False
+            continue
+        m.pop("gone", None)
+        try:
+            into.mkdir(parents=True, exist_ok=True)
+            got = None
+            member = _vault_has(kit, vault_state, src, m["dst"]) if (run.get("mode") == "vault" and m["into"] == "Photos") else None
+            same = None if member else have.same(into, src)
+            if member:
+                m["in_shoot"], m["there"] = member, True    # the vault has it from that shoot's post kit: not copied again
+                got = _sha_file(src)
+            elif same is not None:
+                m["dst"], m["there"] = same, True           # the same bytes are in already, under this name: nothing copied twice
+                got = have.sha.get(str(into / same)) or _sha_file(src)
+            else:
+                spelled = _listed(_listing(into), m["dst"])
+                if spelled is not None:                     # the name is taken by a different file: left alone; a free name
+                    m["dst"] = new_shoot._free_name(m["dst"], _listing(into))
+                    write_log(h, log)
+                got = posts.copy_checked(src, into / m["dst"], aside=aside)
+                if got is not None:
+                    have.landed(into, m["dst"], src.stat().st_size)
+        except new_shoot.Trouble as t:
+            raise Trouble(str(t))
+        except OSError as ex:
+            write_log(h, log)                   # still "copying", with what is done marked: the next run finishes it
+            n = sum(1 for x in moves if x.get("done"))
+            raise Trouble(OUR_WORDS["held"].format(why=posts.could_not(ex), n=n, of=len(moves)))
+        m["done"] = got is not None
+        if got:
+            m["sha256"] = got
+            if m.get("there"):
+                there += 1
+            else:
+                copied += 1
+        else:
+            bad.append(Path(m["dst"]).name)
+        if i % SAVE_EVERY == 0 or os.environ.get(STOP_FOR_TESTS):
+            write_log(h, log)
+        progress(done=sum(1 for x in moves if x.get("done")), of=len(moves))
+        _stop_for_tests(copied)
+    write_log(h, log)
+    return copied, there, bad, gone
+
+
+def _number(kit, mode):
+    """The kit's numbered list after photos came in: reel.py's (the one writer; numbers already given never move),
+    the vault's own way for the vault. A kit of the single-posts kind with no photo yet keeps a real, empty list
+    (one_video.py's), so its pages open on its videos alone."""
+    import kit as kit_mod
+    if mode == "vault":
+        import vault
+        try:
+            vault.relist(kit, quick=True)
+            return True
+        except vault.Trouble:
+            return True                         # another look is listing it right now: it will show
+    photos = kit / "Photos"
+    has = False
+    try:
+        has = any(p.is_file() and not p.name.startswith(".") and p.suffix.lower() in posts.PHOTO for p in photos.iterdir())
+    except OSError:
+        has = False
+    if not has:
+        hid = kit / ".kit"
+        if not (hid / "sheet.json").exists() and kit_mod.is_single(kit_mod.load_rec(kit)):
+            _write_whole(hid / "sheet.json", {"single": True, "folder": str(photos), "photos": [], "retired": []})
+        return True
+    try:
+        return kit_mod.sheet(kit, quick=True) == 0
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def _ensure_kit(content, run):
+    """A NEW post kit's folder and its record, made only once the run is in the log (the log first: a stop at any
+    moment leaves either nothing at all, or a line in the log the next run finishes from). Made again it changes
+    nothing; a folder of that name that this run did not make is never written into."""
+    import kit as kit_mod
+    kit = content / run["kit"]
+    if _listed(_listing(content), run["kit"]) is None:
+        kit = _make_kit_folder(content, run["kit"], run["id"])
+    elif _folder_run(kit) != run["id"]:
+        raise Trouble(OUR_WORDS["no_kit"])      # a folder of that name, and not the one this run made: never written into
+    try:
+        for sub in ("Photos", "Footage"):
+            (kit / sub).mkdir(exist_ok=True)
+        if not (kit / ".kit" / "kit.json").exists():
+            # the record at once, so the kit appears first (with a bar) while its photos come in
+            kit_mod.save_rec(kit, {"name": run.get("name") or run["kit"], "date": run.get("date") or _now()[:10], "folder": run["kit"],
+                                   "source": "box", "box_run": run["id"], "photos": [], "making": True, "made": _now()})
+    except OSError as ex:
+        raise Trouble(OUR_WORDS["held"].format(why=posts.could_not(ex), n=0, of=len(run["moves"])))
+    return kit
+
+
+def finish_run(h, log, run, progress=None):
+    """Copy what is still to copy, then make the kit ready: its record (no longer "making"), its numbered list,
+    and, for a single post, the page it was started for. Returns {"go", "copied", "there", "words"}.
+    What could not be reached (a drive unplugged, a file moved) is never passed over in silence: what is in is made
+    ready, the run stays in the log as "waiting", and Waiting is raised with the line that says how many are in and
+    which are not."""
+    import kit as kit_mod
+    progress = progress or (lambda **k: None)
+    content = h / posts.CONTENT_NAME
+    kit = content / run["kit"]
+    mode = run.get("mode")
+    if run.get("made_kit"):
+        kit = _ensure_kit(content, run)
+    try:
+        ok = kit.is_dir() and not kit.is_symlink()
+    except OSError:
+        ok = False
+    if not ok:
+        raise Trouble(OUR_WORDS["no_kit"])
+    pointed = None
+    if mode == "vault" and run.get("points"):
+        # My vault POINTS (lane V's door, vault.point): nothing copied, nothing moved; safe twice, so a run pressed
+        # again or finished after a cut-off points at nothing a second time
+        import vault
+        progress(state="working", words=OUR_WORDS["pointing"])
+        try:
+            pointed = vault.point([x["src"] for x in run["points"]], vault_kit=kit)
+        except vault.Trouble as t:
+            raise Trouble(str(t))
+        run["pointed"] = {"added": pointed.get("added", 0), "there": pointed.get("there", 0), "when": _now()}
+        write_log(h, log)
+    copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=OUR_WORDS["working"].format(
+        n=k["done"], of=k["of"]), **k))
+    moves = [m for m in run["moves"] if not m.get("skip")]
+    n_in = sum(1 for m in moves if m.get("done"))
+    progress(state="working", words=OUR_WORDS["numbering"], done=n_in, of=len(moves))
+    if run.get("made_kit") or mode == "add":
+        try:
+            in_kit = sorted(p.name for p in (kit / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")
+                            and not p.name.endswith(".studio-partial") and p.suffix.lower() in posts.PHOTO)
+        except OSError:
+            in_kit = None
+
+        def note(rec):
+            if in_kit is not None and not rec.get("photos_dir"):
+                rec["photos"] = in_kit
+            rec.pop("making", None)
+        kit_mod.update_rec(kit, note)
+    if mode == "add" and n_in and kit_mod.load_rec(kit).get("singles") is True:
+        # added from a single post's own page (the standing Single posts kit): the files join THAT single post.
+        # Noted before the list is made again, so a page that sees the new list already sees whose they are.
+        import single_posts
+        single_posts.added(kit, run)
+    numbered = _number(kit, mode)
+    go = ""
+    if mode == "single":
+        if n_in:
+            import single_posts
+            try:
+                go = single_posts.finish(kit, run)
+            except single_posts.Trouble as t:
+                if not gone:                    # (with something still to come, the line below says what is missing)
+                    raise Trouble(str(t))
+    elif mode == "kit":
+        make = (run.get("ask") or {}).get("make")
+        go = new_shoot.go(kit.name)[make] if make in MAKES else kit_page(kit.name)
+    elif mode == "vault":
+        go = new_shoot.vault_go(kit.name)["reel"] if (run.get("ask") or {}).get("make") == "reel" else kit_page(kit.name)
+    else:
+        go = kit_page(kit.name)
+    run["status"] = "problems" if bad else ("waiting" if gone else ("done" if numbered else "unnumbered"))
+    if bad:
+        run["problems"] = bad[:50]
+    run["finished"] = _now()
+    write_log(h, log)
+    _clear_staged(run)
+    if bad:
+        n = len(bad)
+        raise Trouble(OUR_WORDS["mismatch"].format(n=n, they="it's" if n == 1 else "they're", them="it" if n == 1 else "them"))
+    if gone:
+        if not n_in:
+            raise Waiting(OUR_WORDS["src_gone"].format(name=gone[0]))
+        shown = ", ".join(gone[:3]) + ("…" if len(gone) > 3 else "")
+        raise Waiting(OUR_WORDS["waiting_one" if len(gone) == 1 else "waiting_many"].format(n=n_in, of=len(moves), k=len(gone), names=shown))
+    if not numbered:
+        raise Trouble(OUR_WORDS["unnumbered"])
+    words = (OUR_WORDS["all_there"] if not copied and there else
+             OUR_WORDS["added_there"].format(n=copied, m=there) if there else OUR_WORDS["added"].format(n=copied))
+    if pointed is not None:     # the vault's own words for what it now points at; what was dragged in said after
+        words = str(pointed.get("words") or "") if not moves else (str(pointed.get("words") or "") + " " + words).strip()
+        copied, there = copied + int(pointed.get("added") or 0), there + int(pointed.get("there") or 0)
+    return {"go": go, "copied": copied, "there": there, "words": words, "kit": kit.name}
+
+
+def _clear_staged(run):
+    """Our own staged copy of a dragged file, once its copy is in the kit and checked: scratch, never an original.
+    Only a file inside this run's own tray's staged folder."""
+    d = tray_dir(run["id"]) / "staged"
+    for m in run["moves"]:
+        if m.get("from") != "dropped" or not m.get("done"):
+            continue
+        p = Path(m["src"])
+        try:
+            if p.parent == d and ITEM_ID.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+                p.unlink()
+        except OSError:
+            pass
+
+
+def _free(where):
+    """Room on the drive `where` is on, or None when the drive can't say. STUDIO_BOX_FREE_FOR_TESTS (only a test
+    sets it) is a pretend number of bytes, so "no room" can be tried without filling a drive."""
+    v = os.environ.get("STUDIO_BOX_FREE_FOR_TESTS")
+    if v and v.isdigit():
+        return int(v)
+    return this_computer.free_bytes(where)
+
+
+def _room(where, need):
+    free = _free(where)
+    if free is not None and need + ROOM_SPARE > free:
+        raise Trouble(OUR_WORDS["room"].format(need=_size(need), free=_size(free)))
+
+
+def start_run(tray, ask):
+    """From a tray and what was asked, the run: found again (a tray made twice), or planned and logged before a
+    byte is copied. Returns (the Assistant folder, the log, the run). Raises NeedsName before anything is made
+    when a new kit's name is taken; Trouble for every other stop."""
+    import kit as kit_mod
+    mode = tray["mode"]
+    ticked = set(ask.get("ticked") or [])
+    items = [it for it in tray["items"] if it["id"] in ticked and it.get("ready") and isinstance(it.get("src"), str)]
+    if not items:
+        raise Trouble(OUR_WORDS["need_any"])
+    if mode == "kit" and KIT_NEEDS_PHOTO and not any(it["kind"] == "photo" for it in items):
+        raise Trouble(OUR_WORDS["need_photo"])
+    h, there = new_shoot.where_home()
+    if there:
+        log = read_log(h)
+        run = next((r for r in log["runs"] if r["id"] == tray["id"]), None)
+    else:
+        log, run = {"runs": []}, None
+    # My vault points at what was chosen where it is (her v35, section 4): only what was dragged in is copied
+    points = [it for it in items if it.get("from") == "picked"] if (mode == "vault" and VAULT_POINTS) else []
+    if points:
+        items = [it for it in items if it.get("from") != "picked"]
+    done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
+    need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before)
+    _room(h if there else h.parent, need)
+    if run is None and mode == "kit":
+        # the name is settled before anything at all is made: an Assistant folder, a kit, a line in the log
+        content = h / posts.CONTENT_NAME
+        when = photo_date([it["src"] for it in items if it["kind"] == "photo"] or [it["src"] for it in items])
+        name, folder = kit_folder_for(ask.get("name"), when, content)
+        if this_computer.WINDOWS and kit_mod._kit_too_long(content / folder):
+            raise Trouble(OUR_WORDS["too_deep"])
+    h, made_home = new_shoot.ensure_home()
+    if made_home:
+        say(f"Made \"{posts.HOME_NAME}\" at {h} for their posts.")
+        log = read_log(h)
+    content = h / posts.CONTENT_NAME
+    content.mkdir(parents=True, exist_ok=True)
+    kind = ask.get("kind")
+    if run is None:
+        run = {"id": tray["id"], "mode": mode, "started": _now(), "status": "copying", "moves": [],
+               "ask": {"make": ask.get("make"), "kind": kind, "piece": tray.get("piece")}}
+        if mode == "kit":
+            # only the name is settled here: the folder and its record are made by finish_run (_ensure_kit), AFTER
+            # the run is in the log, so a stop in between never leaves a half-made kit the log knows nothing of
+            kit = content / folder
+            run.update(kit=folder, name=name, date=when[:10], made_kit=True)
+        elif mode == "add":
+            kit = _existing_kit(tray.get("kit"))
+            if kit is None or kit_mod.is_vault(kit_mod.load_rec(kit)):
+                raise Trouble(OUR_WORDS["no_kit"])
+            no = add_refusal(kit)
+            if no:
+                raise Trouble(no)
+            run.update(kit=kit.name, name=str(kit_mod.load_rec(kit).get("name") or kit.name))
+        elif mode == "vault":
+            import vault
+            try:
+                kit, _made = vault.ensure()
+            except vault.Trouble as t:
+                raise Trouble(str(t))
+            run.update(kit=kit.name, name=str(kit_mod.load_rec(kit).get("name") or kit.name))
+        else:
+            import single_posts
+            kit = single_posts.standing_kit(kind)
+            run.update(kit=kit.name, name=single_posts.WORDS["h1_plain"])
+        log["runs"].append(run)
+    else:
+        run["status"] = "copying"
+        run["again"] = _now()
+        kit = content / run["kit"]
+        for m in run["moves"]:
+            # pressed again: a line still to copy that they have since unticked is passed over (so a photo that is
+            # really gone can be let go of); ticked again, it is tried again
+            if not m.get("done"):
+                if m.get("item") in ticked:
+                    m.pop("skip", None)
+                else:
+                    m["skip"] = True
+    if points:      # in the log with the plan, before anything is written: what the vault will point at (never copied)
+        have = {x.get("item") for x in run.get("points") or []}
+        run["points"] = list(run.get("points") or []) + [{"item": it["id"], "src": it["src"], "kind": it["kind"]} for it in points if it["id"] not in have]
+    dirs = target_dirs(kit, mode, (run.get("ask") or {}).get("kind"))
+    _plan_moves(run, items, kit, dirs)
+    write_log(h, log)                           # the plan first, before a byte is copied
+    return h, log, run
+
+
+def _reachable_now(run):
+    """Has anything this run is waiting for come back (its drive plugged in again, the file put back)?"""
+    for m in run["moves"]:
+        if _todo(m):
+            try:
+                if Path(m["src"]).is_file():
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _too_old(run):
+    try:
+        return time.time() - datetime.fromisoformat(str(run.get("started"))).timestamp() > WAIT_KEEP
+    except (TypeError, ValueError):
+        return False
+
+
+def finish_unfinished(but=None):
+    """A run that was cut off (the computer went off, the job was killed) is finished by the next: every copy that
+    still can be made is made, its kit is made ready and no longer marked as being made. A run whose originals
+    can't be reached right now (their drive is unplugged) is NOT given up: what is in is made ready, the run stays
+    "waiting", and every later run looks again; only after WAIT_KEEP is it let go ("problems": what is in is in).
+    A run whose job is still alive is left to it. Returns how many runs were finished. Never raises for one run's
+    trouble."""
+    import kit as kit_mod
+    h = _assistant_home()
+    if h is None:
+        return 0
+    try:
+        log = read_log(h)
+    except Trouble:
+        return 0
+    n = 0
+    for run in log["runs"]:
+        if run.get("status") not in UNFINISHED or run["id"] == but:
+            continue
+        j = _json(job_path(run["id"])) if tray_ok(run["id"]) else {}
+        if j.get("state") == "working" and new_shoot._alive(j.get("pid")) is not False and j.get("pid") != os.getpid():
+            continue
+        if run["status"] == "waiting" and not _reachable_now(run):
+            if _too_old(run):
+                run["status"] = "problems"      # let go of after WAIT_KEEP; what is in is in
+                try:
+                    write_log(h, log)
+                except Trouble:
+                    pass
+            continue
+        try:
+            out = finish_run(h, log, run)
+            if tray_ok(run["id"]) and tray_dir(run["id"]).is_dir():
+                job_write(run["id"], state="done", words=out["words"], kit=out["kit"], go=out["go"], name=run.get("name") or "",
+                          done=len(run["moves"]), of=len(run["moves"]))
+            n += 1
+        except Trouble as t:
+            say(f"A run that was cut off ({run['kit']}) could not be finished yet: {t}")
+            # It stays in the log as it is ("copying" or "waiting") and is tried again by the next run; the kit it
+            # was making is not left marked as being made (what is in is in, each one checked).
+            try:
+                if run.get("status") in UNFINISHED and _too_old(run):
+                    run["status"] = "problems"
+                    run["finished"] = _now()
+                    write_log(h, log)
+                if run.get("made_kit") and (h / posts.CONTENT_NAME / run["kit"] / ".kit" / "kit.json").exists() \
+                        and _folder_run(h / posts.CONTENT_NAME / run["kit"]) == run["id"]:
+                    kit_mod.update_rec(h / posts.CONTENT_NAME / run["kit"], lambda rec: rec.pop("making", None))
+            except (Trouble, OSError, ValueError):
+                pass
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            say(f"A run that was cut off ({run['kit']}) could not be finished: {e.__class__.__name__}")
+    return n
+
+
+def run_job(tid):
+    """`job <tray>`: the page server's detached run. One at a time (a lock); every line the page sees is in the
+    tray's job record. A name that is taken leaves the job "taken" with nothing made (exit 4)."""
+    import kit as kit_mod
+    HOME.mkdir(parents=True, exist_ok=True)
+    tray = tray_load(tid)
+    if tray is None or not isinstance(tray.get("ask"), dict):
+        say("STOP: no such tray.")
+        return 2
+    name = str((tray.get("ask") or {}).get("name") or "")
+    with kit_mod._held(LOCK, 600.0) as got:
+        if got is False:
+            job_write(tid, state="stopped", words=OUR_WORDS["busy"], name=name)
+            say("Something else is being copied in right now.")
+            return 3
+        job_write(tid, state="working", words=OUR_WORDS["starting"], done=0, of=0, name=name)
+        try:
+            finish_unfinished(but=tid)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (an older run's trouble never stops this one)
+            say(f"(could not look for runs that were cut off: {e.__class__.__name__})")
+        kit_name = [None]
+        run = None
+
+        def progress(**k):
+            job_write(tid, name=name, kit=kit_name[0], **k)
+
+        def counts():
+            moves = [m for m in (run or {}).get("moves", []) if not m.get("skip")]
+            return {"done": sum(1 for m in moves if m.get("done")), "of": len(moves)}
+        try:
+            h, log, run = start_run(tray, tray["ask"])
+            kit_name[0] = run["kit"]
+            name = run.get("name") or name
+            progress(state="working", words=OUR_WORDS["working"].format(n=0, of=len(run["moves"])), done=0, of=len(run["moves"]))
+            out = finish_run(h, log, run, progress)
+        except NeedsName as t:
+            job_write(tid, state="taken", words=str(t), name=name)
+            say("NAME TAKEN: " + str(t))
+            return 4
+        except (Trouble, new_shoot.Trouble) as t:
+            job_write(tid, state="stopped", words=str(t), name=name, kit=kit_name[0], **counts())
+            say("STOP: " + str(t))
+            return 1
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            job_write(tid, state="stopped", words=OUR_WORDS["stopped"], name=name, kit=kit_name[0], **counts())
+            say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
+            return 1
+        words = OUR_WORDS["opening"] if tray["mode"] in ("kit", "single") else out["words"]
+        job_write(tid, state="done", words=words, kit=out["kit"], go=out["go"], name=name, **counts())
+        say(f"Done: {out['kit']} ({out['copied']} {'added' if tray['mode'] == 'vault' else 'copied'}, {out['there']} already there)")
+        return 0
+
+
+# ---------------------------------------------------------------- what the box says for each mode
+
+def box_facts(tray):
+    """The words that depend on the mode and the kit, for the page: the title (markup of ours: an <em> round the
+    accent word, the kit's name escaped), the lede, the button."""
+    import html
+    mode = tray["mode"]
+    out = {"talking_ok": not this_computer.WINDOWS, "pc": bool(this_computer.WINDOWS)}
+    if mode == "add":
+        import kit as kit_mod
+        kit = _existing_kit(tray.get("kit"))
+        name = str(kit_mod.load_rec(kit).get("name") or kit.name) if kit is not None else ""
+        out.update(title=OUR_WORDS["add_title"].format(name=html.escape(name)), lede=OUR_WORDS["add_lede"], go=OUR_WORDS["add_go"])
+    elif mode == "vault":
+        out.update(title=OUR_WORDS["vault_title"], lede=OUR_WORDS["vault_lede"], go=OUR_WORDS["vault_go"])
+    elif mode == "single":
+        out.update(title=WORDS["single_title"], lede=WORDS["single_lede"], go=WORDS["start"])
+    else:
+        out.update(title=WORDS["kit_title"], lede=WORDS["kit_lede"], go=WORDS["kit_go"])
+    return out
+
+
+# What each kind of single post needs ticked (ours, theirs to confirm): a reel of just photos, a carousel and
+# stories are made of photos; a talking reel and B-roll of a video; behind the scenes of either.
+NEEDS = {"photos": "photo", "bts": "any", "talking": "video", "broll": "video", "carousel": "photo", "stories": "photo"}
+SINGLE_KINDS = tuple(NEEDS)
+
+
+def needs_line(kind, items):
+    """The line that says what a single post of this kind still needs, or "" when it has it."""
+    want = NEEDS.get(kind)
+    kinds = {it["kind"] for it in items}
+    what = WORDS["m_" + kind]
+    if want == "photo" and "photo" not in kinds:
+        return OUR_WORDS["need_photos"].format(what=what)
+    if want == "video" and "video" not in kinds:
+        return OUR_WORDS["need_video"].format(what=what)
+    return ""
+
+
+# ---------------------------------------------------------------- the routes
+
+GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover")
+POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open")
+
+
+def _send(handler, obj, code=200):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    _send_bytes(handler, body, "application/json; charset=utf-8", code)
+
+
+def _send_bytes(handler, body, ctype, code=200, cache="no-store"):
+    try:
+        handler.send_response(code)
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Cache-Control", cache)
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+
+
+def _cross_site(handler):
+    return (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+
+
+def _one(q, key):
+    v = q.get(key, [""])
+    return v[0] if v else ""
+
+
+def thumb_bytes(tid, iid):
+    """A small JPEG of one chosen photo (made once, in the tray's own thumbs folder), or None. Photos only."""
+    if not tray_ok(tid) or not isinstance(iid, str) or not ITEM_ID.fullmatch(iid):
+        return None
+    tray = tray_load(tid)
+    it = next((x for x in (tray or {}).get("items", []) if x["id"] == iid), None) if tray else None
+    if it is None or it["kind"] != "photo" or not it.get("ready") or not isinstance(it.get("src"), str):
+        return None
+    out = tray_dir(tid) / "thumbs" / (iid + ".jpg")
+    try:
+        if not out.is_file():
+            import pictures
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_name(f".{iid}.{os.getpid()}.{threading.get_ident()}.jpg")
+            if not pictures.make_jpeg(Path(it["src"]), tmp, THUMB):
+                try:
+                    tmp.unlink()            # our own scratch picture
+                except OSError:
+                    pass
+                return None
+            this_computer.replace(tmp, out)
+        data = out.read_bytes()
+    except (OSError, Exception):  # noqa: BLE001  (a picture is a nicety, never a stop)
+        return None
+    return data if data[:2] == b"\xff\xd8" else None
+
+
+def handle_get(handler, path, query):
+    import arrange
+    try:
+        if not arrange.our_host(handler) or _cross_site(handler):
+            return _send(handler, {"ok": False}, 403)
+        q = parse_qs(query or "", keep_blank_values=True)
+        if path == "/box.js":
+            import new_kit_box_js
+            return _send_bytes(handler, new_kit_box_js.script().encode("utf-8"), "text/javascript; charset=utf-8")
+        if path == "/box-thumb":
+            data = thumb_bytes(_one(q, "tray"), _one(q, "id"))
+            if data is None:
+                return _send(handler, {"ok": False}, 404)
+            return _send_bytes(handler, data, "image/jpeg", cache="private, max-age=3600")
+        if path == "/box-status":
+            tid = _one(q, "tray")
+            if not tid:
+                return _send(handler, {"ok": True, "making": making()})
+            if not tray_ok(tid):
+                return _send(handler, {"ok": False}, 404)
+            return _send(handler, dict(job(tid), ok=True))
+        if path in ("/single-posts", "/single-posts-data", "/single-cover"):
+            import single_posts
+            return single_posts.handle_get(handler, path, q)
+        return _send(handler, {"ok": False}, 404)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        _log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+
+
+def _start_job(tid):
+    """`new_kit_box.py job <tray>`, detached so it outlives this request (and the page server)."""
+    logs = HOME / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "box.log", "ab") as out:
+        p = this_computer.popen_detached([sys.executable, str(HERE / "new_kit_box.py"), "job", tid],
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+    d = _json(job_path(tid))
+    if d.get("state") == "working" and not d.get("of"):
+        try:
+            _write_whole(job_path(tid), dict(d, pid=p.pid))     # so a job that died before its first line reads as stopped
+        except OSError:
+            pass
+    return p
+
+
+def _post_drop(handler, query):
+    import arrange
+    refused = arrange.guard(handler, "application/octet-stream", CHUNK_CAP, "/box-drop")
+    if refused is None and _cross_site(handler):
+        refused = (403, arrange.NOT_UNDERSTOOD)
+    if refused:
+        arrange._drain(handler)
+        return _send(handler, {"ok": False, "words": refused[1]}, refused[0])
+    q = parse_qs(query or "", keep_blank_values=True)
+    tid, iid, at, sha = _one(q, "tray"), _one(q, "id"), _one(q, "at"), _one(q, "sha")
+    n = int(handler.headers.get("Content-Length"))
+    if not tray_ok(tid) or not ITEM_ID.fullmatch(iid) or not re.fullmatch(r"[0-9]{1,12}", at) or not SHA.fullmatch(sha):
+        arrange._drain(handler)
+        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+    code, out = drop_piece(tid, iid, int(at), sha, handler.rfile, n)
+    return _send(handler, out, code)
+
+
+def handle_post(handler, path, query):
+    import arrange
+    try:
+        if path == "/box-drop":
+            return _post_drop(handler, query)
+        if path in ("/single-rename", "/single-open"):
+            import single_posts
+            return single_posts.handle_post(handler, path, query)
+        refused = arrange.guard(handler, "application/json", POST_CAP, path)
+        if refused is None and _cross_site(handler):
+            refused = (403, arrange.NOT_UNDERSTOOD)
+        if refused:
+            arrange._drain(handler)
+            return _send(handler, {"ok": False, "words": refused[1]}, refused[0])
+        n = int(handler.headers.get("Content-Length"))
+        try:
+            body = json.loads(handler.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        if not isinstance(body, dict):
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+
+        if path == "/box-open":
+            mode = body.get("mode")
+            if mode not in MODES or set(body) - {"mode", "kit", "tray", "piece"} or ("piece" in body and mode != "add"):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if "tray" in body:
+                # the two "switch" links (her section 3): the same tray, with what is in it, as the other kind of box.
+                # Only between a new post kit and a single post, and never once its copy has started.
+                both = ("kit", "single")
+                with _TRAY:
+                    tray = tray_load(body["tray"])
+                    if tray is None:
+                        return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
+                    if mode not in both or tray["mode"] not in both or "kit" in body or isinstance(tray.get("ask"), dict):
+                        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+                    tray["mode"] = mode
+                    tray_save(tray)
+                return _send(handler, dict(tray_for_page(tray), **box_facts(tray)))
+            kit_name = piece = None
+            if mode == "add":
+                kit = _existing_kit(body.get("kit"))
+                if kit is None:
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["no_kit"]})
+                import kit as kit_mod
+                if kit_mod.is_vault(kit_mod.load_rec(kit)):
+                    mode = "vault"              # the vault's own page asked: the same box, in the vault's words
+                else:
+                    no = add_refusal(kit)
+                    if no:
+                        return _send(handler, {"ok": False, "words": no, "elsewhere": no == OUR_WORDS["kit_elsewhere"]})
+                    kit_name = kit.name
+                    if kit_mod.load_rec(kit).get("singles") is True:
+                        # the standing Single posts kit: whose page asked, settled NOW (the single post that is open
+                        # on that page), so what comes in joins that single post and no other
+                        import single_posts
+                        piece = single_posts.piece_now(kit, body.get("piece"))
+                        if piece is None:
+                            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            elif "kit" in body:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            with _TRAY:
+                tray = tray_new(mode, kit_name)
+                if piece:
+                    tray["piece"] = piece
+                    tray_save(tray)
+            return _send(handler, dict(tray_for_page(tray), **box_facts(tray)))
+
+        tid = body.get("tray")
+        with _TRAY:
+            tray = tray_load(tid)
+        if tray is None:
+            return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
+
+        if path == "/box-choose":
+            what = body.get("what")
+            if what not in ("photos", "folder") or set(body) != {"tray", "what"} or (what == "folder" and tray["mode"] == "single"):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if not _PICKING.acquire(blocking=False):
+                return _send(handler, {"ok": False, "words": OUR_WORDS["picking_busy"]})
+            try:
+                if what == "photos":
+                    got, why = this_computer.pick_files(OUR_WORDS["picking_photos_pc" if this_computer.WINDOWS else "picking_photos"],
+                                                        tuple(e.lstrip(".") for e in PHOTO_EXTS + VIDEO_EXTS))
+                else:
+                    got, why = this_computer.pick_folder("Pick the folder with your finished photos and videos. The Assistant copies them; nothing is moved.")
+            finally:
+                _PICKING.release()
+            if not got:
+                if why == "cancelled":
+                    return _send(handler, {"ok": False, "cancelled": True, "words": ""})
+                return _send(handler, {"ok": False, "words": OUR_WORDS["no_window"]})
+            with _TRAY:
+                tray = tray_load(tid)           # the tray as it is now (a drop may have landed while the window was open)
+                if tray is None:
+                    return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
+                before = len(tray["items"])
+                if what == "photos":
+                    note = add_paths(tray, got)
+                    if len(tray["items"]) == before and not note:
+                        note = ""
+                    if not tray.get("suggest") and len(got) == 1 and len(tray["items"]) - before == 1:
+                        tray["suggest"] = new_shoot.typed_name(Path(got[0]).stem)   # hers: one file names the kit
+                else:
+                    folder = Path(got).expanduser()
+                    try:
+                        folder = folder.resolve()
+                        ok = folder.is_dir()
+                    except (OSError, RuntimeError):
+                        ok = False
+                    h = _assistant_home()
+                    if not ok:
+                        return _send(handler, {"ok": False, "words": new_shoot.WORDS["no_folder"]})
+                    if h is not None and (new_shoot._inside(folder, h / posts.CONTENT_NAME) or new_shoot._inside(folder, h / ".studio")):
+                        return _send(handler, {"ok": False, "words": new_shoot.WORDS["inside"]})
+                    if h is not None and new_shoot._inside(h, folder):
+                        return _send(handler, {"ok": False, "words": new_shoot.WORDS["holds"]})
+                    use, left = folder_files(folder)
+                    if not use:
+                        return _send(handler, {"ok": False, "words": OUR_WORDS["none_in_folder"]})
+                    note = add_paths(tray, [folder / r for r in use], base=folder)
+                    if left:
+                        # what the folder holds that is not a finished photo or a video is NAMED, and left where it is
+                        names = [Path(r).name for r in left]
+                        shown = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
+                        note = (OUR_WORDS["left_folder"].format(n=len(names), they="it is" if len(names) == 1 else "they are", names=shown)
+                                + (" " + note if note else ""))
+                    tray["suggest"] = suggest_name(folder.name) or tray.get("suggest") or ""
+                tray_save(tray)
+                return _send(handler, tray_for_page(tray, note))
+
+        if path == "/box-drop-start":
+            if set(body) != {"tray", "name", "size"}:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            with _TRAY:
+                tray = tray_load(tid)
+                if tray is None:
+                    return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
+                iid, why = drop_start(tray, body.get("name"), body.get("size"))
+            if iid is None:
+                return _send(handler, {"ok": False, "words": why})
+            return _send(handler, {"ok": True, "id": iid, "chunk": CHUNK, "kind": kind_of(clean_file_name(body.get("name")))})
+
+        if path == "/box-make":
+            if set(body) - {"tray", "ticked", "name", "make", "kind"}:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            ticked = body.get("ticked")
+            if (not isinstance(ticked, list) or len(ticked) > TRAY_MOST
+                    or not all(isinstance(t, str) and ITEM_ID.fullmatch(t) for t in ticked)):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            name, make, kind = body.get("name"), body.get("make"), body.get("kind")
+            mode = tray["mode"]
+            if (name is not None and (not isinstance(name, str) or len(name) > 200)) or (make is not None and make not in MAKES):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if (mode == "single") != (kind is not None) or (kind is not None and kind not in SINGLE_KINDS):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            now = job(tid)
+            if now["state"] == "working":
+                return _send(handler, {"ok": True, "state": "working", "words": now["words"]})
+            if any(it.get("from") == "dropped" and not it.get("ready") and it["id"] in set(ticked) for it in tray["items"]):
+                return _send(handler, {"ok": False, "words": OUR_WORDS["wait_uploads"]})
+            items = [it for it in tray["items"] if it["id"] in set(ticked) and it.get("ready")]
+            if not items:
+                return _send(handler, {"ok": False, "words": OUR_WORDS["need_any"]})
+            if mode == "kit":
+                if KIT_NEEDS_PHOTO and not any(it["kind"] == "photo" for it in items):
+                    return _send(handler, {"ok": False, "why": "single", "words": OUR_WORDS["need_photo"]})
+                if not new_shoot.typed_name(name or ""):
+                    return _send(handler, {"ok": False, "state": "taken", "words": OUR_WORDS["name_first"]})
+            if mode == "single":
+                if kind == "talking" and this_computer.WINDOWS:
+                    return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
+                line = needs_line(kind, items)
+                if line:
+                    return _send(handler, {"ok": False, "words": line})
+            with _TRAY:
+                tray = tray_load(tid)
+                if tray is None:
+                    return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
+                tray["ask"] = {"ticked": ticked, "name": name, "make": make, "kind": kind}
+                tray_save(tray)
+                job_write(tid, state="working", words=OUR_WORDS["starting"], done=0, of=0, name=str(name or ""))
+                try:
+                    _start_job(tid)
+                except OSError as e:
+                    _log(f"couldn't start the copy ({e.__class__.__name__})")
+                    job_write(tid, state="stopped", words=OUR_WORDS["didnt"])
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]})
+            return _send(handler, {"ok": True, "state": "working", "words": OUR_WORDS["starting"]})
+
+        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        _log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+
+
+def script_tag():
+    """What a page puts in its markup to have the box: then it calls open_new_kit_box({...})."""
+    return "<script src='/box.js'></script>"
+
+
+# ---------------------------------------------------------------- the chat's way
+
+def _tray_from_paths(mode, kit_name, paths):
+    """A tray filled from files and folders named in the chat. (tray, or None when nothing usable was named)."""
+    tray = tray_new(mode, kit_name)
+    files, left = [], 0
+    for p in paths:
+        p = Path(p).expanduser()
+        if p.is_dir():
+            use, lf = folder_files(p.resolve())
+            files += [p.resolve() / r for r in use]
+            left += len(lf)
+        else:
+            files.append(p)
+    note = add_paths(tray, files)
+    if note:
+        say(note)
+    if left:
+        say(f"{left} left where they are (not finished photos or videos).")
+    if not tray["items"]:
+        say("STOP: " + OUR_WORDS["none_usable"])
+        _clear_tray(tray_dir(tray["id"]))
+        return None
+    return tray
+
+
+def _run_tray(tray, **ask):
+    tray["ask"] = dict({"ticked": [it["id"] for it in tray["items"]], "name": None, "make": None, "kind": None}, **ask)
+    tray_save(tray)
+    code = run_job(tray["id"])
+    j = job(tray["id"])
+    return code, j
+
+
+def cmd_add(kit_words, paths):
+    """new_kit_box.py add "<post kit>" <files or folders...>: the same checked copy, from the chat."""
+    import kit as kit_mod
+    try:
+        kit = kit_mod.find_kit(kit_words)
+    except SystemExit:
+        return 1
+    rec = kit_mod.load_rec(kit)
+    mode = "vault" if kit_mod.is_vault(rec) else "add"
+    if mode == "add":
+        no = add_refusal(kit)
+        if no:
+            say("STOP: " + no)
+            return 1
+    tray = _tray_from_paths(mode, kit.name if mode == "add" else None, paths)
+    if tray is None:
+        return 1
+    code, j = _run_tray(tray)
+    if code == 0:
+        say(j["words"])
+    return code
+
+
+def cmd_new(name, paths, make=None):
+    """new_kit_box.py new "<name>" <files or folders...> [--for reel|carousel|stories]: a new post kit, from the chat."""
+    tray = _tray_from_paths("kit", None, paths)
+    if tray is None:
+        return 1
+    code, j = _run_tray(tray, name=name, make=make)
+    if code == 0:
+        say(f"Post kit: {j.get('kit')}. Its page: {j.get('go')}")
+    return code
+
+
+def cmd_single(kind, paths):
+    """new_kit_box.py single <kind> <files...>: a single post, from the chat (Single posts, her v35 section 3)."""
+    if kind == "talking" and this_computer.WINDOWS:
+        say("STOP: " + this_computer.NO_TALKING_PC)
+        return 1
+    tray = _tray_from_paths("single", None, paths)
+    if tray is None:
+        return 1
+    line = needs_line(kind, tray["items"])
+    if line:
+        say("STOP: " + line)
+        _clear_tray(tray_dir(tray["id"]))
+        return 1
+    code, j = _run_tray(tray, kind=kind)
+    if code == 0:
+        say(f"Single post: in \"{j.get('kit')}\". Its page: {j.get('go')}")
+    return code
+
+
+def main():
+    this_computer.utf8_output()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    jb = sub.add_parser("job", help="the page server's detached copy of one tray")
+    jb.add_argument("tray")
+    ad = sub.add_parser("add", help="add photos and videos to a post kit (copied and checked, never moved)")
+    ad.add_argument("kit")
+    ad.add_argument("paths", nargs="+")
+    nw = sub.add_parser("new", help="a new post kit from photos, videos or folders (copied and checked, never moved)")
+    nw.add_argument("name")
+    nw.add_argument("paths", nargs="+")
+    nw.add_argument("--for", dest="make", choices=MAKES, help="the page to name at the end (else the post kit's own)")
+    sg = sub.add_parser("single", help="a single post from a video or a few photos, with no shoot (Single posts)")
+    sg.add_argument("kind", choices=SINGLE_KINDS, help="photos: a reel of just photos; bts: behind the scenes; talking: talking to camera; broll; carousel; stories")
+    sg.add_argument("paths", nargs="+")
+    sub.add_parser("finish", help="finish any run that was cut off")
+    a = ap.parse_args()
+    if a.cmd == "job":
+        if not tray_ok(a.tray):
+            say("STOP: no such tray.")
+            return 2
+        return run_job(a.tray)
+    if a.cmd == "add":
+        return cmd_add(a.kit, a.paths)
+    if a.cmd == "new":
+        return cmd_new(a.name, a.paths, a.make)
+    if a.cmd == "single":
+        return cmd_single(a.kind, a.paths)
+    import kit as kit_mod
+    HOME.mkdir(parents=True, exist_ok=True)
+    with kit_mod._held(LOCK, 5.0) as got:
+        if got is False:
+            say("STOP: " + OUR_WORDS["busy"])
+            return 3
+        n = finish_unfinished()
+    left = still_waiting()
+    if n:
+        say(f"Finished {n} run{'s' if n != 1 else ''} that had been cut off.")
+    if left:
+        say(f"Still waiting, not given up: {len(left)} ({', '.join(left[:5])}). What they chose can't be reached right now; "
+            "when its drive is plugged in, run this again or press the button again.")
+    if not n and not left:
+        say("Nothing was cut off.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

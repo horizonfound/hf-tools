@@ -47,6 +47,12 @@ OFFERED_BEFORE = [
     ("{shoot}, {date}", "%b %-d %Y"),
 ]
 NAMING_SINCE = 9   # the version whose naming a Studio File has been brought to (so a later choice is never undone)
+# How photos are named when they are backed up (Nicole, v35 section 7 item 8: "we shouldn't be renaming the photo
+# names... it should back up just the regular file names"): "original" keeps the camera's own names; "shoot" is the
+# earlier way (Smith_0001_IMG_4471.CR2), kept for a photographer who asked for it in the chat
+# (`studio_file.py set --file-names shoot`, which marks the choice as theirs: "file_names_chosen").
+FILE_NAMES_DEFAULT = "original"
+FILES_SINCE = 12   # the version whose photo naming a Studio File has been brought to ("files_since": never switched twice)
 
 # date spellings a photographer might use in a folder name, most specific first
 DATE_FORMS = [
@@ -88,13 +94,39 @@ def newer_naming(sf):
     return True
 
 
+def camera_names(naming=None):
+    """Do photos keep the camera's own names when they are backed up? `naming` is a Studio File's naming (read
+    afresh when left out). The one place that knows the default, so no script spells it out for itself."""
+    if naming is None:
+        naming = load().get("naming") or {}
+    return (naming or {}).get("file_names", FILE_NAMES_DEFAULT) == "original"
+
+
+def newer_file_names(sf):
+    """Bring a Studio File's photo naming to today's, once. True when something changed. Until version 12 every
+    setup wrote "shoot" by itself (nobody was asked), so a file still saying "shoot" with no mark that the
+    photographer chose it switches to the camera's own names for its NEXT backups; one they set in the chat since
+    (`set --file-names shoot` marks "file_names_chosen") is left exactly as it is. Either way the file is marked,
+    so it is never switched again. Photos already on a drive are never renamed by this."""
+    n = sf.get("naming")
+    if not isinstance(n, dict) or n.get("files_since"):
+        return False
+    if n.get("file_names") == "shoot" and not n.get("file_names_chosen"):
+        n["file_names"] = FILE_NAMES_DEFAULT
+        sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
+                                           "Photos from new backups keep the camera's own names. "
+                                           "Photos already on your drive keep the names they have."})
+    n["files_since"] = FILES_SINCE
+    return True
+
+
 def load():
     if JSON.exists():
         try:
             sf = json.loads(JSON.read_text(encoding="utf-8"))
         except ValueError:
             return {}
-        if isinstance(sf, dict) and newer_naming(sf):
+        if isinstance(sf, dict) and (newer_naming(sf) | newer_file_names(sf)):
             try:
                 save(sf)
             except OSError:
@@ -108,6 +140,8 @@ def save(sf):
     sf["updated"] = datetime.now().isoformat(timespec="seconds")
     if isinstance(sf.get("naming"), dict) and sf["naming"].get("folder_pattern"):
         sf["naming"].setdefault("since", NAMING_SINCE)
+    if isinstance(sf.get("naming"), dict) and sf["naming"].get("file_names"):
+        sf["naming"].setdefault("files_since", FILES_SINCE)     # written today: today's rule, never switched later
     JSON.write_text(json.dumps(sf, indent=1, ensure_ascii=False), encoding="utf-8")
     MD.write_text(as_markdown(sf), encoding="utf-8")
 
@@ -134,7 +168,7 @@ def as_markdown(sf):
                   + (f", learned from your example `{n['example']}`" if n.get("example") else "")]
     else:
         lines += ["- Shoot folders: (not set)"]
-    lines += [f"- Photos: {'keep their original frame names' if n.get('file_names', 'shoot') == 'original' else 'take the shoot name and a running number, with the original frame name kept at the end'}",
+    lines += [f"- Photos: {'keep the names your camera gave them' if camera_names(n) else 'take the shoot name and a running number, with the original frame name kept at the end'}",
               ]
     # Notes to clients are no longer written with a backup (Nicole and Dustin, Nov 23), so nothing about them is
     # shown unless this photographer had set up how they write before; that is kept, never thrown away.
@@ -623,7 +657,7 @@ def set_backup_place(place, source=None, need=None, computer=False):
     if not named:                            # only when no naming is on file (as the first backup's own choice)
         n.update(OFFERED[0])
         n.pop("example", None)
-        n.setdefault("file_names", "shoot")
+        n.setdefault("file_names", FILE_NAMES_DEFAULT)
     sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
                                        f"Backups go into {place_words(d['session'])}: picked on the home page."})
     save(sf)
@@ -642,7 +676,7 @@ def set_offered(n):
         return False
     now.update(way)
     now.pop("example", None)
-    now.setdefault("file_names", "shoot")
+    now.setdefault("file_names", FILE_NAMES_DEFAULT)
     save(sf)
     return True
 
@@ -731,7 +765,7 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
     if not n.get("folder_pattern"):          # only when no naming is on file
         n.update(OFFERED[0])
         n.pop("example", None)
-        n.setdefault("file_names", "shoot")
+        n.setdefault("file_names", FILE_NAMES_DEFAULT)
     sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note": note or
                                        f"Photos go onto {name}, {where}: chosen by itself on the first backup."})
     save(sf)
@@ -830,7 +864,7 @@ def glance(sf=None):
             label = None
     if label:
         lines.append((f"Folders named like \u201c{label}\u201d", f"folders like \u201c{label}\u201d"))
-    if naming.get("file_names", "shoot") == "original":
+    if camera_names(naming):
         lines.append(("Photos keep the camera's own names", "photos keep the camera's names"))
     else:
         lines.append(("Photos named after the shoot, with the camera's number kept", "photos named after the shoot"))
@@ -989,6 +1023,8 @@ def main():
         n["date_format"] = a.date_format
     if a.file_names:
         n["file_names"] = a.file_names
+        n["file_names_chosen"] = True      # said by the photographer (in the chat): never switched by a later version
+        n["files_since"] = FILES_SINCE
     save(sf)
     print(as_markdown(sf))
 

@@ -11,6 +11,11 @@ Its numbered list (.kit/sheet.json) is REFERENCES. Each row is the usual n, file
     src   that post kit's own number for the photo (for the vault's own photos: the same as n)
 No photo is copied to be in the vault. THE VAULT ONLY READS OTHER POST KITS: nothing here writes into one.
 
+SINCE v35 (Nicole, Dec 1: "that's the way Lightroom is") ADDING TO THE VAULT POINTS AT FILES WHERE THEY ARE and
+copies nothing (vault_points.py: the record, where a file is right now, the full copy made only when it is used
+or when they press Keep a copy). A pointed photo is a row with kit "" and "pt": its id, numbered under
+"pt:<id>". Photos the vault COPIED in earlier versions stay the vault's own photos, exactly as they were.
+
 Numbers never move. .kit/vault.json keeps
     {"numbers": {"<kit folder>#<src>": n, "own:<file name>": n}, "next": N, "out": {"photos": {key: when}, ...},
      "from": what the list was made from}
@@ -26,11 +31,19 @@ This script is the one writer of the vault's list.
     python3 vault.py relist --sheets --only "12, 15, 20 to 24"
                                        sheets of those vault numbers only (a shortlist from `find`), 48 to a sheet
     python3 vault.py members           the post kits in it
-    python3 vault.py add "<folder>"    + Add a shoot: copy that folder's finished photos into the vault's own Photos
-                                       folder, each copy checked; the originals are only read. Twice copies nothing.
-                                       Exit 0 done, 1 a copy stopped, did not match or a file could not be read,
-                                       2 stop (also: another copy is running right now), 4 not a folder to add.
-                                       A photo the vault already has from a shoot's post kit is not copied again.
+    python3 vault.py add "<folder>"    + Add a shoot: POINT at that folder's finished photos and videos where they
+                                       are. Nothing is copied, nothing is moved. Twice adds nothing.
+                                       Exit 0 done, 1 a file could not be read, 2 stop, 4 not a folder to add.
+                                       A photo the vault already has from a shoot's post kit is not added again.
+    python3 vault.py add "<folder>" --copy
+                                       the way it was before v35: copy that folder's finished photos into the
+                                       vault's own Photos folder now, each copy checked (Keep a copy, for a whole
+                                       folder). Exit 1 also when a copy stopped or did not match.
+    python3 vault.py point <file> [<file> ...]
+                                       point at these files (photos and videos, from anywhere)
+    python3 vault.py keep --photo N | --video "<its name>"
+                                       Keep a copy: a pointed item's full copy in the vault, now, checked
+    python3 vault.py points            every pointed item and where it is right now (names only)
     python3 vault.py find "<words>" [--photos | --clips]
                                        what matches in the vault, by the search rule below: photos by what is in
                                        them (photo_words.py) and their shoot's name, clips by their name and their
@@ -266,7 +279,7 @@ def members(vault_kit=None):
         sheet = d / ".kit" / "sheet.json"
         rows = _rows(sheet)
         day = rec.get("date") if isinstance(rec.get("date"), str) else ""
-        out.append({"folder": d.name, "name": str(rec.get("name") or d.name), "date": day, "photos": len(rows),
+        out.append({"folder": d.name, "name": posts.shown_name(rec, d.name), "date": day, "photos": len(rows),
                     "listed": sheet.is_file(), "path": d})
     out.sort(key=lambda m: (m["date"], m["folder"]), reverse=True)
     return out
@@ -322,6 +335,12 @@ def row_file(vault_kit, row):
         if not name or name.startswith(".") or not isinstance(member, str):
             return None
         vault_kit = Path(vault_kit)
+        if member == OWN and isinstance(row.get("pt"), str):
+            # a photo the vault POINTS at (v35): its full copy when one is kept, else the file where it is, and
+            # None when it can't be used as it is right now (its drive away, in iCloud, changed, gone)
+            import vault_points
+            pt = vault_points.load(vault_kit).get(row["pt"])
+            return vault_points.file_of(vault_kit, pt) if pt is not None else None
         if member == OWN:
             return vault_kit / "Photos" / name
         if "/" in member or "\\" in member or "\x00" in member or member.startswith("."):
@@ -332,12 +351,22 @@ def row_file(vault_kit, row):
         return None
 
 
+UNUSABLE = "not-usable"             # in the vault's hidden folder, never made: where an unusable pointed photo's row points
+
+
 def with_files(vault_kit, rows):
     """The rows with `file` as where each photo is today (a member's export folder may have moved since the list
-    was written). A row that can't be placed keeps the path the list holds."""
+    was written). A row that can't be placed keeps the path the list holds, EXCEPT a pointed photo (v35) that
+    can't be used as it is right now (its drive away, in iCloud, changed since it was added, gone): the list holds
+    the original's place, and the original must never be used in that state, so its row gets a place under the
+    vault's hidden folder that is never there (`.kit/not-usable/<name>`). Every reader then finds no file and
+    stops, instead of making a reel or slides from a changed file (review of v12: `reel.py make` and `kit.py
+    build` did exactly that). The chat's makes ask vault.use first and say why in plain words."""
     out = []
     for x in rows:
         p = row_file(vault_kit, x)
+        if p is None and isinstance(x, dict) and x.get("kit") == OWN and isinstance(x.get("pt"), str) and x["pt"]:
+            p = Path(vault_kit) / ".kit" / UNUSABLE / (Path(str(x.get("file") or "")).name or "photo")
         out.append(dict(x, file=str(p)) if p is not None else x)
     return out
 
@@ -366,6 +395,14 @@ def _own_key(name):
     return "own:" + _nfc(name)
 
 
+PT = "pt:"                          # a pointed photo's key: "pt:<its id>" (vault_points.py)
+
+
+def _is_own(key):
+    """A key of the vault's own: a photo in its Photos folder ("own:") or one it points at ("pt:")."""
+    return key.startswith("own:") or key.startswith(PT)
+
+
 def _state(vault_kit, d=None):
     """The vault's numbers and what was taken out, for a READER (a page, a count): a file that can't be read
     reads as empty. Anything that WRITES asks _state_to_write, which never takes "can't read" for "empty"."""
@@ -389,7 +426,9 @@ def _keys_of_list(d):
         for x in d.get(part) if isinstance(d.get(part), list) else []:
             if not isinstance(x, dict) or type(x.get("n")) is not int or x["n"] < 1 or not isinstance(x.get("kit"), str):
                 continue
-            if x["kit"] == OWN:
+            if x["kit"] == OWN and isinstance(x.get("pt"), str) and x["pt"]:
+                k = PT + x["pt"]                # a pointed photo (v35): by its id, never its name
+            elif x["kit"] == OWN:
                 name = Path(str(x.get("file") or "")).name
                 if not name or name == "?":
                     continue
@@ -532,8 +571,14 @@ def _own_photos(vault_kit):
     kit_mod = _kit()
     folder = Path(vault_kit) / "Photos"
     try:
+        import vault_points
+        theirs = vault_points.copy_names(vault_kit, "photo")    # a pointed photo's full copy is that photo's, not another
+    except (Exception, SystemExit):  # noqa: BLE001
+        theirs = set()
+    try:
         return [p for p in sorted(folder.iterdir(), key=lambda p: p.name.lower())
-                if not p.name.startswith(".") and p.suffix.lower() in kit_mod.PHOTO and not p.is_symlink() and p.is_file()]
+                if not p.name.startswith(".") and p.suffix.lower() in kit_mod.PHOTO and not p.is_symlink() and p.is_file()
+                and _nfc(p.name).casefold() not in theirs]
     except OSError:
         return []
 
@@ -558,7 +603,13 @@ def _signature(vault_kit):
             own.append([_nfc(p.name), st.st_mtime_ns, st.st_size])
         except OSError:
             pass
-    return {"kits": kits, "own": own}
+    sig = {"kits": kits, "own": own}
+    try:                                        # what the vault points at (v35): its record's own time and size
+        st = (Path(vault_kit) / ".kit" / "vault-points.json").stat()
+        sig["points"] = [st.st_mtime_ns, st.st_size]
+    except OSError:
+        pass                                    # no record: a vault from before v35 keeps the signature it had
+    return sig
 
 
 def changed(vault_kit):
@@ -591,6 +642,10 @@ def relist(vault_kit, quick=False):
     with kit_mod._held(hid / "vault.lock", 30.0) as got:
         if got is False:
             raise Trouble("The vault's list is being made right now. Try again in a moment.")
+        import vault_points
+        why_not = vault_points.why_unreadable(vault_kit)    # there and can't be read, or damaged with nothing before it: never "nothing is pointed at"
+        if why_not:
+            raise Trouble(why_not)
         sig = _signature(vault_kit)             # read BEFORE the lists, so a change made meanwhile is seen next time
         st, recovered = _state_to_write(vault_kit)      # can't be read: Trouble, nothing written, no number moves
         sheet_file = hid / "sheet.json"
@@ -608,6 +663,24 @@ def relist(vault_kit, quick=False):
             prev_of.setdefault(x.get("kit"), []).append(x)
 
         found, waiting = [], []                 # (key, row without its number), in the order new numbers are given
+        # A photo the vault already POINTS at is not listed a second time when a post kit is later made from the
+        # same file (the + New post kit box copies what My vault pointed at; review of v12: every photo showed
+        # twice). The other order was always refused (vault_points.point: "already in your vault"). Only a kit
+        # photo that has no number yet is looked at, and only when a pointed photo has its name and size; then the
+        # first megabyte decides, as a pointed photo's own id does. The pointed one keeps its number.
+        pointed = {}
+        for pt in vault_points.photos(vault_kit):
+            pointed.setdefault((_nfc(pt["name"]).casefold(), pt["size"]), set()).add(pt["id"])
+
+        def twin_of_pointed(f):
+            if not pointed:
+                return False
+            try:
+                size = f.stat().st_size
+                ids = pointed.get((_nfc(f.name).casefold(), size))
+                return bool(ids) and vault_points.new_id(f.name, size, vault_points.head_hash(f), 0) in ids
+            except OSError:
+                return False
         for m in mem:
             rows = _rows(m["path"] / ".kit" / "sheet.json")
             if not rows:
@@ -622,6 +695,8 @@ def relist(vault_kit, quick=False):
                 name = Path(x["file"]).name
                 if not name or name.startswith("."):
                     continue
+                if _key(m["folder"], x["n"]) not in numbers and folder is not None and twin_of_pointed(folder / name):
+                    continue
                 found.append((_key(m["folder"], x["n"]),
                               {"file": str(folder / name) if folder is not None else x["file"], "w": x.get("w") or 0,
                                "h": x.get("h") or 0, "way": x.get("way") or "", "kit": m["folder"], "src": x["n"]}))
@@ -634,6 +709,17 @@ def relist(vault_kit, quick=False):
                 got_size = kit_mod.size_of(p)
                 w, h = (got_size if got_size else (0, 0))
             found.append((k, {"file": str(p), "w": w, "h": h, "way": _way(w, h) if w and h else "", "kit": OWN, "src": None}))
+        for pt in vault_points.photos(vault_kit):       # what the vault points at (v35), oldest first
+            k = PT + pt["id"]
+            old = prev_rows.get(numbers.get(k)) if k in numbers else None
+            if old and old.get("w") and old.get("h") and old.get("pt") == pt["id"] and old.get("sz") == pt["size"]:
+                w, h = old["w"], old["h"]       # measured when it could be reached
+            else:
+                f = vault_points.file_of(vault_kit, pt)
+                got_size = kit_mod.size_of(f) if f is not None else None
+                w, h = (got_size if got_size else (0, 0))
+            found.append((k, {"file": pt["place"], "w": w, "h": h, "way": _way(w, h) if w and h else "", "kit": OWN,
+                              "src": None, "pt": pt["id"], "sz": pt["size"]}))
 
         photos, here = [], set()
         for k, row in found:
@@ -654,9 +740,12 @@ def relist(vault_kit, quick=False):
             if n in now_ns:
                 continue
             old = prev_rows.get(n) or prev_retired.get(n) or {}
-            member, _, src = k.rpartition("#") if not k.startswith("own:") else (OWN, "", None)
-            retired.append({"n": n, "file": Path(str(old.get("file") or (k[4:] if k.startswith("own:") else "?"))).name,
-                            "kit": member, "src": int(src) if isinstance(src, str) and src.isdigit() else None})
+            member, _, src = k.rpartition("#") if not _is_own(k) else (OWN, "", None)
+            gone_row = {"n": n, "file": Path(str(old.get("file") or (k[4:] if k.startswith("own:") else "?"))).name,
+                        "kit": member, "src": int(src) if isinstance(src, str) and src.isdigit() else None}
+            if k.startswith(PT):
+                gone_row["pt"] = k[len(PT):]    # so its number can be put back from the list alone
+            retired.append(gone_row)
         new_list = {MARK: True, "folder": str(vault_kit / "Photos"), "photos": photos, "retired": retired}
         added = sorted(now_ns - set(prev_rows) - set(prev_retired))
         gone = sorted(set(prev_rows) - now_ns)
@@ -786,9 +875,12 @@ def rows_by_group(vault_kit):
     return out
 
 
-# ---------- + Add a shoot: a folder's finished photos, copied into the vault's own Photos folder ----------
+# ---------- a folder's finished photos, COPIED into the vault's own Photos folder (`vault.py add --copy`) ----------
 #
-# This is the one place the vault copies a photo, so it is built like posts.py bring (and the backup): only
+# Since v35 (Dec 1) + Add a shoot and `vault.py add` POINT at the files instead (vault_points.py), and this is
+# what `vault.py add "<folder>" --copy` runs: the way every add worked before, kept for someone who wants full
+# copies of a whole folder. The photos it copied in earlier versions are the vault's own photos and stay so.
+# It is built like posts.py bring (and the backup): only
 # finished photos (posts.PHOTO; everything else is named and left where it is), each copied with
 # posts.copy_checked (hashed while written to a partial file, given its name without ever replacing a file, read
 # back and compared). The originals are only ever read. The plan is written to .kit/vault-adds.json BEFORE the
@@ -811,6 +903,8 @@ ADD_WORDS = {
     "left": " {n} file{s} left where {they}: not finished photos.",
     "none": "No finished photos (JPEGs) in that folder. Nothing was copied.",
     "from_kit": "That shoot is already in your vault, from its post kit.",
+    "pointed": ("Those photos are already in your vault: it points at them where they are. Nothing was copied. To keep a "
+                "full copy of one in your vault, use Keep a copy on it."),
     "own": "That folder is your vault's own. Nothing was copied.",
     "inside": "That folder is part of your Assistant folder. Pick the folder your finished photos were exported to.",
     "no_folder": "I can't see that folder right now. Nothing was copied.",
@@ -856,7 +950,7 @@ def _job_write_pid(vault_kit, pid):
     d = _json(f)
     if d.get("state") == "working" and d.get("of") in (0, None) and not d.get("done"):
         try:
-            _write_whole(f, dict(d, pid=pid))
+            _write_whole(f, dict(d, pid=pid, kind=d.get("kind") or "point"))     # (the page's job points, since v35)
         except OSError:
             pass
 
@@ -867,7 +961,11 @@ def add_job(vault_kit):
     d = _json(Path(vault_kit) / ".kit" / ADD_JOB)
     state = d.get("state") if d.get("state") in ("working", "done", "stopped") else "none"
     if state == "working" and this_computer.still_running(d.get("pid")) is False:
-        return {"state": "stopped", "words": ADD_WORDS["stopped"], "done": d.get("done") or 0, "of": d.get("of") or 0, "copied": 0}
+        words = ADD_WORDS["stopped"]
+        if d.get("kind") == "point":            # v35: an add that points (nothing was being copied)
+            import vault_points
+            words = vault_points.OUR_WORDS["stopped"]
+        return {"state": "stopped", "words": words, "done": d.get("done") or 0, "of": d.get("of") or 0, "copied": 0}
     return {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0,
             "copied": d.get("copied") or 0}
 
@@ -948,6 +1046,47 @@ def _place_for(photos_dir, name, want, taken, seen):
     return None
 
 
+def _own_by_size(vault_kit):
+    """Every finished photo in the vault's own Photos folder, by size: {size: [exact names]} (one stat each; a
+    file is read only when a photo being added has the same size). Hidden files, partial copies and links are
+    left out. So a photo the vault copied in an earlier version is found by its BYTES whatever name it sits
+    under now ("IMG_0001 (2).jpg" with the plain-named file moved out, a name of their own): review of v12, the
+    walk from the plain name missed those and the same photo was pointed at or copied a second time."""
+    kit_mod = _kit()
+    folder = Path(vault_kit) / "Photos"
+    idx = {}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return idx
+    for name in names:
+        if name.startswith(".") or name.endswith(".studio-partial") or Path(name).suffix.lower() not in kit_mod.PHOTO:
+            continue
+        p = folder / name
+        try:
+            if p.is_symlink() or not p.is_file():
+                continue
+            idx.setdefault(p.stat().st_size, []).append(name)
+        except OSError:
+            continue
+    return idx
+
+
+def _own_same(vault_kit, idx, size, want, seen):
+    """The exact name of a photo of the vault's own that already holds these very bytes (same size, same hash),
+    or None. `seen` keeps each own file's hash, so it is read once."""
+    photos_dir = Path(vault_kit) / "Photos"
+    for name in idx.get(size, ()):
+        if name not in seen:
+            try:
+                seen[name] = _sha(photos_dir / name)
+            except OSError:
+                seen[name] = None
+        if seen[name] == want:
+            return name
+    return None
+
+
 def _add_words(res):
     w = ADD_WORDS
     if res.get("refused"):
@@ -1009,6 +1148,42 @@ def _in_a_shoot(idx, name, size, want, seen):
     return None
 
 
+def _pointed_already(vault_kit, src):
+    """"pointed" when the vault already POINTS at a finished photo in this folder (v35): a copy made now would be
+    the same photo under a second number, and using the pointed one later would then hide the copy's number. The
+    other order (pointing at a folder the vault copied) has always been refused in vault_points.point. A record
+    that can't be read right now is left alone here (the copy's own checks say so)."""
+    try:
+        import vault_points
+        pts = vault_points.load(vault_kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    if not pts:
+        return None
+    vault_points.forget_drives()                # a press: which drives are plugged in is asked afresh
+    places = set()
+    for p in pts.values():
+        if p.get("what") != "photo":
+            continue
+        places.add(str(p.get("place", "")))
+        # where the pointed file is RIGHT NOW: a drive that came back under another path is followed by its own
+        # number (review of v12: compared as text alone, "Kahuna remounted/Trip" was not "Big Kahuna/Trip", and
+        # --copy put the same photo in under a second number)
+        try:
+            now, _away = vault_points.place_now(p)
+        except (OSError, ValueError, TypeError, KeyError):
+            now = None
+        if now is not None:
+            places.add(str(now))
+    for rel in posts.walk(src):
+        if posts.kind(rel) != "photo":
+            continue
+        here = str(src / rel)
+        if any(this_computer.same_place(k, here) for k in places):
+            return "pointed"
+    return None
+
+
 def add(vault_kit, folder, progress=None):
     """Copy a folder's finished photos into the vault's own Photos folder. Returns
         {"ok", "refused": key | None, "photos", "copied", "there", "left": {kind: n}, "problems": [names],
@@ -1026,7 +1201,7 @@ def add(vault_kit, folder, progress=None):
         src = src.resolve() if src.is_dir() else src
     except OSError:
         src = Path(folder)
-    why = add_refusal(vault_kit, src)
+    why = add_refusal(vault_kit, src) or _pointed_already(vault_kit, src)
     if why:
         res["refused"] = why
         res["words"] = _add_words(res)
@@ -1059,6 +1234,7 @@ def add(vault_kit, folder, progress=None):
         res["photos"], res["left"] = len(files), left
         taken, seen, plan = _taken(photos_dir), {}, []
         shoots, shoot_seen = _shoot_index(vault_kit), {}
+        own_sizes, own_seen = _own_by_size(vault_kit), {}
         if progress:
             progress(0, len(files), False)
         for rel in files:
@@ -1088,6 +1264,13 @@ def add(vault_kit, folder, progress=None):
             if member is not None:
                 # the very same photo is in the vault already, from that shoot's post kit: never a second copy
                 line.update(done=True, state="there", **{"in": member})
+                plan.append(line)
+                continue
+            same = _own_same(vault_kit, own_sizes, st.st_size, want, own_seen)
+            if same is not None:
+                # the vault already holds these very bytes as a photo of its own, under whatever name ("IMG_0001 (2).jpg"
+                # with the plain-named file gone): never a second copy
+                line.update(dst=same, done=True, state="there")
                 plan.append(line)
                 continue
             spot = _place_for(photos_dir, Path(rel).name, want, taken, seen)
@@ -1289,7 +1472,8 @@ def catalog(kit, photos=True, clips=True, with_out=False):
     same rule. Reads only. `clips` False (the reel page's photos step): the photos and the shoots only, no reel
     record read. With photos, each shoot also says "tagged": how many of its photos have been looked at for
     search (so a page can say her "Getting your photos ready to search: 40 of 72." for that shoot).
-    A photo also carries "words": your assistant's own description of it ("" when it has none). A clip taken out
+    A photo also carries "words": the Assistant's own description of it ("" when it has none); a photo the
+    vault points at (v35) also "pt" ("points" or "kept") and, only when it can't be used right now, "at". A clip taken out
     of the vault (Remove from my vault) is left out; `with_out` True lists it all the same, marked "out": True
     (the page's "Taken out of my vault" fold)."""
     import photo_words
@@ -1298,10 +1482,14 @@ def catalog(kit, photos=True, clips=True, with_out=False):
     is_v = rec.get(MARK) is True
     want_clips = clips
     shoots, photo_list, clips = [], [], []
-    groups = rows_by_group(kit) if is_v else [{"group": "kit", "kit": kit.name, "name": str(rec.get("name") or kit.name),
+    groups = rows_by_group(kit) if is_v else [{"group": "kit", "kit": kit.name, "name": posts.shown_name(rec, kit.name),
                                                "date": rec.get("date") if isinstance(rec.get("date"), str) else "",
                                                "rows": _rows(kit / ".kit" / "sheet.json")}]
     seen = {}
+    points = {}
+    if is_v and photos:
+        import vault_points
+        points = vault_points.load(kit)
     for g in groups:
         own = g["group"] == "added" or not is_v
         home = kit if own else kit.parent / g["kit"]
@@ -1312,14 +1500,23 @@ def catalog(kit, photos=True, clips=True, with_out=False):
             num = str(x["n"] if own else x.get("src"))
             tagged += 1 if (words.get(num) or {}).get("tags_at") else 0
             text = " ".join(t for t in (photo_words.text_of(words.get(num)), name) if t)
-            photo_list.append({"n": x["n"], "kit": g["kit"], "text": text, "words": str((words.get(num) or {}).get("words") or "")})
+            one = {"n": x["n"], "kit": g["kit"], "text": text, "words": str((words.get(num) or {}).get("words") or "")}
+            pt = points.get(x.get("pt")) if isinstance(x.get("pt"), str) else None
+            if pt is not None:
+                # a photo the vault points at (v35): "pt" says whether a full copy is kept; "at" is there only when
+                # it can't be used right now ({"s": state, "w": the line, "l": the small label}). Never a path.
+                one["pt"] = "kept" if vault_points.copy_of(kit, pt) is not None else "points"
+                where_ = vault_points.at(kit, pt)
+                if where_:
+                    one["at"] = where_
+            photo_list.append(one)
         seen[g["kit"]] = {"kit": g["kit"], "group": g["group"], "name": name, "date": g["date"], "photos": len(g["rows"]),
                           "clips": 0, "thumb": g["rows"][0]["n"] if g["rows"] else None}
         if photos:
             seen[g["kit"]]["tagged"] = tagged
     # the clips: the kit's own reels, and for the vault every shoot's reels too (a shoot with clips and no photos
     # on the list is still a shoot here)
-    homes = [(OWN if is_v else kit.name, "added" if is_v else "kit", kit, "" if is_v else str(rec.get("name") or kit.name), "")]
+    homes = [(OWN if is_v else kit.name, "added" if is_v else "kit", kit, "" if is_v else posts.shown_name(rec, kit.name), "")]
     clips_out = (_state(kit)["out"].get("clips") or {}) if is_v else {}
     if is_v:
         homes += [(m["folder"], "kit", m["path"], m["name"], m["date"]) for m in members(kit)]
@@ -1513,6 +1710,8 @@ def out(vault_kit):
 
 def photo_out_key(row):
     """The key a row of the vault's list is taken out and put back by."""
+    if row.get("kit") == OWN and isinstance(row.get("pt"), str):
+        return PT + row["pt"]
     if row.get("kit") == OWN:
         return _own_key(Path(row["file"]).name)
     return _key(row.get("kit"), row.get("src"))
@@ -1549,6 +1748,7 @@ OUT_WORDS = {                           # ours, drafts: what the page and the co
     "clip_out": "Taken out of your vault. The clip itself is still in its shoot, and nothing was deleted.",
     "own_photo_out": "Taken out of your vault. The photo itself is still in your vault's Photos folder, and nothing was deleted.",
     "own_clip_out": "Taken out of your vault. The clip is still in the reel it was made in, and nothing was deleted.",
+    "pointed_photo_out": "Taken out of your vault. The photo itself is still where it was, and nothing was deleted.",
     "back": "Back in your vault.",
     "already_out": "That was already taken out of your vault. Nothing changed.",
     "already_in": "That is already in your vault. Nothing changed.",
@@ -1584,7 +1784,7 @@ def in_or_out(vault_kit, what, ident, on):
         key = _photo_key_of(vault_kit, ident)
         if key is None:
             raise Trouble(OUT_WORDS["no_photo"])
-        kind, own = "photos", key.startswith("own:")
+        kind, own = "photos", _is_own(key)
     elif what == "clip":
         member, sep, cid = ident.rpartition(":") if isinstance(ident, str) else ("", "", "")
         if not sep or not CLIP_ID.fullmatch(cid) or len(ident) > 400:
@@ -1604,6 +1804,8 @@ def in_or_out(vault_kit, what, ident, on):
     if is_out:
         return {"changed": False, "words": OUT_WORDS["already_out"], "own": own}
     set_out(vault_kit, kind, key, on=True)
+    if key.startswith(PT):
+        return {"changed": True, "words": OUT_WORDS["pointed_photo_out"], "own": own}
     return {"changed": True, "words": OUT_WORDS[("own_" if own else "") + what + "_out"], "own": own}
 
 
@@ -1622,7 +1824,7 @@ def out_list(vault_kit):
         n = st["numbers"].get(key)
         if n is None:
             continue
-        if key.startswith("own:"):
+        if _is_own(key):
             member, num = OWN, str(n)
         else:
             member, _, num = key.rpartition("#")
@@ -1662,6 +1864,39 @@ def _say_out(v, a, on):
         say("Only the vault's own list of what was taken out was written. No photo, video or post kit was touched; "
             + ("its number in the vault is the one it had." if on else "`vault.py back` puts it back, with the number it had."))
     return 0
+
+
+# ---------- pointing (v35): the doors other scripts use; the work is vault_points.py's ----------
+
+def point(paths, vault_kit=None, progress=None):
+    """ADD TO THE VAULT: point at these files (photos and videos, any number, from anywhere) where they are.
+    Nothing is copied or moved. Makes the vault if there is none. Safe twice. What the + New post kit box calls
+    with a list of files. Returns vault_points.point's answer: {"ok", "added", "there", "photos", "videos",
+    "cloud", "left", "unread", "ids", "words"}. Raises Trouble (plain words)."""
+    import vault_points
+    return vault_points.point(paths, vault_kit, progress)
+
+
+def use(vault_kit, numbers=(), ids=()):
+    """These vault photos (by number) and pointed items (by id) are about to be USED in a reel, a carousel or
+    stories: every pointed one gets its full, checked copy in the vault now. {"ok", "copied", "stuck", "words"}:
+    not ok means at least one can't be used right now, and "words" says why in plain words (her "This one's on
+    Big Kahuna. Plug it in to use it."). Photos that are not pointed at are skipped. Never raises for a busy
+    record: that is a stuck answer too."""
+    import vault_points
+    try:
+        return vault_points.use(vault_kit, numbers, ids)
+    except Trouble as t:
+        return {"ok": False, "copied": [], "stuck": [{"id": "", "n": None, "what": "", "state": "trouble", "words": str(t)}], "words": str(t)}
+
+
+def keep(vault_kit, number=None, pid=None):
+    """Keep a copy of one pointed item, now. {"ok", "kept", "words"}."""
+    import vault_points
+    try:
+        return vault_points.keep(vault_kit, number, pid)
+    except Trouble as t:
+        return {"ok": False, "kept": False, "words": str(t)}
 
 
 # ---------- the commands ----------
@@ -1706,8 +1941,16 @@ def main():
     rl.add_argument("--sheets", action="store_true", help="also draw the numbered contact sheets")
     rl.add_argument("--only", default=None, help="with --sheets: sheets of these vault numbers only (\"12, 15, 20 to 24\"), 48 to a sheet")
     sub.add_parser("members")
-    ad = sub.add_parser("add", help="copy a folder's finished photos into the vault's own Photos folder")
+    ad = sub.add_parser("add", help="point at a folder's finished photos and videos where they are (nothing is copied)")
     ad.add_argument("folder")
+    ad.add_argument("--copy", action="store_true", help="copy the folder's finished photos into the vault's own Photos folder now, as before v35")
+    po = sub.add_parser("point", help="point at these files where they are (nothing is copied)")
+    po.add_argument("files", nargs="+")
+    ke = sub.add_parser("keep", help="Keep a copy: a pointed item's full copy in the vault, now")
+    kw = ke.add_mutually_exclusive_group(required=True)
+    kw.add_argument("--photo", type=int, default=None, help="the photo's vault number")
+    kw.add_argument("--video", default=None, help="the video's name, as `vault.py points` prints it")
+    sub.add_parser("points", help="every pointed item and where it is right now")
     ad.add_argument("--job", action="store_true", help=argparse.SUPPRESS)      # the page's own: progress in a file
     fi = sub.add_parser("find", help="what matches these words in the vault (photos and clips)")
     fi.add_argument("words")
@@ -1737,6 +1980,41 @@ def main():
             say(f"{'Made the vault' if made else 'The vault is already there'}: \"{v.name}\" in {posts.CONTENT_NAME}.")
             _say_relist(relist(v, quick=True))
             return 0
+        if a.cmd in ("add", "point") and not getattr(a, "copy", False):
+            import vault_points
+            v, made = ensure()
+            if made:
+                say(f"Made the vault: \"{v.name}\" in {posts.CONTENT_NAME}.")
+            job = getattr(a, "job", False)
+            prog = None
+            if job:
+                _job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0, kind="point")
+
+                def prog(done, of):
+                    _job_write(v, state="working", words=vault_points.OUR_WORDS["working"].format(n=done, of=of) if of else vault_points.OUR_WORDS["starting"], done=done, of=of, kind="point")
+            try:
+                res = vault_points.point_folder(v, a.folder, prog) if a.cmd == "add" else vault_points.point(a.files, v, prog)
+            except BaseException as e:  # noqa: BLE001
+                if job:
+                    _job_write(v, state="stopped", words=vault_points.OUR_WORDS["stopped"])
+                if isinstance(e, Trouble):
+                    raise
+                say(f"STOP: adding stopped ({e.__class__.__name__}: {str(e)[:160]}). Nothing is lost and nothing was moved; "
+                    "running the same command again finishes it.")
+                return 2
+            if job:
+                _job_write(v, state="done", words=res["words"], copied=0)
+            say(("" if res["ok"] or res.get("refused") else "STOP: ") + res["words"])
+            for label, n in sorted(res["left"].items()):
+                say(f"Left out: {n} {label}{'' if n == 1 else 's'}.")
+            for name in res["unread"]:
+                say(f"Could not be read, left out: {name}")
+            if res["added"]:
+                say("Nothing was copied or moved: the vault points at each file where it is, and keeps a small preview of its own. "
+                    "A full copy is made only when one is used in a reel, a carousel or stories, or with `vault.py keep`.")
+            if res.get("refused"):
+                return 4
+            return 0 if res["ok"] else 1
         if a.cmd == "add":
             v, made = ensure()
             if made:
@@ -1780,10 +2058,31 @@ def main():
             say(f"The vault: \"{v.name}\" in {posts.CONTENT_NAME}.")
             say(f"{_count_words(len(mem), 'shoot', 'shoots')} in it, {_count_words(len(rows), 'photo', 'photos')} on its list"
                 + (f" ({own} added to the vault itself)" if own else "") + ".")
+            import vault_points
+            pts = vault_points.load(v)
+            if pts:
+                kept = sum(1 for p in pts.values() if vault_points.copy_of(v, p) is not None)
+                say(f"It points to {_count_words(len(pts), 'file', 'files')} where {'it is' if len(pts) == 1 else 'they are'}"
+                    + (f"; a full copy of {kept} is kept in the vault" if kept else "") + ". `vault.py points` lists them.")
             ch = changed(v)
             if ch["changed"]:
                 say("Its list is behind (photos were added or taken away since): `vault.py relist` brings it up to date.")
             return 0
+        if a.cmd == "points":
+            import vault_points
+            return vault_points.say_points(v, say)
+        if a.cmd == "keep":
+            import vault_points
+            pid = None
+            if a.video is not None:
+                pt = vault_points.video_by_name(v, a.video)
+                if pt is None:
+                    say("STOP: no video by that name is pointed at. `vault.py points` lists them. Nothing was changed.")
+                    return 2
+                pid = pt["id"]
+            res = keep(v, a.photo, pid)
+            say(("" if res["ok"] else "STOP: ") + res["words"])
+            return 0 if res["ok"] else 1
         if a.cmd == "find":
             return _say_find(v, a.words, not a.clips, not a.photos)
         if a.cmd == "clips":

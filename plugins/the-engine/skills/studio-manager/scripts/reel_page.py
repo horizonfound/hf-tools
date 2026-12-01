@@ -940,6 +940,11 @@ SELECT_WORDS = {
 
 # Lines that are ours, not hers, each with why (they go on the "Tell Nicole" list):
 OUR_WORDS = {
+    # + Add photos since v35 opens the box that adds photos (new_kit_box.py), so her v27 line beside it ("Opens this
+    # shoot's Photos folder in Finder...") is no longer what the press does (review of v12). Hers still shows, and is
+    # still true, for a post kit whose photos were left in the folder they were exported to: there the press opens
+    # that folder, as it always did. A draft.
+    "add_photos_box_say": "Opens a box where you choose more finished photos. They show up here.",
     # a single post with no photo (v33: one video and nothing else), on its own chooser, in place of her line about
     # "this shoot's post kit" and four kinds (review, Nov 30). A draft for Nicole.
     "single_chooser": ("This post is one video with no photos, so it can be a talking reel or a B-roll reel. Just photos "
@@ -1441,6 +1446,26 @@ def start_as(saved, kind):
         saved["style"] = "first"
 
 
+def _standing(kit_name):
+    """Is this the standing Single posts kit (v35)? Never raises."""
+    try:
+        import single_posts
+        return single_posts.is_standing_name(kit_name)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def version_route(body):
+    """POST /reel-version as a PAGE may ask it. In the standing Single posts kit (v35) every reel is one single post:
+    a reel started, switched to or renamed from a page there would belong to no single post (it would show every
+    single post's photos and never appear on the Single posts page), so it is refused in plain words. Single posts
+    itself opens and renames its reels through version_from_page."""
+    if isinstance(body, dict) and _standing(body.get("kit")):
+        import single_posts
+        return _bad(single_posts.OUR_WORDS["one_piece"], 409)
+    return version_from_page(body)
+
+
 def version_from_page(body):
     """POST /reel-version {kit, op: new | switch | rename, id, name, kind?}: hers (/reel/version). Start a new
     reel, work on another, or rename one. Under the record's lock, written whole with the version before kept;
@@ -1552,6 +1577,9 @@ def state(kit, reel=None):
     on_sheet = {x["n"] for x in rows}
     saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else None
     kinds = kinds_of(rec)
+    own = single_scope(kit, reel or open_reel, rec_kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own photos only
+        photos = [x for x in photos if x["n"] in own["photos"]]
     return {
         "ok": True,
         "short": short_name(kit.name),
@@ -1580,6 +1608,21 @@ def state(kit, reel=None):
         "made": {k: bool(v) for k, v in made_projects(whole, rec_kit).items()},
         "queue": queue_for_page(kit, whole),
     }
+
+
+def single_scope(kit, reel=None, rec_kit=None):
+    """In the standing Single posts kit (v35, single_posts.py: every single post is a reel of its own in ONE post
+    kit) the photos and the videos that belong to the single post whose reel this is: {"photos": numbers,
+    "videos": file names}. None for every other kit, for a reel that is no single post's, and when anything can't
+    be read: then the page draws everything, as it always has. Only what a page DRAWS goes by this; every check of
+    a save still goes by the whole numbered list."""
+    try:
+        if not (rec_kit if rec_kit is not None else kit_mod.load_rec(kit)).get("singles") is True:
+            return None
+        import single_posts
+        return single_posts.scope(kit, "reel", reel or reels.current(load(kit), REEL_FIRST))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _for_page(saved, on_sheet):
@@ -2424,10 +2467,48 @@ def list_videos(kit, coming=None, folder=FOOTAGE, members=True):
     (the footage look, the talking page's picker): the vault's own videos only. A plain post kit: exactly as
     before."""
     out = _videos_in(kit, kit, coming, folder, "")
-    if members and folder == FOOTAGE and is_vault_kit(kit):
-        for name, home in vault_members(kit):
-            out += _videos_in(kit, home, coming, FOOTAGE, name)
+    if folder == FOOTAGE and is_vault_kit(kit):
+        out = _pointed_videos(kit, out)        # v35: the videos the vault points at, wherever they are
+        if members:
+            for name, home in vault_members(kit):
+                out += _videos_in(kit, home, coming, FOOTAGE, name)
     return out
+
+
+def _pointed_videos(kit, own):
+    """The vault's own videos with the ones it POINTS at added (v35; vault_points.videos): each is named "Added
+    to my vault/<its name>", has a key that is the same with its drive unplugged and after a full copy is kept,
+    and sleeps like a shoot's video until it is wanted. One that can't be used right now (its drive away, in
+    iCloud, changed, gone) is still listed, from the facts the vault kept, with "away": the plain line. A pointed
+    video's full copy in the vault's Footage folder is that video, never a second one, so it is left off the
+    vault's own list."""
+    try:
+        import vault_points
+        pts = vault_points.videos(kit)
+        theirs = vault_points.copy_names(kit, "video")
+    except (Exception, SystemExit):  # noqa: BLE001  (the record can't be read right now: the vault's own videos only)
+        return own
+    out = [v for v in own if arrange._nfc(v["name"]).casefold() not in theirs]
+    for p in pts:
+        usable = p["state"] in vault_points.USABLE
+        fx = _facts(kit, p["path"], p["key"]) if usable else _facts_kept(kit, p["key"])
+        if fx is None or (fx.get("refused") and not usable):
+            continue                           # never listed while it could be read, and it can't be now: nothing to show
+        one = {"key": p["key"], "name": p["name"], "path": Path(p["path"]), "size": p["size"], "facts": fx,
+               "member": vault_points.POINTED_AS, "pt": p["pt"]}
+        if not usable:
+            one["away"] = p["words"]
+        out.append(one)
+    return out
+
+
+def _facts_kept(kit, key):
+    """A video's facts as the kit kept them (never reads the video), or None."""
+    with _FACTS_LOCK:
+        if key in _FACTS:
+            return _FACTS[key]
+    kept = _read(_folder_work(kit, FOOTAGE) / "facts.json") or {}
+    return kept.get(key) if isinstance(kept.get(key), dict) else None
 
 
 def _videos_in(kit, home, coming, folder, member):
@@ -2683,6 +2764,11 @@ def videos_for_page(kit, vids=None, coming=None):
     wanted = None
     for v in vids:
         f = v["facts"]
+        if v.get("away"):                  # v35: a pointed video that can't be used right now says why (her "Plug it in" line)
+            out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
+                        "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
+                        "preview": "pc", "words": v["away"], "strip": strip_for_page(kit, v["key"]), "away": True})
+            continue
         if v.get("member"):                # the vault: a shoot's video is got ready only once it is wanted
             wanted = vault_wanted(kit) if wanted is None else wanted
             st, words = ("ask", None) if _asleep(kit, v, wanted) else preview_state(kit, v)
@@ -2691,6 +2777,9 @@ def videos_for_page(kit, vids=None, coming=None):
         out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
                     "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
                     "preview": st, "words": words, "strip": strip_for_page(kit, v["key"]) if st == "ready" else []})
+    own = single_scope(kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own videos only
+        out = [x for x in out if x["name"] in own["videos"]]
     out.sort(key=lambda x: ("/" in x["name"], x["name"]))      # the vault: its own videos first, then each shoot's
     return out
 
@@ -3082,8 +3171,26 @@ def vault_photos_for_page(kit):
             _VP_KICKED[str(kit)] = now
             photo_words.opened(kit)
     return {"ok": True, "shoots": shoots, "can": can, "getting": photo_words.WORDS["getting"],
-            "photos": [{"n": x["n"], "kit": x["kit"], "text": vault.fold(x["text"])} for x in cat["photos"]],
+            "photos": [_vault_photo_for_page(vault, x) for x in cat["photos"]],
+            "getting_cloud": _getting_cloud(kit),
             "everyday": sorted(vault.EVERYDAY)}
+
+
+def _vault_photo_for_page(vault, x):
+    """One photo of the vault's photos step. A photo the vault points at (v35) that can't be used right now also
+    carries "at": {"s": why, "w": the plain line, "l": the small label on its preview}. Never a path."""
+    one = {"n": x["n"], "kit": x["kit"], "text": vault.fold(x["text"])}
+    if x.get("at"):
+        one["at"] = x["at"]
+    return one
+
+
+def _getting_cloud(kit):
+    try:
+        import vault_points
+        return vault_points.getting(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 _VSTILL_ASKED = set()
@@ -3759,6 +3866,34 @@ def _run_bounded(cmd, timeout, **kw):
     return p.returncode, out, err
 
 
+def _pick_numbers(picks):
+    """The photo numbers in a picks line ("7+,2,11-,c1"): [7, 2, 11]."""
+    out = []
+    for x in str(picks or "").split(","):
+        x = x.strip().rstrip("+-")
+        if x.isdigit():
+            out.append(int(x))
+    return out
+
+
+def _pointed_clip_ids(kit, page_rec, ask):
+    """The ids of the pointed videos (v35) this reel's clips are cut from, so each gets its full copy before the
+    reel is made. Every clip of the reel is looked at (not only the chosen ones): a few more copies, never one
+    too few."""
+    try:
+        vids = {arrange._nfc(v["name"]).casefold(): v["pt"] for v in list_videos(kit, members=False) if v.get("pt")}
+        if not vids:
+            return []
+        out = []
+        for m in moments_of(page_rec):
+            i = vids.get(arrange._nfc(re.sub(r"^Footage/", "", m["video"])).casefold())
+            if i and i not in out:
+                out.append(i)
+        return out
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+
+
 def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     """The work of one job. Returns what goes in the job record: {state, words, project, problem, short_song}.
     Everything, from the recording's sound to reel.py, is held to one deadline: t0 + MAKE_LIMIT.
@@ -3815,6 +3950,13 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 "way": x.get("way") or ""} for x in rows]
     if kit_mod.is_vault(rec_kit):                 # the vault: each photo is where its own post kit keeps it
         import vault
+        if not preview and not ask.get("dry"):
+            # v35: what the vault only POINTS at is copied in now that it is used (a checked copy; twice copies
+            # nothing). One that can't be used as it is (its drive away, in iCloud, changed, gone) stops the make
+            # in plain words, and nothing is made from another file in its place.
+            stuck = vault.use(kit, _pick_numbers(picks), _pointed_clip_ids(kit, page_rec, ask))
+            if not stuck["ok"]:
+                return {"state": "problem", "problem": stuck["words"]}
         for one, x in zip(listing, vault.with_files(kit, rows)):
             one["file"] = x["file"]
     work = (kit / ".kit" / (work or PREVIEW_WORK)) if preview else (reel.kit_workdir(kit) or reel.workdir(rec_kit.get("name") or short, str(photos)))
@@ -4406,7 +4548,8 @@ def _get_page(handler, q):
         asked = ""
     if asked not in KINDS:
         return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare))
-    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault))
+    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault,
+                                          away=not in_vault and photos_away(kit)))
 
 
 _RELIST = {}                      # kit -> when its Photos folder was last compared with the numbered list
@@ -4727,7 +4870,7 @@ def handle_post(handler, path, query):
             return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
         route = {"/reel-save": save_from_page, "/reel-make": start_make, "/reel-open": open_music,
                  "/reel-capcut": open_capcut_for_page, "/reel-moment": change_moments,
-                 "/reel-version": version_from_page, "/reel-song-remove": remove_song,
+                 "/reel-version": version_route, "/reel-song-remove": remove_song,
                  "/reel-preview": preview_from_page, "/reel-video": save_video_from_page}.get(path)
         if route is None:
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
@@ -4898,12 +5041,14 @@ REELS_CSS = r"""
 """
 
 
-def reels_bar(w, label="reels_label", which="reels_which", new="reels_new"):
+def reels_bar(w, label="reels_label", which="reels_which", new="reels_new", hide=False):
     """Her "Your reels" bar (v25), as she wrote it: a drop-down of the shoot's reels, + Start a new reel, Rename
     (the name turns into a box with Save and Cancel). The talking reel page draws the same bar with its own
     three lines. Every name is put in by the page's script as text."""
     e = html.escape
-    return ("<div class='reels' id='reels'>"
+    # `hide` (v35): in the standing Single posts kit every reel is a single post of its own, started and opened from
+    # the Single posts page, so the bar is not shown there (its markup stays, for the script that reads it)
+    return ("<div class='reels' id='reels'" + (" style='display:none' aria-hidden='true' data-single='1'" if hide else "") + ">"
             "<label for='verSel'>" + e(w[label]) + "</label>"
             "<select id='verSel' aria-label='" + e(w[which], quote=True) + "'></select>"
             "<button class='btn new' id='verNew' type='button'>" + e(w[new]) + "</button>"
@@ -5640,7 +5785,18 @@ def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
             + "</header>" + chooser_section(w, kit_name, single=single) + "</div></body></html>")
 
 
-def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
+def photos_away(kit):
+    """Are this post kit's photos in a folder of the photographer's own (a kit made from a backed-up shoot, its
+    photos left where they were exported), not in the kit? There + Add photos opens that folder, as before v35:
+    the box copies into a kit's own Photos folder, and this kit has none."""
+    try:
+        import new_kit_box
+        return bool(new_kit_box.add_refusal(Path(kit)))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=False):
     """One kind of reel's page (her v27: bts | photos | broll). Its title, its lede, which steps show and the
     step-1 heading are written here on the server (hers decided them in applyKind() after the page loaded).
     `vault` (her v29, stage 9): the same page for the vault, with her vault words on top, step 1 headed "Your
@@ -5683,9 +5839,13 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
             "addMax": ADD_MAX, "zoomOver": ZOOM_OVER, "zoomWindow": ZOOM_WINDOW, "tapPx": TAP_PX,
             # the watch step (v27): her 700 ms, 40 steps of Undo, Another part's step; the words' bounds
             "previewAfter": PREVIEW_AFTER_MS, "pvUndo": PV_UNDO, "partMin": PART_MIN, "partShare": PART_SHARE, "partEnd": PART_END,
-            "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES)}
+            "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES),
+            "photosAway": bool(away)}
     # her numbers as written (step 1 to 5; the steps a kind doesn't use are hidden); the page renumbers them (hers)
     steps = "".join(fn(w, i, kind) for i, fn in enumerate((fn for _, fn in SECTIONS if fn), 1))
+    if not away and not vault:         # the line beside + Add photos says what the press does (the box)
+        steps = _once(steps, "<span class='tools-say' id='addPhotosSay'>" + e(w["add_photos_say"]) + "</span>",
+                      "<span class='tools-say' id='addPhotosSay'>" + e(OUR_WORDS["add_photos_box_say"]) + "</span>")
     foot_js = FOOTAGE_JS
     if vault:                          # her search panel on top of step 1, and a count beside the reel's own clips
         steps = _once(steps, "<div id='btsBox' hidden>", "<div id='btsBox' hidden>" + vault_panel(w))
@@ -5695,14 +5855,14 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
         steps = vault_photos_step(steps, w)        # her photos step: the heading over the order, the search, the folds
     back_href, back_words = _back(kit_name, kit_page, w)
     css = look.head_css() + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS \
-        + (VAULT_CSS + VAULT_PHOTOS_CSS if vault else "")
+        + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "")
     head = _head(w, title, e(w["lede_vault"] if vault else w["lede_" + kind]), back_href, back_words, kit_name, css, w["all_reels"], kind)
     if TRIM_PANEL:                     # her v25 panel sits above the page's scripts (hers), before the wrap: the head is split round it
         head = head.replace("<div class='wrap'>", trim_panel(w) + "<div class='wrap'>", 1)
     toq = ("<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>" + e(w["toq_btn"]) + "</button>"
            "<span class='went' id='went2' role='status'></span><div id='qAsk2'></div></div>")
     return (
-        head + reels_bar(w) + toq + "</header>"
+        head + reels_bar(w, hide=_standing(kit_name)) + toq + "</header>"
         + steps +
         "<div class='result' id='result'></div>"
         "</div>"
@@ -5710,9 +5870,10 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
         "<button class='btn main' id='makeBtn' type='button'>" + e(w["make"]) + "</button></div></div>"
         "<div class='lb' id='lb'><img id='lbimg' alt=''></div>"
         "<script type='application/json' id='reelData'>" + _json_for_script(data) + "</script>"
+        "<script src='/box.js'></script>"       # the one box that adds photos anywhere (v35): + Add photos opens it
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
-        "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
+        "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
         + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
         "</body></html>")
 
@@ -5723,6 +5884,13 @@ def _once(text, old, new):
     if text.count(old) != 1:
         raise RuntimeError("the vault's reel page: expected one %r, found %d" % (old[:60], text.count(old)))
     return text.replace(old, new)
+
+
+def _away():
+    """(styles, script) for a vault photo that can't be used right now (v35): vault_points' own, one copy for
+    every page that lets a vault photo be picked."""
+    import vault_points
+    return vault_points.AWAY_CSS, vault_points.AWAY_JS
 
 
 def vault_panel(w):
@@ -5820,6 +5988,9 @@ VAULT_PHOTOS_JS = r"""
   var all = $('all'), q = $('vpQ');
   if (!all || !q) return;
   var CAT = null, home = {}, text = {}, only = null, open = {}, off = {}, byN = {}, loading = false, failed = false, laid = '', pollT = null, restTries = 0;
+  // v35: a photo the vault points at that can't be used right now (its drive away, in iCloud, changed, gone) is
+  // dimmed with the drive's name on it, and a press says why instead of picking it (vault_points.AWAY_JS)
+  var at = {}, away = window.vaultAway ? vaultAway({root: all, tile: '.pick', at: function(n){ return at[n] || null; }, load: function(){ load(); }}) : null;
   function words(v){
     var t = String(v || '').normalize('NFKD').toLowerCase().replace(/\p{M}+/gu, ''), out = [];
     t.split(/[^\p{L}\p{N}]+/u).forEach(function(w){ if (w && CAT.everyday.indexOf(w) < 0 && out.indexOf(w) < 0) out.push(w); });
@@ -5907,6 +6078,7 @@ VAULT_PHOTOS_JS = r"""
     });
     all.querySelectorAll('.vpgrid.rest .pick').forEach(function(t){ t.classList.toggle('off', on); if (on) off[+t.dataset.n] = true; });
     $('vpNone').hidden = !(on && !total);
+    if (away) away.mark();
   }
   function behind(){ return !!CAT && CAT.can && CAT.shoots.some(function(s){ return s.tagged < s.photos; }); }
   function load(){
@@ -5915,8 +6087,8 @@ VAULT_PHOTOS_JS = r"""
     fetch('/reel-vault-photos?' + R.q, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
       loading = false;
       if (!j || !j.ok) { failed = !CAT; layout(); return; }
-      failed = false; CAT = j; home = {}; text = {};
-      j.photos.forEach(function(p){ home[p.n] = p.kit; text[p.n] = p.text; });
+      failed = false; CAT = j; home = {}; text = {}; at = {};
+      j.photos.forEach(function(p){ home[p.n] = p.kit; text[p.n] = p.text; if (p.at) at[p.n] = p.at; });
       var now = JSON.stringify(j.shoots.map(function(s){ return [s.kit, s.name, s.photos, s.thumb]; }));
       if (now !== laid || !all.classList.contains('vp') || all.querySelector('.vpgrid.rest')) layout(); else filter();
       clearTimeout(pollT);
@@ -5925,6 +6097,8 @@ VAULT_PHOTOS_JS = r"""
   }
   function addPhotos(){
     var say = $('vpAddSay');
+    // Nicole's v35: the same box adds to the vault (the Assistant sees this kit is the vault and says so in the box)
+    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(){ R.flush().then(function(){ location.reload(); }); return false; }}); return; }
     say.textContent = W.vp_opening;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.vp_cant_open;
@@ -5944,7 +6118,8 @@ VAULT_PHOTOS_JS = r"""
     layout: function(){ layout(); if (CAT) load(); },        // the tiles were built again (new photos): fold them, and read again
     shown: function(n){ var t = byN[n]; var d = t ? t.closest('details.vfold') : null; return !CAT || !t || (!off[n] && (!d || d.open)); },      // not hidden by the search, not in a shut shoot
     // for the tests: what the step shows, as names and numbers
-    look: function(){ return {ready: !!CAT && all.classList.contains('vp'), only: only, photos: CAT ? CAT.photos.length : 0, shoots: CAT ? CAT.shoots.length : 0}; }
+    look: function(){ return {ready: !!CAT && all.classList.contains('vp'), only: only, photos: CAT ? CAT.photos.length : 0, shoots: CAT ? CAT.shoots.length : 0,
+                              away: Object.keys(at).map(Number), said: away ? away.said() : ''}; }
   };
   R.part({adopt: function(st, first){ if (first) load(); }});
   setInterval(function(){ if (!document.hidden && R.state() && CAT && !behind()) load(); }, 20000);     // a description written from the chat is found without a reload
@@ -6872,6 +7047,11 @@ PHOTOS_JS = r"""
     $('showNew').onclick = function(){ $('showNew').disabled = true; R.flush().then(function(){ location.reload(); }); };
   };
   btn.onclick = function(){
+    // Nicole's v35: + Add photos opens the one box that adds photos anywhere (new_kit_box.py), on this post kit;
+    // the page notices the new photos by itself, as before. Without the box (it didn't load): the folder, as before.
+    // A post kit whose photos were left in the folder they were exported to has no Photos folder of its own for
+    // the box to copy into: there the press opens that folder, as it did before v35 (photosAway, from the server).
+    if (window.open_new_kit_box && !R.data.photosAway) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }}); return; }
     say.textContent = W.opening_photos;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.cant_open_photos;

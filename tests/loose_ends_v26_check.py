@@ -189,8 +189,10 @@ def check_parts():
         where = [n for n, t in texts.items() if re.search(pat, t)]
         case("no instruction still describes %s" % what, not where, where)
     q = texts["editing-queue.md"]
+    # (her v35, Dec 1: "Uploaded shoots" is "Not in your queue", and the check circle is Delivered)
     case("the editing queue's part names its sections in the page's own words, and says never \"finished\" or \"your shoots\"",
-         all(w in q for w in ("**Uploaded shoots**", "**Delivered (n)**", "**Archived (n)**", "Mark as delivered", "never \"finished\" or \"your shoots\"")))
+         all(w in q for w in ("**Not in your queue (n)**", "**Delivered (n)**", "**Archived (n)**", "**check circle**", "never \"finished\", \"your shoots\" or \"uploaded shoots\""))
+         and "**Uploaded shoots**" not in q)
     h = texts["hello.md"]
     # (posts first since her v29, Nov 19: the cards are no longer numbered, and the post kits are not listed;
     # since her v30, Nov 22, no "Also in your Assistant" heading either: the four photo tiles and three light cards)
@@ -259,10 +261,10 @@ def check_guides():
         case("neither guide still describes %s" % what, not where, where)
     case("the Mac guide names the home base's cards, the four photo tiles and the two screens of their own",
          all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**Post kits**", "**My posting queue**", "screen of their own",
-                                "**Reels**", "**Just one video**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
+                                "**Reels**", "**+ Single post**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
          and "Also in your Assistant" not in mac and "click **Make posts from a shoot**" not in pc)
     case("the Mac guide's first posts: the Make posts screen, the folder picker, make my posts, then the post kit and nothing picked until they ask",
-         all(w in mac for w in ("It opens a screen of its own", "**Select the folder with your finished photos**", "**make my posts**",
+         all(w in mac for w in ("It opens a screen of its own", "**+ New post kit**", "**Make my post kit**", "**make my posts**",
                                 "makes the shoot's post kit and opens it", "it doesn't pick photos or write anything until you ask",
                                 "**Reel**, **Carousel** and **Stories**", "it's optional: **Add to my queue** works once a piece is made")))
     case("the Mac guide: each shoot on the report has Open this folder, and See the report is on the Back up a card screen",

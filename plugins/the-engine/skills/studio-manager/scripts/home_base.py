@@ -6,7 +6,9 @@ The home page (home.py, /home on the posting server; rebuilt after her v28) has 
 
     /backups       Back up a card: what a backup does, the two steps, and "Your backups": every card backed up,
                    newest first (the 10 newest, Show older by month, a search by shoot name)
-    /make-posts    Turn your shoots into posts (Make posts from a shoot before v29; My vault first on its list): what a post kit is ("What's a post kit?", her v27), the three steps
+    /make-posts    SINCE HER v35 (Dec 1) THIS SCREEN IS post_kits.py's: the post kits page, post kits first. What follows
+                   describes it as it was through version 11 (make_posts_html_v34, drawn nowhere now):
+                   Turn your shoots into posts (Make posts from a shoot before v29; My vault first on its list): what a post kit is ("What's a post kit?", her v27), the three steps
                    (the third happens inside the post kit), and "Your post kits" (the 20 newest, Show older, a
                    search, Archive by hand and Bring it back)
 
@@ -287,79 +289,7 @@ async function homeData(){ const r = await fetch('/home-data', {cache: 'no-store
 function watch(stamp, again){ if (!live) return; let last = stamp; setInterval(async () => { try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && last && t !== last) { last = t; again(); } else if (t && !last) last = t; } catch (e) {} }, 4000); }
 """
 
-JS_BACKUPS = r"""
-wireCopies();
-const RECENT = %(recent)d;
-const STATUS = {waiting: W.st_waiting, finished: W.st_edited, archived: W.st_just};
-let GROUPS = [], showAll = false, got = false;
-const seg = t => String(t).split('/').map(encodeURIComponent).join('/');
-
-function shootCard(s, cardLabel){
-  const th = (s.thumbs || []).map(t => `<img src="/${esc(seg(t))}" alt="" loading="lazy">`).join('') + '<i></i>'.repeat(Math.max(0, 3 - (s.thumbs || []).length));
-  const meta = [s.shot ? niceDay(s.shot) : '', (s.count || s.clips) ? countWords(s.count, s.clips) : '', cardLabel || ''].filter(Boolean).join(' · ');
-  // where it stands: waiting to be edited (and when it's due), edited, or just for you
-  let st = STATUS[s.status] || '';
-  if (s.status === 'waiting' && s.due) st = fill(W.st_due, {due: s.due});
-  const stCls = s.late ? 'late' : s.status === 'waiting' ? 'soon' : s.status === 'finished' ? 'ok' : '';
-  let acts;
-  if (!s.plugged) acts = `<p class="warn">${esc(fill(W.b_unplugged, {drive: s.drive || W.another_drive}))}</p>`;
-  else if (!s.found) acts = `<p class="warn">${esc(W.b_moved)}</p>`;
-  else acts = `<button class="btn solid" data-report="${esc(s.id)}">${esc(W.see_report)}</button><button class="btn" data-open="${esc(s.id)}">${esc(W.open_folder)}</button>`;   // the report first (Nicole, Nov 22)
-  return `<div class="shoot"><div class="ph">${th}</div><b>${esc(s.name)}</b><small>${esc(meta)}</small>
-    ${st ? `<span class="pill ${stCls}">${esc(st)}</span>` : ''}
-    <div class="acts stack">${acts}</div></div>`;
-}
-function groupCard(g){
-  const bs = g.backups, first = bs[bs.length - 1];
-  const shoots = bs.flatMap(b => b.shoots.map(s => ({s, card: bs.length > 1 ? fill(W.card_n, {n: b.card_no}) : ''})));
-  const ph = shoots.reduce((a, x) => a + (x.s.count || 0), 0), cl = shoots.reduce((a, x) => a + (x.s.clips || 0), 0);
-  const cards = bs.length > 1 ? fill(W.cards_n, {n: bs.length}) + ' · ' : '';
-  // the backup at a glance: is the card safe to format, is there a second copy
-  const flags = [];
-  if (bs.every(b => b.safe === true) && bs.every(b => b.folder)) flags.push(`<span class="pill ok">${esc(W.folder_safe)}</span>`);   // a folder was backed up: no card to format
-  else if (bs.every(b => b.safe === true)) flags.push(`<span class="pill ok">${esc(fill(W.safe, {card: bs.length > 1 ? W.safe_cards : W.safe_card}))}</span>`);
-  else if (bs.some(b => b.safe === false)) flags.push(`<span class="pill late">${esc(W.needs_look)}</span>`);
-  if (bs.some(b => b.sample)) flags.push(`<span class="pill soon">${esc(W.sample_keep)}</span>`);        // a sample is never "safe to format"
-  if (bs.some(b => b.known)) flags.push(bs.every(b => b.second) ? `<span class="pill ok">${esc(W.second_yes)}</span>` : `<span class="pill">${esc(W.second_no)}</span>`);
-  if (!first.plugged) flags.push(`<span class="pill">${esc(fill(W.not_plugged, {drive: first.drive || W.another_drive}))}</span>`);
-  return `<div class="backup"><div class="top"><div><h3>${esc(fill(W.backed_up, {day: niceDay(g.added)}))}</h3>
-    <span class="meta">${esc(cards)}${shoots.length} shoot${shoots.length === 1 ? '' : 's'} · ${esc(countWords(ph, cl))}</span></div>
-    <div class="flags">${flags.join('')}</div></div>
-    <div class="cards">${shoots.map(x => shootCard(x.s, x.card)).join('')}</div></div>`;
-}
-function render(){
-  const q = $('find').value.trim().toLowerCase();
-  let list = GROUPS;
-  if (q) list = GROUPS.map(g => ({...g, backups: g.backups.map(b => ({...b, shoots: b.shoots.filter(s => String(s.name).toLowerCase().includes(q))})).filter(b => b.shoots.length)})).filter(g => g.backups.length);
-  if (!GROUPS.length) { $('backups').innerHTML = `<p class="empty">${esc(W.b_none)}</p>`; $('olderBox').innerHTML = ''; return; }
-  if (!list.length) { $('backups').innerHTML = `<p class="empty">${esc(fill(W.b_no_match, {q: $('find').value.trim().toLowerCase()}))}</p>`; $('olderBox').innerHTML = ''; return; }
-  const shown = (q || showAll) ? list : list.slice(0, RECENT);
-  let html = '', lastMonth = '';
-  shown.forEach((g, i) => {
-    if (i >= RECENT || (q && shown.length > RECENT)) { const m = monthOf(g.added); if (m !== lastMonth) { html += `<h3 class="month">${esc(m)}</h3>`; lastMonth = m; } }
-    html += groupCard(g);
-  });
-  $('backups').innerHTML = html;
-  const older = list.length - RECENT;
-  $('olderBox').innerHTML = (!q && older > 0) ? `<button class="btn more" id="older">${esc(showAll ? W.b_only : fill(W.b_older, {n: older, s: older === 1 ? '' : 's'}))}</button>` : '';
-  if ($('older')) $('older').onclick = () => { showAll = !showAll; render(); };
-  document.querySelectorAll('[data-open]').forEach(x => x.onclick = () => assistant('/open-shoot?id=' + encodeURIComponent(x.dataset.open), x, W.opening));
-  document.querySelectorAll('[data-report]').forEach(x => x.onclick = () => assistant('/report-url?id=' + encodeURIComponent(x.dataset.report), x, W.opening_report));
-}
-async function load(){
-  let g;
-  try { g = await homeData(); } catch (e) { if (!got) $('backups').innerHTML = `<p class="empty">${esc(W.b_cant)}</p>`; return; }
-  // the backups could not be read just now: the list as it last was stays, or her "can't reach" line; an empty
-  // list here would say "Nothing backed up yet", which is not true
-  if (g.problem_backups) { if (!got) { $('backups').innerHTML = `<p class="empty">${esc(W.b_cant)}</p>`; $('olderBox').innerHTML = ''; } return g; }
-  got = true;
-  GROUPS = g.groups || [];
-  render();
-  return g;
-}
-$('find').oninput = render;
-load().then(g => watch(g && g.stamp, load));
-"""
+# (The Your backups screen's own script, styles and words are backups_page.py's since her v35: one row per shoot.)
 
 JS_MAKE = r"""
 wireCopies();
@@ -523,17 +453,22 @@ def _paste(words):
 
 
 def backups_html():
-    e = html.escape
-    # Only "Your backups." and the list (Nicole's v31, section 4): backing up happens in the box on the home page
-    # now, so the explanation and the two steps ("Paste this in the chat: backup now") are gone from here.
-    body = (f"<header class='head'><h1>{W('b_h1')}</h1></header>"
-            f"<section class='sec'><p class='say'>{e(W('b_say_list'))}</p>"
-            f"<div class='find'><input id='find' type='search' placeholder='{e(W('b_find'), quote=True)}' aria-label='{e(W('b_find'), quote=True)}'></div>"
-            f"<div id='backups'><p class='empty'>{e(W('loading'))}</p></div><div id='olderBox'></div></section>")
-    return _page("Your backups", body, JS_BACKUPS % {"recent": RECENT_BACKUPS})
+    """Your backups: a list of shoots by month since her v35 (section 5). The page is backups_page.py's; what it
+    reads is still backups() below."""
+    import backups_page
+    return backups_page.page_html()
 
 
 def make_posts_html():
+    """The post kits page. Since Nicole's v35 (Dec 1) it is post_kits.py's: the post kits first, in the home look.
+    This address (/make-posts) is unchanged, so the home page's Post kits tile and every link still land on it."""
+    import post_kits
+    return post_kits.page_html()
+
+
+def make_posts_html_v34():
+    """The screen as it was through version 11 ("Turn your shoots into posts.", the explanation and the steps
+    first). Drawn nowhere now; kept until the v35 lanes are joined, then it and JS_MAKE can go."""
     e = html.escape
     body = (f"<header class='head'><h1>{W('m_h1')}</h1>"
             f"<p class='lede wide'>{W('m_lede')}</p></header>"
@@ -767,8 +702,10 @@ def kits():
             photos = 0
         day = k.get("date") if isinstance(k.get("date"), str) else ""
         out.append({"folder": k["folder"], "name": str(k.get("name") or k["folder"]), "date": day or "", "photos": photos,
-                    "archived": k["folder"] in arch})
-    out.sort(key=lambda k: (k["date"], k["folder"]), reverse=True)
+                    "archived": k["folder"] in arch, "_made": str(k.get("made") or "")})
+    out.sort(key=lambda k: (k["date"], k["_made"], k["folder"]), reverse=True)     # (as posts.kits: of one day, the kit made last first)
+    for k in out:
+        del k["_made"]
     return out
 
 

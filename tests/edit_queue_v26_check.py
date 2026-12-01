@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""The editing queue page after Nicole's v26 (stage A of the v26 build): the check mark is Mark as delivered,
-Take out of my queue, one Find a shoot over everything, Uploaded shoots, Delivered and Archived.
+"""The editing queue page after Nicole's v26 (stage A of the v26 build): the check mark marks a shoot delivered,
+Take out of my queue, the shoots that are not in the queue, Delivered and Archived.
+
+Brought up to her v35 (Dec 1, section 8), which redrew the page as a to-do list led by due dates: "Uploaded
+shoots" is "Not in your queue", Take out of my queue is in each row's menu, a delivered shoot's row turns green
+before it moves to Delivered, Make posts from this shoot is a button that makes the post kit, and the page has no
+Find a shoot box any more (her page has none). What v35 added has its own test, tests/edit_queue_v35_check.py.
 
     python3 tests/edit_queue_v26_check.py [--port 8990] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -20,10 +25,11 @@ nothing of the real ~/.studio, no drive, no photo):
     (reference-private/, never pushed), both ways; "your assistant", never "Claude"; none of her test-only bits
     (port 8799, ?home=test, sessionStorage) and none of her removed Share my queue;
   * the Make posts link: only to the Assistant's own page server, and left out when its address is not known;
-  * the page itself in a HIDDEN Chrome (when there is one): the two sections start closed, the check mark and
-    its toast, Take out of my queue, the search across all four sections (opening Delivered or Archived on a
-    match, "No shoot by that name." only when nothing matches anywhere), Archive behind "Are you sure you want to
-    archive this?", Cancel, Bring it back, and a shoot's name with <, & and a script only ever shown as text.
+  * the page itself in a HIDDEN Chrome (when there is one): the two sections start closed, the check circle (a
+    double press is one save; the row turns green and stays until Later), Take out of my queue, + Add to my queue,
+    Make posts from this shoot on a shoot added by name (its plain line and Choose the photos myself), Archive
+    behind "Are you sure you want to archive this?", Cancel, Bring it back, a page a step behind the chat, and a
+    shoot's name with <, & and a script only ever shown as text.
 
 The page server and the hidden Chrome are this test's own and are stopped at the end. Every line says PASS, FAIL
 or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only, a Mac or a PC.
@@ -55,46 +61,28 @@ WINDOWS = os.name == "nt"
 TODAY = "2026-11-14"
 NASTY = "Tom & <img src=x onerror=\"window.__got=1\"> 'Jo'"
 
-# her words, as v26 has them (UPDATE-v26.md section 4, her notes 11 and 13, her changed edit_queue.py)
+# her words from v26 that her v35 page still says (Delivered and Archived, which her v35 mock-up does not draw)
 HERS = [
-    'title="Mark as delivered"',
-    'aria-label="Mark ${esc(s.name)} as delivered"',
-    "${s.name}: delivered, moved to Delivered below",
     "Take out of my queue",
-    "${s.name} is back in your uploaded shoots",
-    "placeholder='Find a shoot'",
-    "Looks through every shoot: your queue, uploaded, delivered and archived.",
-    "No shoot by that name.",
-    "<span>Uploaded shoots</span>",
-    "Every shoot you back up lands here. When one is a client gallery you need to edit and deliver, add it to your editing queue.",
-    "Delivered (${d.length})",
-    "Archived (${st.length})",
-    "Galleries you've delivered, newest first. When you're done with one, archive it to keep this list tidy. Nothing is deleted.",
-    "Shoots you've archived. Bring one back any time.",
-    "Open photo folder",
     "Make posts from this shoot",
     "Put back in my editing queue",
-    ">Archive</button>",
     "Are you sure you want to archive this?",
     "Yes, archive it",
-    ">Cancel</button>",
     "Bring it back",
     "Nothing delivered yet. Press the check mark on a shoot once its gallery is delivered.",
     "Nothing archived.",
     "Archived. You can bring it back any time.",
     "Back in Delivered.",
     "Back in your editing queue. No due date yet.",
-    "Added to your editing queue. No due date yet.",
-    "Delivered ${nice(s.finished_at.slice(0,10))}",
-    "This is your editing queue: the client shoots you need to edit and deliver. The soonest due date is always on top, and shoots with "
-    "no due date keep the order you put them in. Press Set a due date on any shoot, or drag one up or down. When a gallery is delivered, "
-    "press the check mark. Not a client shoot? Take it out of your queue and it goes back to your uploaded shoots below.",
-    "<b>Nothing waiting.</b><span>Shoots land here when you add them after a backup.</span>",
     "Open the queue through the Assistant to save changes",
     "Ask the Assistant to “show my shoots” to open folders from here",
-    "This is a saved copy. Ask the Assistant to pull up your queue, then add it there.",
-    "Could not add it. Tell the Assistant instead.",
     "This is a saved copy. Ask the Assistant to “pull up my queue” to check things off and change dates.",
+]
+# her v26 lines her v35 page replaced or dropped (each must be gone from the page)
+GONE_V35 = [
+    "Mark as delivered", "Uploaded shoots", "Find a shoot", "Looks through every shoot", "Open photo folder",
+    "Add to my editing queue", "is back in your uploaded shoots", "Nothing waiting.",
+    "This is your editing queue: the client shoots you need to edit and deliver.",
 ]
 # hers, left out of ours on purpose (her test-only bits; each with its reason in the v26 notes)
 HERS_NOT_OURS = ["8799", "home=test", "sessionStorage", "home-test.html", "make-posts.html"]
@@ -121,10 +109,11 @@ def her_file():
 
 
 class Pretend(BaseHTTPRequestHandler):
-    """A stand-in for the Assistant's own page server: /home and /make-posts answer with a line of text."""
+    """A stand-in for the Assistant's own page server: /home, /make-posts and a post kit's page (/content/...)
+    answer with a line of text."""
     def do_GET(self):
         out = ("<!doctype html><title>pretend</title><p id='where'>%s</p>" % self.path).encode()
-        self.send_response(200 if self.path in ("/home", "/make-posts") else 404)
+        self.send_response(200 if self.path in ("/home", "/make-posts") or self.path.startswith("/content/") else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -268,10 +257,10 @@ def check_lists(s):
          code == 0 and out.startswith("Archived: Patio session.") and rec["status"] == "finished" and rec.get("stored") is True and rec.get("stored_at") and rec.get("finished_at"), out)
     code, out = s.run("unqueue", "beach")
     rec = s.shoot("Beach day")
-    case("unqueue: back to the uploaded shoots, no date", code == 0 and "back in your uploaded shoots" in out and rec["status"] == "archived" and not rec.get("due"), out)
+    case("unqueue: out of the queue (under Not in your queue), no date", code == 0 and out == "Beach day is out of your queue. It's under Not in your queue." and rec["status"] == "archived" and not rec.get("due"), out)
     before = (s.home / "queue.json").read_bytes()
     code, out = s.run("unqueue", "beach")
-    case("unqueue again: already there, said so, nothing changed", code == 0 and out == "Beach day is already in your uploaded shoots." and (s.home / "queue.json").read_bytes() == before, out)
+    case("unqueue again: already there, said so, nothing changed", code == 0 and out == "Beach day is already out of your queue." and (s.home / "queue.json").read_bytes() == before, out)
     code, out = s.run("store", "patio")
     case("store again: already archived, said so, nothing changed (the archived time is not rewritten)", code == 0 and out == "Patio session is already archived." and (s.home / "queue.json").read_bytes() == before, out)
     code, out = s.run("unqueue", "patio")
@@ -294,7 +283,7 @@ def check_lists(s):
          names(st["waiting"]) == ["Garcia wedding", "Lee family", NASTY] and names(st["archive"]) == ["Beach day"] and st["delivered"] == [] and names(st["stored"]) == ["Patio session"],
          {k: names(st[k]) for k in ("waiting", "archive", "delivered", "stored")})
     code, out = s.run("list", "--all")
-    case("list --all names the page's sections", "Uploaded shoots (1):" in out and "Delivered (0):" in out and "Archived (1):" in out and "Your shoots" not in out and "(edited)" not in out, out)
+    case("list --all names the page's sections", "Not in your queue (1):" in out and "Uploaded shoots" not in out and "Delivered (0):" in out and "Archived (1):" in out and "Your shoots" not in out and "(edited)" not in out, out)
     # offers: a shoot delivered on the page is offered once; not while it is archived; never twice
     q = eq.load()
     lee = next(x for x in q["shoots"] if x["name"] == "Lee family")
@@ -328,22 +317,26 @@ def check_lists(s):
 def check_words(eq):
     page = eq.page_html(eq.load())
     src = (SCRIPTS / "edit_queue.py").read_text(encoding="utf-8")
-    missing = [w for w in HERS if w not in page]
-    case("her words are on the page, whole (%d lines)" % len(HERS), not missing, missing)
+    said = list(eq.WORDS.values())
+    missing = [w for w in HERS if w not in said]
+    case("her v26 words that are still on the page are in its words, whole (%d lines)" % len(HERS), not missing, missing)
+    case("and every line of the page's words reaches the page", all(json.dumps(w, ensure_ascii=False)[1:-1].replace("</", "<\\/") in page for w in said),
+         [w for w in said if json.dumps(w, ensure_ascii=False)[1:-1].replace("</", "<\\/") not in page][:3])
     case("\"the Assistant\", never \"Claude\", anywhere on the page", "Claude" not in page and "claude" not in page.lower().replace("claude-", ""), re.findall(r".{30}[Cc]laude.{30}", page)[:3])
     case("the old words are gone (Mark finished, Your shoots as a heading, finished, moved to your shoots below, the screenshot line)",
          not any(w in page for w in ('"Mark finished"', "<span>Your shoots</span>", "moved to your shoots below", "Send Claude a screenshot", ">Edited", "when you finish editing one")))
+    case("her v26 lines that her v35 page replaced are gone from the page", not any(w in page for w in GONE_V35), [w for w in GONE_V35 if w in page])
     case("none of her test-only bits in our file (port 8799, ?home=test, sessionStorage)", not any(w in src for w in HERS_NOT_OURS), [w for w in HERS_NOT_OURS if w in src])
     case("none of her removed Share my queue", not any(w in page for w in SHARE_LEFTOVERS) and "Share my queue" not in page, [w for w in SHARE_LEFTOVERS if w in page])
     case("the two sections start closed", re.search(r"<details class='fold' id='delivered'>", page) and re.search(r"<details class='fold' id='stored'>", page) and "<details open" not in page and " open>" not in page.split("<script")[0])
-    order = [page.find(x) for x in ("id='list'", "class='findall'", "id='nomatch'", "<span>Uploaded shoots</span>", "id='delivered'", "id='stored'")]
-    case("the order: the queue, Find a shoot, Uploaded shoots, Delivered, Archived", -1 not in order and order == sorted(order), order)
-    case("one search box", page.count("id='q'") == 1 and page.count("type='search'") == 1)
+    order = [page.find(x) for x in ("id='list'", "id='archive'", "id='alist'", "id='delivered'", "id='stored'")]
+    case("the order: the queue, Not in your queue, Delivered, Archived", -1 not in order and order == sorted(order), order)
+    case("no Find a shoot box on the page (her v35 page has none); the one search is inside + Add a shoot", "id='q'" not in page and page.count("type='search'") == 1 and "id='pfind'" in page)
     part = (SCRIPTS.parent / "parts" / "editing-queue.md").read_text(encoding="utf-8")
-    case("the assistant's instructions use the page's words and know the three new commands",
-         all(w in part for w in ("Mark as delivered", "Take out of my queue", "Uploaded shoots", "Delivered (n)", "Archived (n)", "Are you sure you want to archive this?",
+    case("the assistant's instructions use the page's words and know the commands",
+         all(w in part for w in ("Take out of my queue", "Not in your queue", "Delivered (n)", "Archived (n)", "Are you sure you want to archive this?",
                                  "edit_queue.py unqueue", "edit_queue.py store", "edit_queue.py unstore", "edit_queue.py where", "`#delivered`", "`#stored`"))
-         and not any(w in part for w in ("tick to finish", "below the line", "Put back in the queue,")))
+         and not any(w in part for w in ("tick to finish", "below the line", "Put back in the queue,", "Uploaded shoots", "Find a shoot")))
     kitp = (SCRIPTS.parent / "parts" / "post-kit.md").read_text(encoding="utf-8")
     step2 = kitp.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
     case("\"I'm done editing\" does not mark the shoot as delivered: the two parts agree",
@@ -354,20 +347,8 @@ def check_words(eq):
         skip("her words against her own file: her handoff (reference-private) isn't on this computer")
         return
     theirs = nicole_nov22.read(hers)   # Nicole, Nov 22: everything is the Assistant
-    absent = [w for w in HERS if w not in theirs and w.replace("${esc(s.count_words)}", "") not in theirs]
-    case("each of those lines is in her changed file, letter for letter", not absent, absent)
-    # the other way: everything her page says in a toast, and every sentence of her page's own HTML, is in ours
-    toasts = set(m.group(2) for m in re.finditer(r"toast\((['\"`])(.+?)\1\)", theirs))
-    lost = sorted(t for t in toasts if t not in src)
-    case("every toast of hers is one of ours (%d)" % len(toasts), toasts and not lost, lost)
-    body = theirs[theirs.index("def page_html"):theirs.index("def write_page")]
-    said = set(t.strip() for t in re.findall(r">([^<>{}\"\n]{12,})<", body))
-    lost = sorted(t for t in said if t not in page and not any(w in t for w in HERS_NOT_OURS))
-    case("every sentence of her page is on ours (%d)" % len(said), said and not lost, lost)
-    script = theirs[theirs.index('SCRIPT = r"""'):theirs.index("def state")]
-    said = set(t.strip() for t in re.findall(r">([A-Z][^<>${}`]{11,})<", script))
-    lost = sorted(t for t in said if t not in src)
-    case("every button and line her script draws is in ours (%d)" % len(said), said and not lost, lost)
+    absent = [w for w in HERS if w not in theirs]
+    case("each of those lines is in her v26 file, letter for letter", not absent, absent)
 
 
 def check_link(eq, s):
@@ -378,7 +359,8 @@ def check_link(eq, s):
     page = eq.page_html(eq.load())
     case("no posting server known: no address written into the page, no Home link", st["make_posts"] is None and "homelink' href" not in page)
     src = (SCRIPTS / "edit_queue.py").read_text(encoding="utf-8")
-    case("Make posts from this shoot is drawn on every delivered shoot, address known or not", "Q.make_posts ?" not in src and "Q.make_posts || '#'" in src)
+    case("Make posts from this shoot is drawn on every delivered shoot, address known or not (a button, never a link that could be dead)",
+         "Q.make_posts" not in src and '<button class="lnk mk" type="button">${esc(W.posts)}</button>' in src)
     for bad in ("javascript:alert(1)/x", "http://evil.example/posting.html", "http://127.0.0.1:8991'><script>alert(1)</script>/posting.html", "http://127.0.0.1:8799x/p"):
         f.write_text(bad, encoding="utf-8")
         page = eq.page_html(eq.load())
@@ -510,7 +492,7 @@ def check_server(s):
     s.post({"action": "due", "id": patio, "due": "2026-11-30"})
     code, st = s.post({"action": "unqueue", "id": patio})
     rec = s.shoot("Patio session")
-    case("unqueue: in Uploaded shoots, no due date, nothing of a delivery", code == 200 and where(st, "Patio session") == ["archive"] and rec["status"] == "archived" and not any(rec.get(k) for k in ("due", "finished_at", "stored", "reminded")), rec)
+    case("unqueue: under Not in your queue, no due date, nothing of a delivery", code == 200 and where(st, "Patio session") == ["archive"] and rec["status"] == "archived" and not any(rec.get(k) for k in ("due", "finished_at", "stored", "reminded")), rec)
     code, st = s.post({"action": "requeue", "id": patio})
     case("Add to my editing queue brings it back", code == 200 and where(st, "Patio session") == ["waiting"])
     code, st = s.post({"action": "done", "id": patio})
@@ -531,44 +513,50 @@ def shown(c, sel):
     return c.js("Array.from(document.querySelectorAll(%s)).filter(e => e.offsetParent !== null && e.getClientRects().length).map(e => e.querySelector('.name').textContent)" % json.dumps(sel))
 
 
-def search(c, text):
-    c.js("(() => { const q = document.querySelector('#q'); q.focus(); q.value = ''; q.dispatchEvent(new Event('input', {bubbles:true})) })()")
-    c.click("#q")
-    if text:
-        c.type_text(text)
-    c.wait_for("document.querySelector('#q').value === %s" % json.dumps(text), 5)
+def menu(c, row, cls):
+    """Open a row's or a card's menu (its three dots) and press one thing in it."""
+    c.click(row + " .dots")
+    c.wait_for("document.querySelector(%s).classList.contains('on')" % json.dumps(row + " .menu"), 5)
+    c.click(row + " ." + cls)
 
 
 def check_page(c, s):
-    """Before: the queue = Garcia (Nov 20), NASTY; Uploaded = Beach; Delivered = Patio, Lee."""
+    """Before: the queue = Garcia (Nov 20), NASTY; Not in your queue = Beach; Delivered = Patio, Lee."""
+    QUEUE = "#list .card:not(.done)"
     c.open(s.url())
     c.wait_for("document.querySelectorAll('#list .card').length == 2", 10)
     case("Delivered and Archived start closed", c.js("!document.querySelector('#delivered').open && !document.querySelector('#stored').open"))
     case("their headings count them: Delivered (2), Archived (0)", c.text("#dtitle") == "Delivered (2)" and c.text("#stitle") == "Archived (0)", (c.text("#dtitle"), c.text("#stitle")))
-    case("Uploaded shoots holds only the shoot that is not queued or delivered, with her count line",
-         shown(c, "#alist .acard") == ["Beach day"] and c.text("#acount") == "1 shoot, newest first. Every shoot you back up lands here. When one is a client gallery you need to edit and deliver, add it to your editing queue.", (shown(c, "#alist .acard"), c.text("#acount")))
-    case("the check mark says Mark as delivered (title and aria-label)",
-         c.js("(() => { const b = document.querySelector('#list .card .check'); return b.title === 'Mark as delivered' && b.getAttribute('aria-label') === 'Mark Garcia wedding as delivered' })()"))
-    case("each queue card has Take out of my queue", c.js("Array.from(document.querySelectorAll('#list .card')).every(x => x.querySelector('.unq') && x.querySelector('.unq').textContent === 'Take out of my queue')"))
+    case("Not in your queue holds only the shoot that is not queued or delivered, with her count and her line",
+         shown(c, "#alist .acard") == ["Beach day"] and c.text("#nqN") == "(1)" and c.text("#archive p") == "Shoots you've backed up that aren't client galleries to edit, or not yet.", (shown(c, "#alist .acard"), c.text("#nqN")))
+    case("the check circle says Delivered (title) and Mark <name> delivered (aria-label)",
+         c.js("(() => { const b = document.querySelector('#list .card .check'); return b.title === 'Delivered' && b.getAttribute('aria-label') === 'Mark Garcia wedding delivered' })()"))
+    case("each row's menu has Take out of my queue", c.js("Array.from(document.querySelectorAll('#list .card')).every(x => x.querySelector('.menu .unq') && x.querySelector('.menu .unq').textContent === 'Take out of my queue')"))
     case("a name with <, & and a script is shown as text only", NASTY in shown(c, "#list .card") and c.js("window.__got === undefined && !document.querySelector('#list img[src=x]')"))
-    case("the search line and its place: above Uploaded shoots, under the queue",
-         c.text(".findsay") == "Looks through every shoot: your queue, uploaded, delivered and archived." and c.rect("#q")["y"] < c.rect("#archive")["y"] and c.rect("#q")["y"] > c.rect("#list")["bottom"] - 1)
-    case("the Make posts link, on a delivered shoot, goes to the Assistant's own page server",
-         c.js("Array.from(document.querySelectorAll('#dlist a.mk')).map(a => a.getAttribute('href') + '|' + a.textContent)") == ["http://127.0.0.1:%d/make-posts|Make posts from this shoot" % (s.port0 + 15)] * 2)
+    case("no Find a shoot box (her v35 page has none)", c.count("#q") == 0 and "Find a shoot" not in c.js("document.body.innerText"))
+    case("Make posts from this shoot, on every delivered shoot, is a button",
+         c.js("Array.from(document.querySelectorAll('#dlist .mk')).map(a => a.tagName + '|' + a.textContent)") == ["BUTTON|Make posts from this shoot"] * 2)
 
-    # Make posts from this shoot: a press asks the queue server where that screen is, and goes there
-    # (loaded while the page server's address is not known, so nothing but the press can find the way)
+    # Make posts from this shoot on a shoot added by name: it says so plainly, with the way forward right there;
+    # Choose the photos myself asks the queue server where the post kits are (loaded while the page server's
+    # address is not known, so nothing but the press can find the way)
     known = s.home / "posting-url.txt"
     address = known.read_text(encoding="utf-8")
     known.unlink()
     c.reload()
     c.wait_for("document.querySelectorAll('#list .card').length == 2", 10)
     c.js("document.querySelector('#delivered').open = true")
-    case("with no address known the link is still on every delivered shoot", c.js("Array.from(document.querySelectorAll('#dlist a.mk')).map(a => a.getAttribute('href') + '|' + a.textContent)") == ["#|Make posts from this shoot"] * 2)
+    first = c.js("document.querySelector('#dlist .acard .name').textContent")
+    c.click("#dlist .acard .mk")
+    c.wait_for("!!document.querySelector('#dlist .acard .pnote .choose')", 20)
+    case("a shoot added by name: no backed-up photos to match, said in plain words beside the button",
+         c.js("document.querySelector('#dlist .acard .pnote').firstChild.textContent") == first + " was added by name, so there are no backed-up photos to match its edits to. Choose its finished photos yourself.",
+         c.js("document.querySelector('#dlist .acard .pnote').textContent"))
+    case("and the way forward is a button right there", c.text("#dlist .acard .pnote .choose") == "Choose the photos myself")
     known.write_text(address, encoding="utf-8")
-    c.click("#dlist a.mk")
+    c.click("#dlist .acard .pnote .choose")
     c.wait_for("location.pathname === '/make-posts'", 10)
-    case("a press on Make posts from this shoot lands on the page server's /make-posts", c.js("location.href") == "http://127.0.0.1:%d/make-posts" % (s.port0 + 15), c.js("location.href"))
+    case("Choose the photos myself lands on the page server's post kits screen (/make-posts)", c.js("location.href") == "http://127.0.0.1:%d/make-posts" % (s.port0 + 15), c.js("location.href"))
     c.open(s.url() + "#stored")
     c.wait_for("document.querySelector('#stored').open", 10)
     case("#stored opens Archived (\"show my archived shoots\"); Delivered stays closed", c.js("document.querySelector('#stored').open && !document.querySelector('#delivered').open"))
@@ -580,35 +568,21 @@ def check_page(c, s):
     c.reload()
     c.wait_for("document.querySelectorAll('#list .card').length == 2", 10)
 
-    # one search for everything
-    search(c, "patio")
-    case("searching for a delivered shoot opens Delivered and shows it; the queue and Uploaded hide the rest",
-         c.js("document.querySelector('#delivered').open") and shown(c, "#dlist .acard") == ["Patio session"] and shown(c, "#list .card") == [] and shown(c, "#alist .acard") == []
-         and c.js("document.querySelector('#nomatch').hidden") and not c.js("document.querySelector('#stored').open"), (shown(c, "#dlist .acard"), shown(c, "#list .card")))
-    case("its heading counts the matches", c.text("#dtitle") == "Delivered (1)")
-    search(c, "GARCIA")
-    case("the search filters the queue cards too, whatever the capitals", shown(c, "#list .card") == ["Garcia wedding"] and shown(c, "#dlist .acard") == [] and c.js("document.querySelector('#nomatch').hidden"))
-    search(c, "beach")
-    case("and Uploaded shoots", shown(c, "#alist .acard") == ["Beach day"] and shown(c, "#list .card") == [] and c.js("document.querySelector('#nomatch').hidden"))
-    search(c, "zzz nobody")
-    case("\"No shoot by that name.\" only when nothing matches anywhere", c.js("!document.querySelector('#nomatch').hidden") and c.text("#nomatch") == "No shoot by that name."
-         and c.rect("#nomatch")["h"] > 0 and shown(c, "#list .card") + shown(c, "#alist .acard") + shown(c, "#dlist .acard") + shown(c, "#slist .acard") == [])
-    search(c, "")
-    case("an empty search shows everything again", len(shown(c, "#list .card")) == 2 and shown(c, "#alist .acard") == ["Beach day"] and c.js("document.querySelector('#nomatch').hidden"))
-
     # Archive, behind "Are you sure you want to archive this?"
     c.js("document.querySelector('#delivered').open = true")
     row = "#dlist .acard[data-id=%s]" % json.dumps(s.shoot("Patio session")["id"])
-    case("a delivered shoot's buttons, in her order", c.js("Array.from(document.querySelectorAll(%s)).map(e => e.textContent.trim())" % json.dumps(row + " .acts > *")) == ["Make posts from this shoot", "Put back in my editing queue", "Archive"])
-    c.click(row + " .store")
+    case("a delivered shoot's buttons: Make posts, then a menu with Put back and Archive",
+         c.js("Array.from(document.querySelectorAll(%s)).map(e => e.textContent.trim())" % json.dumps(row + " .macts button")) == ["Make posts from this shoot", "⋯", "Put back in my editing queue", "Archive"],
+         c.js("Array.from(document.querySelectorAll(%s)).map(e => e.textContent.trim())" % json.dumps(row + " .macts button")))
+    menu(c, row, "store")
     c.wait_for("!!document.querySelector(%s)" % json.dumps(row + " .sure"), 5)
     case("Archive asks first, with her words and two buttons", c.text(row + " .sure b") == "Are you sure you want to archive this?" and c.text(row + " .sure .yes") == "Yes, archive it" and c.text(row + " .sure .no") == "Cancel")
     case("nothing is archived by the first press", "stored" not in s.shoot("Patio session"))
-    c.click(row + " .store")
+    menu(c, row, "store")
     case("a second press on Archive does not ask twice", c.count(row + " .sure") == 1)
     c.click(row + " .sure .no")
     case("Cancel takes the question away and archives nothing", c.count(row + " .sure") == 0 and "stored" not in s.shoot("Patio session"))
-    c.click(row + " .store")
+    menu(c, row, "store")
     c.wait_for("!!document.querySelector(%s)" % json.dumps(row + " .sure .yes"), 5)
     # a double press on Yes, archive it: both in one tick, as a double click sends them
     c.js("(() => { window.__toasts = []; const t = document.querySelector('#toast'); new MutationObserver(() => window.__toasts.push(t.textContent)).observe(t, {childList:true, characterData:true, subtree:true}); const b = document.querySelector(%s); b.click(); b.click() })()" % json.dumps(row + " .sure .yes"))
@@ -616,10 +590,8 @@ def check_page(c, s):
     time.sleep(0.6)
     case("a double press on Yes, archive it never says \"That did not save\"", c.js("window.__toasts.length > 0 && window.__toasts.every(t => t === 'Archived. You can bring it back any time.')"), c.js("window.__toasts"))
     case("Yes, archive it: saved, out of Delivered, into Archived", s.shoot("Patio session").get("stored") is True and c.text("#dtitle") == "Delivered (1)" and c.text("#stitle") == "Archived (1)")
-    search(c, "pat")
-    case("searching for an archived shoot opens Archived and shows it", c.js("document.querySelector('#stored').open") and shown(c, "#slist .acard") == ["Patio session"] and c.js("document.querySelector('#nomatch').hidden"))
-    search(c, "")
-    case("an archived shoot has only Bring it back (no Archive, no Make posts)", c.js("Array.from(document.querySelectorAll('#slist .acard .acts > *')).map(e => e.textContent.trim())") == ["Bring it back"])
+    c.js("document.querySelector('#stored').open = true")
+    case("an archived shoot has only Bring it back (no Archive, no Make posts)", c.js("Array.from(document.querySelectorAll('#slist .acard .macts button')).map(e => e.textContent.trim())") == ["Bring it back"])
     c.js("document.querySelector('#delivered').open = false")
     c.js("(() => { window.__toasts.length = 0; const b = document.querySelector('#slist .unstore'); b.click(); b.click() })()")
     toast(c, "Back in Delivered.")
@@ -630,34 +602,38 @@ def check_page(c, s):
 
     # Take out of my queue
     card = "#list .card[data-id=%s]" % json.dumps(s.shoot("Garcia wedding")["id"])
+    out_line = "Garcia wedding is out of your queue. It's under Not in your queue."
     c.js("(() => { window.__toasts.length = 0; const b = document.querySelector(%s); b.click(); b.click() })()" % json.dumps(card + " .unq"))
-    toast(c, "Garcia wedding is back in your uploaded shoots")
+    toast(c, out_line)
     time.sleep(0.6)
-    case("a double press on Take out of my queue: only its own toast", c.js("window.__toasts.length > 0 && window.__toasts.every(t => t === 'Garcia wedding is back in your uploaded shoots')"), c.js("window.__toasts"))
+    case("a double press on Take out of my queue: only its own toast", c.js("window.__toasts.length > 0 && window.__toasts.every(t => t === %s)" % json.dumps(out_line)), c.js("window.__toasts"))
     rec = s.shoot("Garcia wedding")
-    case("Take out of my queue: saved, in Uploaded shoots with no date, with Add to my editing queue",
+    case("Take out of my queue: saved, under Not in your queue with no date, with + Add to my queue",
          rec["status"] == "archived" and not rec.get("due") and "Garcia wedding" in shown(c, "#alist .acard") and "Garcia wedding" not in shown(c, "#list .card")
-         and c.js("Array.from(document.querySelectorAll('#alist .acard .requeue')).every(b => b.textContent === 'Add to my editing queue')"))
+         and c.js("Array.from(document.querySelectorAll('#alist .acard .requeue')).every(b => b.textContent === '+ Add to my queue')"))
     c.click("#alist .acard[data-id=%s] .requeue" % json.dumps(rec["id"]))
-    toast(c, "Added to your editing queue. No due date yet.")
-    case("Add to my editing queue brings it back", s.shoot("Garcia wedding")["status"] == "waiting" and "Garcia wedding" in shown(c, "#list .card"))
+    toast(c, "Garcia wedding is in your queue. Set a due date when you know it.")
+    case("+ Add to my queue brings it back", s.shoot("Garcia wedding")["status"] == "waiting" and "Garcia wedding" in shown(c, "#list .card"))
 
-    # the check mark, pressed twice in one tick
-    c.js("(() => { window.__toasts.length = 0; const b = document.querySelector(%s); b.click(); b.click() })()" % json.dumps(card + " .check"))
-    toast(c, "Garcia wedding: delivered, moved to Delivered below")
+    # the check circle, pressed twice in one tick
+    c.js("(() => { window.__toasts.length = 0; window.__posts = 0; const f = window.fetch; window.fetch = function(u, o){ if(o && o.method == 'POST') window.__posts++; return f.apply(this, arguments) }; const b = document.querySelector(%s); b.click(); b.click() })()" % json.dumps(card + " .check"))
+    case("between the press and its answer the row shows it is on its way", c.js("(() => { const r = document.querySelector(%s); return !r || r.classList.contains('sending') || r.classList.contains('done') })()" % json.dumps(card)))
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(card + ".done"), 8)
     stamp = s.shoot("Garcia wedding").get("finished_at")
-    case("between the two presses the card keeps its delivered look", c.js("document.querySelector(%s).classList.contains('done')" % json.dumps(card)))
-    c.wait_for("!document.querySelector(%s)" % json.dumps(card), 8)
-    case("a double press on the check mark: the delivered toast only, one saved change",
-         c.js("window.__toasts.length === 1 && window.__toasts[0] === 'Garcia wedding: delivered, moved to Delivered below'") and s.shoot("Garcia wedding").get("finished_at") == stamp, c.js("window.__toasts"))
-    case("the check mark: saved as delivered, out of the queue, in Delivered, not in Uploaded shoots",
-         s.shoot("Garcia wedding")["status"] == "finished" and c.text("#dtitle") == "Delivered (3)" and "Garcia wedding" not in shown(c, "#alist .acard"))
-    case("a delivered card says Delivered and the day", c.js("document.querySelector('#dlist .acard .tag.edited').textContent.startsWith('Delivered ')"))
-    c.click("#dlist .acard[data-id=%s] .requeue" % json.dumps(s.shoot("Garcia wedding")["id"]))
+    time.sleep(0.6)
+    case("a double press on the check circle: one save, and nothing says \"That did not save\"",
+         c.js("window.__posts") == 1 and s.shoot("Garcia wedding").get("finished_at") == stamp and not c.js("window.__toasts.some(t => t.includes('did not save'))"), (c.js("window.__posts"), c.js("window.__toasts")))
+    case("the check circle: saved as delivered; its row is green and stays, not yet counted under Delivered, not under Not in your queue",
+         s.shoot("Garcia wedding")["status"] == "finished" and c.text("#dtitle") == "Delivered (2)" and "Garcia wedding" not in shown(c, "#alist .acard") and shown(c, QUEUE) == [NASTY])
+    c.click(card + " .later")
+    toast(c, "Garcia wedding: delivered, moved to Delivered below")
+    case("Later: the row lets go and the shoot is in Delivered", c.count(card) == 0 and c.text("#dtitle") == "Delivered (3)" and "Garcia wedding" in shown(c, "#dlist .acard"))
+    case("a delivered card says Delivered and the day", c.js("document.querySelector('#dlist .acard small').textContent.startsWith('Delivered ')"))
+    menu(c, "#dlist .acard[data-id=%s]" % json.dumps(s.shoot("Garcia wedding")["id"]), "requeue")
     toast(c, "Back in your editing queue. No due date yet.")
     case("Put back in my editing queue", s.shoot("Garcia wedding")["status"] == "waiting")
 
-    # a page a step behind the chat: the chat takes the shoot out of the queue, then the page's check mark is pressed
+    # a page a step behind the chat: the chat takes the shoot out of the queue, then the page's check circle is pressed
     s.run("unqueue", "garcia")
     c.js("window.__toasts.length = 0")
     c.click(card + " .check")
@@ -667,13 +643,13 @@ def check_page(c, s):
          and not c.js("window.__toasts.some(t => t.includes('did not save'))"), c.js("window.__toasts"))
     s.run("undo", "garcia")
 
-    # the last shoot out: the shorter empty line
+    # the last shoot out: her empty line
     for n in ("Garcia wedding", NASTY):
         s.post({"action": "unqueue", "id": s.shoot(n)["id"]})
     c.reload()
     c.wait_for("!!document.querySelector('#list .empty')", 10)
-    case("the empty queue says only her shorter line", c.text("#list .empty") .replace("\n", "") in ("Nothing waiting.Shoots land here when you add them after a backup.",) and c.text("#count") == "All caught up", c.text("#list .empty"))
-    case("the nasty name in Uploaded shoots is text too", NASTY in shown(c, "#alist .acard") and c.js("window.__got === undefined"))
+    case("the empty queue says only her line", c.text("#list .empty") == "Nothing to edit right now. Enjoy it." and c.text("#sub") == "All caught up.", (c.text("#list .empty"), c.text("#sub")))
+    case("the nasty name under Not in your queue is text too", NASTY in shown(c, "#alist .acard") and c.js("window.__got === undefined"))
     case("nothing on the page says Claude", "claude" not in c.js("document.body.innerText").lower())
     c.phone(390, 844)
     c.reload()
@@ -683,16 +659,17 @@ def check_page(c, s):
     c.desktop()
     case("no errors on the page", not c.page_errors(), c.page_errors())
     case("the page asked for nothing outside this computer", not c.outside_requests(), c.outside_requests())
-    # Back to home goes the same way: the queue server is asked where home is (and starts it if it is not up)
+    # Home goes the same way: the queue server is asked where home is (and starts it if it is not up)
     known = s.home / "posting-url.txt"
     address = known.read_text(encoding="utf-8")
     known.write_text("http://127.0.0.1:%d/posting.html" % (s.port0 + 15) + "\n", encoding="utf-8")
     c.reload()
     c.wait_for("!!document.querySelector('.homelink')", 10)
+    case("the Home link reads as hers", c.text(".homelink") == "← Home", c.text(".homelink"))
     c.js("document.querySelector('.homelink').setAttribute('href', 'http://127.0.0.1:%d/nowhere')" % (s.port0 + 17))   # a stale address on the page
     c.click(".homelink")
     c.wait_for("location.pathname === '/home'", 10)
-    case("Back to home asks the queue server for the address (a stale one on the page is not followed)", c.js("location.href") == "http://127.0.0.1:%d/home" % (s.port0 + 15), c.js("location.href"))
+    case("Home asks the queue server for the address (a stale one on the page is not followed)", c.js("location.href") == "http://127.0.0.1:%d/home" % (s.port0 + 15), c.js("location.href"))
     known.write_text(address, encoding="utf-8")
 
 

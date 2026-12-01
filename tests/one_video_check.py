@@ -429,9 +429,11 @@ def check_instructions():
     case("photos-in.md says how: the command with --as talking or clip, ask only which kind, never a folder or a name of theirs, never a copy by hand",
          all(x in photos_in for x in ("Just one video", 'one_video.py make "<the video>" --as talking', "--as clip", "is it them talking to the camera, or a clip?",
                                       "never ask them to name anything", "never copy the video by hand", "Single posts", "one_video.py status", "one_video.py list")))
-    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that one photo is for later",
-         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "One photo for a single post")))
-    case("post-kit.md says what a single post is and what not to offer for it", "## A single post: one video with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
+    # (Nicole's v35, Dec 1: Single posts replaces Just one video, and a single post can be photos too, so "one photo is
+    # for later" is gone from the part; what is held here is what the part still says of the ones made before)
+    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that photos for one came with v35",
+         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "Photos for a single post")))
+    case("post-kit.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
     case("where-things-live.md names its records", all(x in where for x in ("one-videos.json", "one-video-job.json", '"single": true', "single-post")))
     import home
     import one_video
@@ -654,6 +656,11 @@ def main():
     base = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="one-video-check-", dir="/private/tmp")).resolve()
     work = base / time.strftime("run-%H%M%S")
     w = v28.World(work, a.port)
+    # Since Nicole's v35 the home page's "+ A new shoot" and "Just one video" open the one box that adds photos like
+    # Lightroom (new_kit_box.py; tests/new_kit_box_check.py holds it). What this test holds is the folder window and
+    # the one-video window they opened before, whose routes are still served and still the chat's: this switch (only
+    # a test sets it) has the page server draw the Create box as version 11 did, so they keep their checks.
+    w.env["STUDIO_HOME_BOX_FOR_TESTS"] = "v34"
     extra = dict(STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_CARD_FOR_TESTS="none", PHOTO_WORDS_PRETEND="none",
                  STUDIO_FOLDERS_FOR_TESTS=str(work / "folders"), STUDIO_TRASH_FOR_TESTS=str(work / "trash"))
     w.env.update(extra)

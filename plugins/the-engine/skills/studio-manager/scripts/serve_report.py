@@ -45,9 +45,19 @@ def quiet():
     return {"creationflags": 0x08000000} if this_computer.WINDOWS else {}   # CREATE_NO_WINDOW
 
 
+# a refusal that already tells them what to do next is said as it is; any other stop gets "Tell the Assistant..."
+SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of your queue first", "Try this again when it's done",
+                   "Try again when it's done", "Type a name", "So the file names stay as they are")
+JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
+
+
 class Renames:
-    """Renames asked for from the page, run one at a time in the background. Each shoot's state is
-    queued, running, done or problem, with a line for the page."""
+    """What the page asks to have renamed or joined, run one at a time in the background (each is a script that
+    touches files on their drive, and they share one lock). Three kinds, each with its own line on the page:
+      a shoot's FOLDER    key "<shoot id>"         rename_shoot.py --shoot <id> --name <name>
+      a shoot's FILES     key "files:<shoot id>"   rename_shoot.py --shoot <id> --files <name>
+      every shoot of the backup into one folder    key "join"   join_shoots.py --all
+    Each state is queued, running, done or problem, with a line for the page (never a path)."""
     def __init__(self, session, studio):
         self.session, self.studio = session, studio
         self.state = {}
@@ -55,10 +65,18 @@ class Renames:
         self.lock = threading.Lock()
         self.worker = None
 
-    def ask(self, shoot_id, name):
+    @staticmethod
+    def key(kind, shoot_id):
+        return {"folder": shoot_id, "files": f"files:{shoot_id}", "join": "join"}[kind]
+
+    def ask(self, shoot_id, name, kind="folder"):
+        import first_look
+        O = first_look.OUR_V35
+        key = self.key(kind, shoot_id)
         with self.lock:
-            self.state[shoot_id] = {"state": "queued", "name": name, "line": "Waiting its turn." if self.queue or self._busy() else "Renaming now."}
-            self.queue = [q for q in self.queue if q[0] != shoot_id] + [(shoot_id, name)]
+            waiting = "Waiting its turn." if self.queue or self._busy() else {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]
+            self.state[key] = {"state": "queued", "name": name, "line": waiting}
+            self.queue = [q for q in self.queue if q[0] != key] + [(key, kind, shoot_id, name)]
             if not self.worker or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._run, daemon=True)
                 self.worker.start()
@@ -66,28 +84,63 @@ class Renames:
     def _busy(self):
         return any(v["state"] == "running" for v in self.state.values())
 
+    def join_state(self):
+        """How "Put them in one folder instead" stands, for the page: its state and line, or {"state": "none"}
+        (also once a finished one has been shown for a few minutes)."""
+        with self.lock:
+            st = dict(self.state.get("join") or {})
+        if not st:
+            return {"state": "none"}
+        if st.get("state") == "done" and time.monotonic() - st.get("ended", time.monotonic()) > JOIN_SHOWN:
+            return {"state": "none"}
+        return {k: st[k] for k in ("state", "line", "ok") if k in st}
+
     def _run(self):
+        import first_look
+        V, O = first_look.V35, first_look.OUR_V35
         while True:
             with self.lock:
                 if not self.queue:
                     return
-                shoot_id, name = self.queue.pop(0)
-                self.state[shoot_id] = {"state": "running", "name": name, "line": "Renaming the folder and every photo in it..."}
-            r = subprocess.run([sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name", name],
-                               capture_output=True, encoding="utf-8", errors="replace", **quiet())
+                key, kind, shoot_id, name = self.queue.pop(0)
+                self.state[key] = {"state": "running", "name": name,
+                                   "line": {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]}
+            if kind == "join":
+                cmd = [sys.executable, str(HERE / "join_shoots.py"), self.session, "--all"]
+            elif kind == "files":
+                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--files=" + name]      # "=": a name that starts with a dash is a name, never a flag
+            else:
+                cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name=" + name]
+            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
             out = (r.stdout + r.stderr).strip().splitlines()
             last = out[-1] if out else ""
             ok = r.returncode == 0
-            with self.lock:
-                if ok and "Nothing to do" in last:
-                    self.state[shoot_id] = {"state": "done", "name": name, "line": "Already called that."}
-                elif ok:
-                    self.state[shoot_id] = {"state": "done", "name": name, "line": "Done. Folder and photos renamed."}
+            nothing = any("Nothing to do" in x or "Nothing to join" in x for x in out[-2:])
+            if ok and kind == "join":
+                still = first_look.join_left(self.studio)     # a joined-away folder with something of theirs in it stays
+                st = {"state": "done", "line": first_look.left_words(still, "one_done_left") if still else V["one_done"],
+                      "ok": True, "ended": time.monotonic()}
+            elif ok and kind == "files":
+                n = next((int(m.group(1)) for x in reversed(out) for m in [re.match(r"\s*RENAMED (\d+)\s*$", x)] if m), None)
+                if nothing or n is None:
+                    st = {"state": "done", "line": O["files_same"]}
                 else:
-                    why = last.replace("STOP: ", "")
-                    if not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
-                        why = "Something stopped the rename, and nothing was changed."
-                    self.state[shoot_id] = {"state": "problem", "name": name, "line": why + " Tell the Assistant and it'll sort it out."}
+                    st = {"state": "done", "ok": True, "line": V["files_saved_one"] if n == 1 else V["files_saved"].format(n=f"{n:,}")}
+            elif ok and nothing:
+                st = {"state": "done", "line": O["folder_same"]}
+            elif ok:
+                st = {"state": "done", "ok": True, "line": V["folder_saved"]}
+            else:
+                why = next((x.replace("STOP: ", "", 1).strip() for x in reversed(out) if x.strip().startswith("STOP: ")), "")
+                tail = " Tell the Assistant and it'll sort it out."
+                if not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
+                    why = "Something stopped it, and nothing was lost."
+                elif any(x in why for x in SAYS_WHAT_TO_DO):
+                    tail = ""          # the script's own plain words already say what to do (a name that is taken, a backup still running)
+                st = {"state": "problem", "line": why + tail}
+            st["name"] = name
+            with self.lock:
+                self.state[key] = st
             try:  # the report shows the new name and folder
                 rebuild_report(self.session)
             except Exception as ex:
@@ -230,6 +283,11 @@ class Picks:
                 rebuild_report(self.session)
             except Exception as ex:
                 sys.stderr.write(f"report not rebuilt: {ex}\n")
+
+
+def arrange_words():
+    import arrange
+    return arrange.NOT_UNDERSTOOD
 
 
 def named_as_text(want, folders):
@@ -440,6 +498,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if parts.path == "/join-status":
+            # how "Put them in one folder instead" stands (v35): words only
+            if self.foreign():
+                return self.send_error(HTTPStatus.FORBIDDEN)
+            return self.answer(self.renames.join_state() if self.renames else {"state": "none"})
         if parts.path == "/picks-status":
             body = json.dumps(self.picks.state if self.picks else {}).encode()
             self.send_response(HTTPStatus.OK)
@@ -577,6 +640,15 @@ class Handler(SimpleHTTPRequestHandler):
                             job = this_computer.popen_detached([sys.executable, str(HERE / "second_copy.py"), "follow", self.studio],
                                                                stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT)
                         threading.Thread(target=job.wait, daemon=True).start()
+                if st.get("state") == "done" and st.get("name"):
+                    # her words for a copy that is made (v35, item 9): in the box, and on the line that stays
+                    import report_page
+                    st["made"] = report_page.V35["two_done"].format(drive=st["name"])
+                    try:
+                        manifest = json.loads((Path(self.studio) / "manifest.json").read_text(encoding="utf-8"))
+                        st["both"] = report_page.two_copies_words(manifest, second_copy.has_second(manifest) or manifest.get("second") or "")
+                    except (OSError, ValueError):
+                        pass
                 return self.answer(st)
             rows = second_copy.offered_drives(self.studio)
             return self.answer({"drives": [{"i": i, "name": r["name"], "free": r["free"]} for i, r in enumerate(rows)]})
@@ -690,6 +762,69 @@ class Handler(SimpleHTTPRequestHandler):
             sys.stderr.write(f"{path}: {ex.__class__.__name__}: {ex}\n")
             out = {"ok": False, "words": W["opt_cant"]}
         return self.answer({k: out[k] for k in ("ok", "words", "again", "busy") if k in out})
+
+    def v35_post(self, path, d):
+        """The report's v35 presses, already through the same-page-only guard (do_POST). The page sends a shoot's id
+        and a name, or nothing at all; never a path.
+          POST rename-files {"shoot": id, "name": text}   that one shoot's files take the name (queued; the page
+                                                          follows rename-status under "files:<id>")
+          POST join-all {}                                 every shoot of this backup into one folder (queued; the
+                                                          page follows join-status)
+          POST next-card {"kind": "next" | "new"}          the next card goes on this backup's report (a note, see
+                                                          next_card.py), or no card does; answers the address of
+                                                          the Your backups page with the Back up a card
+                                                          box open (report_page.NEXT_CARD_AT)"""
+        import first_look
+        import report_page
+        try:
+            if path == "/rename-files":
+                shoot, name = d.get("shoot"), d.get("name")
+                if not (isinstance(shoot, str) and isinstance(name, str) and shoot and len(shoot) <= 40 and len(name) <= 200 and set(d) <= {"shoot", "name"}):
+                    return self.answer({"ok": False, "words": arrange_words()}, HTTPStatus.BAD_REQUEST)
+                import rename_shoot
+                if not rename_shoot.file_base(name):
+                    return self.answer({"ok": False, "words": first_look.OUR_V35["files_type"]}, HTTPStatus.BAD_REQUEST)
+                if not self.known_shoot(shoot):
+                    return self.answer({"ok": False, "words": first_look.OUR_WORDS["no_shoot"]}, HTTPStatus.NOT_FOUND)
+                self.renames.ask(shoot, " ".join(name.split())[:120], kind="files")
+                sys.stderr.write(f"rename-files asked: {shoot}\n")
+                return self.answer({"ok": True})
+            if path == "/join-all":
+                if d:
+                    return self.answer({"ok": False, "words": arrange_words()}, HTTPStatus.BAD_REQUEST)
+                self.renames.ask("", "", kind="join")
+                sys.stderr.write("join-all asked\n")
+                return self.answer({"ok": True})
+            kind = d.get("kind")
+            if kind not in ("next", "new") or set(d) != {"kind"}:
+                return self.answer({"ok": False, "words": arrange_words()}, HTTPStatus.BAD_REQUEST)
+            import next_card
+            if kind == "next":
+                next_card.note(self.root["studio"] if self.root else self.studio)
+            else:
+                next_card.clear()
+            url = None
+            if not this_computer.no_windows():      # (inside a test no page server is started: the note is what is checked)
+                try:
+                    import edit_queue
+                    base = edit_queue.posting_up()
+                    url = f"{base}{report_page.NEXT_CARD_AT}" if base else None
+                except (Exception, SystemExit) as ex:  # noqa: BLE001
+                    sys.stderr.write(f"next-card: {ex.__class__.__name__}: {ex}\n")
+            sys.stderr.write(f"next-card asked: {kind} -> {'ok' if url else 'no page'}\n")
+            return self.answer({"ok": bool(url), "url": url, "words": "" if url else report_page.OUR_V35["next_cant"]})
+        except Exception as ex:  # noqa: BLE001  (a press must always get an answer; the reason goes to the log)
+            sys.stderr.write(f"{path}: {ex.__class__.__name__}: {ex}\n")
+            return self.answer({"ok": False, "words": first_look.OUR_V35["one_cant"]})
+
+    def known_shoot(self, sid):
+        """Is this one of the backup's own shoots, filed in a folder? (So a press can only ever name one of them.)"""
+        try:
+            from where import locate
+            _, records = locate(self.studio)
+            return any(s.get("id") == sid and s.get("folder") for s in json.loads((records / "shoots.json").read_text(encoding="utf-8"))["shoots"])
+        except (Exception, SystemExit):  # noqa: BLE001
+            return False
 
     def open_shoot(self, parts):
         """GET /open-shoot?shoot=<id>: each shoot's own "Open this folder" on the report (Nicole, Nov 13). The page
@@ -820,6 +955,13 @@ class Handler(SimpleHTTPRequestHandler):
             except (ValueError, AssertionError, TypeError):
                 return self.answer({"ok": False, "words": arrange.NOT_UNDERSTOOD}, HTTPStatus.BAD_REQUEST)
             return self.option_post(path, d)
+        if path in ("/rename-files", "/join-all", "/next-card"):
+            try:
+                d = json.loads(self.rfile.read(int(self.headers.get("Content-Length"))) or b"{}")
+                assert isinstance(d, dict)
+            except (ValueError, AssertionError, TypeError):
+                return self.answer({"ok": False, "words": arrange.NOT_UNDERSTOOD}, HTTPStatus.BAD_REQUEST)
+            return self.v35_post(path, d)
         if path == "/rename":
             try:
                 n = int(self.headers.get("Content-Length", "0"))

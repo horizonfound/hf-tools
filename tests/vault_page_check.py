@@ -55,8 +55,8 @@ C = "2026-11-01 Third hill"
 
 # Lines of her two preview pages that are NOT on ours, on purpose, and why.
 HERS_NOT_OURS = {
-    # make-posts-preview.html
-    "Preview: your vault is a post kit too, always first in your list.": "her preview banner (test-only)",
+    # (make-posts-preview.html, her v29 preview of the post kits list, is no longer compared: her v35 rebuilt that
+    # screen, with My vault as a cream row; tests/post_kits_check.py compares it with her v35 mock-up)
     # vault-kit-preview.html
     "Preview: your vault as a post kit. It works like every other post kit, it just draws from all your shoots. Reels opens a preview of its reel page; the other cards don’t open anything yet.": "her preview banner (test-only)",
     "Loading…": "her page draws its cards in the browser; ours comes whole from the Assistant (the list page still says Loading…)",
@@ -178,7 +178,7 @@ class World(core.Run):
     def add(self, folder, env=None):
         e = dict(self.env)
         e.update(env or {})
-        return self.cmd("vault.py", "add", str(folder), env=e)
+        return self.cmd("vault.py", "add", str(folder), "--copy", env=e)     # v35: the copying way is now asked for by name
 
     def adds(self):
         return json.loads((self.vault() / ".kit" / "vault-adds.json").read_text())["adds"]
@@ -201,10 +201,11 @@ def check_list_page(s):
     listing = sorted(os.listdir(s.content))
     code, page = s.page("/make-posts")
     body = page.split("<script", 1)[0]
-    case("the screen's title is hers: Turn your shoots into posts.", code == 200 and "<h1>Turn your shoots <em>into posts.</em></h1>" in body, body[:300])
+    case("the screen's title is hers (v35): Your post kits", code == 200 and "<h1>Your <em>post kits</em></h1>" in body, body[:300])
     case("the Step 3 of your workflow eyebrow is gone, from the page and from the words", "of your workflow" not in page and "Make posts <em>from a shoot" not in page)
-    case("the What's a post kit? box stays", "What's a post kit?" in html_mod.unescape(body) and "It's one place for everything you'll post from a shoot." in html_mod.unescape(body))
-    case("the vault's row sits between the search box and the shoots", re.search(r"id='find'.*id='vaultRow'.*id='recent'", body, re.S) is not None)
+    case("What's a post kit? stays, as a link that opens her two sentences (v35)", "What's a post kit?" in html_mod.unescape(body) and "One place for everything you'll post from a shoot." in html_mod.unescape(body)
+         and "id='what' hidden" in body)
+    case("the vault's row sits between the search box and the shoots", re.search(r"id='find'.*id='vault'.*id='grid'", body, re.S) is not None)
     code, j, _ = s.http("GET", "/home-data")
     v = (j or {}).get("vault") or {}
     case("the list's data carries the vault's card: every post kit's photos counted (8 + 9 + 10), not made yet, three shoots' pictures by folder name",
@@ -327,8 +328,7 @@ def check_her_words(s):
     import home_base
     import kit as kit_mod
     import vault_page
-    pages = {"make": (d / "make-posts-preview.html", s.page("/make-posts")[1], list(home_base.WORDS.values())),
-             "vault": (d / "vault-kit-preview.html", s.page(s.vault_page())[1], list(vault_page.WORDS.values()) + list(kit_mod.KIT_WORDS.values()) + ["My post kits", "See everything in it →"])}
+    pages = {"vault": (d / "vault-kit-preview.html", s.page(s.vault_page())[1], list(vault_page.WORDS.values()) + list(kit_mod.KIT_WORDS.values()) + ["My post kits", "See everything in it →"])}
     seen_left = set()
     for key, (f, ours_page, ours_words) in pages.items():
         raw = nicole_nov22.read(f)   # Nicole, Nov 22: everything is the Assistant
@@ -479,16 +479,20 @@ def check_routes(s):
     picked = s.folder("Wedding exports", {"wed-01.jpg": pic(s, "w1"), "wed-02.jpg": pic(s, "w2")}, extra=("wed.psd",))
     pt = tree(picked)
     code, j = s.post("/vault-add")
-    case("the press starts the copy as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
+    case("the press starts the add as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
     j = wait_job(s)
-    case("the job ends with the line for beside the button: Copied 2 finished photos into your vault. Your originals weren't moved. 1 file left where it is: not finished photos.",
-         j.get("state") == "done" and j.get("words") == "Copied 2 finished photos into your vault. Your originals weren't moved. 1 file left where it is: not finished photos.", j)
+    own_before = s.own()
+    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
+         j.get("state") == "done" and j.get("words") == "Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
     own = s.own()
-    case("the two photos are in, identical, and the originals untouched", own.get("wed-01.jpg") == pt["wed-01.jpg"] and own.get("wed-02.jpg") == pt["wed-02.jpg"] and tree(picked) == pt)
+    pts = json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"]
+    case("no photo was copied into the vault's Photos folder, the vault's record points at the two, and the originals are untouched",
+         "wed-01.jpg" not in own and "wed-02.jpg" not in own and own == own_before
+         and sorted(x["name"] for x in pts.values() if x["place"].startswith(str(picked))) == ["wed-01.jpg", "wed-02.jpg"] and tree(picked) == pt, sorted(own))
     case("the status the page follows carries no path", not s.no_path(json.dumps(j)), j)
     code, j = s.post("/vault-add")
     j2 = wait_job(s)
-    case("the same folder picked again: nothing copied, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
+    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
     code, j = s.post("/vault-clips")
     case("+ Add clips answers with the line for right beside it: Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
          code == 200 and j.get("ok") and j.get("words") == "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.", j)
@@ -508,30 +512,31 @@ def check_browser_list(c, s):
     group("the post kits list in a browser")
     base = "http://127.0.0.1:%d" % s.port
     c.open(base + "/make-posts")
-    c.wait_for("document.getElementById('vaultCard') && document.querySelectorAll('#recent .shoot').length === 3", 15)
-    q = c.js("""(() => { const kits = document.getElementById('kits'), cards = [...kits.querySelectorAll('.shoot')], v = document.getElementById('vaultCard');
-      const r = v.getBoundingClientRect(), others = cards.filter(x => x !== v).map(x => x.getBoundingClientRect());
-      return {first: cards[0] === v, inRow: document.getElementById('vaultRow').children.length, name: v.querySelector('b').textContent, small: v.querySelector('small').textContent,
+    c.wait_for("!document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
+    # her v35 (Dec 1): My vault is a cream ROW above the kits (not the dark card: "the black made the orange look loud")
+    q = c.js("""(() => { const v = document.getElementById('vault'), cards = [...document.querySelectorAll('#grid .kit')];
+      const r = v.getBoundingClientRect(), others = cards.map(x => x.getBoundingClientRect());
+      return {name: v.querySelector('b').textContent, small: v.querySelector('small').textContent,
         buttons: [...v.querySelectorAll('button, a')].map(b => b.textContent.trim()), alone: others.every(o => o.top >= r.bottom - 1),
-        bg: getComputedStyle(v).backgroundColor, ink: getComputedStyle(document.documentElement).getPropertyValue('--ink').trim(),
-        h1: document.querySelector('h1').innerText, shoots: cards.length - 1, archive: [...document.querySelectorAll('#recent [data-arch]')].length,
+        bg: getComputedStyle(v).backgroundColor, h1: document.querySelector('h1').innerText, shoots: cards.length,
+        menus: [...document.querySelectorAll('#grid .kit .menu [data-a=arch]')].length, inGrid: !!v.closest('#grid'),
         sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
-    case("My vault is the first card, alone on its own row above the shoots", q["first"] and q["inRow"] == 1 and q["alone"] and q["shoots"] == 3, q)
-    case("it reads My vault / All your shoots in one post kit · 27 photos, with one button, Open the post kit, and no Archive",
-         q["name"] == "My vault" and q["small"] == "All your shoots in one post kit · 27 photos" and q["buttons"] == ["Open the post kit"] and q["archive"] == 3, q)
-    case("it is the dark card", q["bg"] not in ("rgb(255, 255, 255)", "rgba(0, 0, 0, 0)") and sum(int(x) for x in re.findall(r"\d+", q["bg"])[:3]) < 200, q["bg"])
-    case("the title on the screen: Turn your shoots into posts.", q["h1"].replace("\n", " ") == "Turn your shoots into posts.", q["h1"])
+    case("My vault is first, a row of its own above the shoots", (not q["inGrid"]) and q["alone"] and q["shoots"] == 3, q)
+    case("it reads My vault / Every photo and video from all your shoots, in one place · 27 photos, with one button, Open my vault, and no Archive",
+         q["name"] == "My vault" and q["small"] == "Every photo and video from all your shoots, in one place · 27 photos" and q["buttons"] == ["Open my vault"] and q["menus"] == 3, q)
+    case("it is a cream row now, not the dark card", q["bg"] == "rgb(245, 243, 239)", q["bg"])
+    case("the title on the screen: Your post kits", q["h1"].replace("\n", " ") == "Your post kits", q["h1"])
     c.js("(() => { const f = document.getElementById('find'); f.value = 'zzz no such shoot'; f.dispatchEvent(new Event('input')); })()")
-    q = c.js("({v: !!document.getElementById('vaultCard'), shown: document.getElementById('vaultCard').getBoundingClientRect().height > 50, shoots: document.querySelectorAll('#recent .shoot').length, empty: document.querySelector('#recent .empty').textContent})")
+    q = c.js("({v: !document.getElementById('vault').hidden, shown: document.getElementById('vault').getBoundingClientRect().height > 50, shoots: document.querySelectorAll('#grid .kit').length, empty: document.querySelector('#grid > p').textContent})")
     case("a search that hides every shoot leaves My vault where it is", q["v"] and q["shown"] and q["shoots"] == 0 and "No post kit called" in q["empty"], q)
     c.js("(() => { const f = document.getElementById('find'); f.value = 'vault'; f.dispatchEvent(new Event('input')); })()")
-    case("... and searching for the word vault finds no shoot (the vault is not one), with the card still there",
-         c.js("document.querySelectorAll('#recent .shoot').length === 0 && !!document.getElementById('vaultCard')"))
+    case("... and searching for the word vault finds no shoot (the vault is not one), with the row still there",
+         c.js("document.querySelectorAll('#grid .kit').length === 0 && !document.getElementById('vault').hidden"))
     c.js("(() => { const f = document.getElementById('find'); f.value = ''; f.dispatchEvent(new Event('input')); })()")
     case("still no vault on the disk: looking at the list made nothing", s.vault() is None)
-    c.click("#vaultOpen")
+    c.click("#vGo")
     c.wait_for("location.pathname.indexOf('Post%20kit.html') > 0 && document.readyState === 'complete' && !!document.getElementById('inv')", 20)
-    case("Open the post kit makes the vault and lands on its page", s.vault() is not None and len(s.vaults()) == 1 and c.js("decodeURIComponent(location.pathname)") == "/content/My vault/Post kit.html"
+    case("Open my vault makes the vault and lands on its page", s.vault() is not None and len(s.vaults()) == 1 and c.js("decodeURIComponent(location.pathname)") == "/content/My vault/Post kit.html"
          and c.js("document.querySelector('h1').innerText") == "My vault.", c.js("location.href"))
     case("no error on the way", not c.errors, c.errors[:3])
 
@@ -562,10 +567,12 @@ def check_browser_vault(c, s):
     shutil.rmtree(s.picked, ignore_errors=True)             # the test's own pretend folder, made by this test
     s.folder("Wedding exports", {"page-01.jpg": pic(s, "p1"), "page-02.jpg": pic(s, "p2"), "page-03.jpg": pic(s, "p3")})
     c.click("#vaultAdd")
-    c.wait_for("document.getElementById('invWent').textContent.indexOf('Copied 3 finished photos into your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
+    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
     c.wait_for("parseInt(document.getElementById('invCount').textContent) === %d && !document.getElementById('vaultAdd').disabled" % (before + 3), 15, tell="document.getElementById('invCount').textContent")
-    case("+ Add a shoot: the line beside the button ends Copied 3 finished photos into your vault. Your originals weren't moved., and the strip's count went up by three",
-         c.js("document.getElementById('invWent').textContent") == "Copied 3 finished photos into your vault. Your originals weren't moved." and all(n in s.own() for n in ("page-01.jpg", "page-02.jpg", "page-03.jpg")))
+    pointed = sorted(x["name"] for x in json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"].values() if x["name"].startswith("page-"))
+    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your vault. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
+         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your vault. They stay where they are: nothing was copied or moved."
+         and pointed == ["page-01.jpg", "page-02.jpg", "page-03.jpg"] and not any(n in s.own() for n in pointed), (c.js("document.getElementById('invWent').textContent"), pointed))
     case("nothing on the page names a place on this computer", not s.no_path(c.js("document.documentElement.outerHTML")), s.no_path(c.js("document.documentElement.outerHTML")))
     # the three cards
     for piece, want in (("reel", "/reel.html"), ("carousel", "/design.html"), ("stories", "/design.html")):
@@ -579,9 +586,9 @@ def check_browser_vault(c, s):
     c.open(here + "?fan=0")
     c.wait_for("!!document.querySelector('.crumbs a[href=\"/make-posts#kits\"]')", 15)
     c.click(".crumbs a[href='/make-posts#kits']")
-    c.wait_for("location.pathname === '/make-posts' && !!document.getElementById('vaultCard')", 15)
-    q = c.js("({small: document.querySelector('#vaultCard small').textContent, n: document.querySelectorAll('#recent .shoot').length})")
-    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"All your shoots in one post kit · \d+ photos", q["small"]) and q["n"] == 3, q)
+    c.wait_for("location.pathname === '/make-posts' && !document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
+    q = c.js("({small: document.querySelector('#vSmall').textContent, n: document.querySelectorAll('#grid .kit').length})")
+    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and video from all your shoots, in one place · \d+ photos", q["small"]) and q["n"] == 3, q)
     case("no error on any of these pages", not c.errors, c.errors[:3])
 
 

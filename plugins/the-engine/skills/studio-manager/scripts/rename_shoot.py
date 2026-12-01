@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Rename a shoot that the sorter has already placed: the folder and every
-photo in it take their name, keeping the running number and the original
-filename. This is their one decision on the first look, made real.
+"""Rename a shoot that the sorter has already placed. Two different things, never mixed (Nicole, v35):
 
     python3 rename_shoot.py "<session>" --shoot s2 --name "Brittan sunset palms"
+        the FOLDER takes the name. Its photos keep the names they have (FOLDER_RENAMES_FILES).
+    python3 rename_shoot.py "<session>" --shoot s2 --files "Brittan"
+        the FILES of that one shoot become Brittan_0001.CR2, Brittan_0002.CR2 ... in shooting order (a RAW, its
+        JPEG and its sidecar share one number). The folder keeps its name. The name the camera gave each photo
+        stays in the backup's records (index.json "original", the manifest, and every move in rename-log.json),
+        so a photo can always be traced back to the card.
     python3 rename_shoot.py "<session>" --from-names        apply _studio/names.json to every shoot whose name differs
     ...  --dry-run                                           show the plan, touch nothing
 
@@ -32,6 +36,61 @@ import this_computer  # noqa: E402  (the Mac way and the PC way of everything, i
 this_computer.utf8_output()
 
 NUMBERED = re.compile(r"^(?P<prefix>.+?)_(?P<n>\d{4})_(?P<orig>.+)$")
+# Nicole, v35 (section 7, items 7 and 8): renaming a shoot's folder renames the folder, nothing else. True brings back
+# "everything gets renamed to match" for a Studio File that names photos for the shoot. (For the tests only, never a
+# photographer's computer: STUDIO_FOLDER_RENAMES_FILES_FOR_TESTS=1 switches it on, so the earlier way, which is
+# still here behind the switch and which the second copy's follow was proved on, stays under test.)
+FOLDER_RENAMES_FILES = os.environ.get("STUDIO_FOLDER_RENAMES_FILES_FOR_TESTS") == "1"
+KEEP_CAMERA_NAME = False       # a files rename gives Name_0001.CR2, as her page says it. True keeps the camera's own
+                               # name inside the new one (Name_0001_IMG_4471.CR2). Either way the camera's name stays
+                               # in the backup's records.
+FILE_BASE_MAX = 60
+
+
+def file_base(name):
+    """What a photographer typed for their files, as a name every drive takes: letters, numbers, dashes and
+    underscores; spaces and anything else become a dash; accents folded to plain letters (a file name with an
+    accent is spelled two ways by two kinds of drive). "" when nothing usable is left."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", str(name or "")) if not unicodedata.combining(c))
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", plain).strip("-_")[:FILE_BASE_MAX].strip("-_")
+    return this_computer.unreserved(base) if base else ""
+
+
+def files_plan(in_folder, gone, base):
+    """{a photo's place now: its new stem} for a files rename: Base_0001, Base_0002 ... in shooting order, each
+    folder of the shoot (Photos, Videos, or the one flat folder) numbered on its own. Files that share a stem in
+    one folder (a RAW and its JPEG) are one frame and share one number. A frame that already carries this base
+    and a number keeps it, and new numbers go on after the highest, so the same rename asked twice, or asked again
+    after a few photos were deleted, moves nothing it has already named."""
+    frames = {}
+    for p in in_folder:
+        if p["file"] in gone:
+            continue
+        cur = Path(p["file"])
+        frames.setdefault((inside(cur).parent.as_posix(), cur.stem.casefold()), []).append(p)
+    kept = re.compile(r"^" + re.escape(base) + r"_(\d{4,})$")
+    by_folder = {}
+    for (folder, _), ps in frames.items():
+        by_folder.setdefault(folder, []).append(ps)
+    out = {}
+    for folder, groups in by_folder.items():
+        groups.sort(key=lambda ps: min((p.get("taken") or "", p.get("original") or p["file"]) for p in ps))
+        used = set()
+        for ps in groups:
+            m = kept.match(Path(ps[0]["file"]).stem)
+            if m and int(m.group(1)) not in used:
+                used.add(int(m.group(1)))
+                for p in ps:
+                    out[p["file"]] = Path(p["file"]).stem
+        n = max(used, default=0)
+        for ps in groups:
+            if ps[0]["file"] in out:
+                continue
+            n += 1
+            cam = Path(ps[0].get("original") or ps[0]["file"]).stem
+            for p in ps:
+                out[p["file"]] = f"{base}_{n:04d}" + (f"_{cam}" if KEEP_CAMERA_NAME else "")
+    return out
 
 
 def on_disk(p):
@@ -121,7 +180,9 @@ GONE_WORDS = ("  ({n} of this shoot's photos {is_} no longer in its folder (dele
               "left out, the rest {are} renamed.)")
 
 
-def plan_rename(session, studio, shoot_id, new_name):
+def plan_rename(session, studio, shoot_id, new_name, files_base=None):
+    """The plan for one shoot. With files_base: its FILES take that name and a running number and the folder is
+    left alone. Without: its FOLDER takes new_name and the files keep their names."""
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
     sh = load(studio, "shoots.json")
@@ -135,10 +196,12 @@ def plan_rename(session, studio, shoot_id, new_name):
         sys.exit(f"STOP: {shoot_id}'s folder is recorded as {old_folder}, which is not a shoot folder I made. Nothing renamed.")
     # their naming, from the Studio File: folder pattern, and whether photos keep their frame names
     naming = studio_file.load().get("naming", {})
-    keep_names = naming.get("file_names", "shoot") == "original"
+    keep_names = bool(files_base) or not FOLDER_RENAMES_FILES or studio_file.camera_names(naming)
     in_folder = [p for p in index["photos"] if old_folder in Path(p["file"]).parents and p.get("original")]
     shoot_date = min((p["taken"] for p in in_folder if p.get("taken")), default=None)
     new_folder = Path(safe_folder(studio_file.render(naming, new_name, shoot_date)) if naming.get("folder_pattern") and shoot_date else safe_folder(new_name))
+    if files_base:
+        new_folder = old_folder
     prefix = prefix_for(new_name)
     if not (session / old_folder).is_dir():
         sys.exit(f"STOP: the folder {old_folder} is not there. Nothing renamed.")
@@ -160,6 +223,7 @@ def plan_rename(session, studio, shoot_id, new_name):
     moves = []
     planned_sidecars = set()   # one sidecar is planned once, however many photos share its stem (a RAW and its JPEG)
     gone = GONE[shoot_id] = [p["file"] for p in in_folder if not on_disk(session / p["file"])]
+    stems = files_plan(in_folder, gone, files_base) if files_base else {}
     for p in in_folder:
         cur = Path(p["file"])
         if p["file"] in gone:
@@ -168,8 +232,13 @@ def plan_rename(session, studio, shoot_id, new_name):
         rec = files.get(p["original"])
         if not rec or not rec.get("sha256"):
             sys.exit(f"STOP: no verified record for {p['original']}. Nothing renamed.")
-        if keep_names:
-            # photos keep their frame names; only the folder changes
+        if files_base:
+            # this shoot's files take the name they typed and a running number; the folder is left alone
+            stem = stems[p["file"]]
+            new = into / (stem + cur.suffix)
+            sidecar_name = lambda ext, stem=stem: stem + ext  # noqa: E731
+        elif keep_names:
+            # photos keep the names they have; only the folder changes
             new = into / cur.name
             sidecar_name = lambda ext: cur.with_suffix(ext).name  # noqa: E731
         else:
@@ -218,7 +287,25 @@ def plan_rename(session, studio, shoot_id, new_name):
     for x in moves:
         to_name, from_name = Path(x["to"]).name, Path(x["from"]).name
         if to_name.lower() != from_name.lower() and to_name.lower() in names_in(Path(x["from"]).parent):
+            if files_base:
+                sys.exit("STOP: " + FILES_WORDS["taken"].format(name=to_name))
             sys.exit(f"STOP: {to_name} is already in {Path(x['from']).parent}. Nothing renamed.")
+    if files_base:
+        # ... and no photo may land beside a stranger: a file already in the folder under the new STEM that is not
+        # one of this rename's own (a sidecar left behind by a photo that was culled, Smith_0001.xmp, would be
+        # paired with the new Smith_0001.JPG by Lightroom). Found before the first move (review of Dec 1).
+        ours = {x["from"].lower() for x in moves}
+        by_stem = {}
+        for folder in {Path(x["from"]).parent for x in moves}:
+            for low, real in names_in(folder).items():
+                by_stem.setdefault((folder.as_posix().lower(), Path(low).stem), []).append(real)
+        for x in moves:
+            if Path(x["to"]).name.lower() == Path(x["from"]).name.lower():
+                continue
+            folder = Path(x["from"]).parent
+            for real in by_stem.get((folder.as_posix().lower(), Path(x["to"]).stem.lower()), []):
+                if (folder / real).as_posix().lower() not in ours:
+                    sys.exit("STOP: " + FILES_WORDS["taken"].format(name=real))
     if same_text(new_folder, old_folder) and all(Path(x["to"]).name == Path(x["from"]).name for x in moves):
         return shoot, old_folder, new_folder, []
     # on a PC, a place longer than File Explorer can open would stop the rename part way: found now, before anything
@@ -250,12 +337,20 @@ def plan_rename(session, studio, shoot_id, new_name):
     return shoot, old_folder, new_folder, moves
 
 
-def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry):
+def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, files_base=None):
+    """Carry a plan out. files_base: a files rename (the folder and the shoot's name are left exactly as they are)."""
     if not moves:
-        say(f"{shoot['id']} is already named \"{new_name}\". Nothing to do.")
+        if files_base:
+            say(f"{shoot['id']}: " + FILES_WORDS["already"].format(base=files_base))
+        else:
+            say(f"{shoot['id']} is already named \"{new_name}\". Nothing to do.")
         return
-    say(f"{shoot['id']}: \"{shoot.get('name') or shoot.get('suggested')}\"  ->  \"{new_name}\"")
-    say(f"  {old_folder}/  ->  {new_folder}/   {len(moves)} files")
+    if files_base:
+        moves = [m for m in moves if not same_text(m["from"], m["to"])]     # a file that already has its name is left out
+        say(f"{shoot['id']}: the files in {old_folder}/ take the name {files_base}   {len(moves)} files")
+    else:
+        say(f"{shoot['id']}: \"{shoot.get('name') or shoot.get('suggested')}\"  ->  \"{new_name}\"")
+        say(f"  {old_folder}/  ->  {new_folder}/   {len(moves)} files")
     say(f"  e.g. {Path(moves[0]['from']).name}  ->  {Path(moves[0]['to']).name}")
     if dry:
         say("  Dry run. Nothing renamed.")
@@ -264,6 +359,8 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry):
     log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {"renames": []}
     entry = {"shoot": shoot["id"], "from_name": shoot.get("name"), "to_name": new_name,
              "started": datetime.now().isoformat(timespec="seconds"), "moves": moves, "verified": 0, "problems": []}
+    if files_base:
+        entry["files_only"], entry["file_base"] = True, files_base   # the folder and the shoot's name are not this entry's
     if GONE.get(shoot["id"]):
         entry["gone"] = list(GONE[shoot["id"]])     # photos no longer in the folder when this rename was planned
     log["renames"].append(entry)
@@ -296,6 +393,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry):
                     entry["problems"].append(f"{m['to']} already exists; not overwritten")
                     break
             m["moved"] = True
+            _cut_for_tests("after-first-move")
     except this_computer.HeldOpen as e:
         stopped(session, studio, log, log_path, entry, e, new_folder, moves, folder_moved)
     except OSError as e:
@@ -327,7 +425,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry):
     entry["hashed_in_full"] = hashed
     say(f"  {entry['verified']} of {len(moves)} checked in {time.time() - t1:.0f} s" + (f" ({hashed} read in full)" if hashed else ""))
 
-    write_records(session, studio, shoot["id"], new_folder, moves, new_name)
+    write_records(session, studio, shoot["id"], new_folder, moves, None if files_base else new_name)
     entry["finished"] = datetime.now().isoformat(timespec="seconds")
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     if entry["problems"]:
@@ -335,8 +433,143 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry):
         for p in entry["problems"][:10]:
             say(f"    - {p}")
         sys.exit(1)
-    update_queue(session, studio, shoot["id"], new_name, new_folder)
+    if files_base:
+        # how many photos and video clips took the name (their sidecars travel along and are not counted)
+        say(f"  RENAMED {sum(1 for m in moves if m.get('original') and Path(m['from']).suffix.lower() != '.xmp')}")
+    else:
+        update_queue(session, studio, shoot["id"], new_name, new_folder)
     say("  All done.")   # a second copy follows once, after the last rename of this run (work() -> mirror_follows)
+
+
+FILES_WORDS = {   # ours, drafts: what a files rename says when it changes nothing (plain, never a path)
+    "taken": ("Another file in this shoot's folder is already called {name}, so nothing was renamed. "
+              "Pick a different name for your files."),
+    "already": "the files are already named {base}. Nothing to do.",
+    "no_name": "Type a name for your files first. Letters and numbers work best.",
+    # a post kit made from this shoot reads these very files, and knows each photo by its name (its reel and its
+    # slides are numbers on that list): new names would empty them. So the names stay (ours, a draft).
+    "has_kit": ("You already made a post kit from these photos, and it knows each one by its file name. "
+                "So the file names stay as they are, and nothing was renamed."),
+}
+
+# A post kit made from a backed-up shoot (the editing queue's Make posts from this shoot) can leave its photos where
+# they are: in the shoot's own folder (a JPEG shooter) or a folder inside it. Two things follow (review of v12):
+#   the shoot's FOLDER is renamed   the kit is told where its photos went (follow_kits): only "photos_dir" in the
+#                                   kit's own record changes, and only when the photos are really there
+#   the shoot's FILES are renamed   refused while a kit reads those very files (FILES_WORDS["has_kit"]).
+#                                   False: renamed anyway, and the kit's numbers start again. Theirs to confirm.
+KIT_KEEPS_FILE_NAMES = True
+
+
+def kits_of(studio):
+    """Every post kit made from a shoot of this backup: [(the kit's folder, its record)]. Only read. No content
+    folder, a drive unplugged, an odd record: that kit is simply not seen."""
+    out = []
+    try:
+        import posts
+        from where import locate
+        h = posts.home()
+        for k in (posts.kits(h) if h else []):
+            d = Path(k["path"])
+            try:
+                rec = json.loads((d / ".kit" / "kit.json").read_text(encoding="utf-8"))
+                if not isinstance(rec, dict) or not rec.get("night") or not isinstance(rec.get("shoot_id"), str):
+                    continue
+                if this_computer.same_place(locate(rec["night"])[1], studio):
+                    out.append((d, rec))
+            except (SystemExit, OSError, ValueError):
+                continue
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return out
+
+
+def kit_reads(session, studio, shoot_id, moves):
+    """Does a post kit made from this shoot read its photos from a folder whose files this rename would rename?"""
+    folders = {(session / m["from"]).parent for m in moves if not same_text(m["from"], m["to"])}
+    for _, rec in kits_of(studio):
+        pd = rec.get("photos_dir")
+        if rec.get("shoot_id") == shoot_id and isinstance(pd, str) and pd:
+            if any(this_computer.same_place(pd, f) for f in folders):
+                return True
+    return False
+
+
+def follow_kits(session, studio):
+    """After a shoot's folder was renamed: a post kit made from that shoot, whose photos were left in the shoot's
+    folder (or a folder inside it), is told the folder's new name. Only "photos_dir" in the kit's own record, under
+    the kit's own lock; only when the place on record is gone, it was inside a folder this shoot used to have
+    (the rename log says which), and the same place under the shoot's folder of today is there. Nothing of theirs
+    is touched. Run again it changes nothing, so a rename cut off before this is put right by the next run.
+    Never stops a rename: that is done."""
+    try:
+        kits = kits_of(studio)
+        if not kits:
+            return
+        log = load(studio, "rename-log.json", required=False) or {}
+        had = {}
+        for e in log.get("renames", []):
+            if e.get("files_only") or not e.get("moves"):
+                continue
+            had.setdefault(e.get("shoot"), set()).add(top(e["moves"][0]["from"]).as_posix().lower())
+        now = {x["id"]: x.get("folder") for x in load(studio, "shoots.json")["shoots"]}
+        base = Path(session).resolve()
+        for kit, rec in kits:
+            sid, pd = rec.get("shoot_id"), rec.get("photos_dir")
+            if not isinstance(pd, str) or not pd or not now.get(sid) or sid not in had or Path(pd).is_dir():
+                continue
+            try:
+                rel = Path(pd).resolve().relative_to(base)
+            except (ValueError, OSError):
+                continue
+            if not rel.parts or rel.parts[0].lower() not in had[sid]:
+                continue
+            # (the place is spelled the way the kit's record spells it: the same folders up to the shoot's own)
+            above = Path(pd).parents[len(rel.parts) - 1] if len(Path(pd).parts) > len(rel.parts) else Path(session)
+            new = above / now[sid] / Path(*rel.parts[1:]) if len(rel.parts) > 1 else above / now[sid]
+            if not new.is_dir():
+                continue
+            import kit as kit_mod
+
+            def change(r, new=new, pd=pd):
+                if r.get("photos_dir") == pd:
+                    r["photos_dir"] = str(new)
+                    r.setdefault("photos_dir_before", []).append(pd)
+                    del r["photos_dir_before"][:-12]
+            kit_mod.update_rec(kit, change)
+            say("  The post kit made from this shoot now reads its photos from the renamed folder.")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"  (the post kit made from this shoot could not be told about the new folder just now: {e.__class__.__name__})")
+
+
+def _cut_for_tests(where):
+    """For the tests only (never a photographer's computer): STUDIO_RENAME_CUT_FOR_TESTS="<where>|<a marker file>"
+    ends this run on the spot at that point, once (the marker is made first; a run that finds it carries on), as
+    a kill or the power going would."""
+    spec = os.environ.get("STUDIO_RENAME_CUT_FOR_TESTS") or ""
+    at, _, marker = spec.partition("|")
+    if at == where and marker and not os.path.exists(marker):
+        Path(marker).write_text("stopped here once", encoding="utf-8")
+        os._exit(9)
+
+
+def now_named(studio, rel):
+    """Where the file the records once called `rel` is now: followed through every later rename (rename-log.json)
+    and join (join-log.json) of this backup, in the order they were made. `rel` itself when no log moved it."""
+    steps = []
+    for name, key in (("rename-log.json", "renames"), ("join-log.json", "joins")):
+        try:
+            entries = json.loads((Path(studio) / name).read_text(encoding="utf-8")).get(key) or []
+        except (OSError, ValueError, AttributeError):
+            entries = []
+        for e in entries:
+            if isinstance(e, dict):
+                steps.append((str(e.get("started") or e.get("planned") or ""),
+                              {m.get("from"): m.get("to") for m in e.get("moves") or [] if isinstance(m, dict) and m.get("from") and m.get("to")}))
+    cur = rel
+    for _, moves in sorted(steps, key=lambda x: x[0]):
+        cur = moves.get(cur, cur)
+    return cur
 
 
 def follow_second(studio):
@@ -575,7 +808,8 @@ def finish_unfinished(session, studio):
             say(GONE_WORDS.format(n=len(culled), is_="is" if len(culled) == 1 else "are", are="were"))
         log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         if new_folder:
-            write_records(session, studio, entry["shoot"], new_folder, real, entry["to_name"])
+            # (a files rename never names the shoot: its folder and its name are not that entry's)
+            write_records(session, studio, entry["shoot"], new_folder, real, None if entry.get("files_only") else entry["to_name"])
         else:
             names = load(studio, "names.json", required=False) or {}
             names[entry["shoot"]] = entry["to_name"]
@@ -586,7 +820,7 @@ def finish_unfinished(session, studio):
         say(f"  {entry['verified']} of {len(real)} verified" + (f"; problems: {entry['problems'][:5]}" if entry["problems"] else ""))
         if entry["problems"]:
             sys.exit(1)
-        if entry.get("stops") and new_folder:  # it stopped on a PC (a file held open) and is now done: the queue follows
+        if entry.get("stops") and new_folder and not entry.get("files_only"):  # it stopped on a PC (a file held open) and is now done: the queue follows
             update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder)
         follow_second(studio)
 
@@ -595,7 +829,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("session")
     ap.add_argument("--shoot", help="shoot id from shoots.json, e.g. s2")
-    ap.add_argument("--name", help="the new name")
+    ap.add_argument("--name", help="the new name for the shoot's folder")
+    ap.add_argument("--files", help="rename this one shoot's FILES instead: <this>_0001, <this>_0002 ... (the folder keeps its name)")
     ap.add_argument("--from-names", action="store_true", help="apply _studio/names.json to every shoot whose name differs")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
@@ -648,6 +883,8 @@ def work(a, session, studio, join_shoots):
     finish_unfinished(session, studio)
     if join_shoots is not None:   # a join of two shoots that was cut off is finished first too, from its own log
         join_shoots.finish_unfinished(session, studio)
+    if not a.dry_run:
+        follow_kits(session, studio)   # (a rename cut off after its files moved and before the kit was told)
 
     jobs = []
     if a.from_names:
@@ -660,15 +897,31 @@ def work(a, session, studio, join_shoots):
         if not jobs:
             say("Every shoot already has the name the photographer gave it. Nothing to do.")
             return
+    elif a.shoot and a.files is not None and not a.name:
+        base = file_base(a.files)
+        if not base:
+            say("STOP: " + FILES_WORDS["no_name"])
+            sys.exit(2)
+        sh = next((s for s in load(studio, "shoots.json")["shoots"] if s["id"] == a.shoot), None) or {}
+        keep = sh.get("name") or sh.get("suggested") or a.shoot
+        shoot, old_folder, new_folder, moves = plan_rename(session, studio, a.shoot, keep, files_base=base)
+        if KIT_KEEPS_FILE_NAMES and moves and kit_reads(session, studio, a.shoot, moves):
+            say("STOP: " + FILES_WORDS["has_kit"])
+            sys.exit(2)
+        apply(session, studio, shoot, old_folder, new_folder, moves, keep, a.dry_run, files_base=base)
+        if not a.dry_run:
+            mirror_follows(studio)
+        return
     elif a.shoot and a.name:
         jobs.append((a.shoot, " ".join(a.name.split())))
     else:
-        sys.exit("usage: --shoot <id> --name <name>, or --from-names")
+        sys.exit("usage: --shoot <id> --name <name>, or --shoot <id> --files <name>, or --from-names")
 
     for shoot_id, new_name in jobs:
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, shoot_id, new_name)
         apply(session, studio, shoot, old_folder, new_folder, moves, new_name, a.dry_run)
     if not a.dry_run:
+        follow_kits(session, studio)
         mirror_follows(studio)
 
 

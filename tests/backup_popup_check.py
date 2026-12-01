@@ -287,12 +287,16 @@ def check_words(w):
     case("a press on Back up a card is answered by the page: the chat is not told to explain it", "backup" in home.ANSWERED_BY_PAGE)
     b = home_base.backups_html()
     text = re.sub(r"<script.*", "", b, flags=re.S)
-    case("Your backups: only her heading and the list", "<h1>Your <em>backups.</em></h1>" in b and "id='backups'" in b and "id='find'" in b
-         and "Every card you've backed up, newest first." in b)
-    case("... the explanation and the two steps are gone (no \"Paste this in the chat\", no \"backup now\", no card line)",
-         "Paste this in the chat" not in b and "backup now" not in text and "cardStatus" not in b and "How to back up a card" not in b and "class='steps" not in b)
-    at_report, at_open = b.find('data-report="${esc(s.id)}"'), b.find('data-open="${esc(s.id)}"')
-    case("... See the report is the main button, Open this folder under it", 0 < at_report < at_open and 'class="btn solid" data-report' in b and 'class="btn" data-open' in b)
+    # (her v35, section 5: Your backups is a list of shoots by month, with the box on that page too. The page is
+    # backups_page.py's and tests/backups_v35_check.py holds it; here, only what this box has to do with it.)
+    case("Your backups: her v35 heading and line, the list, and this same box on the page", "<h1>Your <em>backups</em></h1>" in b and "id='list'" in b and "id='find'" in b
+         and "Every card you&#x27;ve backed up, newest first." in b and bp.box_html() in b and bp.JS in b and bp.CSS in b)
+    case("... nothing to paste in the chat (no \"Paste this in the chat\", no \"backup now\", no card line)",
+         "Paste this in the chat" not in b and "backup now" not in text and "cardStatus" not in b and "How to back up a card" not in b)
+    at_report, at_open = b.find('data-a="rep">${esc(W.see_report)}'), b.find('data-a="fol">${esc(W.open_folder)}')
+    case("... See the report is the main button on each shoot, Open folder beside it", 0 < at_report < at_open)
+    case("the box: her \"Optional. Leave it blank...\" line is gone (her v35), and nothing links to Name your shoots",
+         "who_note" not in bp.page_words() and "Leave it blank" not in everything and "name_them" not in bp.page_words() and "name-shoots" not in bp.script())
 
 
 # ---------------------------------------------------------------- what the box is told, and the guards, by request
@@ -539,12 +543,12 @@ def check_job(w):
     w.job(state="done", step="done", done=181, total=181, shoots=3, records=str(rec), finished=now)
     v = view()
     case("done, and the records say every copy was checked: \"Done. Every photo checked.\"", v["head"] == "Done. Every photo checked." and v["checked"] is True and v["show"], v)
-    case("... \"We found 3 shoots on your card\" with Name them; \"Your 3 shoots are backed up.\"", v["sub"] == "We found 3 shoots on your card" and v["link"] == {"kind": "name", "words": "Name them"}
+    case("... \"We found 3 shoots on your card\" with See the report (her v35: the report is the one page after a backup, never Name them); \"Your 3 shoots are backed up.\"", v["sub"] == "We found 3 shoots on your card" and v["link"] == {"kind": "report", "words": "See the report"}
          and v["backed"] == "Your 3 shoots are backed up." and v["backup"] == "monday card", v)
     case("... never a path, and never the records' place", no_path(w, v) and "records" not in v)
     w.job(state="done", step="done", shoots=1, records=str(rec), finished=now)
     v = view()
-    case("one shoot is one shoot", v["sub"] == "We found 1 shoot on your card" and v["link"]["words"] == "Name it" and v["backed"] == "Your shoot is backed up.", v)
+    case("one shoot is one shoot", v["sub"] == "We found 1 shoot on your card" and v["link"]["words"] == "See the report" and v["backed"] == "Your shoot is backed up.", v)
     bad = w.records("bad card", ok=False)
     w.job(state="done", step="done", shoots=3, records=str(bad), finished=now)
     v = view()
@@ -615,7 +619,7 @@ def check_job(w):
          "<b>Copying and checking (3 of 5)</b>" in box and "class='bar2'><i style='width:60%'>" in box and "<small class='nw'>No need to wait. Keep working.</small>" in box, box)
     w.job(state="done", step="done", shoots=3, records=str(rec), finished=now, card="<b>x</b>")
     box = bp.card_box()
-    case("... Done on a reload, with Name them as a button", "<b class='dn'>Done. Every photo checked.</b>" in box and "data-bk='name'>Name them</button>" in box and "<b>x</b>" not in box, box)
+    case("... Done on a reload, with See the report as a button (never Name them)", "<b class='dn'>Done. Every photo checked.</b>" in box and "data-bk='report'>See the report</button>" in box and "Name them" not in box and "<b>x</b>" not in box, box)
     w.job()
     case("... and nothing when there is no job (the card as it always was)", bp.card_box() is None)
     case("a listing that takes too long is given up on, not waited for", _slow(bp))
@@ -801,8 +805,8 @@ def check_browser(c, w, shot=None):
     b = box(c)
     case("\"Put my backups in CLIENT WORK\": the drive box shows G PAPA, the folder, and Change", "G PAPA" in b["drive"] and "CLIENT WORK" in b["drive"] and "Change" in b["drive"] and c.count("#bkDrive .bkfo") == 1, b["drive"])
     case("... one line says how the shoot folders are named, with Change", b["naming"].startswith("Each shoot gets its own folder inside CLIENT WORK, named Shoot name_Date") and "Change" in b["naming"], b["naming"])
-    case("... the optional \"What would you like to name this shoot?\" box, with her note",
-         b["who"] and "Optional. Leave it blank if there's more than one shoot on this card: you'll name them after." in c.js("document.querySelector('.bkwho').innerText")
+    case("... the \"What would you like to name this shoot?\" box, with no \"Optional. Leave it blank...\" line under it (her v35)",
+         b["who"] and c.js("document.querySelector('.bkwho').innerText.trim()") == "What would you like to name this shoot?"
          and c.js("document.getElementById('bkWho').placeholder") == "Shoot name")
     case("... \"+ Also save a second copy on another drive\"", b["second"] == "+ Also save a second copy on another drive", b["second"])
     case("... Start is ready: \"No need to wait. Keep working while it backs up.\"", b["go"] == {"disabled": False, "text": "Start the backup", "why": "No need to wait. Keep working while it backs up."}, b["go"])
@@ -885,29 +889,26 @@ def check_browser(c, w, shot=None):
     c.wait_for("document.getElementById('n1').innerText.includes('Done.')", 15)
     cd = c.js(CARD)
     case("Done: \"Done. Every photo checked.\" on the card, in green", "Done. Every photo checked." in cd["text"] and c.js("getComputedStyle(document.querySelector('#n1 .dn')).color") == "rgb(47, 125, 86)", cd)
-    case("... \"We found 3 shoots on your card · Name them\"", "We found 3 shoots on your card · Name them" in cd["text"] and cd["link"] == "Name them", cd)
+    case("... \"We found 3 shoots on your card · See the report\" (her v35: never Name them)", "We found 3 shoots on your card · See the report" in cd["text"] and cd["link"] == "See the report", cd)
     t = c.js(TOAST)
     case("... and the note: \"Your card is backed up. Every photo checked. Your 3 shoots are backed up.\"", t["on"] and t["text"] == "Your card is backed up. Every photo checked. Your 3 shoots are backed up.", t)
     case("... nothing on the page says the shoots are in an editing queue", "in your editing queue" not in c.js("document.body.innerText"))
     if shot:
         c.screenshot("popup-5-done.png")
-    c.click("#n1 button[data-bk='name']")
+    c.js("window.__bkAsked = []; const f0 = window.fetch; window.fetch = function(u, o){ window.__bkAsked.push(String(u)); return f0.apply(this, arguments); }")
+    c.click("#n1 button[data-bk='report']")
     time.sleep(1.2)
-    # Name your shoots is there now (name_shoots.py): a backup it can find opens on it; one it cannot find (404)
-    # falls back to the report, as before
     at = c.js("location.pathname")
-    if at == "/name-shoots.html":
-        case("Name them opens Name your shoots for that backup, by the name the job gave it",
-             c.js("new URLSearchParams(location.search).get('backup')") == "monday card", c.js("location.href"))
-    else:
-        case("Name them, for a backup the naming page cannot find: it falls back to the report (here, its plain line), and the box stays shut",
-             at == "/home" and not box(c)["open"] and "report" in c.js("(document.getElementById('n1') || {innerText: ''}).innerText").lower(), at)
+    # (inside a test no report server is started, so the report's plain line shows; what matters is what was asked)
+    case("the Done link asks for the REPORT of the backup the job made, and never opens Name your shoots",
+         at == "/home" and "/backup-report" in c.js("window.__bkAsked") and not any("name-shoots" in u for u in c.js("window.__bkAsked")) and not box(c)["open"]
+         and "report" in c.js("(document.getElementById('n1') || {innerText: ''}).innerText").lower(), (at, c.js("window.__bkAsked")))
     if c.js("location.pathname") != "/home":
         c.open(w.url("/home"))
     c.reload()
     c.wait_for("!!document.getElementById('s1') && !!document.getElementById('bk')", 20)
     cd = c.js(CARD)
-    case("after a reload the card still says Done (the server draws it from the job's own record)", "Done. Every photo checked." in cd["text"] and cd["link"] == "Name them", cd)
+    case("after a reload the card still says Done (the server draws it from the job's own record)", "Done. Every photo checked." in cd["text"] and cd["link"] == "See the report", cd)
     # the next time: filled in
     w.queue(rec)
     time.sleep(0.3)
@@ -984,18 +985,26 @@ def check_browser(c, w, shot=None):
 
 
 def check_backups_page(c, w):
+    """Her v35: a list of shoots by month, one row per shoot (tests/backups_v35_check.py holds the page; here, that
+    it draws from this world's backup and carries this same box)."""
     w.queue(w.records(where=w.gpapa / "CLIENT WORK"))
     c.open(w.url("/backups"))
-    c.wait_for("document.querySelectorAll('#backups .shoot').length >= 1 || !!document.querySelector('#backups .empty')", 20)
+    c.wait_for("document.querySelectorAll('#list .srow').length >= 1 || !!document.querySelector('#list .none')", 20)
     time.sleep(0.3)
-    d = c.js("(() => ({h1: document.querySelector('h1').textContent, title: document.title, steps: !!document.querySelector('.steps'), paste: !!document.querySelector('.paste'), "
-             "text: document.body.innerText, btns: [...document.querySelectorAll('#backups .shoot')].slice(0, 1).map(s => [...s.querySelectorAll('.acts button')].map(b => b.textContent + '|' + b.className)), "
-             "shoots: document.querySelectorAll('#backups .shoot').length, find: !!document.getElementById('find')}))()")
-    case("Your backups: \"Your backups.\" and the list draws (no script error from the card line that went)", d["h1"] == "Your backups." and d["shoots"] == 2 and d["find"], d)
-    case("... nothing else: no steps, nothing to paste, no \"backup now\"", not d["steps"] and not d["paste"] and "backup now" not in d["text"] and "Paste this" not in d["text"], d["text"][:300])
-    case("... See the report is the main button on each shoot, Open this folder under it", d["btns"] == [["See the report|btn solid", "Open this folder|btn"]], d["btns"])
-    y = c.js("(() => { const b = document.querySelectorAll('#backups .shoot .acts button'); return [b[0].getBoundingClientRect().top, b[1].getBoundingClientRect().top]; })()")
-    case("... and it really sits above it", y[0] < y[1], y)
+    d = c.js("(() => ({h1: document.querySelector('h1').textContent, title: document.title, steps: !!document.querySelector('.steps:not(#first .steps)'), paste: !!document.querySelector('.paste'), "
+             "text: document.body.innerText, btns: [...document.querySelectorAll('#list .srow')].slice(0, 1).map(s => [...s.querySelectorAll('.acts button')].map(b => b.textContent + '|' + b.className)), "
+             "shoots: document.querySelectorAll('#list .srow').length, find: !!document.getElementById('find')}))()")
+    case("Your backups: \"Your backups\" and the list draws, one row per shoot", d["h1"] == "Your backups" and d["shoots"] == 2 and d["find"], d)
+    case("... nothing to paste, no \"backup now\"", not d["paste"] and "backup now" not in d["text"] and "Paste this" not in d["text"], d["text"][:300])
+    case("... See the report is the main (dark) button on each shoot, Open folder beside it", d["btns"] == [["See the report|rep", "Open folder|fol"]], d["btns"])
+    x = c.js("(() => { const b = document.querySelectorAll('#list .srow .acts button'); return [b[0].getBoundingClientRect().left, b[1].getBoundingClientRect().left]; })()")
+    case("... and it really comes first", x[0] < x[1], x)
+    c.click("#bkOpen")
+    c.wait_for("!document.getElementById('bk').hidden && !!document.getElementById('bkCard')", 15)
+    time.sleep(0.2)
+    b = box(c)
+    case("+ Back up a card on Your backups opens this same box, filled in", b["open"] and "G PAPA" in b["drive"] and "CLIENT WORK" in b["drive"], b["drive"])
+    c.key("Escape")
 
 
 def summary():

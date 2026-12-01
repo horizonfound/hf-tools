@@ -2291,6 +2291,24 @@ def commit(kit, did, token, rev=None, drawn=None, kind=CAROUSEL, one=None):
             return trouble("drive", why=kit_mod._plain_os(e))
 
 
+def _vault_use(kit, state):
+    """My vault only (v35): the photos on these slides that the vault only POINTS at get their full, checked copy
+    in the vault now that they are used (vault.use: twice copies nothing). Returns the plain line when one of
+    them can't be used as it is right now (its drive away, in iCloud, changed, gone), else "". Any other post
+    kit: "" and nothing is done."""
+    try:
+        if kit_mod.load_rec(kit).get("vault") is not True:
+            return ""
+        used = sorted({b["n"] for b in state["blocks"] if b.get("type") != "text" and type(b.get("n")) is int})
+        if not used:
+            return ""
+        import vault
+        got = vault.use(kit, used)
+        return "" if got["ok"] else str(got["words"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 def _commit(kit, did, token, rev, drawn=None, kind=CAROUSEL, one=None):
     """With the slides lock held. In order: finish any save an earlier run was cut off in (under the name it
     had written down); clear old scratch; if this very set is already in, say so again; refuse if the design
@@ -2318,6 +2336,9 @@ def _commit(kit, did, token, rev, drawn=None, kind=CAROUSEL, one=None):
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, PHOTO_NEWER))
+    stuck = _vault_use(kit, d["state"])            # after the marks are read: a copy under another name is still this photo
+    if stuck:
+        return _result("problem", why="vault", words=stuck)
     last = last_done(kit, did, kind)
     if last and _same_as(kit, d, last, drawn, kind):
         if (last["design"], last["token"]) in finished_now:
@@ -2365,6 +2386,9 @@ def _commit_one(kit, d, token, rev, drawn, mine, i, kind=CAROUSEL):
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, ONE_WHY["photos"]))
+    stuck = _vault_use(kit, d["state"])            # My vault (v35): what it only points at is copied in, or says why not
+    if stuck:
+        return _result("problem", why="vault", words=stuck)
     stag = staging_dir(kit, kind) / f"{did}-{token}"
     p = stag / f"slide-{i:02d}.jpg"
     try:
@@ -2430,7 +2454,7 @@ def shoots_for_page(open_kit=None):
             continue
         if kit_mod.is_single(rec):
             continue                    # a single post (v33: one video, no photos) is not a shoot to lay out
-        out.append({"kit": k.name, "name": rec.get("name") or k.name, "photos": len(arrange.sheet_rows(k)),
+        out.append({"kit": k.name, "name": posts.shown_name(rec, k.name), "photos": len(arrange.sheet_rows(k)),
                     "designs": count_worked_on(k), "story_designs": count_worked_on(k, STORIES),
                     "open": open_kit is not None and k.name == open_kit.name})
     out.sort(key=lambda s: s["kit"], reverse=True)          # folders start with the date: newest first
@@ -2474,6 +2498,8 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
     rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
     if not rows or stamp != st["stamp"]:
         return None                     # the list was re-made between two looks: the page asks again
+    if kit_mod.load_rec(kit).get("singles") is True and count_designs(kit, kind) == 0:
+        return None                     # the standing Single posts kit: a design is only ever a single post's, never made by a visit
     with arrange.locked(design_lock(kit)):          # held only for the designs themselves
         if ensure_design(kit, kind) is None:
             return None
@@ -2501,6 +2527,19 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
     if story:
         out["kind"] = STORIES
         out["handle"] = story_handle()
+    if rec.get("singles") is True:
+        # the standing Single posts kit (v35, single_posts.py): every single post is a design of its own in ONE post
+        # kit, so the tray shows the photos of the single post this design is, not every single post's. Only what
+        # the page draws: a save is still checked against the whole numbered list.
+        try:
+            import single_posts
+            own = single_posts.scope(kit, "design", d["id"])
+        except (Exception, SystemExit):  # noqa: BLE001
+            own = None
+        out["single_post"] = True       # the page: + Add photos opens the box for THIS single post; no other design to go to
+        if own is not None:
+            out["photos"] = [x for x in out["photos"] if x.get("n") in own["photos"]]
+            out["designs"] = [x for x in out["designs"] if x.get("id") == d["id"]]      # one single post, one design
     return out
 
 
@@ -2709,6 +2748,11 @@ def _post_new(body):
     kind = kind_ok(body.get("kind"))
     if kind is None:
         return 400, {"ok": False, "why": "kind", "words": NOT_UNDERSTOOD}
+    if kit_mod.load_rec(kit).get("singles") is True:
+        # the standing Single posts kit (v35): a design made from a page there would be no single post's (filled with
+        # every single post's photos, and never listed on the Single posts page). + Single post is the way.
+        import single_posts
+        return 409, {"ok": False, "why": "single", "words": single_posts.OUR_WORDS["one_piece"]}
     token = _token(body)
     copy = body.get("copy")
     if token is False or (copy is not None and (not isinstance(copy, str) or not ID.fullmatch(copy))):

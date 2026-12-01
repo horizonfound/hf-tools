@@ -10,7 +10,7 @@ Each lane was built against a stand-in for the others. This runs them as one, wi
              server (GET /backup-popup, POST /backup-start); the REAL job (backup_job.py) copying, sorting by time
              with nobody looking and making the second copy; the home card saying each true step; while it runs,
              a second Start, the chat's "backup now", Eject, a rename and a join are each refused in plain words;
-             Done with "Name them"; the Name your shoots page for THAT backup (the name the job gives is the name
+             Done with See the report (her v35: never "Name them"); the Name your shoots page for THAT backup (the name the job gives is the name
              the page takes), with no name made up for "Shoot 1" and the name typed before the backup said back;
              one shoot renamed from the page and two joined; the second copy takes the same folders and names
              each time; the report rebuilt, with a first look and no sneak peeks, no client note;
@@ -332,9 +332,9 @@ def whole_checks(work, port, chrome=False):
               and rec.get("second") == "LaCie" and rec.get("second_ok") is True and (rec.get("private") or {}).get("is_card") is True, str(rec)[:800])
         check("the name the job gives the backup is its records folder's name, settled beside the shoots",
               rec.get("backup") == records.name and records.parent == w.dest / ".studio" and (records / "settled.json").exists(), f"{rec.get('backup')} {records}")
-        check("Done on the card: checked, 'We found 3 shoots on your card', Name them, every step ticked, the card safe to format, never a path",
+        check("Done on the card: checked, 'We found 3 shoots on your card', See the report (her v35: the report is the one page after a backup), every step ticked, the card safe to format, never a path",
               v["head"] == "Done. Every photo checked." and v["checked"] is True and v["sub"] == "We found 3 shoots on your card"
-              and v["link"] == {"kind": "name", "words": "Name them"} and all(x["dn"] for x in v["steps"]) and len(v["steps"]) == 4
+              and v["link"] == {"kind": "report", "words": "See the report"} and all(x["dn"] for x in v["steps"]) and len(v["steps"]) == 4
               and v["safe_format"] is True and v["from_folder"] is False and v["backup"] == rec["backup"] and not v.get("second_bad") and no_path(w, v), str(v))
         check("the memory card is byte for byte what it was", t.card_snapshot(card) == before)
         sh = json.loads((records / "shoots.json").read_text(encoding="utf-8"))
@@ -345,8 +345,8 @@ def whole_checks(work, port, chrome=False):
         check("the name typed in the box was not put on a shoot by guessing: it is kept for the naming", "Shoot name typed before the backup: Aurora" in told, told)
         main_tree = shoots_tree(w.dest)
         folders = sorted({k.split("/")[0] for k in main_tree})
-        check("the photo drive: three shoot folders named name_date, photos named for the shoot with the camera's name inside",
-              folders == ["Shoot 1_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and "Shoot 1_06-04-26/Shoot_0001_IMG_4471.JPG" in main_tree
+        check("the photo drive: three shoot folders named name_date, the photos under the camera's own names (v35)",
+              folders == ["Shoot 1_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and "Shoot 1_06-04-26/IMG_4471.JPG" in main_tree
               and len(main_tree) == 15, str(sorted(main_tree))[:600])
         second_tree = shoots_tree(w.lacie)
         check("the second copy looks just like the main drive: the same folders, the same photo names, the same sizes", second_tree == main_tree,
@@ -354,19 +354,19 @@ def whole_checks(work, port, chrome=False):
         m = json.loads((records / "manifest.json").read_text(encoding="utf-8"))
         check("... every file's second copy checked, and the records say it is laid out like the photo drive",
               m.get("second_layout") == "main" and all((f.get("second") or {}).get("ok") for f in m["files"].values()), str(m.get("second_layout")))
-        check("no 'sneak peek' keyword file anywhere on either drive, and the six first-look photos were chosen by the script",
-              not [p for p in list(w.dest.rglob("*.xmp")) + list(w.lacie.rglob("*.xmp"))]
-              and json.loads((records / "sneak-peeks.json").read_text(encoding="utf-8")).get("picked_by") == "the backup, by time")
+        check("no 'sneak peek' keyword file anywhere on either drive, and no first-look photos chosen for a page-started backup (v35)",
+              not [p for p in list(w.dest.rglob("*.xmp")) + list(w.lacie.rglob("*.xmp"))] and not (records / "sneak-peeks.json").exists())
         q = json.loads((w.home / "queue.json").read_text(encoding="utf-8")) if (w.home / "queue.json").exists() else {"shoots": []}
         check("the three shoots are in Your backups, none in the editing queue",
               len([x for x in q.get("shoots", []) if x.get("status") == "waiting"]) == 0 and len(q.get("shoots", [])) == 3, str([(x.get("name"), x.get("status")) for x in q.get("shoots", [])]))
         home = w.http("GET", "/home")[1].decode("utf-8", "replace")
-        check("the home page after a reload: Done on the card with Name them as a button", "Done. Every photo checked." in home and "data-bk='name'>Name them</button>" in home)
+        check("the home page after a reload: Done on the card with See the report as a button (never Name them)",
+              "Done. Every photo checked." in home and "data-bk='report'>See the report</button>" in home and "Name them" not in home)
 
-        # ---- the Done card's Name them link opens lane C's page for THIS backup
+        # ---- the Name your shoots page still answers for THIS backup by its name (an old link; nothing leads to it since v35)
         name_q = "?backup=" + __import__("urllib.parse").parse.quote(v["backup"])
         code, raw = w.http("GET", "/name-shoots.html" + name_q)
-        check("Name them: /name-shoots.html?backup=<the job's backup> is there (200), by the very name the card sends", code == 200 and b"Name your" in raw, str(code))
+        check("/name-shoots.html?backup=<the job's backup> is there (200), by the very name the job gives", code == 200 and b"Name your" in raw, str(code))
         code, d = w.get("/name-shoots-data" + name_q)
         check("the page has the three shoots of that backup, and the safe line names both drives",
               code == 200 and d.get("ok") and d["backup"] == v["backup"] and [x["id"] for x in d["shoots"]] == ["s1", "s2", "s3"]
@@ -389,8 +389,8 @@ def whole_checks(work, port, chrome=False):
             return dd if dd and (dd.get("job") or {}).get("state") not in ("working", "starting") else None
         d = wait_for(saved, 120, "the names being saved")
         main_tree = shoots_tree(w.dest)
-        check("the shoot is renamed on the photo drive: Aurora_06-04-26, photos Aurora_0001_IMG_4471.JPG; the others as they were",
-              "Aurora_06-04-26/Aurora_0001_IMG_4471.JPG" in main_tree and not any(k.startswith("Shoot 1_") for k in main_tree)
+        check("the shoot's folder is renamed on the photo drive: Aurora_06-04-26, its photos keeping their names (v35); the others as they were",
+              "Aurora_06-04-26/IMG_4471.JPG" in main_tree and not any(k.startswith("Shoot 1_") for k in main_tree)
               and sorted({k.split("/")[0] for k in main_tree}) == ["Aurora_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and len(main_tree) == 15,
               f"{(d.get('job') or {})} {sorted(main_tree)[:6]}")
         check("... and the second copy took the same new folder and names by itself (second_copy.follow was really called)",
@@ -402,16 +402,23 @@ def whole_checks(work, port, chrome=False):
         # ---- two shoots joined (the chat's command): the second copy follows again
         code, out = t.run("join_shoots.py", str(records), "--shoots", "s2", "s3", "--name", "Evening", env=w.env)
         main_tree = shoots_tree(w.dest)
-        check("two shoots joined into one folder, photos numbered on in shooting order",
+        check("two shoots joined into one folder, every photo under the name it had (v35)",
               code == 0 and sorted({k.split("/")[0] for k in main_tree}) == ["Aurora_06-04-26", "Evening_06-04-26"] and len(main_tree) == 15
-              and len([k for k in main_tree if k.startswith("Evening_06-04-26/Evening_")]) == 8, out[-500:])
+              and len([k for k in main_tree if k.startswith("Evening_06-04-26/IMG_")]) == 8, out[-500:])
+        # ---- the report's File names Rename (v35): one shoot's files take a name; the second copy follows
+        code, out = t.run("rename_shoot.py", str(records), "--shoot", "s1", "--files", "Aurora", env=w.env)
+        main_tree = shoots_tree(w.dest)
+        check("File names Rename on one shoot: Aurora_0001 ... in its folder, the other shoot's files as they were",
+              code == 0 and "RENAMED" in out and "Aurora_06-04-26/Aurora_0001.JPG" in main_tree and len([k for k in main_tree if k.startswith("Evening_06-04-26/IMG_")]) == 8
+              and len(main_tree) == 15, out[-500:])
+        check("... and the second copy has the same file names", shoots_tree(w.lacie) == main_tree, f"{sorted(set(shoots_tree(w.lacie)) ^ set(main_tree))[:8]}")
         check("... and the second copy has the joined folder and names too", shoots_tree(w.lacie) == main_tree, f"{sorted(set(shoots_tree(w.lacie)) ^ set(main_tree))[:8]}")
         code, out = t.run("second_copy.py", "follow", str(records), "--json", env=w.env)
         check("... run again, the follow has nothing to do and changes nothing", code == 0 and shoots_tree(w.lacie) == main_tree and '"moved": 0' in out.replace(" ", "").replace('"moved":0', '"moved": 0'), out[-300:])
         check("the memory card is still byte for byte what it was", t.card_snapshot(card) == before)
         report = (records / "report.html").read_text(encoding="utf-8")
-        check("the report was rebuilt with the names: Aurora and Evening, a first look, the second copy made",
-              "Aurora" in report and "Evening" in report and "first look" in report.lower() and "LaCie" in report)
+        check("the report was rebuilt with the names: Aurora and Evening, and the two copies said by their drives' names",
+              "Aurora" in report and "Evening" in report and "Two copies" in report and "LaCie" in report)
         seen_words = re.sub(r"<script\b.*?</script>", " ", report, flags=re.S).lower()     # what a photographer can read
         check("... and nothing on it says sneak peek or offers a note to a client",
               "sneak peek" not in seen_words and "note to my client" not in seen_words and "note to your client" not in seen_words)
@@ -434,16 +441,18 @@ def chrome_checks(w, view, data):
     try:
         with chrome_drive.Chrome(work=str(w.base / "chrome"), size=(1280, 900)) as c:
             c.open(w.url("/home"))
-            c.wait_for("!!document.querySelector('#n1 button[data-bk=\"name\"]')", 20)
+            c.wait_for("!!document.querySelector('#n1 button[data-bk=\"report\"]')", 20)
             text = c.js("document.querySelector('#n1').innerText")
-            check("in the browser: the home card says Done. Every photo checked. · Name them", "Done. Every photo checked." in text and "Name them" in text, text)
-            c.js("document.querySelector('#n1 button[data-bk=\"name\"]').click()")
+            check("in the browser: the home card says Done. Every photo checked. · See the report (her v35: never Name them)",
+                  "Done. Every photo checked." in text and "See the report" in text and "Name them" not in text, text)
+            # (nothing on the home page leads to Name your shoots since her v35; the page is opened by its own address)
+            c.open(w.url("/name-shoots.html?backup=" + __import__("urllib.parse").parse.quote(view["backup"])))
             c.wait_for("location.pathname === '/name-shoots.html' && document.querySelectorAll('.nshoot').length === 3", 30)
             got = c.js("JSON.stringify({q: new URLSearchParams(location.search).get('backup'), boxes: [...document.querySelectorAll('.nshoot input')].map(i => i.value),"
                        " pv: [...document.querySelectorAll('.nshoot .pv')].map(e => e.textContent), typed: (document.getElementById('typed') || {}).textContent || '',"
                        " sub: document.getElementById('sub').textContent})")
             got = json.loads(got)
-            check("in the browser: Name them lands on Name your shoots for that backup", got["q"] == view["backup"], str(got))
+            check("in the browser: Name your shoots, by its own address, is that backup's", got["q"] == view["backup"], str(got))
             check("... three empty boxes, each with its real folder under it, and the typed name said back",
                   got["boxes"] == ["", "", ""] and got["pv"] == ["Folder: Shoot 1_06-04-26", "Folder: Shoot 2_06-04-26", "Folder: Shoot 3_06-04-26"]
                   and "Aurora" in got["typed"] and "We found 3 shoots on your card" in got["sub"], str(got))
@@ -569,7 +578,7 @@ def chat_checks(w):
     check("it finishes (exit 0): shoots put away beside the page's, the card as it was",
           code == 0 and (records / "settled.json").is_file() and not session.exists() and t.card_snapshot(card) == before, out[-600:])
     tree = shoots_tree(w.dest)
-    check("its shoots carry the names from the look, in the same name_date folders", len([k for k in tree if k.startswith("Chat shoot 1_09-04-26/Chat_")]) == 4, str(sorted(tree))[-400:])
+    check("its shoots carry the names from the look, in the same name_date folders", len([k for k in tree if k.startswith("Chat shoot 1_09-04-26/IMG_")]) == 4, str(sorted(tree))[-400:])
     check("no keyword file was written for Lightroom (the first look marks nothing)", not list(w.dest.rglob("*.xmp")))
     check("no second copy was made by itself (asked each time)", not [k for k in shoots_tree(w.lacie) if k.startswith("Chat")])
     # a second copy asked for while a join of this backup's shoots is cut off part way: refused with words about the join

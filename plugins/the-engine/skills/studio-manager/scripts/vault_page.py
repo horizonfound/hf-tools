@@ -12,7 +12,11 @@ Two places:
 The routes, each a POST behind the pickers' same-page-only guard (arrange.guard), each with the body {}:
     POST /vault-open    make the vault if there is none, bring its list up to date, answer its page's address
     POST /vault-add     + Add a shoot: the computer's own choose-folder window, then `vault.py add "<folder>"`
-                        as a background job (vault.py: checked copies, the originals only read)
+                        as a background job. Since v35 that POINTS at the folder's photos and videos where they
+                        are (vault_points.py): nothing is copied, nothing is moved
+    POST /vault-ask     {n}: they pressed a vault photo: can it be used right now, and the plain line when not
+                        ("This one's on Big Kahuna. Plug it in to use it."); one only in iCloud is asked for
+    POST /vault-keep    {n}: Keep a copy of one pointed photo, now (a checked copy into the vault's own Photos)
     POST /vault-clips   + Add clips: open the vault's own Footage folder in a window (no video is copied)
     GET  /vault-add-status   what the page follows while the copy runs: {state, words, done, of}
 
@@ -65,9 +69,11 @@ OUR_WORDS = {
     "no_shoots": "No shoots in it yet. Every post kit you make joins it by itself.",
     "picking": "Pick the folder in the window that just opened…",
     "no_folder": "No folder chosen.",
-    "no_window": "The folder window didn't open. Tell the Assistant which folder to add, and it'll copy the photos for you.",
+    "no_window": "The folder window didn't open. Tell the Assistant which folder to add, and it'll add it for you.",
+    "adding": "Your vault is being added to right now. Try again when that's done.",
+    "pick_prompt": "Pick the folder to add to your vault. Nothing is copied or moved: your vault points to the files where they are.",
     "no_vault": "Your vault isn't there right now. Is the drive plugged in?",
-    "cant_start": "The copy couldn't start. Tell the Assistant, and it'll sort it out.",
+    "cant_start": "Adding couldn't start. Tell the Assistant, and it'll sort it out.",
     "clips_opened": "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
     "clips_behind": " It's behind this window: click {app} in {bar} to see it.",
     "clips_cant": "The folder for your videos didn't open. Tell the Assistant, and it'll open it for you.",
@@ -224,7 +230,8 @@ def card_facts():
         photos = sum(len(g["rows"]) for g in vault.rows_by_group(v))      # what was taken out is not counted
         try:
             if vault.changed(v)["changed"]:              # its list is behind: the count it will have once opened
-                own = len(vault._own_photos(v))
+                import vault_points
+                own = len(vault._own_photos(v)) + len(vault_points.photos(v))      # its own, and what it points at (v35)
                 gone = len(vault.out(v)["photos"])
                 photos = max(photos, sum(m["photos"] for m in mem) + own - gone)
         except (OSError, vault.Trouble):
@@ -237,7 +244,7 @@ def card_facts():
 # ---------- the routes ----------
 
 GET_ROUTES = ("/vault-add-status", "/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo")
-POST_ROUTES = ("/vault-open", "/vault-add", "/vault-clips", "/vault-remove")
+POST_ROUTES = ("/vault-open", "/vault-add", "/vault-clips", "/vault-remove", "/vault-ask", "/vault-keep")
 EVERY_GET = ("/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo")
 
 
@@ -284,7 +291,8 @@ def handle_get(handler, path, query):
 def _start_add(v, folder):
     """`vault.py add "<folder>" --job`, detached so it outlives this request (and the page server). Its own lock
     keeps two apart; its record is what the page follows."""
-    vault._job_write(v, state="working", words=vault.ADD_WORDS["starting"], done=0, of=0)
+    import vault_points
+    vault._job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0, kind="point")
     logs = vault.HOME / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     with open(logs / "vault-add.log", "ab") as out:
@@ -315,6 +323,19 @@ def handle_post(handler, path, query):
             if v is None:
                 return _send(handler, {"ok": False, "words": OUR_WORDS["no_vault"]})
             code, answer = remove_from_page(v, body)
+            return _send(handler, answer, code)
+        if path in ("/vault-ask", "/vault-keep"):       # v35: a pointed photo, by its vault number and nothing else
+            import vault_points
+            v = vault.find()
+            if v is None:
+                return _send(handler, {"ok": False, "words": OUR_WORDS["no_vault"]})
+            code, answer = (vault_points.ask_from_page if path == "/vault-ask" else vault_points.keep_from_page)(v, body)
+            if answer is None:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, code)
+            if path == "/vault-keep":
+                if answer.get("ok"):
+                    _log(f"kept a copy of vault photo {body['n']}")
+                answer = dict(answer, data=every_data(v))
             return _send(handler, answer, code)
         if body != {}:
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
@@ -351,8 +372,8 @@ def handle_post(handler, path, query):
 
         if path == "/vault-add":
             if vault.add_job(v)["state"] == "working":
-                return _send(handler, {"ok": True, "state": "working", "words": vault.ADD_WORDS["busy"]})
-            folder, why = this_computer.pick_folder("Pick the folder of finished photos to add to your vault. The Assistant copies the photos; nothing is moved.")
+                return _send(handler, {"ok": True, "state": "working", "words": OUR_WORDS["adding"]})
+            folder, why = this_computer.pick_folder(OUR_WORDS["pick_prompt"])
             if not folder:
                 return _send(handler, {"ok": False, "words": OUR_WORDS["no_folder"] if why == "cancelled" else OUR_WORDS["no_window"]})
             no = vault.add_refusal(v, folder)
@@ -364,7 +385,8 @@ def handle_post(handler, path, query):
                 _log(f"couldn't start the copy ({e.__class__.__name__})")
                 vault._job_write(v, state="stopped", words=OUR_WORDS["cant_start"])
                 return _send(handler, {"ok": False, "words": OUR_WORDS["cant_start"]})
-            return _send(handler, {"ok": True, "state": "working", "words": vault.ADD_WORDS["starting"]})
+            import vault_points
+            return _send(handler, {"ok": True, "state": "working", "words": vault_points.OUR_WORDS["starting"]})
 
         return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -425,9 +447,11 @@ EVERY_OUR_WORDS = {
     "out_fold": "Taken out of my vault ({n})",
     "out_say": "These are still in their shoots. Nothing was deleted.",
     "out_photo": "A photo",
-    "add_photos": "Add a folder of finished photos",
-    "add_videos": "Add videos",
-    "add_say": "Photos are copied into your vault and your originals aren't moved. Videos go in the folder that opens.",
+    "add_photos": "Add a folder of photos and videos",
+    "add_videos": "Open my vault's video folder",
+    "add_say": "Your vault points to the files where they are: nothing is copied or moved. A full copy is made only when you use one, or with Keep a copy.",
+    "kept_note": "A full copy of this one is kept in your vault.",
+    "keeping": "Making a copy and checking it…",
     "getting_clip": "Getting this clip ready to play…",
     "cant_play": "This clip can't be played here right now. It is still in its shoot.",
     "no_vault": "Your vault isn't made yet. Open My vault from your post kits, then come back here.",
@@ -456,6 +480,8 @@ EVERY_CSS = r"""
 .t img{width:100%;height:100%;object-fit:cover;display:block}
 .t .len{position:absolute;right:6px;bottom:6px;font:600 11px/1 var(--sans);color:#fff;background:rgba(20,22,30,.6);padding:4px 6px;border-radius:6px}
 .t .len::before{content:'\25B6  ';font-size:9px}
+.t.vaway img{opacity:.45}
+.t .atl{position:absolute;left:6px;right:6px;bottom:6px;font:600 11px/1.25 var(--sans);color:#fff;background:rgba(20,22,30,.72);padding:3px 6px;border-radius:6px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t b{display:block;margin-top:6px;font:500 13px/1.3 var(--sans);overflow-wrap:anywhere}
 .t small{display:block;color:var(--ink-2);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
 .t:focus-visible .im{box-shadow:0 0 0 3px var(--coral)}
@@ -535,6 +561,7 @@ function tile(it){
   } else {
     b.dataset.n = it.n;
     im.appendChild(picture(photoUrl(it, 's'), 'p' + it.n));
+    if (it.at) { b.classList.add('vaway'); if (it.at.l) im.appendChild(el('span', 'atl', it.at.l)); }
     b.appendChild(im); b.appendChild(el('small', '', s.name));
     b.setAttribute('aria-label', it.words || fill(it.kit ? W.photo_from : W.photo_added, {shoot: s.name}));
   }
@@ -593,7 +620,7 @@ function openView(what, it){
   var s = shootOf(it.kit), m = $('vmedia');
   m.className = 'vmedia' + (what === 'photo' ? ' ph' : '');
   $('vsay').hidden = true; $('vmsg').textContent = ''; $('vnote').textContent = '';
-  $('vrm').hidden = false; $('vrm').disabled = false; $('vdesc').textContent = '';
+  $('vrm').hidden = false; $('vrm').disabled = false; $('vdesc').textContent = ''; $('vkeep').hidden = true;
   if (what === 'clip') {
     $('vlabel').textContent = it.label;
     var n = Math.max(1, Math.round(it.len));
@@ -627,6 +654,11 @@ function openView(what, it){
     $('vmeta').textContent = s.date || '';
     $('vdesc').textContent = it.words || '';
     $('vuse').hidden = true;
+    // v35: a photo the vault points at. One that can't be used right now says why (her "Plug it in" line); one that
+    // can has Keep a copy, and one whose copy is kept says so.
+    if (it.at) $('vnote').textContent = it.at.w;
+    else if (it.pt === 'kept') $('vnote').textContent = W.kept_note;
+    $('vkeep').hidden = !(it.pt === 'points' && !it.at); $('vkeep').disabled = false; $('vkeep').title = W.keep_say;
     var big = el('img'); big.alt = it.words || ''; big.src = photoUrl(it, 'l');
     big.onerror = function(){ big.onerror = null; big.src = photoUrl(it, 's'); };
     m.appendChild(big);
@@ -651,6 +683,17 @@ $('vrm').addEventListener('click', function(){
     if (j.ok) { mine.out = true; $('vrm').hidden = true; $('vuse').hidden = true; $('vback').hidden = false; $('vback').disabled = false; }
     else { $('vrm').disabled = false; $('vback').hidden = true; }
   });
+});
+$('vkeep').addEventListener('click', function(){
+  if (!open || open.what !== 'photo') return;
+  var mine = open; $('vkeep').disabled = true; $('vnote').textContent = W.keeping;
+  fetch('/vault-keep', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n: mine.id})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.data) { DATA = j.data; render(); }
+      if (open !== mine) return;
+      $('vnote').textContent = (j && j.words) || W.didnt_work;
+      if (j && j.kept) $('vkeep').hidden = true; else $('vkeep').disabled = false;
+    }).catch(function(){ if (open === mine) { $('vnote').textContent = W.didnt_work; $('vkeep').disabled = false; } });
 });
 $('vback').addEventListener('click', function(){
   if (!open) return;
@@ -720,7 +763,14 @@ def every_data(vault_kit):
     clips = [{"id": vault.clip_out_key(c["kit"], c["id"]), "kit": c["kit"], "cid": c["id"], "label": c["label"],
               "named": bool(c["named"]), "start": c["start"], "end": c["end"], "len": round(float(c["end"]) - float(c["start"]), 1),
               "text": vault.fold(c["text"])} for c in cat["clips"]]
-    photos = [{"n": p["n"], "kit": p["kit"], "words": p.get("words") or "", "text": vault.fold(p["text"])} for p in cat["photos"]]
+    photos = []
+    for p in cat["photos"]:
+        one = {"n": p["n"], "kit": p["kit"], "words": p.get("words") or "", "text": vault.fold(p["text"])}
+        if p.get("pt"):                         # v35: a photo the vault points at ("points", or "kept" once a full copy is kept)
+            one["pt"] = p["pt"]
+        if p.get("at"):                         # ... and why it can't be used right now: {"s", "w": the line, "l": the label}
+            one["at"] = p["at"]
+        photos.append(one)
     outs = []
     for o in vault.out_list(vault_kit):
         one = {"what": o["what"], "id": o["id"], "kit": o["kit"], "shoot": o["shoot"] or added, "label": o["label"]}
@@ -731,10 +781,17 @@ def every_data(vault_kit):
             "everyday": sorted(vault.EVERYDAY)}
 
 
+def _keep_word():
+    import vault_points
+    return vault_points.WORDS["keep"]
+
+
 def every_words():
     w = {k: re.sub(r"</?em>", "", v) for k, v in EVERY_WORDS.items()}
     w.update(EVERY_OUR_WORDS)
     w.update({k: OUR_WORDS[k] for k in ("picking", "not_running", "didnt_work")})
+    import vault_points
+    w.update({"keep": vault_points.WORDS["keep"], "keep_say": vault_points.OUR_WORDS["keep_say"]})
     return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 
 
@@ -775,6 +832,7 @@ def every_html(vault_kit):
             "<div class='vmedia' id='vmedia'></div>"
             "<div class='vinfo'><b id='vlabel'></b><small id='vmeta'></small><p class='desc' id='vdesc'></p>"
             f"<div class='vacts'><a class='btn solid' href='{e(reel, quote=True)}' id='vuse'>{e(H['use'])}</a>"
+            f"<button class='btn' type='button' id='vkeep' hidden>{e(_keep_word())}</button>"
             f"<button class='btn' type='button' id='vrm'>{e(H['remove'])}</button></div>"
             "<div class='vsay' id='vsay' hidden><p class='msg' id='vmsg' role='status'></p>"
             f"<button class='btn' type='button' id='vback' hidden>{e(O['put_back'])}</button></div>"

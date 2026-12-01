@@ -618,17 +618,20 @@ def check_whole_build():
          len(cards) == 2 and all(all(w in c for w in ("reels", "carousels", "stories")) for c in cards))
     # (Nov 17, Nicole's v27 section 8) the Make posts screen says what a post kit is, and its third step happens inside the kit
     wk = re.search(r'"m_what_h": "([^"]+)",\s*"m_what_p": "([^"]+)"', base)
-    case("the Make posts screen says what a post kit is, in her v27 words, and has a third step inside the post kit",
-         wk is not None and wk.group(1) == "What's a post kit?" and wk.group(2).startswith("It's one place for everything you'll post from a shoot.")
-         and wk.group(2).endswith("Nothing is ever posted for you.") and '"m_s3": "<b>Make your posts inside your post kit.</b>"' in base
-         and '"m_steps": "How to make a post kit from a shoot"' in base and "we'll build you a <b>post kit</b>" in base)
+    # (her v35, Dec 1: that screen is the post kits page, post_kits.py: a What's a post kit? link that opens her two
+    # sentences, and no steps before the kits)
+    pkp = read(SCRIPTS / "post_kits.py")
+    wk = re.search(r'"what": "([^"]+)",\s*"what_p": "([^"]+)"', pkp)
+    case("the post kits page says what a post kit is, in her v35 words, behind a What's a post kit? link",
+         wk is not None and wk.group(1) == "What's a post kit?" and wk.group(2).startswith("One place for everything you'll post from a shoot.")
+         and wk.group(2).endswith("Nothing is ever posted for you.") and "return post_kits.page_html()" in base)
     hello_flat = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
     # (Nov 30, the review of version 11) the screen's button makes the shoot itself, so its paste step is not drawn:
     # two steps, and neither part tells anyone to paste "make my posts" on that screen
-    case("hello.md knows the screen's What's a post kit? box and its two steps (no line to paste since Nov 30), and answers \"what's a post kit?\" in her words",
-         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "has its two steps" in hello_flat
-         and "Make your posts inside your post kit" in hello_flat and "never tell them to paste it there" in hello_flat
-         and "shows the steps and the words to paste" not in hello_flat and "PASTE_STEP = False" in base)
+    case("hello.md knows the page's What's a post kit? link and its one + New post kit button (no steps before the kits, no line to paste), and answers \"what's a post kit?\" in her v35 words",
+         "What's a post kit?" in hello_flat and "One place for everything you'll post from a shoot. Inside it you make your reels" in hello_flat and "**+ New post kit**" in hello_flat
+         and "shows only to someone with no post kit yet" in hello_flat and "never tell them to paste it there" in hello_flat
+         and "shows the steps and the words to paste" not in hello_flat and "It's one place for everything you'll post from a shoot." not in hello_flat)
     case("photos-in.md: \"make my posts\" only brings the photos in and opens the post kit, and the screen's own button does the same with no chat",
          "The post kits screen's own button does the same for one folder with no chat" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
     plug = json.loads(read(PLUGIN / ".claude-plugin" / "plugin.json"))["description"]
@@ -643,10 +646,10 @@ def check_whole_build():
     case("no page script promises captions that sound like them", not pages, pages)
     # (Nov 14, the home base's review round) the folder picker's button is on the Make posts screen, not the home page
     flat = lambda p: re.sub(r"\s+", " ", read(SM / "parts" / p))  # noqa: E731
-    case("photos-in.md and on-a-pc.md send them to the Make posts screen for the Select the folder button, never to the home page",
-         "the Make posts screen's \"Select the folder with your finished photos\" button opens it" in flat("photos-in.md")
-         and "use the Select the folder button on the Make posts screen" in flat("on-a-pc.md")
-         and not re.search(r"home page's \"Select the folder|Select the folder button on the home page", flat("photos-in.md") + flat("on-a-pc.md")))
+    case("photos-in.md and on-a-pc.md send them to the post kits page for its + New post kit button (her v35), never to the home page, and no part still names the old button as the page's",
+         "the post kits page's **+ New post kit** button opens it" in flat("photos-in.md")
+         and "use the + New post kit button on the post kits page" in flat("on-a-pc.md")
+         and not re.search(r"home page's \"Select the folder|Select the folder button on the home page|Make posts screen's \"Select the folder", flat("photos-in.md") + flat("on-a-pc.md") + flat("hello.md")))
     # a press on step 1 or 3 opens a screen that also lists backups and kits: it may be someone only looking
     case("hello.md: a press on the Post kits tile (See all my post kits before her v34) may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
          "may only be someone looking" in flat("hello.md") and "answer what they asked, say nothing about the press, and run `home.py seen`" in flat("hello.md")
@@ -1519,10 +1522,10 @@ def check_posted_and_path_v27():
     case("the kit page's and the words page's bars are built by look.crumbs (else the parts' path is a story)",
          "trail if trail is not None else [(here, None)]" in read(SCRIPTS / "kit.py") and "look.crumbs(trail)" in read(SCRIPTS / "kit.py") and "look.crumbs(look.kit_trail(kit_name) + [(w[\"crumb_captions\"], None)])" in read(SCRIPTS / "words_page.py"))
     # --- "What's a post kit?": her Make posts paragraph, whole ---
-    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in Nicole\'s words from the Make posts screen, whole: "([^"]+)"', kitp)
+    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in Nicole\'s words from the post kits page, whole: "([^"]+)"', kitp)
     case("post-kit.md answers \"What's a post kit?\" with one quoted paragraph", bool(m))
     hers = [f for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools"))     # a worktree looks beside the main checkout, as the kit tests do
-            for f in sorted((base / "reference-private").glob("nicole-handoff-v2[7-9]-*/Carousel designer and reel picker/pages/make-posts.html"), reverse=True)]
+            for f in sorted((base / "reference-private").glob("nicole-handoff-v35-*/*/mock-ups/post-kits.html"), reverse=True)]
     if m and hers:
         page = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", read(hers[0]))).split())
         case(f"... and it is her paragraph, word for word ({hers[0].parent.parent.parent.name})", m.group(1) in page, m.group(1))
@@ -1545,12 +1548,15 @@ def check_second_copy():
          "## A second copy, after the backup" in read(SM / "parts" / "after-the-report.md")
          and "second_copy.py \"<the backup's folder>\" --to \"<that drive>\" --check" in a
          and a.index("--to \"<that drive>\" --check") < a.index("# in the background") and "Run `--check` first, every time." in a)
-    case("after-the-report.md: what the report's button and panel say, word for word",
-         all(x in a for x in ("Anything you'd like to change?", "Your photos are safe either way. These are here if you want them.",
-                              "**Make a second copy**", "Which drive should the second copy go on?", "**Look again**",
-                              "**Make the second copy**", "Keep your card in until this is done.")))
+    # (her v35, Dec 1: one line on the report, and Make a second copy opens a box of its own)
+    case("after-the-report.md: what the report's line and its box say, word for word (v35)",
+         all(x in a for x in ("Want a second backup, for extra security?", "**Make a second copy**",
+                              "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it's done.",
+                              "Don't see your drive? Plug it in and it shows up here.", "**Make the second copy**", "Keep your card in until this is done.",
+                              "✓ Second copy made on LaCie Rugged. Every photo checked.", "✓ Two copies: Big Kahuna and LaCie Rugged"))
+         and "**Look again**" not in a)
     case("after-the-report.md: no tick box for every backup, and nothing about it is remembered (Nicole, Nov 23: ask each time)",
-         "**Do this after every backup**" not in a and "There is no tick box for every backup any more." in a
+         "**Do this after every backup**" not in a and "There is no tick box for every backup." in a
          and "no drive is saved for the next backup" in a and "there is no such setting any more" in a
          and "`--always` is still taken by the command and saves nothing" in a
          and "I ask each time now instead: press Make a second copy whenever you want one." in a)
@@ -1604,38 +1610,43 @@ def check_backup_options():
                                  "What the report lets them change")))
     case("after-the-report.md: the section, and that a press on the page needs nothing run",
          "## What the report lets them change" in read(SM / "parts" / "after-the-report.md")
-         and "You never need to run anything for a press on the page." in a)
+         and "\"Anything you'd like to change?\" is gone from the report" in a and "Never tell them to press one of those three on the report." in a)
     case("after-the-report.md: another card, word for word, with the chat way and what it does not do",
-         all(x in a for x in ("**This shoot continues on another card.**", "Which backup is the other card?", "**Put them on one report**",
-                              "Done. Both cards are on one report now.", "Each card's photos stay in their own folders.",
-                              "Back up the other card first: put it in and say backup now. Then come back here and pick it.",
-                              "shoot_report.py link \"<card 1's backup>\" \"<card 2's backup>\"", "nothing can merge two cards' photos into one folder today")))
+         all(x in a for x in ("**Back up the next card**", "**Back up a new shoot**", "This card goes on the same report as <the shoot's name>.", "**Not the same shoot**",
+                              "next_card.py show | note", "Each card's photos stay in their own folders.",
+                              "shoot_report.py link \"<card 1's backup>\" \"<card 2's backup>\"", "nothing can merge two cards' photos into one folder today"))
+         and "Which backup is the other card?" not in a)
     case("after-the-report.md: naming, word for word, with the chat ways",
-         all(x in a for x in ("**Change how my shoots are named.**", "How should a shoot folder be named?", "**Rename this backup's shoots to match**",
-                              "Name them your own way? Copy this into the chat:", "studio_file.py set --example", "studio_file.py set --offered 1",
-                              "--offered 2", "studio_file.py set --file-names original", "the photos keep their names")))
+         all(x in a for x in ("\"change how my shoots are named\"", "No longer a button on the report (v35)", "studio_file.py set --example", "studio_file.py set --offered 1",
+                              "--offered 2", "studio_file.py set --file-names shoot", "Photos keep the camera's own names when they are backed up",
+                              "rename_shoot.py \"<backup>\" --shoot s1 --files \"Smith\"", "Your files will be named Smith_0001.CR2", "✓ Saved. 231 files renamed."))
+         and "How should a shoot folder be named?" not in a)
     case("after-the-report.md: the next drive, word for word, and that nothing is ever moved",
-         all(x in a for x in ("**Use a different drive next time.**", "Where should your next backup go?",
-                              "Saved. Your next backup goes to LaCie Rugged. The photos from this backup stay where they are.",
-                              "studio_file.py set --drive", "no button and no command moves a finished backup to another drive")))
+         all(x in a for x in ("\"use a different drive next time\"", "The Back up a card box on the home page shows where backups go",
+                              "studio_file.py set --drive", "no button and no command moves a finished backup to another drive"))
+         and "Where should your next backup go?" not in a)
     case("after-the-report.md: no Write a note to my client button any more (Nov 23), and where to read if they ask outright",
          "There is no Write a note to my client button any more" in a and "Write a note for the <shoot's name> shoot" not in a
-         and "Never offer one" in a and "parts/client-note.md" in a and "A first look at your shoot." in a)
+         and "Never offer one" in a and "parts/client-note.md" in a and "has no **Pick again** or **Show me more**" in a)
     case("after-the-report.md: the own-disk line as the report says it, and never a speech",
          "Your photos are on this Mac's own disk. An external drive is safer: if anything happens to the computer, the photos on it go too. "
-         "Plug one in and press Use a different drive next time." in a and "Never say it before a backup" in a)
+         "Plug one in before your next backup and pick it in Back up a card." in a and "Never say it before a backup" in a)
     case("first-backup-setup.md: the table names each button",
-         all(x in f for x in ("**Use a different drive next time** on the report", "**Change how my shoots are named** on the report",
-                              "**This shoot continues on another card** on the report"))
-         and "**Write a note to my client**" not in f)
+         all(x in f for x in ("The Back up a card box on the home page changes it for the next backup", "The Back up a card box on the home page shows how folders are named",
+                              "**Back up the next card** on a backup's report"))
+         and "**Use a different drive next time** on the report" not in f and "**Write a note to my client**" not in f)
     sys.path.insert(0, str(SM / "scripts"))
     try:
         import report_page
         import first_look
-        W, F = report_page.OUR_WORDS, first_look.OUR_WORDS
-        said = all(x in a for x in (W["oc_button"], W["oc_which"], W["oc_go"], W["oc_done"], W["oc_quiet"], W["oc_none"], W["nm_button"], W["nm_q"],
-                                    W["nm_apply"], W["nm_own"], W["nd_button"], W["nd_q"], F["note_button"], F["note_how"],
-                                    W["own_disk"].format(computer="Mac")))
+        R, V, O = report_page.V35, first_look.V35, report_page.OUR_V35
+        import next_card
+        said = all(x in a for x in (R["next_q"], O["next_small_report"], R["next_btn"], R["new_q"], R["new_small"], R["new_btn"], R["two_q"], R["two_btn"], R["two_p"],
+                                    R["two_plug"], R["two_go"], R["two_done"].format(drive="LaCie Rugged"), V["two_days"].format(n=2), V["one_instead"],
+                                    V["one_ask"], V["one_yes"], V["one_done"], V["folder_saved"], V["files_will"].format(example="Smith_0001.CR2"),
+                                    V["files_saved"].format(n=231), V["start"], V["come_back"], first_look.OUR_V35["two_shoots"].format(n=2),
+                                    next_card.OUR_WORDS["box_line"].format(name="<the shoot's name>"), next_card.OUR_WORDS["box_off"],
+                                    O["own_disk"].format(computer="Mac")))
     except Exception as ex:  # noqa: BLE001
         said = False
         print("        ", ex)
@@ -1656,8 +1667,8 @@ def check_backup_zero():
          "Found your card: 3,931 photos, 127 GB. Copying to Big Kahuna now. Nothing on your card will be changed." in b
          and "**You can walk away. I'll have the report ready when you're back.**" in b)
     case("backup.md: the one extra sentence on a first backup, word for word",
-         "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy, rename your shoots, and change where the next backup goes." in b
-         and "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy, rename your shoots, and change where the next backup goes." in f)
+         "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy and rename your shoots." in b
+         and "This is our first backup together, so I'm doing it the usual way. On the report afterwards you can add a second copy and rename your shoots." in f)
     case("backup.md: the quiet check comes before the starting message and speaks only on a STOP; every STOP's words are still there",
          b.index("night.py --source \"<the card's path>\" --check") < b.index("Copying to Big Kahuna now.")
          and "It speaks only on a STOP" in b
@@ -1826,6 +1837,37 @@ def check_vault_search():
     case("the PC gap is on the PC part's list and the PC guide's list, in the same words", ("> - Photo tags for search. " + first) in pcp and ("- **Photo tags for search.** " + first) in guide)
 
 
+def check_vault_points():
+    """The vault points to files (Nicole's v35, section 4): what the parts say, held to the code."""
+    print("\nMy vault points to files, it never copies them (v35, Dec 1)")
+    kitp, where, core = read(SM / "parts" / "post-kit.md"), read(SM / "parts" / "where-things-live.md"), read(SM / "SKILL.md")
+    src, pts, tc = read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "vault_points.py"), read(SM / "scripts" / "this_computer.py")
+    sec = kitp.split("## My vault: one post kit for every shoot", 1)[-1].split("\n## ", 1)[0]
+    for cmd, parser in (('`python3 <scripts>/vault.py point "<file>" "<file>"`', 'add_parser("point"'), ("`python3 <scripts>/vault.py keep --photo <its vault number>`", 'add_parser("keep"'),
+                        ("`python3 <scripts>/vault.py points`", 'add_parser("points"')):
+        case(f"the part names a command vault.py has: {cmd}", cmd in sec and parser in src)
+    for key, line in (("away", "This one's on Big Kahuna. Plug it in to use it."), ("cloud_many", "Getting 3 clips from iCloud"),
+                      ("cloud_offline", "This one's in iCloud. Connect to the internet to use it."), ("cloud_getting", "Getting it from iCloud · 40%")):
+        case(f"her line is in the part as the script says it: {line}", line in sec and line.replace("Big Kahuna", "{drive}").replace("3 clips", "{n} clips").replace("40%", "{n}%") in pts)
+    for key in ("changed", "gone", "kept", "cloud_getting_plain"):
+        line = re.search(r'"%s": "([^"]+)"' % key, pts).group(1)
+        case(f"our draft line is in the part word for word ({key})", line in sec, line)
+    case("it says when the full file is copied (only when used, or Keep a copy), and that nobody runs a command for it",
+         "**When the full file is copied.** Only when it is used" in sec and "you never run a command for it" in sec and "def use(vault_kit, numbers=(), ids=()):" in pts)
+    case("it says what is not built, plainly: the Photos app's library and a phone are not read, nothing drops in by itself, a PC only names a cloud file",
+         "the Photos app's library and a phone are not read" in sec and "nothing drops in by itself" in sec and "on a PC a cloud-only file is only named as one" in sec)
+    case("it never tells the Assistant to say or print a folder path for a pointed file", "it never prints a folder path, and neither do you" in sec)
+    case("where-things-live names the record, its version before, what a line holds and what is never read",
+         "**What the vault points to (Dec 1).**" in where and "`.kit/vault-points.json`" in where and "`vault-points.prev.json`" in where and "`pt:<id>`" in where
+         and "`.kit/vault-cloud.json`" in where and "Not read at all: the Photos app's library, and a phone." in where
+         and 'POINTS = "vault-points.json"' in pts and 'PREV = "vault-points.prev.json"' in pts and 'CLOUD = "vault-cloud.json"' in pts)
+    case("the core's table has a row for the new things they say (keep a copy, plug it in, getting it from iCloud)",
+         '| "keep a copy of that one", "why does it say plug it in?"' in core and '"My vault" ("When the full file is copied", "Plug it in", "Changed or gone", "In iCloud") |' in core)
+    case("the computer's differences are in this_computer.py (the drive's own number, a cloud placeholder, the fetch), not in the vault's scripts",
+         "def drive_of(path):" in tc and "def drive_there(drive):" in tc and "def cloud_only(path):" in tc and "def cloud_fetch(path):" in tc
+         and "brctl" not in pts and "diskutil" not in pts and "st_flags" not in pts)
+
+
 def check_vault_page():
     """My vault on the pages (Nicole's v29, 1.3; stage 7): what the parts say, held to the code."""
     print("\nMy vault: the card, its page and adding a folder (Nov 19)")
@@ -1840,24 +1882,30 @@ def check_vault_page():
     for line in ("My favorite maternity photos this year", "Behind the scenes at the beach", "Moms laughing, from any shoot"):
         case(f"her example is in the part and on the page, whole: {line}", line in sec and line in page)
     case("add this folder to my vault: `vault.py add`, a command vault.py has", '`python3 <scripts>/vault.py add "<the folder>"`' in sec and 'add_parser("add"' in src)
-    case("it says only finished photos are copied, each checked, and the originals are never moved, renamed or changed",
-         "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "every copy checked against its original" in sec and "**the originals are never moved, renamed or changed.**" in sec)
-    case("it says twice copies nothing, a cut-off copy is finished by the next, and nothing is written over",
-         "the second time copies nothing" in sec and "finished by the next one" in sec and "nothing is written over" in sec and "IMG_0001 (2).jpg" in sec)
-    case("the lines it tells the assistant to say are the ones vault.py prints", "Copied 48 finished photos into your vault. Your originals weren't moved." in sec
-         and "Copied {n} finished photo{s} into your vault. Your originals weren't moved." in src and "That shoot is already in your vault, from its post kit." in sec
+    points = read(SM / "scripts" / "vault_points.py")
+    case("(v35) it says the vault POINTS: finished photos and videos, nothing copied or moved, the originals never moved, renamed or changed",
+         "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "it copies nothing and moves nothing" in sec and "**the originals are never moved, renamed or changed.**" in sec)
+    case("(v35) it says twice adds nothing; the full copy, made only when used, is checked, finished by the next when cut off, and nothing is written over",
+         "the second time adds nothing" in sec and "finished by the next one" in sec and "never over a file" in sec and "IMG_0001 (2).jpg" in sec)
+    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your vault. They stay where they are: nothing was copied or moved." in sec
+         and '"added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
          and '"from_kit": "That shoot is already in your vault, from its post kit."' in src)
+    case("(v35) the old way is still a command, asked for by name: `vault.py add \"<the folder>\" --copy`, and its line is still vault.py's",
+         '`python3 <scripts>/vault.py add "<the folder>" --copy`' in sec and 'ad.add_argument("--copy"' in src
+         and "Copied {n} finished photo{s} into your vault. Your originals weren't moved." in src)
     case("the exit codes the part names are the ones vault.py gives (4 not a folder to add, 1 a copy stopped or did not match)",
          "Exit 4 means" in sec and "Exit 1 means" in sec and "return 4" in src and "return 0 if res[\"ok\"] else 1" in src)
-    case("+ Add clips: no video is copied, and the line is the page's own", "The Assistant copies no video." in sec
+    case("+ Add clips: no video is copied, and the line is the page's own", "the Assistant copies no video for that button" in sec
          and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in sec
          and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in page)
     case("the core's table sends show my vault, open my vault and add this folder to my vault to that section",
          '| "show my vault", "open my vault", "what\'s my vault?", "add this folder to my vault", "put these photos in my vault" | `parts/post-kit.md`, "My vault" |' in core)
-    case("hello.md says My vault is first on the post kits list, with no Archive, and names the screen by its new title",
-         "**My vault** first, a dark card on a row of its own" in hello and "it has no Archive and the search never hides it" in hello and "**Turn your shoots into posts**; **Make posts from a shoot** before Nov 19" in hello)
-    hb = read(SM / "scripts" / "home_base.py")
-    case("... and the screen's title in the code is that one", '"m_h1": "Turn your shoots <em>into posts.</em>"' in hb and "m_eyebrow" not in hb.replace('"m_eyebrow" not', ""))
+    # (her v35, Dec 1: My vault is a cream row on the post kits page, not the dark card; the page is headed Your post kits)
+    case("hello.md says My vault is first on the post kits page, a cream row of its own, with no Archive, and names the page",
+         "**My vault** first, a cream row of its own" in hello and "it has no Archive and the search never hides it" in hello and "a dark card" not in hello
+         and "the **post kits page** since Dec 1" in hello and "**Turn your shoots into posts** from Nov 19" in hello)
+    hb = read(SM / "scripts" / "post_kits.py")
+    case("... and the page's title in the code is hers", '"h1": "Your <em>post kits</em>"' in hb and '"v_open": "Open my vault"' in hb)
     case("where-things-live names the add log and what the page follows, as vault.py names them",
          "`.kit/vault-adds.json`" in where and 'ADDS = "vault-adds.json"' in src and "`.kit/vault-add-job.json`" in where and 'ADD_JOB = "vault-add-job.json"' in src)
     for key in ("status", "size", "mtime", "sha256"):
@@ -1947,7 +1995,9 @@ def check_create_tiles():
     print("\nThe four tiles: Create a reel, which shoot? (Nov 21)")
     hello, photos, where = read(SM / "parts" / "hello.md"), read(SM / "parts" / "photos-in.md"), read(SM / "parts" / "where-things-live.md")
     home, ns, cd = read(SCRIPTS / "home.py"), read(SCRIPTS / "new_shoot.py"), read(SCRIPTS / "create_dialog.py")
-    for line in ("Which shoot do you want to make it from?", "Pick the folder with your finished photos", "Mix photos and clips from all your shoots",
+    # (since Nicole's v35 the small line under + A new shoot is cut from her New post kit box's own line: the box adds
+    # photos like Lightroom, so "Pick the folder" is no longer what the row does)
+    for line in ("Which shoot do you want to make it from?", "Add the finished photos and videos from your shoot. One, ten or all of them.", "Mix photos and clips from all your shoots",
                  "Start with a shoot: pick the folder with your finished photos.", "Search your shoots"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
     case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing)",
@@ -1957,7 +2007,10 @@ def check_create_tiles():
     case("hello.md and photos-in.md say + A new shoot copies, never moves, and lands on the page they tapped",
          "copied and checked, never moved" in hello and "not on the post kit" in hello and "the folder they picked is only read" in photos)
     case("photos-in.md's by-hand line is a command new_shoot.py has", '`python3 <scripts>/new_shoot.py make "<folder>"`' in photos and 'add_parser("make"' in ns)
-    case("hello.md's status line is a command new_shoot.py has", "`python3 <scripts>/new_shoot.py status`" in hello and 'add_parser("status"' in ns)
+    # (v35: the home page's + A new shoot opens the New post kit box, so hello.md names that box and its part; the
+    # status command stays new_shoot.py's and photos-in.md's, for a shoot made from the chat)
+    case("hello.md sends + A new shoot to the New post kit box, and photos-in.md keeps new_shoot.py's status line",
+         "`new_kit_box.py`" in hello and "+ New post kit" in hello and "`python3 <scripts>/new_shoot.py status`" in read(SM / "parts" / "photos-in.md") and 'add_parser("status"' in ns)
     case("where-things-live names the log and the job record new_shoot.py writes", ".studio/new-shoots.json" in where and "new-shoot-job.json" in where
          and 'LOG_NAME = "new-shoots.json"' in ns and '"new-shoot-job.json"' in ns)
     case("the routes the page asks are create_dialog.py's", all(r in cd for r in ('"/make-list"', '"/make-new-status"', '"/make-new"', '"/make-vault"')))
@@ -2092,7 +2145,7 @@ def check_nov23_engine():
     part = lambda n: read(SM / "parts" / n)   # noqa: E731
     skill, b, s, c, a, w = read(SM / "SKILL.md"), part("backup.md"), part("sneak-peeks.md"), part("client-note.md"), part("after-the-report.md"), part("where-things-live.md")
     case("sneak-peeks.md is the first look now: the page's line, six per shoot, the close look and the checked lines kept",
-         "A first look at your shoot." in s and "six per shoot, always" in s and "peek_sheets.py closer" in s and "--checked" in s
+         "a first look, so the photographer sees what they got" in s and "has no Pick again or Show me more button" in s and "six per shoot, always" in s and "peek_sheets.py closer" in s and "--checked" in s
          and "peek_sheets.py taste" in s)
     case("... and it never says the six are for a client, are sneak peeks to send, or are marked in Lightroom",
          "send your client" not in s and "marks each pick in Lightroom" not in s and "to send the client" not in s
@@ -2119,7 +2172,7 @@ def check_nov23_engine():
     case("backup.md: how a page-started backup went is read with backup_job.py status --words, and never a path read out",
          "backup_job.py status --words" in sec and "Never read a path from it out loud" in sec and "serve_report.py" in sec)
     case("... split by time at four quiet hours, placeholder names, the six chosen by a script",
-         "quiet for four hours" in sec and "\"Shoot 1\", \"Shoot 2\"" in sec and "chosen by a script" in sec and "past midnight stays one shoot" in sec)
+         "quiet for four hours" in sec and "\"Shoot 1\", \"Shoot 2\"" in sec and "No first-look photos are chosen for it" in sec and "past midnight stays one shoot" in sec)
     case("... a problem is carried on with Try again or backup_job.py start, under the same name",
          "**Try again**" in sec and "backup_job.py start --source" in sec and "picks up under the same name" in sec)
     case("... one backup at a time, and eject's own line while a backup runs from the card",
@@ -2183,7 +2236,21 @@ def check_backup_box_nov23():
     case("where-things-live.md names what the box keeps: the exact folder, never the second drive, and its one small note",
          "exactly the folder picked in the box" in where and "the second drive picked there is never saved" in where and "`~/.studio/backup-popup-start.json`" in where)
     case("hello.md no longer speaks of a Back up a card screen: the list is the Your backups screen",
-         "Back up a card screen" not in hello and "**What the Your backups screen says about a backup" in hello)
+         "Back up a card screen" not in hello and "**What the Your backups screen is, so you say the same" in hello)
+    # her v35 (Dec 1): Your backups is a list of shoots by month, and the report is the one page after a backup
+    after = re.sub(r"\s+", " ", read(SM / "parts" / "after-the-report.md"))
+    case("v35: backup.md says the Done card's link is the report, the Done bar's four buttons, and that Card 2 is in puts two cards on one report with their photos in folders of their own",
+         "has **See the report**" in backup and "**Make a second copy**" in backup and "**Card 2 is in (same shoot)**" in backup and "**Close**" in backup
+         and bp.OUR_WORDS["join_on"] in backup and "**Each card's photos stay in folders of their own**" in backup and "the card on the home page has Name them" not in backup)
+    case("v35: after-the-report.md: the report is the one page after a backup, and a shoot can be renamed from its row in Your backups, said as the page says it",
+         "the report is the one page after a backup" in after and "✓ Saved. The folder is renamed." in after and "· Name them\")" not in after)
+    case("v35: the core's table no longer sends anyone to the home page's Name them", "the home page's Name them" not in skill and "the pen on its row in Your backups" in skill)
+    case("v35: where-things-live.md names what Card 2 is in keeps (private.with), and that the Your backups page keeps nothing", "`private.with`" in where and "The Your backups page itself keeps nothing" in where)
+    case("v35: hello.md says Your backups as it is now: one row per shoot by month, the same box, the Saving to line, checked only when the records say so",
+         "**one row per shoot**" in hello and "+ Back up a card" in hello and "Saving to G PAPA › CLIENT WORK" in hello
+         and "\"✓ Every photo checked\" only when that backup finished with no problems and every copy was checked" in hello
+         and "\"Two copies\" only when a second copy was made and checked too" in hello and "Just for you" not in hello and "Card safe to format" not in hello)
+    case("v35: hello.md no longer says her \"Optional. Leave it blank\" idea of the name box", "blank when the card holds more than one shoot" not in hello)
 
 
 def check_home_v34():
@@ -2222,8 +2289,9 @@ def check_home_v34():
     case("... and they are in the plugin: her five photos, her samples.json, the README", names == ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg", "README.txt", "samples.json"], names)
     come = re.search(r'"come_back": "([^"]+)"', read(SCRIPTS / "first_look.py")).group(1)
     reel_skill = read(SM.parent / "assistant-make-a-reel" / "SKILL.md")
-    case("the report's come-back line names the three tiles that make something, and the backup part, the part after the report and the reel skill say it word for word",
-         come == "When your edits are done, come back to your home base and click Reels, Carousels or Stories."
+    # (her v35, Dec 1: the next step in her own words; it names no button on the home page any more)
+    case("the report's come-back line is her v35 next step, and the backup part, the part after the report and the reel skill say it word for word",
+         come == "When your edits are done, come back to your home base to start creating your content."
          and all(come in t for t in (read(SM / "parts" / "backup.md"), read(SM / "parts" / "after-the-report.md"), reel_skill)))
 
 
@@ -2235,10 +2303,13 @@ def check_v34_review_fixes():
     reel_skill = re.sub(r"\s+", " ", read(SM.parent / "assistant-make-a-reel" / "SKILL.md"))
     core = read(SM / "SKILL.md")
     home, tp, tr, rp, kit = (read(SCRIPTS / n) for n in ("home.py", "talking_page.py", "talking_rec.py", "reel_page.py", "kit.py"))
-    small = re.search(r'"mk_one_small": "([^"]+)"', home).group(1)
-    case("hello.md's description of the Reels box has Just one video (for a brand-new Assistant too) and the Single posts list, in the page's words",
-         "Just one video" in hello and small in hello and "What kind of video is it?" in hello and "**Single posts**" in hello
-         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home)
+    # (Nicole's v35 replaces Just one video with Single posts: the row is "Single post", in her row's own line, in every
+    # one of the three boxes; version 11's row and its words are kept in home.py behind BOX_V35)
+    small = re.search(r'"mk_single_post_small": "([^"]+)"', home).group(1)
+    case("hello.md's description of the boxes has Single post (for a brand-new Assistant too) and the Single posts row, in the page's words",
+         "Single post**" in hello and small in hello and "took the place of v33's Just one video" in hello and "**Single posts**" in hello
+         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home
+         and "$('mkOne').hidden = make === 'captions'" in home and "BOX_V35 = True" in home)
     case("photos-in.md says how to get the single post's page address after one_video.py make (it prints only the tail)",
          "talking_page.py open \"<the name it printed>\"" in photos and "reel_page.py open \"<the name it printed>\"" in photos
          and "which prints the page to show in the pane" not in photos and "Its page: " in read(SCRIPTS / "one_video.py"))
@@ -2259,14 +2330,67 @@ def check_v34_review_fixes():
          and "Make a reel from this one video: talking to camera, or B-roll." in kitp and "offers only Talking to camera and B-roll" in kitp
          and 'SINGLE_NEEDS_PHOTOS = ("bts", "photos")' in rp and "only once a video is in its Footage folder" in kitp
          and "its talking page does not offer \"The Assistant places them\"," not in kitp)
-    case("photos-in.md no longer says a single post is nowhere on the post kits screen (it is listed there under Single posts)",
-         "under Single posts" in photos and '"m_singles_h": "Single posts"' in read(SCRIPTS / "home_base.py"))
+    # (her v35, Dec 1: the post kits page has a Single posts ROW above the kits, post_kits.py)
+    case("photos-in.md no longer says a single post is nowhere on the post kits page (it has a Single posts row there)",
+         "**Single posts** row above the kits" in photos and '"sp_name": "Single posts"' in read(SCRIPTS / "post_kits.py"))
+
+
+def check_v35_post_kits_page():
+    """Nicole's v35, section 1 (Dec 1): the post kits page and Rename, as the parts tell the Assistant."""
+    print("The post kits page and renaming a post kit (v35, Dec 1)")
+    kitp = re.sub(r"\s+", " ", read(SM / "parts" / "post-kit.md"))
+    core = read(SM / "SKILL.md")
+    where = re.sub(r"\s+", " ", read(SM / "parts" / "where-things-live.md"))
+    kit_py = read(SCRIPTS / "kit.py")
+    case("post-kit.md has the post kits page as a section, with its button, its two rows and what a card shows",
+         "## The post kits page" in read(SM / "parts" / "post-kit.md") and all(x in kitp for x in ("**+ New post kit**", "**Open my vault**", "**+ Single post**", "See archived", "Nothing made yet", "each reel once")))
+    case("... renaming: the three places and the chat command, and that only the shown name changes",
+         'kit.py rename "<a few words of the kit>" --to "<the new name>"' in kitp and "**It changes only the name the Assistant shows.**" in kitp
+         and "Never rename a kit's folder or their photo folder yourself" in kitp and "**My vault keeps its name.**" in kitp
+         and 'sub.add_parser("rename"' in kit_py and "def set_shown_name(kit, name):" in kit_py)
+    case("... and it says honestly what keeps the earlier name (a piece already in the queue, the other pages' path, CapCut projects)",
+         "What keeps the earlier name: a piece already in the posting queue" in kitp and "CapCut projects already made" in kitp)
+    case("... the name's cap in the part is the code's", "up to 60 letters" in kitp and re.search(r"^SHOWN_NAME_MAX = 60\b", read(SCRIPTS / "posts.py"), re.M))
+    case("... the page's own cap for the kits shown at first is the code's", "Past 40 post kits" in kitp and re.search(r"^SHOWN_AT_FIRST = 40\b", read(SCRIPTS / "post_kits.py"), re.M))
+    case("the core's table sends rename a post kit and show my post kits to that section",
+         '"rename the Hannah kit"' in core and '`parts/post-kit.md`, "The post kits page" |' in core)
+    case("where-things-live names shown_name and that the folders are never changed by a rename",
+         "`shown_name` in the kit's own `.kit/kit.json`" in where and "`shown_names_before`" in where and "are never changed by a rename" in where
+         and re.search(r"^SHOWN_BEFORE_KEEP = 12\b", kit_py, re.M) and "the last 12 names" in where)
+    case("no part still sends anyone to paste make my posts on the page", not re.search(r"Then paste this in the chat: make my posts\"? on", kitp)
+         and "nothing on that page asks them to paste anything" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
+
+
+def check_v12_review_fixes():
+    """The review of version 12: instruction lines that named things the pages no longer have (skill_text_check
+    passed 915 of 915 with them in), and the lines for what the fix round changed."""
+    print("\nversion 12's review: nothing in the instructions names a button or a section that is gone")
+    skill, hello, after = read(SM / "SKILL.md"), read(SM / "parts" / "hello.md"), read(SM / "parts" / "after-the-report.md")
+    queue, photos, backup = read(SM / "parts" / "editing-queue.md"), read(SM / "parts" / "photos-in.md"), read(SM / "parts" / "backup.md")
+    case("hello.md: the home card after a backup has See the report, and no Name them button",
+         'with **Name them**' not in hello and '"We found 3 shoots on your card" with **See the report**' in hello)
+    every = "\n".join(read(p) for p in sorted((SM / "parts").glob("*.md"))) + skill
+    case("no part tells the Assistant the card has a Name them button to press (the ones that mention it say it is gone)",
+         all("no " in ln.lower() or "gone" in ln.lower() or "any more" in ln.lower() or "before dec 1" in ln.lower() or "used to" in ln.lower()
+             for ln in every.splitlines() if "**Name them**" in ln), [ln[:160] for ln in every.splitlines() if "**Name them**" in ln])
+    case("after-the-report.md: a backed-up shoot lands under \"Not in your queue\" (the section's name since Dec 1)",
+         'lands under "Not in your queue" on the queue page' in after and "lands in Uploaded shoots" not in after and "Not in your queue" in queue)
+    case("the report gives no line to copy for naming folders any more, and nothing says it does",
+         "the line the report gives to copy" not in skill and "When that line arrives" not in after and "No longer a button on the report (v35)" in after)
+    sys.path.insert(0, str(SCRIPTS))
+    import rename_shoot
+    case("after-the-report.md: File names on a shoot whose post kit reads those files is refused, in the script's own words, and a folder rename is followed",
+         rename_shoot.FILES_WORDS["has_kit"] in after and "the post kit follows the folder to its new name by itself" in after)
+    case("editing-queue.md: Make posts from this shoot takes a folder only when its photos were taken at this shoot's moments, never on a file name alone",
+         "a file name alone proves nothing" in queue and "another shoot's folder is never taken for this one" in queue)
+    case("photos-in.md: + Add photos is on a post kit's own page too, and what it does on a kit whose photos were left where they were exported",
+         "**+ Add photos** on a post kit's own page and on its reel page" in photos and "the reel page's button opens that folder instead" in photos)
 
 
 def main():
-    for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
-               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole):
+               check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:
             fn()
         except Exception as e:  # noqa: BLE001

@@ -34,6 +34,8 @@ Claude does the choosing and the writing; this does the files. Nothing posts.
     python3 kit.py voice --sample-file posted.txt --never-file never.txt --audience both
                                                        how they write for Instagram (asked once; in the Studio File)
     python3 kit.py show "beach"
+    python3 kit.py rename "beach" --to "Beach day"      the name the Assistant SHOWS for the kit (shown_name in its record,
+                                                       v35); the kit's folder and their photo folder are never renamed
 
 The words for a post (Nicole's v20, Nov 10) are not written here: each piece's caption (and a reel's hooks) are
 written on its words page (words_page.py) and through words.py (show, ask, answer, draft), and kept in
@@ -198,6 +200,14 @@ def _write_text_whole(path, text):
         raise
 
 
+def _rec_or_none(kit):
+    try:
+        r = load_rec(kit)
+        return r if isinstance(r, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def find_kit(words):
     """A kit folder in Content from a few words of its name (or the exact folder name, or a path)."""
     p = Path(words)
@@ -208,8 +218,14 @@ def find_kit(words):
     if (content / words).is_dir():
         return content / words
     w = [x for x in re.split(r"[^a-z0-9]+", words.lower()) if x]
-    hits = [d for d in content.iterdir() if d.is_dir() and not d.name.startswith(".") and all(x in d.name.lower() for x in w)]
-    exact = [d for d in hits if load_rec(d).get("name", "").lower() == words.strip().lower()]
+    def _shown(d):                              # the name they renamed it to (v35): asked for by that name too
+        try:
+            return posts.shown_name(load_rec(d), "").lower()
+        except (OSError, ValueError, AttributeError):
+            return ""
+    dirs = [d for d in content.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    hits = [d for d in dirs if all(x in d.name.lower() for x in w) or (w and all(x in _shown(d) for x in w))]
+    exact = [d for d in hits if _shown(d) == words.strip().lower() or str(_rec_or_none(d).get("name") or "").lower() == words.strip().lower()]
     if len(exact) == 1:
         return exact[0]
     if len(hits) == 1:
@@ -240,6 +256,79 @@ def is_vault(rec):
 def is_single(rec):
     """A single post (v33, one_video.py): one video with a home the Assistant made for it, and no photos."""
     return isinstance(rec, dict) and rec.get("single") is True
+
+
+# ---------- the name the Assistant shows (Nicole's v35, section 1) ----------
+# Renaming a post kit changes ONE thing: "shown_name" in the kit's own record. Never the kit's folder, never the
+# record's "name" or "folder" (what it was made as, and how it is found), never their photo folder. The names it
+# had before are kept in the record ("shown_names_before", the last SHOWN_BEFORE_KEEP). Ours, every line a draft.
+SHOWN_BEFORE_KEEP = 12
+RENAME_LOCK_WAIT = 10.0                 # seconds a rename waits for another writer of the kit's record
+RENAME_WORDS = {
+    "empty": "Type a name first.",
+    "long": "That name is too long. Keep it under {n} letters.",
+    "vault": "My vault keeps its name.",
+    "busy": "This post kit is busy right now. Try again in a moment.",
+    "unread": "I can't read this post kit's record right now, so nothing was changed.",
+    "not_text": "That didn't arrive the way it should have. Reload the page and try again.",
+}
+
+
+class RenameTrouble(Exception):
+    """A rename that was refused. .why is a key of RENAME_WORDS; str() is the plain words."""
+
+    def __init__(self, why, **fill):
+        self.why = why
+        super().__init__(RENAME_WORDS[why].format(**fill))
+
+
+def shown_name(kit, rec=None):
+    """The name the Assistant shows for this kit: posts.shown_name, the ONE place it is read (what they renamed
+    it to, else the name it was made under, else the folder's name without its date)."""
+    if rec is None:
+        try:
+            rec = load_rec(kit)
+        except (OSError, ValueError):
+            rec = {}
+    return posts.shown_name(rec, short_name(Path(kit).name))
+
+
+def set_shown_name(kit, name):
+    """Rename what the Assistant shows for this post kit. Returns {"name", "changed"}. Only "shown_name" (and the
+    list of names before it) in the kit's own record is written, under kit.lock; the same name again writes
+    nothing (safe twice). Refused (RenameTrouble, nothing written): not text, empty, over posts.SHOWN_NAME_MAX,
+    the vault, a record that can't be read, a lock held by another writer for too long."""
+    kit = Path(kit)
+    new = posts.clean_shown_name(name)
+    if new is None:
+        raise RenameTrouble("not_text")
+    if not new:
+        raise RenameTrouble("empty")
+    if len(new) > posts.SHOWN_NAME_MAX:
+        raise RenameTrouble("long", n=posts.SHOWN_NAME_MAX)
+    with _held(kit / ".kit" / "kit.lock", RENAME_LOCK_WAIT) as got:
+        if got is False:
+            raise RenameTrouble("busy")
+        try:
+            if not rec_path(kit).is_file():
+                raise RenameTrouble("unread")
+            rec = load_rec(kit)
+        except (OSError, ValueError):
+            raise RenameTrouble("unread") from None
+        if not isinstance(rec, dict):
+            raise RenameTrouble("unread")
+        if is_vault(rec):
+            raise RenameTrouble("vault")
+        now = shown_name(kit, rec)
+        if new == now:
+            return {"name": now, "changed": False}
+        before = [x for x in (rec.get("shown_names_before") if isinstance(rec.get("shown_names_before"), list) else [])
+                  if isinstance(x, dict)]
+        before.append({"name": now, "until": datetime.now().isoformat(timespec="seconds")})
+        rec["shown_names_before"] = before[-SHOWN_BEFORE_KEEP:]
+        rec["shown_name"] = new
+        save_rec(kit, rec)
+        return {"name": new, "changed": True}
 
 
 def photo_list(kit, rec=None):
@@ -342,12 +431,15 @@ def start_from_folder(folder, name=None):
     rec = load_rec(kit) or {"name": nm, "date": when[:10], "folder": folder_name, "source": "folder", "made": datetime.now().isoformat(timespec="seconds")}
     rec["photos_dir"] = str(folder)
     rec["photos"] = [f.name for f in files]
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return kit
 
 
-def start_from_night(night, shoot_id):
-    """A shoot the Studio backed up: its edited exports become the kit's photos (left where they are)."""
+def start_from_night(night, shoot_id, folder=None, only_new=False):
+    """A shoot the Studio backed up: its edited exports become the kit's photos (left where they are).
+    `folder`: the export folder, when the caller has already found it (the editing queue's Make posts from this
+    shoot, v35: one look, not two). `only_new`: a folder of that name already in Your Content is never changed:
+    a post kit is handed back exactly as it is, anything else stops (exit 6)."""
     from where import locate
     import find_exports
     root, studio = locate(night)
@@ -361,24 +453,45 @@ def start_from_night(night, shoot_id):
     # Fixed Nov 6 (it stopped with an error on every computer since Oct 30): the Studio File may have no export
     # spot saved yet, and find_exports.find gives (shoot, photos, the folders it found, best first). The folder
     # taken is its best one, the same one find_exports.py itself shows and Claude confirms with them.
-    remembered = studio_file.load().get("exports") or []
-    _, _, found = find_exports.find(root, studio, shoot_id, remembered)
-    if not found or not found[0].get("folder"):
-        say("STOP: I couldn't find the edited photos for this shoot. Where did you export them? (exit 7)")
-        sys.exit(7)
-    folder = Path(found[0]["folder"])
+    if folder is None:
+        remembered = studio_file.load().get("exports") or []
+        _, _, found = find_exports.find(root, studio, shoot_id, remembered)
+        if not found or not found[0].get("folder"):
+            say("STOP: I couldn't find the edited photos for this shoot. Where did you export them? (exit 7)")
+            sys.exit(7)
+        folder = found[0]["folder"]
+    folder = Path(folder)
     sh_folder = s.get("folder")
     folder_name = Path(sh_folder).name if sh_folder else posts.folder_name(name, s.get("start") or datetime.now().isoformat())
     h = posts.need_home()
     kit = h / posts.CONTENT_NAME / folder_name
+    if only_new and kit.exists():
+        if rec_path(kit).is_file():
+            return kit                  # already a post kit: as it is, nothing re-pointed
+        say(f"STOP: there's already a folder in Content called \"{folder_name}\" that isn't a kit. Nothing was changed.")
+        sys.exit(6)
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long(night=True)  # a PC only
     kit.mkdir(parents=True, exist_ok=True)
-    rec = load_rec(kit) or {"name": name, "date": (s.get("start") or "")[:10], "folder": folder_name, "source": "backup",
+    rec = load_rec(kit) or {"name": name, "date": _shoot_day(find_exports, root, studio, shoot_id, s), "folder": folder_name, "source": "backup",
                             "made": datetime.now().isoformat(timespec="seconds")}
     rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": [f.name for f in photo_files(folder)]})
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return kit
+
+
+def _shoot_day(find_exports, root, studio, shoot_id, s):
+    """The day a backed-up shoot was shot, "2026-06-04": the shoot's own record when it says, else the earliest
+    moment any of its photos was taken (a shoot told apart by time carries no "start"; review of v12: such a kit
+    had no date on the post kits page and sorted below every other). "" when nothing says."""
+    day = str(s.get("start") or "")[:10]
+    if day:
+        return day
+    try:
+        _, _, photos = find_exports.shoot_photos(root, studio, shoot_id)
+        return min((str(p["taken"])[:10] for p in photos if p.get("taken")), default="")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 # ---------- the sheet and the picks ----------
@@ -554,7 +667,7 @@ def set_picks(kit, singles, stories, carousel, reel, cover=None):
         if marks is not None:
             rec["reel_marks"] = marks       # replaced whole whenever --reel is given
     rec["picks"] = picks
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     return picks
 
 
@@ -889,6 +1002,30 @@ def update_rec(kit, change):
         change(rec)
         save_rec(kit, rec)
         return rec
+
+
+NAME_KEYS = ("shown_name", "shown_names_before")    # set_shown_name's own keys: no other writer ever decides them
+
+
+def save_rec_keeping_name(kit, rec):
+    """Save a record that was read a moment ago WITHOUT kit.lock (the older whole-record writers: a pick, the
+    reel's note, kit.py start, the Canva notes), so that it can never put an earlier name back over a rename
+    that landed in between (review, Dec 1: 3 of 60 renames that said "Renamed" were undone by a pick made in the
+    chat at the same moment). Under kit.lock the record on the drive is read again, and the name the Assistant
+    shows (NAME_KEYS) is taken from THERE, never from the copy in hand; everything else is saved as the writer
+    has it, as before. A record on the drive that can't be read leaves the copy in hand as it is."""
+    with _held(kit / ".kit" / "kit.lock", 10.0):
+        try:
+            now = load_rec(kit)
+        except (OSError, ValueError):
+            now = None
+        if isinstance(now, dict) and now:
+            for key in NAME_KEYS:
+                if key in now:
+                    rec[key] = now[key]
+                else:
+                    rec.pop(key, None)
+        save_rec(kit, rec)
 
 
 def _pid_gone(pid):
@@ -1366,6 +1503,15 @@ def _rebuild_carousel(kit, nums=None, say_status=None, sure=True):
         finished += 1
     _clear_making(kit, sure)
     rec = load_rec(kit)
+    if is_vault(rec):
+        # My vault (v35): a photo the vault only POINTS at is copied in now that it is used (vault.use; twice copies
+        # nothing); one that can't be used as it is right now (its drive away, in iCloud, changed, gone) is a problem
+        # in plain words ("why": "vault", "detail": the line), and the Carousel folder is left as it was
+        import vault
+        order = list(nums if nums is not None else (rec.get("picks") or {}).get("carousel") or [])
+        got = vault.use(kit, [n for n in order if type(n) is int])
+        if not got["ok"]:
+            return dict(out, state="problem", why="vault", detail=got["words"], photos=[x["n"] for x in got["stuck"] if type(x.get("n")) is int])
     plan = carousel_plan(kit, rec, nums)
     if not plan.get("ok"):
         return dict(out, state="problem", why=plan.get("why"), photos=plan.get("photos") or [])
@@ -1485,6 +1631,8 @@ def carousel_trouble(res):
         return f"(could not make the carousel slides: {res.get('detail') or 'pictures cannot be made on this computer yet.'} The Carousel folder was left as it was.)"
     if why == "sheet":
         return "(could not make the carousel slides: the numbered list can't be read. The Carousel folder was left as it was.)"
+    if why == "vault":                          # My vault (v35): a pointed photo that can't be used as it is right now
+        return f"(could not make the carousel slides: {res.get('detail') or 'a photo the vault points at cannot be used right now.'} The Carousel folder was left as it was.)"
     if why == "busy":
         return "(the carousel's slides are being changed by something else right now. Nothing was changed; try again in a moment.)"
     if why == "write":
@@ -1512,11 +1660,23 @@ def build(kit):
     if not picks:
         say("STOP: no picks yet (kit.py picks).")
         return 2
-    by_n = numbered(kit)
-    made = {}
     # the reel cover: 9:16 from the cover pick (or the first reel pick), plus what the grid will show of it
     cover_n = picks.get("cover") or (picks.get("reel") or [None])[:1]
     cover_n = cover_n[0] if isinstance(cover_n, list) else cover_n
+    if is_vault(rec):
+        # My vault (v35): every picked photo the vault only POINTS at gets its full, checked copy first (vault.use;
+        # twice copies nothing); one that can't be used as it is right now stops everything in plain words, and no
+        # piece is made from another file in its place (review of v12: a changed original became a slide).
+        import vault
+        wanted = [n for key in ("carousel", "singles", "stories", "reel") for n in (picks.get(key) or []) if type(n) is int]
+        if type(cover_n) is int:
+            wanted.append(cover_n)
+        got = vault.use(kit, sorted(set(wanted)))
+        if not got["ok"]:
+            say(f"STOP: {got['words']} Nothing was made.")
+            return 2
+    by_n = numbered(kit)
+    made = {}
     # Before anything is made or moved (both only ever stop a PC; a Mac always has its own sips and no length
     # limit): a way to make pictures at all, and no piece whose full address would be longer than a PC allows
     # (the carousel's slides are checked on their own road, in rebuild_carousel).
@@ -1639,7 +1799,7 @@ def note_reel(kit, project_name, picks=None, picks_text=None):
         rec["reel"]["picks_text"] = picks_text
     elif not picks:
         rec["reel"]["picks_text"] = reel_picks_text(rec)      # the same picks with Longer (+) and Quicker (-) in place
-    save_rec(kit, rec)
+    save_rec_keeping_name(kit, rec)
     _write_text_whole(own_file(kit, "Reel.txt"), f"The reel for this shoot is the CapCut project \"{project_name}\".\nOpen CapCut, style it the way you like, and export it from there.\n"
                       + ("Photos in it, in order: " + ", ".join(str(n) for n in rec["reel"]["picks"]) + "\n" if rec["reel"]["picks"] else ""))
     write_page(kit)
@@ -1856,6 +2016,21 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 # the Assistant; the folder buttons say what the Assistant's own folder opener answers (it knows when the window
 # opened behind this one), where hers says "The Photos folder is open in Finder."
 OUR_KIT_WORDS = {
+    # v35, section 2 ("the same box adds more photos to an existing kit"): the box's own door on the kit's page
+    # (review of v12: it could only be reached from inside the reel page). Not on the vault (its strip has its own),
+    # a single post, or a kit whose photos were left in the folder they were exported to (Open the Photos folder
+    # is the way there). Ours, drafts.
+    "add_photos": "+ Add photos",
+    "add_photos_cant": "That didn't open just now. Reload the page and press it again.",
+    # v35: Rename at the top of the kit. Only the name the Assistant shows changes (Nicole: "their own photo folder
+    # is never renamed"); the words are ours, drafts.
+    "rename_go": "Rename",
+    "rename_label": "Name",
+    "rename_save": "Save",
+    "rename_cancel": "Cancel",
+    "rename_note": "This changes the name the Assistant shows. Your folders keep their names.",
+    "rename_saved": "✓ Saved.",
+    "rename_didnt": "That didn't work. Try again in a moment.",
     # a single post's own page (v33, one_video.py: one video, no photos): its lede, in place of "this shoot"
     "single_lede": "Everything you need to post this one video.",
     # ... and its Reels card (review, Nov 30): hers speaks of "this shoot", four kinds of reel and picking the reel
@@ -2576,7 +2751,15 @@ def page_for_server(kit):
     first (kit_ready.py: `sheet` below, the one way photos get numbered, in the background), and while that takes
     more than a moment the page is her "Getting your photos ready…", which reloads itself into the real page. A
     kit that can't have a list (no photos yet, its drive unplugged) opens as it always did: this page works
-    without one. Never used by `kit.py page`, which writes the real page or nothing."""
+    without one. Never used by `kit.py page`, which writes the real page or nothing.
+    The standing Single posts kit (Nicole's v35, single_posts.py) is no shoot's post kit: its own page is the Single
+    posts page, so the path at the top of one of its pages ("Single posts post kit") leads there."""
+    try:
+        if load_rec(kit).get("singles") is True:
+            return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta http-equiv='refresh' content='0;url=/single-posts'>"
+                    "<title>Single posts</title></head><body><p><a href='/single-posts'>Single posts</a></p></body></html>"), False
+    except (OSError, ValueError):
+        pass
     try:
         import kit_ready
         instead = kit_ready.page_instead(kit, unreachable_html, opens_without=True)
@@ -2692,7 +2875,7 @@ def build_page(kit):
     vp = None
     if is_vault(rec):
         import vault_page as vp
-    name = rec.get("name") or short_name(kit.name)
+    name = shown_name(kit, rec)                  # what they renamed it to (v35), else the name it was made under
     when = rec.get("date") if isinstance(rec.get("date"), str) and rec.get("date") else ""   # a date changed by hand into a number is left out
     when = when or (kit.name[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", kit.name) else "")
     try:
@@ -2840,6 +3023,12 @@ def build_page(kit):
                f"<a class='go' id='queueLink' href='/posting.html'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
+    add_tail = ""
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True and photos_dir(kit, rec) == kit / "Photos":
+        folders = folders.replace(f"<a class='go' id='queueLink'", f"<button class='go' type='button' id='kitAdd'>{html.escape(OUR_KIT_WORDS['add_photos'])}</button> "
+                                  "<a class='go' id='queueLink'", 1)
+        add_tail = ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
+
     lede, style, tail, trail = KIT_WORDS["lede"], "", "", None
     # v29: "Getting your photos ready to search: 40 of 72." while this kit's photos are looked at, then the line to
     # copy for fuller descriptions (photo_words.py). The page works the same without it.
@@ -2872,17 +3061,96 @@ def build_page(kit):
     page_words.update({k: OUR_KIT_WORDS[k] for k in ("opening", "unreached")})
     page_words["saved_copy"] = OUR_KIT_WORDS["saved_copy"].format(name=name)
     page_words["rhythms"] = list(words_page.RHYTHMS)          # her five chips, the words page's own list
+    # v35: Rename at the top of the kit itself (not the vault: it keeps its name). Only the name the Assistant shows
+    # changes; a kit they renamed says so in the path at the top too.
+    rename_html = rename_tail = ""
+    if vp is None:
+        rw = {"go": OUR_KIT_WORDS["rename_go"], "save": OUR_KIT_WORDS["rename_save"], "cancel": OUR_KIT_WORDS["rename_cancel"],
+              "label": OUR_KIT_WORDS["rename_label"], "note": OUR_KIT_WORDS["rename_note"], "saved": OUR_KIT_WORDS["rename_saved"],
+              "didnt": OUR_KIT_WORDS["rename_didnt"], "max": posts.SHOWN_NAME_MAX}
+        rename_html = (f"<div class='rnkit' id='rnKit'><button class='rnk-go' type='button' id='rnGo'>&#9998; {html.escape(rw['go'])}</button>"
+                       f"<form class='rnk-form' id='rnForm' hidden><label class='rnk-lab' for='rnName'>{html.escape(rw['label'])}</label>"
+                       f"<input id='rnName' type='text' maxlength='{posts.SHOWN_NAME_MAX}' autocomplete='off'>"
+                       f"<button class='go small' type='submit' id='rnSave'>{html.escape(rw['save'])}</button>"
+                       f"<button class='rnk-go' type='button' id='rnNo'>{html.escape(rw['cancel'])}</button>"
+                       f"<span class='rnk-note'>{html.escape(rw['note'])}</span></form>"
+                       f"<span class='went' id='rnWent' role='status'></span></div>")
+        rename_tail = (f"<script type='application/json' id='kit-rename-words'>{json.dumps(rw, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
+                       f"<script>{RENAME_SCRIPT}</script>")
+        style += RENAME_CSS
+        if trail is None and posts.clean_shown_name(rec.get("shown_name")):
+            trail = [(look.CRUMB_WORDS["post_kit"].format(shoot=name), None)]
     page = (_head(name + " · Post kit", style + pw_css)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
             + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
-            + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>"
+            + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
             f"<p class='lede'>{html.escape(lede)}</p>{folders}</header>{pw_html}"
             f"<div id='pieces'>{cards}</div>{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}</body></html>")
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}</body></html>")
     return page, need_previews
+
+
+# Rename at the top of the kit (v35): a small link under the name opens a box with its own Save right there. The
+# save is POST /kit-rename (post_kits.py, through the pickers' guard); the page is drawn again with the new name.
+# + Add photos on the kit's own page: the one box that adds photos (new_kit_box.py, /box.js on this same server),
+# on this kit. When it is done the page is drawn again, so the count and the cards are today's. Only on the live
+# page (the saved copy opened as a file has no server behind it).
+ADD_SCRIPT = r"""
+(function(){
+  const b = document.getElementById('kitAdd'), went = document.getElementById('folderWent');
+  if (!b) return;
+  b.onclick = function(){
+    if (typeof window.open_new_kit_box !== 'function') { if (went) went.textContent = __CANT__; return; }
+    if (went) went.textContent = '';
+    window.open_new_kit_box({mode: 'add', kit: document.body.dataset.kit, onDone: function(j){
+      if (went) went.textContent = (j && j.words) || '';
+      setTimeout(function(){ location.reload(); }, 1200);
+      return false; }});
+  };
+})();
+"""
+
+RENAME_CSS = """
+body:not(.live) #kitAdd{display:none}
+.rnkit{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:-.2rem}
+.rnk-go{background:none;border:0;padding:2px 0;font:500 13px/1.2 var(--sans);color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.rnk-go:hover{color:var(--ink)}
+.rnk-form{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.rnk-form[hidden]{display:none}
+.rnk-lab{font-size:13px;color:var(--ink-2)}
+.rnk-form input{font:600 16px/1.2 var(--sans);padding:8px 11px;border-radius:10px;border:1.5px solid var(--line);background:var(--paper);color:var(--ink);min-width:0;width:min(22em,70vw)}
+.rnk-form input:focus{outline:none;border-color:var(--coral)}
+.rnk-note{flex-basis:100%;font-size:12.5px;color:var(--ink-2)}
+.rnkit .went{margin:0}
+body:not(.live) .rnkit{display:none}
+"""
+RENAME_SCRIPT = r"""
+(function(){
+  const go = document.getElementById('rnGo'), form = document.getElementById('rnForm'), box = document.getElementById('rnName'),
+        went = document.getElementById('rnWent'), save = document.getElementById('rnSave');
+  if (!go || !form) return;
+  let RW = {}; try { RW = JSON.parse(document.getElementById('kit-rename-words').textContent); } catch (e) {}
+  const kit = document.body.dataset.kit, old = document.body.dataset.name || '';
+  function shut(){ form.hidden = true; go.hidden = false; }
+  go.onclick = function(){ went.textContent = ''; form.hidden = false; go.hidden = true; box.value = old; box.focus(); box.select(); };
+  document.getElementById('rnNo').onclick = shut;
+  box.onkeydown = function(e){ if (e.key === 'Escape') shut(); };
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    const v = box.value.trim();
+    if (v === old) { shut(); return; }
+    save.disabled = true;
+    let r = null;
+    try { r = await (await fetch('/kit-rename', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({shoot: kit, name: v})})).json(); }
+    catch (err) { r = null; }
+    save.disabled = false;
+    if (r && r.ok) { went.textContent = RW.saved || ''; shut(); if (r.changed) location.reload(); return; }
+    went.textContent = (r && r.words) || RW.didnt || '';
+  });
+})();
+"""
 
 
 def page_html(kit):
@@ -2962,6 +3230,8 @@ def main():
     w = sub.add_parser("words"); w.add_argument("words", nargs="?"); w.add_argument("--file")     # the old way: only says where the words are written now
     sub.add_parser("page").add_argument("words")
     sub.add_parser("show").add_argument("words")
+    rn = sub.add_parser("rename", help="change the name the Assistant shows for a post kit (its folders are never renamed)")
+    rn.add_argument("words"); rn.add_argument("--to", required=True)
     v = sub.add_parser("voice"); v.add_argument("--sample-file"); v.add_argument("--never-file"); v.add_argument("--audience", choices=["clients", "photographers", "both"])
     a = ap.parse_args()
 
@@ -2988,7 +3258,7 @@ def main():
             rec = load_rec(kit)
             if not rec.get("photos"):
                 rec["photos"] = [f.name for f in photo_files(photos_dir(kit, rec))]
-                save_rec(kit, rec)
+                save_rec_keeping_name(kit, rec)
         else:
             say("STOP: say which shoot (a few words, --night/--shoot, or --folder).")
             return 1
@@ -3020,6 +3290,15 @@ def main():
         say(json.dumps(facts(kit), indent=1, ensure_ascii=False)); return 0
     if a.cmd == "page":
         say(str(write_page(kit))); return 0
+    if a.cmd == "rename":
+        try:
+            r = set_shown_name(kit, a.to)
+        except RenameTrouble as e:
+            say(f"STOP: {e} Nothing was changed."); return 2
+        if not r["changed"]:
+            say(f"Already called \"{r['name']}\". Nothing was changed."); return 0
+        say(f"Renamed. The Assistant now shows this post kit as \"{r['name']}\". Its folder and their photo folder keep their names: nothing on the drive was renamed.")
+        return 0
     if a.cmd == "show":
         show(kit); return 0
 

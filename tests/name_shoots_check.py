@@ -192,12 +192,14 @@ def the_instructions():
                   "never move or rename anything by hand", "Shoots from two different backups can't be joined yet",
                   "Taking a joined shoot apart again is not built", "Take it out of your queue first"):
         check(f"it says: {words[:60]}", words in sec, words)
-    check("it never tells the Assistant to say the photos keep their own names to someone whose photos take the shoot's name",
-          "Never say \"your photos keep their own names\" to anyone else" in sec)
+    # (v35: naming a shoot names its folder for everyone, so the page's "your photos keep their own names" is true for all)
+    check("it says naming a shoot names its folder and the photos keep their names, with File names for the files",
+          "Naming a shoot names its FOLDER" in sec and "Only the folders get these names. Your photos keep their own names." in sec and "File names on the report" in sec)
     check("no 'your assistant', no 'Claude', no em dash in the section", "your assistant" not in sec.lower() and "Claude" not in sec and "—" not in sec)
     row = next((ln for ln in core.splitlines() if "join the two beach shoots" in ln), "")
     check("the core's table sends naming and joining to that section",
-          "parts/after-the-report.md" in row and "Name them" in row and "mini sessions" in row, row)
+          "parts/after-the-report.md" in row and "name my shoots" in row and "mini sessions" in row
+          and "the home page's Name them" not in row, row)      # (her v35: the home card's link is the report; nothing says Name them)
     desc = core.split("---")[1] if core.startswith("---") else ""
     check("the core's description was not touched (still under its limit)", 0 < len(desc) < 1200 and "join" not in desc.lower())
 
@@ -234,8 +236,8 @@ def the_routes(work):
         check("the folder pattern carries the photos' own date with dashes, and a mark where the name goes",
               s1["tpl"] == d["mark"] + "_06-04-26" and d["mini_tpl"] == d["mark"] + "_06-04-26", s1["tpl"])
         check("her 'All N photos, together' for mini sessions counts every shoot", d["mini_all"] == "All 12 photos, together", d["mini_all"])
-        check("the note under the buttons is true: the photos take the first word of the name, shown with a real photo's camera name",
-              "start with the first word of that name, like Name_0001_IMG_4471.JPG" in d["note"] and "Your photos keep their own names" not in d["note"], d["note"])
+        check("the note under the buttons is true (v35): only the folders get these names, the photos keep their own",
+              d["note"] == "Only the folders get these names. Your photos keep their own names.", d["note"])
         code, raw = s.http("GET", "/name-shoots-pic" + q + "&shoot=s2&i=1")
         check("a picture is asked for by the shoot's id and 0, 1 or 2, and is a JPEG", code == 200 and raw[:2] == b"\xff\xd8", raw[:10])
         for bad in ("&shoot=s2&i=3", "&shoot=s9&i=0", "&shoot=s2&i=../manifest.json", "&shoot=s2"):
@@ -289,8 +291,8 @@ def the_routes(work):
         folders = [x["folder"] for x in d["shoots"]]
         check("the folders have their names, spaces tidied, the date kept", folders == ["The Aurora Family_06-04-26", "Shoot 2_06-04-26", "Katie_06-04-26"], folders)
         got = sorted(os.listdir(w["drive"] / "CLIENT WORK" / "The Aurora Family_06-04-26"))
-        check("and the photos take the first word of the name (The passed over), numbers and camera names kept",
-              got == [f"Aurora_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 6)], got)
+        check("and the photos keep the names they had (v35: naming a shoot names its folder)",
+              got == [f"Shoot_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 6)], got)
         bad, n = t.photos_match(w["drive"] / "CLIENT WORK", jread(st / "index.json"), b["card"])
         check(f"every photo is still the card's, byte for byte ({n}), and the card is as it was", not bad and n == 12 and t.card_snapshot(b["card"]) == b["before"], bad)
         check("the names they gave now show in their boxes; the one they left does not",
@@ -528,12 +530,12 @@ def the_report(work):
     st = b["records"]
     t.run("report_page.py", st, env=w["env"])
     page = (st / "report.html").read_text(encoding="utf-8")
-    at = page.find("id='opt-join'")
-    part = page[at:at + 900] if at >= 0 else ""
-    check("a backup with two shoots has Put these shoots in one folder among its options, with its line beside it and what it does under it",
-          "id='ns-open'>Put these shoots in one folder</button>" in part and "id='ns-say'" in part
-          and "This opens Name your shoots" in part and "tell the Assistant which ones" in part, part)
-    check("it asks its own server by a relative address (so it works inside a card's frame)", "fetch('name-shoots-url'" in page)
+    # (v35, sections 6 and 7: the report is the one page after a backup. "Put these shoots in one folder", which led
+    # to Name your shoots, is off the report; its own "Put them in one folder instead" joins them right there. The
+    # route that gave this page's address still answers, for old links.)
+    check("a backup with two shoots no longer has the button that led to Name your shoots; the report joins them itself",
+          "id='ns-open'" not in page and "Put these shoots in one folder" not in page and "Put them in one folder instead" in page
+          and "fetch('join-all'" in page and "fetch('name-shoots-url'" not in page)
     srv, base = r.serve(w, st)
     try:
         code, body = r.get(base, "/name-shoots-url")
@@ -585,7 +587,7 @@ def the_page(work, shot=None):
                   and c.js("document.querySelector('.nshoot .pv').textContent") == "Folder: Shoot 1_06-04-26")
             check("Save the names and Do it later side by side, the true note under them",
                   c.js("document.getElementById('save').textContent") == "Save the names" and c.js("document.getElementById('later').textContent") == "Do it later"
-                  and "start with the first word of that name" in c.js("document.querySelector('.note').textContent"))
+                  and c.js("document.querySelector('.note').textContent") == "Only the folders get these names. Your photos keep their own names.")
             c.click("#name-s1")
             c.type_text("Aurora")
             check("the folder name updates as they type, in their pattern, with the photos' own date",

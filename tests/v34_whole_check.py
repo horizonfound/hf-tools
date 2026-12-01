@@ -555,7 +555,7 @@ def check_home_with_kits(w, single):
     code, raw = w.http("GET", "/make-posts")
     mp = html_mod.unescape(raw.decode("utf-8", "replace")).split("<script>", 1)[0]
     case("the post kits screen (where the Post kits tile lands): no \"paste this in the chat\", and the single post is listed for it under Single posts",
-         code == 200 and "paste this in the chat" not in mp and "class='paste'" not in mp and "id='singles'" in mp
+         code == 200 and "paste this in the chat" not in mp and "class='paste'" not in mp and "id='single'" in mp
          and [x.get("folder") for x in (d or {}).get("singles") or []] == [single] and single not in json.dumps((d or {}).get("kits") or []), (code, (d or {}).get("singles")))
     code, raw = w.http("GET", "/home")
     text = raw.decode("utf-8", "replace")
@@ -608,6 +608,11 @@ def main():
     base = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="v34-whole-check-", dir="/private/tmp")).resolve()
     work = base / time.strftime("run-%H%M%S")
     w = v28.World(work, a.port)
+    # Since Nicole's v35 the home page's "+ A new shoot" and "Just one video" open the one box that adds photos like
+    # Lightroom (new_kit_box.py; tests/new_kit_box_check.py holds it). What this test holds is the folder window and
+    # the one-video window they opened before, whose routes are still served and still the chat's: this switch (only
+    # a test sets it) has the page server draw the Create box as version 11 did, so they keep their checks.
+    w.env["STUDIO_HOME_BOX_FOR_TESTS"] = "v34"
     samples = work / "samples"
     extra = dict(STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_CARD_FOR_TESTS="none", PHOTO_WORDS_PRETEND="none", STUDIO_FIRST_DESIGN_FOR_TESTS="plain",
                  STUDIO_FOLDERS_FOR_TESTS=str(work / "folders"), STUDIO_TRASH_FOR_TESTS=str(work / "trash"), STUDIO_SAMPLES_FOR_TESTS=str(samples),

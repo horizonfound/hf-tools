@@ -707,9 +707,16 @@ def run_page(c, s):
     # + Add photos and Show my new photos, on the just-photos reel
     c.set_value("#verSel", "v1")
     c.wait_for("window.Reel && window.Reel.state() && window.Reel.state().current === 'v1' && document.querySelectorAll('#all .pick').length === 6", 20)
+    # Since Nicole's v35 (section 2) + Add photos opens the one box that adds photos like Lightroom, on this post kit
+    # (new_kit_box.py; tests/new_kit_box_check.py holds the box itself). The folder route it replaced is still served
+    # (a page without the box falls back to it) and still says her line.
     c.click("#addPhotos")
-    c.wait_for("document.getElementById('addPhotosSay').textContent === %s" % json.dumps(her("photos_open")), 8)
-    case("+ Add photos: her line once the folder is open", c.text("#addPhotosSay") == her("photos_open"))
+    c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.indexOf('Add to') === 0", 8)
+    case("+ Add photos opens the box that adds photos to this post kit (v35), in the kit's name", c.text("#nkbT").startswith("Add to ") and short.split()[0] in c.text("#nkbT") and c.text("#nkbGo") == "Add to my post kit", c.text("#nkbT"))
+    c.click("#nkbX")
+    c.wait_for("!document.getElementById('nkbPop').classList.contains('on')", 5)
+    code_o, out_o, _, _ = s.http("POST", "/reel-open", {"kit": kit, "what": "photos"})
+    case("the Photos folder route the button used before is still there, and still says her line", code_o == 200 and out_o.get("words") == her("photos_open"), out_o)
     c.js("document.getElementById('allBox').open = true")
     c.click("#all .pick", nth=4)
     chrome_drive.wait_until(lambda: [x["n"] for x in ((reel_rec(s, kit) or {}).get("saved") or {}).get("picks", [])] == [1, 5], 8, what="the order saved")

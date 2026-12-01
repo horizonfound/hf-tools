@@ -349,7 +349,7 @@ def fetch(kit, into, urls, names, start=1):
     c.setdefault("files", {})[into] = got_all
     if got or not stopped:
         c.setdefault("fetched", {})[into] = datetime.now().isoformat(timespec="seconds")
-    kit_mod.save_rec(kit, rec)
+    kit_mod.save_rec_keeping_name(kit, rec)
     kit_mod.write_page(kit)
     refresh_posting(kit)
     if got or not stopped:
@@ -412,7 +412,7 @@ def note(kit, piece, design_id, edit_url, template, n=None):
             # later whether they still match the carousel (kit.canva_behind)
             entry["picks"] = list((rec.get("picks") or {}).get("carousel") or [])
         c[piece] = entry
-    kit_mod.save_rec(kit, rec)
+    kit_mod.save_rec_keeping_name(kit, rec)
     kit_mod.write_page(kit)
     say(f"Noted: the {piece} is Canva design {design_id}. The kit page has an Open in Canva button for it.")
 
