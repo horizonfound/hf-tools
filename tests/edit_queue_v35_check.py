@@ -239,6 +239,19 @@ def check_words(eq, w):
     used = lambda k: ("W." + k) in script or ("WORDS['%s']" % k) in src or ('WORDS["%s"]' % k) in src or k.startswith("posts_")  # noqa: E731
     case("no line in the two tables is left over: each is said by the page, its script or Make posts", all(used(k) for k in eq.page_words()), [k for k in eq.page_words() if not used(k)])
     case("the chat's command and the page say the same Take out line", "is out of your queue. It's under Not in your queue." in src.split("# ---------- commands ----------")[1])
+    parts = SCRIPTS.parent / "parts"
+    part = (parts / "editing-queue.md").read_text(encoding="utf-8")
+    need = ("+ Add a shoot", "Soonest due date on top. Drag a shoot to move it. Check it off when the gallery is delivered.", "\"No date\"", "Was due Nov 28",
+            "**Set a due date** / **Change due date**", "**Take out of my queue**", "**Remove the due date**", "**check circle**", "Moved up. New due date?",
+            "✓ <shoot> is delivered. Nice work.", "**Make posts from this shoot**", "**Later**", "**Choose the photos myself**", "**Not in your queue (n)**",
+            "**+ Add to my queue**", "`edit_queue.py undue \"beach\"`", "`edit_queue.py posts \"garcia\"`", "Nothing on the page turns red")
+    case("the Assistant's instructions describe the page as it is and know the two new commands", all(x in part for x in need), [x for x in need if x not in part])
+    case("each line Make posts from this shoot can say is in the instructions as the page says it",
+         all(eq.OUR_WORDS[k].replace("{name}", "<shoot>").replace("{drive}", "<drive>") in part for k in ("posts_none", "posts_unplugged", "posts_there"))
+         and eq.OUR_WORDS["posts_nobackup"].replace("{name}", "<shoot>").split(" Choose")[0] in part)
+    case("the table in SKILL.md sends the new asks to the queue's part",
+         "\"take the due date off\"" in (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8").split("`parts/editing-queue.md` |")[0].splitlines()[-1])
+    case("where things live names the kept date", "`due_before`" in (parts / "where-things-live.md").read_text(encoding="utf-8"))
     mock = her_mockup()
     if not mock:
         base.skip("her words against her own mock-up: her v35 pack (reference-private) isn't on this computer")
