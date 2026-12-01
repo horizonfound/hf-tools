@@ -440,6 +440,8 @@ OPTIONS_CSS = """
 """
 V35_CSS = """
 .hero .h1{max-width:none;text-wrap:initial}.hero .lede{max-width:none}
+/* the headline on one line (v35, item 2): a little smaller, so "All 3,931 files, safely backed up and verified." fits the column */
+.hero .h1:not(.bad){font-size:clamp(30px,4.6vw,56px)}
 .bar .homelink.plain{background:transparent;color:var(--ink);border:1.5px solid var(--ink);padding:8.5px 14px}
 .bar .homelink.plain:hover{background:var(--ink);color:#fff}
 .nx{margin:28px 0 0;background:var(--paper);border-radius:22px;box-shadow:0 18px 40px -30px rgba(31,36,48,.45);padding:4px 22px}
@@ -720,6 +722,8 @@ OPTIONS_SCRIPT = r"""<script>
 
 MORE_V35_CSS = """
 .hero .h1{max-width:none;text-wrap:initial}.hero .lede{max-width:none}
+/* the headline on one line (v35, item 2): a little smaller, so "All 3,931 files, safely backed up and verified." fits the column */
+.hero .h1:not(.bad){font-size:clamp(30px,4.6vw,56px)}
 .bar .homelink.plain{background:transparent;color:var(--ink);border:1.5px solid var(--ink);padding:8.5px 14px}
 .bar .homelink.plain:hover{background:var(--ink);color:#fff}
 .nx{margin:28px 0 0;background:var(--paper);border-radius:22px;box-shadow:0 18px 40px -30px rgba(31,36,48,.45);padding:4px 22px}

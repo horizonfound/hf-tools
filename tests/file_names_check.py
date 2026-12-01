@@ -241,7 +241,7 @@ def same_name(work):
     log = b["log"]      # as the sorter left it (a later run of the sorter starts a log of its own)
     marked = sorted(m["to"] for m in log.get("moves", []) if m.get("same_name"))
     check("the log marks each one that took another name, and the sorter said so in plain words",
-          marked == sorted(x for x in want if "-2" in x) and b["sort"][0] == 0 and "3 photos had the same camera name as another photo" in b["sort"][1]
+          marked == sorted(x for x in want if "-2." in x) and b["sort"][0] == 0 and "3 photos had the same camera name as another photo" in b["sort"][1]
           and "nothing was written over" in b["sort"][1], str(marked) + b["sort"][1][-900:])
     check("the log finished with every one of its 7 moves checked and no problems",
           len(log.get("moves", [])) == 7 and log.get("finished") and not log.get("problems") and log.get("verified") == len(log.get("moves", [])), {k: log.get(k) for k in ("finished", "problems", "verified")})
