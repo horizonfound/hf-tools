@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+"""Single posts (Nicole's v35, section 3; screenshots 03 and 04). It replaces her v33 "Just one video" (one_video.py).
+
+Nicole: "Want to make a single post without building a whole post kit? You can do that here." For one thing that
+isn't from a shoot: a talking video, a few clips just taken, a handful of photos. They add the files in the box
+(new_kit_box.py, mode "single"), say what they want to make (a reel of one of the reel page's own four kinds, a
+carousel or stories), and the page for it opens with the files in it.
+
+UNDER THE HOOD it is ONE standing post kit, like the vault (her words: "so the list of shoots doesn't fill up with
+one-off videos"): a real post kit folder in Your Content called "Single posts", made by the Assistant the first
+time it is needed, found by its MARK in its record ("singles": true), never by its name. Its record also carries
+version 11's "single": true, so everything that already leaves a single post out of the lists of shoots (posts.kits,
+My vault, the designers' shoot menu, the recap) and already lets a kit open with no photo in it leaves this one
+out and lets it open, with nothing new to learn.
+
+HOW SEVERAL SINGLE POSTS LIVE IN THE ONE KIT. Each single post is its own piece of that kit:
+    a reel (Just photos, Behind the scenes, B-roll)   its own reel on the kit's reel page (reels.py: "Your reels"),
+                                                      started with its kind and, for photos, its own photos in order
+    Talking to camera                                 its own talking reel (talking_rec.py), on its own video
+    a carousel, stories                               its own design (design.py), one photo to a slide or a story
+Its photos go into the kit's one Photos folder and are numbered into the kit's one list by reel.py, the one writer,
+so a number, once given, never means another photo; its videos go into Footage (a talking video into Talking). The
+record of which files and which piece belong to which single post is <kit>/.kit/single-posts.json (the version
+before beside it): {posts: [{id, name, made, kind, photos: [file names], videos: [file names], reel | talk |
+design: the piece's id}]}. Names, never paths, never numbers (a number is looked up by the file's name each time).
+So each single post's pages show ITS files: scope() tells the reel page and the designers which photos and videos
+are the open piece's, and they draw only those (every other check still goes by the whole list).
+A kit holds at most 99 reels (reels.MOST) and 200 designs: a standing kit that is full is left as it is and the
+next one, "Single posts 2", is made; the Single posts page lists them all as one.
+
+Version 11's single posts (one video each, each in a post kit folder of its own, "single": true and no "singles")
+stay exactly where they are and open exactly as they did: they are only ever read here, and listed on the Single
+posts page beside the new ones.
+
+Routes (handed over by new_kit_box.py, which checks who is asking):
+    GET  /single-posts            the Single posts page (screenshot 04)
+    GET  /single-posts-data       {ok, posts: [{id, name, date, files, what, cover, video}], count}
+    POST /single-rename {id, name}    the ✎ on a card: the name the Assistant shows (no folder or file is renamed)
+    POST /single-open {id}        open that single post's own page: {ok, url}
+
+Commands:
+    single_posts.py list          the single posts, newest first
+"""
+import argparse
+import html
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import new_shoot  # noqa: E402
+import posts  # noqa: E402
+import this_computer  # noqa: E402
+
+MARK = "singles"                        # the standing kit's own mark in its record: {"singles": true, "single": true}
+MAKING = "single-post"                  # one_video.MAKING: an empty kit folder carrying it is not a shoot (posts.kits)
+NAME = "Single posts"                   # hers: the kit's name and its folder's (a number after it when the name is taken)
+RECORD = "single-posts.json"
+RECORD_PREV = "single-posts.prev.json"
+LOCK = "single-posts.lock"
+FOLDERS = ("Photos", "Footage", "Talking", "Music")
+NAME_MOST = 60                          # hers: the rename box's maxlength
+NAMES_MOST = 500
+REEL_KINDS = ("photos", "bts", "broll")
+KINDS = ("photos", "bts", "talking", "broll", "carousel", "stories")
+ROW_COVERS = 3                          # hers: up to the three newest on the post kits page's row
+OLD = "old:"                            # the id of a version 11 single post on the page: "old:<its folder's name>"
+
+# Hers (UPDATE-v35 section 3, mock-ups/post-kits.html), whole.
+WORDS = {
+    "h1": "Single <em>posts</em>",
+    "h1_plain": "Single posts",
+    "lede": "Want to make a single post without building a whole post kit? You can do that here. Just add your video or photos, whatever you need for this one post.",
+    "new": "+ Single post",
+    "back": "Your post kits",
+    "home": "Home",
+    "row_small": "When you just want to make one post, not a whole post kit",
+    "row_posts": "{n} posts",
+    "row_post": "1 post",
+    "files": "{n} files",
+    "file": "1 file",
+    "rename": "Rename",
+    "what_photos": "Photo reel", "what_bts": "Behind the scenes reel", "what_talking": "Talking reel",
+    "what_broll": "B-roll reel", "what_carousel": "Carousel", "what_stories": "Stories",
+}
+
+# Ours, every one a draft for Dustin and Nicole.
+OUR_WORDS = {
+    "none": "No single posts yet. Press + Single post to make your first.",
+    "cant_list": "Couldn't load your single posts. Try again in a moment.",
+    "cant_open": "I can't open that one right now. Check that the drive your Assistant folder is on is plugged in, then try again.",
+    "gone": "That single post isn't there anymore.",
+    "name_empty": "Type a name first.",
+    "renamed": "Renamed to {name}.",
+    "didnt": "That didn't work. Try again in a moment.",
+    "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
+    "no_place": "There's no room left for another one of those here. Tell the Assistant.",
+    "old_talk": "Talking reel",
+    "old_clip": "B-roll reel",
+    "rename_aria": "Rename {name}",
+    "open_aria": "Open {name}",
+}
+
+
+class Trouble(Exception):
+    """A stop in plain words."""
+
+
+def say(msg):
+    try:
+        print(msg, flush=True)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+
+
+_json = new_shoot._json
+_write_whole = new_shoot._write_whole
+_fold = new_shoot._fold
+_listing = new_shoot._listing
+_listed = new_shoot._listed
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------- the standing kit
+
+def is_standing(rec):
+    """Is this kit record the standing Single posts kit's? By the mark, never by the folder's name."""
+    return isinstance(rec, dict) and rec.get(MARK) is True
+
+
+def is_standing_kit(kit):
+    return is_standing(_json(Path(kit) / ".kit" / "kit.json"))
+
+
+def standing_kits():
+    """Every standing Single posts kit in Your Content (one, until one is full), oldest first. Real folders only."""
+    try:
+        h = posts.home()
+    except OSError:
+        h = None
+    if not h:
+        return []
+    content = h / posts.CONTENT_NAME
+    out = []
+    for name in sorted(_listing(content)):
+        if name.startswith("."):
+            continue
+        d = content / name
+        try:
+            if d.is_symlink() or not d.is_dir():
+                continue
+        except OSError:
+            continue
+        rec = _json(d / ".kit" / "kit.json")
+        if is_standing(rec):
+            out.append((str(rec.get("made") or ""), name, d))
+    out.sort()
+    return [d for _, _, d in out]
+
+
+def _full(kit, kind):
+    """Has this standing kit no room for one more piece of this kind (99 reels, 99 talking reels, 200 designs)?"""
+    try:
+        if kind in REEL_KINDS:
+            import reel_page
+            import reels
+            return len(reels.listed(reel_page.load(kit), reel_page.REEL_FIRST)) >= reels.MOST
+        if kind == "talking":
+            import reels
+            import talking_rec as TR
+            return len(TR.reel_info(kit)["versions"]) >= reels.MOST
+        import design
+        k = design.STORIES if kind == "stories" else design.CAROUSEL
+        return design.count_designs(kit, k) >= design.DESIGNS_MAX
+    except (Exception, SystemExit):  # noqa: BLE001  (a count that can't be had is not "full")
+        return False
+
+
+def standing_kit(kind=None, make=True):
+    """The standing kit a new single post of this kind goes into: the newest that has room, made when there is none
+    (or every one is full). The Assistant folder must be there (new_kit_box.py made it). None when make is False
+    and there is none."""
+    import kit as kit_mod
+    have = standing_kits()
+    for kit in reversed(have):
+        if kind is None or not _full(kit, kind):
+            return kit
+    if not make:
+        return None
+    h = posts.need_home()
+    content = h / posts.CONTENT_NAME
+    content.mkdir(parents=True, exist_ok=True)
+    taken = {_fold(n) for n in _listing(content)}
+    folder = None
+    for i in range(1, NAMES_MOST + 1):
+        cand = NAME if i == 1 else f"{NAME} {i}"
+        if _fold(cand) not in taken:
+            folder = cand
+            break
+    if folder is None:
+        raise Trouble(OUR_WORDS["no_place"])
+    kit = content / folder
+    if this_computer.WINDOWS and kit_mod._kit_too_long(kit):
+        raise Trouble(OUR_WORDS["no_place"])
+    # made under a hidden name with its mark inside, then given its name in one step (one_video.py's way), so a
+    # folder of this name never exists without the mark that keeps it out of every list of shoots
+    making = content / f".single-posts-{os.getpid()}"
+    try:
+        (making / ".kit").mkdir(parents=True, exist_ok=True)
+        (making / ".kit" / MAKING).write_text(MARK, encoding="utf-8")
+        for sub in FOLDERS:
+            (making / sub).mkdir(exist_ok=True)
+        _write_whole(making / ".kit" / "sheet.json", {"single": True, "folder": str(kit / "Photos"), "photos": [], "retired": []})
+        if _listed(_listing(content), folder) is not None:
+            raise FileExistsError(folder)
+        os.rename(making, kit)
+    except OSError as ex:
+        raise Trouble(posts.could_not(ex))
+    try:
+        posts.hide(kit / ".kit")
+    except Exception:  # noqa: BLE001
+        pass
+    kit_mod.save_rec(kit, {"name": folder, "date": _now()[:10], "folder": folder, "single": True, MARK: True,
+                           "source": "single-posts", "photos": [], "made": _now()})
+    say(f"Made the standing post kit \"{folder}\" for single posts.")
+    return kit
+
+
+# ---------------------------------------------------------------- the record of single posts
+
+def record_path(kit):
+    return Path(kit) / ".kit" / RECORD
+
+
+def load_posts(kit):
+    """This standing kit's single posts, oldest first. Not there yet: none. There and unreadable right now, or not
+    a record: Trouble (never taken for empty: a write would then forget every single post)."""
+    p = record_path(kit)
+    try:
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return {"v": 1, "posts": []}
+    except OSError:
+        raise Trouble(OUR_WORDS["unread"])
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        d = None
+    if not isinstance(d, dict) or not isinstance(d.get("posts"), list):
+        prev = _json(p.with_name(RECORD_PREV))          # the version before, at most one write behind
+        if isinstance(prev.get("posts"), list):
+            d = prev
+        else:
+            raise Trouble(OUR_WORDS["unread"])
+    d["posts"] = [x for x in d["posts"] if isinstance(x, dict) and isinstance(x.get("id"), str) and x.get("kind") in KINDS]
+    return d
+
+
+def save_posts(kit, d):
+    p = record_path(kit)
+    try:
+        before = p.read_bytes()
+    except OSError:
+        before = None
+    if before is not None:
+        try:
+            json.loads(before.decode("utf-8"))
+            tmp = p.with_name(f".{RECORD_PREV}.{os.getpid()}.tmp")
+            tmp.write_bytes(before)
+            this_computer.replace(tmp, p.with_name(RECORD_PREV))
+        except (ValueError, OSError):
+            pass                                        # a damaged record is never kept as "the version before"
+    _write_whole(p, d)
+
+
+def _locked(kit):
+    import kit as kit_mod
+    return kit_mod._held(Path(kit) / ".kit" / LOCK, 10.0)
+
+
+def clean_name(name):
+    if not isinstance(name, str):
+        return ""
+    return " ".join(name.replace("\x00", " ").split())[:NAME_MOST].strip()
+
+
+def _free_post_name(base, taken):
+    taken = {_fold(n) for n in taken}
+    cand, i = base, 2
+    while _fold(cand) in taken:
+        cand, i = f"{base} {i}", i + 1
+    return cand
+
+
+# ---------------------------------------------------------------- making a single post's piece
+
+def _numbers(kit, names):
+    """The numbers the kit's list gives these photo file names, in the order given."""
+    import arrange
+    by = {}
+    for row in arrange.sheet_rows(kit):
+        by.setdefault(_fold(Path(row["file"]).name), row["n"])
+    return [by[_fold(n)] for n in names if _fold(n) in by]
+
+
+def _start_reel(kit, name, kind, nums):
+    """A reel of the standing kit for this single post: started with its kind and, in order, its own photos (theirs:
+    "I'll drag them in myself", so nothing is picked for them). The kit's first reel is used when nobody has
+    touched it; otherwise a new one is started and the one that was open is kept as it is. Returns its id."""
+    import arrange
+    import bring_older
+    import reel_page
+    import reels
+    with arrange.locked(reel_page.lock_path(kit)):
+        rec, rows, stamp = reel_page.sync(kit)
+        if not stamp:
+            raise Trouble(OUR_WORDS["cant_open"])
+        have = reels.listed(rec, reel_page.REEL_FIRST)
+        taken = {v["name"] for v in have}
+        short = reels.clean_name(name) or name[:reels.NAME_MAX]
+        rname, i = short, 2
+        while rname.casefold() in {t.casefold() for t in taken}:
+            tail = f" {i}"
+            rname, i = short[:reels.NAME_MAX - len(tail)].rstrip() + tail, i + 1
+        first_unused = (not reels.several(rec) and not rec.get("made")
+                        and bring_older.reel_blank({k: rec[k] for k in ("saved", "moments", "claude_bts", "claude", "removed") if k in rec}))
+        try:
+            if first_unused:
+                if not isinstance(rec.get("saved"), dict):
+                    rec.update(reel_page.reel_fresh(rec))
+                reels.rename(rec, reels.FIRST_ID, rname, reel_page.REEL_FIRST)
+            else:
+                reels.new(rec, reel_page.REEL_LIVE, reel_page.reel_fresh, reel_page.REEL_FIRST, reel_page.REEL_WORD, rname)
+        except reels.Wrong as e:
+            raise Trouble(str(e) or OUR_WORDS["no_place"])
+        saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
+        rec["saved"] = saved
+        reel_page.start_as(saved, kind)
+        on_sheet = {x["n"] for x in rows}
+        picks = [{"n": n, "h": ""} for n in nums if n in on_sheet][:reel_page.MAX_PICKS]
+        if kind != "broll":
+            saved["picks"] = picks
+            saved["mine"] = True
+            saved["mine_picks"] = [dict(x) for x in picks]
+        saved["updated"] = datetime.now().timestamp()
+        rec["rev"] = int(rec.get("rev") or 0) + 1
+        rec.pop("from", None)
+        reel_page._stamp_names(rec, rows, stamp)
+        reel_page.save(kit, rec)
+        return reels.current(rec, reel_page.REEL_FIRST)
+
+
+def _start_talk(kit, name, video):
+    """A talking reel of the standing kit for this single post, on its own video. Returns its id."""
+    import reels
+    import talking_rec as TR
+    info = TR.reel_info(kit)
+    taken = {v["name"].casefold() for v in info["versions"]}
+    short = reels.clean_name(name) or name[:reels.NAME_MAX]
+    rname, i = short, 2
+    while rname.casefold() in taken:
+        tail = f" {i}"
+        rname, i = short[:reels.NAME_MAX - len(tail)].rstrip() + tail, i + 1
+    try:
+        first_unused = len(info["versions"]) == 1 and not TR.load(kit).get("video")
+    except (Exception, SystemExit):  # noqa: BLE001
+        first_unused = False
+    ask = {"op": "rename", "id": info["versions"][0]["id"], "name": rname} if first_unused else {"op": "new", "name": rname}
+    code, out = TR.version_op(kit, ask)
+    if code != 200:
+        raise Trouble(str(out.get("words") or OUR_WORDS["cant_open"]))
+    try:
+        TR.use_video(kit, video)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        raise Trouble(OUR_WORDS["cant_open"]) from e
+    return out.get("current") or TR.reel_info(kit)["current"]
+
+
+def _story_state(nums):
+    """One photo to a story, filling it, in the order they were added (the stories designer's own sizes)."""
+    import design
+    k = design.K(design.STORIES)
+    w, h = k["w"], k["h"]
+    nums = nums[:k["slides"][1]]
+    blocks = [{"id": i + 1, "n": n, "x": i * w, "y": 0, "w": w, "h": h, "ox": 0.5, "oy": 0.5, "zoom": 1, "slot": i + 1}
+              for i, n in enumerate(nums)]
+    return {"slides": max(1, len(nums)), "bg": "#ffffff", "blocks": blocks}
+
+
+def _start_design(kit, name, kind, nums, token):
+    """A carousel design or a set of stories of the standing kit for this single post, its photos one to a slide.
+    The same token gives the same design back (design.new_design), so a second try never leaves two."""
+    import arrange
+    import design
+    import kit as kit_mod
+    k = design.STORIES if kind == "stories" else design.CAROUSEL
+    rows = arrange.sheet_rows(kit)
+    rec = kit_mod.load_rec(kit)
+    state = _story_state(nums) if kind == "stories" else design.seed_state(rec, nums, rows)
+    if design.validate_state(state, {x["n"] for x in rows}, kind=k)[0] is None:
+        state = design.blank_story() if kind == "stories" else {"slides": design.SLIDES_MIN, "bg": design.kit_bg(rec), "blocks": []}
+    dname = name if design.clean_name(name) == name else None
+    if dname and any(kit_mod._fold(d["name"]) == kit_mod._fold(dname) for d in design.list_designs(kit, k)):
+        dname = design.next_name(name, design.list_designs(kit, k), stem=name, kind=k)
+    code, out = design.new_design(kit, state=state, name=dname, token=token, kind=k)
+    if code != 200:
+        raise Trouble(str(out.get("words") or OUR_WORDS["cant_open"]))
+    return out["design"]["id"]
+
+
+def finish(kit, run):
+    """The last step of the box's copy for a single post (new_kit_box.finish_run): note the single post and start
+    its piece, once (a second run of the same tray goes back to the one it made), and return the page it opens."""
+    kind = (run.get("ask") or {}).get("kind")
+    if kind not in KINDS:
+        raise Trouble(OUR_WORDS["cant_open"])
+    kit = Path(kit)
+    with _locked(kit) as got:
+        if got is False:
+            raise Trouble(OUR_WORDS["unread"])
+        d = load_posts(kit)
+        post = next((p for p in d["posts"] if p["id"] == run["id"]), None)
+        if post is None:
+            done = [m for m in run["moves"] if m.get("done")]
+            photos = [m["dst"] for m in done if m["into"] == "Photos"]
+            videos = [m["dst"] for m in done if m["into"] != "Photos"]
+            name = _free_post_name(WORDS["what_" + kind], [p.get("name") or "" for p in d["posts"]])
+            post = {"id": run["id"], "name": name, "made": _now(), "kind": kind, "photos": photos, "videos": videos}
+            nums = _numbers(kit, photos)
+            if kind in REEL_KINDS:
+                post["reel"] = _start_reel(kit, name, kind, nums)
+            elif kind == "talking":
+                if not videos:
+                    raise Trouble(OUR_WORDS["cant_open"])
+                post["talk"] = _start_talk(kit, name, videos[0])
+            else:
+                post["design"] = _start_design(kit, name, kind, nums, "single-" + run["id"])
+            d["posts"].append(post)
+            save_posts(kit, d)
+    return page_for(kit, post)
+
+
+def page_for(kit, post):
+    """The page a single post opens on: the reel page as its kind, the talking page, or the designer on its design."""
+    q = quote(Path(kit).name, safe="")
+    kind = post["kind"]
+    if kind in REEL_KINDS:
+        return f"/reel.html?kit={q}&kind={kind}"
+    if kind == "talking":
+        return f"/talking.html?kit={q}"
+    return f"/design.html?kit={q}" + ("&kind=stories" if kind == "stories" else "") + f"&design={quote(str(post.get('design') or ''), safe='')}"
+
+
+def open_post(pid):
+    """POST /single-open: make this single post's piece the one its page shows (the reel or the talking reel that
+    is open is switched, exactly as the "Your reels" bar does it), and say where to go. (ok, url or words)."""
+    if isinstance(pid, str) and pid.startswith(OLD):
+        import one_video
+        s = next((x for x in one_video.singles() if x["folder"] == pid[len(OLD):]), None)
+        return (True, s["go"][s["as"]]) if s else (False, OUR_WORDS["gone"])
+    for kit in standing_kits():
+        try:
+            post = next((p for p in load_posts(kit)["posts"] if p["id"] == pid), None)
+        except Trouble as t:
+            return False, str(t)
+        if post is None:
+            continue
+        try:
+            if post["kind"] in REEL_KINDS and post.get("reel"):
+                import reel_page
+                code, out = reel_page.version_from_page({"kit": kit.name, "op": "switch", "id": post["reel"]})
+                if code != 200:
+                    return False, str(out.get("words") or OUR_WORDS["cant_open"])
+            elif post["kind"] == "talking" and post.get("talk"):
+                import talking_rec as TR
+                code, out = TR.version_op(kit, {"op": "switch", "id": post["talk"]})
+                if code != 200:
+                    return False, str(out.get("words") or OUR_WORDS["cant_open"])
+        except (Exception, SystemExit):  # noqa: BLE001
+            return False, OUR_WORDS["cant_open"]
+        return True, page_for(kit, post)
+    return False, OUR_WORDS["gone"]
+
+
+def rename_post(pid, name):
+    """POST /single-rename: the name the Assistant shows for a single post. Nothing on the drive is renamed. For a
+    version 11 single post it is its own kit record's name. (ok, words, name)."""
+    name = clean_name(name)
+    if not name:
+        return False, OUR_WORDS["name_empty"], ""
+    if isinstance(pid, str) and pid.startswith(OLD):
+        import arrange
+        import kit as kit_mod
+        import one_video
+        kit = arrange.kit_by_name(pid[len(OLD):])
+        if kit is None or not one_video.is_single_kit(kit) or is_standing_kit(kit):
+            return False, OUR_WORDS["gone"], ""
+
+        def note(rec):
+            rec["name"] = name
+        kit_mod.update_rec(kit, note)
+        return True, OUR_WORDS["renamed"].format(name=name), name
+    for kit in standing_kits():
+        with _locked(kit) as got:
+            if got is False:
+                return False, OUR_WORDS["unread"], ""
+            try:
+                d = load_posts(kit)
+            except Trouble as t:
+                return False, str(t), ""
+            post = next((p for p in d["posts"] if p["id"] == pid), None)
+            if post is None:
+                continue
+            if post.get("name") != name:
+                post["name"] = name
+                save_posts(kit, d)
+            return True, OUR_WORDS["renamed"].format(name=name), name
+    return False, OUR_WORDS["gone"], ""
+
+
+# ---------------------------------------------------------------- what the pages draw
+
+def scope(kit, what, ref):
+    """For the reel page and the designers, in the standing kit only: which of the kit's photos and videos belong to
+    the single post whose piece is open. `what`: "reel" | "design"; `ref`: the open reel's id, or the design's.
+    {"photos": set of numbers, "videos": set of file names}, or None when this is not a standing kit, the piece is
+    no single post's, or anything at all can't be read (then the page shows everything, as before)."""
+    try:
+        kit = Path(kit)
+        if not is_standing_kit(kit):
+            return None
+        post = next((p for p in load_posts(kit)["posts"] if p.get(what) == ref and ref), None)
+        if post is None:
+            return None
+        return {"photos": set(_numbers(kit, post.get("photos") or [])), "videos": {str(v) for v in post.get("videos") or []}}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def _cover(kit, post):
+    nums = _numbers(kit, (post.get("photos") or [])[:1])
+    if nums:
+        return f"/kit-photo?kit={quote(Path(kit).name, safe='')}&n={nums[0]}&size=s"
+    return None
+
+
+def all_posts():
+    """Every single post, newest first, as the page draws it: {id, name, date, files, what, cover, video}. The new
+    ones from every standing kit, and version 11's (each in its own kit) beside them. Names and page addresses
+    only, never a path."""
+    out = []
+    for kit in standing_kits():
+        try:
+            d = load_posts(kit)
+        except Trouble:
+            continue
+        for p in d["posts"]:
+            n = len(p.get("photos") or []) + len(p.get("videos") or [])
+            out.append({"id": p["id"], "name": str(p.get("name") or WORDS["what_" + p["kind"]]), "date": str(p.get("made") or "")[:10],
+                        "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": not p.get("photos"),
+                        "_made": str(p.get("made") or "")})
+    try:
+        import one_video
+        old = one_video.singles()
+    except (Exception, SystemExit):  # noqa: BLE001
+        old = []
+    for s in old:
+        out.append({"id": OLD + s["folder"], "name": s["name"], "date": s.get("date") or "", "files": 1,
+                    "what": OUR_WORDS["old_talk"] if s["as"] == "talking" else OUR_WORDS["old_clip"], "cover": None, "video": True,
+                    "_made": s.get("date") or ""})
+    out.sort(key=lambda x: (x["_made"], x["id"]), reverse=True)
+    for x in out:
+        x.pop("_made")
+    return out
+
+
+def row_facts():
+    """For the post kits page's Single posts row (lane P draws it): how many, the line that says so in her words,
+    up to three covers (None where a single post has no photo: the page draws its play mark), and the page."""
+    got = all_posts()
+    n = len(got)
+    count = "" if not n else (WORDS["row_post"] if n == 1 else WORDS["row_posts"].format(n=n))
+    return {"count": n, "title": WORDS["h1_plain"], "small": WORDS["row_small"] + (" · " + count if count else ""),
+            "button": WORDS["new"], "covers": [{"url": x["cover"], "video": x["video"]} for x in got[:ROW_COVERS]],
+            "page": "/single-posts"}
+
+
+# ---------------------------------------------------------------- the Single posts page (screenshot 04)
+
+# The page's look, in ONE block: the home look (home.HOME_LOOK's own names: Helvetica, #EDEAE4, #F5F3EF, #111,
+# #6E6A64, #D9603A), laid out as her mock-up's Single posts view.
+LOOK = r"""
+*{box-sizing:border-box}
+html,body{background:var(--cream)}
+body{margin:0;color:var(--ink);font:400 15px/1.45 var(--sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+button{font:inherit;letter-spacing:inherit;color:inherit}
+.wrap{max-width:1100px;margin:0 auto;padding:0 clamp(16px,4vw,40px) 64px}
+.bar{display:flex;align-items:center;gap:14px;min-height:52px;border-bottom:1px solid var(--ink)}
+.bar .brand b{font:700 12px/1 var(--sans);color:var(--accent);letter-spacing:.02em;text-transform:uppercase}
+.bar .brand small{font:400 12px/1 var(--sans);color:var(--ink-2);margin-left:8px;letter-spacing:0}
+.bar .home{margin-left:auto;font:400 12px/1 var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.bar .when{font:400 12px/1 var(--sans);color:var(--ink-2)}
+.back{display:inline-block;margin-top:22px;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.head{margin:12px 0 6px}
+h1{margin:0;font:700 clamp(28px,3vw,40px)/1.05 var(--sans);letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--accent)}
+.sub{margin:6px 0 0;color:var(--ink-2);font-size:15px}
+.new{display:inline-flex;align-items:center;gap:6px;margin-top:16px;background:var(--accent);color:#fff;border:0;padding:13px 18px;font:700 15px/1 var(--sans);cursor:pointer;border-radius:var(--corner)}
+.new:hover{filter:brightness(.9)}
+.say{min-height:1.4em;margin:10px 0 0;font-size:13px;color:var(--ink-2)}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:12px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.new{width:100%;justify-content:center}}
+.kit{position:relative;background:var(--paper);cursor:pointer;outline:2px solid transparent;outline-offset:-2px;transition:outline-color .15s}
+.kit:hover,.kit:focus-visible{outline-color:var(--ink)}
+.kit .im{aspect-ratio:4/3;background:var(--placeholder) center/cover no-repeat;display:grid;place-items:center;color:#fff;font-size:28px}
+.kit .im.v{background:var(--ink-2)}
+.kit .tx{padding:9px 10px 11px}
+.kit .nm{display:flex;align-items:center;gap:6px;min-height:24px}
+.kit .nm b{font:700 14px/1.2 var(--sans);overflow-wrap:anywhere}
+.kit .pen{opacity:0;border:0;background:none;padding:2px 4px;cursor:pointer;color:var(--ink-2);font-size:14px;line-height:1}
+.kit:hover .pen,.kit .pen:focus{opacity:1}
+@media(hover:none){.kit .pen{opacity:1}}
+.kit .pen:hover{color:var(--ink)}
+.kit input.rn{flex:1;min-width:0;font:700 14px/1.2 var(--sans);letter-spacing:-.01em;padding:3px 6px;border:1.5px solid var(--accent);background:#fff;color:var(--ink);border-radius:0;outline:0}
+.kit .meta{margin-top:2px;font-size:12px;color:var(--ink-2)}
+.kit .made{margin-top:8px;display:flex;flex-wrap:wrap;gap:5px}
+.kit .made span{font-size:11px;padding:3px 6px;background:#fff;border:1px solid var(--line)}
+.kit .note{margin:6px 0 0;font-size:12px;color:var(--ink-2);min-height:0}
+.kit .note:empty{display:none}
+.empty{margin-top:14px;color:var(--ink-2)}
+"""
+
+PAGE_JS = r"""
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fill = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
+const niceDay = d => { const t = new Date(d + 'T12:00'); return isNaN(t) ? '' : t.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); };
+let POSTS = [];
+async function post(path, body){
+  try { const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); return await r.json(); }
+  catch (e) { return {ok: false, words: W.didnt}; }
+}
+function card(p){
+  const el = document.createElement('div'); el.className = 'kit'; el.tabIndex = 0; el.dataset.id = p.id;
+  el.setAttribute('role', 'link'); el.setAttribute('aria-label', fill(W.open_aria, {name: p.name}));
+  const im = document.createElement('div'); im.className = 'im' + (p.cover ? '' : ' v');
+  if (p.cover) im.style.backgroundImage = 'url("' + p.cover.replace(/"/g, '%22') + '")'; else im.textContent = '▶';
+  const meta = [niceDay(p.date), p.files === 1 ? W.file : fill(W.files, {n: p.files})].filter(Boolean).join(' · ');
+  const tx = document.createElement('div'); tx.className = 'tx';
+  tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
+    <div class="meta">${esc(meta)}</div><div class="made"><span>${esc(p.what)}</span></div><p class="note" role="status"></p>`;
+  el.append(im, tx);
+  const open = async () => { const d = await post('/single-open', {id: p.id});
+    if (d && d.ok && d.url) { location.href = d.url; return; } tx.querySelector('.note').textContent = (d && d.words) || W.didnt; };
+  el.onclick = e => { if (e.target.closest('.pen')) { e.stopPropagation(); rename(el, p); return; } if (e.target.closest('input')) return; open(); };
+  el.onkeydown = e => { if (e.key === 'Enter' && e.target === el) open(); };
+  return el;
+}
+function rename(el, p){
+  const nm = el.querySelector('.nm'); const old = p.name;
+  nm.innerHTML = '<input class="rn" type="text" maxlength="60">'; const inp = nm.querySelector('input');
+  inp.setAttribute('aria-label', W.rename); inp.value = old; inp.focus(); inp.select();
+  let done = false;
+  const fin = async keep => { if (done) return; done = true; const v = inp.value.trim();
+    if (keep && v && v !== old) { const d = await post('/single-rename', {id: p.id, name: v});
+      if (d && d.ok) p.name = d.name || v; draw(); const c = document.querySelector('.kit[data-id="' + CSS.escape(p.id) + '"] .note'); if (c) c.textContent = (d && d.words) || W.didnt; return; }
+    draw(); };
+  inp.onkeydown = e => { if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true); inp.onclick = e => e.stopPropagation();
+}
+function draw(){
+  const g = $('grid'); g.innerHTML = ''; POSTS.forEach(p => g.append(card(p)));
+  $('empty').hidden = POSTS.length > 0;
+}
+async function load(){
+  try { const d = await (await fetch('/single-posts-data', {cache: 'no-store'})).json(); if (!d || !d.ok) throw 0; POSTS = d.posts || []; $('say').textContent = ''; draw(); }
+  catch (e) { $('say').textContent = W.cant_list; }
+}
+$('new').onclick = () => { if (window.open_new_kit_box) open_new_kit_box({mode: 'single'}); };
+load();
+if (/[?&]new=1(&|$)/.test(location.search)) setTimeout(() => $('new').click(), 60);
+"""
+
+
+def page_html():
+    import brand
+    import home
+    import home_base
+    e = html.escape
+    words = {k: WORDS[k] for k in ("files", "file", "rename")}
+    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria")})
+    import new_kit_box
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(brand.title(WORDS['h1_plain']))}</title><style>{home.HOME_LOOK}{LOOK}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{brand.bar()}<a class='home' href='/home'>&larr; {e(WORDS['home'])}</a>"
+            f"<span class='when'>{e(home_base.today_words())}</span></div>"
+            f"<a class='back' href='/make-posts'>&larr; {e(WORDS['back'])}</a>"
+            f"<div class='head'><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
+            f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button>"
+            f"<p class='say' id='say' role='status'></p>"
+            f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p></div>"
+            f"{new_kit_box.script_tag()}"
+            f"<script>const W = {home._json_for_script(words)};{PAGE_JS}</script></body></html>")
+
+
+def _send(handler, obj, code=200):
+    import new_kit_box
+    return new_kit_box._send(handler, obj, code)
+
+
+def handle_get(handler, path, q):
+    """new_kit_box.handle_get has checked who is asking (this server's own name, never another website)."""
+    import new_kit_box
+    if path == "/single-posts":
+        return new_kit_box._send_bytes(handler, page_html().encode("utf-8"), "text/html; charset=utf-8")
+    got = all_posts()
+    return _send(handler, {"ok": True, "posts": got, "count": len(got)})
+
+
+def handle_post(handler, path, query):
+    import arrange
+    try:
+        refused = arrange.guard(handler, "application/json", 1200, path)
+        if refused is None and (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+            refused = (403, arrange.NOT_UNDERSTOOD)
+        if refused:
+            arrange._drain(handler)
+            return _send(handler, {"ok": False, "words": refused[1]}, refused[0])
+        n = int(handler.headers.get("Content-Length"))
+        try:
+            body = json.loads(handler.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not 1 <= len(body["id"]) <= 260:
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        if path == "/single-open":
+            if set(body) != {"id"}:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            ok, got = open_post(body["id"])
+            return _send(handler, {"ok": True, "url": got} if ok else {"ok": False, "words": got})
+        if path == "/single-rename":
+            if set(body) != {"id", "name"} or not isinstance(body["name"], str) or len(body["name"]) > 200:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            ok, words, name = rename_post(body["id"], body["name"])
+            return _send(handler, {"ok": ok, "words": words, "name": name})
+        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
+    except (Exception, SystemExit) as ex:  # noqa: BLE001
+        try:
+            print(f"single posts: POST {path} failed: {ex.__class__.__name__}: {str(ex)[:200]}", flush=True)
+        except (OSError, ValueError):
+            pass
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+
+
+def main():
+    this_computer.utf8_output()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="the single posts, newest first")
+    ap.parse_args()
+    got = all_posts()
+    if not got:
+        say("No single posts yet.")
+    for p in got:
+        say(f"{p['name']}  ({p['what']}, {p['files']} file{'s' if p['files'] != 1 else ''}, {p['date']})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
