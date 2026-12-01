@@ -2181,7 +2181,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots, the page after a backup (Nicole's v31, section 6): name_shoots.py's to answer
             import name_shoots
             return name_shoots.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/make-list", "/make-new-status"):
+        if path in ("/make-list", "/make-new-status", "/make-single-status"):
             # the home page's four tiles: "Create a reel: which shoot?" (Nicole's v30, section 4): create_dialog.py's to answer
             import create_dialog
             return create_dialog.handle_get(self, path, urlsplit(self.path).query)
@@ -2586,7 +2586,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots
             return name_shoots.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/make-new", "/make-new-name", "/make-vault"):
+        if path in ("/make-new", "/make-new-name", "/make-vault", "/make-single"):
             # the home page's four tiles: + A new shoot and My vault in "Create a reel: which shoot?" (Nicole's v30).
             # create_dialog.py checks each the way arrange.py does
             import create_dialog

@@ -405,6 +405,7 @@ WORDS = {
     "mk_sub_none": "Start with a shoot: pick the folder with your finished photos.",
     "mk_new": "A new shoot",
     "mk_new_small": "Pick the folder with your finished photos",
+    "mk_one": "Just one video",                 # her v33, section 1: one word in the list, hers to rename
     "mk_shoots": "Your shoots",
     "mk_vault": "My vault",
     "mk_vault_small": "Mix photos and clips from all your shoots",
@@ -438,6 +439,19 @@ OUR_WORDS = {
     # carousel"); drafts for Dustin and Nicole
     # + A new shoot whose name is taken (Nicole, Nov 23: "notify them its taken and give option for a new name"):
     # the line that says so is new_shoot.WORDS["taken"]; these are the name box's label and its button
+    # Just one video (Nicole's v33, section 1), in Create a reel: everything but its name ("mk_one", hers) is ours.
+    # The two kinds: "Talking to camera" is her reel chooser's own card name.
+    "mk_one_small": "Pick one video from anywhere on your computer. No shoot or folder needed.",
+    "mk_one_ask": "What kind of video is it?",
+    "mk_one_talk": "Talking to camera",
+    "mk_one_talk_small": "You talk in it. It opens as a talking reel.",
+    "mk_one_clip": "A clip, no talking",
+    "mk_one_clip_small": "It opens as a B-roll reel, cut on the beat of your song.",
+    "mk_one_picking": "Pick your video in the window that opened. It's copied, never moved.",
+    "mk_one_back": "Back to your shoots",
+    "mk_singles": "Single posts",
+    "mk_single_talk": "Talking to camera",
+    "mk_single_clip": "A clip",
     "mk_name_label": "A new name for this shoot",
     "mk_name_go": "Use this name",
     "mk_ask": "Captions for a reel or a carousel?",
@@ -988,6 +1002,10 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .mkr small{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
 .mkr .ar{font-size:16px;color:var(--ink-2)}
 .mkr.new .im{background:var(--ink);color:#fff;font:400 26px/1 var(--sans)}
+.mkr.one .im{background:var(--ink);color:#fff;font:400 17px/1 var(--sans)}
+.mkr[hidden],.mkone[hidden],.mklist[hidden]{display:none}
+.mkoneback{margin:8px 0 0;border:0;background:none;padding:4px 0;font:400 13px/1.2 var(--sans);color:var(--ink-2);text-decoration:underline;cursor:pointer}
+.mkoneback:hover,.mkoneback:focus-visible{color:var(--ink)}
 .mkr.v .im{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:1px;background:var(--ink)}
 .mklab{margin:10px 0 6px;font:700 11px/1 var(--sans);text-transform:uppercase;letter-spacing:.02em;color:var(--ink-2)}
 .mklab[hidden]{display:none}
@@ -1238,7 +1256,44 @@ const MK = (function(){
     catch (e) { say(W.mk_didnt); }
     $('mkAR').disabled = $('mkAC').disabled = false;
   }
+  // Just one video (Nicole's v33, section 1), in Create a reel only: which kind of video it is, then the computer's
+  // own file window; the Assistant makes its single post (one_video.py) and the page lands on the page for it.
+  let one = false;
+  const oneOff = off => { $('mkOT').disabled = $('mkOC').disabled = off; };
+  function oneAsk(){
+    if (following) return;
+    one = true; $('mkS').textContent = W.mk_one_ask; nameBox(null); say('');
+    ['mkTop', 'mkLab', 'mkF', 'mkL'].forEach(id => { $(id).hidden = true; });
+    $('mkOneAsk').hidden = false; oneOff(false); $('mkOT').focus();
+  }
+  function oneBack(){
+    if (following) return;
+    one = false; say(''); $('mkOneAsk').hidden = true; $('mkTop').hidden = false; $('mkL').hidden = false; draw(); $('mkOne').focus();
+  }
+  function oneFollow(){
+    following = true; window.MK_HOLD = true; oneOff(true);
+    const tick = async () => {
+      let j = null; try { j = await (await fetch('/make-single-status', {cache: 'no-store'})).json(); } catch (e) {}
+      if (j && j.state === 'done' && j.go && j.as) { following = false; say(j.words);
+        if (!box.hidden) { location.href = j.go[j.as]; return; } window.MK_HOLD = false; oneOff(false); return; }
+      if (j && (j.state === 'stopped' || j.state === 'none')) { following = false; oneOff(false); say(j.words || W.mk_didnt);
+        if (box.hidden) window.MK_HOLD = false; return; }
+      if (j && j.words) say(j.words);
+      setTimeout(tick, 700);
+    };
+    setTimeout(tick, 300);
+  }
+  async function onePick(kind){
+    if (following) return;
+    oneOff(true); say(W.mk_one_picking);
+    let d = null;
+    try { const r = await fetch('/make-single', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({as: kind})}); d = await r.json(); }
+    catch (e) { d = {ok: false, words: W.not_running}; }
+    if (d && d.state === 'working') { say(d.words); oneFollow(); return; }
+    oneOff(false); say(d && d.cancelled ? '' : ((d && d.words) || W.mk_didnt));     // a closed window changes nothing
+  }
   function draw(){
+    if (one) return;
     if (asking) return;
     const L = $('mkL'), kits = (list && list.kits) || [], q = ($('mkF').value || '').trim().toLowerCase();
     $('mkS').textContent = (list && !kits.length) ? W.mk_sub_none : W.mk_sub;
@@ -1253,6 +1308,11 @@ const MK = (function(){
       a.setAttribute('href', k.go[make]); a.dataset.kit = k.folder;
       if (make === 'captions') a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); ask({go: k.go, name: k.name}); });
       L.append(a); });
+    // the single posts (Just one video made them): in Create a reel only, under their own heading, each straight to its page
+    const singles = ((make === 'reel' && list && list.singles) || []).filter(s => !q || String(s.name).toLowerCase().includes(q));
+    if (singles.length) { const lab = el('p', 'mklab', W.mk_singles); lab.id = 'mkSingles'; L.append(lab);
+      singles.forEach(s => { const a = row('a', 'one', '\u25B6', s.name, [niceDay(s.date), s.as === 'talking' ? W.mk_single_talk : W.mk_single_clip].filter(Boolean).join(' · '));
+        a.setAttribute('href', s.go[s.as]); a.dataset.single = s.folder; L.append(a); }); }
     if (q && !L.children.length && kits.length) L.append(el('p', 'mknothing', fill(W.mk_nothing, {q: $('mkF').value.trim()})));
   }
   async function load(){
@@ -1264,6 +1324,7 @@ const MK = (function(){
   function open(kind, tile){
     make = TITLE[kind] ? kind : 'reel'; from = tile || null; asking = null;
     accent($('mkT'), W[TITLE[make]]);
+    one = false; $('mkOneAsk').hidden = true; $('mkOne').hidden = make !== 'reel';      // Just one video: a reel only
     $('mkAsk').hidden = true; $('mkTop').hidden = false; $('mkL').hidden = false;
     $('mkF').value = ''; if (!following) { say(''); nameBox(null); }
     $('mkNew').disabled = following;
@@ -1309,6 +1370,8 @@ const MK = (function(){
     b.disabled = false; say(d && d.cancelled ? '' : ((d && d.words) || W.mk_didnt));     // a closed window changes nothing
   }
   $('mkNew').onclick = newShoot;
+  $('mkOne').onclick = oneAsk; $('mkOB').onclick = oneBack;
+  $('mkOT').onclick = () => onePick('talking'); $('mkOC').onclick = () => onePick('clip');
   $('mkName').addEventListener('submit', useName);
   $('mkAR').onclick = () => answer('reel');
   $('mkAC').onclick = () => answer('carousel');
@@ -1440,7 +1503,16 @@ def make_box():
             f"<div class='mkh'><h3 id='mkT'></h3><button type='button' id='mkX' aria-label='{e(W('mk_close'), quote=True)}'>&times;</button></div>"
             f"<p id='mkS'>{e(W('mk_sub'))}</p>"
             f"<div class='mklist' id='mkTop'><button type='button' class='mkr new' id='mkNew'><span class='im' aria-hidden='true'>+</span>"
-            f"<span><b>{e(W('mk_new'))}</b><small>{e(W('mk_new_small'))}</small></span><span class='ar' aria-hidden='true'>&rarr;</span></button></div>"
+            f"<span><b>{e(W('mk_new'))}</b><small>{e(W('mk_new_small'))}</small></span><span class='ar' aria-hidden='true'>&rarr;</span></button>"
+            # Just one video (her v33, section 1): in Create a reel only (the script shows it there); then which kind
+            f"<button type='button' class='mkr new one' id='mkOne' hidden><span class='im' aria-hidden='true'>&#9654;</span>"
+            f"<span><b>{e(W('mk_one'))}</b><small>{e(W('mk_one_small'))}</small></span><span class='ar' aria-hidden='true'>&rarr;</span></button></div>"
+            f"<div class='mkone' id='mkOneAsk' hidden><div class='mklist'>"
+            f"<button type='button' class='mkr one' id='mkOT' data-as='talking'><span class='im' aria-hidden='true'>&#9654;</span>"
+            f"<span><b>{e(W('mk_one_talk'))}</b><small>{e(W('mk_one_talk_small'))}</small></span><span class='ar' aria-hidden='true'>&rarr;</span></button>"
+            f"<button type='button' class='mkr one' id='mkOC' data-as='clip'><span class='im' aria-hidden='true'>&#9654;</span>"
+            f"<span><b>{e(W('mk_one_clip'))}</b><small>{e(W('mk_one_clip_small'))}</small></span><span class='ar' aria-hidden='true'>&rarr;</span></button></div>"
+            f"<button type='button' class='mkoneback' id='mkOB'>{e(W('mk_one_back'))}</button></div>"
             f"<div class='mkask' id='mkAsk' hidden><p class='mkfor' id='mkFor'></p><div class='mkab'>"
             f"<button type='button' id='mkAR' data-piece='reel'>{e(W('mk_ask_reel'))}</button>"
             f"<button type='button' id='mkAC' data-piece='carousel'>{e(W('mk_ask_carousel'))}</button></div></div>"

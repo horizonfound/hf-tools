@@ -275,7 +275,7 @@ def _kits():
     out = []
     try:
         h = posts.home()
-        listed = posts.kits(h, vault=True) if h else []      # the vault too: what was made in it counts; it is never a shoot
+        listed = posts.kits(h, vault=True, single=True) if h else []      # the vault too: what was made in it counts; it is never a shoot
     except (Exception, SystemExit):  # noqa: BLE001
         listed = []
     for k in listed:
@@ -284,7 +284,9 @@ def _kits():
             if d.is_symlink() or not (d / ".kit" / "kit.json").is_file():
                 continue
             rec = _json(d / ".kit" / "kit.json")
-            is_vault = rec.get("vault") is True
+            # a single post (v33, one_video.py: one video with a home the Assistant made) counts the way the vault
+            # does: the reels made in it count, and it is never a shoot (no photos, no date, in no list of shoots)
+            is_vault = rec.get("vault") is True or rec.get("single") is True
             try:                        # the vault's photos are the shoots' own: counted there, never twice
                 photos = 0 if is_vault else len(kit_mod.photo_files(kit_mod.photos_dir(d)))
             except (Exception, SystemExit):  # noqa: BLE001

@@ -261,6 +261,8 @@ def members(vault_kit=None):
         rec = _json(d / ".kit" / "kit.json")
         if rec.get(MARK) is True:
             continue                            # one level only: the vault is never in the vault
+        if rec.get("single") is True:
+            continue                            # a single post (v33, one_video.py) is not a shoot: never in the vault
         sheet = d / ".kit" / "sheet.json"
         rows = _rows(sheet)
         day = rec.get("date") if isinstance(rec.get("date"), str) else ""

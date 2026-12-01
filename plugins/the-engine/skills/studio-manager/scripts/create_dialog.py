@@ -11,6 +11,11 @@ which shoot?" box asks the page server.
     POST /make-new-name {"name"}   the folder's name was taken (the job said "taken", Nicole, Nov 23): the shoot is
                                made from the folder that is waiting, under the name they typed (new_shoot.py make
                                --job --name); the folder is the server's own note, never sent by the page
+    GET  /make-single-status   what "Just one video" is doing: {state, words, kit, as, go} (one_video.job)
+    POST /make-single {"as"}   "Just one video" (Nicole's v33, section 1): "talking" or "clip", then the computer's
+                               own file window for ONE video, then one_video.py make --job, detached; a closed
+                               window changes nothing. /make-list also carries `singles`, the single posts made
+                               this way: [{folder, name, date, as, go}]
     POST /make-vault {"make"}  My vault: made if there is none (vault.ensure, the guarded way its own card makes it),
                                then the page it lands on (new_shoot.vault_go): {ok, url, go}; for Captions the page
                                asks "a reel or a carousel?" and takes go.captions_reel or go.captions_carousel
@@ -30,8 +35,8 @@ sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import this_computer  # noqa: E402
 
-GET_ROUTES = ("/make-list", "/make-new-status")
-POST_ROUTES = ("/make-new", "/make-new-name", "/make-vault")
+GET_ROUTES = ("/make-list", "/make-new-status", "/make-single-status")
+POST_ROUTES = ("/make-new", "/make-new-name", "/make-vault", "/make-single")
 POST_CAP = 200
 NAME_CAP = 700                          # /make-new-name's body: a typed name, up to 120 letters of any alphabet
 NAME_TYPED_MOST = 120
@@ -48,6 +53,12 @@ OUR_WORDS = {
     "no_window_pc": ("The folder window didn't open. Tell the Assistant which folder your finished photos are in (you can copy its "
                      "address from the top of its File Explorer window), and it'll make the shoot for you."),
     "cant_start": "Couldn't start the copy. Try again in a moment.",
+    # Just one video (v33): the file window's own line, and what is said when it did not open
+    "one_prompt": "Pick the video. The Assistant copies it; nothing is moved.",
+    "no_file": "No video chosen.",
+    "no_file_window_mac": "The file window didn't open. Tell the Assistant where the video is, and it'll make the reel's page for you.",
+    "no_file_window_pc": ("The file window didn't open. Tell the Assistant where the video is (in File Explorer, right-click it and "
+                          "choose Copy as path), and it'll make the reel's page for you."),
     "didnt_work": "That didn't work. Try again in a moment.",
 }
 
@@ -94,7 +105,13 @@ def listing():
     if kits:
         with_photos = [k["folder"] for k in kits if k["photos"]][:VAULT_THUMBS]
         vault = {"thumbs": [thumb(f, 2) for f in with_photos]}
-    return {"ok": True, "kits": kits, "vault": vault}
+    try:
+        import one_video
+        singles = one_video.singles()
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the shoots still list)
+        _log(f"the single posts couldn't be listed ({e.__class__.__name__})")
+        singles = []
+    return {"ok": True, "kits": kits, "vault": vault, "singles": singles}
 
 
 def handle_get(handler, path, query):
@@ -106,6 +123,9 @@ def handle_get(handler, path, query):
             return _send(handler, listing())
         if path == "/make-new-status":
             return _send(handler, dict(new_shoot.job(), ok=True))
+        if path == "/make-single-status":
+            import one_video
+            return _send(handler, dict(one_video.job(), ok=True))
         return _send(handler, {"ok": False}, 404)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         _log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
@@ -123,6 +143,19 @@ def _start(folder, name=None):
                                          + (["--name=" + name] if name is not None else []),
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=out)
     new_shoot.job_write_pid(p.pid)
+    return p
+
+
+def _start_single(file, kind):
+    """`one_video.py make "<file>" --as <kind> --job`, detached so it outlives this request (and the page server)."""
+    import one_video
+    one_video.job_write(state="working", words=one_video.WORDS["starting"])
+    logs = one_video.HOME / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "one-video.log", "ab") as out:
+        p = this_computer.popen_detached([sys.executable, str(HERE / "one_video.py"), "make", str(file), "--as", kind, "--job"],
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+    one_video.job_write_pid(p.pid)
     return p
 
 
@@ -182,6 +215,36 @@ def handle_post(handler, path, query):
                     _log(f"couldn't start the copy ({e.__class__.__name__})")
                     return _send(handler, {"ok": False, "state": "taken", "name": name, "words": OUR_WORDS["cant_start"]})
                 return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["starting"]})
+            finally:
+                _PICKING.release()
+
+        if path == "/make-single":
+            # Just one video: only which kind it is, never a file (the file is chosen in the computer's own window,
+            # on this computer's side); one window and one copy at a time, as + A new shoot
+            import one_video
+            if not isinstance(body, dict) or set(body) != {"as"} or body["as"] not in one_video.KINDS:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if body["as"] == "talking" and this_computer.WINDOWS:      # no talking reels on a PC yet: said before any window
+                return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
+            if not _PICKING.acquire(blocking=False):
+                return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+            try:
+                if one_video.job()["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+                file, why = this_computer.pick_file(OUR_WORDS["one_prompt"], tuple(e.lstrip(".") for e in one_video.VIDEO_EXTS))
+                if not file:
+                    if why == "cancelled":
+                        return _send(handler, {"ok": False, "cancelled": True, "words": OUR_WORDS["no_file"]})
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["no_file_window_pc" if this_computer.WINDOWS else "no_file_window_mac"]})
+                if one_video.job()["state"] == "working":   # one started from the chat while the window was open
+                    return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+                try:
+                    _start_single(file, body["as"])
+                except OSError as e:
+                    _log(f"couldn't start the video's copy ({e.__class__.__name__})")
+                    one_video.job_write(state="stopped", words=OUR_WORDS["cant_start"])
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["cant_start"]})
+                return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["starting"]})
             finally:
                 _PICKING.release()
 

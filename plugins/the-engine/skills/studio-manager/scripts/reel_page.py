@@ -1293,7 +1293,7 @@ def has_list(kit, rows=None):
     rows = arrange.sheet_rows(kit) if rows is None else rows
     if rows:
         return True
-    if not is_vault_kit(kit):
+    if not (is_vault_kit(kit) or is_single_kit(kit)):   # a single post (v33): one video and no photo, as the vault may be
         return False
     try:
         d = json.loads((kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))
@@ -2319,6 +2319,14 @@ def is_vault_kit(kit):
     """Is this post kit the vault (v29)? By the mark in its record, never its name."""
     try:
         return kit_mod.is_vault(kit_mod.load_rec(kit))
+    except (OSError, ValueError):
+        return False
+
+
+def is_single_kit(kit):
+    """Is this post kit a single post (v33, one_video.py: one video, no photos)? By the mark in its record."""
+    try:
+        return kit_mod.is_single(kit_mod.load_rec(kit))
     except (OSError, ValueError):
         return False
 

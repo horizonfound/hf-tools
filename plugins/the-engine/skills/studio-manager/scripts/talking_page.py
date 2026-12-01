@@ -419,6 +419,13 @@ def not_ready_words(kit):
     return reel_page.VAULT_OUR_WORDS["talk_no_photos"] if reel_page.has_list(kit) else NOT_READY
 
 
+def no_photos_ok(kit):
+    """A single post (v33, "Just one video": one_video.py) is one talking video and no photos: its talking page
+    opens all the same (the cut needs no photo; the photo pop-up then has nothing to offer). Every other post kit
+    needs its numbered photos, as ever."""
+    return reel_page.is_single_kit(kit)
+
+
 def say(msg):
     TR.say(msg)
 
@@ -617,7 +624,7 @@ def _get_page(handler, q):
     if kit is None:
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
     rows = arrange.sheet_rows(kit)
-    if not rows:
+    if not rows and not no_photos_ok(kit):
         return arrange._send_page(handler, arrange_page.plain_page(not_ready_words(kit)))
     try:
         photos, _made = arrange.page_photos(kit, TR.kitmod.load_rec(kit), rows)
@@ -634,7 +641,7 @@ def _get_state(handler, q):
     kit = arrange.kit_by_name(_one(q, "kit"))
     if kit is None:
         return arrange._send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
-    if not arrange.sheet_rows(kit):
+    if not arrange.sheet_rows(kit) and not no_photos_ok(kit):
         return arrange._send_json(handler, {"ok": False, "words": not_ready_words(kit)}, 404)
     only = _one(q, "only")
     if only:
@@ -983,7 +990,7 @@ def cmd_open(kit):
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in Your Content, so the page can't show it.")
         return 1
-    if not arrange.sheet_rows(kit):
+    if not arrange.sheet_rows(kit) and not no_photos_ok(kit):
         if TR.kitmod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
             if reel_page.has_list(kit):             # the vault with no photo yet: its own plain line, not "couldn't number"
                 say("STOP: " + not_ready_words(kit))

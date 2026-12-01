@@ -237,6 +237,11 @@ def is_vault(rec):
     return isinstance(rec, dict) and rec.get("vault") is True
 
 
+def is_single(rec):
+    """A single post (v33, one_video.py): one video with a home the Assistant made for it, and no photos."""
+    return isinstance(rec, dict) and rec.get("single") is True
+
+
 def photo_list(kit, rec=None):
     """A kit's photos as plain files, for the few readers that want them so (a tile, the facts): the files in its
     photos folder, exactly as before; for the vault, the photos its list points at that are there right now."""
