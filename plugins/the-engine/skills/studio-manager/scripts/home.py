@@ -5,13 +5,15 @@ Top to bottom, in Nicole's v30 look (her pages/home-new-look.html and screenshot
 ASSISTANT" in her one accent, by Horizon Found, the date, Open my Assistant folder); the hello, ONE wide photo framed
 on its faces (from the 1600 px copies) with a greeting and one line from her approved lines over it (hello_lines.py:
 it only lifts them up, no reminders, no button, no "Another hello"); Turn your shoots into posts with four photo
-tiles, Reels, Carousels, Stories and Captions, and See all my post kits alone under them; My posting queue (with the
+tiles, Reels, Carousels, Stories and Post kits (her v34, Nov 30: Captions is off the home page, the fourth tile opens
+the post kits screen, and the See all my post kits button under the tiles is gone); My posting queue (with the
 last three posts of their grid) beside Back up a card and My editing queue stacked, each on its own light card, each
 saying what is going on right now; the monthly recap card on tan; and the Your year bar in its dates. No list of
 post kits, so it stays clean after years of shoots: every backup and every post kit is on its own screen
 (home_base.py). The v30 look is this page's alone (HOME_LOOK, one block); every other page keeps look.py's. Served
 live by the posting server at /home (posting_queue.py serve), which also opens folders and pages for its buttons
-and records which card was pressed.
+and records which card was pressed. The photos in the hello and on the tiles are the ones they already chose (their
+reels, carousels, stories and grid picks), a new set every few hours (home_photos.py: her v32, section 3).
 
 A click in the pane cannot type into the chat for them, so the two steps that need a conversation show, on their
 own screens, what to paste ("backup now", "make my posts") with a Copy button. Every press of a card is kept in
@@ -31,10 +33,11 @@ POST /home-recap (behind the pickers' same-page-only guard). The faces are faces
     python3 home.py journey         the whole record
     python3 home.py hello [--mark]  which hello to give: a first-time introduction, or a warm hello that never opens with what is due (JSON)
 
-Categories: backup, posts, queue, posting, reel, folder, tile. A press on one of the four photo tiles (Reels,
-Carousels, Stories, Captions) is kept as "tile" (Nicole, Nov 22): the tile has already taken them to the page they
-asked for, so `pending` leaves it out (no first-time explanation, no "Want to dive in?" in the chat), and the hello
-counts it as having started posts.
+Categories: backup, posts, queue, posting, reel, folder, tile. A press on one of the three photo tiles that make
+something (Reels, Carousels, Stories) is kept as "tile" (Nicole, Nov 22): the tile has already taken them to the page
+they asked for, so `pending` leaves it out (no first-time explanation, no "Want to dive in?" in the chat), and the
+hello counts it as having started posts. The fourth tile, Post kits, opens the post kits screen and is kept as
+"posts", as the See all my post kits button it took the place of was (TILE_KITS_ITEM).
 """
 import argparse
 import errno
@@ -346,18 +349,18 @@ SAY = {"backup": home_base.WORDS["b_say"], "posts": home_base.WORDS["m_say"], "s
 # <em> is hers (the accent word: "into posts"; on the cards it is drawn plain in the v30 look). {…} is filled in.
 # Gone in v30, by her ask (UPDATE-v30 sections 2 and 3): "↻ Another hello", the hello's button and every reminder
 # line in it, the "Newest: …" box beside See all my post kits, and the heading "Also in your Assistant" (hers hides it).
+# Gone in v34, by her ask (UPDATE-v34 sections 2 and 3, Nov 30): the Captions tile ("it just feels too AI"), and the
+# "See all my post kits →" / "Create your post kits →" button under the tiles ("the tile does its job now").
 WORDS = {
     "folder": "Open my {short} folder",
     "hello_plain": "Hello.",
     "s3_n": "Turn your shoots <em>into posts</em>",
-    "s3_p": "Turn your shoot into reels, carousels, stories, and captions.",
-    "s3_create": "Create your post kits →",         # the button with no post kits yet
-    "s3_see": "See all my post kits →",             # the same button once there are some
-    # the four tiles (her section 4): a photo each, the word on it
+    "s3_p": "Turn your shoot into reels, carousels, and stories.",
+    # the four tiles (her v30 section 4; v34 section 3): a photo each, the word on it
     "t_reel": "Reels",
     "t_carousel": "Carousels",
     "t_stories": "Stories",
-    "t_captions": "Captions",
+    "t_kits": "Post kits",                          # hers: "The label isn't final", so it is this one word in the list
     "s1_n": "Back up <em>a card</em>",
     "s1_p": "Copies your card to your drive, checks every photo, and sorts it into shoots.",
     "s2_n": "My editing <em>queue</em>",
@@ -429,13 +432,15 @@ OUR_WORDS = {
     "rc_didnt": "That didn't work. Try again in a moment.",
     # the four tiles, for a screen reader (the word on the photo says what it is; this says where it goes)
     "t_aria": "{word}: make them from one of your shoots",
+    "t_kits_aria": "{word}: every post kit you have, and how to make one",
     # "Create a reel: which shoot?" (her section 4), where hers has none
     "mk_photo": "{n} photo",                                        # one photo (hers always says "photos")
     "mk_picking": "Pick the folder in the window that opened. Your photos are copied, never moved.",
     "mk_list_cant": "Couldn't load your shoots. Try again in a moment.",
     "mk_didnt": "That didn't work. Try again in a moment.",
-    # Captions asks which words they want after the shoot is picked (Nicole, Nov 22: "captions should ask reel or
-    # carousel"); drafts for Dustin and Nicole
+    # Captions asked which words they wanted after the shoot was picked (Nicole, Nov 22). Since her v34 no tile
+    # opens the box for captions, so mk_captions and these three are drawn (hidden) and never shown: kept, unused,
+    # with the box's code, in case Captions comes back to the home page. The words page itself is untouched.
     # + A new shoot whose name is taken (Nicole, Nov 23: "notify them its taken and give option for a new name"):
     # the line that says so is new_shoot.WORDS["taken"]; these are the name box's label and its button
     "mk_name_label": "A new name for this shoot",
@@ -604,29 +609,54 @@ def _thumb_src(t):
         return None
 
 
-# ---------- the photos on the page (Nicole's v30 sections 2 and 4) ----------
+# ---------- the photos on the page (Nicole's v30 sections 2 and 4; her v32 section 3) ----------
 #
-# The hello: ONE wide photo at a time, horizontal favorites first ("they crop best into a wide strip"), the shoot the
+# The hello: ONE wide photo at a time, wide photos first ("they crop best into a wide strip"), the shoot the
 # hello's line names first, then the other shoots taking turns; a few more photos of any shape only when there are
 # fewer than HELLO_FEW wide ones. The tiles: four photos, each from a different shoot when there are four shoots
 # (fewer: the shoots take turns, a different photo each time), and the page takes the first of a tile's few
 # candidates that has a face. Every photo is a kit's folder name and a number (/kit-photo, arrange.py's route), never a path,
 # and only the kit's own copies are ever sent (the 1600 px one, size=l; never the photo itself).
-HELLO_MOST = 8          # photos the hello goes through
-HELLO_FEW = 3           # fewer wide favorites than this: favorites of any shape join after them
-TILE_CANDS = 6          # photos a tile may choose from (the first with a face wins)
+#
+# Since her v32 (section 3: "the selections of the photos don't look great, like at the header... change the header
+# every now and then"): the photos are the ones they already CHOSE (their reels' orders, their carousel and stories
+# designs, their grid picks), a shoot's favorites only when nothing was chosen in it, and the set on the page is a
+# new one every few hours, kept by the Assistant (home_photos.py holds the rules; no picker, by her say).
+import home_photos  # noqa: E402
+HELLO_MOST = home_photos.HELLO_MOST     # photos the hello goes through
+HELLO_FEW = home_photos.HELLO_FEW       # fewer wide photos than this: photos of any shape join after them
+TILE_CANDS = home_photos.TILE_CANDS     # photos a tile may choose from (the first with a face wins)
 
 
 def _shoots(got):
-    """The shoots the photos come from, newest first: [(kit folder, favorite numbers)]. Only the post kits the post
-    kits screen lists and has not archived (so never My vault, whose photos are the shoots' own)."""
+    """The shoots the photos come from, newest first: [(kit folder, numbers)], the photos they chose in each (a
+    shoot with nothing chosen: its favorites). Only the post kits the post kits screen lists and has not archived
+    (so never My vault, whose photos are the shoots' own)."""
     try:
         listed = {k["folder"] for k in home_base.kits() if not k["archived"]}
     except (Exception, SystemExit):  # noqa: BLE001
         listed = set()
-    kits = [k for k in (got or {}).get("kits", []) if k.get("favs") and k.get("folder") in listed]
+    kits = [k for k in (got or {}).get("kits", []) if k.get("folder") in listed and not k.get("vault")]
     kits.sort(key=lambda k: (k.get("date") or "", k.get("folder") or ""), reverse=True)
-    return [(k["folder"], list(k["favs"])) for k in kits]
+    return home_photos.shoots_from(kits)
+
+
+def photo_set(pics, shoots, first=None, now=None):
+    """(the hello's photos [{kit, n, v}], the four tiles [{kit, cands: [{n, v}]}]) from the set the Assistant is
+    keeping right now (home_photos.current: a new one every few hours), the hello's own shoot (first) leading the
+    hello when the set holds photos of it."""
+    st = home_photos.current(shoots, pics, now=now)
+    hello = []
+    for k, n in st["hello"]:
+        p = pics.one(k, n)
+        if p:
+            hello.append({"kit": k, "n": p["n"], "v": p["v"]})
+    hello.sort(key=lambda x: x["kit"] != first)                 # stable: the rest stay in the set's order
+    tiles = []
+    for t in st["tiles"]:
+        cands = [{"n": p["n"], "v": p["v"]} for p in (pics.one(t["kit"], n) for n in t.get("cands") or []) if p] if t else []
+        tiles.append({"kit": t["kit"], "cands": cands} if cands else {})
+    return hello, tiles
 
 
 def _turns(lists, most):
@@ -641,7 +671,8 @@ def _turns(lists, most):
 
 
 def hello_photos(pics, shoots, first=None):
-    """[{kit, n, v}] for the hello, wide favorites first (the hello's own shoot first)."""
+    """[{kit, n, v}] for the hello, wide favorites first (the hello's own shoot first). (v30's own order, with
+    nothing kept: the page draws from photo_set since v32; this and tile_photos stay for what it replaced.)"""
     order = sorted(shoots, key=lambda s: s[0] != first)
     wide, other = [], []
     for folder, favs in order:
@@ -829,8 +860,7 @@ def facts(force_year=False, start=False):
     try:
         shoots = _shoots(got)
         first = (f.get("hello") or {}).get("kit")
-        f["hello_photos"] = hello_photos(pics, shoots, first)
-        f["tiles"] = tile_photos(pics, shoots, skip=[(p["kit"], p["n"]) for p in f["hello_photos"][:1]])
+        f["hello_photos"], f["tiles"] = photo_set(pics, shoots, first)
     except (Exception, SystemExit):  # noqa: BLE001
         pass
     # 6b. a brand-new Assistant (Nicole's v30, section 6): no post kit yet, so the hello and the tiles show the
@@ -910,7 +940,6 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .tl::after{content:'';position:absolute;inset:0;background:rgba(0,0,0,.14)}
 .tl b{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);z-index:1;text-align:center;font:700 clamp(18px,1.8vw,24px)/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em}
 .tl:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.go-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:12px}
 .btn{display:inline-flex;align-items:center;gap:.4rem;font:700 13px/1 var(--sans);letter-spacing:-.01em;padding:13px 18px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:#fff;text-decoration:none;cursor:pointer}
 .btn:hover,.btn.solid:hover{background:transparent;color:var(--ink);border-color:var(--ink)}
 .low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:14px}
@@ -1066,6 +1095,11 @@ function tileOrder(cands, G, bw, bh){
   return fit.concat(cands.filter(c => !faced.includes(c)), faced.filter(c => !fit.includes(c)));
 }
 function aim(img, x, bw, bh, at){
+  if (x.hers) {       // a starter photo Nicole framed by hand (her v34, section 4): her object-position, her zoom, from that same point
+    const o = `${x.hers.x}% ${x.hers.y}%`;
+    img.style.objectPosition = o; img.style.transformOrigin = o; img.style.transform = `scale(${x.hers.z})`;
+    img.dataset.faces = ''; img.dataset.hers = '1'; return;
+  }
   const {fc, cx, cy, px, py, dw, dh} = framing(x, bw, bh, at);
   img.style.objectPosition = `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
   img.style.transformOrigin = `${(cx * dw - px * (dw - bw)).toFixed(0)}px ${(cy * dh - py * (dh - bh)).toFixed(0)}px`;
@@ -1075,6 +1109,7 @@ function aim(img, x, bw, bh, at){
 const photoUrl = (kit, p) => '/kit-photo?kit=' + encodeURIComponent(kit) + '&n=' + p.n + '&size=l&v=' + encodeURIComponent(p.v || '');
 // a brand-new Assistant's sample photos (samples.py): by file name only, from the plugin's own samples folder
 const SAMPLES = F.samples || null;
+const HERS = (SAMPLES && SAMPLES.framing) || {};        // {name: {x, y, z}}: the photos she framed herself
 const sampleUrl = name => '/home-sample?name=' + encodeURIComponent(name);
 let SFACES = null;
 const sampleFaces = () => SFACES || (SFACES = live
@@ -1103,13 +1138,13 @@ function put(im, x, box, at){
 
 /* the hello: one photo, a new one every few seconds (reduced motion: the first one stays) */
 async function startHello(box){
-  const P = SAMPLES ? (SAMPLES.hello || []).map(nm => ({kit: '', n: nm, u: sampleUrl(nm), f: {}}))
+  const P = SAMPLES ? (SAMPLES.hello || []).map(nm => ({kit: '', n: nm, u: sampleUrl(nm), f: {}, hers: HERS[nm] || null}))
     : (F.hello_photos || []).map(p => ({kit: p.kit, n: p.n, u: photoUrl(p.kit, p), f: {}}));
   box.dataset.photos = String(P.length);
   if (!P.length || !live) return;
   const bg = box.querySelector('.bgs'), A = bg.children[0], B = bg.children[1];
   const kits = [...new Set(P.map(x => x.kit))];
-  const asks = SAMPLES ? [sampleFaces().then(G => { P.forEach(x => { if (G[x.n]) x.f = G[x.n]; }); })]
+  const asks = SAMPLES ? (P.every(x => x.hers) ? [] : [sampleFaces().then(G => { P.forEach(x => { if (G[x.n]) x.f = G[x.n]; }); })])
     : kits.map(k => facesOf(k, P.filter(x => x.kit === k).map(x => x.n)).then(G => { P.filter(x => x.kit === k).forEach(x => { if (G[x.n]) x.f = G[x.n]; }); }));
   await soon(Promise.all(asks), 900);                       // a brand-new shoot's faces may take a moment: start anyway
   let i = 0, ok = false;
@@ -1135,19 +1170,20 @@ async function startHello(box){
 /* the four tiles: a photo from a different shoot each, the first one whose faces sit above the word (v31 section 7) */
 async function startTiles(){
   const T = SAMPLES ? (SAMPLES.tiles || []).map(ns => ({kit: '', sample: true, cands: (ns || []).map(nm => ({n: nm}))})) : (F.tiles || []);
-  const facesFor = t => t.sample ? sampleFaces() : facesOf(t.kit, t.cands.map(c => c.n));
+  const facesFor = t => t.sample ? (t.cands.every(c => HERS[c.n]) ? Promise.resolve({}) : sampleFaces()) : facesOf(t.kit, t.cands.map(c => c.n));
   const urlFor = (t, c) => t.sample ? sampleUrl(c.n) : photoUrl(t.kit, c);
   document.querySelectorAll('#tiles .tl').forEach(async (el, i) => {
     const t = T[i]; if (!t || !t.cands || !t.cands.length || !live) return;
     const im = el.querySelector('img');
     const G = await soon(facesFor(t), 2500) || {};
-    const order = tileOrder(t.cands, G, el.clientWidth, el.clientHeight);
-    for (const c of order) { if (await put(im, {kit: t.kit, n: c.n, u: urlFor(t, c), f: G[c.n] || {}}, el, TILE_AT)) { if (t.sample) sampleShown(); return; } }
+    // a tile whose first photo she framed herself shows that one, as she framed it (no faces guess)
+    const order = (t.sample && HERS[t.cands[0].n]) ? t.cands : tileOrder(t.cands, G, el.clientWidth, el.clientHeight);
+    for (const c of order) { if (await put(im, {kit: t.kit, n: c.n, u: urlFor(t, c), f: G[c.n] || {}, hers: t.sample ? (HERS[c.n] || null) : null}, el, TILE_AT)) { if (t.sample) sampleShown(); return; } }
     im.removeAttribute('src');
   });
   let rsz = 0; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => document.querySelectorAll('#tiles .tl img[src]').forEach(im => {
     const el = im.closest('.tl'), t = T[[...el.parentNode.children].indexOf(el)]; if (!t) return;
-    facesFor(t).then(G => aim(im, {f: G[im.dataset.n] || {}, nw: im.naturalWidth, nh: im.naturalHeight}, el.clientWidth, el.clientHeight, TILE_AT)); }), 250); });
+    facesFor(t).then(G => aim(im, {f: G[im.dataset.n] || {}, nw: im.naturalWidth, nh: im.naturalHeight, hers: t.sample ? (HERS[im.dataset.n] || null) : null}, el.clientWidth, el.clientHeight, TILE_AT)); }), 250); });
 }
 """
 
@@ -1182,8 +1218,9 @@ document.querySelectorAll('.now img, .fan img, .stack img').forEach(im => { cons
   document.addEventListener('click', e => { if (!e.target.closest('#rcM') && !e.target.closest('#rcX')) open(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { open(false); x.focus(); } });
 })();
-// The four tiles are shortcuts (Nicole's v30, section 4): a press asks which shoot, then goes straight to that shoot's
-// page (the reel page, the carousel designer, the stories designer, the words page). "+ A new shoot" picks a folder,
+// Three of the four tiles are shortcuts (Nicole's v30, section 4): a press asks which shoot, then goes straight to that
+// shoot's page (the reel page, the carousel designer, the stories designer). The fourth, Post kits (her v34), is a
+// plain link to the post kits screen. (The box can still ask for captions; no tile opens it that way since v34.) "+ A new shoot" picks a folder,
 // the Assistant makes its post kit, and the page lands where the tile was going. Every word is drawn as text.
 const MK = (function(){
   const box = $('mk'); if (!box) return null;
@@ -1316,7 +1353,7 @@ const MK = (function(){
   box.addEventListener('click', e => { if (e.target === box) close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); close(); } });
   $('mkF').addEventListener('input', draw);
-  document.querySelectorAll('#tiles .tl').forEach(t => t.addEventListener('click', e => {
+  document.querySelectorAll('#tiles .tl[data-make]').forEach(t => t.addEventListener('click', e => {     // (Post kits has no data-make: its press is its link)
     if (!live || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;     // a saved copy, or a new tab: the plain link
     e.preventDefault(); open(t.dataset.make, t); }));
   return {open, close};
@@ -1428,7 +1465,13 @@ def _parts(parts):
 
 # The four tiles (her section 4): which kind each one makes. A press opens "Create a reel: which shoot?" (make_box and
 # the page's script); the post kits screen stays the plain link (a saved copy of the page, a new tab).
-TILES = (("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"), ("captions", "t_captions"))
+# Since her v34 (Nov 30) the fourth is Post kits: no "which shoot?", it opens the post kits screen itself (where the
+# See all my post kits button went), so it carries no data-make and its press is a plain link.
+TILES = (("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"), ("", "t_kits"))
+# What a press on Post kits is kept as. Ours to confirm: "posts", as the button it replaces was (so the chat may
+# still treat it as "someone looking at their post kits"); "tile" would keep the chat quiet about it, as the other
+# three tiles are.
+TILE_KITS_ITEM = "posts"
 
 
 def make_box():
@@ -1472,22 +1515,21 @@ def page_html(query="", start=False):
     h = f.get("hello") or {}
     greet = _parts(h.get("greeting_parts")) if h.get("greeting_parts") else e(h.get("greeting") or W("hello_plain"))
     line = _parts(h.get("line_parts")) if h.get("line_parts") else e(h.get("line") or "")
-    if h.get("only") and line:
-        # the very first hello (Nicole, Nov 22): her one line alone, as the heading, nothing stacked over it
-        greet, line = line, ""
+    # (the first hello, her v34: her two lines, "Hi! I'm your Assistant." as the heading and the line under it, are
+    # the greeting and the line of an "only" hello, drawn like any other; data-only marks it)
     hello = (f"<section class='hello' id='hello' data-group='{e(str(h.get('group') or ''), quote=True)}'{' data-only=1' if h.get('only') else ''}>"
              f"<div class='bgs' aria-hidden='true'><img alt=''><img alt=''></div>"
              f"<div class='tx'><h2 id='hi'>{greet}</h2>{f'<p>{line}</p>' if line else ''}</div>"
              + (f"<p class='samplenote' id='sampleNote' hidden>{e(f['samples']['note'])}</p>" if f.get("samples") else "")
              + "</section>")
-    # Turn your shoots into posts, the four tiles, and the one button (no "Newest" box: her section 2)
-    kits_btn = W("s3_see") if (f.get("kits") or f.get("newest")) else W("s3_create")
+    # Turn your shoots into posts and the four tiles (her v34: no Captions, Post kits fourth, no button under them)
     tiles = "".join(
-        f"<a class='tl' href='/make-posts' data-make='{make}' data-item='tile' aria-label='{e(W('t_aria').format(word=W(key)), quote=True)}'>"
-        f"<img alt=''><b>{e(W(key))}</b></a>" for make, key in TILES)
+        (f"<a class='tl' href='/make-posts' data-make='{make}' data-item='tile' aria-label='{e(W('t_aria').format(word=W(key)), quote=True)}'>"
+         if make else
+         f"<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='{TILE_KITS_ITEM}' aria-label='{e(W('t_kits_aria').format(word=W(key)), quote=True)}'>")
+        + f"<img alt=''><b>{e(W(key))}</b></a>" for make, key in TILES)
     big = (f"<section id='s3'><h1 class='big'>{W('s3_n')}</h1><p class='sub'>{e(W('s3_p'))}</p>"
-           f"<div class='tiles' id='tiles'>{tiles}</div>"
-           f"<div class='go-row'><a class='btn solid' id='kitsBtn' data-item='posts' href='/make-posts'>{e(kits_btn)}</a></div></section>")
+           f"<div class='tiles' id='tiles'>{tiles}</div></section>")
     # My posting queue on the left, with the last three posts of their grid; Back up a card and My editing queue
     # stacked on the right (hers: "That looks so good. I love that.")
     grid = f.get("grid") or []
@@ -1531,7 +1573,7 @@ def page_html(query="", start=False):
     # what the page's script draws from: kit folder NAMES and photo numbers only (never a path, never markup)
     sm = f.get("samples") or None
     data = {"hello_photos": f.get("hello_photos") or [], "tiles": f.get("tiles") or [],
-            "samples": {"hello": sm["hello"], "tiles": sm["tiles"]} if sm else None}
+            "samples": {"hello": sm["hello"], "tiles": sm["tiles"], "framing": sm.get("framing") or {}} if sm else None}
     words = dict(home_base.WORDS)
     words.update(home_base.OUR_WORDS)
     words.update({"rc_didnt": W("rc_didnt")})

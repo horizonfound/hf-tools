@@ -20,7 +20,8 @@ When each can show (her by-when groups):
             monday, friday   only that day; weekend   Friday to Sunday (hers: "Hope your weekend is a good one")
             anyday   any day; morningline before noon; eveningline from 5
             warm     any day, for anyone
-            first    only before any shoot (no post kit and no backup): then the line is always one of these
+            first    never drawn since her v34: before any shoot (no post kit and no backup) the hello is her
+                     two first lines, kept in this file (see "The first hello" below)
             away     only when the last visit was 14 days ago or more
             later    left out (her note allows it: they need counts we do not keep yet)
   {name}   their name from the Brand Homebase (what the home page's hello already uses, wrapped.gather "me");
@@ -34,11 +35,13 @@ Ours, where her rules are silent (each a draft for Dustin and Nicole):
   * before any shoot, no greeting that says "back" or "again" (nobody has been here before);
   * never the same greeting or the same line twice running (and the last few are passed over while others fit).
 
-The very first hello (Nicole, Nov 22: "when they first log in everyones should say this only Hi! I'm your
-Assistant, and I'm so glad you're here."): before any shoot, and when the page has never greeted them (no visit kept
-in home-hello.json), the page shows ONLY that one line of hers (FIRST_ONLY), with no greeting over it, whatever
-their name; the answer says "only": true and its greeting is empty. It is kept for its 3 hours like any hello; after
-that the hello works as before.
+The first hello (Nicole's v34, Nov 30, section 1: "every single one should say, 'Hi, I'm your assistant. I'm so glad
+you're here. I can't wait to get started with you.'"): before any shoot, the hello is her two lines for everyone,
+whatever their name: the heading FIRST_HEADING and, under it, FIRST_LINE. They replace both lines of her "first"
+group (her file is untouched, byte for byte; the two lines live here, as the Nov 22 first-only line did), so before
+any shoot no other greeting or line is ever drawn (FIRST_FOR_EVERY_HELLO). The answer says "only": true, its
+greeting is the heading and its line the line under it. It is kept for its 3 hours like any hello, and it stops
+the moment a first shoot exists.
 
 The same hello is kept for 3 hours (KEEP_HOURS) in ~/.studio/home-hello.json, written whole, the version before
 kept as home-hello.prev.json, so reloading the page keeps it; it is chosen again sooner when a post kit that was
@@ -89,9 +92,15 @@ WEIGHTS = {"newest": 4, "newest_new": 12, "top": 1, "photos": 1.5, "shoots": 1, 
            "posted": 0.7, "hours": 0.8, "week": 2, "week1": 1.5, "warm": 3, "monday": 1, "friday": 1, "weekend": 0.6,
            "anyday": 0.4, "morningline": 0.5, "eveningline": 0.6, "away": 6, "first": 1}
 
-# The one line the very first hello says, alone (Nicole, Nov 22): found among her "first" lines by these words, so
-# the text shown is always hers exactly as she sent it (curly apostrophes and all).
-FIRST_ONLY_HAS = "so glad you"
+# The first hello, in two lines, for everyone (Nicole's v34, Nov 30, section 1; her screenshots 01 and 02): the big
+# line and the small line under it, her words whole, with her file's curly apostrophes. They replace both lines of
+# her "first" group, which are never drawn again (the file itself stays byte for byte hers).
+FIRST_HEADING = "Hi! I’m your Assistant."
+FIRST_LINE = "I’m so glad you’re here. I can’t wait to get started with you."
+# Ours to confirm: "it replaces both first lines" is read as EVERY hello before any shoot (the first visit and each
+# one after it, until a first shoot exists), since those two lines were all that could show then. False: only the
+# very first visit gets the two lines, and later visits before a shoot get a greeting over a "warm" line.
+FIRST_FOR_EVERY_HELLO = True
 
 KIND_WORDS = {"reel": "reel", "carousel": "carousel", "single": "post", "story": "stories", "stories": "stories"}
 
@@ -248,9 +257,8 @@ def line_pool(facts, now, away=False, new_kit=None):
         for t, s in out:
             pool.append((w / len(out), key, t, s))
 
-    if not facts["any_shoot"]:
-        add("first")
-        return pool
+    if not facts["any_shoot"] and FIRST_FOR_EVERY_HELLO:
+        return pool                         # before any shoot the hello is her two lines (pick), never a line from here
     if away:
         add("away")
     if facts["kits"]:
@@ -376,7 +384,7 @@ def save_state(d):
 
 def _answer(chosen, facts, now, kept):
     """What the page gets, filled from today's facts (a number that moved is refilled), or None if it can't be."""
-    g = ("", []) if chosen.get("only") else fill(chosen["greeting_t"], facts, now, {})
+    g = fill(chosen["greeting_t"], facts, now, {})
     ln = fill(chosen["line_t"], facts, now, chosen.get("slots") or {})
     if not g or not ln:
         return None
@@ -388,24 +396,25 @@ def _answer(chosen, facts, now, kept):
             "kept": kept, "only": bool(chosen.get("only"))}
 
 
-def first_only_line():
-    """Her one line for the very first hello, exactly as she sent it (no {name} in it), or None."""
-    for t in lines().get("first", []):
-        if FIRST_ONLY_HAS in t and "{" not in t:
-            return t
-    return None
+def first_hello(facts, st):
+    """Whether the hello is her two first lines now: no shoot yet (and, with FIRST_FOR_EVERY_HELLO off, only when
+    the page has never greeted them: no visit kept)."""
+    if facts.get("any_shoot"):
+        return False
+    return FIRST_FOR_EVERY_HELLO or (not st.get("last_visit") and not st.get("chosen"))
 
 
-def first_ever(facts, st):
-    """The very first hello: no shoot yet, and the page has never greeted them (no visit kept)."""
-    return not facts.get("any_shoot") and not st.get("last_visit") and not st.get("chosen")
+def _first_chosen(now):
+    return {"only": True, "greeting_group": "first", "greeting_t": FIRST_HEADING, "group": "first", "line_t": FIRST_LINE,
+            "slots": {}, "away": False, "at": _iso(now)}
 
 
 def _still_true(chosen, facts, now):
     """The kept hello's greeting and line are still among what can be said now (with the same shoot)."""
     away = bool(chosen.get("away"))
-    if chosen.get("only"):                 # the very first hello: true for its 3 hours while there is no shoot yet
-        return not facts.get("any_shoot") and chosen.get("line_t") == first_only_line()
+    if chosen.get("only"):                 # the first hello: true for its 3 hours while there is no shoot yet
+        # (a hello kept by a version before v34 has the older one line: it is not this one, so it is chosen again)
+        return not facts.get("any_shoot") and chosen.get("greeting_t") == FIRST_HEADING and chosen.get("line_t") == FIRST_LINE
     if (chosen.get("greeting_group"), chosen.get("greeting_t")) not in greetings(facts, now, away):
         return False
     slots = chosen.get("slots") or {}
@@ -481,17 +490,17 @@ def pick(now=None, rng=None, facts=None, fresh=False, write=True):
             newest = facts["kits"][0]["folder"] if facts["kits"] else None
             new_kit = newest if newest and newest in new_kits else None
             recent = st.get("recent") if isinstance(st.get("recent"), dict) else {}
-            only = first_only_line() if first_ever(facts, st) else None
-            if only:
-                chosen = {"only": True, "greeting_group": "", "greeting_t": "", "group": "first", "line_t": only,
-                          "slots": {}, "away": False, "at": _iso(now)}
+            first = first_hello(facts, st)
+            if first:
+                chosen = _first_chosen(now)
             else:
                 chosen = choose(facts, now, rng, away=away, new_kit=new_kit, recent=recent)
             if chosen is None:
                 return None
             out = _answer(chosen, facts, now, kept=False)
-            recent = {"greetings": (list(recent.get("greetings") or []) + ([chosen["greeting_t"]] if chosen["greeting_t"] else []))[-RECENT:],
-                      "lines": (list(recent.get("lines") or []) + [chosen["line_t"]])[-RECENT:]}
+            if not first:               # her two first lines are no greeting and no line of the pools: never "said lately"
+                recent = {"greetings": (list(recent.get("greetings") or []) + ([chosen["greeting_t"]] if chosen["greeting_t"] else []))[-RECENT:],
+                          "lines": (list(recent.get("lines") or []) + [chosen["line_t"]])[-RECENT:]}
             st["recent"] = recent
             st["kits_seen"] = list(facts.get("kits_seen") or [])
         st["chosen"] = chosen

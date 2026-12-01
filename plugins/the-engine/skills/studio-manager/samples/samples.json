@@ -1,0 +1,47 @@
+{
+ "_why": "Practice copy (Nov 30): Nicole's own home photos from her 'full fashion' tryout look, each framed where she set it.",
+ "hello": [
+  "01 header.jpg"
+ ],
+ "tiles": [
+  [
+   "02 reels.jpg"
+  ],
+  [
+   "03 carousels.jpg"
+  ],
+  [
+   "04 stories.jpg"
+  ],
+  [
+   "05 post kits.jpg"
+  ]
+ ],
+ "framing": {
+  "01 header.jpg": {
+   "x": 50,
+   "y": 18.45,
+   "z": 1
+  },
+  "02 reels.jpg": {
+   "x": 27.55,
+   "y": 75.75,
+   "z": 1.66
+  },
+  "03 carousels.jpg": {
+   "x": 65.53,
+   "y": 43.26,
+   "z": 1
+  },
+  "04 stories.jpg": {
+   "x": 50,
+   "y": 61.66,
+   "z": 1
+  },
+  "05 post kits.jpg": {
+   "x": 23.85,
+   "y": 100,
+   "z": 1.03
+  }
+ }
+}

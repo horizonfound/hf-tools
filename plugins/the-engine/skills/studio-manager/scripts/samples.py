@@ -5,7 +5,16 @@ A few photos Nicole chooses ship in the plugin's `samples` folder (beside `scrip
 first post kit exists, the home page's hello and its four tiles show them, with the line "Sample photos. Yours
 show up here after your first shoot." Once a first post kit exists they disappear on their own. They are never a
 kit, so they count in nothing (the numbers, the recap, the hello's facts, the posting queue), and no other page
-asks for them. With the folder empty (as it ships until Nicole chooses), the grey placeholders stay.
+asks for them. With the folder empty, the grey placeholders stay.
+
+Since her v34 (Nov 30, section 4) the folder ships her five starter photos and her `samples.json`, which says which
+photo goes where and how each is framed BY HER HAND: "hello" (the hello's photos), "tiles" (one list of photos for
+each of the four tiles, in the tiles' order) and "framing" ({name: {x, y, z}}: x and y the object-position in %, z
+the zoom, the transform-origin at the same x% y%). A photo she framed is drawn exactly so, never by the faces
+guess and the 1.22 zoom. Her file is read whole and trusted for nothing: a name that is not a photo in the folder
+is left out, a number out of range drops that photo's framing (the faces guess takes over for it), and with no
+samples.json (or one that can't be read) the photos are laid out as v30 did (wide ones on the hello, the rest
+taking turns on the tiles).
 
     GET /home-sample?name=<file name>   one sample photo, by its exact file name in the folder (never a path)
     GET /home-sample-faces              {ok, faces: {name: {w, h, faces}}} where the faces are in each sample
@@ -36,6 +45,10 @@ HELLO_MOST = 8
 HELLO_FEW = 3
 TILES = 4
 TILE_CANDS = 6
+LAYOUT = "samples.json"     # her own file in the folder: which photo goes where, and her framing of each (v34)
+LAYOUT_BIGGEST = 20_000
+FRAME_XY = (0.0, 100.0)     # object-position, in % (hers)
+FRAME_Z = (1.0, 4.0)        # the zoom (hers: 1 to 1.66 on her five)
 
 # Hers (UPDATE-v30 section 6: "for example"), used whole.
 WORDS = {"note": "Sample photos. Yours show up here after your first shoot."}
@@ -123,12 +136,55 @@ def no_kit_yet():
         return False
 
 
+def _num(v, lo, hi):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def layout():
+    """Her samples.json, checked: {"hello": [names], "tiles": [[names] x TILES], "framing": {name: {x, y, z}}} with
+    only names that are photos in the folder right now, or None when there is no such file or it says nothing
+    usable (then the photos are laid out as v30 did). Read only; a link is never followed."""
+    names = [n for n, _ in listed()]
+    if not names:
+        return None
+    try:
+        p = folder() / LAYOUT
+        st = os.lstat(p)
+        if not stat_mod.S_ISREG(st.st_mode) or st.st_size > LAYOUT_BIGGEST:
+            return None
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    have = set(names)
+    ok = lambda v: [n for n in (v if isinstance(v, list) else []) if isinstance(n, str) and n in have]  # noqa: E731
+    hello = ok(d.get("hello"))[:HELLO_MOST]
+    raw = d.get("tiles") if isinstance(d.get("tiles"), list) else []
+    tiles = [ok(t)[:TILE_CANDS] for t in raw[:TILES]]
+    tiles += [[] for _ in range(TILES - len(tiles))]
+    if not hello and not any(tiles):
+        return None
+    framing = {}
+    for n, fr in (d.get("framing") if isinstance(d.get("framing"), dict) else {}).items():
+        if n not in have or not isinstance(fr, dict):
+            continue
+        x, y, z = _num(fr.get("x"), *FRAME_XY), _num(fr.get("y"), *FRAME_XY), _num(fr.get("z", 1), *FRAME_Z)
+        if None not in (x, y, z):
+            framing[n] = {"x": x, "y": y, "z": z}
+    return {"hello": hello, "tiles": tiles, "framing": framing}
+
+
 def for_home():
     """What the home page uses: None when it shows no samples (a post kit exists, or the folder has no photos),
-    else {"hello": [names], "tiles": [[names] x 4], "note": words}. Names only, never a path."""
+    else {"hello": [names], "tiles": [[names] x 4], "framing": {name: {x, y, z}}, "note": words}. Names only,
+    never a path. With her samples.json the photos sit where she put them, framed as she framed them (v34)."""
     got = listed()
     if not got or not no_kit_yet():
         return None
+    hers = layout()
+    if hers:
+        return dict(hers, note=WORDS["note"])
     d = folder()
     wide, other = [], []
     for n, st in got:
@@ -147,7 +203,7 @@ def for_home():
     for i in range(TILES):
         cands = rest[i::TILES][:TILE_CANDS] or [rest[i % len(rest)]]
         tiles.append(cands)
-    return {"hello": hello, "tiles": tiles, "note": WORDS["note"]}
+    return {"hello": hello, "tiles": tiles, "framing": {}, "note": WORDS["note"]}
 
 
 def faces():
@@ -232,8 +288,13 @@ def main():
         return 0
     got = listed()
     print(f"{len(got)} sample photo{'' if len(got) == 1 else 's'} in the plugin's samples folder.")
+    hers = layout()
     for n, st in got:
-        print(f"  {n}  ({st.st_size // 1024} KB)")
+        fr = (hers or {}).get("framing", {}).get(n)
+        print(f"  {n}  ({st.st_size // 1024} KB)" + (f"  framed by hand: {fr['x']:g}% {fr['y']:g}%, zoom {fr['z']:g}" if fr else ""))
+    if hers:
+        print("Laid out by samples.json: the hello is " + (", ".join(hers["hello"]) or "nothing") + "; the tiles are "
+              + " | ".join(", ".join(t) or "nothing" for t in hers["tiles"]) + ".")
     print("The home page shows them now." if for_home() else
           "The home page shows them only until the first post kit exists." if got else
           "With none, the home page keeps its grey placeholders.")

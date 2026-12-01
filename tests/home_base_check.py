@@ -917,7 +917,7 @@ def check_home_page(c, w):
     case("home: Turn your shoots into posts, then the three cards by name (her v30)", c.text("#s3 h1") == "Turn your shoots into posts"
          and texts(c, "#s4 .n, .also .n") == ["My posting queue", "Back up a card", "My editing queue"], texts(c, "#s4 .n, .also .n"))
     case("home: the cards are not numbered", c.count(".k") == 0)
-    case("home: See all my post kits under the tiles, and the posting queue's own label", c.text("#kitsBtn") in ("Create your post kits →", "See all my post kits →") and texts(c, "#s4 .lnk2") == ["Open my posting queue →"], texts(c, "#s4 .lnk2"))
+    case("home: Post kits is the fourth tile (her v34: no button under the tiles), and the posting queue's own label", c.text("#kitsTile") == "Post kits" and c.count("#kitsBtn") == 0 and texts(c, "#s4 .lnk2") == ["Open my posting queue →"], texts(c, "#s4 .lnk2"))
     case("home: no shoots and no kits listed on it", c.count(".shoot") == 0 and c.count(".backup") == 0)
     case("home: no page errors", not c.page_errors(), c.page_errors()[:2])
     # the editing queue card and the folder button: what they ask, and where the answer shows
@@ -945,7 +945,7 @@ def check_home_page(c, w):
     case("... and the press is recorded as a backup press", j["clicks"][-1]["item"] == "backup", j["clicks"][-1])
     c.click(".homelink")
     c.wait_for("location.pathname === '/home'", 10)
-    c.click("#kitsBtn")
+    c.click("#kitsTile")
     c.wait_for("location.pathname === '/make-posts'", 10)
     case("home: Back to home comes back, and Turn your shoots into posts opens its own screen", c.js("location.pathname") == "/make-posts")
     c.click(".homelink")
