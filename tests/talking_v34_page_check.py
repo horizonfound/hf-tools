@@ -134,9 +134,10 @@ def run_python(s):
     case("the state says: cut by rule, tight, and which square the circle shows; the old script: none of the first two",
          st["rec"]["cut_by"] == "rule" and st["rec"]["cut"] == RULE_CUT and st["tight"] is True and set(st["circle"]) == {"x", "y", "s"}
          and st_old["rec"]["cut_by"] == "" and st_old["tight"] is False and st_old["rec"]["claude_cut"] is None, (st["rec"]["cut_by"], st["tight"], st["circle"]))
-    # words 2-3 ("hello there."): from 0.36-0.08 = 0.28 to where the voice stops, 0.85+0.14 = 0.99 (not 1.60+): 0.71 s
-    case("the tight reel's first clip ends where the voice stops (0.99 s into the video, not 1.65), and the next starts at its own word",
-         [(p["from"], p["to"]) for p in st["pieces"]] == [(0.28, 0.99), (1.62, 2.54)], st["pieces"])
+    # words 2-3 ("hello there."): from 0.36-0.08 = 0.28 to where the voice stops, 0.85+0.14 = 0.99, and 0.06 more
+    # (QUIET_PAD: an end the sound moved keeps a little more, since the review of Nov 30) = 1.05 (not 1.60+): 0.77 s
+    case("the tight reel's first clip ends where the voice stops (1.05 s into the video, not 1.65), and the next starts at its own word",
+         [(p["from"], p["to"]) for p in st["pieces"]] == [(0.28, 1.05), (1.62, 2.54)], st["pieces"])
     # Edit my video on the other video, whose script is there and was never cut: no job runs, and it is cut by rule
     keys = {v["name"]: v["key"] for v in st["videos"]}
     code, ans = s.post("/talking-start", {"kit": KIT, "video": keys[OTHER]})
@@ -376,8 +377,8 @@ def run_page(c, s):
     save_js({"shots": [], "cut": [[0, 1], [4, 4]]})        # "It" is cut too: the cut word right after the stretched "there."
     c.wait_for("document.querySelectorAll('#tlClips .tl-clip').length === 2", 10)
     ps = s.state(KIT)["pieces"]
-    case("the clip that ends on the stretched word ends where the voice stops (0.99), and on the timeline it is that long (0.71 s), not 1.3",
-         [(p["from"], p["to"]) for p in ps] == [(0.28, 0.99), (1.82, 2.54)] and c.js("window.Talk.ST.tight") is True, ps)
+    case("the clip that ends on the stretched word ends where the voice stops (1.05), and on the timeline it is that long (0.77 s), not 1.3",
+         [(p["from"], p["to"]) for p in ps] == [(0.28, 1.05), (1.82, 2.54)] and c.js("window.Talk.ST.tight") is True, ps)
     pps = c.js("window.Talk.tl().pps")
     r = c.rect('#tlClips .tl-clip[data-w="2"] .tl-clip-h.r')
     end_x = c.js("window.__tlx(%r)" % (ps[0]["at"] + ps[0]["dur"]))
@@ -385,7 +386,7 @@ def run_page(c, s):
     c.drag((r["cx"], r["cy"]), (end_x + 0.3 * pps, r["cy"]), steps=6, check=False)
     moved(was)
     # "It" starts at 1.70, 0.10 s past the END of "there."'s own time (1.60): a drag of 0.3 s reaches it, as it always
-    # would have. Measured from where the voice stops (0.99) it would have taken 0.71 s of dragging.
+    # would have. Measured from where the voice stops (1.05) it would have taken 0.65 s of dragging.
     case("drag that clip's end OUT by 0.3 s: the cut word beside it comes back, the reach measured from the word's own time (not from where the voice stops)",
          rec()["cut"] == [[0, 1]] and toast() == W["brought_back"].replace("{words}", "It"), (rec()["cut"], toast()))
     c.wait_for("document.querySelectorAll('#tlClips .tl-clip').length === 2", 10)

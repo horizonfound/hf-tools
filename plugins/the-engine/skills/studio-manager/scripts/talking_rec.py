@@ -34,6 +34,8 @@ for <shoot>": cut first, then this):
     python3 talking_rec.py status "<shoot>"                where this shoot's talking reel stands, in a few lines
     python3 talking_rec.py listen "<shoot>"                for a reel whose script was made before Nov 30: measure
                                                            its sound now and close its pauses by it, the edit kept
+    python3 talking_rec.py listen "<shoot>" --off          the way back: the pauses the sound closed play again
+                                                           (the word times alone); stays off until listen is run again
 
 When they say "set up talking reels" (the page tells them to when a Mac needs it):
     python3 talking_rec.py setup --check                   where turning talking into words stands on this computer:
@@ -156,7 +158,8 @@ EDIT_FIELDS = ("cut", "claude_cut", "claude_why", "splits", "speeds", "zooms", "
 # "cut_by": "rule" while the cut on the record is the first cut the Assistant made by rule when the script was
 # made (her v33, section 2); gone once the chat's finer cut is saved. "tight": true when this edit's pauses are
 # closed by the sound (her v34, section 5); only ever set with a first cut or by `listen`, so an edit made before
-# Nov 30 is worked out as it always was.
+# Nov 30 is worked out as it always was. "tight": false is `listen --off` (the way back): it stays false through
+# a later first cut, until `listen` is run again or the edit is started afresh.
 FIRST_CUT = True                          # the switch: the Assistant cuts by rule the moment a script is made
 KEPT_WHEN_REPLACED = ("cut", "shots", "zooms", "splits", "speeds", "fixes")
 FIX_MOST = 80                             # hers: the fix box's maxlength
@@ -554,7 +557,7 @@ def first_cut_now(rec, entry):
     cut, why = eng.first_cut(entry["words"], entry.get("sentences") or None)
     rec["cut"], rec["claude_cut"], rec["claude_why"] = cut, [list(c) for c in cut], why
     rec["cut_by"] = eng.BY_RULE
-    if isinstance(entry.get("quiet"), list):
+    if isinstance(entry.get("quiet"), list) and rec.get("tight") is not False:    # False: `listen --off` said so
         rec["tight"] = True
     return True
 
@@ -1028,6 +1031,8 @@ def _ready(rec, j):
     rec["words_of"] = words_id(rec.get("video_key"), rec.get("words"))
     rec["status"], rec["step"], rec["problem"] = "ready", "", ""
     rec.setdefault("captions", True)
+    first_cut_now(rec, rec)                       # the job's own save would have cut it (her v33: every time); the
+    #                                               words, sentences and measured quiet are joined on to rec here
 
 
 def _stopped(rec, line):
@@ -1747,6 +1752,8 @@ FACES, FACES_PREV, FACES_LOCK = "talking-faces.json", "talking-faces.prev.json",
 FACE_TIMES = (0.2, 0.45, 0.7)             # the stills looked at, as parts of the video's length
 FACE_EDGE = 640                           # the stills' long side
 FACE_WAIT = 3.0                           # how long the look waits for this computer's video turn, then leaves it for next time
+FACE_AGAIN = 60.0                         # after finding the turn taken, a save from the page does not wait for it again for this long
+_FACE_BUSY = {}                           # (kit, video) -> when the turn was last found taken, in this process (the page server)
 
 
 def _faces_file(kit):
@@ -1766,10 +1773,13 @@ def face_known(kit, name, key):
     return e if isinstance(e, dict) and e.get("key") == key and key else None
 
 
-def look_for_face(kit, name=None, wait=FACE_WAIT):
+def look_for_face(kit, name=None, wait=FACE_WAIT, patient=True):
     """Look for the face in the record's talking video (or `name`), once. Returns what is known afterwards (see
     face_known), or None when it could not be looked at just now (the video gone, or this computer's video turn
-    taken: tried again the next time a circle is asked for). Never raises; the video is only read."""
+    taken: tried again the next time a circle is asked for). Never raises; the video is only read.
+    `patient=False` (a save the page is waiting on): when the turn was found taken less than FACE_AGAIN ago, it
+    is not waited for again; a long video job would otherwise hold up every drag of the circle by FACE_WAIT
+    (the review of Nov 30). Make it in CapCut and `place` always wait their turn."""
     kit = Path(kit)
     work = None
     try:
@@ -1782,6 +1792,9 @@ def look_for_face(kit, name=None, wait=FACE_WAIT):
         known = face_known(kit, talk["name"], key)
         if known is not None:
             return known
+        mark = (str(kit), talk["name"])
+        if not patient and time.time() - _FACE_BUSY.get(mark, 0.0) < FACE_AGAIN:
+            return None                                    # the turn was taken a moment ago: not waited for again yet
         face = None
         vm = _vm()
         length = _fnum(f.get("length"))
@@ -1789,7 +1802,9 @@ def look_for_face(kit, name=None, wait=FACE_WAIT):
         work.mkdir(parents=True, exist_ok=True)
         r = vm.stills(talk["path"], [length * t for t in FACE_TIMES], work, name="face", edge=FACE_EDGE, f=f, wait=wait)
         if not r.get("ok") and r.get("state") == "busy":
+            _FACE_BUSY[mark] = time.time()
             return None                                    # another video job has the turn: next time
+        _FACE_BUSY.pop(mark, None)
         files = [x["file"] for x in (r.get("stills") or []) if isinstance(x, dict) and x.get("file")] if r.get("ok") else []
         files = [str(Path(r["folder"]) / Path(x).name) if not os.path.isabs(str(x)) else str(x) for x in files]
         if files:
@@ -2277,7 +2292,7 @@ def save_from_page(kit, body):
     try:
         change(kit, fn, src={"page": page, "base": base})
         if has_circle(sent.get("shots")) and not result.get("newer"):
-            look_for_face(kit)                             # once per video; never raises (her v34, section 6)
+            look_for_face(kit, patient=False)              # once per video; never raises (her v34, section 6)
     except (Refused, TypeError, ValueError, KeyError, AttributeError, ArithmeticError):
         return _bad()                                      # nothing was written
     except Busy:
@@ -2581,19 +2596,38 @@ def cmd_photos(kit, reel=None):
 # close by the sound too, with the edit (cuts, photos, videos) kept exactly as it is.
 LISTEN_NO = "I couldn't measure the sound of that video, so nothing was changed."
 LISTEN_ALREADY = "This talking reel's pauses are already closed by the sound. Nothing to do."
+LISTEN_OFF_ALREADY = "This talking reel's pauses are not closed by the sound. Nothing to do."
 
 
-def cmd_listen(kit, reel=None):
+def cmd_listen(kit, reel=None, off=False):
     """`listen`: close this talking reel's pauses by the sound (her v34, section 5), for a reel whose script was
     made before that existed. The video's sound is measured once (kept with its words; the words themselves and
     every word number stay as they are), then the reel is marked "tight". Their cuts, photos and videos are not
-    touched; the reel gets shorter by the quiet that no longer plays. A Mac only. Safe to run twice."""
+    touched; the reel gets shorter by the quiet that no longer plays. A Mac only. Safe to run twice.
+    `off` (`listen --off`, the review of Nov 30): the way back. The pauses the sound closed play again, as the
+    word times alone work them out ("tight": false, which stays until `listen` is run again or the edit is
+    started afresh); the measure is kept, and nothing else in the edit changes. Any computer. Safe to run twice."""
     eng = _engine()
     rec = load(kit, reel)
     if not eng._words(rec):
         raise Stop(NO_SCRIPT_SHOW)
     name = rec.get("video")
     before = eng.reel_seconds(eng.pieces(rec))
+    if off:
+        if not eng.is_tight(rec):
+            say(LISTEN_OFF_ALREADY)
+            return 0
+
+        def undo(r):
+            if r.get("tight") is not True:
+                return False
+            r["tight"] = False
+        now = change(kit, undo, reel=reel)
+        after = eng.reel_seconds(eng.pieces(now))
+        say(f"Done: the pauses the sound had closed play again. The reel was {before:.1f} seconds and is {after:.1f}. "
+            "Their cuts, photos and videos are as they were. The page shows it in a few seconds. "
+            "To close them by the sound again: listen, without --off.")
+        return 0
     if eng.is_tight(rec):
         say(LISTEN_ALREADY)
         return 0
@@ -3009,6 +3043,8 @@ def main(argv=None):
             s.add_argument("--replace", action="store_true", help="only after they said yes to replacing theirs")
         s.add_argument("--reel", help="when the shoot has several talking reels: the one this is for, by its name "
                                       "(without it: the one being worked on on the page)")
+        if name == "listen":
+            s.add_argument("--off", action="store_true", help="the way back: the pauses the sound closed play again")
     s = sub.add_parser("setup", help="where turning talking into words stands on this computer, and set it up")
     s.add_argument("--check", action="store_true", help="only say where it stands; set nothing up")
     s = sub.add_parser("job", help="(the Assistant's own) turn a video into words; started by Edit my video")
@@ -3040,7 +3076,7 @@ def main(argv=None):
         if a.cmd == "status":
             return cmd_status(kit, reel)
         if a.cmd == "listen":
-            return cmd_listen(kit, reel)
+            return cmd_listen(kit, reel, off=a.off)
         if a.cmd == "cut":
             n, secs = save_cut(kit, read_json(a.file), a.replace, reel)
             if on_page:

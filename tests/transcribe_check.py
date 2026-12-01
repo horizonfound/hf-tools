@@ -656,9 +656,14 @@ def part_rules():
           err is not None and rec_of(kl).get("status") == "working" and TR.words_for(kl, "t.mov"))
     changed = TR.settle(kl)
     r = TR.load(kl)
-    check("...then the page's next look finishes that save: ready on the new script, no \"I was stopped\" line, the old edit kept in \"replaced\"",
+    # since the review of Nov 30 that save also makes the first cut by rule, as the job's own save would have (her
+    # v33: the Assistant cuts every time); before, the script came back uncut and nothing would ever cut it
+    rule_cut = TR._engine().first_cut(TIDY)[0]
+    check("...then the page's next look finishes that save: ready on the new script, no \"I was stopped\" line, the old edit kept in \"replaced\", "
+          "and the new script cut by rule like any other",
           changed and r.get("status") == "ready" and r.get("problem") == "" and r.get("words") == TIDY and r.get("words_of")
-          and not r.get("cut") and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []), (changed, r.get("status"), r.get("problem"), r.get("cut")))
+          and r.get("cut") == rule_cut and r.get("claude_cut") == rule_cut and (r.get("cut_by") == "rule")
+          and any(x.get("cut") == [[0, 1]] for x in r.get("replaced") or []), (changed, r.get("status"), r.get("problem"), r.get("cut"), rule_cut))
     ko = make_kit("2026-11-04 Old script")
     TR.put_words(ko, "t.mov", KA, WORDS, {"dur": 6.0})
     time.sleep(0.05)

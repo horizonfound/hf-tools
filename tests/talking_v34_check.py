@@ -38,6 +38,12 @@ What it holds:
     the mask's numbers are the crop's; a reel with no circle has no mask and the same tracks as before;
   on a Mac, the job itself (pretend transcriber): the script comes back cut by rule, its sound measured.
 
+  the review of Nov 30, each with a check that fails on the code before it: real words and real openings the rule
+    no longer takes ("85 mm", "the ER", "Ready?", "Try again."); a quiet hidden inside one word's time closes (a
+    breath in the pause, the next word's voice begun early) and sound nobody can place is kept; one loud clap does
+    not move the line; `listen --off` is the way back and stays off; a script whose job missed its last save comes
+    back cut; a busy video turn is waited for once by the page's saves, not every time.
+
 What it never does: touch the real ~/.studio (listed before and after), start the real transcriber, open CapCut,
 read the real CapCut folder, or ask the real face finder.
 
@@ -171,11 +177,15 @@ def engine():
           cut == [[0, 5], [9, 9]] and kept_text(w, cut) == "Hi I'm Nicole and this is the Assistant.", (cut, kept_text(w, cut)))
 
     # "take two" 12 s in: everything before it is the take they threw away; the same words 40 s in are left alone
-    early = said("So the thing about the Assistant is that it. Take two. The Assistant backs up your photos.", step=1.0)
+    early = said("So the Assistant is a thing that it. Take two. The Assistant backs up your photos.", step=1.0)
     cut, _ = T.first_cut(early)
-    check("'Take two.' said in the first half minute: everything up to it goes (the take they threw away)",
-          cut == [[0, 10]] and kept_text(early, cut) == "The Assistant backs up your photos.", cut)
-    late = said("So the thing about the Assistant is that it works. Take two. The Assistant backs up your photos.", step=4.0)
+    check("'Take two.' said in the first half minute, and the talk starts again with the words it opened with ('the Assistant', past the 'So'): "
+          "everything up to it goes (the take they threw away)",
+          cut == [[0, 9]] and kept_text(early, cut) == "The Assistant backs up your photos.", cut)
+    other = said("So the thing about the Assistant is that it. Take two. The Assistant backs up your photos.", step=1.0)
+    check("...but 'Take two.' followed by a take worded differently is left: a rule can't be sure it was thrown away (the chat's cut, or theirs)",
+          T.first_cut(other) == ([], []), T.first_cut(other))
+    late = said("So the Assistant is a thing that it works. Take two. The Assistant backs up your photos.", step=4.0)
     cut, _ = T.first_cut(late)
     check("...the same words past the first half minute (WARMUP_WITHIN) are left alone: a rule can't know they threw 40 seconds away",
           cut == [] and T.WARMUP_WITHIN == 30.0, cut)
@@ -195,6 +205,38 @@ def engine():
         w = said(text)
         cut, _ = T.first_cut(w)
         check(f"{what}: {text!r} -> {cut}", cut == want, cut)
+    # the review of Nov 30: real words and real openings the first rule took
+    for text, what in (
+            ("I shoot most portraits on an 85 mm lens and sometimes a 35 mm.", "'mm' is a lens, not a filler word"),
+            ("I used to work in the ER before photography.", "'ER' is a place, not a filler word"),
+            ("Ready? Here is my favorite trick for golden hour.", "'Ready?' alone may be their hook"),
+            ("Here we go. Three tips for family photos.", "'Here we go.' alone may be their hook"),
+            ("Let's go! Three tips for family photos.", "'Let's go!' alone may be their hook"),
+            ("Is this working? That's what every client asks me about posing.", "'Is this working?' alone may be their hook"),
+            ("Testing. I do a lot of testing with new lenses.", "'Testing.' alone may be their hook"),
+            ("The test. That is what I call the first ten frames.", "'The test.' alone may be their hook"),
+            ("Take two. That is the name of my studio.", "'Take two.' with nothing started again after it"),
+            ("You missed focus on the first frame. Try again. That is the whole secret.", "'Try again.' said as advice"),
+            ("The first session went badly. So we did it again a week later. Do it again. Always reshoot.", "'Do it again.' said as advice"),
+            ("My client cried at her gallery. One more time. She cried again at the album.", "'One more time.' said as part of the story"),
+    ):
+        w = said(text)
+        check(f"not clear, so not cut: {what}: {text!r}", T.first_cut(w) == ([], []), T.first_cut(w))
+    for text, want, what in (
+            ("Testing testing. Ready? Here we go. Three tips for family photos.", [[0, 5]],
+             "'Ready?' and 'Here we go.' go when a clear test stands beside them"),
+            ("Ready? Is this recording? Three tips for family photos.", [[0, 3]], "a 'maybe' before a clear one goes with it"),
+            ("Three tips for family photos. Number one is. Try again. Three tips for family photos and they are easy.", [[0, 9]],
+             "'Try again.' and then the talk's own opening words again: the first take goes"),
+            ("Three tips for you. Let me try that again. Here are my tips.", [[0, 8]], "'Let me try that again.' is clear by itself"),
+            ("Is this thing on? Hello friends.", [[0, 3]], "'Is this thing on?' is clear by itself"),
+    ):
+        w = said(text)
+        cut, why = T.first_cut(w)
+        check(f"clear, so cut: {what}: {text!r} -> {cut}", cut == want and why == ["the warm-up"], (cut, why))
+    check("the lists say which is which, each in one place: 'mm' and 'er' are not filler; the maybes are named apart from the clear ones",
+          "mm" not in T.FILLER and "er" not in T.FILLER and "mmm" not in T.FILLER and T.AGAIN_WORDS == 2
+          and len(T.WARMUP) == 4 and len(T.WARMUP_MAYBE) == 3 and len(T.START_OVER) == 2 and len(T.START_OVER_MAYBE) == 3)
     check("a script that is ONLY a test is not cut to nothing: it would take every word, so it takes none",
           T.first_cut(said("OK this is my test.")) == ([], []) and T.first_cut(said("um uh")) == ([], []))
     check("no words, or words nobody can read: nothing to cut, never an error",
@@ -245,22 +287,64 @@ def engine():
           T.pieces(dict(rec, quiet=quiet)) == T.pieces(rec) and T.pieces(dict(rec, quiet=quiet, tight=False)) == T.pieces(rec)
           and T.pieces(dict(rec, tight=True)) == T.pieces(rec) and T.pieces(dict(rec, tight="yes", quiet=quiet)) == T.pieces(rec)
           and not T.is_tight(dict(rec, tight=True)) and not T.is_tight(dict(rec, quiet=quiet)) and T.is_tight(dict(rec, tight=True, quiet=[])))
-    # Tight: 'computer.' is voiced to 0.90. Piece 1 = words 0-1: from 0, to 0.90+0.14 = 1.04 ('It' starts 1.7 s after the
-    # voice stops, over 0.34, so no half way). Piece 2 = words 2-3: from 2.6-0.08 = 2.52, to 3.3+0.14 = 3.44, at 1.04.
-    # On the reel: 1.04 + 0.92 = 1.96 s; 1.48 s of quiet no longer plays, and 0.14 + 0.08 = 0.22 s of air is left at the cut.
-    tight = [{"from": 0.0, "to": 1.04, "speed": 1.0, "zoom": None, "sentence": 0, "words": [0, 1], "at": 0.0, "dur": 1.04},
-             {"from": 2.52, "to": 3.44, "speed": 1.0, "zoom": None, "sentence": 1, "words": [2, 3], "at": 1.04, "dur": 0.92}]
+    # Tight: 'computer.' is voiced to 0.90. Piece 1 = words 0-1: from 0, to 0.90+0.14 = 1.04, and 0.06 more (QUIET_PAD)
+    # because the sound moved that end: 1.10 ('It' starts 1.7 s after the voice stops, over 0.34, so no half way).
+    # Piece 2 = words 2-3: from 2.6-0.08 = 2.52 (its start is as heard: no more), to 3.3+0.14 = 3.44, at 1.10.
+    # On the reel: 1.10 + 0.92 = 2.02 s; 1.42 s of quiet no longer plays, and 0.20 + 0.08 = 0.28 s of air is left at the cut.
+    tight = [{"from": 0.0, "to": 1.10, "speed": 1.0, "zoom": None, "sentence": 0, "words": [0, 1], "at": 0.0, "dur": 1.10},
+             {"from": 2.52, "to": 3.44, "speed": 1.0, "zoom": None, "sentence": 1, "words": [2, 3], "at": 1.10, "dur": 0.92}]
     got = T.pieces(dict(rec, tight=True, quiet=quiet))
-    check("a tight record: the clip ends where the voice stops (1.04, not 2.55) and the next starts at its own word (2.52): 3.44 s is now 1.96",
-          near(got, tight) and near(T.reel_seconds(got), 1.96), got)
-    # captions, hers on the new pieces: 'computer.' starts at 0.4 and would end with its piece (1.04), but each caption
-    # ends where the next begins: 'It' starts 0.08 into piece 2 (2.6 - 2.52), at 1.04 + 0.08 = 1.12. 'works.' starts at
-    # 1.04 + (2.85 - 2.52) = 1.37 and ends 0.12 past its word: 1.04 + (3.42 - 2.52) = 1.94.
+    check("a tight record: the clip ends where the voice stops (1.10, not 2.55) and the next starts at its own word (2.52): 3.44 s is now 2.02",
+          near(got, tight) and near(T.reel_seconds(got), 2.02) and T.QUIET_PAD == 0.06, got)
+    # captions, hers on the new pieces: 'computer.' starts at 0.4 and would end with its piece (1.10), but each caption
+    # ends where the next begins: 'It' starts 0.08 into piece 2 (2.6 - 2.52), at 1.10 + 0.08 = 1.18. 'works.' starts at
+    # 1.10 + (2.85 - 2.52) = 1.43 and ends 0.12 past its word: 1.10 + (3.42 - 2.52) = 2.00.
     check("...its captions sit on the new pieces, each to the next (hers, on the new times)",
           near(T.captions(dict(rec, tight=True, quiet=quiet)),
-               [{"text": "The", "start": 0.0, "end": 0.4}, {"text": "computer.", "start": 0.4, "end": 1.12},
-                {"text": "It", "start": 1.12, "end": 1.37}, {"text": "works.", "start": 1.37, "end": 1.94}]),
+               [{"text": "The", "start": 0.0, "end": 0.4}, {"text": "computer.", "start": 0.4, "end": 1.18},
+                {"text": "It", "start": 1.18, "end": 1.43}, {"text": "works.", "start": 1.43, "end": 2.0}]),
           T.captions(dict(rec, tight=True, quiet=quiet)))
+    # the review of Nov 30: a quiet hidden INSIDE one word's time. "computer." heard 1.0-2.95, "It" heard 3.0-3.4.
+    def spans(words_, quiet_, **more):
+        r_ = dict({"words": [{"w": w_, "start": a_, "end": b_} for w_, a_, b_ in words_], "sentences": [[0, 0], [1, len(words_) - 1]],
+                   "tight": True, "quiet": quiet_}, **more)
+        return [(p["from"], p["to"], p["words"]) for p in T.pieces(r_)]
+    two_w = [("computer.", 1.0, 2.95), ("It", 3.0, 3.4)]
+    # (a) a breath (30 ms) at 2.50 splits the quiet: voiced() trims only the tail after it (to 2.53), and the 1.0 s
+    # before it used to play. Now: the piece ends 0.20 after the voice stops (1.5 + 0.14 + 0.06 = 1.70); what is left
+    # past the quiet (from 2.5 - 0.14 = 2.36) holds 0.03 s of sound, under NOISE_MOST, and goes with the quiet.
+    got = spans(two_w, [[0.0, 1.0], [1.5, 2.5], [2.53, 3.0], [3.4, 4.0]])
+    check("a breath in the pause no longer keeps the pause open: the clip ends 0.20 after the voice (1.70), and the breath goes with the quiet",
+          near(got, [(0.92, 1.70, [0]), (2.92, 3.54, [1])]) and T.NOISE_MOST == 0.1, got)
+    # (b) the computer ended "computer." at 3.0, 0.2 s after the next word's voice began (2.8): the quiet 1.5-2.8 is in
+    # the middle of the word's time. Now: the piece ends at 1.70, and the 0.2 s of voice goes to the next piece, which
+    # touches it: it starts at 2.8 - 0.14 = 2.66.
+    two_b = [("computer.", 1.0, 3.0), ("It", 3.0, 3.4)]
+    got = spans(two_b, [[0.0, 1.0], [1.5, 2.8], [3.4, 4.0]])
+    check("the next word's voice begun early (inside the stretched word's time) is given to the next clip, and the 1.3 s of quiet between closes",
+          near(got, [(0.92, 1.70, [0]), (2.66, 3.54, [1])]) and T.EARLY_MOST == 0.3, got)
+    r_b = {"words": [{"w": w_, "start": a_, "end": b_} for w_, a_, b_ in two_b], "sentences": [[0, 0], [1, 1]], "tight": True, "quiet": [[0.0, 1.0], [1.5, 2.8], [3.4, 4.0]]}
+    pcs = T.pieces(r_b)
+    check("...the pieces run on from each other on the reel, in order, none over another, and every piece still has its words",
+          near([(p["at"], p["dur"]) for p in pcs], [(0.0, 0.78), (0.78, 0.88)]) and all(p["words"] for p in pcs)
+          and all(a_["to"] <= b_["from"] for a_, b_ in zip(pcs, pcs[1:])), pcs)
+    # real sound on the far side that is no breath and can't be the next word (the next word is cut): nobody can
+    # place it, so that quiet is left to play and nothing they said is dropped
+    got = spans(two_w, [[0.0, 1.0], [1.5, 2.3], [3.4, 4.0]], cut=[[1, 1]])
+    check("sound on both sides of the quiet with no word to say whose it is: the quiet stays, nothing is dropped (when in doubt, keep)",
+          near(got, [(0.92, 3.09, [0])]), got)
+    # a soft word the measure did not hear, sitting in a long quiet between two others: never cut out
+    soft = [("yes", 1.0, 1.3), ("oh", 1.6, 1.8), ("good.", 2.2, 2.6)]
+    got = spans(soft, [[1.3, 2.2]], sentences=[[0, 2]])
+    check("a soft word that sits wholly in a quiet is never cut out by this: it keeps its heard times and its place",
+          [w_ for _a, _b, ws_ in got for w_ in ws_] == [0, 1, 2] and any(a_ <= 1.6 and b_ >= 1.8 for a_, b_, _w in got), got)
+    check("a record that is not tight is untouched by any of it (the same numbers as ever, whatever the quiet list holds)",
+          T.pieces(dict(r_b, tight=False)) == T.pieces({k_: v_ for k_, v_ in r_b.items() if k_ not in ("tight", "quiet")}))
+    # a soft sound at an edge the sound moved: "photos" heard 2.0-2.5, its soft "ph" (2.0-2.15) under the line, so
+    # the quiet runs to 2.15. The start moves to 2.15, and keeps 0.08 + 0.06 before it: 2.01 (never before 2.0 - 0.08).
+    got = spans([("Hello.", 0.5, 0.9), ("photos", 2.0, 2.5)], [[0.0, 0.5], [0.9, 2.15], [2.5, 3.0]])
+    check("an edge the sound moved keeps 0.06 s more than one it did not (a soft first sound is not clipped): 2.15 - 0.14 = 2.01",
+          near(got, [(0.42, 1.04, [0]), (2.01, 2.64, [1])]), got)
     # a pause of 0.4 s (between a third of a second and hers of 0.45): X 0-0.3, Y 0.7-1.0, one sentence
     two = {"words": [{"w": "so", "start": 0.0, "end": 0.3}, {"w": "yes", "start": 0.7, "end": 1.0}], "sentences": [[0, 1]]}
     a, b = T.pieces(two), T.pieces(dict(two, tight=True, quiet=[]))
@@ -271,7 +355,7 @@ def engine():
           len(T.pieces({"words": [{"w": "so", "start": 0.0, "end": 0.3}, {"w": "yes", "start": 0.6, "end": 0.9}], "sentences": [[0, 1]], "tight": True, "quiet": []})) == 1)
     cutrec = dict(rec, tight=True, quiet=quiet, cut=[[2, 3]], shots=[{"a": 0, "b": 1, "ns": [1], "spot": "circle"}])
     check("cuts, stretches and spans work on a tight record as on any other (the stretch covers the one piece left)",
-          near(T.shot_spans(cutrec, T.pieces(cutrec)), [{"at": 0.0, "dur": 1.04}]) and T.shots(cutrec)[0]["spot"] == "circle", T.pieces(cutrec))
+          near(T.shot_spans(cutrec, T.pieces(cutrec)), [{"at": 0.0, "dur": 1.10}]) and T.shots(cutrec)[0]["spot"] == "circle", T.pieces(cutrec))
 
     print("\nwhich square of the video a circle shows (her v34, section 6)")
     # A 1080x1920 video, a face box 30% wide and 20% tall whose top left is at (35%, 25%):
@@ -328,6 +412,15 @@ def sound_part():
     got = sound.quiet_stretches(f)
     check("...and a pause that hisses only 26 dB under the voice is not called quiet (when in doubt nothing closes by the sound)",
           bool(got) and got["quiet"] == [], got)
+    # the review of Nov 30: a talk at -26 dB (0.05) whose last syllable trails off 12 dB lower (0.012), then one
+    # loud clap (0.9) after it. The line follows the TALK (30 dB under 0.05: -56 dB), so the soft syllable is voice
+    # with or without the clap. Before, the clap alone moved the line to -35 dB and the syllable read as quiet.
+    talk = [(1.0, 0.0), (0.3, 0.05), (0.4, 0.012), (1.3, 0.0), (0.4, 0.05), (0.4, 0.0)]
+    a = sound.quiet_stretches(tone_wav(TMP / "trail.wav", talk))
+    b = sound.quiet_stretches(tone_wav(TMP / "clap.wav", talk + [(0.02, 0.9), (0.18, 0.0)]))
+    check("one loud moment (a clap) does not move the line: the soft last syllable is voice either way, and the quiet after it starts at 1.70",
+          bool(a) and bool(b) and near(a["db"], -56.0, 0.11) and near(b["db"], a["db"], 0.11)
+          and near(a["quiet"][1], [1.7, 3.0], 0.011) and near(b["quiet"][1], [1.7, 3.0], 0.011) and sound.QUIET_TALK_PART == 0.95, (a, b))
     f = tone_wav(TMP / "hush.wav", [(0.1, 0.5), (3.0, 0.0)])
     check("a sound that is nearly all quiet gives no measure at all (no measure is better than a wrong one)", sound.quiet_stretches(f) is None)
     f = tone_wav(TMP / "none.wav", [(1.0, 0.0)])
@@ -520,6 +613,84 @@ def record_part():
     else:
         skip("`listen` measuring a real video's sound (a Mac only)")
 
+    print("\nthe way back from what the sound closed, and a script whose job missed its last save (the review of Nov 30)")
+    back_kit = make_kit("2026-11-02 Way back")
+    (back_kit / "Talking").mkdir()
+    shutil.copyfile(str(CLIP), str(back_kit / "Talking" / "back.mp4"))
+    bk = TR._key_of(back_kit / "Talking" / "back.mp4")
+    bq = [[3.1, 3.5], [6.1, 6.5]]                              # two stretched tails: each pause is 0.4 s by the sound
+    TR.put_words(back_kit, "back.mp4", bk, WORDS, info={"dur": 3.0}, more={"quiet": bq, "quiet_db": -35.0}, first_cut=True)
+    brf = back_kit / ".kit" / "talking.json"
+    b0 = json.loads(brf.read_text(encoding="utf-8"))
+    tight_secs = eng.reel_seconds(eng.pieces(TR.load(back_kit)))
+    loose = dict(TR.load(back_kit))
+    loose.pop("tight")
+    loose_secs = eng.reel_seconds(eng.pieces(loose))
+    r = run("listen", "Way back", "--off")
+    b1 = json.loads(brf.read_text(encoding="utf-8"))
+    check("`listen --off` is the way back: the pauses the sound closed play again (the reel is as the word times alone make it), "
+          "the cut and everything else as they were, the measure kept, and it says how long the reel was and is",
+          r.returncode == 0 and r.stdout.startswith(f"Done: the pauses the sound had closed play again. The reel was {tight_secs:.1f} seconds and is {loose_secs:.1f}.")
+          and b0.get("tight") is True and b1.get("tight") is False and b1.get("cut") == b0.get("cut") == RULE_CUT and b1.get("cut_by") == "rule"
+          and tight_secs < loose_secs and near(eng.reel_seconds(eng.pieces(TR.load(back_kit))), loose_secs)
+          and TR.words_for(back_kit, "back.mp4").get("quiet") == bq and TR.state_for_page(back_kit)["tight"] is False, r.stdout + r.stderr)
+    r = run("listen", "Way back", "--off")
+    check("...run again it says there is nothing to do, and writes nothing",
+          r.returncode == 0 and TR.LISTEN_OFF_ALREADY in r.stdout and json.loads(brf.read_text(encoding="utf-8"))["rev"] == b1["rev"], r.stdout)
+    TR.put_words(back_kit, "back.mp4", bk, WORDS, info={"dur": 3.0}, more={"quiet": bq, "quiet_db": -35.0}, first_cut=True)
+    code, _ans = TR.save_from_page(back_kit, {"kit": back_kit.name, "base": TR._rev(json.loads(brf.read_text(encoding="utf-8"))), "page": "testpage5678", "saved": {"cut": []}})
+    TR.put_words(back_kit, "back.mp4", bk, WORDS, info={"dur": 3.0}, more={"quiet": bq, "quiet_db": -35.0}, first_cut=True)
+    b2 = json.loads(brf.read_text(encoding="utf-8"))
+    check("...and it stays off: the job's save run again, and every word brought back on the page, do not close the pauses again",
+          code == 200 and b2.get("tight") is False and b2.get("cut") == [], (code, b2.get("tight"), b2.get("cut")))
+    r = run("listen", "Way back")
+    b3 = json.loads(brf.read_text(encoding="utf-8"))
+    check("`listen` without --off closes them by the sound again (the measure was kept, so nothing is measured: any computer)",
+          r.returncode == 0 and b3.get("tight") is True and b3.get("cut") == [] and "closed by the sound now" in r.stdout, r.stdout + r.stderr)
+    plain_kit_rec = json.loads((old_kit / ".kit" / "talking.json").read_text(encoding="utf-8"))
+    if plain_kit_rec.get("tight") is not True:
+        r = run("listen", "Older reel", "--off")
+        check("`listen --off` on a reel whose pauses were never closed by the sound: nothing to do, nothing written",
+              r.returncode == 0 and TR.LISTEN_OFF_ALREADY in r.stdout
+              and json.loads((old_kit / ".kit" / "talking.json").read_text(encoding="utf-8")) == plain_kit_rec, r.stdout)
+    check("the instructions name the way back, and that it is all or nothing",
+          'listen  "<shoot>" --off' in (SKILLS / "studio-manager" / "parts" / "talking-reel.md").read_text(encoding="utf-8")
+          and "all or nothing" in (SKILLS / "studio-manager" / "parts" / "talking-reel.md").read_text(encoding="utf-8"))
+
+    # the job's words reached the words file and its save of the record was missed (the record busy to the end):
+    # the page's next look (settle) makes the record ready, and it must be CUT, and tight, like any other script
+    land_kit = make_kit("2026-11-03 Landed uncut")
+    (land_kit / "Talking").mkdir()
+    shutil.copyfile(str(CLIP), str(land_kit / "Talking" / "land.mp4"))
+    lk = TR._key_of(land_kit / "Talking" / "land.mp4")
+    TR.change(land_kit, lambda rc: rc.update(video="land.mp4", status="working", step="Turning your words into a script…"))
+    TR.write_job(land_kit, {"id": "abcabcabcabc", "state": "problem", "video": "land.mp4", "key": lk, "again": False, "t": time.time() - 9,
+                            "t0": time.time() - 8, "pid": 0})
+    real_change, real_tries, real_until = TR.change, TR.SAVE_TRIES, TR._UNTIL[0]
+
+    def always_busy(*a, **k):
+        raise TR.Busy(TR.BUSY)
+    TR.change, TR.SAVE_TRIES, TR._UNTIL[0] = always_busy, 1, time.time() + 600
+    try:
+        try:
+            TR._save_words(land_kit, "land.mp4", lk, WORDS, {"dur": 3.0}, {"quiet": [[1.3, 1.9]], "quiet_db": -35.0}, False)
+            missed = False
+        except TR.Busy:
+            missed = True
+    finally:
+        TR.change, TR.SAVE_TRIES, TR._UNTIL[0] = real_change, real_tries, real_until
+    lrf = land_kit / ".kit" / "talking.json"
+    check("(the record stayed busy to the job's end: the words and their measured quiet are in the words file, the record still says working)",
+          missed and json.loads(lrf.read_text(encoding="utf-8")).get("status") == "working" and TR.words_for(land_kit, "land.mp4").get("quiet") == [[1.3, 1.9]])
+    changed = TR.settle(land_kit)
+    lr = json.loads(lrf.read_text(encoding="utf-8"))
+    check("...the page's next look finishes that save, and the script is CUT by rule and its pauses closed by the sound, as from any other job "
+          "(it used to come back uncut, with nothing that would ever cut it)",
+          changed and lr.get("status") == "ready" and lr.get("cut") == RULE_CUT and lr.get("claude_cut") == RULE_CUT and lr.get("cut_by") == "rule"
+          and lr.get("tight") is True and "words" not in lr and "quiet" not in lr, (changed, lr.get("status"), lr.get("cut"), lr.get("cut_by"), lr.get("tight"), sorted(lr)))
+    st_l = TR.state_for_page(land_kit)
+    check("...the page is told so: cut by rule, tight", st_l["rec"]["cut"] == RULE_CUT and st_l["rec"]["cut_by"] == "rule" and st_l["tight"] is True)
+
     print("\nplacing Footage videos from the chat (her v33, section 3)")
     TR.use_video(KIT, "talk.mp4")
     check("before anything asks for a circle nothing is looked for: no faces file, and the page is given the sensible middle of the video as its words' facts have it",
@@ -635,6 +806,34 @@ def record_part():
     faces_file.write_text("{ this is not json", encoding="utf-8")
     check("a faces file nobody can read is no face, never an error: the sensible middle", TR.state_for_page(KIT)["circle"] == eng.circle_crop(None, 1080, 1920))
     faces_file.unlink()
+    # the review of Nov 30: while another video job has this computer's video turn, the look can't be made. A save
+    # the page is waiting on waits for the turn ONCE (FACE_WAIT), then not again for FACE_AGAIN; it used to wait on
+    # every save, so each drag of the circle hung for three seconds for as long as the other job ran.
+    asked = []
+    real_vm = TR._vm
+
+    class TurnTaken:
+        def __getattr__(self, name):
+            return getattr(real_vm(), name)
+
+        def stills(self, *a, **k):
+            asked.append(k.get("wait"))
+            return {"ok": False, "state": "busy"}
+    TR._vm = lambda: TurnTaken()
+    try:
+        codes = []
+        for x in (0.31, 0.32, 0.33):
+            codes.append(TR.save_from_page(KIT, dict(body, base=TR._rev(rec()), saved={"shots": [dict(body["saved"]["shots"][0], me={"x": x, "y": 0.8, "w": 0.4})]}))[0])
+        check("the video turn taken by another job: three saves of a circle from the page wait for it once, not three times; every save is taken, and no face is kept",
+              codes == [200, 200, 200] and asked == [TR.FACE_WAIT] and not faces_file.exists() and TR.FACE_AGAIN == 60.0, (codes, asked))
+        TR.look_for_face(KIT)
+        check("...Make it in CapCut and `place` still wait their turn every time (they are no drag on the page)", len(asked) == 2, asked)
+        TR._FACE_BUSY.clear()                                   # as if FACE_AGAIN had passed
+        TR.save_from_page(KIT, dict(body, base=TR._rev(rec()), saved={"shots": [dict(body["saved"]["shots"][0], me={"x": 0.34, "y": 0.8, "w": 0.4})]}))
+        check("...and once that while has passed, a save from the page asks again", len(asked) == 3, asked)
+    finally:
+        TR._vm = real_vm
+        TR._FACE_BUSY.clear()
     bad = dict(body, base=TR._rev(rec()), saved={"shots": [dict(body["saved"]["shots"][0], spot="oval")]})
     check("a spot that is none of the page's is still refused whole", TR.save_from_page(KIT, bad)[0] == 400)
     return TR, key

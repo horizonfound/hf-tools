@@ -34,6 +34,11 @@ where the VOICE is (voiced()): it ends where a quiet that runs to the end of its
 quiet that covers its start ends. Everything else is the same arithmetic on those times, with a pause closing
 at QUIET_GAP (a third of a second) in place of 0.45. A record with no "tight" is worked out exactly as it always
 was, number for number: a reel made before this is the same reel until its script is made again.
+Since the review of Nov 30, in a tight record only: an edge the sound moved keeps QUIET_PAD more around it; a
+quiet longer than QUIET_GAP hidden inside ONE word's time is closed as well (_close_inside: a breath in the pause,
+or the next word's voice begun before the computer ended the stretched word), which can make two pieces of one;
+where real sound sits on both sides and no word says whose it is, the quiet is left to play. "tight": false is
+`listen --off`: the word times alone, as before.
 
 The first cut by rule (her v33, section 2: "The assistant cuts it every single time"): first_cut() below.
 
@@ -384,10 +389,14 @@ def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
     falls. Each: {"from", "to" (seconds in the video), "speed", "zoom" (its place in zooms(), or None),
     "sentence", "words", "at", "dur" (seconds on the reel)}. A piece takes the speed and zoom of its first word.
     Ours (her v34, section 5): a record that is "tight" is worked out on where the VOICE is in each word's time
-    (voiced()), and its pauses close at QUIET_GAP; any other record exactly as before (gap 0.45, the word times)."""
+    (voiced()), and its pauses close at QUIET_GAP; any other record exactly as before (gap 0.45, the word times).
+    In a tight record an edge the sound moved keeps QUIET_PAD more around it (a soft first or last sound), and a
+    quiet longer than QUIET_GAP that the word times hid inside one word is closed too (_close_inside)."""
     rec = _d(rec)
     words = _words(rec)
-    if is_tight(rec):
+    tight, heard_at = is_tight(rec), None
+    if tight:
+        heard_at = [(w["start"], w["end"]) for w in words]
         words = [dict(w, start=a, end=b) for w, (a, b) in zip(words, voiced(words, rec.get("quiet")))]
         gap = QUIET_GAP if gap is None else gap
     gap = GAP if gap is None else gap
@@ -436,6 +445,12 @@ def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
     for c in out:
         a = max(0.0, words[c[0]]["start"] - pad_in)
         b = words[c[-1]]["end"] + pad_out
+        if tight:                                           # an edge the sound moved: a little more is kept around
+            h0, h1 = heard_at[c[0]][0], heard_at[c[-1]][1]  # it, never past where the word times would have put it
+            if words[c[0]]["start"] > h0:
+                a = max(0.0, h0 - pad_in, a - QUIET_PAD)
+            if words[c[-1]]["end"] < h1:
+                b = min(h1 + pad_out, b + QUIET_PAD)
         nxt = c[-1] + 1                                     # touching the next kept word: meet it half way, no overlap
         if nxt < n and keep[nxt] and words[nxt]["start"] - words[c[-1]]["end"] <= gap:
             b = (words[c[-1]]["end"] + words[nxt]["start"]) / 2
@@ -446,6 +461,8 @@ def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
             res.append({"from": round(a, 3), "to": round(b, 3), "speed": sp, "zoom": zoom[c[0]], "sentence": sid.get(c[0]),
                         "words": c, "at": round(at, 3), "dur": round((b - a) / sp, 3)})
             at += (b - a) / sp
+    if tight:
+        res = _close_inside(res, words, quiet_list(rec.get("quiet")), pad_in + QUIET_PAD, pad_out + QUIET_PAD)
     return res
 
 
@@ -457,6 +474,9 @@ QUIET_TAIL = 0.12          # a quiet that runs to within this of a word's end (o
 QUIET_HEAD = 0.05          # a quiet that begins within this of a word's start (or before it) covers that word's start
 VOICE_LEAST = 0.06         # a word is never left with less voice than this: then its heard times stand
 QUIET_MOST = 20000         # no talk of 30 minutes has more quiet stretches than this; a longer list is not read
+QUIET_PAD = 0.06           # kept beyond the usual pad at an edge the sound moved (a soft "f", "s", "h", a trailing vowel)
+NOISE_MOST = 0.1           # a sound shorter than this with quiet on both sides is a breath or a click, never a word
+EARLY_MOST = 0.3           # the most of the next word's voice a word's stretched time is taken to hide at its end
 
 
 def is_tight(rec):
@@ -513,17 +533,86 @@ def voiced(words, quiet):
     return out
 
 
+def _close_inside(res, words, qs, pad_in, pad_out):
+    """Close a measured quiet longer than QUIET_GAP that lies INSIDE one word's time in a kept piece (the review
+    of Nov 30). voiced() leaves such a quiet alone, since nobody can say which side of it is the word, so it
+    still played: a breath or click in a pause split the quiet in two, or the computer ended the stretched word a
+    moment after the next word's voice had begun. Here the piece is cut in two around the quiet, and what is left
+    on the far side of it, with no word of its own, is
+      - dropped when it is under NOISE_MOST of sound (a breath, a click);
+      - given to the next piece when that piece touches this one and it is at most EARLY_MOST of sound (the next
+        word's voice, begun early);
+      - otherwise real sound nobody can place: that quiet is left to play, as before, and nothing is lost.
+    Only a quiet that begins at least VOICE_LEAST into the word's time and ends before it does counts, so a soft
+    word that sits in a quiet is never cut out. `words`: as voiced() left them. Every piece's "at" and "dur" is worked out again."""
+    def sound_in(a, b):
+        return (b - a) - sum(max(0.0, min(b, q1) - max(a, q0)) for q0, q1 in qs)
+
+    out, early = [], None
+    for k, p in enumerate(res):
+        a, b = p["from"], p["to"]
+        if early is not None:                               # the piece before left this piece's early voice
+            a, early = early, None
+        holes = []
+        for i in p["words"]:
+            s, e = max(a, words[i]["start"]), min(b, words[i]["end"])
+            for q0, q1 in qs:
+                if q1 - q0 > QUIET_GAP and q0 >= s + VOICE_LEAST and q1 < e - 1e-9:
+                    holes.append((q0, q1))
+        if not holes:
+            out.append(dict(p, **{"from": a}))
+            continue
+        holes.sort()
+        spans = [[a, holes[0][0] + pad_out]]
+        for j, (q0, q1) in enumerate(holes):
+            spans.append([q1 - pad_in, holes[j + 1][0] + pad_out if j + 1 < len(holes) else b])
+        has = [[] for _ in spans]
+        for i in p["words"]:
+            at = 0
+            for j, sp in enumerate(spans):
+                if sp[0] <= words[i]["start"] + 1e-9:
+                    at = j
+            has[at].append(i)
+        kept_spans = []
+        for j, sp in enumerate(spans):
+            if has[j] or not kept_spans:
+                kept_spans.append([sp[0], sp[1], has[j]])
+                continue
+            snd = sound_in(sp[0], sp[1])
+            nxt = res[k + 1] if k + 1 < len(res) else None
+            if snd < NOISE_MOST:
+                continue                                    # a breath or a click: it goes with the quiet
+            if j == len(spans) - 1 and snd <= EARLY_MOST and nxt is not None and abs(nxt["from"] - b) < 1e-6:
+                early = round(sp[0], 3)                     # the next word's voice, begun early: the next piece has it
+                continue
+            kept_spans[-1][1] = sp[1]                       # sound nobody can place: this quiet stays, nothing is lost
+        for x, y, ws in kept_spans:
+            out.append(dict(p, **{"from": round(x, 3), "to": round(y, 3), "words": ws}))
+    at = 0.0
+    for p in out:
+        p["at"], p["dur"] = round(at, 3), round((p["to"] - p["from"]) / p["speed"], 3)
+        at += (p["to"] - p["from"]) / p["speed"]
+    return out
+
+
 # ---------- the first cut, by rule (her v33, section 2) ----------
 #
 # "The assistant cuts it every single time. Once you add the video, it should just start cutting it immediately."
 # A page has no Claude behind it, so the first cut is made by rule the moment the script is, from her Nov 11
 # rules as far as a rule can honestly do them. It only ever CUTS (every cut word is one press to bring back on the
 # page); it never adds, moves or rewrites a word. What it takes out:
-#   the warm-up    leading sentences that are nothing but a test or a start ("OK so this is my test", "testing one
-#                  two three", "is this recording", "here we go"), and everything up to "let me start over" /
-#                  "take two" when that is said in the first WARMUP_WITHIN seconds;
+#   the warm-up    only when it is CLEAR (the review of Nov 30: "Ready?", "Here we go.", "Take two." and "Try
+#                  again." are also how a real talk opens or what a real talk says). Leading sentences that are
+#                  nothing but a test ("OK so this is my test", "testing one two three", "is this recording"):
+#                  WARMUP. A leading sentence that only MIGHT be one ("Ready?", "Here we go.", "Testing.", "Is this
+#                  working?": WARMUP_MAYBE) goes only when a clear one stands beside it. And everything up to
+#                  "let me start over" (START_OVER) said in the first WARMUP_WITHIN seconds; the short ones that
+#                  are also plain speech ("Try again.", "One more time.", "Take two.": START_OVER_MAYBE) count
+#                  only when the sentence after them starts the talk again, with the very words a sentence
+#                  before them began with (AGAIN_WORDS of them);
 #   filler         a word that is only ever filler (FILLER: um, uh, ...). Never "like", "so" or "you know": a rule
-#                  cannot tell when those are filler;
+#                  cannot tell when those are filler. Never "mm" or "er" either: "an 85 mm lens" and "the ER" are
+#                  real words (the review of Nov 30);
 #   said twice     the same word twice running ("when when": the first goes), unless it is a word people double
 #                  on purpose (DOUBLE_OK: "very very", "no no") or a number, and never across the end of a sentence;
 #   restarts       the same run of 2 to RESTART_MOST words said twice running ("her older kids. Her older kids
@@ -533,7 +622,7 @@ def voiced(words, quiet):
 # it may be their real last line), filler that is also a real word, a warm-up in words nobody listed, and anything
 # that needs the meaning. When in doubt it keeps the word (her rule).
 
-FILLER = ("um", "umm", "ummm", "uh", "uhh", "uhhh", "uhm", "er", "erm", "hmm", "hm", "mm", "mmm")
+FILLER = ("um", "umm", "ummm", "uh", "uhh", "uhhh", "uhm", "erm", "hmm", "hm")
 DOUBLE_OK = ("very", "really", "so", "no", "yes", "yeah", "bye", "ha", "haha", "that", "had", "far", "way", "super",
              "long", "big", "many", "much", "never", "ever", "wait", "okay", "ok", "oh", "go", "more", "little",
              "night", "knock", "blah", "now", "well", "please", "thank", "thanks", "wow", "yay", "love", "again")
@@ -547,18 +636,32 @@ WARMUP_SENTENCES = 3       # at most this many leading sentences can be warm-up
 # A whole sentence that is only a warm-up (matched against the sentence as plain lower-case words). Named, so
 # Nicole can add to them or take from them.
 _LEAD = r"(?:(?:ok|okay|alright|all right|so|and|um|uh|well|hi|hey|hello)\s+)*"
-WARMUP = (
-    _LEAD + r"(?:this is|it's|its|just|doing|quick)?\s*(?:my|a|the)?\s*(?:quick\s+)?(?:test|testing)(?:\s+(?:test|testing|video|run|one|two|three|1|2|3))*",
-    _LEAD + r"(?:is|are)\s+(?:this|it|we|i)\s+(?:thing\s+)?(?:recording|rolling|on|working|live)(?:\s+(?:now|yet))?",
+_TEST_TAIL = r"(?:test|testing|video|run|one|two|three|1|2|3)"
+WARMUP = (                 # clear: nothing but a test of the camera
+    _LEAD + r"(?:this is|it's|its|just|doing)\s+(?:just\s+)?(?:my|a|the)?\s*(?:quick\s+)?(?:test|testing)(?:\s+" + _TEST_TAIL + r")*",
+    _LEAD + r"(?:my|a|the)?\s*(?:quick\s+)?(?:test|testing)(?:\s+" + _TEST_TAIL + r")+",
+    _LEAD + r"(?:is|are)\s+(?:this|it|we|i)\s+(?:thing\s+)?(?:recording|rolling)(?:\s+(?:now|yet))?",
+    _LEAD + r"is\s+this\s+thing\s+(?:on|working)(?:\s+(?:now|yet))?",
+)
+WARMUP_MAYBE = (           # may be a warm-up, may be their hook: only beside a clear one
+    _LEAD + r"(?:my|a|the|quick)?\s*(?:quick\s+)?(?:test|testing)",
+    _LEAD + r"(?:is|are)\s+(?:this|it|we|i)\s+(?:on|working|live)(?:\s+(?:now|yet))?",
     _LEAD + r"(?:here we go|here goes|let's go|lets go|let's do this|lets do this|let's start|lets start|ready|"
             r"one two three|1 2 3|three two one|3 2 1)",
 )
-START_OVER = (
-    _LEAD + r"(?:let me|let's|lets|i'm going to|im going to|i'll|ill|gonna)?\s*(?:just\s+)?(?:start(?:ing)?|try|do)\s+"
+START_OVER = (             # clear: nobody says these to their viewers
+    _LEAD + r"(?:let me|let's|lets|i'm going to|im going to|i'll|ill|gonna)?\s*(?:just\s+)?start(?:ing)?\s+"
             r"(?:that|this|it)?\s*(?:over|again)(?:\s+again)?",
+    _LEAD + r"(?:let me|i'm going to|im going to|i'll|ill|gonna)\s+(?:just\s+)?(?:try|do)\s+"
+            r"(?:that|this|it)?\s*(?:over|again)(?:\s+again)?",
+)
+START_OVER_MAYBE = (       # also plain speech: only when the talk really starts again after them
+    _LEAD + r"(?:let's|lets)?\s*(?:just\s+)?(?:try|do)\s+(?:that|this|it)?\s*(?:over|again)(?:\s+again)?",
     _LEAD + r"take\s+(?:two|three|four|five|2|3|4|5)",
     _LEAD + r"one more time",
 )
+LEAD_WORDS = ("ok", "okay", "alright", "so", "and", "well", "hi", "hey", "hello")     # _LEAD's, one word each
+AGAIN_WORDS = 2            # the talk "starts again" when a sentence opens with this many words an earlier one opened with
 WHY_WORDS = {"warm": "the warm-up", "filler": "filler words ({n})", "twice": "words said twice ({n})",
              "restart": "restarts ({n})"}
 BY_RULE = "rule"           # the record's "cut_by" for a cut made here
@@ -593,16 +696,34 @@ def first_cut(words, sents=None):
         text = " ".join(t for t in plain[a:b + 1] if t)
         return bool(text) and any(re.fullmatch(p, text) for p in pats)
 
-    # the warm-up: leading sentences that are only a test or a start; and everything up to an early "start over"
-    lead = 0
+    # the warm-up, only when it is clear: leading sentences that are only a test (a "maybe" one goes only with a
+    # clear one beside it); and everything up to an early "start over" (a "maybe" one only when the next sentence
+    # opens with the words an earlier sentence opened with: the talk really did start again)
+    def opening(a, b):                                      # how a sentence opens, past any "ok so um"
+        ts = [t for t in plain[a:b + 1] if t]
+        while ts and (ts[0] in LEAD_WORDS or ts[0] in FILLER):
+            ts = ts[1:]
+        return ts[:AGAIN_WORDS]
+
+    def starts_again(k):
+        if k + 1 >= len(sents):
+            return False
+        nxt = opening(*sents[k + 1])
+        return len(nxt) == AGAIN_WORDS and any(opening(*sents[j]) == nxt for j in range(k))
+
+    lead, run, clear = 0, 0, False
     for k, (a, b) in enumerate(sents[:WARMUP_SENTENCES]):
-        if not whole(WARMUP + START_OVER, a, b):
+        if whole(WARMUP + START_OVER, a, b):
+            clear = True
+        elif not whole(WARMUP_MAYBE + START_OVER_MAYBE, a, b):
             break
-        lead = b + 1
+        run = b + 1
+    if clear:
+        lead = run
     for k, (a, b) in enumerate(sents):
         if float(words[b]["end"]) > WARMUP_WITHIN:
             break
-        if whole(START_OVER, a, b):
+        if whole(START_OVER, a, b) or (whole(START_OVER_MAYBE, a, b) and starts_again(k)):
             lead = max(lead, b + 1)
     if 0 < lead < n:
         for i in range(lead):

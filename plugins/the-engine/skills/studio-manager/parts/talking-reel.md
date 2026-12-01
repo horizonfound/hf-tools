@@ -36,6 +36,7 @@ python3 <scripts>/talking_rec.py cut     "<shoot>" --file <cuts.json> [--replace
 python3 <scripts>/talking_rec.py photos  "<shoot>"                           the photo rules, the kept words, how to see the photos, the Footage videos with their keys
 python3 <scripts>/talking_rec.py place   "<shoot>" --file <shots.json> [--replace]
 python3 <scripts>/talking_rec.py listen  "<shoot>"                           close the pauses by the sound, for a reel made before Nov 30 ("The pauses", below)
+python3 <scripts>/talking_rec.py listen  "<shoot>" --off                     the way back: the pauses the sound closed play again ("The pauses", below)
 python3 <scripts>/talking_rec.py setup --check                               where turning talking into words stands on this Mac
 python3 <scripts>/talking_rec.py setup                                       the same, then the one-time setup
 ```
@@ -93,6 +94,10 @@ The moment a script is made, the Assistant cuts it by rule, with nobody asked (N
 **The pauses are closed by listening to the sound** (Nicole, Nov 30), as part of that first cut: a clip ends where their voice actually stops, not where the Mac's word time says it does (the Mac sometimes stretches a word over the quiet after it), and any quiet longer than about a third of a second closes. The preview and the CapCut project are worked out the same way. `status` says "its pauses closed by the sound". **So never cut a word to close a pause.** On the timeline a clip's end still moves by whole words: the quiet is simply no longer inside the clip.
 
 A talking reel whose script was made before Nov 30 is exactly as it was (a pause over 0.45 s closes, by the word times). When they say there is still dead air in one of those ("there's too much space between words"), run `talking_rec.py listen "<shoot>"`: it measures the video's sound once and closes the pauses by it, with their cuts, photos and videos kept as they are, and says how long the reel was and is ("The reel was 199.0 seconds and is 187.5."). Tell them that in one line. A Mac only. Pressing Edit my video again would do it too, but starts the edit afresh: never suggest that for this.
+
+**The way back.** Words the Assistant cut come back with one press on the page; a pause the sound closed has no button. When they say a pause they meant is gone ("it rushes my punch line", "I wanted that beat of silence", "put the pauses back"), run `talking_rec.py listen "<shoot>" --off`: the pauses play again as the word times alone work them out (a pause over 0.45 s still closes), for the whole reel, with their cuts, photos and videos kept as they are, and it says how long the reel was and is. It is all or nothing: there is no way to bring back one pause and keep the others closed, so say that in one line and let them choose. `listen` without `--off` closes them by the sound again. Any computer. Safe to run twice.
+
+**What the sound can and can't do, if they ask.** It closes a pause hidden inside one word's time too (a breath or a click in the middle of it no longer keeps the pause open). Where there is real sound on both sides of a quiet and no word to tell which side is theirs, that quiet is left to play: nothing they said is ever dropped to close a pause. One loud moment (a clap, a laugh, a door) does not change where soft speech is cut.
 
 ## "Cut my talking reel for <shoot>": the cut
 

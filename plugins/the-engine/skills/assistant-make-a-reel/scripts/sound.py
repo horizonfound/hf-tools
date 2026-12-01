@@ -831,11 +831,14 @@ def silences(samples, rate, noise_db=LEAD_NOISE_DB, least=LEAD_GAP):
 # She measured her own video with ffmpeg's silencedetect at -35 dB; this is the same measure in plain Python (no
 # ffmpeg), on the small sound file the transcriber listens to (speech_wav), read from file in blocks so a
 # 30-minute talk is never held in memory. A stretch is quiet when no sample in it reaches the line; the line is
-# her -35 dB, or QUIET_BELOW_PEAK under the loudest moment of the talk when that is lower (a talk recorded
-# quietly must not read as all quiet). Measured in windows of QUIET_WINDOW, so every edge is right to a
+# her -35 dB, or QUIET_BELOW_PEAK under how loud the talk itself is (QUIET_TALK_PART, never one clap or laugh)
+# when that is lower (a talk recorded quietly must not read as all quiet). Measured in windows of QUIET_WINDOW, so every edge is right to a
 # hundredth of a second. talking.py does the arithmetic with what this finds (talking.voiced).
 QUIET_DB = -35.0             # hers
-QUIET_BELOW_PEAK = 30.0      # ours: never a line less than this far under the talk's loudest moment
+QUIET_BELOW_PEAK = 30.0      # ours: never a line less than this far under how loud the talk itself is
+QUIET_TALK_PART = 0.95       # "how loud the talk is": this far up its loud windows, not the single loudest one, so
+#                              one clap, laugh or door does not move the line and clip soft speech (review, Nov 30)
+QUIET_TALK_RANGE = 40.0      # the loud windows: those within this many dB of the loudest moment
 QUIET_LEAST = 0.15           # the shortest quiet worth noting (a stretched word's tail can be this short)
 QUIET_WINDOW = 0.01          # seconds
 QUIET_TOO_MUCH = 0.9         # more of the talk than this "quiet": the measure can't be trusted, nothing is noted
@@ -872,7 +875,10 @@ def quiet_stretches(wav, noise_db=QUIET_DB, least=QUIET_LEAST, window=QUIET_WIND
     if not peaks or max(peaks) <= 0:
         return None
     win = per / float(rate)
-    top_db = 20.0 * math.log10(max(peaks) / 32767.0)
+    floor = max(peaks) * (10.0 ** (-QUIET_TALK_RANGE / 20.0))
+    loud = sorted(v for v in peaks if v >= floor and v > 0)
+    talk = loud[min(len(loud) - 1, int(QUIET_TALK_PART * len(loud)))]
+    top_db = 20.0 * math.log10(talk / 32767.0)
     db = min(float(noise_db), top_db - float(below_peak))
     limit = (10.0 ** (db / 20.0)) * 32767.0
     need = max(1, int(round(least / win)))
