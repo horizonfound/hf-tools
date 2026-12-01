@@ -131,6 +131,11 @@ HERS27 = her_folder("v27", "pages/talking-reel.html", "talking_core.py", "server
 HER_CRUMBS = re.compile(r'<script src="crumbs.js"></script><script>[^<]*</script>')
 
 # In her page and, on purpose, not in ours; each with why, so that anything else of hers that goes missing shows.
+# The pretend shoot here has photos AND Footage videos, so "The Assistant places them" and its line to copy say
+# photos and videos (her v33, section 3; ours, talking_page.OUR_WORDS). Her photos-only lines, word for word, on a
+# shoot with no Footage video, and the videos-only ones, are held in tests/one_video_fixes_check.py.
+PLACE_BOTH = "Place the photos and videos in my talking reel for "
+
 HERS_NOT_OURS = {
     "The Assistant": "the top bar's name: ours is brand.bar(), the one every page of the Assistant wears",
     "by Horizon Found": "the same",
@@ -1021,12 +1026,12 @@ def check_page(c, s):
     c.click("#whoAsst")
     c.wait_for("!document.getElementById('placeAsk').hidden", 5)
     case("The Assistant places them, before the script: the line to copy with her \"Once your script is ready...\"",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.text("#placeSay") == W["place_say_wait"]
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_wait_v"].replace("{things}", "photos and videos")
          and c.js("document.getElementById('whoAsst').classList.contains('on') && document.getElementById('askCut').hidden") and s.rec(KIT)["photo_mode"] == "assistant",
          (c.text("#placeLine"), c.text("#placeSay")))
     c.click("#copyPlace")
     c.wait_for("document.getElementById('toast').textContent === %s" % json.dumps(W["copied"]), 5)
-    case("Copy: the line is copied and her toast says to paste it into the chat", c.js("window.Talk.lastCopied") == "Place the photos in my talking reel for " + SHORT)
+    case("Copy: the line is copied and her toast says to paste it into the chat", c.js("window.Talk.lastCopied") == PLACE_BOTH + SHORT)
     c.click("#whoAsst")
     c.wait_for("document.getElementById('placeAsk').hidden", 5)
     case("pressed again it closes (hers)", s.rec(KIT)["photo_mode"] == "" and not c.js("document.getElementById('whoAsst').classList.contains('on')"))
@@ -1157,13 +1162,13 @@ def check_edit(c, s, kit, k1, k2):
     c.click("#whoAsst")
     c.wait_for("!document.getElementById('placeAsk').hidden", 5)
     case("The Assistant places them, the script cut already: the line is the plain place line (never 'Cut ... and place': nobody has to ask for the cut)",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.text("#placeSay") == W["place_say"] and c.js("document.getElementById('askCut').hidden"),
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_v"].replace("{things}", "photos and videos") and c.js("document.getElementById('askCut').hidden"),
          c.text("#placeLine"))
     s.cut(KIT, [])
     poll(c)
     c.wait_for("document.getElementById('askFiner').hidden", 10)
-    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos in my talking reel for <short>\", no cut line, and the small line is gone (the cut is the chat's own now)",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == []
+    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos and videos in my talking reel for <short>\", no cut line, and the small line is gone (the cut is the chat's own now)",
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == []
          and "cut_by" not in s.rec(KIT), c.text("#placeLine"))
     c.click("#whoMe")
     c.wait_for("document.getElementById('placeAsk').hidden", 5)

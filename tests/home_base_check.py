@@ -501,10 +501,26 @@ def check_words(w):
     case("make posts (v27): the What's a post kit? box sits between the lede and the steps title, in her words",
          re.search(r"</header><div class='whatkit'><p class='wk-h'>What's a post kit\?</p><p>It's one place for everything you'll post from a shoot\. .*?Nothing is ever posted for you\.</p></div><p class='steps-title'>How to make a post kit from a shoot</p>", mp))
     steps = re.findall(r"<div class='st'><span class='num'>(\d)</span>(.*?)</div></div>", mp.split("<div class='steps light'>", 1)[1].split("<section", 1)[0])
-    case("make posts (v27): three steps, numbered 1, 2, 3", [n for n, _ in steps] == ["1", "2", "3"], [n for n, _ in steps])
-    case("make posts (v27): step 1 has the folder button, step 2 the words to paste, step 3 no button at all",
-         len(steps) == 3 and "id='pick'" in steps[0][1] and "class='paste'" in steps[1][1] and "<button" not in steps[2][1] and "<a " not in steps[2][1]
-         and "Make your posts inside your post kit." in steps[2][1] and "I'll bring your photos in and open your new post kit. You'll find it below any time, too." in steps[1][1])
+    # Nov 30 (the review of version 11): the Post kits tile lands here now, and nothing sends anyone to the chat:
+    # the button makes the shoot itself, so her step 2 (the words to paste) is not drawn and her three steps are two
+    case("make posts (Nov 30): two steps, numbered 1 and 2, and no words to paste in the chat anywhere on the screen",
+         [n for n, _ in steps] == ["1", "2"] and "class='paste'" not in mp and "paste this in the chat" not in mp and ">make my posts<" not in mp
+         and home_base.PASTE_STEP is False, [n for n, _ in steps])
+    case("make posts (Nov 30): step 1 has the folder button and a name box (hidden) for a name that is taken; the last step has no button at all",
+         len(steps) == 2 and "id='pick'" in steps[0][1] and "id='mName' hidden" in steps[0][1] and "<button" not in steps[1][1] and "<a " not in steps[1][1]
+         and "Make your posts inside your post kit." in steps[1][1])
+    home_base.PASTE_STEP = True
+    try:
+        old = html_mod.unescape(home_base.make_posts_html())
+    finally:
+        home_base.PASTE_STEP = False
+    olds = re.findall(r"<div class='st'><span class='num'>(\d)</span>(.*?)</div></div>", old.split("<div class='steps light'>", 1)[1].split("<section", 1)[0])
+    case("make posts: the one switch (PASTE_STEP) puts her three steps and the words to paste back exactly",
+         [n for n, _ in olds] == ["1", "2", "3"] and "class='paste'" in olds[1][1] and "id='mName'" not in old
+         and "I'll bring your photos in and open your new post kit. You'll find it below any time, too." in olds[1][1]
+         and "if (true) $('pick').onclick = () => { clicked('posts'); assistant('/pick-folder'" in old, [n for n, _ in olds])
+    case("make posts (Nov 30): the single posts have a section of their own under the post kits, hidden while there is none",
+         "<section class='sec' id='singles' hidden><h2>Single posts</h2>" in mp and "singles" in home_base.data())
     case("make posts (v27): her v26 lines that v27 replaced are gone",
          not any(x in mp for x in ("start here and we'll create your social media content", "How to make posts from a shoot", "Your shoot's post kit opens, and it shows up below")))
     return home_base
@@ -863,6 +879,9 @@ STUB_JS = r"""
     '/open-shoot': {ok: true, words: 'Opened 2026 Garcia wedding in Finder.'},
     '/report-url': {ok: false, words: 'Pretend: the report would open here.'},
     '/pick-folder': {ok: true, words: "Copied 48 finished photos from Final Exports. Your originals weren't moved.", copied: 48},
+    '/make-new': {ok: true, state: 'working', words: 'Looking at the photos in that folder…'},
+    '/make-new-status': {state: 'taken', name: 'Final Exports', words: 'You already have a shoot called "Final Exports". Type a new name for this one. Nothing is copied until you do.'},
+    '/make-new-name': {ok: true, state: 'working', words: 'Looking at the photos in that folder…'},
     '/open-home': {ok: true, words: 'Opened The Assistant in Finder.'},
     '/queue-url': {url: null, words: 'Pretend: the editing queue would open here.'}
   };
@@ -1047,16 +1066,16 @@ def check_make_page(c, w):
     c.open(w.url("/make-posts"))
     c.wait_for("document.querySelectorAll('#recent .shoot').length > 0", 15)
     case("make posts: her heading, her paragraph, her steps box (v27: a post kit from a shoot, three steps)", c.text("h1") == "Turn your shoots into posts." and len(texts(c, ".head .lede")) == 1
-         and c.text(".steps-title") == "How to make a post kit from a shoot" and c.text("#pick") == "Select the folder with your finished photos" and texts(c, ".steps .num") == ["1", "2", "3"],
+         and c.text(".steps-title") == "How to make a post kit from a shoot" and c.text("#pick") == "Select the folder with your finished photos" and texts(c, ".steps .num") == ["1", "2"],
          (c.text(".steps-title"), texts(c, ".steps .num")))
     case("make posts: the What's a post kit? box is drawn between the lede and the steps title, as her screenshot 08",
          c.text(".whatkit .wk-h") == "What's a post kit?" and c.js("document.querySelector('.whatkit').previousElementSibling.className") == "head"
          and c.js("document.querySelector('.whatkit').nextElementSibling.className") == "steps-title"
          and c.js("document.querySelector('.whatkit').getBoundingClientRect().top") > c.js("document.querySelector('.head .lede').getBoundingClientRect().bottom"),
          (c.text(".whatkit .wk-h"), c.js("document.querySelector('.whatkit').previousElementSibling.className"), c.js("document.querySelector('.whatkit').nextElementSibling.className")))
-    case("make posts: step 3 is words only, no button, and its small line is hers", c.count(".steps .st:nth-child(3) button, .steps .st:nth-child(3) a") == 0
-         and c.text(".steps .st:nth-child(3) small") == "Pick what you want to make: a reel, a carousel, stories or a caption. Each one walks you through it.")
-    case("make posts: the words to paste", c.text(".paste .words") == "make my posts" and c.js("document.querySelector('.paste .copy').dataset.copy") == "make my posts")
+    case("make posts: the last step is words only, no button, and its small line is hers", c.count(".steps .st:nth-child(2) button, .steps .st:nth-child(2) a") == 0
+         and c.text(".steps .st:nth-child(2) small") == "Pick what you want to make: a reel, a carousel, stories or a caption. Each one walks you through it.")
+    case("make posts (Nov 30): no words to paste in the chat, and no Copy button for them", c.count(".paste") == 0 and "make my posts" not in c.js("document.body.innerText"))
     case("make posts: the 20 newest in one grid, and a button for the rest", c.count("#recent .shoot") == 20 and c.count("#recent h3.month") == 0 and c.text("#older") == "Show 7 older post kits",
          (c.count("#recent .shoot"), c.text("#older") if c.count("#older") else None))
     case("make posts: newest first, by the name the kit has", kit_names(c)[:2] == ["With pictures", NASTY], kit_names(c)[:3])
@@ -1065,10 +1084,41 @@ def check_make_page(c, w):
     case("make posts: Open the post kit leads to that kit's own page", c.js("document.querySelector('#recent .shoot:first-child a.btn').getAttribute('href')") == "/content/2026-11-30%20With%20pictures/Post%20kit.html")
     case("make posts: a name with <, & and a script is shown as text only", c.js("window.__got === undefined && !document.querySelector('#recent img[src=x]')"))
     case("make posts: the Archived list is not shown while nothing is archived", c.js("document.querySelector('#archBox').hidden"))
+    # Nov 30: the button makes the shoot itself (the + A new shoot way: /make-new, then its status), never /pick-folder
+    # and the chat. Here the pretend answers say the folder's name is taken, then that the copy stopped.
     c.click("#pick")
-    asked(c, 1)
-    case("make posts: Select the folder asks for the computer's own folder picker, and what was copied shows right under the button",
-         c.js("window.__asked[0]") == "/pick-folder" and c.js("document.querySelector('#pick').nextElementSibling.textContent") == "Copied 48 finished photos from Final Exports. Your originals weren't moved.")
+    c.wait_for("!document.getElementById('mName').hidden", 8)
+    case("make posts (Nov 30): Select the folder makes the shoot itself: it asks /make-new (a POST), then follows its status; never the drop box's picker",
+         c.js("window.__asked[0]") == "/make-new" and "/make-new-status" in c.js("window.__asked[1]") and not c.js("window.__asked.some(a => a.indexOf('/pick-folder') >= 0)"),
+         c.js("window.__asked"))
+    case("... a name that is taken: the line says so and a name box opens right under the button, starting from the folder's name",
+         c.js("document.getElementById('mNm').value") == "Final Exports" and "You already have a shoot called \"Final Exports\"" in c.text(".steps .st:nth-child(1) .note")
+         and not c.js("document.getElementById('pick').disabled"), c.text(".steps .st:nth-child(1) .note"))
+    c.js("window.__answers['/make-new-status'] = {state: 'stopped', words: 'The copy stopped before it finished. Nothing is lost; pick the same folder again to finish.'}; window.__asked = []")
+    c.js("document.getElementById('mNm').value = 'Final Exports two'")
+    c.click("#mNmGo")
+    c.wait_for("document.getElementById('mName').hidden && !document.getElementById('pick').disabled", 8)
+    case("... Use this name sends only the name, and what happened next shows by the button",
+         c.js("window.__asked[0]") == "/make-new-name" and "The copy stopped before it finished." in c.text(".steps .st:nth-child(1) .note"), (c.js("window.__asked"), c.text(".steps .st:nth-child(1) .note")))
+    c.js("window.__answers['/make-new-status'] = {state: 'done', kit: '2026-11-30 With pictures', words: 'Done. Opening it now…'}; window.__asked = []")
+    c.click("#pick")
+    try:
+        c.wait_for("location.pathname.indexOf('Post%20kit.html') >= 0", 10)
+    except chrome_drive.Timeout:
+        pass
+    case("... and when the shoot is made, its post kit opens, with no chat", c.js("location.pathname") == "/content/2026-11-30%20With%20pictures/Post%20kit.html", c.js("location.pathname"))
+    c.open(w.url("/make-posts"))
+    c.wait_for("document.querySelectorAll('#recent .shoot').length > 0", 15)
+    case("make posts (Nov 30): with no single post the Single posts section is hidden", c.js("document.getElementById('singles').hidden"))
+    c.js("drawSingles([{folder: 'My <b>talk', name: 'My <b>talk & <img src=x onerror=\"window.__got=1\">', date: '2026-11-30', as: 'talking'}, {folder: 'Quick clip', name: 'Quick clip', date: '', as: 'clip'}])")
+    case("... a single post is listed there by name (as text), with its day and kind, and Open it leads to its own post kit page",
+         not c.js("document.getElementById('singles').hidden") and c.text("#singles h2") == "Single posts" and c.count("#singleCards .shoot") == 2
+         and c.js("document.querySelector('#singleCards .shoot small').textContent") == "Nov 30, 2026 · Talking to camera"
+         and c.js("document.querySelectorAll('#singleCards .shoot small')[1].textContent") == "A clip"
+         and c.js("document.querySelector('#singleCards a.btn').getAttribute('href')") == "/content/My%20%3Cb%3Etalk/Post%20kit.html"
+         and c.text("#singleCards a.btn") == "Open it" and c.js("window.__got === undefined && !document.querySelector('#singleCards img')"),
+         c.js("document.getElementById('singleCards').innerHTML")[:300])
+    c.js("drawSingles([])")
     # Show older, by month
     c.click("#older")
     case("make posts: Show older puts the older kits under their months, the undated one under No date",

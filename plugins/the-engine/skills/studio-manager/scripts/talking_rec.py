@@ -2619,6 +2619,23 @@ def sheet_line(kit):
     return f'python3 "{k}" sheet "{kit.name}"'
 
 
+# For you, never read out: what `photos` says in place of the sheet command when the post has no photo.
+NO_PHOTOS_HERE = ("This post has no photos (a single post is one video and nothing else), so there is no contact "
+                  "sheet: do NOT run kit.py sheet. Place Footage videos only (\"v\"), never \"ns\".")
+
+
+def no_photos(kit):
+    """Has this post kit no photo at all? By its Photos folder (the list may not be made yet). A folder that
+    can't be read counts as having photos: the sheet command then says what is wrong itself."""
+    try:
+        if arrange.sheet_rows(Path(kit)):          # the vault's photos are other shoots' own: its list has them
+            return False
+        d = kitmod.photos_dir(Path(kit))
+        return not d.is_dir() or not kitmod.photo_files(d)
+    except (OSError, ValueError, SystemExit):
+        return False
+
+
 def cmd_photos(kit, reel=None):
     eng = _engine()
     rec = load(kit, reel)
@@ -2632,9 +2649,14 @@ def cmd_photos(kit, reel=None):
         line = " ".join(f"{i}:{words[i]['w']}" for i in range(s0, e0 + 1) if keep[i])
         if line:
             say(f"[{k}] {line}")
-    say(f"\nTheir photos: {kitmod.photos_dir(kit)}")
-    say("See them on the reel maker's contact sheet (the numbers match the page):")
-    say("  " + sheet_line(kit))
+    if no_photos(kit):
+        # a single post (her v33: one video and no photos), or any post kit with no photo in it: there is no sheet
+        # to draw (kit.py sheet stops on an empty Photos folder), so no sheet command is printed
+        say("\n" + NO_PHOTOS_HERE)
+    else:
+        say(f"\nTheir photos: {kitmod.photos_dir(kit)}")
+        say("See them on the reel maker's contact sheet (the numbers match the page):")
+        say("  " + sheet_line(kit))
     vids = footage_list(kit)
     say("\n" + VIDEO_RULES)
     if vids:

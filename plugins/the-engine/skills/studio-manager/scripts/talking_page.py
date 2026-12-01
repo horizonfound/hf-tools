@@ -420,6 +420,23 @@ OUR_WORDS["made_only_note"] = (
     "Made \"{project}\" in CapCut. {note}",
     "the same, with capcut.py's own note after it on the same line (what to do so the reel shows up in CapCut), as "
     "the photo reel's page shows it")
+# Her v33, section 3 (last bullet): "The Assistant places them" means photos AND videos. Her own lines (who_asst_say,
+# place_say, place_say_wait, place_line, cut_place_line) say photos only, and stay word for word for a post kit with
+# no Footage video. With Footage videos in the kit the page says these instead, {things} and {one} filled in for
+# what the kit holds: photos and videos, or (a single post: one video and no photos) videos alone. Drafts for Nicole.
+OUR_WORDS["things_both"] = ("photos and videos", "what the Assistant places, in a post kit with photos and Footage videos")
+OUR_WORDS["things_videos"] = ("videos", "the same, in a post with Footage videos and no photos (a single post)")
+OUR_WORDS["one_both"] = ("A photo or a video", "the start of the option's small line, beside her \"A photo with each part.\"")
+OUR_WORDS["one_videos"] = ("A video", "the same, with no photos in the post")
+OUR_WORDS["who_asst_say_v"] = ("{one} with each part. Swap any you like.", "her who_asst_say, for photos and videos")
+OUR_WORDS["place_say_v"] = ("Copy this into the chat, and the Assistant puts your {things} with what you say:",
+                            "her place_say, for photos and videos")
+OUR_WORDS["place_say_wait_v"] = (
+    "Once your script is ready, copy this into the chat and the Assistant puts your {things} with what you say:",
+    "her place_say_wait, for photos and videos")
+OUR_WORDS["place_line_v"] = ("Place the {things} in my talking reel for {short}",
+                             "her place_line, for photos and videos; parts/talking-reel.md takes it as it takes hers")
+OUR_WORDS["cut_place_line_v"] = ("Cut my talking reel and place the {things} for {short}", "her cut_place_line, the same way")
 # (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
 # that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
@@ -606,6 +623,24 @@ def _to_draw(kit, st):
         if strip:
             stills[v["key"]] = strip[0]["n"]
     st["photos"], st["stills"] = photos, stills
+    st["footage"] = footage_count(kit)
+
+
+def footage_count(kit):
+    """How many videos are in this post kit's own Footage folder, from a plain listing (nothing opened, nothing
+    made): what "The Assistant places them" goes by (her v33: it means photos and videos). 0 when it can't tell."""
+    try:
+        d = Path(kit) / reel_page.FOOTAGE
+        if not reel_page._own_folder(Path(kit), reel_page.FOOTAGE) or not d.is_dir():
+            return 0
+        n = 0
+        for f in reel_page._listing(d):
+            p = d / f
+            if not f.startswith(".") and f.lower().endswith(reel_page.VIDEO_EXTS) and not p.is_symlink() and p.is_file():
+                n += 1
+        return n
+    except OSError:
+        return 0
 
 
 def state(kit, rev=None, mark=None, photos=False):
@@ -857,7 +892,7 @@ def _step1(w, short):
         "<p class='say sm' style='margin:.15rem 0 .1rem'>" + e(w["who_say"]) + "</p>"
         "<div class='who-row'>"
         "<button class='opt' id='whoMe' type='button' aria-pressed='false'><b>" + e(w["who_me"]) + "</b><span>" + e(w["who_me_say"]) + "</span></button>"
-        "<button class='opt' id='whoAsst' type='button' aria-pressed='false'><b>" + e(w["who_asst"]) + "</b><span>" + e(w["who_asst_say"]) + "</span></button>"
+        "<button class='opt' id='whoAsst' type='button' aria-pressed='false'><b>" + e(w["who_asst"]) + "</b><span id='whoAsstSay'>" + e(w["who_asst_say"]) + "</span></button>"
         "</div><div id='placeAsk' hidden><p class='say sm' style='margin:.6rem 0 .2rem' id='placeSay'>" + e(w["place_say"]) + "</p>"
         "<div class='line'><span id='placeLine'>" + e(w["place_line"].replace("{short}", short)) + "</span>"
         "<button class='btn main' id='copyPlace' type='button'>" + e(w["copy"]) + "</button></div></div>"

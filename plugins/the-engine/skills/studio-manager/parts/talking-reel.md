@@ -7,8 +7,8 @@ A talking reel (Nicole, Nov 11 and 12) is the photographer talking to the camera
 **Read this part in full when they paste or say any of these.** The page hands out the three lines with a Copy button, so they usually arrive pasted, word for word:
 
 - **"Cut my talking reel for <shoot>"**: a closer cut than the first one the page made by rule. It is never a step they have to take: the page offers it as a small line under the script, for those who want it. "The cut", below.
-- **"Place the photos in my talking reel for <shoot>"**: put their photos, and their Footage videos, with what they say. "Placing the photos and videos", below.
-- **"Cut my talking reel and place the photos for <shoot>"**: both. Cut first, all the way through to its Saved line, then place.
+- **"Place the photos in my talking reel for <shoot>"**: put their photos, and their Footage videos, with what they say. "Placing the photos and videos", below. When the post kit has videos in its Footage folder the page's line says so, and means the same: **"Place the photos and videos in my talking reel for <shoot>"**, or, on a post with no photos, **"Place the videos in my talking reel for <shoot>"**.
+- **"Cut my talking reel and place the photos for <shoot>"** (or "... place the photos and videos ...", "... place the videos ..."): both. Cut first, all the way through to its Saved line, then place.
 - **"Set up talking reels"**: the page tells them to say this when their Mac needs one more thing first. "Set up talking reels", below.
 - **"Where did my talking reel go?"**, when the page shows no script for a shoot they made a talking reel for before an update: not this part. Read `parts/post-kit.md`, "Bring my old reels over" (`bring_older.py look` first). Never tell them to press Edit my video for it: that starts the script and the cuts afresh.
 - **In their own words:** "make a talking reel", "I want to talk to the camera about the beach shoot", "open my talking reel": open the page ("The page", below). "Cut it tighter", "take the photos off", "put different photos on it": work out which of the two jobs it is, and ask before you replace anything (see `--replace` in each).
@@ -133,7 +133,7 @@ This is the closer cut, on top of the first cut by rule. Nobody has to ask for i
 ## "Place the photos in my talking reel for <shoot>": placing the photos and videos
 
 1. `talking_rec.py photos "<shoot>"`. It prints the photo rules, the **kept** words by sentence (a sentence that is wholly cut is left out), where their photos are, the command that draws the numbered contact sheet, the rule for videos and the shoot's Footage videos (key, seconds, name), and, when photos are already on the reel, "They already have photos placed: ask before replacing them (then place with --replace)." **If it ends with a line starting `NOTE: their talking video was exported again`, stop here** and ask them to press Edit my video again on the page: photos placed now would sit on the old file's word numbers.
-2. **Run the sheet command it printed** (`kit.py sheet "<shoot>"`) and read the sheet with the Read tool. One look at the sheet, never photo by photo (the core's rule 4). The sheet's numbers are the page's numbers; a number that isn't on the sheet is refused.
+2. **Run the sheet command it printed** (`kit.py sheet "<shoot>"`) and read the sheet with the Read tool. **A single post, or any post with no photos: there is no sheet.** `photos` then prints "This post has no photos..." in place of the command: skip this step and step 3, never run `kit.py sheet` (it stops on an empty Photos folder), and place Footage videos only (`"v"`, never `"ns"`), by what they say; with no Footage video either there is nothing to place, and you say so in one line ("There are no photos or videos to place yet. Put a video in this post's Footage folder, or add them yourself on the page."). One look at the sheet, never photo by photo (the core's rule 4). The sheet's numbers are the page's numbers; a number that isn't on the sheet is refused.
 3. **Read `curating.md` in the plugin's `shared` folder first, every time** (`shared` sits beside `skills`: `${CLAUDE_SKILL_DIR}/../../shared/curating.md`; the reel skill calls it `<shared>/curating.md`), for how photos flow as a set: one thing changing at a time, no near-twins side by side, not every photo used. Then choose by Nicole's photo rules, which `photos` printed. Here they are, word for word:
 
 > How to place photos in a talking reel (Nicole, Nov 12): choosing and ordering photos is yours; the words are theirs.
@@ -175,6 +175,10 @@ This is the closer cut, on top of the first cut by rule. Nobody has to ask for i
 **"Cut my talking reel and place the photos for <shoot>".** Do the whole cut first (steps 1 to 5 of the cut), then run `photos`, which now prints the kept words after your cut, and place. One closing message with both lines.
 
 **Never place before the script is cut** unless they asked for the photos alone: a photo on words that are then cut is lost from the reel. (A script made since Nov 30 is cut by rule the moment it is made, so this only bites on an older one.)
+
+## A single post
+
+A talking reel made from Just one video lives in a **single post**: one video, no shoot and no photos (`parts/post-kit.md`, "A single post"). Everything above works on it by its name, with three differences. **There is no sheet and no photo to place**: never run `kit.py sheet` on it and never run the reel skill's Step 1 to "get it ready" (its page opens as it is); `photos` says "This post has no photos..." in place of the sheet command. **You place Footage videos only**, when there are any (the screen recordings or clips they put in its Footage folder), by what they say, with `"v"` stretches. **On its page "The Assistant places them" shows only once a video is in its Footage folder**, reads "A video with each part. Swap any you like.", and hands out "Place the videos in my talking reel for <name>". Once they put photos in its Photos folder it is a post kit like any other.
 
 ## You in a circle
 

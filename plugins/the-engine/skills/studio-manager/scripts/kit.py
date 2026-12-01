@@ -1858,6 +1858,14 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 OUR_KIT_WORDS = {
     # a single post's own page (v33, one_video.py: one video, no photos): its lede, in place of "this shoot"
     "single_lede": "Everything you need to post this one video.",
+    # ... and its Reels card (review, Nov 30): hers speaks of "this shoot", four kinds of reel and picking the reel
+    # photos; a single post has one video and no photos, so only the two kinds a video alone can be, nothing to pick
+    "single_reel_sub": "Make a reel from this one video: talking to camera, or B-roll. It opens in CapCut, ready for your look.",
+    "single_reel_none": "This post is one video, so there are no photos to pick. Click to work on your video.",
+    # ... and where its talking reel stands, which the card otherwise never says ("Not made yet" on a post whose
+    # talking reel is cut, or made): the single post's one reel is very often that one
+    "single_talk_made": "Your talking reel, in CapCut:",
+    "single_talk_cut": "Your talking reel is cut and on its page. Not made in CapCut yet.",
     "singles": "{n} single photos sized for Instagram",
     "single": "1 single photo sized for Instagram",
     "cover": "The reel cover",
@@ -2658,6 +2666,23 @@ def steps_facts(kit, f):
     return out
 
 
+def single_talk(kit):
+    """Where a single post's talking reel stands, for its own post kit page: {"project": the newest talking reel
+    made in CapCut, or "", "cut": is there a script on its talking page}. Only read; whatever goes wrong (the
+    record busy or unreadable, no talking reel at all) reads as nothing there."""
+    out = {"project": "", "cut": False}
+    try:
+        import talking_rec
+        t = talking_rec.load(kit)
+        made = [m["project"] for m in (t.get("made") if isinstance(t.get("made"), list) else [])
+                if isinstance(m, dict) and isinstance(m.get("project"), str) and m["project"]]
+        out["project"] = made[-1] if made else ""
+        out["cut"] = bool(t.get("words"))
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return out
+
+
 def build_page(kit):
     """The kit page, as her post kit's three cards. Returns (the page, whether a reel photo's small copy is still
     to be made: the server then starts making them)."""
@@ -2764,6 +2789,18 @@ def build_page(kit):
     # it is a post kit like any other and shows everything.
     import arrange as _arrange
     bare = is_single(rec) and not _arrange.sheet_rows(kit)
+    if bare:
+        # its Reels card in a single post's own words (review, Nov 30): nothing about "this shoot", the two kinds
+        # that need photos, or picking reel photos it has not got; and where its talking reel stands
+        reel_sub = OUR_KIT_WORDS["single_reel_sub"]
+        if not f["reel_order"] and not several:
+            reel_strip = f"<p class='empty'>{html.escape(OUR_KIT_WORDS['single_reel_none'])}</p>"
+        if not f["reel"] and not several:
+            talk = single_talk(kit)
+            if talk["project"]:
+                reel_status = _status(f"{html.escape(OUR_KIT_WORDS['single_talk_made'])} <b>{html.escape(talk['project'])}</b>", True)
+            elif talk["cut"]:
+                reel_status = _status(html.escape(OUR_KIT_WORDS["single_talk_cut"]), False)
     # the Stories card is as it was: no words box and no queue step (no words for stories; they aren't on the grid)
     cards = (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,
                   reel_sub, reel_strip, reel_status, steps_col("reel", bool(f["reel"])), went=True)) if bare else (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,

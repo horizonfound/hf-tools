@@ -84,16 +84,22 @@ function showVideos(){
 
 function showWho(){
   var m = T.REC.photo_mode || '', cutFirst = hasWords() && !wasCut();
-  // No photo in this post kit (a single post, v33: one video and nothing else): "The Assistant places them" has
-  // nothing to place, so it is not offered and its line to copy is never shown. It is back once photos are in.
-  var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length);
-  $('whoAsst').hidden = noPhotos;
-  if (noPhotos && m === 'assistant') m = '';
+  // Her v33, section 3: "The Assistant places them" means photos AND videos. With Footage videos in the post kit
+  // the option and its line to copy say so (ours); with photos and no Footage video they are her lines, word for
+  // word. With neither (a single post: one video and nothing else) there is nothing to place, so it is not
+  // offered and its line to copy is never shown; it is back the moment a photo or a Footage video is in.
+  var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length), vids = (T.ST && T.ST.footage) || 0;
+  var nothing = noPhotos && !vids, kind = vids ? (noPhotos ? 'videos' : 'both') : '';
+  var fillv = function(t){ return T.fill(t, {things: W['things_' + kind], one: W['one_' + kind], short: T.DATA.short}); };
+  $('whoAsst').hidden = nothing;
+  if (nothing && m === 'assistant') m = '';
+  $('whoAsstSay').textContent = kind ? fillv(W.who_asst_say_v) : W.who_asst_say;
   $('whoMe').classList.toggle('on', m === 'me'); $('whoMe').setAttribute('aria-pressed', m === 'me' ? 'true' : 'false');
   $('whoAsst').classList.toggle('on', m === 'assistant'); $('whoAsst').setAttribute('aria-pressed', m === 'assistant' ? 'true' : 'false');
   $('placeAsk').hidden = m !== 'assistant';
-  $('placeLine').textContent = T.fill(cutFirst ? W.cut_place_line : W.place_line, {short: T.DATA.short});
-  $('placeSay').textContent = hasWords() ? W.place_say : W.place_say_wait;
+  $('placeLine').textContent = kind ? fillv(cutFirst ? W.cut_place_line_v : W.place_line_v)
+                                    : T.fill(cutFirst ? W.cut_place_line : W.place_line, {short: T.DATA.short});
+  $('placeSay').textContent = kind ? fillv(hasWords() ? W.place_say_v : W.place_say_wait_v) : (hasWords() ? W.place_say : W.place_say_wait);
   // the cut line: once there is a script the assistant has not cut; hidden when one line does both
   $('askCut').hidden = !hasWords() || wasCut() || (m === 'assistant' && cutFirst);
   // ours (her v33): the Assistant's first cut is on the script already; the chat's cut is a small, optional line

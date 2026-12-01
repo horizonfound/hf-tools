@@ -623,11 +623,14 @@ def check_whole_build():
          and wk.group(2).endswith("Nothing is ever posted for you.") and '"m_s3": "<b>Make your posts inside your post kit.</b>"' in base
          and '"m_steps": "How to make a post kit from a shoot"' in base and "we'll build you a <b>post kit</b>" in base)
     hello_flat = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
-    case("hello.md knows the screen's What's a post kit? box and its three steps, and answers \"what's a post kit?\" in her words",
-         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "three steps" in hello_flat
-         and "Make your posts inside your post kit" in hello_flat and "I'll bring your photos in and open your new post kit" in hello_flat)
-    case("photos-in.md: after \"make my posts\" the assistant does what the screen's step 2 promised, nothing more",
-         "I'll bring your photos in and open your new post kit." in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
+    # (Nov 30, the review of version 11) the screen's button makes the shoot itself, so its paste step is not drawn:
+    # two steps, and neither part tells anyone to paste "make my posts" on that screen
+    case("hello.md knows the screen's What's a post kit? box and its two steps (no line to paste since Nov 30), and answers \"what's a post kit?\" in her words",
+         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "has its two steps" in hello_flat
+         and "Make your posts inside your post kit" in hello_flat and "never tell them to paste it there" in hello_flat
+         and "shows the steps and the words to paste" not in hello_flat and "PASTE_STEP = False" in base)
+    case("photos-in.md: \"make my posts\" only brings the photos in and opens the post kit, and the screen's own button does the same with no chat",
+         "The post kits screen's own button does the same for one folder with no chat" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
     plug = json.loads(read(PLUGIN / ".claude-plugin" / "plugin.json"))["description"]
     market = json.loads(read(ROOT / ".claude-plugin" / "marketplace.json"))["plugins"][0]["description"]
     case("the plugin's one-line description promises no captions 'in your voice'", not banned.search(plug), plug)
@@ -2224,8 +2227,44 @@ def check_home_v34():
          and all(come in t for t in (read(SM / "parts" / "backup.md"), read(SM / "parts" / "after-the-report.md"), reel_skill)))
 
 
+def check_v34_review_fixes():
+    """The review of the joined version 11 (Nov 30): what the parts say about a single post, Just one video and
+    "The Assistant places them", held to the code."""
+    print("\nVersion 11's review: a single post in the parts, Just one video in the hello part, placing videos (Nov 30)")
+    hello, photos, kitp, talk = (re.sub(r"\s+", " ", read(SM / "parts" / n)) for n in ("hello.md", "photos-in.md", "post-kit.md", "talking-reel.md"))
+    reel_skill = re.sub(r"\s+", " ", read(SM.parent / "assistant-make-a-reel" / "SKILL.md"))
+    core = read(SM / "SKILL.md")
+    home, tp, tr, rp, kit = (read(SCRIPTS / n) for n in ("home.py", "talking_page.py", "talking_rec.py", "reel_page.py", "kit.py"))
+    small = re.search(r'"mk_one_small": "([^"]+)"', home).group(1)
+    case("hello.md's description of the Reels box has Just one video (for a brand-new Assistant too) and the Single posts list, in the page's words",
+         "Just one video" in hello and small in hello and "What kind of video is it?" in hello and "**Single posts**" in hello
+         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home)
+    case("photos-in.md says how to get the single post's page address after one_video.py make (it prints only the tail)",
+         "talking_page.py open \"<the name it printed>\"" in photos and "reel_page.py open \"<the name it printed>\"" in photos
+         and "which prints the page to show in the pane" not in photos and "Its page: " in read(SCRIPTS / "one_video.py"))
+    case("talking-reel.md: a single post has no sheet, so step 2 is skipped there and only Footage videos are placed",
+         "## A single post" in read(SM / "parts" / "talking-reel.md") and "never run `kit.py sheet`" in talk
+         and "A single post, or any post with no photos: there is no sheet." in talk and "place Footage videos only" in talk)
+    case("... the reel skill no longer sends a single post through Step 1 for its numbered photos",
+         "The one exception is a single post" in reel_skill and "never run Step 1 or `kit.py sheet` on it" in reel_skill)
+    case("... and `photos` itself prints no sheet command for a post with no photos (talking_rec.NO_PHOTOS_HERE)",
+         "NO_PHOTOS_HERE" in tr and "if no_photos(kit):" in tr and "do NOT run kit.py sheet" in tr)
+    line = re.search(r'OUR_WORDS\["place_line_v"\] = \("([^"]+)"', tp).group(1)
+    both, vids = (line.replace("{things}", t).replace("{short}", "<shoot>") for t in ("photos and videos", "videos"))
+    case("the page's line to copy for photos and videos, and for videos alone, is in talking-reel.md word for word, and the core's row and the reel skill take it",
+         both == "Place the photos and videos in my talking reel for <shoot>" and ('"' + both + '"') in talk and ('"' + vids + '"') in talk
+         and '"the photos and videos" or "the videos"' in core and '"the photos and videos" or "the videos"' in reel_skill)
+    case("post-kit.md says what a single post's own pages show now: its Reels card, its two-kind chooser, placing videos once one is in Footage",
+         re.search(r'"single_reel_sub": "(Make a reel from this one video: talking to camera, or B-roll\.)', kit) is not None
+         and "Make a reel from this one video: talking to camera, or B-roll." in kitp and "offers only Talking to camera and B-roll" in kitp
+         and 'SINGLE_NEEDS_PHOTOS = ("bts", "photos")' in rp and "only once a video is in its Footage folder" in kitp
+         and "its talking page does not offer \"The Assistant places them\"," not in kitp)
+    case("photos-in.md no longer says a single post is nowhere on the post kits screen (it is listed there under Single posts)",
+         "under Single posts" in photos and '"m_singles_h": "Single posts"' in read(SCRIPTS / "home_base.py"))
+
+
 def main():
-    for fn in (check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole):
         try:

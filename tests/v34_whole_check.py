@@ -306,6 +306,16 @@ def check_single_everywhere(w, single, talk, hers):
         code, text, waited, seen = page(w, path)
         case("the single post, %s: opens, with no photo; never \"isn't ready\", never a waiting page, never her line about a shoot's Photos folder" % what,
              code == 200 and waited == 0 and OLD_LINE not in text and kit_ready.NO_PHOTOS not in text and arrange.CANT_FIND not in text, (code, waited, text[:200]))
+    # (the review of the joined build) its own pages speak of one video, never of a shoot with photos
+    code, text, _, _ = page(w, opens["its post kit page"])
+    case("the single post's Reels card: \"Make a reel from this one video\", nothing about this shoot's four kinds or picking reel photos",
+         "Make a reel from this one video: talking to camera, or B-roll." in text and "Create as many reels as you like" not in text
+         and "picked the reel photos yet" not in text, code)
+    code, text, _, _ = page(w, opens["the reel chooser"])
+    code2, text2, _, _ = page(w, "/reel.html?kit=%s&kind=photos" % q)
+    case("... its reel chooser offers Talking to camera and B-roll only, with a line saying why; the Just photos address leads back to it",
+         "id='singleSay'" in text and "id='kTalk'" in text and "id='kBroll'" in text and "id='kPhotos'" not in text and "id='kBts'" not in text
+         and "id='singleSay'" in text2 and "Put your photos in order" not in text2, (code, code2))
     from_photos = {"the carousel designer": "/design.html?kit=" + q, "the stories designer": "/design.html?kit=%s&kind=stories" % q,
                    "the carousel picker": "/arrange.html?kit=%s&piece=carousel" % q, "the reel picker": "/arrange.html?kit=%s&piece=reel" % q}
     for what, path in from_photos.items():
@@ -354,6 +364,13 @@ def check_talking_on_single(w, single, talk):
     r = cli(w, "talking_rec.py", "photos", single)
     m = re.search(r"^\s*([0-9a-f]{8,})\s+[\d.]+\s+" + re.escape(talk.name) + r"\s*$", r.stdout, flags=re.M)
     case("`photos` for the single post lists its Footage video with a key (and no photo, since it has none)", r.returncode == 0 and m is not None, r.stdout[-500:] + r.stderr[-200:])
+    case("... it prints no sheet command (kit.py sheet stops on a post with no photos): it says to place videos only",
+         'kit.py" sheet' not in r.stdout and "This post has no photos" in r.stdout, r.stdout[-400:])
+    _, st = w.get_json("/talking-state?kit=" + quote(single))
+    case("... and the page is told a Footage video is there (so \"The Assistant places them\" is offered, for videos), with no photo",
+         (st or {}).get("footage") == 1 and (st or {}).get("photos") == [], ((st or {}).get("footage"), (st or {}).get("photos")))
+    _, text, _, _ = page(w, "/content/%s/Post%%20kit.html" % quote(single))
+    case("... its post kit page says its talking reel is cut, never a bare \"Not made yet\"", "Your talking reel is cut and on its page." in text)
     if not m:
         return
     f = w.work / "place.json"
@@ -532,6 +549,14 @@ def check_home_with_kits(w, single):
     case("with post kits there, the Create box lists both shoots, and the single post under Single posts only",
          sorted(k["folder"] for k in (lst or {}).get("kits") or []) == [A, B] and single in json.dumps((lst or {}).get("singles") or [])
          and single not in json.dumps((lst or {}).get("kits") or []), lst)
+    # (the review of the joined build) the screen the Post kits tile lands on: no line to paste in the chat, and
+    # the single post is listed there too, under the post kits
+    _, d = w.get_json("/home-data")
+    code, raw = w.http("GET", "/make-posts")
+    mp = html_mod.unescape(raw.decode("utf-8", "replace")).split("<script>", 1)[0]
+    case("the post kits screen (where the Post kits tile lands): no \"paste this in the chat\", and the single post is listed for it under Single posts",
+         code == 200 and "paste this in the chat" not in mp and "class='paste'" not in mp and "id='singles'" in mp
+         and [x.get("folder") for x in (d or {}).get("singles") or []] == [single] and single not in json.dumps((d or {}).get("kits") or []), (code, (d or {}).get("singles")))
     code, raw = w.http("GET", "/home")
     text = raw.decode("utf-8", "replace")
     plain = html_mod.unescape(text)

@@ -22,6 +22,11 @@ of the real ~/.studio, no real kit, no window on the screen):
     there are no photos;
   * its reel in the posting queue brings no carousel that can never exist;
   * (Chrome) on its talking page "The Assistant places them" is not offered while there is no photo.
+  the review of the joined version 11
+  * a single post's Reels card and reel chooser speak of one video (two kinds, nothing to pick), and the card says
+    where its talking reel stands; `talking_rec.py photos` prints no sheet command for a post with no photos;
+  * (Chrome) "The Assistant places them" means photos and videos: offered on a single post once a video is in its
+    Footage folder, in words about videos; both on a shoot with both; her lines where there are only photos.
 
 Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only; a Mac.
 """
@@ -207,6 +212,71 @@ def check_kit_page(w, clip, talk):
     case("... and a designer for a shoot that isn't there says what it always said", "one video and has no photos yet" not in html_)
 
 
+PUT = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import talking_rec as TR\n"
+       "kit = Path(sys.argv[2]); v = sorted(p for p in (kit / 'Talking').iterdir() if not p.name.startswith('.'))[0]\n"
+       "words = [{'w': w_, 'start': i * 0.5, 'end': i * 0.5 + 0.4, 'conf': 1} for i, w_ in enumerate('it backs up your photos and then it sorts them'.split())]\n"
+       "TR.put_words(kit, v.name, TR._key_of(v), words, info={'dur': 5.0, 'w': 320, 'h': 240})\n"
+       "if len(sys.argv) > 3: TR.note_made(kit, sys.argv[3])\n")
+
+
+def put_script(w, kit, made=None):
+    """A pretend script on a kit's talking video (no transcriber), and, with `made`, a talking reel noted as made."""
+    return subprocess.run([sys.executable, "-c", PUT, str(SCRIPTS), str(w.content / kit)] + ([made] if made else []),
+                          env=w.env, capture_output=True, text=True, timeout=120)
+
+
+def check_single_words(w, bare, cut, clip, with_photo):
+    """The review of the joined version 11 (Nov 30): a single post's own post kit page and reel chooser spoke as if
+    it were a shoot with photos; `photos` printed a sheet command that stops on a single post."""
+    code, html_ = page(w, "/content/%s/Post%%20kit.html" % quote(bare))
+    case("a single post's Reels card speaks of this one video: not \"from this shoot\", not four kinds, nothing about picking reel photos",
+         code == 200 and "Make a reel from this one video: talking to camera, or B-roll." in html_ and "Create as many reels as you like" not in html_
+         and "behind the scenes, just photos" not in html_ and "picked the reel photos yet" not in html_ and "no photos to pick" in html_, code)
+    case("... with no talking reel yet it says Not made yet", "Not made yet" in html_ and "Your talking reel" not in html_)
+    r = put_script(w, cut)
+    code, html_ = page(w, "/content/%s/Post%%20kit.html" % quote(cut))
+    case("... once its talking reel is cut, the card says so (never a bare \"Not made yet\")",
+         r.returncode == 0 and "Your talking reel is cut and on its page. Not made in CapCut yet." in html_, (r.stderr[-300:], code))
+    r = put_script(w, cut, "Bare talk talking reel")
+    code, html_ = page(w, "/content/%s/Post%%20kit.html" % quote(cut))
+    case("... and once it is made in CapCut, the card names the project", r.returncode == 0 and "Your talking reel, in CapCut:" in html_
+         and "<b>Bare talk talking reel</b>" in html_ and "Not made in CapCut yet" not in html_, r.stderr[-300:])
+    code, html_ = page(w, "/content/%s/Post%%20kit.html" % quote(A))
+    case("an ordinary shoot's Reels card is hers, word for word", "Create as many reels as you like from this shoot" in html_
+         and "this one video" not in html_ and "Your talking reel" not in html_)
+    for kit in (bare, clip):
+        q = quote(kit)
+        code, html_ = page(w, "/reel.html?kit=" + q)
+        case("\"%s\": its reel chooser offers only what one video can be (Talking to camera, B-roll) and says why" % kit,
+             code == 200 and "id='kTalk'" in html_ and "id='kBroll'" in html_ and "id='kPhotos'" not in html_ and "id='kBts'" not in html_
+             and "id='singleSay'" in html_ and "This post is one video with no photos" in html_ and "This is where you create the reels for this shoot" not in html_, code)
+        for kind in ("photos", "bts"):
+            code, html_ = page(w, "/reel.html?kit=%s&kind=%s" % (q, kind))
+            case("... its %s address leads back to that chooser, never a whole page about photos it has not got" % kind,
+                 code == 200 and "id='chooser'" in html_ and "id='singleSay'" in html_ and "Put your photos in order" not in html_
+                 and "Your finished photos, cut on the beat" not in html_, code)
+    code, html_ = page(w, "/reel.html?kit=%s&kind=broll" % quote(clip))
+    case("... its B-roll page still opens", code == 200 and "id='chooser'" not in html_ and len(html_) > 50000, (code, len(html_)))
+    code, html_ = page(w, "/reel.html?kit=" + quote(A))
+    case("an ordinary shoot's chooser is as it was: four kinds, her line", all(("id='%s'" % k) in html_ for k in ("kBts", "kPhotos", "kTalk", "kBroll"))
+         and "id='singleSay'" not in html_ and "This is where you create the reels for this shoot" in html_)
+    # the chat's `photos` on a single post: no sheet command (kit.py sheet stops on an empty Photos folder)
+    r = script(w, "talking_rec.py", "photos", cut)
+    case("`talking_rec.py photos` on a single post prints no sheet command: it says there are no photos and to place videos only",
+         r.returncode == 0 and 'kit.py" sheet' not in r.stdout and "This post has no photos" in r.stdout and "Videos too" in r.stdout,
+         (r.returncode, r.stdout[-500:], r.stderr[-200:]))
+
+
+def check_single_words_after_photo(w, with_photo):
+    code, html_ = page(w, "/reel.html?kit=" + quote(with_photo))
+    case("a single post that has a photo: its chooser offers all four kinds, like any shoot",
+         all(("id='%s'" % k) in html_ for k in ("kBts", "kPhotos", "kTalk", "kBroll")) and "id='singleSay'" not in html_, code)
+    r = put_script(w, with_photo)
+    r2 = script(w, "talking_rec.py", "photos", with_photo)
+    case("... and `photos` prints its sheet command, as for any shoot", r.returncode == 0 and r2.returncode == 0 and 'kit.py" sheet' in r2.stdout
+         and "This post has no photos" not in r2.stdout, (r.stderr[-200:], r2.stdout[-300:]))
+
+
 def check_open_commands(w, clip, talk):
     code, _ = w.http("GET", "/home")
     if code != 200:
@@ -275,6 +345,69 @@ def check_photos_arrive(w, talk):
 def who_state(c):
     return c.js("(function(){var a=document.getElementById('whoAsst'),m=document.getElementById('whoMe'),p=document.getElementById('placeAsk');"
                 "return {asst: getComputedStyle(a).display !== 'none', me: getComputedStyle(m).display !== 'none', ask: !p.hidden && getComputedStyle(p).display !== 'none'};})()")
+
+
+def who_words(c):
+    return c.js("({say: document.getElementById('whoAsstSay').textContent, line: document.getElementById('placeLine').textContent, "
+                "ask: document.getElementById('placeSay').textContent})")
+
+
+def check_places_videos(c, w, single, shoot):
+    """Her v33, section 3: "The Assistant places them" means photos and videos. The review found the page's own
+    option unchanged, and hidden on a single post however many Footage videos it had."""
+    pretend_video(w.content / single / "Footage", "the backup clip.mov", size=7000, seed=b"f1")
+    c.open(w.url("/talking.html?kit=" + quote(single)))
+    try:
+        c.wait_for("getComputedStyle(document.getElementById('whoAsst')).display !== 'none'", 30)
+    except chrome_drive.Timeout:
+        pass
+    s = who_state(c)
+    case("a single post with a video in its Footage folder and no photos: \"The Assistant places them\" IS offered", s["asst"] and s["me"], s)
+    c.click("#whoAsst")
+    try:
+        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
+    except chrome_drive.Timeout:
+        pass
+    t = who_words(c)
+    case("... and it speaks of videos, never photos it has not got: the small line, the ask and the line to copy",
+         t["say"] == "A video with each part. Swap any you like." and t["line"] == "Place the videos in my talking reel for " + single
+         and "puts your videos with what you say" in t["ask"] and "photo" not in (t["say"] + t["line"] + t["ask"]).lower(), t)
+    pretend_video(w.content / shoot / "Footage", "the queue clip.mov", size=7000, seed=b"f2")
+    (w.content / shoot / "Talking").mkdir(exist_ok=True)
+    c.open(w.url("/talking.html?kit=" + quote(shoot)))
+    try:
+        c.wait_for("document.getElementById('whoAsstSay').textContent.indexOf('video') >= 0", 30)
+    except chrome_drive.Timeout:
+        pass
+    c.js("document.getElementById('whoAsst').click()")
+    try:
+        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
+    except chrome_drive.Timeout:
+        pass
+    t = who_words(c)
+    case("a shoot with photos AND Footage videos: the option means both, on the card, in the ask and in the line to copy",
+         t["say"] == "A photo or a video with each part. Swap any you like." and "Place the photos and videos in my talking reel for " in t["line"]
+         and "puts your photos and videos with what you say" in t["ask"], t)
+    c.js("document.getElementById('whoAsst').click()")
+    time.sleep(0.8)
+    for f in (w.content / shoot / "Footage").iterdir():
+        if f.name == "the queue clip.mov":
+            f.rename(w.work / "the queue clip, taken back out.mov")
+    try:
+        c.wait_for("document.getElementById('whoAsstSay').textContent.indexOf('video') < 0", 30)
+    except chrome_drive.Timeout:
+        pass
+    c.js("document.getElementById('whoAsst').click()")
+    try:
+        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
+    except chrome_drive.Timeout:
+        pass
+    t = who_words(c)
+    case("a shoot with photos and no Footage video: her lines, word for word",
+         t["say"] == "A photo with each part. Swap any you like." and t["line"].startswith("Place the photos in my talking reel for ")
+         and t["ask"].endswith("the Assistant puts your photos with what you say:"), t)
+    c.js("document.getElementById('whoAsst').click()")
+    time.sleep(0.8)
 
 
 def check_browser(c, w, single, with_photo):
@@ -346,19 +479,24 @@ def main():
         talk = pretend_video(w.work / "vids", "My talk.mov", size=9000)
         bare = pretend_video(w.work / "vids", "Bare talk.mov", size=9000)
         ok = run(w.env, clip, "clip").returncode == 0 and run(w.env, talk, "talking").returncode == 0 and run(w.env, bare, "talking").returncode == 0
-        case("three single posts for the pages", ok and all(n in names(w) for n in ("Quick clip", "My talk", "Bare talk")), names(w))
+        for n in ("Cut talk", "Video talk"):
+            ok = ok and run(w.env, pretend_video(w.work / "vids", n + ".mov", size=9000), "talking").returncode == 0
+        case("five single posts for the pages", ok and all(n in names(w) for n in ("Quick clip", "My talk", "Bare talk", "Cut talk", "Video talk")), names(w))
         w.posting(pieces=[])                        # a plain empty queue (the pretend one holds odd records on purpose)
         w.start()
         # only with the test's own page server up: `open` then finds it, and never starts one on a person's port
         group("the chat's open commands", check_open_commands, w, "Quick clip", "My talk")
         group("a single post's own post kit page", check_kit_page, w, "Quick clip", "My talk")
         group("its reel in the posting queue", check_queue, w, "Quick clip")
+        group("a single post in its own words (the review of the joined build)", check_single_words, w, "Bare talk", "Cut talk", "Quick clip", "My talk")
         group("photos added to a single post", check_photos_arrive, w, "My talk")
+        group("... and then it is a post kit like any other", check_single_words_after_photo, w, "My talk")
         if a.no_chrome or not chrome_drive.find_chrome():
             skip("the talking page in a browser: " + ("not asked for" if a.no_chrome else "no Chrome on this computer"))
         else:
             with chrome_drive.Chrome(work=str(work), size=(1440, 900)) as c:
                 group("the pages in a hidden browser", check_browser, c, w, "Bare talk", "My talk")
+                group("The Assistant places them means photos and videos", check_places_videos, c, w, "Video talk", A)
     finally:
         w.stop()
         chrome_drive.stop_all()

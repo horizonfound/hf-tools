@@ -940,6 +940,10 @@ SELECT_WORDS = {
 
 # Lines that are ours, not hers, each with why (they go on the "Tell Nicole" list):
 OUR_WORDS = {
+    # a single post with no photo (v33: one video and nothing else), on its own chooser, in place of her line about
+    # "this shoot's post kit" and four kinds (review, Nov 30). A draft for Nicole.
+    "single_chooser": ("This post is one video with no photos, so it can be a talking reel or a B-roll reel. Just photos "
+                       "and Behind the scenes need photos: put some in this post's Photos folder and they show up here."),
     # B-roll on a PC (Nicole, Nov 23: "thats ok. Make sure it states that so theyre aware if they have a PC"). Save my
     # video is a Mac's only, so a PC is told before any press: one short line on the chooser's B-roll card, and the
     # watch step says Make this one in CapCut where hers says Save my video (her sentence, with only that changed),
@@ -4393,8 +4397,15 @@ def _get_page(handler, q):
     # bts reel opened from a photos address shows as bts), and a reel never chosen takes the address's
     asked = _one(q, "kind")
     in_vault = is_vault_kit(kit)       # her v29: the vault's own words on top, and its clips panel in step 1
+    # A single post with no photo (v33: one video and nothing else): Just photos and Behind the scenes have nothing
+    # to work with, so their cards are not on its chooser and their addresses lead back to it (review, Nov 30:
+    # both opened whole pages about "your finished photos" with no line saying this post has none). With a
+    # photo in its list it is a post kit like any other.
+    bare = (not rows) and is_single_kit(kit)
+    if bare and (st.get("kind") or asked) in SINGLE_NEEDS_PHOTOS:
+        asked = ""
     if asked not in KINDS:
-        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault))
+        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare))
     arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault))
 
 
@@ -5533,7 +5544,10 @@ def talk_card(w, kit_name):
             + e(w["kind_talk_b"]) + "</b><span>" + e(w["kind_talk_s"]) + "</span></a>")
 
 
-def chooser_section(w, kit_name):
+SINGLE_NEEDS_PHOTOS = ("bts", "photos")       # the kinds a single post with no photo can't be
+
+
+def chooser_section(w, kit_name, single=False):
     """Her chooser (v27, #chooser): the four kinds, each a plain link written on the server (hers decided the
     links and the title in its script after the page loaded)."""
     e = html.escape
@@ -5543,6 +5557,13 @@ def chooser_section(w, kit_name):
               if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
         return ("<a class='kind' id='" + kid + "' href='" + e(kind_address(kit_name, kind), quote=True) + "'><b>"
                 + e(w["kind_%s_b" % kind]) + "</b><span>" + e(w["kind_%s_s" % kind]) + "</span>" + pc + "</a>")
+    if single:
+        # `single` (ours): a single post with no photo. Only the two kinds one video can be, and a line saying why.
+        return ("<section class='step chooser' id='chooser'>"
+                "<h2>" + e(w["chooser_h2"]) + "</h2>"
+                "<p class='say' id='singleSay'>" + e(OUR_WORDS["single_chooser"]) + "</p>"
+                "<div class='kinds'>" + talk_card(w, kit_name) + card("kBroll", "broll") + "</div>"
+                "</section>")
     return ("<section class='step chooser' id='chooser'>"
             "<h2>" + e(w["chooser_h2"]) + "</h2>"
             "<p class='say'>" + e(w["chooser_say"]) + "</p>"
@@ -5604,7 +5625,7 @@ def _back(kit_name, kit_page, w):
     return back_href, (w["back_kit"] if kit_page else OUR_WORDS["back_home"])
 
 
-def chooser_html(kit_name, short, kit_page=False, vault=False):
+def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
     """Which reel do you want to create? (her v27): the page with no kind in its address. Her title and lede are
     written here on the server; no script runs and nothing is saved by looking at it. `vault` (her v29): the
     vault's own eyebrow, title, lede and card lines (VAULT_KIND_WORDS); a plain post kit's page is as it was."""
@@ -5616,7 +5637,7 @@ def chooser_html(kit_name, short, kit_page=False, vault=False):
     title = w["title_vault"] if vault else w["title_chooser"].replace("{short}", short)
     back_href, back_words = _back(kit_name, kit_page, w)
     return (_head(w, title, e(w["lede_vault"] if vault else w["chooser_lede"]), back_href, back_words, kit_name, look.head_css() + STYLE + V27_CSS)
-            + "</header>" + chooser_section(w, kit_name) + "</div></body></html>")
+            + "</header>" + chooser_section(w, kit_name, single=single) + "</div></body></html>")
 
 
 def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
