@@ -1411,7 +1411,7 @@ CARD_SCRIPT = """
 <script>
 (function(){
   if(window===window.parent||!window.frameElement) return;
-  var sel='.big,.pkbig,.open-toast';
+  var sel='.big,.pkbig,.open-toast,.two-pop';      // (.two-pop: the second copy's box, v35)
   function place(){
     var r=window.frameElement.getBoundingClientRect(), top=Math.max(0,-r.top), h=parent.innerHeight;
     document.querySelectorAll(sel).forEach(function(el){
@@ -1421,7 +1421,7 @@ CARD_SCRIPT = """
       else { el.style.top=top+'px'; el.style.height=h+'px'; el.style.bottom='auto'; }
     });
   }
-  new MutationObserver(place).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['style','class']});
+  new MutationObserver(place).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['style','class','hidden']});
   parent.addEventListener('scroll',place,{passive:true}); parent.addEventListener('resize',place);
 })();
 </script>

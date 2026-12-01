@@ -501,6 +501,15 @@ def current_path(studio, f):
     for p in index:
         if Path(p["file"]).stem.endswith(tail):
             return p["file"]
+    # (v35) File names Rename gives a photo a name with no camera name inside (Smith_0001.CR2): followed through the
+    # backup's own rename and join logs, which hold every move from one name to the next
+    try:
+        import rename_shoot
+        now = rename_shoot.now_named(studio, f)
+        if any(p["file"] == now for p in index):
+            return now
+    except Exception:  # noqa: BLE001  (then the photo is simply looked for where the pages left it)
+        pass
     return f
 
 

@@ -601,6 +601,34 @@ def day(iso):
 
 
 
+_CAMERA = {}
+
+
+def camera_stems(studio):
+    """{a photo's place now: the name the camera gave it, without its ending}, from the index (which keeps each
+    photo's place on the card beside where it is now). A picture made for the report is named for the camera's
+    name, so a photo is found again by it whatever its file has been renamed to since (v35: File names Rename
+    gives Smith_0001.CR2, with no camera name inside). Read once per records folder and build."""
+    key = str(studio)
+    try:
+        stamp = (studio / "index.json").stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _CAMERA.get(key, (None,))[0] != stamp:
+        try:
+            photos = json.loads((studio / "index.json").read_text(encoding="utf-8")).get("photos", [])
+        except (OSError, ValueError, AttributeError):
+            photos = []
+        _CAMERA[key] = (stamp, {p["file"]: Path(p.get("original") or p["file"]).stem for p in photos if isinstance(p, dict) and p.get("file")})
+    return _CAMERA[key][1]
+
+
+def came_as(studio, f, stem):
+    """Is `f` the photo or clip a picture named for `stem` was made from? By its file name (the camera's name is
+    in it, or is it), or by the name the camera gave it, from the records."""
+    return Path(f).stem.endswith(stem) or camera_stems(studio).get(f, "\0").endswith(stem)
+
+
 def big_preview(studio, g, p):
     """A sharp copy (2000 px) of a group preview for the report's click-to-enlarge view, made once from
     the photo itself into groups/big/ (the Mac's own sips; on a PC the JPEG the camera stored in the RAW,
@@ -615,7 +643,7 @@ def big_preview(studio, g, p):
         root, _ = locate(studio)
     except Exception:  # noqa: BLE001
         return None
-    src = next((root / f for f in g.get("files", []) if Path(f).stem.endswith(stem)), None)
+    src = next((root / f for f in g.get("files", []) if came_as(studio, f, stem)), None)
     if not src or not src.is_file():
         return None
     if not pictures.ready()[0]:
@@ -644,7 +672,8 @@ def clip_stills(studio, g, most=3):
     for f in files:
         stem = Path(f).stem
         m = re.match(r"^.+?_\d{4}_(.+)$", stem)   # the camera's own name, so a rename finds the same still again
-        name = f"{g['id']}_{m.group(1) if m else stem}.jpg"
+        cam = camera_stems(studio).get(f)          # ... from the records, whatever the file is called now (v35)
+        name = f"{g['id']}_{cam or (m.group(1) if m else stem)}.jpg"
         if (studio / "groups" / name).exists() or ((root / f).is_file() and clips.still(root / f, studio / "groups" / name)):
             made.append(name)
     clips.borrow_turns(studio / "groups", made)   # a still with nobody in it stands the way its neighbour does
@@ -900,7 +929,7 @@ def shoots_section(studio, closing=True):
         def clip_of(p, g):
             """The clip a still came from, as the records spell it (the still's name ends with the camera's name)."""
             cam = p[:-4].split("_", 1)[-1]
-            return next((f for f in g.get("files", []) if clips.is_clip(f) and Path(f).stem.endswith(cam)), "")
+            return next((f for f in g.get("files", []) if clips.is_clip(f) and came_as(studio, f, cam)), "")
 
         def tile(j, p, g):
             rot = f"style='--rot:{ROTS[j % len(ROTS)]}deg'"

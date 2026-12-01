@@ -444,6 +444,25 @@ def _cut_for_tests(where):
         os._exit(9)
 
 
+def now_named(studio, rel):
+    """Where the file the records once called `rel` is now: followed through every later rename (rename-log.json)
+    and join (join-log.json) of this backup, in the order they were made. `rel` itself when no log moved it."""
+    steps = []
+    for name, key in (("rename-log.json", "renames"), ("join-log.json", "joins")):
+        try:
+            entries = json.loads((Path(studio) / name).read_text(encoding="utf-8")).get(key) or []
+        except (OSError, ValueError, AttributeError):
+            entries = []
+        for e in entries:
+            if isinstance(e, dict):
+                steps.append((str(e.get("started") or e.get("planned") or ""),
+                              {m.get("from"): m.get("to") for m in e.get("moves") or [] if isinstance(m, dict) and m.get("from") and m.get("to")}))
+    cur = rel
+    for _, moves in sorted(steps, key=lambda x: x[0]):
+        cur = moves.get(cur, cur)
+    return cur
+
+
 def follow_second(studio):
     """A second copy of this backup on another drive is brought in line with the new name. One way of doing it,
     mirror_follows (below): it renames there too, or notes that it is waiting for that drive. The rename here is

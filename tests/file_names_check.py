@@ -379,6 +379,20 @@ def files(work):
     code, out = t.run("rename_shoot.py", b["records"], "--shoot", "s1", "--name", "Smith family", env=w["env"])
     got = sorted(Path(x).name for x in listing(w["drive"]) if x.startswith("Smith family_06-04-26/"))
     check("a folder rename afterwards keeps the file names they chose", code == 0 and got == ["Smith-fam_0001.JPG", "Smith-fam_0002.JPG", "Smith-fam_0002.xmp", "Smith-fam_0003.JPG", "Smith-fam_0004.JPG"], out + str(got))
+    # a photo is still found by the name the camera gave it, from the records, whatever its file is called now
+    sys.path.insert(0, str(t.SCRIPTS))
+    import first_look
+    import rename_shoot
+    now = "Smith family_06-04-26/Smith-fam_0001.JPG"
+    check("the records can say where a photo that was once Beach_06-04-26/IMG_4471.JPG is now (every rename and join is in the logs)",
+          rename_shoot.now_named(st, "Beach_06-04-26/IMG_4471.JPG") == now and rename_shoot.now_named(st, "Nowhere/x.JPG") == "Nowhere/x.JPG",
+          rename_shoot.now_named(st, "Beach_06-04-26/IMG_4471.JPG"))
+    check("the report's pictures, which are named for the camera's name, still find their photo after the files were renamed",
+          first_look.came_as(st, now, "IMG_4471") is True and first_look.came_as(st, now, "IMG_4473") is False)
+    code, out = t.run("report_page.py", st, env=w["env"])
+    page = (st / "report.html").read_text(encoding="utf-8")
+    check("the report, rebuilt: File names shows the first photo's name as it is now, and the shoot still has its pictures",
+          code == 0 and "<code>Smith-fam_0001.JPG</code>" in page and page.count("data-g='s1'") >= 1, page[page.find("class='files'"):][:400])
 
 
 def cut_off(work):
