@@ -607,8 +607,7 @@ def next_card_box():
 def two_copies_words(manifest, second):
     """ "\u2713 Two copies: G PAPA and Big Kahuna": the photo drive and the second drive, each by its name."""
     import second_copy
-    main = this_computer.drive_words(Path(manifest.get("dest") or "")) or f"this {this_computer.COMPUTER}"
-    return V35["two_both"].format(main=main, second=second_copy.drive_name(second))
+    return V35["two_both"].format(main=second_copy.drive_name(manifest.get("dest") or ""), second=second_copy.drive_name(second))
 
 
 def second_line(manifest, studio):
@@ -889,8 +888,7 @@ def next_card_box():
 def two_copies_words(manifest, second):
     """ "\u2713 Two copies: G PAPA and Big Kahuna": the photo drive and the second drive, each by its name."""
     import second_copy
-    main = this_computer.drive_words(Path(manifest.get("dest") or "")) or f"this {this_computer.COMPUTER}"
-    return V35["two_both"].format(main=main, second=second_copy.drive_name(second))
+    return V35["two_both"].format(main=second_copy.drive_name(manifest.get("dest") or ""), second=second_copy.drive_name(second))
 
 
 def second_line(manifest, studio):
@@ -1382,6 +1380,7 @@ REFRESH_SCRIPT = """
       if(m!==seen && !document.activeElement.matches('input,textarea')){ location.reload(); }
     }).catch(function(){});
   }
+  check();   // at once, so a rebuild in the page's first seconds (a second rename right after the first) is not missed
   setInterval(check, 4000);
 })();
 </script>
