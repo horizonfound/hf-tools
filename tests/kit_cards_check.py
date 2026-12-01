@@ -205,6 +205,16 @@ def check_empty_kit(s):
         return None
     k = Path(m.group(1))
     code, text = page(s, k.name)
+    # Nicole's v32: a kit whose photos were never numbered gets them numbered by the page itself (kit_ready.py; here
+    # the photos were copied a second ago, so the page is her "Getting your photos ready…" first). It then opens by
+    # itself; nobody is told to say anything in the chat.
+    first = text
+    end = time.time() + 40
+    while "kitReady" in text and time.time() < end:
+        time.sleep(0.3)
+        code, text = page(s, k.name)
+    case("nothing made, photos never numbered: the page numbers them itself (her waiting line at most, never \"make posts from this shoot\"), then opens",
+         "kitReady" not in text and "make posts from this shoot" not in first + text and (k / ".kit" / "sheet.json").is_file(), first[:200])
     case("nothing made: the page is served (200), built now (no saved copy was written)", code == 200 and not (k / ".kit" / "Post kit.html").exists(), code)
     r_href, r = card(text, "reel")
     c_href, c = card(text, "carousel")

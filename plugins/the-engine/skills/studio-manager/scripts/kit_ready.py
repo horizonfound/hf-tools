@@ -131,7 +131,7 @@ def photos_there(kit, now=None):
             if f.name.startswith(".") or f.suffix.lower() not in kinds or not f.is_file():
                 continue
             some = True
-            if now - f.stat().st_mtime < SETTLE:
+            if 0 <= now - f.stat().st_mtime < SETTLE:      # (a file dated in the future is not "still being copied")
                 fresh = True
         return "settling" if some and fresh else "have" if some else "none"
     except OSError:

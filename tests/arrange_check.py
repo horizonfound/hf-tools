@@ -1346,11 +1346,12 @@ def check_server(work, port, photos):
         case("the served page: no path and no file name in it", str(target) not in page and "beach-0" not in page)
         for label, path, words in (("an unknown shoot", "/arrange.html?kit=Nope&piece=reel", "I can&#x27;t find that shoot&#x27;s posts."),
                                    ("a path for a kit", f"/arrange.html?kit={quote(str(kit), safe='')}&piece=reel", "I can&#x27;t find that shoot&#x27;s posts."),
-                                   ("a piece that has no page (stories)", f"/arrange.html?kit={KQ}&piece=stories", "isn&#x27;t ready for this yet"),
-                                   ("no piece", f"/arrange.html?kit={KQ}", "isn&#x27;t ready for this yet")):
+                                   ("a piece that has no page (stories)", f"/arrange.html?kit={KQ}&piece=stories", "That didn&#x27;t arrive the way it should have."),
+                                   ("no piece", f"/arrange.html?kit={KQ}", "That didn&#x27;t arrive the way it should have.")):
             code, h, data = ask(P, "GET", path)
             t = data.decode()
-            case(f"a small plain page, never an error page, for {label}", code == 200 and words in t and "Back to home" in t and "<script" not in t, (code, t[-200:]))
+            case(f"a small plain page, never an error page, for {label}", code == 200 and words in t and "Back to home" in t and "<script" not in t
+                 and "make posts from this shoot" not in t, (code, t[-200:]))
 
         # ---- stage 1: saving ----
         J = {"Content-Type": "application/json"}
@@ -1519,19 +1520,41 @@ def check_server(work, port, photos):
         held = arr.read_bytes()
         sheet_file = kit / ".kit" / "sheet.json"
         sheet_aside = work / "sheet-aside.json"
+        # Since Nicole's v32 (kit_ready.py) a list that is MISSING is made by the page itself, so "can't be read" is
+        # held here with a list that is there and only half written, which is never made again from nothing; the
+        # missing list comes after, and must come back with every number where it was.
+        first_list = {x["n"]: Path(x["file"]).name for x in json.loads(sheet_file.read_text())["photos"]}
         shutil.move(str(sheet_file), str(sheet_aside))
         try:
+            code, out = run(env, "arrange.py", "apply", "Fake beach", "--piece", "reel")
+            case("the list is gone: apply (a chat command) stops, and says nothing was changed", code == 2 and out.startswith("STOP:") and "Nothing was changed" in out, out)
+            case("the list is gone: the order on record is exactly as it was", arr.read_bytes() == held)
+            sheet_file.write_text("{ this is half a fi", encoding="utf-8")
+            half = sheet_file.read_bytes()
             code, h, data = ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")
-            case("the list can't be read: the state says not ready", code == 404 and json.loads(data).get("ok") is False, code)
+            said = json.loads(data)
+            case("the list can't be read: the state says so, in a line that never sends them to the chat", code == 404 and said.get("ok") is False
+                 and said.get("words") == "I couldn't get this shoot's photos ready. Try again in a moment.", (code, said))
             code, j = post(dict(good, base=5, nums=[a, b], marks=["", ""]))
             case("the list can't be read: a save is not taken", code == 404 and j.get("ok") is False, (code, j))
-            code, out = run(env, "arrange.py", "apply", "Fake beach", "--piece", "reel")
-            case("the list can't be read: apply stops, and says nothing was changed", code == 2 and out.startswith("STOP:") and "Nothing was changed" in out, out)
-            case("the list can't be read: the order on record is exactly as it was", arr.read_bytes() == held)
-            sheet_file.write_text("{ this is half a fi", encoding="utf-8")
             code, out = run(env, "arrange.py", "apply", "Fake beach", "--piece", "reel", "--dry")
-            case("a list that is only half there is treated the same way", code == 2 and arr.read_bytes() == held, out)
+            case("a list that is only half there: apply stops too", code == 2 and arr.read_bytes() == held, out)
+            time.sleep(1.5)
+            case("the list can't be read: the order on record is exactly as it was, and the half-written list was not made again from nothing",
+                 arr.read_bytes() == held and sheet_file.read_bytes() == half)
             shutil.move(str(sheet_file), str(work / "sheet-half.json"))
+            code, h, data = ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")
+            said = json.loads(data)
+            case("the list is gone and the photos are there: the state says her \"Getting your photos ready…\" (the page is making the list itself)",
+                 code == 404 and said.get("words") == "Getting your photos ready…", (code, said))
+            end = time.time() + 60
+            while time.time() < end and ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")[0] != 200:
+                time.sleep(0.2)
+            try:
+                again = {x["n"]: Path(x["file"]).name for x in json.loads(sheet_file.read_text())["photos"]}
+            except (OSError, ValueError):
+                again = None
+            case("... and the list comes back by itself, every photo with the number it had", again == first_list, again)
         finally:
             shutil.move(str(sheet_aside), str(sheet_file))
         code, h, data = ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")

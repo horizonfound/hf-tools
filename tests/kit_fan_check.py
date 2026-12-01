@@ -8,7 +8,7 @@ coral. Once per kit; ?fan=1 plays it again.
 What it checks, on pretend kits it makes itself (tests/fake_kit.py; nothing of a client's, never the real ~/.studio):
   * the list the page is handed: 9 at most, the reel's photos first, each photo once, each an address of the
     pickers' own /kit-photo with a number (never a path or a file name); a kit of two photos gets two; a kit whose
-    photos have no numbers yet, or can't be reached, gets none;
+    photos have no numbers yet has them numbered by the page itself (v32); one that can't be reached gets none;
   * the script: her key (kitFan:<shoot>) read and written inside try/catch, the computer's reduce-motion setting
     asked, presses passing through, nothing from the internet, no long dash; her own page has the same key and
     the same numbers, when her handoff is on this computer;
@@ -113,12 +113,19 @@ def check_list(s):
     case("the list is a list of addresses only, written so no photo name can end the script", "</script" not in json.dumps(fan) and all(isinstance(a, str) for a in fan))
     two, _ = start_kit(s, TWO, 2)
     if two:
+        # Since Nicole's v32 the page numbers a kit's photos itself when they never were (kit_ready.py): her
+        # "Getting your photos ready…" for a moment at most, then the page, with its fan. (Before, this kit's page
+        # was handed no photos until someone ran `kit.py sheet` from the chat.)
         code, text = kcc.page(s, two.name)
-        case("a kit whose photos have no numbers yet is handed none (its page is only ever read, so it numbers nothing itself)",
-             code == 200 and fan_of(text) == [] and not (two / ".kit" / "sheet.json").exists(), fan_of(text))
+        end = time.time() + 40
+        while "kitReady" in text and time.time() < end:
+            time.sleep(0.3)
+            code, text = kcc.page(s, two.name)
+        case("a kit whose photos have no numbers yet: its page numbers them itself, and a kit of two photos is handed two",
+             code == 200 and "kitReady" not in text and (two / ".kit" / "sheet.json").is_file() and len(fan_of(text) or []) == 2, fan_of(text))
         code, out = s.cmd("kit.py", "sheet", two.name)
         code, text = kcc.page(s, two.name)
-        case("once its photos are numbered, a kit of two photos is handed two", code == 200 and len(fan_of(text) or []) == 2, [out[-200:], fan_of(text)])
+        case("numbered again from the chat, it is still handed the same two", code == 200 and len(fan_of(text) or []) == 2, [out[-200:], fan_of(text)])
     gone, src = start_kit(s, NONE, 1)
     if gone:
         s.cmd("kit.py", "sheet", gone.name)

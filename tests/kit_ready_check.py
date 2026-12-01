@@ -396,6 +396,10 @@ def check_in_process(w):
         case("... later it is tried again, and works", kit_ready.settle(kit, 20)["state"] == "ready" and len(calls) == 1, calls)
     finally:
         kit_mod.sheet = real
+    fut = w.hand_kit("Dated ahead", 1)
+    for f in (fut / "Photos").iterdir():
+        os.utime(str(f), (time.time() + 86400, time.time() + 86400))
+    case("a photo dated in the future is not taken for one still being copied in (the page would wait for ever)", kit_ready.photos_there(fut) == "have", kit_ready.photos_there(fut))
     page = kit_ready.waiting_page("</script><b>x</b> & 'q' \"z\"", lambda words: "<html><body><p>" + html_mod.escape(words) + "</p></body></html>")
     case("the waiting page: a kit's name can never end the script or draw anything", "</script><b>" not in page and "<b>x</b>" not in page
          and page.count("</script>") == 1 and page.rstrip().endswith("</body></html>"), page[:200])
