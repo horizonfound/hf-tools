@@ -957,7 +957,7 @@ def check_home_page(c, w):
     c.click("#kitsTile")
     c.wait_for("location.pathname === '/make-posts'", 10)
     case("home: Back to home comes back, and Turn your shoots into posts opens its own screen", c.js("location.pathname") == "/make-posts")
-    c.click(".homelink")
+    c.click(".bar a.home")              # the post kits page's own Home link (her v35 bar)
     c.wait_for("location.pathname === '/home'", 10)
     c.click("#s4")
     c.wait_for("location.pathname === '/posting.html'", 10)

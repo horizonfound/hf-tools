@@ -34,6 +34,8 @@ Claude does the choosing and the writing; this does the files. Nothing posts.
     python3 kit.py voice --sample-file posted.txt --never-file never.txt --audience both
                                                        how they write for Instagram (asked once; in the Studio File)
     python3 kit.py show "beach"
+    python3 kit.py rename "beach" --to "Beach day"      the name the Assistant SHOWS for the kit (shown_name in its record,
+                                                       v35); the kit's folder and their photo folder are never renamed
 
 The words for a post (Nicole's v20, Nov 10) are not written here: each piece's caption (and a reel's hooks) are
 written on its words page (words_page.py) and through words.py (show, ask, answer, draft), and kept in

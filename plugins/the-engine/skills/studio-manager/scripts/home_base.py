@@ -6,7 +6,9 @@ The home page (home.py, /home on the posting server; rebuilt after her v28) has 
 
     /backups       Back up a card: what a backup does, the two steps, and "Your backups": every card backed up,
                    newest first (the 10 newest, Show older by month, a search by shoot name)
-    /make-posts    Turn your shoots into posts (Make posts from a shoot before v29; My vault first on its list): what a post kit is ("What's a post kit?", her v27), the three steps
+    /make-posts    SINCE HER v35 (Dec 1) THIS SCREEN IS post_kits.py's: the post kits page, post kits first. What follows
+                   describes it as it was through version 11 (make_posts_html_v34, drawn nowhere now):
+                   Turn your shoots into posts (Make posts from a shoot before v29; My vault first on its list): what a post kit is ("What's a post kit?", her v27), the three steps
                    (the third happens inside the post kit), and "Your post kits" (the 20 newest, Show older, a
                    search, Archive by hand and Bring it back)
 
