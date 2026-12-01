@@ -634,6 +634,8 @@ def browser(work, port=None):
     say = "document.querySelector(%r).textContent"
     try:
         with chrome_drive.Chrome(work=str(work / "chrome"), size=(1280, 900)) as c:
+            # the fall plays only without reduced motion; a machine may itself ask for it (GitHub's Mac does), so say which is meant
+            c.cdp("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
             c.open(base + "/report.html")
             c.wait_for("document.querySelectorAll('article.shoot').length === 2", 20)
             h = c.rect(".hero .h1")

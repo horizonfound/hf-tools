@@ -173,8 +173,8 @@ class Run:
                 self.proc.kill()
         self.proc = None
 
-    def http(self, method, path, body=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+    def http(self, method, path, body=None, timeout=30):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         h = {"Host": "127.0.0.1:%d" % self.port}
         data = None
         if body is not None:
@@ -459,7 +459,8 @@ def check_server(s, nums):
         blocks = ((d.get("state") or {}).get("blocks"))
         case("the designer's state lists the vault's photos", code == 200 and len(j.get("photos") or []) == len(rows), (code, str(j)[:300]))
         case("the vault's first carousel design is blank (nothing is picked until they ask)", blocks == [], d)
-        code, j, _ = s.http("GET", f"/design-state?kit={quote(A)}&kind=carousel")
+        # kit A's first look makes the example design, which looks for faces (the Mac's Vision, up to 20 + 3 s a photo)
+        code, j, _ = s.http("GET", f"/design-state?kit={quote(A)}&kind=carousel", timeout=120)
         blocks = (((j or {}).get("design") or {}).get("state") or {}).get("blocks")
         case("a plain kit's first design is not blank: it has photos on it (the example, since Nov 23)", code == 200 and blocks and all(b.get("n") for b in blocks), blocks)
         s.note()            # the designer's first look at kit A made A's own first design: A's own, not the vault's
@@ -562,6 +563,10 @@ def main():
         return 2
     work.mkdir(parents=True, exist_ok=True)
     (work / "home").mkdir(exist_ok=True)
+    # the faces in a plain kit's example design are not what this test is about, so the Mac's Vision is not asked
+    # (on GitHub's Mac that one call hung past 30 s on Dec 1 and slowed every step after it; the pretend finder is
+    # a computer with no face finder, so the example is still made, with whole photos)
+    os.environ.setdefault("FACES_PRETEND", "none")
     s = Run(work, a.port)
     try:
         s.fake(s.target, "Fake beach", 8)

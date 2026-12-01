@@ -309,10 +309,10 @@ def run_select(c, s):
     case("a click on the one selected photo lets it go (hers)", c.js(PICKED) == [])
     c.click(tile(4))
     c.click(tile(6))
-    case("a plain click on another photo selects that one only", c.js(PICKED) == [6])
+    case("a plain click on another photo selects that one only", c.js(PICKED) == [6], c.js(PICKED))
     c.click("#photoAskIn")
     c.key("Escape")
-    case("Escape while typing in a box leaves the selection alone (hers)", c.js(PICKED) == [6])
+    case("Escape while typing in a box leaves the selection alone (hers)", c.js(PICKED) == [6], c.js(PICKED))
     c.js("document.activeElement.blur()")
     case("selecting saved nothing: the order on disk is as it was", saved_order(s, kit) == [(i, "") for i in range(1, 9)])
 

@@ -662,7 +662,7 @@ jobs:
           retention-days: 7
   mac:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - id: venv

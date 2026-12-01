@@ -420,8 +420,9 @@ def main():
     check("a sideways video's still comes out upright (shown 202x360, its stored top-left corner now top-right)",
           (st["w"], st["h"]) == (202, 360) and near(tr, (255, 255, 255)) and near(tl, COLOURS[1]), (st, tl, tr, size))
     ra = video.stills(acc, [4.5], looks, name="Café")
-    c, _ = colour_at(Path(ra["folder"]) / ra["stills"][0]["file"], 0.7, 0.7, work)
-    check("a video with an accent and a space in its name: its still is right", ra["ok"] and near(c, COLOURS[4]), (ra, c))
+    sa = (ra.get("stills") or [{}])[0]
+    c = colour_at(Path(ra["folder"]) / sa["file"], 0.7, 0.7, work)[0] if ra.get("ok") and "file" in sa else None
+    check("a video with an accent and a space in its name: its still is right", c is not None and near(c, COLOURS[4]), (ra, c))
     rb = video.stills(clip, [1.5], looks, edge=1600)
     check("a still is never made bigger than the video (edge 1600 on a 640x360 video gives 640x360)",
           (rb["stills"][0]["w"], rb["stills"][0]["h"]) == (640, 360), rb)

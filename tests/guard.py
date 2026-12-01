@@ -98,6 +98,20 @@ def look():
     return table or None
 
 
+def commands_of(pids, most=8, width=200):
+    """The command lines of these programs (at most `most`, each cut to `width` characters), for the log."""
+    pids = sorted(pids)[:most]
+    if not pids:
+        return []
+    env = dict(os.environ, LC_ALL="C", LANG="C")
+    try:
+        got = subprocess.run(["ps", "-o", "pid=,pcpu=,command=", "-p", ",".join(str(p) for p in pids)],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line.strip()[:width] for line in got.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+
+
 def marked(pids, mark):
     """Which of these programs carry this run's mark in their environment (read with ps; own programs only)."""
     pids = sorted(pids)
@@ -375,11 +389,15 @@ def main(argv):
             continue
         left = 0
         after = look()
+        left_pids = []
         if after is not None:
-            left = len([p for p in tree.members(after) if p != proc.pid])
+            left_pids = [p for p in tree.members(after) if p != proc.pid]
+            left = len(left_pids)
         say(f"finished under the limit: the most it took was {mb(peak)} MB of {mb(limit_kb)} MB."
             + (f" {left} program{'s' if left != 1 else ''} it started {'are' if left != 1 else 'is'} still running "
                f"(not stopped; not watched from here on)." if left else ""))
+        for line in commands_of(left_pids):      # named, so a slow machine's leftovers can be read in the log
+            say("  still running: " + line)
         return code_of(returncode)
 
 
