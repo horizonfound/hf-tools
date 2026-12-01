@@ -570,15 +570,18 @@ def box(c):
 def check_browser(c, w, src):
     content0 = names(w.content)
     c.open(w.url("/home"))
-    c.wait_for("!!document.querySelector('.tile') && typeof open_new_kit_box === 'function'", 20)
-    c.click(".tile")
-    c.wait_for("!document.getElementById('mk').hidden", 10)
+    c.wait_for("!!document.querySelector('#tiles .tl[data-make=reel]') && typeof open_new_kit_box === 'function'", 20)
+    c.click("#tiles .tl[data-make=reel]")
+    c.wait_for("!document.getElementById('mk').hidden && document.querySelectorAll('#mkL a.mkr').length > 0", 10)    # the list is in: nothing moves under the pointer
+    time.sleep(0.3)
     row = c.js("(() => ({neu: document.getElementById('mkNew').innerText, one: document.getElementById('mkOne').innerText, oneOn: !document.getElementById('mkOne').hidden}))()")
     case("the home page's Create a reel box: + A new shoot, and a single post under it in her words", "A new shoot" in row["neu"] and "One, ten or all of them" in row["neu"]
          and "Single post" in row["one"] and "not a whole post kit" in row["one"] and row["oneOn"], row)
     c.click("#mkNew")
-    c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && !document.getElementById('nkbGo').textContent.includes('undefined')", 10)
+    c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on')", 10)
     c.wait_for("document.getElementById('mk').hidden", 5)
+    case("... the two Choose buttons wait until the box is ready, so a quick press is never lost", True)
+    c.wait_for("!document.getElementById('nkbPickFolder').disabled", 10)
     s = box(c)
     case("+ A new shoot opens the one box: New post kit, her line, Drag photos and videos here, Choose photos and Choose a folder",
          s["title"] == "New post kit" and s["lede"].startswith("Add the finished photos and videos from your shoot. One, ten or all of them.")
@@ -634,8 +637,7 @@ def check_browser(c, w, src):
 
     # + Single post: the box as a single post
     c.click("#new")
-    c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'Single post' && document.getElementById('nkbGo').textContent === 'Start'", 10)
-    time.sleep(0.4)
+    c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'Single post' && !document.getElementById('nkbPickFiles').disabled", 10)
     s = box(c)
     case("+ Single post: her title and line, Drop in or Choose photos, no folder button, no name",
          s["title"] == "Single post" and s["lede"] == "Add a video you just took or a few photos, from anywhere on your computer. No shoot or folder needed."

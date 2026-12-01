@@ -393,6 +393,8 @@ window.open_new_kit_box = async function(opts){
   $('nkbNote').textContent = ''; $('nkbSay').textContent = ''; $('nkbNmSay').textContent = ''; $('nkbMakeSay').textContent = '';
   $('nkbNm').value = ''; $('nkbNm').disabled = true; $('nkbNm').placeholder = W.name_empty;
   pop.querySelectorAll('#nkbMakes button').forEach(b => { const on = b.dataset.m === S.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  const pickers = off => ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = off; });
+  pickers(true);                                              // until the box has its tray, a press would do nothing
   form(true); setMode(mode); draw(); pop.classList.add('on');
   setTimeout(() => { try { $('nkbPickFiles').focus(); } catch (e) {} }, 30);
   const mine = S;
@@ -400,7 +402,7 @@ window.open_new_kit_box = async function(opts){
   const d = await post('/box-open', body);
   if (mine !== S) return;
   if (!d || !d.ok) { $('nkbNote').textContent = (d && d.words) || W.didnt; return; }
-  S.tray = d.tray; S.facts = d; setMode(d.mode || mode); draw();
+  S.tray = d.tray; S.facts = d; pickers(false); setMode(d.mode || mode); draw();
 };
 })();
 """
