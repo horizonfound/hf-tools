@@ -215,6 +215,38 @@ def unit_checks(work):
           refused is not None and refused.code == 409 and "one report" in refused.words and Old.calls == [], refused and refused.words)
     check("... while a plain Start still starts it", backup_popup._start_job(Old, "/a", "/b", None, None, False) == {"ok": True} and Old.calls == ["/a"])
 
+    # ---- the job itself: the backup a card goes with must be there; Try again keeps it
+    import backup_job
+    src, dst = work / "units-card", work / "units-dest"
+    (src / "DCIM").mkdir(parents=True)
+    dst.mkdir()
+    ans = backup_job.start(src, dst, with_records=work / "no such records")
+    check("the job refuses a next card whose first backup can't be found, in plain words, and starts nothing",
+          ans.get("ok") is False and "can't find the backup this card goes with" in ans.get("why", "") and not (home / "backup-job.json").exists(), ans)
+    stand = work / "units-stand-in.py"
+    stand.write_text("import json, os\nfrom pathlib import Path\nHOME = Path(os.environ['STUDIO_HOME'])\n"
+                     "def status():\n    try:\n        return json.loads((HOME / 'backup-job.json').read_text(encoding='utf-8'))\n    except (OSError, ValueError):\n        return {'state': 'idle'}\n"
+                     "def start(source, dest, second=None, shoot_name=None, as_folder=False, with_records=None):\n"
+                     "    (HOME / 'stand-in-call.json').write_text(json.dumps({'source': str(source), 'with': with_records}), encoding='utf-8')\n    return {'ok': True}\n", encoding="utf-8")
+    os.environ["STUDIO_BACKUP_JOB_FOR_TESTS"] = str(stand)
+    try:
+        (home / "backup-job.json").write_text(json.dumps({"state": "problem", "step": "copying", "card": "EOS_DIGITAL", "drive": "G PAPA", "folders": [], "line": "It stopped.",
+                                                          "started": datetime.now().isoformat(timespec="seconds"), "finished": datetime.now().isoformat(timespec="seconds"),
+                                                          "private": {"source": str(src), "dest": str(dst), "second": None, "shoot_name": None, "is_card": True, "with": "/the/first/records"}}), encoding="utf-8")
+        got = backup_popup.again()
+        call = jread(home / "stand-in-call.json", {})
+        check("Try again on a next card that stopped: started again for the same shoot's report (the record's own \"with\", never the page's)",
+              got.get("ok") is True and call == {"source": str(src), "with": "/the/first/records"}, (got, call))
+        check("... and what the page is told about that job never holds the records' place", "/the/first/records" not in json.dumps(backup_popup.job_view()))
+    finally:
+        os.environ.pop("STUDIO_BACKUP_JOB_FOR_TESTS", None)
+        backup_popup._PRETEND_JOB.clear()
+        for f in ("backup-job.json", "stand-in-call.json"):
+            try:
+                (home / f).unlink()
+            except OSError:
+                pass
+
 
 # ---------------------------------------------------------------- the real thing: backups, a rename, the next card
 

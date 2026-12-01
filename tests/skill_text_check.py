@@ -2183,7 +2183,21 @@ def check_backup_box_nov23():
     case("where-things-live.md names what the box keeps: the exact folder, never the second drive, and its one small note",
          "exactly the folder picked in the box" in where and "the second drive picked there is never saved" in where and "`~/.studio/backup-popup-start.json`" in where)
     case("hello.md no longer speaks of a Back up a card screen: the list is the Your backups screen",
-         "Back up a card screen" not in hello and "**What the Your backups screen says about a backup" in hello)
+         "Back up a card screen" not in hello and "**What the Your backups screen is, so you say the same" in hello)
+    # her v35 (Dec 1): Your backups is a list of shoots by month, and the report is the one page after a backup
+    after = re.sub(r"\s+", " ", read(SM / "parts" / "after-the-report.md"))
+    case("v35: backup.md says the Done card's link is the report, the Done bar's four buttons, and that Card 2 is in puts two cards on one report with their photos in folders of their own",
+         "has **See the report**" in backup and "**Make a second copy**" in backup and "**Card 2 is in (same shoot)**" in backup and "**Close**" in backup
+         and bp.OUR_WORDS["join_on"] in backup and "**Each card's photos stay in folders of their own**" in backup and "the card on the home page has Name them" not in backup)
+    case("v35: after-the-report.md: the report is the one page after a backup, and a shoot can be renamed from its row in Your backups, said as the page says it",
+         "the report is the one page after a backup" in after and "✓ Saved. The folder is renamed." in after and "· Name them\")" not in after)
+    case("v35: the core's table no longer sends anyone to the home page's Name them", "the home page's Name them" not in skill and "the pen on its row in Your backups" in skill)
+    case("v35: where-things-live.md names what Card 2 is in keeps (private.with), and that the Your backups page keeps nothing", "`private.with`" in where and "The Your backups page itself keeps nothing" in where)
+    case("v35: hello.md says Your backups as it is now: one row per shoot by month, the same box, the Saving to line, checked only when the records say so",
+         "**one row per shoot**" in hello and "+ Back up a card" in hello and "Saving to G PAPA › CLIENT WORK" in hello
+         and "\"✓ Every photo checked\" only when that backup finished with no problems and every copy was checked" in hello
+         and "\"Two copies\" only when a second copy was made and checked too" in hello and "Just for you" not in hello and "Card safe to format" not in hello)
+    case("v35: hello.md no longer says her \"Optional. Leave it blank\" idea of the name box", "blank when the card holds more than one shoot" not in hello)
 
 
 def check_home_v34():
