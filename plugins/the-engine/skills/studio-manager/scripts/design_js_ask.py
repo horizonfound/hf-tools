@@ -157,6 +157,13 @@ DESIGN_ASK_JS = r"""
   var ADD_EVERY = 4000, addT = null, addBusy = false;
   function addSay(text){ addLine.hidden = false; addLine.textContent = text; }
   addBtn.addEventListener('click', function(){
+    // a single post's own design (the standing Single posts kit, v35): the one box that adds photos anywhere, for
+    // THIS single post; what comes in joins the end of the tray through the same look as ever
+    if (document.body.dataset.single && window.open_new_kit_box && D.design) {
+      window.open_new_kit_box({mode: 'add', kit: D.KIT, piece: 'design:' + D.design.id,
+        onDone: function(j){ addSay((j && j.words) || ''); watchPhotos(); lookPhotos(); return false; }});
+      return;
+    }
     addSay(APW.opening);
     fetch('/open?' + D.Q + '&sub=Photos', {cache: 'no-store'})
       .then(function(r){ return r.json(); })

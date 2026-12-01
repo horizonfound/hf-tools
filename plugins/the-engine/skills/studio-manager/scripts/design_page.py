@@ -389,13 +389,30 @@ def vault_part():
             "<script>" + design_js_vault.vault_js() + "</script>")
 
 
+def _standing(kit_name):
+    try:
+        import single_posts
+        return single_posts.is_standing_name(kit_name)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+# In the standing Single posts kit (v35) a design is ONE single post: nothing on its page starts another design or
+# goes to another single post's (those would belong to no single post; + Single post is the way), and + Add photos
+# opens the one box (new_kit_box.py) so what comes in joins this single post. Put on the page only for that kit.
+SINGLE_PART = ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
+               "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
+               "<script src='/box.js'></script>")
+
+
 def page_html(kit_name, kind="carousel", vault=False):
     """The designer for one shoot (kind "stories": the stories designer). Everything else arrives by /design-state.
     vault: the shoot is My vault, whose photo tray is grouped by shoot (vault_part)."""
     import design
     from urllib.parse import quote
     story = kind == design.STORIES
-    attrs = " data-kit='" + html.escape(kit_name, quote=True) + "'" + (" data-kind='stories'" if story else "")
+    single = _standing(kit_name)        # the standing Single posts kit (v35): this design is one single post
+    attrs = " data-kit='" + html.escape(kit_name, quote=True) + "'" + (" data-kind='stories'" if story else "") + (" data-single='1'" if single else "")
     U = _story if story else (lambda x: x)
     title = STORY_TITLE if story else "Carousel designer"
     lede = STORY_LEDE if story else LEDE
@@ -504,6 +521,7 @@ def page_html(kit_name, kind="carousel", vault=False):
     # anything a page sent; "<" is written so that it can't end the script early.
     limits = json.dumps(design.limits_for(kind), separators=(",", ":")).replace("<", "\\u003c")
     scripts = ("<script>window.DESIGN_LIMITS=" + limits + ";</script>"
+               + (SINGLE_PART if single else "")
                + "".join("<script>" + src + "</script>" for _, src in SCRIPTS) + (vault_part() if vault else "")
                + "<script>" + DESIGN_START_JS + "</script>")
     crumbs = look.crumbs(look.kit_trail(kit_name) + [(CRUMB_STORIES if story else CRUMB_CAROUSEL, None)])

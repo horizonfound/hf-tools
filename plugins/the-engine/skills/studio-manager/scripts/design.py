@@ -2474,6 +2474,8 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
     rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
     if not rows or stamp != st["stamp"]:
         return None                     # the list was re-made between two looks: the page asks again
+    if kit_mod.load_rec(kit).get("singles") is True and count_designs(kit, kind) == 0:
+        return None                     # the standing Single posts kit: a design is only ever a single post's, never made by a visit
     with arrange.locked(design_lock(kit)):          # held only for the designs themselves
         if ensure_design(kit, kind) is None:
             return None
@@ -2510,8 +2512,10 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
             own = single_posts.scope(kit, "design", d["id"])
         except (Exception, SystemExit):  # noqa: BLE001
             own = None
+        out["single_post"] = True       # the page: + Add photos opens the box for THIS single post; no other design to go to
         if own is not None:
             out["photos"] = [x for x in out["photos"] if x.get("n") in own["photos"]]
+            out["designs"] = [x for x in out["designs"] if x.get("id") == d["id"]]      # one single post, one design
     return out
 
 
@@ -2720,6 +2724,11 @@ def _post_new(body):
     kind = kind_ok(body.get("kind"))
     if kind is None:
         return 400, {"ok": False, "why": "kind", "words": NOT_UNDERSTOOD}
+    if kit_mod.load_rec(kit).get("singles") is True:
+        # the standing Single posts kit (v35): a design made from a page there would be no single post's (filled with
+        # every single post's photos, and never listed on the Single posts page). + Single post is the way.
+        import single_posts
+        return 409, {"ok": False, "why": "single", "words": single_posts.OUR_WORDS["one_piece"]}
     token = _token(body)
     copy = body.get("copy")
     if token is False or (copy is not None and (not isinstance(copy, str) or not ID.fullmatch(copy))):

@@ -619,7 +619,9 @@ def add_for_kit(p, kit_dir, reel=None):
         base_id = have[REEL_FIRST_ID]["id"] if REEL_FIRST_ID in have else f"{sid}-reel"
         for r in several:
             is_first = r is first
-            if not (is_first or r["id"] in have or r["id"] == reel):
+            # (the standing Single posts kit, v35: each reel is a single post of its own, so its first reel is not put
+            # in the queue just because another single post's reel is; only the one asked for, and those already there)
+            if not ((is_first and rec.get("singles") is not True) or r["id"] in have or r["id"] == reel):
                 continue
             x = upsert(base_id if is_first else f"{base_id}-{r['id']}", "reel", "yellow" if r["made"] else "red",
                        reel_first_photo(kit_dir, rec, photos, reel=r["id"]), where=r["project"])
@@ -636,6 +638,8 @@ def add_for_kit(p, kit_dir, reel=None):
     # exist). Once it has photos, slides, or a carousel piece already, it is treated as every kit is.
     no_carousel = (kit_mod.is_single(rec) and not slides and not photos
                    and not any(y["id"] == f"{sid}-carousel" and same_kit(y, kit_dir) for y in p["pieces"]))
+    if rec.get("singles") is True:
+        no_carousel = True      # the standing Single posts kit (v35): it is no shoot, so it has no "<kit> carousel" to wait for
     if not no_carousel:
         out.append(upsert(f"{sid}-carousel", carousel_kind(shown), "yellow" if slides else "red", slides[0] if slides else (photos[1] if len(photos) > 1 else None),
                           where="the Carousel folder" if slides else None))

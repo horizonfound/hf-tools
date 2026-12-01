@@ -102,6 +102,7 @@ OUR_WORDS = {
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
     "old_talk": "Talking reel",
     "old_clip": "B-roll reel",
+    "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",
     "rename_aria": "Rename {name}",
     "open_aria": "Open {name}",
 }
@@ -219,6 +220,11 @@ def standing_kit(kind=None, make=True):
         for sub in FOLDERS:
             (making / sub).mkdir(exist_ok=True)
         _write_whole(making / ".kit" / "sheet.json", {"single": True, "folder": str(kit / "Photos"), "photos": [], "retired": []})
+        # its record goes in BEFORE it is given its name, so a folder of this name never exists without the record
+        # that says what it is: a stop at any moment leaves either nothing, or a whole, empty standing kit that the
+        # next single post simply uses (it is never "being made", so there is nothing to finish)
+        kit_mod.save_rec(making, {"name": folder, "date": _now()[:10], "folder": folder, "single": True, MARK: True,
+                                  "source": "single-posts", "photos": [], "made": _now()})
         if _listed(_listing(content), folder) is not None:
             raise FileExistsError(folder)
         os.rename(making, kit)
@@ -228,10 +234,18 @@ def standing_kit(kind=None, make=True):
         posts.hide(kit / ".kit")
     except Exception:  # noqa: BLE001
         pass
-    kit_mod.save_rec(kit, {"name": folder, "date": _now()[:10], "folder": folder, "single": True, MARK: True,
-                           "source": "single-posts", "photos": [], "made": _now()})
     say(f"Made the standing post kit \"{folder}\" for single posts.")
     return kit
+
+
+def is_standing_name(name):
+    """Is the post kit of this folder name the standing Single posts kit? (For a route that is given a kit's name.)"""
+    try:
+        import arrange
+        kit = arrange.kit_by_name(name)
+        return kit is not None and is_standing_kit(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
 
 
 # ---------------------------------------------------------------- the record of single posts
@@ -450,33 +464,67 @@ def finish(kit, run):
                 post["design"] = _start_design(kit, name, kind, nums, "single-" + run["id"])
             d["posts"].append(post)
             save_posts(kit, d)
+        elif _join(post, run):
+            # the button pressed again (a file that could not be reached the first time has come in since): what is
+            # in now joins THIS single post, so its pages show it; nothing of the piece it started is changed
+            save_posts(kit, d)
     return page_for(kit, post)
 
 
+def _join(post, run):
+    """Put every file of this run that is in (and not yet noted) on the single post's own lists. True when anything
+    was added. Names only; run twice it adds nothing twice."""
+    changed = False
+    for m in run["moves"]:
+        if not m.get("done") or m.get("skip"):
+            continue
+        key = "photos" if m["into"] == "Photos" else "videos"
+        have = post.setdefault(key, [])
+        if _fold(m["dst"]) not in {_fold(n) for n in have}:
+            have.append(m["dst"])
+            changed = True
+    return changed
+
+
+PIECE = {"reel": "reel", "talk": "talk", "design": "design"}
+
+
+def piece_now(kit, asked=None):
+    """Which piece of the standing kit a page's + Add photos is for, as "<what>:<id>", settled when the box opens:
+    "design:<id>" from the designer (the id it names must be a design's), "talk" from the talking page (the talking
+    reel that is open), else the reel that is open on the reel page. None for anything else a page sends."""
+    import re
+    try:
+        if asked is None or asked == "reel":
+            import reel_page
+            import reels
+            return "reel:" + str(reels.current(reel_page.load(kit), reel_page.REEL_FIRST))
+        if asked == "talk":
+            import talking_rec as TR
+            return "talk:" + str(TR.reel_info(kit)["current"])
+        if isinstance(asked, str) and re.fullmatch(r"design:[A-Za-z0-9_-]{1,64}", asked):
+            return asked
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    return None
+
+
 def added(kit, run):
-    """Photos and videos added from a single post's own reel page (the box, mode "add", on the standing kit) join
-    the single post whose reel is open, so its page shows them. Nothing else changes; run twice it adds nothing
-    twice. A reel that is no single post's: nothing to note."""
-    import reel_page
-    import reels
+    """Photos and videos added from a single post's own page (the box, mode "add", on the standing kit) join the
+    single post whose page it was, so that page shows them: the piece noted when the box opened (run["ask"]["piece"],
+    piece_now), else the reel that is open now. Nothing else changes; run twice it adds nothing twice. A piece that
+    is no single post's: nothing to note."""
     kit = Path(kit)
     with _locked(kit) as got:
         if got is False:
             raise Trouble(OUR_WORDS["unread"])
         d = load_posts(kit)
-        cur = reels.current(reel_page.load(kit), reel_page.REEL_FIRST)
-        post = next((p for p in d["posts"] if p.get("reel") == cur), None)
+        piece = (run.get("ask") or {}).get("piece") or piece_now(kit) or ""
+        what, _, ref = str(piece).partition(":")
+        post = next((p for p in d["posts"] if what in PIECE and ref and p.get(what) == ref), None)
         if post is None:
             return False
-        changed = False
-        for m in run["moves"]:
-            if not m.get("done"):
-                continue
-            key = "photos" if m["into"] == "Photos" else "videos"
-            have = post.setdefault(key, [])
-            if _fold(m["dst"]) not in {_fold(n) for n in have}:
-                have.append(m["dst"])
-                changed = True
+        changed = _join(post, run)
         if changed:
             save_posts(kit, d)
         return changed
@@ -556,8 +604,54 @@ def rename_post(pid, name):
             if post.get("name") != name:
                 post["name"] = name
                 save_posts(kit, d)
+            _rename_piece(kit, post, name)
             return True, OUR_WORDS["renamed"].format(name=name), name
     return False, OUR_WORDS["gone"], ""
+
+
+def _rename_piece(kit, post, name):
+    """A single post's new name reaches its own reel (or talking reel), so the posting queue shows the name they
+    gave it and not the one it started with. The name is the single post's; the reel's follows it as nearly as a
+    reel's name can (its own length; a number after it when another reel has the name). Never stops the rename:
+    whatever can't follow stays as it was."""
+    try:
+        import reels
+        base = reels.clean_name(name) or ""
+        if not base:
+            return
+        if post["kind"] in REEL_KINDS and post.get("reel"):
+            import reel_page
+            taken = {v["name"].casefold() for v in reels.listed(reel_page.load(kit), reel_page.REEL_FIRST) if v["id"] != post["reel"]}
+            rname, i = base, 2
+            while rname.casefold() in taken:
+                tail = f" {i}"
+                rname, i = base[:reels.NAME_MAX - len(tail)].rstrip() + tail, i + 1
+            reel_page.version_from_page({"kit": Path(kit).name, "op": "rename", "id": post["reel"], "name": rname})
+            _queue_follows(kit)
+        elif post["kind"] == "talking" and post.get("talk"):
+            import talking_rec as TR
+            taken = {v["name"].casefold() for v in TR.reel_info(kit)["versions"] if v["id"] != post["talk"]}
+            rname, i = base, 2
+            while rname.casefold() in taken:
+                tail = f" {i}"
+                rname, i = base[:reels.NAME_MAX - len(tail)].rstrip() + tail, i + 1
+            TR.version_op(kit, {"op": "rename", "id": post["talk"], "name": rname})
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"single posts: the piece's own name couldn't follow the rename ({e.__class__.__name__})")
+
+
+def _queue_follows(kit):
+    """The standing kit's pieces in the posting queue are brought up to date (each reel's piece carries its reel's
+    name: posting_queue.add_for_kit), only when it has any there. Under the lock every press on the posting page takes."""
+    import words_page
+    pq = words_page._pq()
+    with pq._POSTING_LOCK:
+        p = pq.load()
+        if not any(pq.same_kit(x, kit) for x in p.get("pieces", [])):
+            return
+        pq.add_for_kit(p, kit)
+        pq.save(p)
+        pq.write_page(p)
 
 
 # ---------------------------------------------------------------- what the pages draw

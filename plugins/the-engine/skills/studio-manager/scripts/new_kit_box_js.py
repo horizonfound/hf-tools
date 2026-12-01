@@ -398,7 +398,7 @@ window.open_new_kit_box = async function(opts){
   form(true); setMode(mode); draw(); pop.classList.add('on');
   setTimeout(() => { try { $('nkbPickFiles').focus(); } catch (e) {} }, 30);
   const mine = S;
-  const body = {mode}; if (mode === 'add') body.kit = String(opts.kit || '');
+  const body = {mode}; if (mode === 'add') { body.kit = String(opts.kit || ''); if (opts.piece) body.piece = String(opts.piece); }
   const d = await post('/box-open', body);
   if (mine !== S) return;
   if (!d || !d.ok) { $('nkbNote').textContent = (d && d.words) || W.didnt; return; }

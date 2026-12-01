@@ -83,6 +83,13 @@ def names(folder):
         return []
 
 
+def other_bytes(src, dst, tag=b"other"):
+    """A copy of a photo that is a DIFFERENT file (a few bytes after the picture's end; it still opens): since the
+    review, the same bytes are never copied in twice under two names, so a test that wants two files needs two."""
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    Path(dst).write_bytes(Path(src).read_bytes() + b"\x00" + tag)
+
+
 def exports(w, name="Fashion shoot_11-21-26"):
     """A pretend folder of finished photos and videos outside the Assistant folder: five JPEGs (one again in a
     subfolder under the same name), two videos, and a TIFF and a RAW that must stay where they are."""
@@ -91,7 +98,7 @@ def exports(w, name="Fashion shoot_11-21-26"):
     jpgs = sorted(p for p in (w.content / A / "Photos").iterdir() if p.suffix.lower() == ".jpg")[:5]
     for i, p in enumerate(jpgs, 1):
         shutil.copy2(str(p), str(src / f"fashion {i}.jpg"))
-    shutil.copy2(str(jpgs[1]), str(src / "extra" / "fashion 1.jpg"))        # the same name, other bytes
+    other_bytes(jpgs[1], src / "extra" / "fashion 1.jpg", b"extra")         # the same name, other bytes
     (src / "clip one.mov").write_bytes(os.urandom(70000))
     (src / "talk.mp4").write_bytes(os.urandom(50000))
     (src / "big.tif").write_bytes(b"II*\x00" + b"\x00" * 64)
@@ -207,9 +214,9 @@ def check_add(w, src, kit):
     hand = sha(by_hand)
     other = w.work / "Elsewhere"
     other.mkdir(exist_ok=True)
-    shutil.copy2(str(src / "fashion 3.jpg"), str(other / "fashion 9.jpg"))      # the same name, other bytes
+    other_bytes(src / "fashion 3.jpg", other / "fashion 9.jpg", b"nine")        # the same name, other bytes
     shutil.copy2(str(src / "fashion 1.jpg"), str(other / "fashion 1.jpg"))      # the same name, the same bytes
-    shutil.copy2(str(src / "fashion 4.jpg"), str(other / "brand new.jpg"))
+    other_bytes(src / "fashion 4.jpg", other / "brand new.jpg", b"new")
     before = hashes(other)
     code, out, said = make(w, mode="add", kit=kit.name, files=[str(other / n) for n in ("fashion 9.jpg", "fashion 1.jpg", "brand new.jpg")] + [str(src / "talk.mp4")])
     case("Add photos to a post kit that is there: done, in the box's words", out and out["code"] == 0 and out["job"]["state"] == "done"
@@ -431,7 +438,8 @@ def check_chat(w, src):
     case("... new_kit_box.py single says what a kind still needs, and makes nothing", r.returncode == 1 and "Carousel needs at least one photo" in r.stdout, r.stdout[-200:])
     code, v, said = py(w, "import vault; k, made = vault.ensure(); print(json.dumps({'kit': k.name}))")
     vault_kit = w.content / v["kit"] if v else w.content / "none"
-    r = run("add", vault_kit.name, str(src / "fashion 4.jpg"), str(src / "clip one.mov"))
+    other_bytes(src / "fashion 4.jpg", w.work / "For the vault" / "fashion 4.jpg", b"vault")   # no shoot has this one
+    r = run("add", vault_kit.name, str(w.work / "For the vault" / "fashion 4.jpg"), str(src / "clip one.mov"))
     rows = {}
     try:
         rows = {Path(x["file"]).name: x.get("kit") for x in json.loads((vault_kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))["photos"]}
@@ -439,7 +447,7 @@ def check_chat(w, src):
         pass
     case("the same copy adds to My vault: the photo in its own Photos (and on its list as its own), the video in its Footage",
          r.returncode == 0 and names(vault_kit / "Photos") == ["fashion 4.jpg"] and names(vault_kit / "Footage") == ["clip one.mov"]
-         and rows.get("fashion 4.jpg") == "" and sha(vault_kit / "Photos" / "fashion 4.jpg") == sha(src / "fashion 4.jpg"), (r.stdout[-300:], rows))
+         and rows.get("fashion 4.jpg") == "" and sha(vault_kit / "Photos" / "fashion 4.jpg") == sha(w.work / "For the vault" / "fashion 4.jpg"), (r.stdout[-300:], rows))
     code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
     case("... and the box opened on the vault from a page says so in the vault's words", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my vault", d)
     r = run("job", "../../etc")

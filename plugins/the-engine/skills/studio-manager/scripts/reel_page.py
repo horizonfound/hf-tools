@@ -1441,6 +1441,26 @@ def start_as(saved, kind):
         saved["style"] = "first"
 
 
+def _standing(kit_name):
+    """Is this the standing Single posts kit (v35)? Never raises."""
+    try:
+        import single_posts
+        return single_posts.is_standing_name(kit_name)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def version_route(body):
+    """POST /reel-version as a PAGE may ask it. In the standing Single posts kit (v35) every reel is one single post:
+    a reel started, switched to or renamed from a page there would belong to no single post (it would show every
+    single post's photos and never appear on the Single posts page), so it is refused in plain words. Single posts
+    itself opens and renames its reels through version_from_page."""
+    if isinstance(body, dict) and _standing(body.get("kit")):
+        import single_posts
+        return _bad(single_posts.OUR_WORDS["one_piece"], 409)
+    return version_from_page(body)
+
+
 def version_from_page(body):
     """POST /reel-version {kit, op: new | switch | rename, id, name, kind?}: hers (/reel/version). Start a new
     reel, work on another, or rename one. Under the record's lock, written whole with the version before kept;
@@ -4748,7 +4768,7 @@ def handle_post(handler, path, query):
             return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
         route = {"/reel-save": save_from_page, "/reel-make": start_make, "/reel-open": open_music,
                  "/reel-capcut": open_capcut_for_page, "/reel-moment": change_moments,
-                 "/reel-version": version_from_page, "/reel-song-remove": remove_song,
+                 "/reel-version": version_route, "/reel-song-remove": remove_song,
                  "/reel-preview": preview_from_page, "/reel-video": save_video_from_page}.get(path)
         if route is None:
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
@@ -4919,12 +4939,14 @@ REELS_CSS = r"""
 """
 
 
-def reels_bar(w, label="reels_label", which="reels_which", new="reels_new"):
+def reels_bar(w, label="reels_label", which="reels_which", new="reels_new", hide=False):
     """Her "Your reels" bar (v25), as she wrote it: a drop-down of the shoot's reels, + Start a new reel, Rename
     (the name turns into a box with Save and Cancel). The talking reel page draws the same bar with its own
     three lines. Every name is put in by the page's script as text."""
     e = html.escape
-    return ("<div class='reels' id='reels'>"
+    # `hide` (v35): in the standing Single posts kit every reel is a single post of its own, started and opened from
+    # the Single posts page, so the bar is not shown there (its markup stays, for the script that reads it)
+    return ("<div class='reels' id='reels'" + (" style='display:none' aria-hidden='true' data-single='1'" if hide else "") + ">"
             "<label for='verSel'>" + e(w[label]) + "</label>"
             "<select id='verSel' aria-label='" + e(w[which], quote=True) + "'></select>"
             "<button class='btn new' id='verNew' type='button'>" + e(w[new]) + "</button>"
@@ -5723,7 +5745,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
     toq = ("<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>" + e(w["toq_btn"]) + "</button>"
            "<span class='went' id='went2' role='status'></span><div id='qAsk2'></div></div>")
     return (
-        head + reels_bar(w) + toq + "</header>"
+        head + reels_bar(w, hide=_standing(kit_name)) + toq + "</header>"
         + steps +
         "<div class='result' id='result'></div>"
         "</div>"
