@@ -632,7 +632,9 @@ def first_cut(words, sents=None):
             if m == 1 and _ends_sentence(words[one[0]]["w"]):
                 continue                                   # "It was fun. Fun!": two sentences, not a stutter
             nxt = live[at + 2 * m] if at + 2 * m < len(live) else None
-            if m == 2 and nxt is not None and plain[nxt] == plain[one[0]] and any(plain[i] in ECHO_JOINERS for i in one):
+            prv = live[at - 1] if at else None
+            if m == 2 and any(plain[i] in ECHO_JOINERS for i in one) and (
+                    (nxt is not None and plain[nxt] == plain[one[0]]) or (prv is not None and plain[prv] == plain[one[1]])):
                 continue                                   # "on and on and on", "little by little by little": meant
             hit = m
             break
