@@ -652,6 +652,24 @@ def relist(vault_kit, quick=False):
             prev_of.setdefault(x.get("kit"), []).append(x)
 
         found, waiting = [], []                 # (key, row without its number), in the order new numbers are given
+        # A photo the vault already POINTS at is not listed a second time when a post kit is later made from the
+        # same file (the + New post kit box copies what My vault pointed at; review of v12: every photo showed
+        # twice). The other order was always refused (vault_points.point: "already in your vault"). Only a kit
+        # photo that has no number yet is looked at, and only when a pointed photo has its name and size; then the
+        # first megabyte decides, as a pointed photo's own id does. The pointed one keeps its number.
+        pointed = {}
+        for pt in vault_points.photos(vault_kit):
+            pointed.setdefault((_nfc(pt["name"]).casefold(), pt["size"]), set()).add(pt["id"])
+
+        def twin_of_pointed(f):
+            if not pointed:
+                return False
+            try:
+                size = f.stat().st_size
+                ids = pointed.get((_nfc(f.name).casefold(), size))
+                return bool(ids) and vault_points.new_id(f.name, size, vault_points.head_hash(f), 0) in ids
+            except OSError:
+                return False
         for m in mem:
             rows = _rows(m["path"] / ".kit" / "sheet.json")
             if not rows:
@@ -665,6 +683,8 @@ def relist(vault_kit, quick=False):
             for x in sorted(rows, key=lambda x: x["n"]):
                 name = Path(x["file"]).name
                 if not name or name.startswith("."):
+                    continue
+                if _key(m["folder"], x["n"]) not in numbers and folder is not None and twin_of_pointed(folder / name):
                     continue
                 found.append((_key(m["folder"], x["n"]),
                               {"file": str(folder / name) if folder is not None else x["file"], "w": x.get("w") or 0,

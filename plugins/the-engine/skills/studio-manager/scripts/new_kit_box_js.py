@@ -78,6 +78,10 @@ LOOK = r"""
 .nkb-switch{margin:14px 0 0;font-size:13px;color:var(--nkb-ink2);text-align:center}
 .nkb-switch[hidden]{display:none}
 .nkb-making[hidden],.nkb-form[hidden]{display:none}
+.nkb-box.nkb-no .nkb-lab,.nkb-box.nkb-no .nkb-drop,.nkb-box.nkb-no .nkb-picked,.nkb-box.nkb-no #nkbNameRow,.nkb-box.nkb-no #nkbMakeRow,.nkb-box.nkb-no .nkb-go,.nkb-box.nkb-no .nkb-switch,.nkb-box.nkb-no .nkb-lede{display:none!important}
+.nkb-box.nkb-no .nkb-note{font-size:15px;color:var(--nkb-ink);margin:6px 0 0}
+.nkb-there{margin-top:16px;border:1px solid var(--nkb-ink);background:#fff;padding:11px 16px;font:700 14px/1 var(--nkb-sans);cursor:pointer}
+.nkb-there[hidden]{display:none}
 .nkb-kit{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center;background:var(--nkb-card);padding:12px;margin-top:6px}
 .nkb-kit .im{aspect-ratio:4/3;background:var(--nkb-ph) center/cover no-repeat}
 .nkb-kit b{display:block;font:700 16px/1.2 var(--nkb-sans);overflow-wrap:anywhere}
@@ -101,6 +105,7 @@ MARKUP = r"""
         <small id="nkbTip"></small>
       </div>
       <p class="nkb-note" id="nkbNote" role="status"></p>
+      <button class="nkb-there" type="button" id="nkbThere" hidden></button>
       <div class="nkb-picked" id="nkbPicked">
         <div class="nkb-top"><span id="nkbN"></span><span><button type="button" id="nkbAll"></button> &middot; <button type="button" id="nkbMore"></button></span></div>
         <div class="nkb-thumbs" id="nkbThumbs"></div>
@@ -177,6 +182,16 @@ function build(){
   $('nkbMakes').onclick = e => { const b = e.target.closest('button[data-m]'); if (!b || b.disabled) return; S.kind = b.dataset.m;
     pop.querySelectorAll('#nkbMakes button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); ready(); };
   $('nkbGo').onclick = make;
+  // a post kit whose photos live in the folder they were exported to: the box can't add to it, and says so with
+  // the one useful press, opening that folder (the posting server's own route; the kit by its name, never a path)
+  $('nkbThere').textContent = W.open_there;
+  $('nkbThere').onclick = async () => {
+    const kit = String((S && S.opts && S.opts.kit) || ''); $('nkbSay').textContent = W.opening_there;
+    let j = null;
+    try { j = await (await fetch('/open?kit=' + encodeURIComponent(kit) + '&sub=Photos', {cache: 'no-store'})).json(); } catch (e) {}
+    const words = String((j && j.words) || '');
+    $('nkbSay').textContent = (j && j.ok && words && !/[\/\\]/.test(words)) ? words : (j && j.ok) ? W.opened_there : W.cant_there;
+  };
   const drop = $('nkbDrop');
   ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
@@ -395,13 +410,22 @@ window.open_new_kit_box = async function(opts){
   pop.querySelectorAll('#nkbMakes button').forEach(b => { const on = b.dataset.m === S.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   const pickers = off => ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = off; });
   pickers(true);                                              // until the box has its tray, a press would do nothing
+  pop.querySelector('.nkb-box').classList.remove('nkb-no'); $('nkbThere').hidden = true;
   form(true); setMode(mode); draw(); pop.classList.add('on');
   setTimeout(() => { try { $('nkbPickFiles').focus(); } catch (e) {} }, 30);
   const mine = S;
   const body = {mode}; if (mode === 'add') { body.kit = String(opts.kit || ''); if (opts.piece) body.piece = String(opts.piece); }
   const d = await post('/box-open', body);
   if (mine !== S) return;
-  if (!d || !d.ok) { $('nkbNote').textContent = (d && d.words) || W.didnt; return; }
+  if (!d || !d.ok) {
+    // it can't be opened for this (a kit whose photos live elsewhere, a kit that can't be found): the reason alone,
+    // under a title that fits, never a form whose buttons do nothing (review of v12)
+    pop.querySelector('.nkb-box').classList.add('nkb-no');
+    if (mode === 'add' || mode === 'vault') $('nkbT').textContent = W.add_plain_title;
+    $('nkbNote').textContent = (d && d.words) || W.didnt;
+    $('nkbThere').hidden = !(d && d.elsewhere);
+    if (!$('nkbThere').hidden) setTimeout(() => { try { $('nkbThere').focus(); } catch (e) {} }, 30);
+    return; }
   S.tray = d.tray; S.facts = d; pickers(false); setMode(d.mode || mode); draw();
 };
 })();

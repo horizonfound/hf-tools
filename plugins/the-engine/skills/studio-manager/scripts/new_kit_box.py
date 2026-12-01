@@ -215,7 +215,13 @@ OUR_WORDS = {
     "added_there": "Done. {n} added; {m} already there.",
     "all_there": "All of those were already there. Nothing was copied twice.",
     "busy": "Something is being copied in right now. One moment, then press it again.",
-    "gone": "That box has been open a long while and was cleared. Open it again and add your photos.",
+    "gone": "That box isn't open any more: it was closed, or it sat open a long while and was cleared. Open it again and add your photos.",
+    # the box asked to add to a post kit it can't add to (the reason shows alone, under this title)
+    "add_plain_title": "Add photos",
+    "open_there": "Open that folder",
+    "opening_there": "Opening it…",
+    "opened_there": "That folder is open.",
+    "cant_there": "Could not open the folder. Is the photo drive plugged in?",
     "no_kit": "I can't find that post kit right now. Check that its drive is plugged in, then try again.",
     "kit_elsewhere": "This shoot's photos live in the folder you exported them to, not in the post kit. Export the new photos into that same folder and they'll show up here.",
     "src_gone": "{name} isn't where it was anymore, so nothing was copied. If it's on a drive that isn't plugged in, plug it in, then press the button again.",
@@ -1601,7 +1607,7 @@ def handle_post(handler, path, query):
                 else:
                     no = add_refusal(kit)
                     if no:
-                        return _send(handler, {"ok": False, "words": no})
+                        return _send(handler, {"ok": False, "words": no, "elsewhere": no == OUR_WORDS["kit_elsewhere"]})
                     kit_name = kit.name
                     if kit_mod.load_rec(kit).get("singles") is True:
                         # the standing Single posts kit: whose page asked, settled NOW (the single post that is open

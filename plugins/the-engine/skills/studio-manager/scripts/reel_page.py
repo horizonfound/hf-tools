@@ -940,6 +940,11 @@ SELECT_WORDS = {
 
 # Lines that are ours, not hers, each with why (they go on the "Tell Nicole" list):
 OUR_WORDS = {
+    # + Add photos since v35 opens the box that adds photos (new_kit_box.py), so her v27 line beside it ("Opens this
+    # shoot's Photos folder in Finder...") is no longer what the press does (review of v12). Hers still shows, and is
+    # still true, for a post kit whose photos were left in the folder they were exported to: there the press opens
+    # that folder, as it always did. A draft.
+    "add_photos_box_say": "Opens a box where you choose more finished photos. They show up here.",
     # a single post with no photo (v33: one video and nothing else), on its own chooser, in place of her line about
     # "this shoot's post kit" and four kinds (review, Nov 30). A draft for Nicole.
     "single_chooser": ("This post is one video with no photos, so it can be a talking reel or a B-roll reel. Just photos "
@@ -4543,7 +4548,8 @@ def _get_page(handler, q):
         asked = ""
     if asked not in KINDS:
         return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare))
-    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault))
+    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault,
+                                          away=not in_vault and photos_away(kit)))
 
 
 _RELIST = {}                      # kit -> when its Photos folder was last compared with the numbered list
@@ -5779,7 +5785,18 @@ def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
             + "</header>" + chooser_section(w, kit_name, single=single) + "</div></body></html>")
 
 
-def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
+def photos_away(kit):
+    """Are this post kit's photos in a folder of the photographer's own (a kit made from a backed-up shoot, its
+    photos left where they were exported), not in the kit? There + Add photos opens that folder, as before v35:
+    the box copies into a kit's own Photos folder, and this kit has none."""
+    try:
+        import new_kit_box
+        return bool(new_kit_box.add_refusal(Path(kit)))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=False):
     """One kind of reel's page (her v27: bts | photos | broll). Its title, its lede, which steps show and the
     step-1 heading are written here on the server (hers decided them in applyKind() after the page loaded).
     `vault` (her v29, stage 9): the same page for the vault, with her vault words on top, step 1 headed "Your
@@ -5822,9 +5839,13 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
             "addMax": ADD_MAX, "zoomOver": ZOOM_OVER, "zoomWindow": ZOOM_WINDOW, "tapPx": TAP_PX,
             # the watch step (v27): her 700 ms, 40 steps of Undo, Another part's step; the words' bounds
             "previewAfter": PREVIEW_AFTER_MS, "pvUndo": PV_UNDO, "partMin": PART_MIN, "partShare": PART_SHARE, "partEnd": PART_END,
-            "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES)}
+            "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES),
+            "photosAway": bool(away)}
     # her numbers as written (step 1 to 5; the steps a kind doesn't use are hidden); the page renumbers them (hers)
     steps = "".join(fn(w, i, kind) for i, fn in enumerate((fn for _, fn in SECTIONS if fn), 1))
+    if not away and not vault:         # the line beside + Add photos says what the press does (the box)
+        steps = _once(steps, "<span class='tools-say' id='addPhotosSay'>" + e(w["add_photos_say"]) + "</span>",
+                      "<span class='tools-say' id='addPhotosSay'>" + e(OUR_WORDS["add_photos_box_say"]) + "</span>")
     foot_js = FOOTAGE_JS
     if vault:                          # her search panel on top of step 1, and a count beside the reel's own clips
         steps = _once(steps, "<div id='btsBox' hidden>", "<div id='btsBox' hidden>" + vault_panel(w))
@@ -7028,7 +7049,9 @@ PHOTOS_JS = r"""
   btn.onclick = function(){
     // Nicole's v35: + Add photos opens the one box that adds photos anywhere (new_kit_box.py), on this post kit;
     // the page notices the new photos by itself, as before. Without the box (it didn't load): the folder, as before.
-    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }}); return; }
+    // A post kit whose photos were left in the folder they were exported to has no Photos folder of its own for
+    // the box to copy into: there the press opens that folder, as it did before v35 (photosAway, from the server).
+    if (window.open_new_kit_box && !R.data.photosAway) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }}); return; }
     say.textContent = W.opening_photos;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.cant_open_photos;

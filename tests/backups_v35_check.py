@@ -394,8 +394,10 @@ def whole_checks(work, port, chrome=False):
         check("... and the next card would be card 3", v.get("next_card") == 3, v.get("next_card"))
         rows = data(w).get("rows") or []
         mine = [r for r in rows if r["cards"] == 2]
-        check("Your backups: the four rows of that shoot each say \"from 2 cards\", three as card 1 and one as card 2",
-              len(rows) == 4 and len(mine) == 4 and sorted(r["card_no"] for r in mine) == [1, 1, 1, 2], [(r["name"], r["cards"], r["card_no"]) for r in rows])
+        # (review of v12: every shoot of card 1 said "from 2 cards", also the ones that are only on card 1)
+        check("Your backups: only the shoots that carry on from card 1 to card 2 say \"from 2 cards\": the last shoot of card 1 and card 2's own",
+              len(rows) == 4 and len(mine) == 2 and sorted(r["card_no"] for r in mine) == [1, 2]
+              and all(r["card_no"] == 0 for r in rows if r["cards"] == 0), [(r["name"], r["cards"], r["card_no"]) for r in rows])
         check("each card's photos stay in a folder of their own (nothing was moved into card 1's folders)",
               len([p for p in w.dest.iterdir() if p.is_dir() and not p.name.startswith(".")]) == 4)
         check("both cards are exactly as they were", t.card_snapshot(card) == before and t.card_snapshot(card2) == before2)

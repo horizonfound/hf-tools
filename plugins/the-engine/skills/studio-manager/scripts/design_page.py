@@ -341,6 +341,9 @@ OPEN_STORIES = "Open folder"           # hers, v27, the same button beside Save 
 # numbers that are there stay). Her words name Finder; a PC's name File Explorer (this_computer.FILES_APP).
 ADD_PHOTOS = "+ Add photos"
 ADD_PHOTOS_TITLE = "Opens this shoot's Photos folder in {app}"
+# On a single post's own design the press opens the box that adds photos (v35), never a folder, so the button's
+# tooltip says that (review of v12: it still named Finder). Ours, a draft.
+ADD_PHOTOS_TITLE_SINGLE = "Opens a box where you choose more photos for this post"
 ADD_PHOTOS_OPENING = "Opening your Photos folder in {app}..."
 ADD_PHOTOS_OPEN = "Your Photos folder is open in {app}. Drag your finished photos in, and they show up here at the end."
 ADD_PHOTOS_CANT = "Could not open the folder. Is the photo drive plugged in?"
@@ -472,7 +475,7 @@ def page_html(kit_name, kind="carousel", vault=False):
         # "+ Add photos" (hers, v27) and "Let my assistant choose the photos", beside the photos' heading: stories (hers, v26)
         # and carousels (hers, v27), the same box worded for each. Add photos' three lines go on the page as data, in this
         # computer's own words (Finder or File Explorer), for the script that says them.
-        "<span class='tray-btns'><button class='tb add-photos' id='add-photos' type='button' title='" + html.escape(ADD_PHOTOS_TITLE.format(app=this_computer.FILES_APP), quote=True) + "'>" + html.escape(ADD_PHOTOS) + "</button>"
+        "<span class='tray-btns'><button class='tb add-photos' id='add-photos' type='button' title='" + html.escape(ADD_PHOTOS_TITLE_SINGLE if single else ADD_PHOTOS_TITLE.format(app=this_computer.FILES_APP), quote=True) + "'>" + html.escape(ADD_PHOTOS) + "</button>"
         "<button class='tb ask-btn' id='ask-pick' type='button' aria-expanded='false' aria-controls='ask-box'>" + html.escape(ASK_BUTTON) + "</button></span>"
         "</div>"
         "<p class='hint' id='add-photos-line' role='status' hidden data-opening='" + html.escape(ADD_PHOTOS_OPENING.format(app=this_computer.FILES_APP), quote=True)

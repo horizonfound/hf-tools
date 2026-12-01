@@ -446,7 +446,100 @@ FILES_WORDS = {   # ours, drafts: what a files rename says when it changes nothi
               "Pick a different name for your files."),
     "already": "the files are already named {base}. Nothing to do.",
     "no_name": "Type a name for your files first. Letters and numbers work best.",
+    # a post kit made from this shoot reads these very files, and knows each photo by its name (its reel and its
+    # slides are numbers on that list): new names would empty them. So the names stay (ours, a draft).
+    "has_kit": ("You already made a post kit from these photos, and it knows each one by its file name. "
+                "So the file names stay as they are, and nothing was renamed."),
 }
+
+# A post kit made from a backed-up shoot (the editing queue's Make posts from this shoot) can leave its photos where
+# they are: in the shoot's own folder (a JPEG shooter) or a folder inside it. Two things follow (review of v12):
+#   the shoot's FOLDER is renamed   the kit is told where its photos went (follow_kits): only "photos_dir" in the
+#                                   kit's own record changes, and only when the photos are really there
+#   the shoot's FILES are renamed   refused while a kit reads those very files (FILES_WORDS["has_kit"]).
+#                                   False: renamed anyway, and the kit's numbers start again. Theirs to confirm.
+KIT_KEEPS_FILE_NAMES = True
+
+
+def kits_of(studio):
+    """Every post kit made from a shoot of this backup: [(the kit's folder, its record)]. Only read. No content
+    folder, a drive unplugged, an odd record: that kit is simply not seen."""
+    out = []
+    try:
+        import posts
+        from where import locate
+        h = posts.home()
+        for k in (posts.kits(h) if h else []):
+            d = Path(k["path"])
+            try:
+                rec = json.loads((d / ".kit" / "kit.json").read_text(encoding="utf-8"))
+                if not isinstance(rec, dict) or not rec.get("night") or not isinstance(rec.get("shoot_id"), str):
+                    continue
+                if this_computer.same_place(locate(rec["night"])[1], studio):
+                    out.append((d, rec))
+            except (SystemExit, OSError, ValueError):
+                continue
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return out
+
+
+def kit_reads(session, studio, shoot_id, moves):
+    """Does a post kit made from this shoot read its photos from a folder whose files this rename would rename?"""
+    folders = {(session / m["from"]).parent for m in moves if not same_text(m["from"], m["to"])}
+    for _, rec in kits_of(studio):
+        pd = rec.get("photos_dir")
+        if rec.get("shoot_id") == shoot_id and isinstance(pd, str) and pd:
+            if any(this_computer.same_place(pd, f) for f in folders):
+                return True
+    return False
+
+
+def follow_kits(session, studio):
+    """After a shoot's folder was renamed: a post kit made from that shoot, whose photos were left in the shoot's
+    folder (or a folder inside it), is told the folder's new name. Only "photos_dir" in the kit's own record, under
+    the kit's own lock; only when the place on record is gone, it was inside a folder this shoot used to have
+    (the rename log says which), and the same place under the shoot's folder of today is there. Nothing of theirs
+    is touched. Run again it changes nothing, so a rename cut off before this is put right by the next run.
+    Never stops a rename: that is done."""
+    try:
+        kits = kits_of(studio)
+        if not kits:
+            return
+        log = load(studio, "rename-log.json", required=False) or {}
+        had = {}
+        for e in log.get("renames", []):
+            if e.get("files_only") or not e.get("moves"):
+                continue
+            had.setdefault(e.get("shoot"), set()).add(top(e["moves"][0]["from"]).as_posix().lower())
+        now = {x["id"]: x.get("folder") for x in load(studio, "shoots.json")["shoots"]}
+        base = Path(session).resolve()
+        for kit, rec in kits:
+            sid, pd = rec.get("shoot_id"), rec.get("photos_dir")
+            if not isinstance(pd, str) or not pd or not now.get(sid) or sid not in had or Path(pd).is_dir():
+                continue
+            try:
+                rel = Path(pd).resolve().relative_to(base)
+            except (ValueError, OSError):
+                continue
+            if not rel.parts or rel.parts[0].lower() not in had[sid]:
+                continue
+            # (the place is spelled the way the kit's record spells it: the same folders up to the shoot's own)
+            above = Path(pd).parents[len(rel.parts) - 1] if len(Path(pd).parts) > len(rel.parts) else Path(session)
+            new = above / now[sid] / Path(*rel.parts[1:]) if len(rel.parts) > 1 else above / now[sid]
+            if not new.is_dir():
+                continue
+            import kit as kit_mod
+
+            def change(r, new=new, pd=pd):
+                if r.get("photos_dir") == pd:
+                    r["photos_dir"] = str(new)
+                    r.setdefault("photos_dir_before", []).append(pd)
+                    del r["photos_dir_before"][:-12]
+            kit_mod.update_rec(kit, change)
+            say("  The post kit made from this shoot now reads its photos from the renamed folder.")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"  (the post kit made from this shoot could not be told about the new folder just now: {e.__class__.__name__})")
 
 
 def _cut_for_tests(where):
@@ -790,6 +883,8 @@ def work(a, session, studio, join_shoots):
     finish_unfinished(session, studio)
     if join_shoots is not None:   # a join of two shoots that was cut off is finished first too, from its own log
         join_shoots.finish_unfinished(session, studio)
+    if not a.dry_run:
+        follow_kits(session, studio)   # (a rename cut off after its files moved and before the kit was told)
 
     jobs = []
     if a.from_names:
@@ -810,6 +905,9 @@ def work(a, session, studio, join_shoots):
         sh = next((s for s in load(studio, "shoots.json")["shoots"] if s["id"] == a.shoot), None) or {}
         keep = sh.get("name") or sh.get("suggested") or a.shoot
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, a.shoot, keep, files_base=base)
+        if KIT_KEEPS_FILE_NAMES and moves and kit_reads(session, studio, a.shoot, moves):
+            say("STOP: " + FILES_WORDS["has_kit"])
+            sys.exit(2)
         apply(session, studio, shoot, old_folder, new_folder, moves, keep, a.dry_run, files_base=base)
         if not a.dry_run:
             mirror_follows(studio)
@@ -823,6 +921,7 @@ def work(a, session, studio, join_shoots):
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, shoot_id, new_name)
         apply(session, studio, shoot, old_folder, new_folder, moves, new_name, a.dry_run)
     if not a.dry_run:
+        follow_kits(session, studio)
         mirror_follows(studio)
 
 

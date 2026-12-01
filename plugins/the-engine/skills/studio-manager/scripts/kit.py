@@ -473,11 +473,25 @@ def start_from_night(night, shoot_id, folder=None, only_new=False):
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long(night=True)  # a PC only
     kit.mkdir(parents=True, exist_ok=True)
-    rec = load_rec(kit) or {"name": name, "date": (s.get("start") or "")[:10], "folder": folder_name, "source": "backup",
+    rec = load_rec(kit) or {"name": name, "date": _shoot_day(find_exports, root, studio, shoot_id, s), "folder": folder_name, "source": "backup",
                             "made": datetime.now().isoformat(timespec="seconds")}
     rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": [f.name for f in photo_files(folder)]})
     save_rec_keeping_name(kit, rec)
     return kit
+
+
+def _shoot_day(find_exports, root, studio, shoot_id, s):
+    """The day a backed-up shoot was shot, "2026-06-04": the shoot's own record when it says, else the earliest
+    moment any of its photos was taken (a shoot told apart by time carries no "start"; review of v12: such a kit
+    had no date on the post kits page and sorted below every other). "" when nothing says."""
+    day = str(s.get("start") or "")[:10]
+    if day:
+        return day
+    try:
+        _, _, photos = find_exports.shoot_photos(root, studio, shoot_id)
+        return min((str(p["taken"])[:10] for p in photos if p.get("taken")), default="")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 # ---------- the sheet and the picks ----------
@@ -1979,6 +1993,12 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 # the Assistant; the folder buttons say what the Assistant's own folder opener answers (it knows when the window
 # opened behind this one), where hers says "The Photos folder is open in Finder."
 OUR_KIT_WORDS = {
+    # v35, section 2 ("the same box adds more photos to an existing kit"): the box's own door on the kit's page
+    # (review of v12: it could only be reached from inside the reel page). Not on the vault (its strip has its own),
+    # a single post, or a kit whose photos were left in the folder they were exported to (Open the Photos folder
+    # is the way there). Ours, drafts.
+    "add_photos": "+ Add photos",
+    "add_photos_cant": "That didn't open just now. Reload the page and press it again.",
     # v35: Rename at the top of the kit. Only the name the Assistant shows changes (Nicole: "their own photo folder
     # is never renamed"); the words are ours, drafts.
     "rename_go": "Rename",
@@ -2980,6 +3000,12 @@ def build_page(kit):
                f"<a class='go' id='queueLink' href='/posting.html'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
+    add_tail = ""
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True and photos_dir(kit, rec) == kit / "Photos":
+        folders = folders.replace(f"<a class='go' id='queueLink'", f"<button class='go' type='button' id='kitAdd'>{html.escape(OUR_KIT_WORDS['add_photos'])}</button> "
+                                  "<a class='go' id='queueLink'", 1)
+        add_tail = ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
+
     lede, style, tail, trail = KIT_WORDS["lede"], "", "", None
     # v29: "Getting your photos ready to search: 40 of 72." while this kit's photos are looked at, then the line to
     # copy for fuller descriptions (photo_words.py). The page works the same without it.
@@ -3040,13 +3066,32 @@ def build_page(kit):
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}</body></html>")
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}</body></html>")
     return page, need_previews
 
 
 # Rename at the top of the kit (v35): a small link under the name opens a box with its own Save right there. The
 # save is POST /kit-rename (post_kits.py, through the pickers' guard); the page is drawn again with the new name.
+# + Add photos on the kit's own page: the one box that adds photos (new_kit_box.py, /box.js on this same server),
+# on this kit. When it is done the page is drawn again, so the count and the cards are today's. Only on the live
+# page (the saved copy opened as a file has no server behind it).
+ADD_SCRIPT = r"""
+(function(){
+  const b = document.getElementById('kitAdd'), went = document.getElementById('folderWent');
+  if (!b) return;
+  b.onclick = function(){
+    if (typeof window.open_new_kit_box !== 'function') { if (went) went.textContent = __CANT__; return; }
+    if (went) went.textContent = '';
+    window.open_new_kit_box({mode: 'add', kit: document.body.dataset.kit, onDone: function(j){
+      if (went) went.textContent = (j && j.words) || '';
+      setTimeout(function(){ location.reload(); }, 1200);
+      return false; }});
+  };
+})();
+"""
+
 RENAME_CSS = """
+body:not(.live) #kitAdd{display:none}
 .rnkit{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:-.2rem}
 .rnk-go{background:none;border:0;padding:2px 0;font:500 13px/1.2 var(--sans);color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .rnk-go:hover{color:var(--ink)}

@@ -409,6 +409,120 @@ print(json.dumps(out))
 """
 
 
+AWAY = "Away shoot_06-04-26"
+
+
+def away_kit(w, src):
+    """A post kit whose photos were left in the folder they were exported to (what the editing queue's Make posts
+    from this shoot makes): its record points at that folder, and it has no Photos folder of its own."""
+    kit = w.content / AWAY
+    there = w.work / "Exports" / "Away exports"            # photos of its own (other bytes): no other check's files
+    there.mkdir(parents=True, exist_ok=True)
+    for i, p in enumerate(sorted(src.glob("*.jpg"))[:3], 1):
+        other_bytes(p, there / f"away {i}.jpg", b"away")
+    (kit / ".kit").mkdir(parents=True, exist_ok=True)
+    (kit / ".kit" / "kit.json").write_text(json.dumps({"name": "Away shoot", "date": "2026-06-04", "folder": AWAY, "source": "backup",
+                                                       "photos_dir": str(there), "photos": sorted(p.name for p in there.glob("*.jpg"))}), encoding="utf-8")
+    return kit
+
+
+def check_away(w, src, kit):
+    """Review of v12: the box on a kit it can't add to was a live-looking "New post kit" form whose buttons did
+    nothing; the kit's own page had no way to add photos; the reel page's line named a folder the press no longer
+    opens."""
+    sys.path.insert(0, str(SCRIPTS))
+    import new_kit_box
+    import reel_page
+    import kit as kit_mod
+    import new_kit_box_js
+    away = away_kit(w, src)
+    code, d = post(w, "/box-open", {"mode": "add", "kit": AWAY})
+    case("POST /box-open to add to a post kit whose photos live where they were exported: no tray, the reason in plain words, and that it is THAT reason",
+         code == 200 and d and d["ok"] is False and d.get("elsewhere") is True and d["words"] == new_kit_box.OUR_WORDS["kit_elsewhere"] and "tray" not in d
+         and str(w.work) not in json.dumps(d), d)
+    code, d = post(w, "/box-open", {"mode": "add", "kit": "No such kit"})
+    case("... a kit that can't be found says so, and is not that reason", code == 200 and d and d["ok"] is False and not d.get("elsewhere") and d["words"] == new_kit_box.OUR_WORDS["no_kit"], d)
+    js = new_kit_box_js.script()
+    case("the box's own script: a box that can't be opened shows the reason alone (the form hidden, a plain title, Open that folder)",
+         all(x in js for x in ("nkb-no", "nkbThere", "add_plain_title", "/open?kit=")) and new_kit_box.OUR_WORDS["add_plain_title"] == "Add photos"
+         and new_kit_box.OUR_WORDS["open_there"] == "Open that folder")
+    case("the line for a box that isn't there any more is true of a box that was closed too (it used to say only \"open a long while\")",
+         "it was closed, or it sat open a long while" in new_kit_box.OUR_WORDS["gone"])
+    # the post kit's own page
+    c1, page = w.http("GET", "/content/" + quote(kit.name) + "/Post%20kit.html")
+    page = page.decode("utf-8", "replace")
+    case("a post kit's own page has + Add photos, which opens the one box on this kit (the box's script is on the page)",
+         c1 == 200 and "id='kitAdd'>" + kit_mod.OUR_KIT_WORDS["add_photos"] + "</button>" in page and "<script src='/box.js'></script>" in page
+         and "open_new_kit_box({mode: 'add', kit: document.body.dataset.kit" in page, c1)
+    def ready(path, mark):
+        """A page of a kit that was never opened is a "getting your photos ready" page first: asked again until it is the page."""
+        code, text = 0, ""
+        for _ in range(120):
+            code, raw = w.http("GET", path)
+            text = raw.decode("utf-8", "replace")
+            if mark in text:
+                break
+            time.sleep(0.5)
+        return code, text
+    c2, page2 = ready("/content/" + quote(AWAY) + "/Post%20kit.html", "data-sub='Photos'")
+    case("... a post kit whose photos live elsewhere has none (Open the Photos folder is the way there), and neither has the standing Single posts kit's",
+         c2 == 200 and "id='kitAdd'" not in page2 and "data-sub='Photos'" in page2, c2)
+    # the reel page's line beside + Add photos says what the press does
+    c3, reel = w.http("GET", "/reel.html?kit=" + quote(kit.name) + "&kind=photos")
+    reel = reel.decode("utf-8", "replace")
+    ours, hers = reel_page.OUR_WORDS["add_photos_box_say"], reel_page.WORDS["add_photos_say"]
+    case("the reel page of a post kit: the line beside + Add photos says a box opens (her v27 line named the Photos folder in Finder)",
+         c3 == 200 and "id='addPhotosSay'>" + ours + "</span>" in reel and hers not in reel.split("id='reelData'")[0] and '"photosAway": false' in reel
+         and "Finder" not in ours and "folder" not in ours.lower(), c3)
+    c4, reel2 = ready("/reel.html?kit=" + quote(AWAY) + "&kind=photos", "id='addPhotosSay'")
+    case("... of a post kit whose photos live elsewhere: her line stays, and is true, since there the press opens that folder as it always did",
+         c4 == 200 and "id='addPhotosSay'>" + hers.replace("'", "&#x27;") + "</span>" in reel2 and '"photosAway": true' in reel2
+         and "window.open_new_kit_box && !R.data.photosAway" in reel2, (c4, reel2[reel2.find("addPhotosSay") - 80: reel2.find("addPhotosSay") + 260]))
+    case("photos_away: only a kit whose photos are outside it", reel_page.photos_away(away) is True and reel_page.photos_away(kit) is False)
+    return away
+
+
+def check_away_browser(c, w, kit):
+    c.open(w.url("/content/" + quote(kit.name) + "/Post%20kit.html"))
+    c.wait_for("typeof open_new_kit_box === 'function' && !!document.getElementById('kitAdd') && document.body.classList.contains('live')", 20)
+    c.click("#kitAdd")
+    c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.startsWith('Add to')", 10)
+    c.wait_for("!document.getElementById('nkbPickFiles').disabled", 10)
+    s = box(c)
+    case("the post kit's page: + Add photos opens the one box, to add to this post kit", s["go"] == "Add to my post kit" and not s["nameRow"] and not s["makeRow"]
+         and c.js("!document.querySelector('.nkb-box').classList.contains('nkb-no') && getComputedStyle(document.getElementById('nkbDrop')).display !== 'none'"), s)
+    c.js("document.getElementById('nkbX').click()")
+    # the box asked to add to a kit it can't add to: the reason alone
+    c.js("open_new_kit_box({mode: 'add', kit: %s})" % json.dumps(AWAY))
+    c.wait_for("document.querySelector('.nkb-box').classList.contains('nkb-no')", 10)
+    seen = c.js("(() => { const v = id => getComputedStyle(document.getElementById(id)).display !== 'none'; return {title: document.getElementById('nkbT').textContent,"
+                " note: document.getElementById('nkbNote').textContent, drop: v('nkbDrop'), go: v('nkbGo'), name: v('nkbNameRow'), there: v('nkbThere') && !document.getElementById('nkbThere').hidden,"
+                " thereWords: document.getElementById('nkbThere').textContent}; })()")
+    case("the box on a post kit whose photos live elsewhere: \"Add photos\", the reason, Open that folder, and no drop area, no Choose buttons, no Add button",
+         seen == {"title": "Add photos", "note": "This shoot's photos live in the folder you exported them to, not in the post kit. Export the new photos into that same folder and they'll show up here.",
+                  "drop": False, "go": False, "name": False, "there": True, "thereWords": "Open that folder"}, seen)
+    c.click("#nkbThere")
+    c.wait_for("document.getElementById('nkbSay').textContent && document.getElementById('nkbSay').textContent !== %s" % json.dumps("Opening it…"), 10)
+    said = c.js("document.getElementById('nkbSay').textContent")
+    case("... Open that folder says what happened, never a path", bool(said) and "/" not in said and "\\" not in said, said)
+    c.js("document.getElementById('nkbX').click()")
+    c.js("open_new_kit_box({mode: 'kit'})")
+    c.wait_for("!document.getElementById('nkbPickFiles').disabled", 10)
+    case("... and the next box opened on that page is a whole box again", c.js("!document.querySelector('.nkb-box').classList.contains('nkb-no') && document.getElementById('nkbThere').hidden"
+                                                                              " && getComputedStyle(document.getElementById('nkbDrop')).display !== 'none'"))
+    c.js("document.getElementById('nkbX').click()")
+    # the reel page of that kit: the press opens the folder, never the box
+    c.open(w.url("/reel.html?kit=" + quote(AWAY) + "&kind=photos"))
+    c.wait_for("typeof open_new_kit_box === 'function' && !!document.getElementById('addPhotos') && !!window.Reel", 20)
+    c.js("document.getElementById('addPhotos').click()")
+    c.wait_for("document.getElementById('addPhotosSay').textContent !== %s" % json.dumps("Opens this shoot's Photos folder in Finder. Drag in more finished photos and they show up here."), 10)
+    time.sleep(0.5)
+    case("the reel page of a post kit whose photos live elsewhere: + Add photos opens that folder (her line), and no box",
+         c.js("!(document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on'))")
+         and "Photos folder" in c.js("document.getElementById('addPhotosSay').textContent"), c.js("document.getElementById('addPhotosSay').textContent"))
+    case("no page error on the way", not c.page_errors(), c.page_errors())
+
+
 def check_links_and_sweep(w, src):
     (w.work / "notes.txt").write_text("not a photo", encoding="utf-8")
     (w.work / "empty.jpg").write_bytes(b"")
@@ -878,6 +992,7 @@ def main():
         w.start(STUDIO_PICK_FOLDER_FOR_TESTS=str(src))
         if kit:
             group("the routes", check_routes, w, src, kit)
+            group("a post kit the box can't add to, and the pages that open the box", check_away, w, src, kit)
         got = group("Single posts, without the page", check_singles, w, src)
         if got:
             group("the pages draw each single post's own", check_pages_scope, w, *got)
@@ -891,6 +1006,8 @@ def main():
         else:
             with chrome_drive.Chrome(work=str(work), size=(1280, 1000)) as c:
                 group("the box and Single posts in a browser", check_browser, c, w, src)
+                if kit:
+                    group("a post kit the box can't add to, in a browser", check_away_browser, c, w, kit)
     finally:
         w.stop()
         chrome_drive.stop_all()

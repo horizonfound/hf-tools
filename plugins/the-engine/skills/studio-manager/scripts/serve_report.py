@@ -47,7 +47,7 @@ def quiet():
 
 # a refusal that already tells them what to do next is said as it is; any other stop gets "Tell the Assistant..."
 SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of your queue first", "Try this again when it's done",
-                   "Try again when it's done", "Type a name")
+                   "Try again when it's done", "Type a name", "So the file names stay as they are")
 JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
 
 

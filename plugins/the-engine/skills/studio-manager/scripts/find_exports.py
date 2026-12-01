@@ -140,6 +140,55 @@ def online_only(f):
         return True   # cannot even be looked at: certainly not opened
 
 
+# How many of a folder's name matches are opened to see when they were taken (spread across the folder).
+VERIFY_MOST = 40
+
+
+def _inside(folder, top):
+    """Is `folder` the folder `top` or somewhere under it?"""
+    try:
+        Path(folder).resolve().relative_to(Path(top).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def same_moments(rec, own, fol):
+    """Keep a folder's name matches only when they are this shoot's photos: the moment each was taken (and the
+    camera, when both say) is the one the backup recorded for the photo of that name. Up to VERIFY_MOST of them
+    are opened, spread across the folder.
+      some are this shoot's and none is another's   every name match stays
+      some are another shoot's                      only the ones proved stay (none proved: the folder is out)
+      none says when it was taken (a PNG, an export with its details stripped): they stay only in a folder inside
+                                                    this shoot's own folder; anywhere else a name proves nothing
+    Returns how many files were opened."""
+    named = rec.get("named") or []
+    step = max(1, -(-len(named) // VERIFY_MOST))
+    same, other, opened = set(), 0, 0
+    for f, p in named[::step][:VERIFY_MOST]:
+        if online_only(f):
+            continue                        # a PC: opening it would download it; it says nothing either way
+        opened += 1
+        try:
+            facts = exif_read.read(f)
+        except Exception:  # noqa: BLE001  (an odd file is a file that does not say)
+            facts = {}
+        t = (facts.get("taken") or "")[:19]
+        if not t:
+            continue
+        mine = (p.get("taken") or "")[:19] == t and (not p.get("serial") or not facts.get("serial") or p["serial"] == facts.get("serial"))
+        if mine:
+            same.add(p["file"])
+        else:
+            other += 1
+    if other:
+        rec["by_name"] = same
+    elif not same and not (own is not None and _inside(fol, own)):
+        rec["by_name"] = set()
+    rec["proved"] = len(same)
+    return opened
+
+
 def find(root, studio, shoot_id, remembered, max_reads=400):
     s, folder, photos = shoot_photos(root, studio, shoot_id)
     if not photos:
@@ -168,6 +217,14 @@ def find(root, studio, shoot_id, remembered, max_reads=400):
             stem = re.sub(r"(-edit|-\d+| copy)$", "", stem)  # Lightroom's "-Edit", "-2" and Finder's " copy"
             if stem in keys:
                 rec["by_name"].add(keys[stem]["file"])
+                rec.setdefault("named", []).append((f, keys[stem]))
+    # 1b. a name alone is not proof (v12: photos keep the camera's names, so every shoot from a card that starts at
+    # IMG_0001 has the names of every other, and the top of the photo drive holds the other shoots' folders). A
+    # folder's name matches count only when its photos were taken at the moments this shoot's were.
+    own = (root / folder) if folder else None
+    for fol, rec in per_folder.items():
+        if rec["by_name"]:
+            same_moments(rec, own, fol)
     # 2. by capture time + camera, only where names did not match, and only so many reads
     reads = 0
     for fol, rec in sorted(per_folder.items(), key=lambda kv: -len(kv[1]["files"])):

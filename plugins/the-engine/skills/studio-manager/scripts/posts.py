@@ -1018,7 +1018,10 @@ def kits(h, vault=False, single=False):
         if is_single and not single:
             continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0
-        out.append({"folder": d.name, "path": str(d), "name": shown_name(info, d.name), "date": info.get("date"), "photos": photos,
+        day = info.get("date")
+        if not day and isinstance(info.get("made"), str):
+            day = info["made"][:10]             # a kit whose record has no day (made before v12 from a backed-up shoot): the day it was made
+        out.append({"folder": d.name, "path": str(d), "name": shown_name(info, d.name), "date": day, "photos": photos,
                     "kit": (d / ".kit" / "Post kit.html").exists() or (d / "Post kit.html").exists()})
         if is_vault:
             out[-1]["vault"] = True

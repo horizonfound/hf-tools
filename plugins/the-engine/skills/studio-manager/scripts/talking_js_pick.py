@@ -140,6 +140,7 @@ $('pick').addEventListener('click', function(e){ if (e.target === $('pick')) clo
 // + Add more photos (her v27): the shoot's Photos folder, through the posting server's own route (the kit by its
 // name, never a path). Her line when it opened (ours after it when it opened behind this window); her "plugged
 // in" line only when the folder truly isn't there; this page's own line for anything else
+if (document.body.dataset.single && W.add_photos_title_single) $('addPhotos').title = W.add_photos_title_single;   // what the press does there (the box)
 $('addPhotos').addEventListener('click', function(){
   var say = $('addPhotosSay');
   // a talking single post (the standing Single posts kit, v35): the one box that adds photos anywhere, for THIS

@@ -73,6 +73,14 @@ NOT_QUEUED_SAYS_WAITING = True
 # False: her "from 2 cards" alone. Theirs to confirm.
 SAY_WHICH_CARD = True
 
+# WHICH shoots of those cards say "from 2 cards" (review of v12: every shoot of card 1 said it, also the ones that
+# are only on card 1, so the page claimed two cards for shoots that have one). A shoot that carries on onto the next
+# card is the last one shot on its card, and picks up as the first one shot on the next. So only those say it: the
+# last shoot of a card that has a card after it, and the first shoot of a card that has a card before it. Nothing
+# records which shoot it really was, so this is a reading, not a fact; "all" brings back the line on every shoot.
+# The two halves are still two rows (each card's photos are in a folder of their own). Theirs to confirm.
+CARDS_LINE_ON = "edges"         # "edges" | "all"
+
 # Her words (mock-ups/backups.html and UPDATE-v35 section 5), whole. {…} is filled in by the page.
 WORDS = {
     "h1": "Your <em>backups</em>",
@@ -483,13 +491,25 @@ def rows(groups):
     out = []
     for g in groups:
         n_cards = len(g.get("backups") or [])
-        for b in g.get("backups") or []:
+        for at, b in enumerate(g.get("backups") or []):
+            listed = b.get("shoots") or []
+            # (a stable sort by the day shot: shoots of one day stay in the order the backup found them, which is by time)
+            by_time = sorted(range(len(listed)), key=lambda i: str(listed[i].get("shot") or ""))
+            spans = set()
+            if n_cards > 1 and by_time:
+                if CARDS_LINE_ON == "all":
+                    spans = set(by_time)
+                else:
+                    if at < n_cards - 1:
+                        spans.add(by_time[-1])
+                    if at > 0:
+                        spans.add(by_time[0])
             safe = b.get("safe")
             checked = True if safe is True else False if (safe is False and b.get("known")) else None
             copies = None
             if b.get("known") and safe is True:
                 copies = 2 if b.get("second") else 1         # two only when the second copy was checked too
-            for s in b.get("shoots") or []:
+            for i, s in enumerate(listed):
                 st = s.get("status")
                 state = "done" if st == "finished" else "wait" if (st == "waiting" or NOT_QUEUED_SAYS_WAITING) else ""
                 out.append({
@@ -497,8 +517,8 @@ def rows(groups):
                     "clips": s.get("clips") or 0, "state": state, "thumbs": s.get("thumbs") or [],
                     "drive": s.get("drive"), "plugged": bool(s.get("plugged")), "found": bool(s.get("found")),
                     "added": str(b.get("added") or "")[:10], "checked": checked, "sample": bool(b.get("sample")),
-                    "copies": copies, "cards": n_cards if n_cards > 1 else 0,
-                    "card_no": int(b.get("card_no") or 1) if (n_cards > 1 and SAY_WHICH_CARD) else 0,
+                    "copies": copies, "cards": n_cards if i in spans else 0,
+                    "card_no": int(b.get("card_no") or 1) if (i in spans and SAY_WHICH_CARD) else 0,
                     # a rename needs the folder there and the backup's own records readable
                     "can_rename": bool(s.get("plugged")) and bool(s.get("found")) and bool(b.get("known"))})
     # (a stable sort: shoots backed up and shot on the same day stay as the backups list has them, card 1 before card 2)

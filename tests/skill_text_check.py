@@ -2361,8 +2361,34 @@ def check_v35_post_kits_page():
          and "nothing on that page asks them to paste anything" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
 
 
+def check_v12_review_fixes():
+    """The review of version 12: instruction lines that named things the pages no longer have (skill_text_check
+    passed 915 of 915 with them in), and the lines for what the fix round changed."""
+    print("\nversion 12's review: nothing in the instructions names a button or a section that is gone")
+    skill, hello, after = read(SM / "SKILL.md"), read(SM / "parts" / "hello.md"), read(SM / "parts" / "after-the-report.md")
+    queue, photos, backup = read(SM / "parts" / "editing-queue.md"), read(SM / "parts" / "photos-in.md"), read(SM / "parts" / "backup.md")
+    case("hello.md: the home card after a backup has See the report, and no Name them button",
+         'with **Name them**' not in hello and '"We found 3 shoots on your card" with **See the report**' in hello)
+    every = "\n".join(read(p) for p in sorted((SM / "parts").glob("*.md"))) + skill
+    case("no part tells the Assistant the card has a Name them button to press (the ones that mention it say it is gone)",
+         all("no " in ln.lower() or "gone" in ln.lower() or "any more" in ln.lower() or "before dec 1" in ln.lower() or "used to" in ln.lower()
+             for ln in every.splitlines() if "**Name them**" in ln), [ln[:160] for ln in every.splitlines() if "**Name them**" in ln])
+    case("after-the-report.md: a backed-up shoot lands under \"Not in your queue\" (the section's name since Dec 1)",
+         'lands under "Not in your queue" on the queue page' in after and "lands in Uploaded shoots" not in after and "Not in your queue" in queue)
+    case("the report gives no line to copy for naming folders any more, and nothing says it does",
+         "the line the report gives to copy" not in skill and "When that line arrives" not in after and "No longer a button on the report (v35)" in after)
+    sys.path.insert(0, str(SCRIPTS))
+    import rename_shoot
+    case("after-the-report.md: File names on a shoot whose post kit reads those files is refused, in the script's own words, and a folder rename is followed",
+         rename_shoot.FILES_WORDS["has_kit"] in after and "the post kit follows the folder to its new name by itself" in after)
+    case("editing-queue.md: Make posts from this shoot takes a folder only when its photos were taken at this shoot's moments, never on a file name alone",
+         "a file name alone proves nothing" in queue and "another shoot's folder is never taken for this one" in queue)
+    case("photos-in.md: + Add photos is on a post kit's own page too, and what it does on a kit whose photos were left where they were exported",
+         "**+ Add photos** on a post kit's own page and on its reel page" in photos and "the reel page's button opens that folder instead" in photos)
+
+
 def main():
-    for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:

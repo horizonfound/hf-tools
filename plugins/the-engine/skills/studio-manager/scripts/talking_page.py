@@ -425,6 +425,8 @@ OUR_WORDS["made_only_note"] = (
 # no Footage video. With Footage videos in the kit the page says these instead, {things} and {one} filled in for
 # what the kit holds: photos and videos, or (a single post: one video and no photos) videos alone. Drafts for Nicole.
 OUR_WORDS["things_both"] = ("photos and videos", "what the Assistant places, in a post kit with photos and Footage videos")
+OUR_WORDS["add_photos_title_single"] = ("Opens a box where you choose more photos for this post",
+                                        "a talking single post: + Add more photos opens the box that adds photos (v35), never a folder, so its tooltip can't name Finder (review of v12)")
 OUR_WORDS["things_videos"] = ("videos", "the same, in a post with Footage videos and no photos (a single post)")
 OUR_WORDS["one_both"] = ("A photo or a video", "the start of the option's small line, beside her \"A photo with each part.\"")
 OUR_WORDS["one_videos"] = ("A video", "the same, with no photos in the post")
