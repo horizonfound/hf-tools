@@ -36,9 +36,11 @@ import this_computer  # noqa: E402  (the Mac way and the PC way of everything, i
 this_computer.utf8_output()
 
 NUMBERED = re.compile(r"^(?P<prefix>.+?)_(?P<n>\d{4})_(?P<orig>.+)$")
-FOLDER_RENAMES_FILES = False   # Nicole, v35 (section 7, items 7 and 8): renaming a shoot's folder renames the folder,
-                               # nothing else. True brings back "everything gets renamed to match" for a Studio File
-                               # that names photos for the shoot.
+# Nicole, v35 (section 7, items 7 and 8): renaming a shoot's folder renames the folder, nothing else. True brings back
+# "everything gets renamed to match" for a Studio File that names photos for the shoot. (For the tests only, never a
+# photographer's computer: STUDIO_FOLDER_RENAMES_FILES_FOR_TESTS=1 switches it on, so the earlier way, which is
+# still here behind the switch and which the second copy's follow was proved on, stays under test.)
+FOLDER_RENAMES_FILES = os.environ.get("STUDIO_FOLDER_RENAMES_FILES_FOR_TESTS") == "1"
 KEEP_CAMERA_NAME = False       # a files rename gives Name_0001.CR2, as her page says it. True keeps the camera's own
                                # name inside the new one (Name_0001_IMG_4471.CR2). Either way the camera's name stays
                                # in the backup's records.

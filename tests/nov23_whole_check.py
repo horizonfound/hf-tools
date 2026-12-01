@@ -345,8 +345,8 @@ def whole_checks(work, port, chrome=False):
         check("the name typed in the box was not put on a shoot by guessing: it is kept for the naming", "Shoot name typed before the backup: Aurora" in told, told)
         main_tree = shoots_tree(w.dest)
         folders = sorted({k.split("/")[0] for k in main_tree})
-        check("the photo drive: three shoot folders named name_date, photos named for the shoot with the camera's name inside",
-              folders == ["Shoot 1_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and "Shoot 1_06-04-26/Shoot_0001_IMG_4471.JPG" in main_tree
+        check("the photo drive: three shoot folders named name_date, the photos under the camera's own names (v35)",
+              folders == ["Shoot 1_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and "Shoot 1_06-04-26/IMG_4471.JPG" in main_tree
               and len(main_tree) == 15, str(sorted(main_tree))[:600])
         second_tree = shoots_tree(w.lacie)
         check("the second copy looks just like the main drive: the same folders, the same photo names, the same sizes", second_tree == main_tree,
@@ -354,9 +354,8 @@ def whole_checks(work, port, chrome=False):
         m = json.loads((records / "manifest.json").read_text(encoding="utf-8"))
         check("... every file's second copy checked, and the records say it is laid out like the photo drive",
               m.get("second_layout") == "main" and all((f.get("second") or {}).get("ok") for f in m["files"].values()), str(m.get("second_layout")))
-        check("no 'sneak peek' keyword file anywhere on either drive, and the six first-look photos were chosen by the script",
-              not [p for p in list(w.dest.rglob("*.xmp")) + list(w.lacie.rglob("*.xmp"))]
-              and json.loads((records / "sneak-peeks.json").read_text(encoding="utf-8")).get("picked_by") == "the backup, by time")
+        check("no 'sneak peek' keyword file anywhere on either drive, and no first-look photos chosen for a page-started backup (v35)",
+              not [p for p in list(w.dest.rglob("*.xmp")) + list(w.lacie.rglob("*.xmp"))] and not (records / "sneak-peeks.json").exists())
         q = json.loads((w.home / "queue.json").read_text(encoding="utf-8")) if (w.home / "queue.json").exists() else {"shoots": []}
         check("the three shoots are in Your backups, none in the editing queue",
               len([x for x in q.get("shoots", []) if x.get("status") == "waiting"]) == 0 and len(q.get("shoots", [])) == 3, str([(x.get("name"), x.get("status")) for x in q.get("shoots", [])]))
@@ -389,8 +388,8 @@ def whole_checks(work, port, chrome=False):
             return dd if dd and (dd.get("job") or {}).get("state") not in ("working", "starting") else None
         d = wait_for(saved, 120, "the names being saved")
         main_tree = shoots_tree(w.dest)
-        check("the shoot is renamed on the photo drive: Aurora_06-04-26, photos Aurora_0001_IMG_4471.JPG; the others as they were",
-              "Aurora_06-04-26/Aurora_0001_IMG_4471.JPG" in main_tree and not any(k.startswith("Shoot 1_") for k in main_tree)
+        check("the shoot's folder is renamed on the photo drive: Aurora_06-04-26, its photos keeping their names (v35); the others as they were",
+              "Aurora_06-04-26/IMG_4471.JPG" in main_tree and not any(k.startswith("Shoot 1_") for k in main_tree)
               and sorted({k.split("/")[0] for k in main_tree}) == ["Aurora_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"] and len(main_tree) == 15,
               f"{(d.get('job') or {})} {sorted(main_tree)[:6]}")
         check("... and the second copy took the same new folder and names by itself (second_copy.follow was really called)",
@@ -402,16 +401,23 @@ def whole_checks(work, port, chrome=False):
         # ---- two shoots joined (the chat's command): the second copy follows again
         code, out = t.run("join_shoots.py", str(records), "--shoots", "s2", "s3", "--name", "Evening", env=w.env)
         main_tree = shoots_tree(w.dest)
-        check("two shoots joined into one folder, photos numbered on in shooting order",
+        check("two shoots joined into one folder, every photo under the name it had (v35)",
               code == 0 and sorted({k.split("/")[0] for k in main_tree}) == ["Aurora_06-04-26", "Evening_06-04-26"] and len(main_tree) == 15
-              and len([k for k in main_tree if k.startswith("Evening_06-04-26/Evening_")]) == 8, out[-500:])
+              and len([k for k in main_tree if k.startswith("Evening_06-04-26/IMG_")]) == 8, out[-500:])
+        # ---- the report's File names Rename (v35): one shoot's files take a name; the second copy follows
+        code, out = t.run("rename_shoot.py", str(records), "--shoot", "s1", "--files", "Aurora", env=w.env)
+        main_tree = shoots_tree(w.dest)
+        check("File names Rename on one shoot: Aurora_0001 ... in its folder, the other shoot's files as they were",
+              code == 0 and "RENAMED" in out and "Aurora_06-04-26/Aurora_0001.JPG" in main_tree and len([k for k in main_tree if k.startswith("Evening_06-04-26/IMG_")]) == 8
+              and len(main_tree) == 15, out[-500:])
+        check("... and the second copy has the same file names", shoots_tree(w.lacie) == main_tree, f"{sorted(set(shoots_tree(w.lacie)) ^ set(main_tree))[:8]}")
         check("... and the second copy has the joined folder and names too", shoots_tree(w.lacie) == main_tree, f"{sorted(set(shoots_tree(w.lacie)) ^ set(main_tree))[:8]}")
         code, out = t.run("second_copy.py", "follow", str(records), "--json", env=w.env)
         check("... run again, the follow has nothing to do and changes nothing", code == 0 and shoots_tree(w.lacie) == main_tree and '"moved": 0' in out.replace(" ", "").replace('"moved":0', '"moved": 0'), out[-300:])
         check("the memory card is still byte for byte what it was", t.card_snapshot(card) == before)
         report = (records / "report.html").read_text(encoding="utf-8")
-        check("the report was rebuilt with the names: Aurora and Evening, a first look, the second copy made",
-              "Aurora" in report and "Evening" in report and "first look" in report.lower() and "LaCie" in report)
+        check("the report was rebuilt with the names: Aurora and Evening, and the two copies said by their drives' names",
+              "Aurora" in report and "Evening" in report and "Two copies" in report and "LaCie" in report)
         seen_words = re.sub(r"<script\b.*?</script>", " ", report, flags=re.S).lower()     # what a photographer can read
         check("... and nothing on it says sneak peek or offers a note to a client",
               "sneak peek" not in seen_words and "note to my client" not in seen_words and "note to your client" not in seen_words)
@@ -569,7 +575,7 @@ def chat_checks(w):
     check("it finishes (exit 0): shoots put away beside the page's, the card as it was",
           code == 0 and (records / "settled.json").is_file() and not session.exists() and t.card_snapshot(card) == before, out[-600:])
     tree = shoots_tree(w.dest)
-    check("its shoots carry the names from the look, in the same name_date folders", len([k for k in tree if k.startswith("Chat shoot 1_09-04-26/Chat_")]) == 4, str(sorted(tree))[-400:])
+    check("its shoots carry the names from the look, in the same name_date folders", len([k for k in tree if k.startswith("Chat shoot 1_09-04-26/IMG_")]) == 4, str(sorted(tree))[-400:])
     check("no keyword file was written for Lightroom (the first look marks nothing)", not list(w.dest.rglob("*.xmp")))
     check("no second copy was made by itself (asked each time)", not [k for k in shoots_tree(w.lacie) if k.startswith("Chat")])
     # a second copy asked for while a join of this backup's shoots is cut off part way: refused with words about the join

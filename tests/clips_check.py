@@ -136,10 +136,10 @@ def mixed(work):
     code, out = t.run("rename_shoot.py", session, "--shoot", "s1", "--name", "Reyes family", env=env)
     fam = session / "Reyes family_06-04-26"
     got = listing(fam) if fam.is_dir() else []
-    want2 = ([f"Photos/Reyes_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 7)] + ["Photos/Reyes_0001_IMG_4471.xmp"]
-             + [f"Videos/Reyes_{n:04d}_MVI_{9000 + n}.MP4" for n in range(1, 4)])
+    # (v35: renaming a shoot's folder renames the folder; every photo and clip keeps the name it has)
+    want2 = list(want)
     extra = [x for x in got if x.endswith(".xmp") and "IMG_4471" not in x]   # the Assistant's own sneak-peek sidecars, if marked yet
-    check("a rename carries both folders: every photo and clip takes the new name in its own folder",
+    check("a rename carries both folders: the shoot's folder takes the new name, every photo and clip in its own folder under the name it had",
           code == 0 and sorted(set(got) - set(extra)) == sorted(want2) and not garcia.exists(), out[-500:] + str(got))
     check("after the rename every file is the same bytes", fam.is_dir() and all(sha(p) == snap[p.name.split("_", 2)[2]] for p in fam.rglob("*.*") if p.is_file() and p.name.split("_", 2)[2] in snap))
     ix = json.loads((st / "index.json").read_text(encoding="utf-8"))["photos"]
@@ -153,7 +153,7 @@ def mixed(work):
     moves = []
     for p in ix:
         cur = Path(p["file"])
-        new = Path("Cut off_06-04-26") / cur.parent.name / cur.name.replace("Reyes_", "Cut_")
+        new = Path("Cut off_06-04-26") / cur.parent.name / cur.name.replace("Garcia_", "Cut_")
         moves.append({"from": p["file"], "to": new.as_posix(), "original": p["original"], "sha256": files[p["original"]]["sha256"]}) if cur.parts[0] == fam.name else None
     cut = session / "Cut off_06-04-26"
     fam.rename(cut)
@@ -166,13 +166,13 @@ def mixed(work):
     log_path.write_text(json.dumps(log), encoding="utf-8")
     code, out = t.run("rename_shoot.py", session, "--shoot", "s1", "--name", "Cut off", env=env)
     got = [x for x in listing(cut) if not (x.endswith(".xmp") and "IMG_4471" not in x)]
-    want3 = [w.replace("Reyes_", "Cut_") for w in want2 if not w.endswith(".xmp")]
-    check("a rename cut off part way is finished by the next run, in both folders",
+    want3 = [w.replace("Garcia_", "Cut_") for w in want2 if not w.endswith(".xmp")]
+    check("a rename of the earlier kind (files too) cut off part way is finished by the next run, in both folders",
           code == 0 and [x for x in got if not x.endswith(".xmp")] == sorted(want3), out[-500:] + str(got))
     ix = json.loads((st / "index.json").read_text(encoding="utf-8"))["photos"]
     check("and the records follow", all((session / p["file"]).is_file() for p in ix))
     code, out = t.run("rename_shoot.py", session, "--shoot", "s1", "--name", "Garcia", env=env)
-    check("renamed back to Garcia", code == 0 and garcia.is_dir() and not cut.exists(), out[-400:])
+    check("the folder renamed back to Garcia", code == 0 and garcia.is_dir() and not cut.exists(), out[-400:])
 
     code, out = night(card, env, "clips card")
     records = drive / ".studio" / session.name
@@ -186,8 +186,8 @@ def mixed(work):
         check("after the settle every photo and clip is byte for byte the card's", same)
         code, out = t.run("rename_shoot.py", records, "--shoot", "s1", "--name", "Lopez beach", env=env)
         beach = drive / "Lopez beach_06-04-26"
-        check("a rename after the settle carries both folders too", code == 0 and (beach / "Photos").is_dir()
-              and len(list((beach / "Videos").glob("Lopez_*.MP4"))) == 3 and not up.exists(), out[-400:])
+        check("a rename after the settle carries both folders too (the folder's name; the files keep theirs, v35)", code == 0 and (beach / "Photos").is_dir()
+              and len(list((beach / "Videos").glob("*.MP4"))) == 3 and not list((beach / "Videos").glob("Lopez_*")) and not up.exists(), out[-400:])
         q = json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"]
         x = next((s for s in q if s.get("shoot") == "s1"), {})
         check("your shoots counts 6 photos and 3 clips for it", (x.get("count"), x.get("clips")) == (6, 3), str(x))

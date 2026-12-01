@@ -228,7 +228,7 @@ def files_part(work):
         print("\nOne file under two names on the second drive", flush=True)
         w = backed_up(work, "two-names")
         marker = w.base / "link-stop"
-        c, o = w.run("join_shoots.py", w.rec0, "--all", "--name", "All of it", env={"STUDIO_LINK_STOP_FOR_TESTS": f"All_0003|{marker}"})
+        c, o = w.run("join_shoots.py", w.rec0, "--all", "--name", "All of it", env={"STUDIO_LINK_STOP_FOR_TESTS": f"IMG_4479|{marker}"})      # (v35: photos keep the camera's names)
         twice = [p for p in w.lacie.rglob("*.JPG") if p.stat().st_nlink > 1]
         check("a follow killed between the link and the unlink leaves one file under two names", marker.exists() and len(twice) == 2, f"{c} {[p.name for p in twice]}")
         c, o = w.run("second_copy.py", "follow", w.rec0, "--json")
@@ -240,8 +240,8 @@ def files_part(work):
         w = backed_up(work, "leftover-name")
         s1 = sorted(d for d in w.lacie.iterdir() if not d.name.startswith("."))[0]
         f1 = sorted(s1.glob("*.JPG"))[0]
-        os.link(f1, f1.with_name(f1.name.replace("Shoot_", "Aurora_", 1)))
-        c, o = w.run("rename_shoot.py", w.rec0, "--shoot", "s1", "--name", "Aurora")
+        os.link(f1, f1.with_name("Aurora_0001" + f1.suffix))
+        c, o = w.run("rename_shoot.py", w.rec0, "--shoot", "s1", "--files", "Aurora")      # (v35: the files rename is its own command)
         check("a rename whose new name lands on the leftover is not blocked: the second copy follows",
               c == 0 and names(w.lacie) == names(w.dest) and photos(w.lacie) == w.on_card,
               f"only on second: {sorted(set(names(w.lacie)) - set(names(w.dest)))[:3]}; only on main: {sorted(set(names(w.dest)) - set(names(w.lacie)))[:3]}; {o[-300:]}")
@@ -262,7 +262,7 @@ def files_part(work):
         c, o = w.run("rename_shoot.py", w.rec0, "--shoot", "s1", "--name", "Culled")
         check("a rename after a cull goes through (exit 0), the rest renamed, and says the photo was left out",
               c == 0 and (w.dest / "Culled_06-04-26").is_dir() and "no longer in its folder" in o, o[-500:])
-        check("... their own sidecar travels with its photo", (w.dest / "Culled_06-04-26" / "Culled_0001_IMG_4471.xmp").is_file())
+        check("... their own sidecar travels with its photo", (w.dest / "Culled_06-04-26" / "IMG_4471.xmp").is_file())
         c2, o2 = w.run("rename_shoot.py", w.rec0, "--shoot", "s3", "--name", "Third")
         c3, o3 = w.run("join_shoots.py", w.rec0, "--shoots", "s2", "s3", "--name", "Joined")
         check("... and nothing is jammed: another shoot renames and two join afterwards", c2 == 0 and c3 == 0 and (w.dest / "Joined_06-04-26").is_dir(), (o2 + o3)[-600:])

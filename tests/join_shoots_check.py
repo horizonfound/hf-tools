@@ -170,9 +170,14 @@ def plain(work):
           and all((st / n).read_bytes() == v for n, v in records.items()), out)
     code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--name", "The Aurora Family", env=w["env"])
     got = [x for x in listing(w["drive"]) if x.startswith("The Aurora Family_06-04-26/") and x.endswith(".JPG")]
-    check("the joined shoot renames like any other (folder, photos and the sidecar)",
-          code == 0 and got == [f"The Aurora Family_06-04-26/Aurora_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 10)]
-          and (w["drive"] / "The Aurora Family_06-04-26" / "Aurora_0007_IMG_4477.xmp").is_file(), out + str(got))
+    check("the joined shoot's folder renames like any other: the folder takes the name, the photos and the sidecar keep theirs (v35)",
+          code == 0 and got == [f"The Aurora Family_06-04-26/Beach_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 10)]
+          and (w["drive"] / "The Aurora Family_06-04-26" / "Beach_0007_IMG_4477.xmp").is_file(), out + str(got))
+    code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--files", "Aurora", env=w["env"])
+    got = [x for x in listing(w["drive"]) if x.startswith("The Aurora Family_06-04-26/") and x.endswith(".JPG")]
+    check("... and its files take a name of their own when that is asked for (File names Rename), the sidecar with its photo",
+          code == 0 and got == [f"The Aurora Family_06-04-26/Aurora_{n:04d}.JPG" for n in range(1, 10)]
+          and (w["drive"] / "The Aurora Family_06-04-26" / "Aurora_0007.xmp").is_file(), out + str(got))
     records_right(w, b, "after the rename", ["s1", "s3"])
     code, out = join(w, b, "--all", "--name", "Mini sessions")
     got = [x for x in listing(w["drive"]) if x.endswith(".JPG")]
@@ -428,8 +433,13 @@ def with_clips(work):
     check("one shoot, whose folder on record is its top folder", len(sh) == 1 and sh[0]["folder"] == "Garcia_06-04-26", sh)
     code, out = t.run("rename_shoot.py", records, "--shoot", "s1", "--name", "Reyes", env=w["env"])
     got = listing(w["drive"])
-    check("and it renames afterwards with Photos and Videos inside",
-          code == 0 and "Reyes_06-04-26/Photos/Reyes_0004_IMG_4474.JPG" in got and "Reyes_06-04-26/Videos/Reyes_0003_MVI_9003.MP4" in got, out + str(got))
+    check("and its folder renames afterwards with Photos and Videos inside, every file keeping its name (v35)",
+          code == 0 and "Reyes_06-04-26/Photos/Garcia_0004_IMG_4474.JPG" in got and "Reyes_06-04-26/Videos/Garcia_0003_MVI_9003.MP4" in got, out + str(got))
+    code, out = t.run("rename_shoot.py", records, "--shoot", "s1", "--files", "Reyes", env=w["env"])
+    got = listing(w["drive"])
+    check("... and File names Rename numbers Photos and Videos each from 0001",
+          code == 0 and "Reyes_06-04-26/Photos/Reyes_0004.JPG" in got and "Reyes_06-04-26/Videos/Reyes_0003.MP4" in got
+          and "Reyes_06-04-26/Videos/Reyes_0004.MP4" not in got, out + str(got))
 
 
 def review_fixes(work):
@@ -561,7 +571,7 @@ def review_fixes(work):
         for m in e["moves"]:
             m.pop("checked", None)
         (st / "rename-log.json").write_text(json.dumps(log), encoding="utf-8")
-        xmp = w["drive"] / "Aurora_06-04-26" / "Aurora_0001_IMG_4471.xmp"
+        xmp = w["drive"] / "Aurora_06-04-26" / "Beach_0001_IMG_4471.xmp"     # (v35: a folder rename keeps the file names)
         check("the sidecar travelled with its photo", code == 0 and xmp.is_file(), out)
         xmp.write_bytes(b"<x:xmpmeta>saved again, longer than before</x:xmpmeta>")
         code, out = t.run("rename_shoot.py", st, "--shoot", "s2", "--name", "Palms", env=w["env"])

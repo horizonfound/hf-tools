@@ -350,7 +350,7 @@ OUR_WORDS = {
     "sc_go": "Make the second copy",
     "sc_made": "Second copy made on {drive}.",
     "sc_starting": "Starting the copy to {drive}...",
-    "sc_changed": "The drives changed since this was opened. Press Look again.",
+    "sc_changed": "The drives changed since this was opened. Pick your drive again.",      # (v35: the box looks again by itself; no Look again button)
     "sc_cant": "I couldn't start the copy just now. Tell the Assistant and it'll sort it out.",
     "sc_not_live": "Ask the Assistant to show the report, and this button will work.",
     "sc_looking": "Looking for your drives...",

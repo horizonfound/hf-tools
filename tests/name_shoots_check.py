@@ -234,8 +234,8 @@ def the_routes(work):
         check("the folder pattern carries the photos' own date with dashes, and a mark where the name goes",
               s1["tpl"] == d["mark"] + "_06-04-26" and d["mini_tpl"] == d["mark"] + "_06-04-26", s1["tpl"])
         check("her 'All N photos, together' for mini sessions counts every shoot", d["mini_all"] == "All 12 photos, together", d["mini_all"])
-        check("the note under the buttons is true: the photos take the first word of the name, shown with a real photo's camera name",
-              "start with the first word of that name, like Name_0001_IMG_4471.JPG" in d["note"] and "Your photos keep their own names" not in d["note"], d["note"])
+        check("the note under the buttons is true (v35): only the folders get these names, the photos keep their own",
+              d["note"] == "Only the folders get these names. Your photos keep their own names.", d["note"])
         code, raw = s.http("GET", "/name-shoots-pic" + q + "&shoot=s2&i=1")
         check("a picture is asked for by the shoot's id and 0, 1 or 2, and is a JPEG", code == 200 and raw[:2] == b"\xff\xd8", raw[:10])
         for bad in ("&shoot=s2&i=3", "&shoot=s9&i=0", "&shoot=s2&i=../manifest.json", "&shoot=s2"):
@@ -289,8 +289,8 @@ def the_routes(work):
         folders = [x["folder"] for x in d["shoots"]]
         check("the folders have their names, spaces tidied, the date kept", folders == ["The Aurora Family_06-04-26", "Shoot 2_06-04-26", "Katie_06-04-26"], folders)
         got = sorted(os.listdir(w["drive"] / "CLIENT WORK" / "The Aurora Family_06-04-26"))
-        check("and the photos take the first word of the name (The passed over), numbers and camera names kept",
-              got == [f"Aurora_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 6)], got)
+        check("and the photos keep the names they had (v35: naming a shoot names its folder)",
+              got == [f"Shoot_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 6)], got)
         bad, n = t.photos_match(w["drive"] / "CLIENT WORK", jread(st / "index.json"), b["card"])
         check(f"every photo is still the card's, byte for byte ({n}), and the card is as it was", not bad and n == 12 and t.card_snapshot(b["card"]) == b["before"], bad)
         check("the names they gave now show in their boxes; the one they left does not",
@@ -528,12 +528,12 @@ def the_report(work):
     st = b["records"]
     t.run("report_page.py", st, env=w["env"])
     page = (st / "report.html").read_text(encoding="utf-8")
-    at = page.find("id='opt-join'")
-    part = page[at:at + 900] if at >= 0 else ""
-    check("a backup with two shoots has Put these shoots in one folder among its options, with its line beside it and what it does under it",
-          "id='ns-open'>Put these shoots in one folder</button>" in part and "id='ns-say'" in part
-          and "This opens Name your shoots" in part and "tell the Assistant which ones" in part, part)
-    check("it asks its own server by a relative address (so it works inside a card's frame)", "fetch('name-shoots-url'" in page)
+    # (v35, sections 6 and 7: the report is the one page after a backup. "Put these shoots in one folder", which led
+    # to Name your shoots, is off the report; its own "Put them in one folder instead" joins them right there. The
+    # route that gave this page's address still answers, for old links.)
+    check("a backup with two shoots no longer has the button that led to Name your shoots; the report joins them itself",
+          "id='ns-open'" not in page and "Put these shoots in one folder" not in page and "Put them in one folder instead" in page
+          and "fetch('join-all'" in page and "fetch('name-shoots-url'" not in page)
     srv, base = r.serve(w, st)
     try:
         code, body = r.get(base, "/name-shoots-url")
