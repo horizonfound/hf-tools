@@ -417,8 +417,10 @@ def check_words(w):
     case("no em dash in any line of words", "—" not in everything and not any("—" in v for v in list(ours_words.values()) + list(home_base.OUR_WORDS.values())))
     case("nothing from the internet, and the shared look first in each page's styles",
          "googleapis" not in everything and "<link" not in everything and all(("<style>" + home.look.head_css()) in p for p in pages.values()))
-    all_js = home_base.JS_SHARED + home_base.JS_BACKUPS + home_base.JS_MAKE + home.SCRIPT + home.HELLO_JS
+    import backups_page          # (Your backups is backups_page.py's page since her v35: its script is part of the screens' scripts)
+    all_js = home_base.JS_SHARED + backups_page.JS + home_base.JS_MAKE + home.SCRIPT + home.HELLO_JS
     known = set(ours_words) | set(home_base.OUR_WORDS) | set(home.OUR_WORDS) | {k for k in home.WORDS if k.startswith("mk_")}   # the Create box's (v30: page_html hands these over)
+    known |= set(backups_page.WORDS) | set(backups_page.OUR_WORDS)                                                            # Your backups' own (her v35)
     case("every line our scripts show is in the words (W.<name> names a line that exists)",
          all(k in known for k in set(re.findall(r"\bW\.([a-z_0-9]+)", all_js))), sorted(k for k in set(re.findall(r"\bW\.([a-z_0-9]+)", all_js)) if k not in known))
     # the home page itself is her v28's since Nov 17 (tests/home_v28_check.py checks it line by line); here only
@@ -705,7 +707,7 @@ def check_routes(w, hb):
         case("%s is served, in the shared look, asking nothing of the internet" % path,
              code == 200 and "googleapis" not in page and "<link" not in page and "/look-font?f=" in page, code)
     code, page = w.page("/backups")
-    case("/backups: Back to home goes to the real home page", "class='homelink' href='/home'" in page and "Back to home" in page)
+    case("/backups: the way home goes to the real home page (her v35: \"← Home\")", "class='homelink' href='/home'" in page and "← Home" in page)
     code, page = w.page("/make-posts")
     case("/make-posts: the same", "class='homelink' href='/home'" in page)
     for path in ("/backups", "/make-posts", "/home-data", "/kit-thumb?kit=x&i=1"):
@@ -917,19 +919,15 @@ def search(c, text):
     c.js("(() => { const i = document.querySelector('#find'); i.value = %s; i.dispatchEvent(new Event('input')); })()" % json.dumps(text))
 
 
-def backup_of(c, shoot):
-    """The index of the backup card that holds this shoot."""
-    return c.js("Array.from(document.querySelectorAll('#backups .backup')).findIndex(b => Array.from(b.querySelectorAll('.shoot b')).some(x => x.textContent === %s))" % json.dumps(shoot))
+def brow(c, shoot, sel):
+    """Her v35: Your backups is one row per shoot. The texts of `sel` inside the row of the shoot called `shoot`
+    (None when there is no such row)."""
+    return c.js("(() => { const s = Array.from(document.querySelectorAll('#list .srow')).find(s => s.querySelector('.nm b') && s.querySelector('.nm b').textContent === %s); "
+                "return s ? Array.from(s.querySelectorAll(%s)).map(e => e.innerText.replace(/\\s+/g, ' ').trim()) : null; })()" % (json.dumps(shoot), json.dumps(sel)))
 
 
-def in_backup(c, shoot, sel):
-    return c.js("(() => { const b = Array.from(document.querySelectorAll('#backups .backup')).find(b => Array.from(b.querySelectorAll('.shoot b')).some(x => x.textContent === %s)); "
-                "return b ? Array.from(b.querySelectorAll(%s)).map(e => e.textContent.replace(/\\s+/g, ' ').trim()) : null; })()" % (json.dumps(shoot), json.dumps(sel)))
-
-
-def in_shoot(c, shoot, sel):
-    return c.js("(() => { const s = Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === %s); "
-                "return s ? Array.from(s.querySelectorAll(%s)).map(e => e.textContent.replace(/\\s+/g, ' ').trim()) : null; })()" % (json.dumps(shoot), json.dumps(sel)))
+def brow_click(c, shoot, sel):
+    c.js("Array.from(document.querySelectorAll('#list .srow')).find(s => s.querySelector('.nm b').textContent === %s).querySelector(%s).click()" % (json.dumps(shoot), json.dumps(sel)))
 
 
 def check_home_page(c, w):
@@ -979,78 +977,86 @@ def check_home_page(c, w):
 
 
 def check_backups_page(c, w):
+    """Your backups since her v35 (section 5): a list of shoots by month, ONE ROW PER SHOOT, where it was a box per
+    backup with its shoots inside (v26 to v31). The same pretend backups, each case brought to the row that says
+    it now; tests/backups_v35_check.py holds the page's new parts (the box, the Done bar, the rename)."""
     c.open(w.url("/backups"))
-    c.wait_for("document.querySelectorAll('#backups .backup').length > 0", 15)
-    # her v31 (Nov 22): only "Your backups." and the list. The explanation, the steps box, the card line and the
-    # words to paste went to the box on the home page (tests/backup_popup_check.py)
-    case("backups: her heading, Your backups., and nothing over the list: no paragraphs, no steps box, nothing to paste", c.text("h1") == "Your backups."
-         and c.count(".head .lede") == 0 and c.count(".steps") == 0 and c.count(".steps-title") == 0 and c.count(".paste") == 0 and c.count("#cardStatus") == 0)
-    case("backups: the 10 newest, and a button for the rest", c.count("#backups .backup") == 10 and c.text("#older") == "Show 9 older backups" and c.count("#backups h3.month") == 0,
-         (c.count("#backups .backup"), c.text("#older") if c.count("#older") else None))
-    case("backups: the newest is first, dated as she writes a day", texts(c, "#backups .backup h3")[0] == "Backed up Nov 13, 2026", texts(c, "#backups .backup h3")[:2])
-    # one backup at a glance
-    case("backups: a backup's line: how many shoots and photos", in_backup(c, "Garcia wedding", ".top .meta") == ["3 shoots · 306 photos"], in_backup(c, "Garcia wedding", ".top .meta"))
-    case("backups: Card safe to format, Second copy made", in_backup(c, "Garcia wedding", ".flags .pill") == ["Card safe to format", "Second copy made"], in_backup(c, "Garcia wedding", ".flags .pill"))
-    case("backups: a queued shoot says To edit with its due date; a delivered one Edited; an uploaded one Just for you",
-         in_shoot(c, "Garcia wedding", ".pill") == ["To edit, due in 6 days"] and in_shoot(c, "Patio session", ".pill") == ["Edited"] and in_shoot(c, NASTY, ".pill") == ["Just for you"],
-         (in_shoot(c, "Garcia wedding", ".pill"), in_shoot(c, "Patio session", ".pill"), in_shoot(c, NASTY, ".pill")))
-    case("backups: See the report comes first (the main, dark button), with Open this folder under it (Nicole's v31)",
-         in_shoot(c, "Garcia wedding", ".acts .btn") == ["See the report", "Open this folder"]
-         and c.js("(() => { const b = Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Garcia wedding').querySelectorAll('.acts .btn'); return b[0].classList.contains('solid') && !b[1].classList.contains('solid'); })()")
-         and c.js("(() => { const b = Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Garcia wedding').querySelectorAll('.acts .btn'); return b[1].getBoundingClientRect().top >= b[0].getBoundingClientRect().bottom - 1; })()"))
-    case("backups: a name with <, & and a script is shown as text only", c.js("window.__got === undefined && !document.querySelector('#backups img[src=x]')") and backup_of(c, NASTY) == 0)
-    # the cards of one shoot
-    lee = backup_of(c, "Lee wedding")
-    case("backups: the two cards of one shoot are one backup: \"2 cards\", both shoots in it", lee >= 0 and lee == backup_of(c, "Lee wedding details")
-         and in_backup(c, "Lee wedding", ".top .meta") == ["2 cards · 2 shoots · 121 photos and 4 video clips"], in_backup(c, "Lee wedding", ".top .meta"))
-    case("backups: ... each shoot labeled with its card, and \"Cards safe to format\"",
-         in_shoot(c, "Lee wedding", "small")[0].endswith("· card 1") and in_shoot(c, "Lee wedding details", "small")[0].endswith("· card 2")
-         and in_backup(c, "Lee wedding", ".flags .pill") == ["Cards safe to format", "No second copy"], (in_shoot(c, "Lee wedding", "small"), in_backup(c, "Lee wedding", ".flags .pill")))
-    case("backups: a late shoot's pill is the late colour", c.js("Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Lee wedding').querySelector('.pill').classList.contains('late')"))
-    case("backups: a shoot with clips never calls them photos", "20 photos and 4 video clips" in in_shoot(c, "Lee wedding details", "small")[0], in_shoot(c, "Lee wedding details", "small"))
-    case("backups: two backups that only look alike by name are two backups, with no card labels",
-         backup_of(c, "Smith family") != backup_of(c, "Smith cousins") and "card" not in in_shoot(c, "Smith family", "small")[0] and "cards" not in in_backup(c, "Smith family", ".top .meta")[0])
-    case("backups: a SAMPLE never says safe to format; it says to keep the card", in_backup(c, "Sample shoot", ".flags .pill") == ["Keep the card: this was a sample", "No second copy"], in_backup(c, "Sample shoot", ".flags .pill"))
-    case("backups: a backup with a problem: Something needs a look: see the report", in_backup(c, "Trouble shoot", ".flags .pill")[0] == "Something needs a look: see the report", in_backup(c, "Trouble shoot", ".flags .pill"))
-    case("backups: a folder that was moved says so, with no dead button",
-         in_shoot(c, "Moved shoot", ".warn") == ["I can't find this folder anymore. If you moved or renamed it in Finder, tell the Assistant where it went."] and in_shoot(c, "Moved shoot", ".btn") == [], in_shoot(c, "Moved shoot", ".warn"))
-    # a press, and where its line shows
-    c.js("Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Garcia wedding').querySelector('[data-open]').click()")
+    c.wait_for("document.querySelectorAll('#list .srow').length > 0", 15)
+    time.sleep(0.3)
+    case("backups: her v35 heading and line, and nothing to paste: no steps box, no chat words", c.text("h1") == "Your backups" and c.text(".sub") == "Every card you've backed up, newest first."
+         and c.count(".steps-title") == 0 and c.count(".paste") == 0 and c.count("#cardStatus") == 0 and c.js("document.getElementById('first').hidden") is True)
+    case("backups: one row per shoot, every backup's (no \"Show older\": a row is small), under the month it was backed up in",
+         c.count("#list .srow") == 22 and c.count("#older") == 0 and texts(c, "#list .month") == ["November 2026", "October 2026", "September 2026", "August 2026"],
+         (c.count("#list .srow"), texts(c, "#list .month")))
+    case("backups: the newest backup's shoots are first", texts(c, "#list .srow .nm b")[:3] == ["Garcia wedding", NASTY, "Patio session"], texts(c, "#list .srow .nm b")[:4])
+    # one shoot at a glance
+    case("backups: a row's count, and \"✓ Every photo checked\" with the backup's day and Two copies (the second copy was checked too)",
+         brow(c, "Garcia wedding", ".num") == ["101 photos"] and brow(c, "Garcia wedding", ".chk") == ["✓ Every photo checked Nov 13 · Two copies"],
+         (brow(c, "Garcia wedding", ".num"), brow(c, "Garcia wedding", ".chk")))
+    case("backups: a shoot in the queue, and one backed up and not in it, say Waiting to be edited; a delivered one Edited (her two words; no \"Just for you\")",
+         brow(c, "Garcia wedding", ".stc") == ["Waiting to be edited"] and brow(c, "Patio session", ".stc") == ["Edited"] and brow(c, NASTY, ".stc") == ["Waiting to be edited"]
+         and "Just for you" not in c.js("document.body.innerText"),
+         (brow(c, "Garcia wedding", ".stc"), brow(c, "Patio session", ".stc"), brow(c, NASTY, ".stc")))
+    case("backups: See the report comes first (the main, dark button), with Open folder beside it",
+         brow(c, "Garcia wedding", ".acts button") == ["See the report", "Open folder"]
+         and c.js("(() => { const b = Array.from(document.querySelectorAll('#list .srow')).find(s => s.querySelector('.nm b').textContent === 'Garcia wedding').querySelectorAll('.acts button'); return b[0].classList.contains('rep') && b[0].getBoundingClientRect().left < b[1].getBoundingClientRect().left; })()"),
+         brow(c, "Garcia wedding", ".acts button"))
+    case("backups: a name with <, & and a script is shown as text only", c.js("window.__got === undefined && !document.querySelector('#list img[src=x]')") and brow(c, NASTY, ".nm b") == [NASTY])
+    # one shoot on two cards
+    case("backups: the two cards of one shoot: each row says \"from 2 cards\" and which card it is",
+         brow(c, "Lee wedding", ".when2") == ["Shot Nov 12, 2026 · from 2 cards (card 1)"] and brow(c, "Lee wedding details", ".when2") == ["Shot Nov 12, 2026 · from 2 cards (card 2)"],
+         (brow(c, "Lee wedding", ".when2"), brow(c, "Lee wedding details", ".when2")))
+    case("backups: ... one right after the other, card 1 first", (lambda n: n.index("Lee wedding details") == n.index("Lee wedding") + 1)(texts(c, "#list .srow .nm b")))
+    case("backups: a shoot with clips never calls them photos", brow(c, "Lee wedding details", ".num") == ["20 photos 4 video clips"]
+         and brow(c, "Lee wedding details", ".chk")[0].startswith("✓ Every photo and video clip checked"), (brow(c, "Lee wedding details", ".num"), brow(c, "Lee wedding details", ".chk")))
+    case("backups: two backups that only look alike by name are two backups: nothing says \"cards\"",
+         brow(c, "Smith family", ".when2") == ["Shot Nov 11, 2026"] and brow(c, "Smith cousins", ".when2") == ["Shot Nov 11, 2026"])
+    case("backups: a SAMPLE never says checked; it says to keep the card", brow(c, "Sample shoot", ".chk") == ["Keep the card: this was a sample Nov 10"], brow(c, "Sample shoot", ".chk"))
+    case("backups: a backup with a problem never says checked: Something needs a look: see the report", brow(c, "Trouble shoot", ".chk") == ["Something needs a look: see the report Nov 9"]
+         and brow(c, "Half done", ".chk") == ["Something needs a look: see the report Nov 8"], (brow(c, "Trouble shoot", ".chk"), brow(c, "Half done", ".chk")))
+    case("backups: a second copy that was not checked is not a second copy, and that backup is not called checked",
+         brow(c, "Half second shoot", ".chk") == ["Something needs a look: see the report Nov 5"], brow(c, "Half second shoot", ".chk"))
+    case("backups: a folder that was moved says so, with no dead button and no pen",
+         brow(c, "Moved shoot", ".warn") == ["I can't find this folder anymore. If you moved or renamed it in Finder, tell the Assistant where it went."]
+         and brow(c, "Moved shoot", ".acts button") == [] and brow(c, "Moved shoot", ".pen") == [])
+    case("backups: a shoot on a drive that is not plugged in: her line, no dead button, and nothing claimed about its copies",
+         brow(c, "Iceland", ".warn") == ["This one's on %s. Plug it in to open it." % NO_DRIVE] and brow(c, "Iceland", ".acts button") == [] and brow(c, "Iceland", ".chk") == ["Nov 4"],
+         (brow(c, "Iceland", ".warn"), brow(c, "Iceland", ".chk")))
+    case("backups: a backup whose records are spelled the old way in the queue is still found and checked", brow(c, "Old spelling shoot", ".chk") == ["✓ Every photo checked Nov 6 · One copy"], brow(c, "Old spelling shoot", ".chk"))
+    c.js("window.__asked = []")
+    brow_click(c, "Garcia wedding", "[data-a=fol]")
     asked(c, 1)
-    case("backups: Open this folder asks for that shoot by its id (never a path), and the line shows right under the button",
-         c.js("window.__asked[0]") == "/open-shoot?id=friday-card-1"
-         and c.js("(() => { const b = Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Garcia wedding').querySelector('[data-open]'); return b.nextElementSibling.className + '|' + b.nextElementSibling.textContent; })()") == "note|Opened 2026 Garcia wedding in Finder.")
-    c.js("Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Patio session').querySelector('[data-report]').click()")
+    sid = next(s["id"] for s in w.shoots if s["name"] == "Garcia wedding")
+    case("backups: Open folder asks for that shoot by its id (never a path), and the line shows in that row",
+         c.js("window.__asked") == ["/open-shoot?id=" + quote(sid, safe="")] and brow(c, "Garcia wedding", ".said") == ["Opened 2026 Garcia wedding in Finder."],
+         (c.js("window.__asked"), brow(c, "Garcia wedding", ".said")))
+    brow_click(c, "Patio session", ".acts [data-a=rep]")
     asked(c, 2)
-    case("backups: See the report asks for that shoot's backup, the line under that button",
-         c.js("window.__asked[1]") == "/report-url?id=friday-card-3"
-         and c.js("Array.from(document.querySelectorAll('#backups .shoot')).find(s => s.querySelector('b').textContent === 'Patio session').querySelector('[data-report]').nextElementSibling.textContent") == "Pretend: the report would open here.")
-    # Show older
-    c.click("#older")
-    case("backups: Show older shows every backup, the older ones under their months", c.count("#backups .backup") == 19 and texts(c, "#backups h3.month") == ["November 2026", "October 2026", "September 2026", "August 2026"]
-         and c.text("#older") == "Show only the 10 most recent", (c.count("#backups .backup"), texts(c, "#backups h3.month")))
-    case("backups: the first month heading comes after the 10 newest", c.js("(() => { const all = Array.from(document.querySelectorAll('#backups > *')); return all.findIndex(e => e.matches('h3.month')); })()") == 10)
-    case("backups: a shoot on a drive that is not plugged in: her line, no dead button, and the backup says where it is",
-         in_shoot(c, "Iceland", ".warn") == ["This one's on %s. Plug it in to open it." % NO_DRIVE] and in_shoot(c, "Iceland", ".btn") == []
-         and in_backup(c, "Iceland", ".flags .pill") == ["On %s, not plugged in" % NO_DRIVE], (in_shoot(c, "Iceland", ".warn"), in_backup(c, "Iceland", ".flags .pill")))
-    c.click("#older")
-    case("backups: and back to the 10 most recent", c.count("#backups .backup") == 10 and c.text("#older") == "Show 9 older backups")
-    # the search
+    pid = next(s["id"] for s in w.shoots if s["name"] == "Patio session")
+    case("backups: See the report asks for that shoot's backup, the line in that row",
+         c.js("window.__asked[1]") == "/report-url?id=" + quote(pid, safe="") and brow(c, "Patio session", ".said") == ["Pretend: the report would open here."], c.js("window.__asked"))
+    brow_click(c, "Garcia wedding", "[data-a=queue]")
+    asked(c, 3)
+    case("backups: Waiting to be edited is a link to the editing queue", c.js("window.__asked[2]") == "/queue-url" and brow(c, "Garcia wedding", ".said") == ["Pretend: the editing queue would open here."], c.js("window.__asked"))
+    # the filter and the search
+    c.click("#chips button[data-f='wait']")
+    case("backups: the Waiting to be edited filter leaves the delivered shoot out", "Patio session" not in texts(c, "#list .srow .nm b") and c.count("#list .srow") == 21, c.count("#list .srow"))
+    c.click("#chips button[data-f='']")
     search(c, "OLDER SHOOT 7")
-    case("backups: the search finds a shoot by name, whatever the capitals, among the older ones too", texts(c, "#backups .shoot b") == ["Older shoot 7"] and c.count("#older") == 0, texts(c, "#backups .shoot b"))
-    search(c, "lee wedding det")
-    case("backups: a search inside a two-card shoot shows only the shoot that matches", texts(c, "#backups .shoot b") == ["Lee wedding details"], texts(c, "#backups .shoot b"))
-    search(c, "zzz Nobody")
-    case("backups: nothing by that name: her line", texts(c, "#backups .empty") == ['No shoot called "zzz nobody" yet.'], texts(c, "#backups .empty"))
-    search(c, "<img src=x onerror=window.__got2=1>")
-    case("backups: what is typed in the search is only ever shown as text", c.js("window.__got2 === undefined && !document.querySelector('#backups img[src=x]')"))
+    case("backups: the search finds a shoot by name, whatever the capitals, under its month", texts(c, "#list .srow .nm b") == ["Older shoot 7"] and texts(c, "#list .month") == ["August 2026"], texts(c, "#list .srow .nm b"))
+    search(c, "lee wedding d")
+    case("backups: a search inside a two-card shoot shows only the shoot that matches", texts(c, "#list .srow .nm b") == ["Lee wedding details"], texts(c, "#list .srow .nm b"))
+    search(c, "zzz nobody")
+    case("backups: nothing by that name: her line", texts(c, "#list .none") == ["No shoot called \u201czzz nobody\u201d."], texts(c, "#list .none"))
+    search(c, "<img src=x onerror=\"window.__got2=1\">")
+    case("backups: what is typed in the search is only ever shown as text", c.js("window.__got2 === undefined && !document.querySelector('#list img[src=x]')"))
     search(c, "")
-    case("backups: an empty search shows the 10 newest again", c.count("#backups .backup") == 10)
+    case("backups: an empty search shows every shoot again", c.count("#list .srow") == 22)
     case("backups: no page errors", not c.page_errors(), c.page_errors()[:2])
     # it follows what changes: a shoot marked as delivered in the chat shows as Edited without a reload
     code, out = w.run("edit_queue.py", "done", "garcia")
     try:
-        c.wait_for("Array.from(document.querySelectorAll('#backups .shoot')).some(s => s.querySelector('b').textContent === 'Garcia wedding' && s.querySelector('.pill').textContent === 'Edited')", 12)
+        c.wait_for("Array.from(document.querySelectorAll('#list .srow')).some(s => s.querySelector('.nm b').textContent === 'Garcia wedding' && s.querySelector('.stc').textContent.trim() === 'Edited')", 12)
         ok = True
     except chrome_drive.Timeout:
         ok = False
@@ -1181,9 +1187,22 @@ def check_make_page(c, w):
 def check_cant_read(c, w):
     """The review round: when the Assistant says it could not read the backups (or the kits) just now, the screen
     keeps the list it had, or says her "can't reach" line; it never says there is nothing."""
+    # Your backups (her v35: its own page and its own data, /backups-data)
+    c.open(w.url("/backups"))
+    c.wait_for("document.querySelectorAll('#list .srow').length > 0", 15)
+    had = c.count("#list .srow")
+    c.js("window.__real = window.fetch; window.fetch = function(u, o){ if (String(u).split('?')[0] === '/backups-data') return Promise.resolve(new Response(JSON.stringify({ok: true, rows: [], where: null, problem: 'KeyError', stamp: ''}), {status: 200})); return window.__real.apply(this, arguments); }")
+    c.js("load()")
+    time.sleep(0.4)
+    case("/backups: the records could not be read just now: the list it had stays", c.count("#list .srow") == had and had > 0, (had, c.count("#list .srow")))
+    c.js("STATE.got = false; STATE.rows = []; document.getElementById('list').innerHTML = ''")
+    c.js("load()")
+    time.sleep(0.4)
+    said = c.js("document.querySelector('#list').textContent.trim()")
+    case("/backups: ... and with no list yet it says her \"can't reach\" line, never the brand-new steps",
+         said == c.js("W.b_cant") and c.count("#list .srow") == 0 and c.js("document.getElementById('first').hidden") is True, said)
     for path, ready, box, row, problem, cant, none in (
-            ("/backups", "document.querySelectorAll('#backups .backup').length > 0", "#backups", "#backups .backup", "problem_backups", "b_cant", "b_none"),
-            ("/make-posts", "document.querySelectorAll('#recent .shoot').length > 0", "#recent", "#recent .shoot", "problem_kits", "m_cant", "m_none")):
+            ("/make-posts", "document.querySelectorAll('#recent .shoot').length > 0", "#recent", "#recent .shoot", "problem_kits", "m_cant", "m_none"),):
         c.open(w.url(path))
         c.wait_for(ready, 15)
         had = c.count(row)
@@ -1214,25 +1233,25 @@ def check_phone(c, w):
 def check_phone_pages(c, w, long_name):
     c.phone(width=375, height=800)
     try:
-        for path, ready in (("/home", "document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4"), ("/backups", "document.querySelectorAll('#backups .backup').length > 0"),
+        for path, ready in (("/home", "document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4"), ("/backups", "document.querySelectorAll('#list .srow').length > 0"),
                             ("/make-posts", "document.querySelectorAll('#recent .shoot').length > 0")):
             c.open(w.url(path))
             c.wait_for(ready, 15)
-            if path == "/backups":
-                c.js("document.querySelector('#older').click()")
             if path == "/home":
                 case("phone width: the long name is in the editing queue's box on the home page", long_name in c.js("document.querySelector('#n2').textContent"))
             if path == "/backups":
-                case("phone width: the long name is on a backup", backup_of(c, long_name) >= 0)
+                case("phone width: the long name is on a row", brow(c, long_name, ".nm b") == [long_name])
             case("phone width: %s has no sideways scroll, with a 100-letter name that has no place to break" % path, no_sideways(c, 375), c.js("[document.documentElement.scrollWidth, window.innerWidth]"))
             if path == "/make-posts":
                 case("phone width: the What's a post kit? box fits the screen", c.js("(r => r.left >= 0 && r.right <= window.innerWidth && r.height > 40)(document.querySelector('.whatkit').getBoundingClientRect())"),
                      c.js("[document.querySelector('.whatkit').getBoundingClientRect().right, window.innerWidth]"))
-            if path != "/home":
+            if path == "/backups":            # her v35: "← Home", a plain link, at every width
+                case("phone width: /backups: the way home reads Home", "Home" in c.text(".homelink"))
+            if path == "/make-posts":
                 case("phone width: %s: the Back to home button reads Home" % path, c.js("getComputedStyle(document.querySelector('.homelink .long')).display") == "none"
                      and c.js("getComputedStyle(document.querySelector('.homelink .short')).display") != "none")
         c.phone(width=336, height=700)
-        for path, ready in (("/home", "document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4"), ("/backups", "document.querySelectorAll('#backups .backup').length > 0"),
+        for path, ready in (("/home", "document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4"), ("/backups", "document.querySelectorAll('#list .srow').length > 0"),
                             ("/make-posts", "document.querySelectorAll('#recent .shoot').length > 0")):
             c.open(w.url(path))
             c.wait_for(ready, 15)
@@ -1276,7 +1295,7 @@ def main():
                 c.init_script(STUB_JS)
                 group("the home page", check_home_page, c, w)
                 c.js("window.__asked = []")
-                group("the Back up a card screen", check_backups_page, c, w)
+                group("Your backups (a list of shoots since v35)", check_backups_page, c, w)
                 group("the Make posts screen", check_make_page, c, w)
                 group("when the records can't be read", check_cant_read, c, w)
                 group("phone width", check_phone, c, w)
