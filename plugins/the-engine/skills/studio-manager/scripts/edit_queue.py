@@ -869,7 +869,7 @@ OUR_WORDS = {
                     "alone. Choose the photos yourself and give the post kit another name."),
     "posts_slow": "That took too long, so I stopped looking. Try again, or choose the photos yourself.",
     "posts_cant": "I couldn't make that post kit just now. Try again in a moment, or choose the photos yourself.",
-    "posts_busy": "Still looking for another shoot's photos. One moment.",
+    "posts_busy": "Still looking for another shoot's photos. Try again in a little while.",
     "posts_no_page": "Its post kit is ready. I couldn't open it just now: go to Home, then Post kits.",
     "posts_offline": "Open the queue through the Assistant to make posts from here",
     "choose": "Choose the photos myself",

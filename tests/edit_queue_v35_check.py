@@ -231,6 +231,7 @@ def check_words(eq, w):
     page = eq.page_html(eq.load())
     case("her heading and her one line are written into the page", "<h1>My editing <em>queue</em></h1>" in page
          and "<p class='how'>Soonest due date on top. Drag a shoot to move it. Check it off when the gallery is delivered.</p>" in page)
+    case("the page never says \"One moment\" (the words of the page a server shows while it starts over: tests/pc_servers.py tells the two apart by them)", "One moment" not in page)
     case("the long v26 paragraph is gone (one line instead)", "This is your editing queue" not in page and "class='talk'" not in page)
     src = (SCRIPTS / "edit_queue.py").read_text(encoding="utf-8")
     script = eq.SCRIPT
@@ -396,7 +397,7 @@ def check_posts(eq, w):
         busy = edit_queue.posts_for_page(s.shoot(SHOOT)["id"])
     finally:
         edit_queue._POSTS_LOCK.release()
-    case("a second look while one is running: told to wait, nothing started", busy == {"state": "busy", "words": "Still looking for another shoot's photos. One moment.", "choose": False, "url": None}, busy)
+    case("a second look while one is running: told to wait, nothing started", busy == {"state": "busy", "words": "Still looking for another shoot's photos. Try again in a little while.", "choose": False, "url": None}, busy)
     was = edit_queue.POSTS_LIMIT
     edit_queue.POSTS_LIMIT = 0.001
     try:
