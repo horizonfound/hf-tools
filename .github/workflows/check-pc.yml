@@ -294,6 +294,22 @@ name: Check it on a Windows PC
 #   tests/v34_whole_check.py        Version 11 as one thing: what the five lanes do together (the brand-new home with
 #                                   Just one video, a single post on every page, the talking cut on it, a kit with no
 #                                   list, old designs into a kit with no list). A Mac; whole on a page job.
+#   Nicole's v35 (version 12, Dec 1), one test per lane and one for the lanes joined:
+#   tests/edit_queue_v35_check.py   The editing queue as a to-do list led by due dates (section 8): Remove the due
+#                                   date, Make posts from this shoot. Plain on Windows and the Mac; the page on a Mac.
+#   tests/backups_v35_check.py      Your backups as a list of shoots by month, the Done bar, Card 2 is in, the pen's
+#                                   rename (sections 5 and 6). Plain on Windows and the Mac; --chrome on a Mac.
+#   tests/report_v35_check.py       The backup report with her fixes (section 7): the another-card box and its note,
+#                                   one folder instead, File names, the second copy's one line and box.
+#   tests/file_names_check.py       Photos keep the camera's own names; File names Rename for one shoot, with the
+#                                   sorter's safety. (Both: first tries on Windows.)
+#   tests/post_kits_check.py        The post kits page and Rename (section 1). A Mac (its kits are drawn with sips).
+#   tests/new_kit_box_check.py      The one box that adds photos like Lightroom, and Single posts (sections 2 and 3),
+#   tests/new_kit_box_review_check.py  and its review's fixes. A Mac (sips).
+#   tests/vault_points_check.py     The vault points to files and copies nothing until one is used (section 4). A Mac.
+#   tests/v35_whole_check.py        Version 12 as one thing: one pretend photographer from the card to the vault
+#                                   (camera names kept, the report, Your backups, the queue, delivered, the post kits
+#                                   page, the box, a single post, the vault pointing). A Mac; --chrome on a page job.
 #   tests/trash_check.py            The Trash helper (Nicole's v27, Nov 17): this_computer.trash moves a file or a
 #                                   folder to the computer's own Trash (Finder's on a Mac; the Recycle Bin on a PC by
 #                                   Windows' own call, nothing installed) and is never a delete; it refuses a link, a
@@ -355,12 +371,14 @@ on:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
             "tests/video_check.py", "tests/video_fixes_check.py", "tests/talking_*.py", "tests/reels_check.py", "tests/bring_older_check.py", "tests/kit_reels_queue_check.py", "tests/picks_ask_check.py", "tests/reel_trim_select_check.py", "tests/reel_v27_page_check.py", "tests/reel_watch_check.py", "tests/reel_footage_check.py", "tests/songs_check.py", "tests/trash_check.py", "tests/loose_ends_v26_check.py", "docs/SETUP-GUIDE*.md", "tests/transcribe_check.py", "tests/capcut_even.py", "tests/guard.py", "tests/guard_check.py", "tests/posting_posted_check.py",
             "tests/design_preview_check.py", "tests/design_v26_check.py", "tests/design_check.py", "tests/design_v27_check.py", "tests/kit_cards_check.py", "tools/check_pc.py",
-            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
+            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py",
+            "tests/edit_queue_v35_check.py", "tests/backups_v35_check.py", "tests/post_kits_check.py", "tests/vault_points_check.py", "tests/new_kit_box_check.py", "tests/new_kit_box_review_check.py", "tests/report_v35_check.py", "tests/file_names_check.py", "tests/v35_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
   pull_request:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
             "tests/video_check.py", "tests/video_fixes_check.py", "tests/talking_*.py", "tests/reels_check.py", "tests/bring_older_check.py", "tests/kit_reels_queue_check.py", "tests/picks_ask_check.py", "tests/reel_trim_select_check.py", "tests/reel_v27_page_check.py", "tests/reel_watch_check.py", "tests/reel_footage_check.py", "tests/songs_check.py", "tests/trash_check.py", "tests/loose_ends_v26_check.py", "docs/SETUP-GUIDE*.md", "tests/transcribe_check.py", "tests/capcut_even.py", "tests/guard.py", "tests/guard_check.py", "tests/posting_posted_check.py",
             "tests/design_preview_check.py", "tests/design_v26_check.py", "tests/design_check.py", "tests/design_v27_check.py", "tests/kit_cards_check.py", "tools/check_pc.py",
-            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
+            "tests/edit_queue_v28_check.py", "tests/posting_lift_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py",
+            "tests/edit_queue_v35_check.py", "tests/backups_v35_check.py", "tests/post_kits_check.py", "tests/vault_points_check.py", "tests/new_kit_box_check.py", "tests/new_kit_box_review_check.py", "tests/report_v35_check.py", "tests/file_names_check.py", "tests/v35_whole_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
 jobs:
@@ -432,6 +450,18 @@ jobs:
       - name: The four Nov 23 lanes as one (the box, the real job, a second copy, naming and joining with the copy following, Try again, backup now)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/nov23_whole_check.py
+      - name: Your backups as a list of shoots, the Done bar, the pen's rename, Card 2 is in through the real job (Nicole's v35, sections 5 and 6; the page in a browser is checked on the Mac)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/backups_v35_check.py
+      - name: The editing queue as a to-do list (Nicole's v35, section 8 - the look, Remove the due date, Make posts from this shoot; the page in a browser is checked on the Mac)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/edit_queue_v35_check.py --no-chrome
+      - name: The backup report with Nicole's v35 fixes (the another-card note, one folder instead, the second copy's one line; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/report_v35_check.py
+      - name: Photos keep the camera's own names, and File names Rename for one shoot (Nicole's v35, item 8; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/file_names_check.py
       - name: The page servers (restart after an update, never two on one port)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/pc_servers.py
@@ -685,6 +715,33 @@ jobs:
       - name: The four Nov 23 lanes as one
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/nov23_whole_check.py --no-chrome
+      - name: Your backups as a list of shoots, the Done bar, the pen's rename, Card 2 is in through the real job (Nicole's v35, sections 5 and 6)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/backups_v35_check.py
+      - name: The editing queue as a to-do list, everything but the page in a browser (Nicole's v35, section 8)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/edit_queue_v35_check.py --no-chrome
+      - name: The backup report with Nicole's v35 fixes, everything but the page in a browser (section 7)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/report_v35_check.py
+      - name: Photos keep the camera's own names, and File names Rename for one shoot (Nicole's v35, item 8)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/file_names_check.py
+      - name: The post kits page and Rename, everything but the page in a browser (Nicole's v35, section 1)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/post_kits_check.py --no-chrome
+      - name: The one box that adds photos like Lightroom, and Single posts, everything but the box in a browser (Nicole's v35, sections 2 and 3)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/new_kit_box_check.py --no-chrome
+      - name: The box and Single posts, the review's fixes (what can't be reached is waited for, the log first, nothing twice, the vault points)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/new_kit_box_review_check.py
+      - name: The vault points to files and copies nothing until one is used (Nicole's v35, section 4)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/vault_points_check.py
+      - name: Version 12 as one thing, everything but the pages in a browser (one pretend photographer from the card to the vault)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v35_whole_check.py
       - name: Version 10's last review, one check per finding
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/nov23_review_fixes_check.py
@@ -997,6 +1054,9 @@ jobs:
       - name: See everything in it in a hidden Chrome (the tabs and counts, me with my camera finding the named clips, a tap playing a clip from the vault's own route between its start and end, Use it in a reel picking nothing, Remove from my vault writing only the vault's vault.json, Put it back under the same number, another Origin refused, every other post kit unchanged)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/vault_everything_check.py --work /private/tmp/vault-everything-ci
+      - name: The vault's pointing in a hidden Chrome (Nicole's v35, section 4 - + Add a shoot points, a dimmed tile with its drive's name, her plug-it-in line, Keep a copy)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/vault_points_check.py --chrome
   mac-page-reel:
     # Your year, the post kit's fan and the reel pages in a hidden Chrome on GitHub's Mac.
     # Split from mac-page (Nov 23): as one job the page tests ran past its 50 minutes on GitHub's Mac, so the job
@@ -1077,6 +1137,40 @@ jobs:
       - name: Version 11 as one thing (the brand-new home with her starter photos, Post kits fourth, Just one video; a single post on every page; the talking cut on it; a kit with no list; old designs into a kit with no list)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v34_whole_check.py
+  mac-page-v35:
+    # Nicole's v35 (version 12) in a hidden Chrome on GitHub's Mac: the post kits page, the one box that adds
+    # photos, Single posts, Your backups, the editing queue, the report, and the six lanes together. A job of its
+    # own from the start. Same rules as mac-page: may fail without failing the check, one hidden Chrome at a time,
+    # under the guard.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Which Chrome this machine carries
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/chrome_drive.py --where
+      - name: The post kits page, whole (Nicole's v35, section 1 - the two rows, the cards, the menu, Rename, the box behind both buttons, /make-posts#new, phones)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/post_kits_check.py
+      - name: The one box that adds photos, and Single posts, whole (Nicole's v35, sections 2 and 3)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/new_kit_box_check.py
+      - name: Your backups in a hidden Chrome (Nicole's v35, sections 5 and 6 - the rows, the pen, the Done bar, the same box as the home page)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/backups_v35_check.py --chrome
+      - name: The editing queue as a to-do list, whole (Nicole's v35, section 8)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/edit_queue_v35_check.py
+      - name: The backup report with Nicole's v35 fixes in a hidden Chrome (section 7)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/report_v35_check.py --chrome
+      - name: Version 12 as one thing, with the pages' own joins pressed in a hidden Chrome (the report at #opt-second, the box behind both buttons, Your backups at #backup)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v35_whole_check.py --chrome
   mac-page-design:
     # The designers and the post kit's cards in a hidden Chrome on GitHub's Mac.
     # Split from mac-page (Nov 23): as one job the page tests ran past its 50 minutes on GitHub's Mac, so the job
