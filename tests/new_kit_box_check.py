@@ -26,6 +26,9 @@ STUDIO_PICK_FOLDER_FOR_TESTS; nothing of the real ~/.studio, no real kit, no /Vo
     videos, and the reel page and the designer draw only those; a tray made twice is one single post; a version 11
     single post (one_video.py) is listed beside the new ones and opens as it did; a rename changes the name shown
     and nothing on the drive; her words, whole, against her mock-up when her pack is beside the project;
+  * a chosen file is followed first (a link named .jpg to a text file is left out; one of the Assistant's own photos
+    is left out); a tray nobody touched for days is cleared, never one whose copy is still to finish; the chat's
+    commands (new, add, single); the instructions name the box's own words and commands that exist;
   * in a HIDDEN Chrome: the home page's Create a reel box opens the new box from + A new shoot (her title, Choose
     photos, Choose a folder), a folder comes in ticked, the name fills in from the folder, one unticked stays out,
     Make my post kit lands on the reel page of the new kit; the Single posts page (her heading and paragraph,
@@ -360,6 +363,89 @@ def check_routes(w, src, kit):
     c_js, js = w.http("GET", "/box.js")
     case("GET /box.js: the box and its one function, with no address but this computer's own in it", c_js == 200 and b"window.open_new_kit_box" in js
          and b"http://" not in js.replace(b"http://www.w3.org/2000/svg", b"") and b"https://" not in js, c_js)
+
+
+LINKS = r"""
+import os, time
+from pathlib import Path
+w = Path(args["work"])
+t = B.tray_new("kit")
+(w / "links").mkdir(exist_ok=True)
+os.symlink(args["txt"], w / "links" / "looks like a photo.jpg")           # a link named .jpg that points at a text file
+os.symlink(args["own"], w / "links" / "from the kit.jpg")                 # a link to a photo already in Your Content
+os.symlink(args["photo"], w / "links" / "a real one.jpg")                 # a link to a real photo: followed, and it is the photo that comes in
+note = B.add_paths(t, [str(w / "links" / n) for n in ("looks like a photo.jpg", "from the kit.jpg", "a real one.jpg")] + [args["photo"], args["own"], args["empty"]])
+out = {"items": [[i["name"], Path(i["src"]).name] for i in t["items"]], "note": note}
+# an old tray is cleared when a new box opens; one whose copy is still to finish is not
+old = B.tray_new("kit"); keep = B.tray_new("kit")
+for x in (old, keep):
+    d = B._json(B.tray_dir(x["id"]) / "tray.json"); d["touched"] = time.time() - 3 * 86400
+    B._write_whole(B.tray_dir(x["id"]) / "tray.json", d)
+h = B._assistant_home()
+log = B.read_log(h); log["runs"].append({"id": keep["id"], "kit": "nowhere", "mode": "kit", "status": "copying", "moves": []}); B.write_log(h, log)
+B.tray_new("kit")
+out["old_gone"] = not B.tray_dir(old["id"]).exists()
+out["kept"] = B.tray_dir(keep["id"]).exists()
+log = B.read_log(h); log["runs"] = [r for r in log["runs"] if r["id"] != keep["id"]]; B.write_log(h, log)
+print(json.dumps(out))
+"""
+
+
+def check_links_and_sweep(w, src):
+    (w.work / "notes.txt").write_text("not a photo", encoding="utf-8")
+    (w.work / "empty.jpg").write_bytes(b"")
+    own = sorted(p for p in (w.content / A / "Photos").iterdir() if p.suffix.lower() == ".jpg")[0]
+    code, out, said = py(w, LINKS, {"work": str(w.work), "txt": str(w.work / "notes.txt"), "own": str(own), "photo": str(src / "fashion 2.jpg"), "empty": str(w.work / "empty.jpg")})
+    if not out:
+        return case("links are followed first", False, said[-500:])
+    case("a chosen file is followed first: a link to a text file is left out, a link to a real photo comes in as that photo, once",
+         out["items"] == [["fashion 2.jpg", "fashion 2.jpg"]], out)
+    case("... one of the Assistant's own photos is left out, and so is an empty file; the box says how many and why",
+         "already in your Assistant folder" in out["note"] and "left out: not a finished photo or a video" in out["note"], out["note"])
+    case("a tray nobody touched for days is cleared when a box opens (our own scratch); one whose copy is still to finish is kept", out["old_gone"] and out["kept"], out)
+
+
+def check_chat(w, src):
+    env = dict(w.env, STUDIO_NO_WINDOWS_FOR_TESTS="1")
+    run = lambda *a: subprocess.run([sys.executable, str(BOX)] + list(a), env=env, capture_output=True, text=True, timeout=300)     # noqa: E731
+    content0 = names(w.content)
+    r = run("new", "Chat kit", str(src / "fashion 1.jpg"), str(src / "fashion 2.jpg"), "--for", "carousel")
+    made = [n for n in names(w.content) if n not in content0]
+    case("from the chat: new_kit_box.py new makes a post kit from a couple of photos and names its page", r.returncode == 0 and len(made) == 1 and "Chat kit" in made[0]
+         and "Its page: /design.html?kit=" in r.stdout and len(names(w.content / made[0] / "Photos")) == 2, r.stdout[-300:])
+    r = run("add", "Chat kit", str(src / "fashion 3.jpg"), str(src))
+    case("... new_kit_box.py add adds files and a whole folder to it, and says what was added and what was already there", r.returncode == 0
+         and re.search(r"Done\. \d+ added; 2 already there\.", r.stdout) and "left where they are" in r.stdout, r.stdout[-300:])
+    r = run("single", "carousel", str(src / "clip one.mov"))
+    case("... new_kit_box.py single says what a kind still needs, and makes nothing", r.returncode == 1 and "Carousel needs at least one photo" in r.stdout, r.stdout[-200:])
+    r = run("job", "../../etc")
+    case("... a tray id that is not one is refused", r.returncode == 2, r.stdout[-100:])
+
+
+def check_instructions(w):
+    """The parts say what the box and Single posts do, in the page's own words, and name commands that exist."""
+    sm = SCRIPTS.parent
+    flat = lambda n: re.sub(r"\s+", " ", (sm / n).read_text(encoding="utf-8"))       # noqa: E731
+    photos, hello, kitp, where, core = (flat(n) for n in ("parts/photos-in.md", "parts/hello.md", "parts/post-kit.md", "parts/where-things-live.md", "SKILL.md"))
+    sys.path.insert(0, str(SCRIPTS))
+    import new_kit_box as B
+    import single_posts as SP
+    code = BOX.read_text(encoding="utf-8")
+    case("photos-in.md has the box, in the box's own words", "**+ New post kit: adding photos is like Lightroom, everywhere" in photos
+         and all(B.WORDS[k] in photos for k in ("drop", "choose_photos", "choose_folder", "kit_tip", "name_tiny", "kit_go", "bringing", "to_single"))
+         and B.OUR_WORDS["need_photo"] in photos and B.OUR_WORDS["taken"].replace("{name}", "<name>") in photos)
+    case("... and every command it names is one new_kit_box.py has", all(f'`python3 <scripts>/new_kit_box.py {c}' in photos and f'add_parser("{c}"' in code for c in ("add", "new", "single", "finish")))
+    case("photos-in.md has Single posts, in her words, and says it is one standing post kit", "**Single posts (Nicole's v35" in photos and B.WORDS["single_lede"] in photos
+         and all(B.WORDS["m_" + k] in photos for k in B.SINGLE_KINDS) and "ONE standing post kit" in photos and "`python3 <scripts>/single_posts.py list`" in photos
+         and B.WORDS["to_kit"] in photos and "/single-posts" in photos)
+    case("... and keeps the way to a single post made before v35", "**The single posts made before Dec 1" in photos and "one_video.py list" in photos)
+    case("post-kit.md says how the standing kit's pages are worked from the chat, and never to tidy it", "ONE standing post kit called Single posts" in kitp and "never run `kit.py sheet`" in kitp)
+    case("where-things-live.md names what the box and Single posts keep", all(x in where for x in ("~/.studio/box/", "box-adds.json", "box-adds.prev.json", ".kit/box-run", "single-posts.json", '"singles": true', "single-covers"))
+         and B.LOG_NAME == "box-adds.json" and B.RUN_MARK == "box-run" and SP.RECORD == "single-posts.json" and SP.MARK == "singles" and SP.COVERS == "single-covers")
+    rows = [ln for ln in (sm / "SKILL.md").read_text(encoding="utf-8").splitlines() if ln.startswith("|") and ("new_kit_box.py" in ln)]
+    case("the core's table has a row for Single posts and a row for the box, each sending to photos-in.md's own section", len(rows) == 2
+         and any('"Single posts"' in r and "`parts/photos-in.md`" in r for r in rows) and any('"+ New post kit: adding photos is like Lightroom"' in r for r in rows), rows)
+    case("hello.md describes the Create box as it is now", "Single post**" in hello and "`new_kit_box.py`" in hello)
 
 
 # ---------------------------------------------------------------- Single posts
@@ -731,6 +817,8 @@ def main():
         src = exports(w)
         group("her words, and what a photo is", check_words, w)
         kit = group("+ New post kit, without the page", check_kit, w, src)
+        group("what a chosen file is, and old trays", check_links_and_sweep, w, src)
+        group("the instructions", check_instructions, w)
         if kit:
             group("adding to a post kit that is there", check_add, w, src, kit)
             group("a dragged file, piece by piece", check_drop, w, kit)
@@ -743,6 +831,9 @@ def main():
             group("the pages draw each single post's own", check_pages_scope, w, *got)
         group("a version 11 single post", check_old_single, w, src)
         group("a talking single post", check_talking, w, src)
+        group("the chat's commands", check_chat, w, src)
+        c0, raw0 = w.http("GET", "/content/Single%20posts/Post%20kit.html")
+        case("the standing kit's own post kit page leads to the Single posts page", c0 == 200 and b"url=/single-posts" in raw0, c0)
         if a.no_chrome or not chrome_drive.find_chrome():
             skip("the box in a browser: " + ("not asked for" if a.no_chrome else "no Chrome on this computer"))
         else:
