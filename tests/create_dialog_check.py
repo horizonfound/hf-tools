@@ -15,7 +15,8 @@ of the real ~/.studio, no real kit, no /Volumes, no window on the screen):
   * in a HIDDEN Chrome: each tile opens its own title (Create a reel / a carousel / your stories, Write your captions,
     the last word in her accent) with "Which shoot do you want to make it from?"; + A new shoot on top; Your shoots
     with My vault first, then every post kit newest first (small photo, name, date, number of photos); the search
-    box only from 7 shoots, and what it finds; no post kits: only + A new shoot and "Start with a shoot..."; closed
+    box only from 7 shoots, and what it finds; no post kits: only + A new shoot (with Just one video under it in
+    Create a reel, since v33: tests/one_video_check.py) and "Start with a shoot..."; closed
     by x, a press outside and Escape; each shoot landing on its page (the reel page's chooser, the carousel designer,
     the stories designer, the words page), My vault on its own reel page or its post kit page; + A new shoot making
     the kit and landing on the page that was tapped, a second time landing on the same kit; a closed picker changing
@@ -342,7 +343,7 @@ def open_box(c, make):
 def box_state(c):
     return c.js("(() => { const t = document.getElementById('mkT'); return {title: t.textContent, em: t.querySelector('em') && t.querySelector('em').textContent, "
                 "emColor: t.querySelector('em') && getComputedStyle(t.querySelector('em')).color, sub: document.getElementById('mkS').textContent, "
-                "top: [...document.querySelectorAll('#mkTop .mkr')].map(r => r.innerText.replace(/\\s+/g, ' ').trim()), lab: !document.getElementById('mkLab').hidden, "
+                "top: [...document.querySelectorAll('#mkTop .mkr')].filter(r => !r.hidden).map(r => r.innerText.replace(/\\s+/g, ' ').trim()), lab: !document.getElementById('mkLab').hidden, "
                 "labText: document.getElementById('mkLab').textContent, find: !document.getElementById('mkF').hidden, "
                 "rows: [...document.querySelectorAll('#mkL .mkr')].map(r => ({b: r.querySelector('b').textContent, small: r.querySelector('small').textContent, "
                 "href: r.getAttribute('href'), imgs: r.querySelectorAll('img').length, v: r.classList.contains('v')})), "
@@ -380,7 +381,10 @@ def check_browser(c, w, shot=None):
         Path(shot).parent.mkdir(parents=True, exist_ok=True)
         Path(shot).write_bytes(base64.b64decode(c.cdp("Page.captureScreenshot", {"format": "png"})["data"]))
         print("screenshot: %s" % shot, flush=True)
-    case("+ A new shoot on top, \"Pick the folder with your finished photos\"", s["top"] == ["+ A new shoot Pick the folder with your finished photos →"], s["top"])
+    # since v33 (Nicole, Nov 30) Create a reel also has "Just one video" right under it (tests/one_video_check.py holds
+    # that row); the other tiles' boxes have + A new shoot alone
+    case("+ A new shoot on top, \"Pick the folder with your finished photos\"", s["top"][:1] == ["+ A new shoot Pick the folder with your finished photos →"]
+         and s["top"][1:] in ([], ["▶ Just one video Pick one video from anywhere on your computer. No shoot or folder needed. →"]), s["top"])
     case("Your shoots: My vault first (\"Mix photos and clips from all your shoots\", a little mosaic), then the post kits newest first",
          s["lab"] and s["labText"] == "Your shoots" and s["rows"][0]["b"] == "My vault" and s["rows"][0]["v"] and s["rows"][0]["imgs"] >= 1
          and s["rows"][0]["small"] == "Mix photos and clips from all your shoots" and [r["b"] for r in s["rows"][1:3]] == ["Katie Austin Maternity", "Hannah"], s["rows"][:3])
@@ -632,8 +636,9 @@ def check_empty(c, w):
         c.click("#tiles .tl[data-make=reel]")
         c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent.startsWith('Start')", 15)
         s = box_state(c)
-    case("no post kits yet: only + A new shoot, and \"Start with a shoot: pick the folder with your finished photos.\"",
-         s["sub"] == "Start with a shoot: pick the folder with your finished photos." and not s["lab"] and not s["rows"] and not s["find"] and len(s["top"]) == 1, s)
+    case("no post kits yet: only + A new shoot (and, in Create a reel since v33, Just one video under it), and \"Start with a shoot: pick the folder with your finished photos.\"",
+         s["sub"] == "Start with a shoot: pick the folder with your finished photos." and not s["lab"] and not s["rows"] and not s["find"]
+         and len(s["top"]) == 2 and s["top"][0].startswith("+ A new shoot") and s["top"][1].startswith("▶ Just one video"), s)
 
 
 class v28_kits_away:

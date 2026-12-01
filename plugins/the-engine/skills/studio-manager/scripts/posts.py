@@ -947,10 +947,12 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
 
 # ---------- what's there ----------
 
-def kits(h, vault=False):
+def kits(h, vault=False, single=False):
     """Every shoot folder in Your Content, newest first. The vault (v29: the one post kit that draws from every
     shoot; its record says "vault": true) is not a shoot, so it is left out of every list of shoots unless asked
-    for (vault=True; it then carries "vault": True)."""
+    for (vault=True; it then carries "vault": True). The same for a single post (v33, one_video.py: one video
+    with a home the Assistant made for it; its record says "single": true): left out unless asked for
+    (single=True; it then carries "single": True)."""
     out = []
     c = h / CONTENT_NAME
     if not c.is_dir():
@@ -960,6 +962,8 @@ def kits(h, vault=False):
             continue
         rec = d / ".kit" / "kit.json"
         info = {}
+        if not rec.exists() and (d / ".kit" / "single-post").exists():
+            continue                            # a single post still being made (one_video.py's own mark): not a shoot
         if rec.exists():
             try:
                 info = json.loads(rec.read_text(encoding="utf-8"))
@@ -970,11 +974,16 @@ def kits(h, vault=False):
         is_vault = info.get("vault") is True
         if is_vault and not vault:
             continue
+        is_single = info.get("single") is True
+        if is_single and not single:
+            continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0
         out.append({"folder": d.name, "path": str(d), "name": info.get("name", d.name), "date": info.get("date"), "photos": photos,
                     "kit": (d / ".kit" / "Post kit.html").exists() or (d / "Post kit.html").exists()})
         if is_vault:
             out[-1]["vault"] = True
+        if is_single:
+            out[-1]["single"] = True
     out.sort(key=lambda k: (k["date"] if isinstance(k["date"], str) else "", k["folder"]), reverse=True)
     return out
 

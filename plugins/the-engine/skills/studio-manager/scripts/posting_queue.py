@@ -631,8 +631,14 @@ def add_for_kit(p, kit_dir, reel=None):
                           where=made["project"] if made else None))
     shown = kit_mod.carousel_shown(kit_dir, rec)     # the slides the kit page shows as the carousel (kit.py's one rule)
     slides = shown["files"]
-    out.append(upsert(f"{sid}-carousel", carousel_kind(shown), "yellow" if slides else "red", slides[0] if slides else (photos[1] if len(photos) > 1 else None),
-                      where="the Carousel folder" if slides else None))
+    # A single post (v33, one_video.py: one video, no photos) has no carousel to make, so none is put in the queue
+    # as "Not started" (review, Nov 30: "Say make the Quick clip carousel to the Assistant" for one that can never
+    # exist). Once it has photos, slides, or a carousel piece already, it is treated as every kit is.
+    no_carousel = (kit_mod.is_single(rec) and not slides and not photos
+                   and not any(y["id"] == f"{sid}-carousel" and same_kit(y, kit_dir) for y in p["pieces"]))
+    if not no_carousel:
+        out.append(upsert(f"{sid}-carousel", carousel_kind(shown), "yellow" if slides else "red", slides[0] if slides else (photos[1] if len(photos) > 1 else None),
+                          where="the Carousel folder" if slides else None))
     singles = sorted(f for f in (kit_dir / "Singles").glob("*.jpg") if not f.name.startswith(".")) if (kit_dir / "Singles").is_dir() else []
     for i, f in enumerate(singles, 1):
         out.append(upsert(f"{sid}-single-{i}", "single", "yellow", f, where="the Singles folder", n=i))
@@ -2181,7 +2187,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots, the page after a backup (Nicole's v31, section 6): name_shoots.py's to answer
             import name_shoots
             return name_shoots.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/make-list", "/make-new-status"):
+        if path in ("/make-list", "/make-new-status", "/make-single-status"):
             # the home page's four tiles: "Create a reel: which shoot?" (Nicole's v30, section 4): create_dialog.py's to answer
             import create_dialog
             return create_dialog.handle_get(self, path, urlsplit(self.path).query)
@@ -2586,7 +2592,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots
             return name_shoots.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/make-new", "/make-new-name", "/make-vault"):
+        if path in ("/make-new", "/make-new-name", "/make-vault", "/make-single"):
             # the home page's four tiles: + A new shoot and My vault in "Create a reel: which shoot?" (Nicole's v30).
             # create_dialog.py checks each the way arrange.py does
             import create_dialog

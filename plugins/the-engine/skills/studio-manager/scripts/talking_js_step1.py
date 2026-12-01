@@ -84,6 +84,11 @@ function showVideos(){
 
 function showWho(){
   var m = T.REC.photo_mode || '', cutFirst = hasWords() && !wasCut();
+  // No photo in this post kit (a single post, v33: one video and nothing else): "The Assistant places them" has
+  // nothing to place, so it is not offered and its line to copy is never shown. It is back once photos are in.
+  var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length);
+  $('whoAsst').hidden = noPhotos;
+  if (noPhotos && m === 'assistant') m = '';
   $('whoMe').classList.toggle('on', m === 'me'); $('whoMe').setAttribute('aria-pressed', m === 'me' ? 'true' : 'false');
   $('whoAsst').classList.toggle('on', m === 'assistant'); $('whoAsst').setAttribute('aria-pressed', m === 'assistant' ? 'true' : 'false');
   $('placeAsk').hidden = m !== 'assistant';

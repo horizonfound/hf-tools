@@ -201,6 +201,10 @@ def look(kit, start=True):
         return {"state": st, "words": GETTING if st == "making" else FAILED}
     there = photos_there(kit)
     if there == "none":
+        # a single post (v33, one_video.py) is one video and no photos: her line names a shoot's Photos folder,
+        # which is not what is missing there, so it gets its own plain line (ours, a draft)
+        if arrange.single_without_photos(kit):
+            return {"state": "none", "words": arrange.SINGLE_NO_PHOTOS}
         return {"state": "none", "words": NO_PHOTOS}
     if there == "away":
         return {"state": "away", "words": AWAY}

@@ -2428,6 +2428,8 @@ def shoots_for_page(open_kit=None):
             rec = kit_mod.load_rec(k)
         except (OSError, ValueError):
             continue
+        if kit_mod.is_single(rec):
+            continue                    # a single post (v33: one video, no photos) is not a shoot to lay out
         out.append({"kit": k.name, "name": rec.get("name") or k.name, "photos": len(arrange.sheet_rows(k)),
                     "designs": count_worked_on(k), "story_designs": count_worked_on(k, STORIES),
                     "open": open_kit is not None and k.name == open_kit.name})
@@ -3355,6 +3357,9 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
     listed = arrange.kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if arrange.single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
+        say("STOP: " + arrange.SINGLE_NO_PHOTOS)    # a single post with no photo: nothing to lay out, said plainly
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
