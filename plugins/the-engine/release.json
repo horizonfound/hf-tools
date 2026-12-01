@@ -1,14 +1,14 @@
 {
-  "number": 11,
+  "number": 12,
   "date": "Dec 1, 2026",
   "new": [
-    "A new hello for your first day, and Nicole's starter photos until you have your own.",
-    "The home page's photos now come from the ones you chose for your reels, carousels and stories.",
-    "Post kits is the fourth tile on the home page. Captions are still inside each post kit.",
-    "Pages get your photos ready by themselves. No more \"say make posts\" in the chat.",
-    "Just one video: make a reel from one video, with no folder or post kit to set up.",
-    "Talking reels cut themselves when the script is ready, and close the long pauses.",
-    "Video clips can sit over your talking, and you can be a circle in the corner.",
-    "Bring your older stories and carousels over, the way older reels came over."
+    "Your post kits come first on their page: five across, with Rename and Archive on each card.",
+    "+ New post kit: drag photos and videos in, choose any number of them, or a folder and untick what you don't want.",
+    "Single posts: one video or a few photos, with no shoot or post kit to set up.",
+    "My vault points at your files where they are and copies one only when you use it. Plug in a drive when it asks.",
+    "Your backups is a list of your shoots by month, and the report is the one page after a backup.",
+    "Photos keep the camera's own file names. Rename them from the report if you want to.",
+    "The backup report keeps its look, with Nicole's fixes.",
+    "My editing queue is a to-do list led by due dates, with Make posts from this shoot when a gallery is delivered."
   ]
 }
