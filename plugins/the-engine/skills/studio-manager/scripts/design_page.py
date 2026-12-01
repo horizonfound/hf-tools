@@ -400,9 +400,13 @@ def _standing(kit_name):
 # In the standing Single posts kit (v35) a design is ONE single post: nothing on its page starts another design or
 # goes to another single post's (those would belong to no single post; + Single post is the way), and + Add photos
 # opens the one box (new_kit_box.py) so what comes in joins this single post. Put on the page only for that kit.
-SINGLE_PART = ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
-               "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
-               "<script src='/box.js'></script>")
+# The box's script is written INTO the page (the designer's own rule lets no script be loaded by address, ever:
+# design.PAGE_CSP), exactly as /box.js serves it.
+def single_part():
+    import new_kit_box_js
+    return ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
+            "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
+            "<script>" + new_kit_box_js.script().replace("</script", "<\\/script") + "</script>")
 
 
 def page_html(kit_name, kind="carousel", vault=False):
@@ -521,7 +525,7 @@ def page_html(kit_name, kind="carousel", vault=False):
     # anything a page sent; "<" is written so that it can't end the script early.
     limits = json.dumps(design.limits_for(kind), separators=(",", ":")).replace("<", "\\u003c")
     scripts = ("<script>window.DESIGN_LIMITS=" + limits + ";</script>"
-               + (SINGLE_PART if single else "")
+               + (single_part() if single else "")
                + "".join("<script>" + src + "</script>" for _, src in SCRIPTS) + (vault_part() if vault else "")
                + "<script>" + DESIGN_START_JS + "</script>")
     crumbs = look.crumbs(look.kit_trail(kit_name) + [(CRUMB_STORIES if story else CRUMB_CAROUSEL, None)])

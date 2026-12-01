@@ -807,12 +807,23 @@ def check_browser(c, w, src):
          and "kind=stories" in c.js("location.search") and "kit=Single%20posts" in c.js("location.search"), (newest, c.js("location.href")))
     case("... the dragged photo is in the standing kit, numbered next; the video that was unticked is not", "dragged in.jpg" in names(w.content / "Single posts" / "Photos")
          and "dragged clip.mov" not in names(w.content / "Single posts" / "Footage") and sheet(w.content / "Single posts").get("dragged in.jpg") == 6, sheet(w.content / "Single posts"))
+    # the review (Dec 1): a single post's designer keeps to that single post
+    c.wait_for("!!document.getElementById('add-photos') && !!document.getElementById('designs-btn') && typeof open_new_kit_box === 'function'", 30)
+    shown = c.js("JSON.stringify(['designs-btn', 'new-set', 'kindnav'].map(i => { const e = document.getElementById(i); return e ? getComputedStyle(e).display : 'absent'; }))")
+    case("a single post's stories designer shows no My story sets, no + New set of stories and no way over to another kind (each would be no single post's)",
+         all(x in ("none", "absent") for x in json.loads(shown)) and "none" in shown, shown)
+    c.js("document.getElementById('add-photos').click()")
+    c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.startsWith('Add to')", 10)
+    s = box(c)
+    case("... and its + Add photos opens the same box, to add to this single post", s["title"] == "Add to Single posts" and s["go"] == "Add to my post kit", s)
+    c.js("document.getElementById('nkbX').click()")
     # a card opens its own page
     c.open(w.url("/single-posts"))
     c.wait_for("document.querySelectorAll('.kit').length >= 7", 20)
     c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.made span').textContent === 'Photo reel').click()")
     c.wait_for("location.pathname === '/reel.html'", 20)
     case("a card opens its own page: the photo reel's, as Just photos", "kind=photos" in c.js("location.search") and "kit=Single%20posts" in c.js("location.search"), c.js("location.href"))
+    case("... with no Your reels bar on it (a single post is one reel)", c.js("getComputedStyle(document.getElementById('reels')).display") == "none")
     c.wait_for("typeof open_new_kit_box === 'function' && !!document.getElementById('addPhotos')", 20)
     c.js("document.getElementById('addPhotos').click()")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.startsWith('Add to')", 10)

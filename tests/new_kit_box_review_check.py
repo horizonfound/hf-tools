@@ -338,10 +338,10 @@ def check_standing_pages(w, src):
     case("... the designer lists only this single post's own design, and says it is a single post's",
          [x["id"] for x in ds.get("designs", [])] == [did] and ds.get("single_post") is True, ds.get("designs"))
     c_p, dpage = w.http("GET", "/design.html?kit=" + q + "&design=" + did)
-    case("... its page is marked so (nothing on it starts another design) and carries the box", c_p == 200 and b"data-single='1'" in dpage and b"/box.js" in dpage
-         and b"#new-design{display:none" in dpage, c_p)
+    case("... its page is marked so (nothing on it starts another design) and carries the box", c_p == 200 and b"data-single='1'" in dpage and b"nkbPop" in dpage
+         and b"<script src=" not in dpage and b"#new-design{display:none" in dpage, c_p)
     c_o, opage = w.http("GET", "/design.html?kit=" + quote(nb.A))
-    case("... a shoot's own designer is as it was", c_o == 200 and b"data-single" not in opage and b"/box.js" not in opage, c_o)
+    case("... a shoot's own designer is as it was", c_o == 200 and b"data-single=" not in opage and b"nkbPop" not in opage, c_o)
     # ---- 9: + Add photos from the single post's designer
     code, d = post(w, "/box-open", {"mode": "add", "kit": kit.name, "piece": "design:" + did})
     tid = (d or {}).get("tray")
