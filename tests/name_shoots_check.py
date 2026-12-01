@@ -197,7 +197,8 @@ def the_instructions():
     check("no 'your assistant', no 'Claude', no em dash in the section", "your assistant" not in sec.lower() and "Claude" not in sec and "—" not in sec)
     row = next((ln for ln in core.splitlines() if "join the two beach shoots" in ln), "")
     check("the core's table sends naming and joining to that section",
-          "parts/after-the-report.md" in row and "Name them" in row and "mini sessions" in row, row)
+          "parts/after-the-report.md" in row and "name my shoots" in row and "mini sessions" in row
+          and "the home page's Name them" not in row, row)      # (her v35: the home card's link is the report; nothing says Name them)
     desc = core.split("---")[1] if core.startswith("---") else ""
     check("the core's description was not touched (still under its limit)", 0 < len(desc) < 1200 and "join" not in desc.lower())
 

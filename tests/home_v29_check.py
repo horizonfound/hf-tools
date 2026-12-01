@@ -182,7 +182,7 @@ def check_layout(w, home):
     import home_base
     bk = home_base.backups_html()
     case("the backups screen (Your backups. since her v31) no longer says Step 1 of your workflow, and has no empty eyebrow",
-         "Step 1 of your workflow" not in bk and "of your workflow" not in part(bk, "<body", "<script") and "b_eyebrow" not in home_base.WORDS and "eyebrow" not in part(bk, "<header class='head'>", "</header>") and "<h1>Your <em>backups.</em></h1>" in bk)
+         "Step 1 of your workflow" not in bk and "of your workflow" not in part(bk, "<body", "<script") and "b_eyebrow" not in home_base.WORDS and "eyebrow" not in part(bk, "<div class='head'>", "<div class='where'") and "<h1>Your <em>backups</em></h1>" in bk)   # (her v35 heading and markup)
     stale = []
     for p in sorted(SCRIPTS.glob("*.py")):
         for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
@@ -288,7 +288,7 @@ def check_browser(c, w):
     chrome_drive.wait_until(lambda: clicks(w)[before:] == ["posts", "posting", "backup"], 10, what="the press recorded")
     case("See all my backups, on the Back up a card card, opens the list, recorded as backup", c.js("location.pathname") == "/backups" and clicks(w)[before:] == ["posts", "posting", "backup"], clicks(w)[before:])
     case("... and that screen has no Step 1 of your workflow over its heading", "of your workflow" not in c.js("document.body.innerText") and c.js("document.querySelectorAll('.head .eyebrow').length") == 0
-         and c.js("document.querySelector('.head h1').textContent") == "Your backups.")
+         and c.js("document.querySelector('.head h1').textContent") == "Your backups")       # (her v35 heading: no full stop)
     home_page()
     c.js("window.__asked.length = 0")
     c.click("#s2")

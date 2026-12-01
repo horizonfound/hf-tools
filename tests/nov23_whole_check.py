@@ -10,7 +10,7 @@ Each lane was built against a stand-in for the others. This runs them as one, wi
              server (GET /backup-popup, POST /backup-start); the REAL job (backup_job.py) copying, sorting by time
              with nobody looking and making the second copy; the home card saying each true step; while it runs,
              a second Start, the chat's "backup now", Eject, a rename and a join are each refused in plain words;
-             Done with "Name them"; the Name your shoots page for THAT backup (the name the job gives is the name
+             Done with See the report (her v35: never "Name them"); the Name your shoots page for THAT backup (the name the job gives is the name
              the page takes), with no name made up for "Shoot 1" and the name typed before the backup said back;
              one shoot renamed from the page and two joined; the second copy takes the same folders and names
              each time; the report rebuilt, with a first look and no sneak peeks, no client note;
@@ -332,9 +332,9 @@ def whole_checks(work, port, chrome=False):
               and rec.get("second") == "LaCie" and rec.get("second_ok") is True and (rec.get("private") or {}).get("is_card") is True, str(rec)[:800])
         check("the name the job gives the backup is its records folder's name, settled beside the shoots",
               rec.get("backup") == records.name and records.parent == w.dest / ".studio" and (records / "settled.json").exists(), f"{rec.get('backup')} {records}")
-        check("Done on the card: checked, 'We found 3 shoots on your card', Name them, every step ticked, the card safe to format, never a path",
+        check("Done on the card: checked, 'We found 3 shoots on your card', See the report (her v35: the report is the one page after a backup), every step ticked, the card safe to format, never a path",
               v["head"] == "Done. Every photo checked." and v["checked"] is True and v["sub"] == "We found 3 shoots on your card"
-              and v["link"] == {"kind": "name", "words": "Name them"} and all(x["dn"] for x in v["steps"]) and len(v["steps"]) == 4
+              and v["link"] == {"kind": "report", "words": "See the report"} and all(x["dn"] for x in v["steps"]) and len(v["steps"]) == 4
               and v["safe_format"] is True and v["from_folder"] is False and v["backup"] == rec["backup"] and not v.get("second_bad") and no_path(w, v), str(v))
         check("the memory card is byte for byte what it was", t.card_snapshot(card) == before)
         sh = json.loads((records / "shoots.json").read_text(encoding="utf-8"))
@@ -361,12 +361,13 @@ def whole_checks(work, port, chrome=False):
         check("the three shoots are in Your backups, none in the editing queue",
               len([x for x in q.get("shoots", []) if x.get("status") == "waiting"]) == 0 and len(q.get("shoots", [])) == 3, str([(x.get("name"), x.get("status")) for x in q.get("shoots", [])]))
         home = w.http("GET", "/home")[1].decode("utf-8", "replace")
-        check("the home page after a reload: Done on the card with Name them as a button", "Done. Every photo checked." in home and "data-bk='name'>Name them</button>" in home)
+        check("the home page after a reload: Done on the card with See the report as a button (never Name them)",
+              "Done. Every photo checked." in home and "data-bk='report'>See the report</button>" in home and "Name them" not in home)
 
-        # ---- the Done card's Name them link opens lane C's page for THIS backup
+        # ---- the Name your shoots page still answers for THIS backup by its name (an old link; nothing leads to it since v35)
         name_q = "?backup=" + __import__("urllib.parse").parse.quote(v["backup"])
         code, raw = w.http("GET", "/name-shoots.html" + name_q)
-        check("Name them: /name-shoots.html?backup=<the job's backup> is there (200), by the very name the card sends", code == 200 and b"Name your" in raw, str(code))
+        check("/name-shoots.html?backup=<the job's backup> is there (200), by the very name the job gives", code == 200 and b"Name your" in raw, str(code))
         code, d = w.get("/name-shoots-data" + name_q)
         check("the page has the three shoots of that backup, and the safe line names both drives",
               code == 200 and d.get("ok") and d["backup"] == v["backup"] and [x["id"] for x in d["shoots"]] == ["s1", "s2", "s3"]
@@ -434,16 +435,18 @@ def chrome_checks(w, view, data):
     try:
         with chrome_drive.Chrome(work=str(w.base / "chrome"), size=(1280, 900)) as c:
             c.open(w.url("/home"))
-            c.wait_for("!!document.querySelector('#n1 button[data-bk=\"name\"]')", 20)
+            c.wait_for("!!document.querySelector('#n1 button[data-bk=\"report\"]')", 20)
             text = c.js("document.querySelector('#n1').innerText")
-            check("in the browser: the home card says Done. Every photo checked. · Name them", "Done. Every photo checked." in text and "Name them" in text, text)
-            c.js("document.querySelector('#n1 button[data-bk=\"name\"]').click()")
+            check("in the browser: the home card says Done. Every photo checked. · See the report (her v35: never Name them)",
+                  "Done. Every photo checked." in text and "See the report" in text and "Name them" not in text, text)
+            # (nothing on the home page leads to Name your shoots since her v35; the page is opened by its own address)
+            c.open(w.url("/name-shoots.html?backup=" + __import__("urllib.parse").parse.quote(view["backup"])))
             c.wait_for("location.pathname === '/name-shoots.html' && document.querySelectorAll('.nshoot').length === 3", 30)
             got = c.js("JSON.stringify({q: new URLSearchParams(location.search).get('backup'), boxes: [...document.querySelectorAll('.nshoot input')].map(i => i.value),"
                        " pv: [...document.querySelectorAll('.nshoot .pv')].map(e => e.textContent), typed: (document.getElementById('typed') || {}).textContent || '',"
                        " sub: document.getElementById('sub').textContent})")
             got = json.loads(got)
-            check("in the browser: Name them lands on Name your shoots for that backup", got["q"] == view["backup"], str(got))
+            check("in the browser: Name your shoots, by its own address, is that backup's", got["q"] == view["backup"], str(got))
             check("... three empty boxes, each with its real folder under it, and the typed name said back",
                   got["boxes"] == ["", "", ""] and got["pv"] == ["Folder: Shoot 1_06-04-26", "Folder: Shoot 2_06-04-26", "Folder: Shoot 3_06-04-26"]
                   and "Aurora" in got["typed"] and "We found 3 shoots on your card" in got["sub"], str(got))
