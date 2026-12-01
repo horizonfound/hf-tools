@@ -52,6 +52,16 @@ The rules (each has a check in tests/bring_older_designs_check.py):
     id there, never a path), and <kit>/.kit/brought-older-designs.json notes the id each one was given BEFORE the
     first file is written, so a run cut off part way is finished by the next under the same ids.
     (Templates: ~/.studio/brought-older-templates.json.)
+  * "Already brought" is never decided by the older file's NAME alone: the mark and the note also keep a hash of
+    what the older record held ("sha": its name and layout, not its time). The same file name holding something
+    else (changed on the older pages since, or another older folder's) comes over as one more (CHANGED_COMES_AGAIN).
+  * A list that is there and can't be read is never "no list": OUR numbered list cut short stops the whole shoot
+    (nothing is numbered again); HER list cut short stops the designs with photos, and name order is not offered.
+  * One odd older design (a hole in its blocks, a shape nobody foresaw) is that design's own "can't be brought".
+  * Nothing our own reader would refuse is written (_reads_here, before the file exists); a record with no usable
+    name lands under a name the designer keeps.
+  * `look` writes nothing at all: not the Studio File, not a content folder's name (see the top of the imports).
+  * --names-confirmed is a yes to ONE shoot's photo names: with more than one shoot leaning on it, bring stops.
 
 Exit 0: done, or nothing to do. 1: something could not be brought. 2: stop (no older folder, no such shoot).
 
@@ -59,8 +69,11 @@ Python 3.9, standard library only. Nothing here is Mac-only.
 """
 import argparse
 import contextlib
+import hashlib
 import io
+import json
 import os
+import unicodedata
 import sys
 import time
 from datetime import datetime
@@ -70,6 +83,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer  # noqa: E402
 this_computer.utf8_output()
+import studio_file        # noqa: E402
+import posts              # noqa: E402
+if __name__ == "__main__" and sys.argv[1:2] == ["look"]:
+    # `look` changes NOTHING, the Studio File included. Reading the Studio File can bring an older one up to date
+    # (studio_file.load: the folder naming) and finding the Assistant folder can rename a content folder still
+    # called by an earlier name (posts.home). Both are right for a command that does something; neither may happen
+    # in a look. So, in this process only, the two writers do nothing (what is read is still read the new way).
+    studio_file.save = lambda sf: None
+    posts.rename_exact = lambda h, old, new: None
 import arrange            # noqa: E402
 import bring_older as BO  # noqa: E402  (the reels' own: the older folder, the photo numbers, plain reading)
 import design             # noqa: E402
@@ -91,6 +113,13 @@ HARMLESS = {"z", "role", "id"}                  # block keys of hers ours has no
 #                                                 kept as the order, role marked the editing-queue list while it was filled
 TEST_STOP = "ASSISTANT_TEST_BRING_DESIGNS_STOP"  # tests only: stop dead at a named point, as a run cut off would
 OLDER_FILE = 200                                # letters of an older file's name that are kept in a note
+NO_NAME = {CAROUSEL: "Older carousel design", STORIES: "Older set of stories"}    # an older record with no usable name
+#                                                 and a file name that is not one either (a draft line of ours)
+ONE_YES_ONE_SHOOT = True                        # --names-confirmed is a yes to ONE shoot's photo names: with more than
+#                                                 one shoot leaning on name order, bring stops and asks for --shoot
+CHANGED_COMES_AGAIN = True                      # an older record brought before that is not the same now (changed on the
+#                                                 older pages since, or another older folder's under the same file name)
+#                                                 comes over as one more, beside the one brought. False: it is said, and left.
 
 WORD = {CAROUSEL: "Carousel design", STORIES: "Set of stories"}
 ONE = {CAROUSEL: ("slide", "slides"), STORIES: ("story", "stories")}
@@ -108,6 +137,11 @@ NAME_ORDER_NOT_PROOF = ("its photos are matched by name order only, which is not
                         "--names-confirmed")
 RECORD_TROUBLE = ("one of {what} here is there but can't be read right now (the drive, or a file cut short). It is "
                   "never taken for nothing and never written over, so none was brought")
+SHEET_TROUBLE = ("this shoot's own numbered list of photos here is there but can't be read right now (the drive, or a "
+                 "file cut short). It is never taken for \"no numbers yet\" and never written over (numbering the photos "
+                 "again could give them other numbers), so nothing was brought for this shoot")
+HER_LIST_TROUBLE = "the older page's list of this shoot's photos is there but can't be read as a list of photos"
+NOT_A_DESIGN = "the older record is not laid out as a design"
 WHY = {     # design.validate_state's short reasons, in plain words
     "shape": "the older record is not laid out as a design",
     "slides": "it has {n} {many}, and a {word} here holds {lo} to {hi}",
@@ -213,7 +247,7 @@ def _z_order(blocks):
     group in the order it was kept."""
     def key(item):
         i, b = item
-        z = b.get("z")
+        z = b.get("z") if isinstance(b, dict) else None      # a hole in her list (null) is weighed by _to_blocks
         return (0, z, i) if type(z) in (int, float) and z == z else (1, 0, i)
     return [b for _i, b in sorted(enumerate(blocks), key=key)]
 
@@ -292,6 +326,29 @@ def _checked(cand, kind, on_sheet, template=False):
     return clean, None
 
 
+def _sha(hers, body):
+    """A mark of what an older record HOLDS (its name and its layout; not its time, which the older page moved on
+    every open): two records under one file name are the same one only when this is the same. None when the
+    record is not one."""
+    if not isinstance(hers, dict):
+        return None
+    try:
+        return hashlib.sha1(json.dumps({"name": hers.get("name"), body: hers.get(body)}, sort_keys=True,
+                                       ensure_ascii=True).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _reads_here(d, kind, template=False):
+    """Would OUR reader (design.load_design, design._load_template) take this record exactly as it is? Asked before
+    anything is written: a file of ours that our own page can't open is never left on the drive."""
+    body = d.get("template" if template else "state")
+    clean, _why = design.validate_state(body, template=template, kind=kind)
+    return (clean is not None and clean == body and isinstance(d.get("name"), str) and design.clean_name(d["name"]) == d["name"]
+            and isinstance(d.get("id"), str) and bool(design.ID.fullmatch(d["id"]))
+            and (template or (type(d.get("rev")) is int and d["rev"] >= 0)))
+
+
 class Gone(Exception):
     """A design that can't come, in plain words."""
 
@@ -301,8 +358,20 @@ def plan_design(path, kind, numbers, doing, confirmed):
     "ask", "left": [plain lines], "rows": {her number: (file name, our number or None)}, "facts", "updated", "empty"}."""
     one, many = ONE[kind]
     p = {"ok": False, "why": "", "kind": kind, "file": _file_note(path), "her_id": nfc(Path(path).stem)[:OLDER_FILE],
-         "name": "", "state": None, "ask": "", "left": [], "rows": {}, "facts": [], "updated": None, "empty": 0, "here": None}
+         "name": "", "state": None, "ask": "", "left": [], "rows": {}, "facts": [], "updated": None, "empty": 0, "here": None,
+         "sha": None}
+    p["shown"] = p["her_id"]
+    try:
+        return _plan_design(p, path, kind, numbers, doing, confirmed)
+    except Exception:  # noqa: BLE001  (one older design in a shape nobody foresaw: that ONE is not brought, by name)
+        p.update(ok=False, why=NOT_A_DESIGN, state=None)
+        return p
+
+
+def _plan_design(p, path, kind, numbers, doing, confirmed):
+    one, many = ONE[kind]
     hers = read_json(path)
+    p["sha"] = _sha(hers, "state")
     if isinstance(hers, dict) and isinstance(hers.get("name"), str):
         p["name"] = design.clean_name(hers["name"]) or ""
     shown = p["name"] or p["her_id"]
@@ -381,8 +450,19 @@ def plan_template(path, kind):
     """One older template as ours would hold it. Reads only."""
     one, many = ONE[kind]
     p = {"ok": False, "why": "", "kind": kind, "file": _file_note(path), "her_id": nfc(Path(path).stem)[:OLDER_FILE], "name": "",
-         "template": None, "from": "", "left": [], "facts": [], "updated": None, "here": None}
+         "template": None, "from": "", "left": [], "facts": [], "updated": None, "here": None, "sha": None}
+    p["shown"] = p["her_id"]
+    try:
+        return _plan_template(p, path, kind)
+    except Exception:  # noqa: BLE001
+        p.update(ok=False, why="the older record is not laid out as a template", template=None)
+        return p
+
+
+def _plan_template(p, path, kind):
+    one, many = ONE[kind]
     hers = read_json(path)
+    p["sha"] = _sha(hers, "template")
     if isinstance(hers, dict) and isinstance(hers.get("name"), str):
         p["name"] = design.clean_name(hers["name"]) or ""
     p["shown"] = p["name"] or p["her_id"]
@@ -443,7 +523,10 @@ def plan_template(path, kind):
 def free_name(name, taken):
     """`name`, or with " (older)" after it when something here already has it. Never longer than a name may be."""
     taken = {kit_mod._fold(x) for x in taken}
-    if name and kit_mod._fold(name) not in taken:
+    name = design.clean_name(str(name or "")[:design.NAME_MAX]) or ""
+    if not name:
+        return ""
+    if kit_mod._fold(name) not in taken:
         return name
     for k in range(1, 200):
         tail = f" ({TAKEN_WORD})" if k == 1 else f" ({TAKEN_WORD} {k})"
@@ -482,7 +565,7 @@ def place(plans, folder, load, journal, key_of, here_names, most, what, prefix):
     it lands. Reads only (the journal is changed in memory; the caller writes it, and only when bringing).
     Returns (trouble: one of ours can't be read, changed: a note turned out to be behind, the records of ours read)."""
     ids, names = _ours_here(folder)
-    loaded, marks = [], {}
+    loaded, marks, readable = [], {}, set()
     trouble = False
     for i in sorted(ids):
         d = load(i)
@@ -490,27 +573,44 @@ def place(plans, folder, load, journal, key_of, here_names, most, what, prefix):
             trouble = True
             continue
         loaded.append(d)
+        readable.add(i)
         m = d.get(MARK)
-        if BO._is_ours(m):
-            marks.setdefault(m["file"], i)
+        if BO._is_ours(m):      # {older file name: [(the mark of what it held, our id)]}; a mark with none is from before
+            marks.setdefault(m["file"], []).append((m["sha"] if isinstance(m.get("sha"), str) else None, i))
     changed = False
     taken = [d["name"] for d in loaded] + list(here_names)
     given = set()
     count = len(ids)
     for p in plans:
-        p["here"], p["as"], p["as_id"] = None, "", ""
-        note = journal["items"].get(key_of(p))
-        if p["file"] in marks:
-            p["here"] = marks[p["file"]]
-        elif note and note["id"] in ids:
+        p["here"], p["as"], p["as_id"], p["again"] = None, "", "", False
+        # "Already brought" is never decided by the older FILE NAME alone (every shoot's first stories are
+        # "stories.json", in every older folder): the record must also HOLD what the one brought held.
+        sha, base = p.get("sha"), key_of(p)
+        mine = marks.get(p["file"], [])
+        same = [i for s, i in mine if s is None or (sha and s == sha)]
+        key, note = base, journal["items"].get(base)
+        if note and sha and isinstance(note.get("sha"), str) and note["sha"] != sha:
+            key = f"{base}#{sha[:12]}"          # the same file name, holding something else: its own line in the note
+            note = journal["items"].get(key)
+        p["key"] = key
+        if same:
+            p["here"] = same[0]
+        elif note and note["id"] in readable:
             p["here"] = note["id"]              # written by a run that was cut off, or its mark was lost: here all the same
+        p["again"] = not p["here"] and (bool(mine) or key != base)
         if p["here"]:
             if note is None or note.get("state") != "brought":
-                journal["items"][key_of(p)] = dict(note or {}, id=p["here"], state="brought",
-                                                   when=(note or {}).get("when") or design.now_iso())
+                journal["items"][key] = dict(note or {}, id=p["here"], state="brought",
+                                             when=(note or {}).get("when") or design.now_iso())
+                if sha:
+                    journal["items"][key].setdefault("sha", sha)
                 changed = True
             continue
         if not p["ok"]:
+            continue
+        if p["again"] and not CHANGED_COMES_AGAIN:
+            p.update(ok=False, why="an older record by this file name was brought before, and this one is not the same "
+                                   "(changed on the older pages since, or from another older folder)")
             continue
         if trouble:
             p.update(ok=False, why=RECORD_TROUBLE.format(what=what))
@@ -518,8 +618,10 @@ def place(plans, folder, load, journal, key_of, here_names, most, what, prefix):
         if count >= most:
             p.update(ok=False, why=f"there are already {most} here, which is as many as fit")
             continue
-        base = p["name"] or p.get("fallback") or ""
-        p["as"] = free_name(base, taken)
+        # the name it lands under is always one the designer keeps (clean_name): her own, else the older file's own
+        # name when that is a name, else a plain one
+        p["as"] = free_name(p["name"] or design.clean_name(str(p.get("fallback") or "")[:design.NAME_MAX])
+                            or NO_NAME[p["kind"]], taken)
         if not p["as"]:
             p.update(ok=False, why="no free name could be found for it here")
             continue
@@ -532,6 +634,29 @@ def place(plans, folder, load, journal, key_of, here_names, most, what, prefix):
 
 
 # ---------- one shoot ----------
+
+def _her_list_cut_short(old, shoot):
+    """Is the older page's own list of this shoot's photos THERE (in its folder's exact listing) and yet not
+    readable under any spelling of the shoot's name? (bring_older.Numbers reads a list it can't parse as no list.)"""
+    there = False
+    for form in dict.fromkeys((shoot, nfc(shoot), unicodedata.normalize("NFD", shoot))):
+        folder = old.joinpath(*BO.OLD_LISTS, hashlib.sha1(form.encode("utf-8")).hexdigest()[:12])
+        if "photos.json" in kit_mod._listing(folder):
+            if read_json(folder / "photos.json") is not None:
+                return False
+            there = True
+    return there
+
+
+def _our_list_cut_short(kit):
+    """Is this kit's numbered list (.kit/sheet.json) in the folder's listing and yet not a list we can read?"""
+    if "sheet.json" not in kit_mod._listing(kit / ".kit"):
+        return False
+    d = read_json(kit / ".kit" / "sheet.json")
+    if not isinstance(d, dict) or not isinstance(d.get("photos"), list):
+        return True
+    return bool(d["photos"]) and not arrange.sheet_rows(kit)
+
 
 class Shoot:
     def __init__(self, old, name, files, a, doing=False):
@@ -551,9 +676,15 @@ class Shoot:
         except (OSError, ValueError):
             oldest = every[0] if every else None
         n = self.numbers = BO.Numbers(self.old, self.name, kit, oldest, self.a.photos_unchanged)
+        if _her_list_cut_short(self.old, self.name):
+            # HER list is there and can't be read: that is not "there is no list", and name order is not offered
+            n.old_name, n.how, n.why_not, n.ask, n.by_name_order = {}, "", HER_LIST_TROUBLE, False, False
         n.why_not = n.why_not.replace("the older reel was", "its oldest design here was")
         n.how = n.how.replace("each reel's photo names", "each design's photo names")
         self.rec_kit = n.rec_kit
+        # OUR numbered list, there and not readable: never "no numbers yet" (numbering again from 1 would change what
+        # every pick and design of this shoot means). The whole shoot waits.
+        self.sheet_trouble = _our_list_cut_short(kit)
         self.journal = _journal(kit / ".kit" / JOURNAL)
         self.deep = None
         self.trouble = {}
@@ -576,6 +707,8 @@ class Shoot:
                 p["beside"] = len(theirs)
                 if self.deep and p["ok"] and not p["here"]:
                     p.update(ok=False, why=self.deep)
+                if self.sheet_trouble and p["ok"] and not p["here"]:
+                    p.update(ok=False, why=SHEET_TROUBLE)
             self.plans[kind] = plans
             self._times(kind, loaded, theirs)
 
@@ -602,7 +735,9 @@ class Shoot:
         say(f"  Post kit: \"{self.kit.name}\".")
         n = self.numbers
         uses = any(p["rows"] or (not p["ok"] and not p["here"]) for kind in KINDS for p in self.plans[kind])
-        if n.how:
+        if self.sheet_trouble:
+            pass                                    # each line below says why; nothing is said about numbering
+        elif n.how:
             say(f"  How the photo numbers were checked: {n.how}."
                 + (" Some photos in this shoot's Photos folder have no number here yet; bringing numbers them first "
                    "(shown below as they will be)." if n.some_new else
@@ -634,6 +769,10 @@ class Shoot:
                               f"and this one is under {'My designs' if kind == CAROUSEL else 'My story sets'}")
                 elif p.get("opens"):
                     where += "; the page opens on this one"
+                if p.get("again"):
+                    where += ("; an older record by this file name was brought before and this one is not the same "
+                              "(changed on the older pages since, or from another older folder), so it comes over as "
+                              "one more, beside the one brought before")
                 say(head + ("can be brought: " if not doing else "") + where + ". " + ", ".join(p["facts"]) + ". "
                     f"Not saved yet here: it can be changed, and {SAVE[kind]} makes a new set (nothing already in the "
                     f"{FOLDER[kind]} folder is touched).")
@@ -675,13 +814,13 @@ class Shoot:
                     return
                 kit_mod.hidden(kit)
                 for p in todo:                              # the note first: which id each one gets (names and ids only)
-                    self.journal["items"][f"{p['kind']}/{p['file']}"] = {"id": p["as_id"], "name": p["as"], "kind": p["kind"],
-                                                                         "state": "planned", "when": design.now_iso()}
+                    self.journal["items"][p["key"]] = {"id": p["as_id"], "name": p["as"], "kind": p["kind"], "sha": p["sha"],
+                                                       "state": "planned", "when": design.now_iso()}
                 arrange.write_whole(kit / ".kit" / JOURNAL, self.journal)
                 _stop_here("after-journal")
                 for k, p in enumerate(todo):
                     if self._write(p, rows, stamp):
-                        self.journal["items"][f"{p['kind']}/{p['file']}"]["state"] = "brought"
+                        self.journal["items"][p["key"]]["state"] = "brought"
                         self.brought += 1
                     else:
                         self.problems += 1
@@ -708,11 +847,15 @@ class Shoot:
         now = design.now_iso()
         d = {"v": 1, "id": p["as_id"], "name": p["as"], "rev": 0, "stamp": stamp, "names": design._names_for(clean, rows),
              "state": clean, "made": now, "made_by": MADE_BY, "updated": _when(p["updated"]) or now, "t": p["t"],
-             MARK: {"file": p["file"], "id": p["her_id"], "when": now}}
+             MARK: {"file": p["file"], "id": p["her_id"], "when": now, "sha": p["sha"]}}
         if p["ask"]:
             d["ask"] = p["ask"]
         if p["empty"]:
             d["dropped"] = p["empty"]
+        if not _reads_here(d, kind):                # before the file exists: our own page must be able to open it
+            say(f"  {WORD[kind]} \"{p['shown']}\" was not brought: its name or layout is not one this page keeps, so it "
+                "would not open here. Nothing was written for it.")
+            return False
         arrange.write_whole(path, d)
         back = design.load_design(kit, p["as_id"], kind)
         if back is None or back["state"] != clean:
@@ -772,6 +915,9 @@ class Templates:
                          + ("+ Add stories" if kind == STORIES else "+ New design") + ", for any shoot")
                 if p["as"] != p["name"]:
                     where += (f", called \"{p['as']}\" because \"{p['name']}\" is taken" if p["name"] else f", called \"{p['as']}\"")
+                if p.get("again"):
+                    where += ("; an older template by this file name was brought before and this one is not the same, "
+                              "so it comes over as one more")
                 say(head + ("can be brought: " if not doing else "") + where + ". " + ", ".join(p["facts"]) + ".")
                 for line in p["left"]:
                     say("      Not brought: " + line + ".")
@@ -796,8 +942,8 @@ class Templates:
             return
         folder = design.K(kind)["templates"]
         for p in todo:
-            self.journal["items"][f"{kind}/{p['file']}"] = {"id": p["as_id"], "name": p["as"], "kind": kind, "state": "planned",
-                                                            "when": design.now_iso()}
+            self.journal["items"][p["key"]] = {"id": p["as_id"], "name": p["as"], "kind": kind, "sha": p["sha"],
+                                               "state": "planned", "when": design.now_iso()}
         arrange.write_whole(self.path, self.journal)
         _stop_here("after-template-journal")
         for p in todo:
@@ -807,18 +953,41 @@ class Templates:
                 continue
             now = design.now_iso()
             t = {"v": 1, "id": p["as_id"], "name": p["as"], "from": p["from"], "made": _when(p["updated"]) or now,
-                 "made_by": MADE_BY, "template": p["template"], MARK: {"file": p["file"], "id": p["her_id"], "when": now}}
+                 "made_by": MADE_BY, "template": p["template"],
+                 MARK: {"file": p["file"], "id": p["her_id"], "when": now, "sha": p["sha"]}}
+            if not _reads_here(t, kind, template=True):
+                say(f"  Template \"{p['shown']}\" was not brought: its name or layout is not one this page keeps, so it "
+                    "would not open here. Nothing was written for it.")
+                self.problems += 1
+                continue
             arrange.write_whole(path, t)
             if design._load_template(p["as_id"], kind) is None:
                 say(f"  Template \"{p['shown']}\" could not be read back after it was written. Tell Horizon Found; nothing else was changed.")
                 self.problems += 1
                 continue
-            self.journal["items"][f"{kind}/{p['file']}"]["state"] = "brought"
+            self.journal["items"][p["key"]]["state"] = "brought"
             self.brought += 1
         arrange.write_whole(self.path, self.journal)
 
 
 # ---------- the commands ----------
+
+def _lean_on_name_order(old, found, a):
+    """The shoots (their folder names) with a design still to bring whose photos would be matched by name order
+    only. Reads only."""
+    out = []
+    for name in sorted(found, key=lambda s: nfc(s).casefold()):
+        s = Shoot(old, name, found[name], a, False)
+        if s.kit is None:
+            continue
+        try:
+            s.plan()
+        except Exception:  # noqa: BLE001  (said, shoot by shoot, by the run itself)
+            continue
+        if s.numbers.by_name_order and any(p["rows"] and not p["here"] for kind in KINDS for p in s.plans[kind]):
+            out.append(name)
+    return out
+
 
 def run(a, doing):
     old, why = BO.old_folder(a.old)
@@ -837,6 +1006,14 @@ def run(a, doing):
     if not found and not any(tfiles.values()):
         say("There are no older carousel designs, sets of stories or templates in that folder. Nothing to bring.")
         return 0
+    if doing and ONE_YES_ONE_SHOOT and getattr(a, "names_confirmed", False):
+        lean = _lean_on_name_order(old, found, a)
+        if len(lean) > 1:
+            say(f"STOP: --names-confirmed is their yes to ONE shoot's photo names, and {len(lean)} shoots here would lean on "
+                "it (" + ", ".join(f"\"{x}\"" for x in lean) + "). For each one: read its names back from `look --shoot "
+                "\"<its name>\" --photos-unchanged`, and bring it by itself with --shoot on their yes to those names. "
+                "Nothing was changed.")
+            return 2
     say(("Bringing the older carousel designs and sets of stories into their post kits." if doing else
          "Looking only: nothing is changed. This is what bringing the older carousel designs and sets of stories over would do.")
         + f" The older records, in \"{old.name}\" in \"{old.parent.name}\", are only read.")

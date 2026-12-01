@@ -35,6 +35,12 @@ What it holds:
   no path         nothing written holds the older folder's path
   the older       unchanged byte for byte at the end
   records
+  the review      (Nov 30) our own numbered list cut short stops the shoot and nothing is numbered again; a hole in
+                  one design's blocks stops that ONE design; "already brought" needs the record to HOLD the same, not
+                  only carry the same file name (changed since, another older folder); her list cut short is never
+                  "no list"; a record with no usable name lands under one our page can open, and nothing our reader
+                  would refuse is ever written; look writes nothing, the Studio File and a content folder's name
+                  included; one --names-confirmed never covers two shoots
   instructions    the part and the table row name the command, look first, bring on their yes
 
 Nothing here touches the real ~/.studio, a real kit, a drive or a window: a scratch folder only.
@@ -79,8 +85,8 @@ def check(name, ok, detail=""):
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else f"   [{str(detail)[:1200]}]"), flush=True)
 
 
-def run(*args, stop=None):
-    env = dict(os.environ)
+def run(*args, stop=None, env=None):
+    env = dict(os.environ, **(env or {}))
     if stop:
         env[STOP] = stop
     r = subprocess.run([sys.executable, str(SCRIPTS / "bring_older_designs.py"), *args], capture_output=True, encoding="utf-8",
@@ -641,6 +647,177 @@ try:
     check("the older records are unchanged, byte for byte, and nothing was added beside them",
           not changed(OLD_BEFORE, tree(OLD)) and not changed(OLD2_BEFORE, tree(OLD2)), changed(OLD_BEFORE, tree(OLD)))
 
+    # ================= the review's fixes (Nov 30) =================
+    # --- our own numbered list, there but cut short: never "no numbers yet" ---
+    SHEETCUT = "2026-03-01 Sheetcut"
+    names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+    sheetcut = make_kit(SHEETCUT, names, sheet=[(2, "a.jpg"), (5, "b.jpg"), (7, "c.jpg"), (9, "d.jpg")])
+    old_list(SHEETCUT, names)
+    hers(SHEETCUT, "carousel", "dsheetcut0001", "sheet cut", [P(1, 3, 0, 0, 1080, 1350, 1)], slides=1)
+    hers(SHEETCUT, "carousel", "dsheetcutword", "sheet cut words", [T(1, "words", 80, 80, 1)], slides=1)
+    whole = (sheetcut / ".kit" / "sheet.json").read_text(encoding="utf-8")
+    (sheetcut / ".kit" / "sheet.json").write_text(whole[:len(whole) // 2], encoding="utf-8")
+    mine = tree(sheetcut)
+    code, out = run("look", "--shoot", "Sheetcut")
+    check("our numbered list cut short: look says it can't be read, and never \"no numbers here yet\"",
+          code == 1 and out.count("numbered list of photos here is there but can't be read right now") == 2 and "no numbers here yet" not in out
+          and "can be brought" not in out, (code, out[-600:]))
+    code, out = run("bring", "--shoot", "Sheetcut")
+    check("...and bring numbers nothing again and writes nothing in that shoot (the cut list is as it was)",
+          code == 1 and not [k for k in changed(mine, tree(sheetcut)) if not k.endswith("design.lock")] and "Done: 0 brought" in out
+          and (sheetcut / ".kit" / "sheet.json").read_text(encoding="utf-8") == whole[:len(whole) // 2], (code, changed(mine, tree(sheetcut)), out[-300:]))
+
+    # --- a hole in one design's list of blocks stops that ONE design ---
+    HOLE = "2026-03-02 Hole"
+    names = ["o1.jpg", "o2.jpg"]
+    hole = make_kit(HOLE, names, sheet=plain(names))
+    old_list(HOLE, names)
+    hers(HOLE, "carousel", "dholegood0001", "beside the hole", [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1)
+    hers(HOLE, "carousel", "dholenull0001", "a hole in it", [P(1, 2, 0, 0, 1080, 1350, 1), None], slides=1)
+    hers(HOLE, "carousel", "dholelist0001", "a list in it", [[1, 2]], slides=1)
+    hers(HOLE, "stories", "stories", "Hole stories", [P(1, 1, 0, 0, 1080, 1920, 1)], slides=1)
+    code, out = run("bring", "--shoot", "Hole")
+    check("a block that is null, or a list: that design is refused by name with the reason, and the good ones beside it come",
+          code == 1 and sorted(brought(hole)) == ["dholegood0001.json"] and len(brought(hole, "stories")) == 1
+          and "neither a photo frame nor a text box" in line_of(out, "\"a hole in it\": can't be brought")
+          and "neither a photo frame nor a text box" in line_of(out, "\"a list in it\": can't be brought") and "make sense of" not in out, (code, out[-700:]))
+    keep = getattr(BD, "_plan_design", None)
+
+    def boom(*a, **k):
+        raise AttributeError("a shape nobody foresaw")
+    BD._plan_design = boom
+    try:
+        pp = BD.plan_design(OLD / "designs" / HOLE / "dholegood0001.json", "carousel", s.numbers, False, False) if keep else {}
+    finally:
+        BD._plan_design = keep
+    check("...and a shape nobody foresaw in one design is that design's own \"can't be brought\", never the shoot's",
+          pp.get("ok") is False and pp.get("why") == BD.NOT_A_DESIGN and pp.get("shown") == "dholegood0001", pp)
+
+    # --- "already brought" is what the record HOLDS, not only its file name ---
+    AGAIN = "2026-03-03 Again"
+    names = ["g1.jpg", "g2.jpg"]
+    again = make_kit(AGAIN, names, sheet=plain(names))
+    old_list(AGAIN, names)
+    sfile = hers(AGAIN, "stories", "stories", "Again stories", [P(1, 1, 0, 0, 1080, 1920, 1)], slides=1, updated=1794000000.0)
+    hers(AGAIN, "carousel", "dagaincarous1", "Again carousel", [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1)
+    run("bring", "--shoot", "Again")
+    first = dict(ours(again, "stories"))
+    hers(AGAIN, "stories", "stories", "Again stories", [P(1, 1, 0, 0, 1080, 1920, 1)], slides=1, updated=1794999999.0)
+    code, out = run("look", "--shoot", "Again")
+    check("the same older record saved again with only its time moved on is still already brought",
+          code == 0 and "\"Again stories\": already brought" in out and "everything there is here already" in out, (code, out[-400:]))
+    hers(AGAIN, "stories", "stories", "Again stories", [P(1, 1, 0, 0, 1080, 1920, 1), P(2, 2, 1080, 0, 1080, 1920, 2), T(3, "more", 80, 80, 3)],
+         slides=2, updated=1794999999.0)
+    code, out = run("look", "--shoot", "Again")
+    ln = line_of(out, "Set of stories \"Again stories\"")
+    check("an older record changed after it was brought is NOT told as already brought: it can come, as one more, under \"(older)\"",
+          code == 0 and "can be brought" in ln and "not the same" in ln and "one more" in ln and "\"Again stories (older)\"" in ln
+          and "\"Again carousel\": already brought" in out, (code, out[-700:]))
+    code, out = run("bring", "--shoot", "Again")
+    now = ours(again, "stories")
+    newer = [r for f, r in now.items() if f not in first]
+    check("...bring adds it beside the one brought before, which is byte for byte as it was; a third run brings nothing",
+          code == 0 and len(now) == 2 and all(now[f] == first[f] for f in first) and len(newer) == 1 and newer[0]["state"]["slides"] == 2
+          and newer[0]["name"] == "Again stories (older)" and newer[0]["brought_from"].get("sha") != next(iter(first.values()))["brought_from"].get("sha")
+          and "Done: 0 brought." in run("bring", "--shoot", "Again")[1] and len(ours(again, "stories")) == 2, (code, list(now), out[-300:]))
+    OLD3 = TMP / "an older folder on another drive"
+    hers(AGAIN, "stories", "stories", "Second drive stories", [P(1, 2, 0, 0, 1080, 1920, 1)], slides=1, old=OLD3)
+    shutil.copyfile(OLD / "designs" / AGAIN / "dagaincarous1.json", (OLD3 / "designs" / AGAIN).mkdir(parents=True) or OLD3 / "designs" / AGAIN / "dagaincarous1.json")
+    old_list(AGAIN, names, old=OLD3)
+    code, out = run("look", "--from", str(OLD3))
+    check("another older folder: its stories.json holding something else can be brought; the design that is the very same one is already brought",
+          code == 0 and "can be brought" in line_of(out, "\"Second drive stories\"") and "\"Again carousel\": already brought" in out, (code, out[-600:]))
+    code, out = run("bring", "--from", str(OLD3))
+    check("...and it comes, a third set beside the two", code == 0 and len(ours(again, "stories")) == 3 and len(ours(again)) == 1
+          and any(r["name"] == "Second drive stories" for r in ours(again, "stories").values()), (code, out[-300:]))
+
+    # --- HER list of photos, there but cut short: never "there is no list" ---
+    HERLIST = "2026-03-04 Herlist"
+    herlist = make_kit(HERLIST, ["Z.jpg", "a.jpg", "b.jpg"], sheet=plain(["Z.jpg", "a.jpg", "b.jpg"]))
+    cutlist = OLD / "cache" / "photos" / hashlib.sha1(HERLIST.encode("utf-8")).hexdigest()[:12] / "photos.json"
+    cutlist.parent.mkdir(parents=True)
+    cutlist.write_text('[{"n": 1, "file": "b.jpg"}, {"n": 2, "file": "a.j', encoding="utf-8")     # her 1 is b.jpg; name order would say Z.jpg
+    hers(HERLIST, "carousel", "dherlist00001", "her list cut", [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1)
+    code, out = run("look", "--shoot", "Herlist")
+    check("her list cut short: \"is there but can't be read\", and the name-order question is NOT offered",
+          "is there but can't be read as a list of photos" in out and "did you ever add photos" not in out and "isn't there" not in out, out[-600:])
+    code, out = run("bring", "--shoot", "Herlist", "--photos-unchanged", "--names-confirmed")
+    check("...and --photos-unchanged --names-confirmed brings nothing by name order past it", code == 1 and not ours(herlist)
+          and "is there but can't be read as a list of photos" in out, (code, list(ours(herlist)), out[-400:]))
+
+    # --- a record with no usable name: nothing our own page can't open is ever written ---
+    NONAME = "2026-03-05 Noname"
+    names = ["n1.jpg", "n2.jpg"]
+    noname = make_kit(NONAME, names, sheet=plain(names))
+    old_list(NONAME, names)
+    long_id = "x" * 95
+    hers(NONAME, "carousel", long_id, None, [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1, updated=1794000300.0)
+    hers(NONAME, "carousel", "dnonamegood01", "Noname good", [P(1, 2, 0, 0, 1080, 1350, 1)], slides=1, updated=1794000200.0)
+    code, out = run("bring", "--shoot", "Noname")
+    lst = design.list_designs(noname)
+    check("an older record with no name and a file name too long for one: brought under a name the designer keeps, and our page reads it",
+          code == 0 and len(lst) == 2 == design.count_designs(noname) and sorted(d["name"] for d in lst) == ["Noname good", "x" * design.NAME_MAX]
+          and "read back" not in out, (code, [d["name"] for d in lst], design.count_designs(noname), out[-400:]))
+    hers(NONAME, "carousel", "dnonamelater1", "Noname later", [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1)
+    code, out = run("bring", "--shoot", "Noname")
+    check("...and the shoot is not jammed: a later older design still comes", code == 0 and len(design.list_designs(noname)) == 3, (code, out[-400:]))
+    hers(NONAME, "carousel", "dnonamewrite1", "Noname write", [P(1, 1, 0, 0, 1080, 1350, 1)], slides=1)
+    s = BD.Shoot(OLD, NONAME, BD.old_shoots(OLD)[NONAME], A, True)
+    s.plan()
+    p = next(x for x in s.plans["carousel"] if x["her_id"] == "dnonamewrite1")
+    p["as"] = "y" * 95                                           # a name our reader refuses, however it got here
+    listing = sorted(os.listdir(noname / ".kit" / "designs"))
+    wrote = s._write(p, arrange.sheet_rows(noname), arrange.sheet_stamp(noname))
+    check("a record our own reader would refuse is never written (checked before the file exists)",
+          wrote is False and sorted(os.listdir(noname / ".kit" / "designs")) == listing, (wrote, sorted(os.listdir(noname / ".kit" / "designs"))))
+    bad_id = "dunreadable0001"
+    (noname / ".kit" / "designs" / f"{bad_id}.json").write_text('{"id": "dunreadable0001", "name": "cut sh', encoding="utf-8")
+    note_path = noname / ".kit" / "brought-older-designs.json"
+    note_keep = note_path.read_text(encoding="utf-8")
+    note = read(note_path)
+    note["items"]["carousel/dnonamewrite1.json"] = {"id": bad_id, "name": "Noname write", "kind": "carousel", "state": "brought", "when": "2026-11-30T10:00:00"}
+    write(note_path, note)
+    code, out = run("look", "--shoot", "Noname")
+    ln = line_of(out, "\"Noname write\"")
+    check("a note that points at a file of ours that can't be read is never told as \"already brought\"",
+          "already brought" not in ln and "can't be read right now" in ln, ln or out[-400:])
+    (noname / ".kit" / "designs" / f"{bad_id}.json").unlink()   # the test's own files
+    note_path.write_text(note_keep, encoding="utf-8")
+
+    # --- look changes nothing: the Studio File and a content folder's name included ---
+    TMP2 = TMP / "second computer"
+    STUDIO2, HOME2 = TMP2 / "studio", TMP2 / "The Assistant"
+    LOOKY = "2026-03-06 Looky"
+    k2 = HOME2 / "Your content" / LOOKY
+    for d in (".kit", "Photos"):
+        (k2 / d).mkdir(parents=True)
+    jpeg(k2 / "Photos" / "l1.jpg")
+    write(k2 / ".kit" / "kit.json", {"name": "Looky", "folder": LOOKY})
+    write(k2 / ".kit" / "sheet.json", {"folder": str(k2 / "Photos"), "photos": [{"n": 1, "file": str(k2 / "Photos" / "l1.jpg"), "w": 1200, "h": 1800, "way": "tall"}]})
+    write(STUDIO2 / "studio.json", {"posts": {"home": str(HOME2)}, "naming": {"folder_pattern": "{date} {shoot}", "date_format": "%Y-%m-%d", "photos": "shoot"}})
+    write(HOME2 / ".studio" / "designs" / LOOKY / "dlooky0000001.json", {"id": "dlooky0000001", "name": "Looky one", "updated": 1794000000.0,
+                                                                        "state": {"slides": 1, "bg": "#ffffff", "blocks": [T(1, "words", 80, 80, 1)]}})
+    b2 = tree(TMP2)
+    code, out = run("look", env={"STUDIO_HOME": str(STUDIO2)})
+    check("look with a Studio File whose naming is a version behind, and a content folder under its earlier name: not one byte changes, and no name",
+          code in (0, 1) and "Looking only: nothing is changed" in out and not changed(b2, tree(TMP2)) and os.listdir(HOME2) and "Your content" in os.listdir(HOME2)
+          and sorted(os.listdir(STUDIO2)) == ["studio.json"], (code, changed(b2, tree(TMP2)), os.listdir(HOME2), os.listdir(STUDIO2), out[-300:]))
+
+    # --- one yes to the photo names is for ONE shoot ---
+    yes = {}
+    for tag in ("YesA", "YesB"):
+        nm = f"2026-03-07 {tag}"
+        names = [f"IMG_{i:04d}.jpg" for i in (1, 2, 3)]
+        yes[tag] = make_kit(nm, names, sheet=plain(names))
+        hers(nm, "carousel", "dyesphoto0001", f"{tag} photos", [P(1, 2, 0, 0, 1080, 1350, 1)], slides=1)
+    mine = {t: tree(k) for t, k in yes.items()}
+    code, out = run("bring", "--shoot", "Yes", "--photos-unchanged", "--names-confirmed")
+    check("--names-confirmed over two shoots that would both lean on name order: STOP, exit 2, both named, nothing changed",
+          code == 2 and out.startswith("STOP:") and "ONE shoot" in out and "YesA" in out and "YesB" in out
+          and not any(changed(mine[t], tree(k)) for t, k in yes.items()), (code, out[-500:]))
+    code, out = run("bring", "--shoot", "YesA", "--photos-unchanged", "--names-confirmed")
+    check("...and one shoot by itself comes; the other, whose names nobody heard, does not", code == 0 and len(brought(yes["YesA"])) == 1 and not ours(yes["YesB"]), (code, out[-300:]))
+
     # ================= the instructions =================
     skill = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager"
     part = (skill / "parts" / "post-kit.md").read_text(encoding="utf-8")
@@ -654,6 +831,8 @@ try:
           all(w in sec for w in ("file name", "(older)", "empty", "not saved yet", "--names-confirmed", "Save slides", "template")), sec)
     row = next((ln for ln in core.splitlines() if "bring_older_designs.py" in ln), "")
     check("the core's table has a row for it that points at the part", "bring my old stories and carousels over" in row and "parts/post-kit.md" in row and row.startswith("|"), row)
+    check("the part: one yes is one shoot, a cut list (hers, ours) is said as it is, and a changed one comes as one more",
+          all(w in sec for w in ("One yes is for one shoot", "is there but can't be read\":", "numbered list of photos here is there but can't be read", "one more")), sec[-900:])
     check("where-things-live names the note and the mark", "brought-older-designs.json" in where and "brought-older-templates.json" in where and "bring_older_designs.py" in where, "")
     for name, text in (("the part", sec), ("the row", row)):
         low = text.lower()
