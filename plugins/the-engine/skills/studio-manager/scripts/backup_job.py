@@ -205,7 +205,7 @@ def is_card(source):
 def ensure_naming():
     """A very first backup started from a page has no Studio File yet, so no folder naming is on file, and the
     shoots would be filed with no date at all. The naming every new backup gets (studio_file.OFFERED[0]:
-    "Aurora_11-22-26", photos named for the shoot) is written then, exactly as the chat's first backup writes it.
+    "Aurora_11-22-26"; photos keep the camera's own names) is written then, exactly as the chat's first backup writes it.
     A naming already on file is never touched. The drive is NOT saved here: the page that started the backup
     does that, when Start is pressed."""
     import studio_file
@@ -215,7 +215,7 @@ def ensure_naming():
         return False
     n.update(studio_file.OFFERED[0])
     n.pop("example", None)
-    n.setdefault("file_names", "shoot")
+    n.setdefault("file_names", studio_file.FILE_NAMES_DEFAULT)
     studio_file.save(sf)
     return True
 
@@ -504,6 +504,19 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False, with_reco
         if before.get("state") == "problem" and old.get("name") and old.get("date") \
                 and backup_lock._same(old.get("source"), source) and backup_lock._same(old.get("dest"), dest):
             private["resume"] = {"name": old["name"], "date": old["date"]}
+        # Back up the next card, pressed on a backup's report just before (v35): this backup goes on that report too
+        # (next_card.py; the note is taken here, by the one backup that uses it). Never for a Try again's own resume.
+        try:
+            import next_card
+            # (only by a memory card: a folder backed up meanwhile is not "card 2" of anything, and the note waits
+            # for the card it was pressed for. Review of Dec 1: a folder was linked and its page said "both cards".)
+            nxt = next_card.take() if private["is_card"] else None
+            if nxt:
+                private["with"] = nxt["with"]
+        except Exception:  # noqa: BLE001  (a note that cannot be read never stops a backup)
+            pass
+        if not private.get("with") and old.get("with") and private.get("resume"):
+            private["with"] = old["with"]          # the same backup carried on: it still belongs with that report
         rec = blank(state="running", step="copying", card=card_words(source), drive=drive, folders=folders,
                     second=(place_words(second)[0] if second else None), started=now(), private=private)
         write(rec)
@@ -574,6 +587,8 @@ class Job:
                "--name", self.p["name"], "--date", self.p["date"], "--by-time", "--no-second"]
         if self.p.get("shoot_name"):
             cmd += ["--shoot-name", self.p["shoot_name"]]
+        if self.p.get("with"):
+            cmd += ["--with", self.p["with"]]     # one report for both cards (night.py links them; photos stay put)
         if self.p.get("again"):
             cmd += ["--again"]
         if self.p.get("as_folder"):

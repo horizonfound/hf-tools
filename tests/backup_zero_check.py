@@ -102,8 +102,8 @@ def one_drive(work, copies):
     s = sf(home) if (home / "studio.json").exists() else {}
     n, d = s.get("naming", {}), s.get("drives", {})
     check("the Studio File now has the drive", same(d.get("session", ""), drive), str(d))
-    check("folders named for the shoot then the date (Aurora_11-22-26), photos named for the shoot",
-          n.get("folder_pattern") == "{shoot}_{date}" and n.get("date_format") == "%m-%d-%y" and n.get("file_names") == "shoot"
+    check("folders named for the shoot then the date (Aurora_11-22-26), photos keep the camera's own names (v35)",
+          n.get("folder_pattern") == "{shoot}_{date}" and n.get("date_format") == "%m-%d-%y" and n.get("file_names") == "original"
           and n.get("since"), str(n))
     check("no second copy", not d.get("second"), str(d))
     check("and one note saying it was chosen by itself",

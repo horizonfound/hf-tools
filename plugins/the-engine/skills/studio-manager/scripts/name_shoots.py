@@ -523,7 +523,7 @@ def facts(studio):
     groups = {g["id"]: g for g in (_json(studio / "groups.json", {}) or {}).get("groups") or [] if isinstance(g, dict) and g.get("id")}
     names = _json(studio / "names.json", {}) or {}
     naming = studio_file.load().get("naming", {}) or {}
-    keep_names = naming.get("file_names", "shoot") == "original"
+    keep_names = True   # since version 12 a folder rename never renames photos (rename_shoot.FOLDER_RENAMES_FILES)
     where = where_words(root)
     if st.get("safe") is True:
         second = None

@@ -54,7 +54,6 @@ Most of the time a photographer sits down with finished photos, not a card. The 
 
 **Archive** is in a card's ⋯ menu, and **Put it back** in the menu of an archived kit under "See archived". It is only a list of names: nothing is moved or deleted, and everything in the kit still opens. There is no chat command for it; point them at the menu.
 
-## A single post: one video with no shoot
 ## A single post: one thing with no shoot
 
 **Since Dec 1 (Nicole's v35) single posts live in ONE standing post kit called Single posts**, made with **+ Single post** or `new_kit_box.py single` (`parts/photos-in.md`, "Single posts"): each single post is its own reel, talking reel, carousel design or set of stories in that kit, found again on the Single posts page (`/single-posts`), and its pages show only its own photos and videos. Its pages work on the kit by its name, "Single posts" (`reel_page.py show "Single posts" --reel "<the reel's name>"`, `talking_rec.py ... --reel`, the posting queue, where its reels are "Single posts reel · <name>"); to open one, the page's card is the way (it makes that single post's reel the open one). + Add photos on its reel page, its designer or its talking page adds to THAT single post. Never start a reel or a design in it from the chat (`reel_page.py reels --new`, `design.py`): a piece there that is no single post's shows on no page; `new_kit_box.py single` is the one way. Never offer to rename or tidy the Single posts folder, and never run `kit.py sheet` to "get it ready".

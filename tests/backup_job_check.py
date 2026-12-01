@@ -469,9 +469,9 @@ def job_checks(work):
           folders == ["Shoot 1_06-04-26", "Shoot 2_06-04-26", "Shoot 3_06-04-26"], str(folders))
     counts = [len(list((dest / f).glob("*.JPG"))) for f in folders]
     check("... holding 9, 4 and 6 photos", counts == [9, 4, 6], str(counts))
-    check("the day folder is gone (settled), and the photos are named for the placeholder with the camera's name kept",
+    check("the day folder is gone (settled), and the photos keep the camera's own names (v35)",
           not [p for p in dest.iterdir() if "card" in p.name and p.is_dir() and not p.name.startswith(".")]
-          and (dest / "Shoot 1_06-04-26" / "Shoot_0001_IMG_4471.JPG").is_file(), str(sorted(x.name for x in (dest / "Shoot 1_06-04-26").iterdir())[:3]))
+          and (dest / "Shoot 1_06-04-26" / "IMG_4471.JPG").is_file(), str(sorted(x.name for x in (dest / "Shoot 1_06-04-26").iterdir())[:3]))
     index = json.loads((records / "index.json").read_text(encoding="utf-8"))
     manifest = json.loads((records / "manifest.json").read_text(encoding="utf-8"))
     check("every photo on the drive is byte for byte the card's", t.photos_match(dest, index, card))
@@ -482,18 +482,16 @@ def job_checks(work):
     check("shoots.json: decided by time, each a placeholder", shoots["decided_by"] == "the backup, by time" and all(s.get("placeholder") for s in shoots["shoots"]))
     told = json.loads((records / "told.json").read_text(encoding="utf-8"))["text"] if (records / "told.json").exists() else ""
     check("the shoot name typed in the popup is not used (three shoots) and is kept for the naming afterwards", "Garcia" in told and "Garcia" not in " ".join(folders), told)
-    picks = json.loads((records / "sneak-peeks.json").read_text(encoding="utf-8"))
-    per = {s: [p for p in picks["picks"] if p["shoot"] == s] for s in ("s1", "s2", "s3")}
-    check("six first-look photos per shoot (four in the shoot of four), chosen by the backup itself, never by Claude",
-          [len(v) for v in per.values()] == [6, 4, 6] and picks["picked_by"] == "the backup, by time", str({k: len(v) for k, v in per.items()}))
-    check("... each with its picture for the report", len(list((records / "sneak-peeks").glob("*.jpg"))) == 16)
+    # (v35: a page-started backup no longer chooses first-look photos at all; night.BY_TIME_PICKS puts them back)
+    check("no first-look photos are chosen for a page-started backup any more: no picks and no pages for them in the records",
+          not (records / "sneak-peeks.json").exists() and not (records / "sneak-peeks").exists() and not (records / "peek-sheets.json").exists())
     sidecars = [p for p in dest.rglob("*") if p.suffix.lower() == ".xmp"]
     check("no keyword is written beside any photo (no sidecar anywhere on the drive)", not sidecars, str(sidecars))
     report = (records / "report.html").read_text(encoding="utf-8")
     import re
     seen = re.sub(r"<(style|script)[^>]*>.*?</\1>", "", report, flags=re.S)
-    check("the report: 'A first look at your shoot.' under the six, and nothing about sneak peeks, Lightroom or a note to a client",
-          seen.count("A first look at your shoot.") >= 3 and not re.search(r"sneak peek|Lightroom|note to (my|your) client|Write a note", seen, re.I),
+    check("the report: no first-look line any more (v35), and nothing about sneak peeks, Lightroom or a note to a client",
+          "A first look at your shoot." not in seen and "Pick again" not in seen and not re.search(r"sneak peek|Lightroom|note to (my|your) client|Write a note", seen, re.I),
           str(re.findall(r".{40}(?:sneak peek|Lightroom|Write a note).{40}", seen, re.I | re.S)[:3]))
     check("no note to a client anywhere in the records", not (records / "notes").exists())
     check("a CARD's report still says the card is safe to format, and its records say it was a card",
@@ -533,8 +531,8 @@ def job_checks(work):
     card_at(card3, [(D4.replace(month=7, hour=11), 5)], first_number=7001)
     code, got = start(env, card3, dest, "--shoot-name", "The Johnson Family")
     r4 = wait(env)
-    check("a card with ONE shoot and a name typed in the popup: the folder and the photos take it",
-          r4.get("state") == "done" and (dest / "The Johnson Family_07-04-26" / "Johnson_0001_IMG_7001.JPG").is_file(),
+    check("a card with ONE shoot and a name typed in the popup: the folder takes it, the photos keep the camera's names (v35)",
+          r4.get("state") == "done" and (dest / "The Johnson Family_07-04-26" / "IMG_7001.JPG").is_file(),
           str(sorted(p.name for p in dest.iterdir())))
     return base, home, env, dest
 

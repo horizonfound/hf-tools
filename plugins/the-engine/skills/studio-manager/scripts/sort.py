@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The sorter: arrange the verified copy on their drive into one folder per
-shoot, with every photo named for the shoot and its original filename kept
-inside the new one, in shooting order. Rule 1 in code:
+shoot. Since version 12 (Nicole, v35) every photo keeps the name the camera gave
+it; a photographer who asked for shoot names in the chat still gets each photo
+named for the shoot with its original filename kept inside the new one, in
+shooting order. Two photos of one shoot that carry the same camera name (two
+cameras, a counter that went round) never land on one name: the later one gets
+"-2" before its ending (IMG_0001-2.CR2), and the log says so. Rule 1 in code:
 
   - the card is never changed; this only ever works on the copy
   - it refuses to run unless backup.py verified every file and saw no problems
@@ -87,6 +91,37 @@ def prefix_for(name):
     return (words[0][:40] if words else "Shoot")
 
 
+CLASH_MARK = "-"     # IMG_0001.CR2 and another camera's IMG_0001.CR2 in one shoot: the later one is IMG_0001-2.CR2
+
+
+def name_key(name):
+    """A name as a drive that ignores capital letters, and spells an accent either way, would compare it."""
+    import unicodedata
+    return unicodedata.normalize("NFC", str(name)).casefold()
+
+
+class Stems:
+    """Who has which name in each folder of a plan, for photos that keep the camera's own names. A photo, the
+    other kind of the same frame (its JPEG beside its RAW) and its sidecar share one stem and are one owner: they
+    keep the same stem together. A different photo that would take a stem that is owned gets the next free one:
+    IMG_0001, IMG_0001-2, IMG_0001-3. Nothing is looked up on the drive here; the plan is checked against the
+    drive afterwards (check_plan), as ever."""
+
+    def __init__(self):
+        self.owner = {}
+
+    def take(self, folder, stem, owner):
+        """The stem this owner gets in this folder, and whether it had to change."""
+        folder = Path(folder).as_posix()
+        k = 1
+        while True:
+            cand = stem if k == 1 else f"{stem}{CLASH_MARK}{k}"
+            had = self.owner.setdefault((name_key(folder), name_key(cand)), owner)
+            if had == owner:
+                return cand, k > 1
+            k += 1
+
+
 def sha256_of(path, chunk=4 * 1024 * 1024):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -161,7 +196,27 @@ def new_places(session, plan):
             + [(f, False, True) for f in kept] + [(d, True, True) for d in sorted({f.parent for f in kept})])
 
 
-def make_plan(session, studio):
+def started_as(session, before):
+    """How an earlier sort that never finished was naming this backup's photos, when it had already moved some:
+    True for the camera's own names, False for shoot names, None when there is nothing to carry on (no such
+    log, or not one file moved). A sort is finished the way it was started: the Studio File may say something
+    else by now (the one-time switch to camera names, or `set --file-names`), and a plan made from today's
+    setting would look for the moved photos under names they were never given, call them missing, and stop for
+    good with the backup never sorted (review of Dec 1). The log is written only now and then while files move,
+    so "moved" is read from the drive itself: the file is at the place the log planned and gone from its old."""
+    moves = [m for m in (before or {}).get("moves") or [] if m.get("from") and m.get("to")]
+    if not any(not (session / m["from"]).exists() and (session / m["to"]).exists() for m in moves):
+        return None
+    if before.get("file_names") in ("camera", "shoot"):
+        return before["file_names"] == "camera"
+    # a log from before this was written down: a shoot-named photo is <First word>_<NNNN>_<the camera's name>
+    for m in moves:
+        if Path(m["from"]).suffix.lower() != ".xmp":
+            return not re.match(r"^.+_\d{4}_" + re.escape(Path(m["from"]).name) + "$", Path(m["to"]).name)
+    return None
+
+
+def make_plan(session, studio, as_started=None):
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
     groups = {g["id"]: g for g in load(studio, "groups.json")["groups"]}
@@ -176,12 +231,13 @@ def make_plan(session, studio):
                  f"{len(manifest.get('problems') or [])} problems). Nothing sorted.")
 
     by_file = {p["file"]: p for p in index["photos"]}
-    # their naming, from the Studio File: how folders are named, and whether photos keep their frame names
+    # their naming, from the Studio File: how folders are named, and whether photos keep the camera's own names
+    # (they do, unless the photographer asked for shoot names in the chat)
     naming = studio_file.load().get("naming", {})
-    keep_names = naming.get("file_names", "shoot") == "original"
+    keep_names = studio_file.camera_names(naming) if as_started is None else as_started
     # a photo the sorter already placed carries its original path; it is never planned again
     already = sum(1 for p in index["photos"] if p.get("original"))
-    moves, used_dest = [], set()
+    moves, used_dest, stems, planned_from = [], set(), Stems(), set()
     for s in shoots:
         name = (names.get(s["id"]) or s.get("suggested") or s["id"]).strip()
         photos = sorted((by_file[f] for g in s["groups"] for f in groups[g]["files"]
@@ -202,29 +258,37 @@ def make_plan(session, studio):
             placed = [(Path(folder), n, p) for n, p in enumerate(photos, 1)]
         for into, n, p in placed:
             src = Path(p["file"])
-            new_name = src.name if keep_names else f"{prefix}_{n:04d}_{src.name}"
-            dest = into / new_name
-            cands = [(src, dest)]
-            # the sidecar travels with its photo, same new stem
+            clash = False
+            if keep_names:
+                # the camera's own name; a second photo of this shoot with the same name (another camera, a
+                # counter that went round) takes the next free one, and its sidecar goes with it
+                stem, clash = stems.take(into, src.stem, src.with_suffix("").as_posix())
+                namer = lambda f, stem=stem: stem + f.suffix  # noqa: E731
+            else:
+                namer = lambda f, n=n: f"{prefix}_{n:04d}_{f.name}"  # noqa: E731
+            cands = [(src, into / namer(src))]
+            # the sidecar travels with its photo, same new stem (once: a RAW and its JPEG share one sidecar)
             for sc in (src.with_suffix(".xmp"), src.with_suffix(".XMP")):
-                if sc.as_posix() in files:
-                    cands.append((sc, into / (sc.name if keep_names else f"{prefix}_{n:04d}_{sc.name}")))
+                if sc.as_posix() in files and not (keep_names and sc.as_posix() in planned_from):
+                    cands.append((sc, into / namer(sc)))
             for a, b in cands:
-                if text_key(b) in used_dest:
-                    sys.exit(f"STOP: two files would land on {b}. Nothing sorted."
-                             + (" (Two frames share a name; naming photos for the shoot would keep them apart.)" if keep_names else ""))
+                key = name_key(b.as_posix()) if keep_names else text_key(b)
+                if key in used_dest:
+                    sys.exit(f"STOP: two files would land on {b}. Nothing sorted.")
                 rec = files.get(a.as_posix())
                 if not rec or not rec.get("sha256"):
                     # no verified record means we could not prove the move safe afterwards: refuse
                     sys.exit(f"STOP: {a} has no verified record in the backup manifest. Nothing sorted.")
-                used_dest.add(text_key(b))
+                used_dest.add(key)
+                planned_from.add(a.as_posix())
                 moves.append({"from": a.as_posix(), "to": b.as_posix(), "shoot": s["id"], "name": name,
-                              "sha256": rec["sha256"], "size": rec.get("size")})
+                              "sha256": rec["sha256"], "size": rec.get("size"), **({"same_name": True} if clash else {})})
     planned = {m["from"] for m in moves}
     # untouched: files still sitting at their card path (housekeeping, undated), not the ones already sorted
     untouched = [k for k in files if k not in planned and (session / k).exists()]
     return {"session": manifest.get("session"), "planned": datetime.now().isoformat(timespec="seconds"),
-            "moves": moves, "already_sorted": already, "untouched": untouched}
+            "moves": moves, "already_sorted": already, "untouched": untouched,
+            "file_names": "camera" if keep_names else "shoot"}
 
 
 def check_plan(session, plan):
@@ -343,7 +407,11 @@ def main():
     session = Path(a.session).expanduser().resolve()
     studio = session / "_studio"
 
-    plan = make_plan(session, studio)
+    as_started = started_as(session, earlier_stop(studio / "sort-log.json"))
+    plan = make_plan(session, studio, as_started)
+    if as_started is not None and as_started != studio_file.camera_names(studio_file.load().get("naming", {})):
+        say("  (finishing a sort that was cut off: its photos keep the kind of name that sort was already giving them, "
+            + ("the camera's own" if as_started else "the shoot's name with the camera's inside") + ")")
     carried = carried_over(session, studio, plan, studio / "sort-log.json")
     if carried:
         plan["moves"] = carried + plan["moves"]
@@ -364,6 +432,10 @@ def main():
     first = next((m for m in plan["moves"] if not m.get("already")), None)
     if first:
         say(f"  e.g. {first['from']}  ->  {first['to']}")
+    twins = [m for m in plan["moves"] if m.get("same_name") and Path(m["from"]).suffix.lower() != ".xmp"]
+    if twins:
+        say(f"  {len(twins)} photo{'s' if len(twins) != 1 else ''} had the same camera name as another photo of the same shoot: "
+            f"{'each keeps' if len(twins) != 1 else 'it keeps'} its name with {CLASH_MARK}2 at the end (e.g. {Path(twins[0]['to']).name}); nothing was written over")
     if problems:
         say("\nSTOP, nothing moved:")
         for p in problems[:20]:
@@ -385,7 +457,7 @@ def main():
         if m.get("already") and (m["from"], m["to"], m["sha256"]) in proved:
             m["ident"] = proved[(m["from"], m["to"], m["sha256"])]
     log = {"session": plan["session"], "started": datetime.now().isoformat(timespec="seconds"),
-           "moves": plan["moves"], "done": 0, "verified": 0, "problems": []}
+           "moves": plan["moves"], "done": 0, "verified": 0, "problems": [], "file_names": plan["file_names"]}
     if before.get("stopped"):
         log["stopped_before"] = before["stopped"]
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
@@ -413,6 +485,8 @@ def main():
                 break
             m["moved"] = True
             log["done"] += 1
+            if log["done"] == 3:
+                _stop_for_tests("after-three-moves")
             if log["done"] % 200 == 0:
                 log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
                 say(f"  {log['done']} of {len(plan['moves'])} moved")

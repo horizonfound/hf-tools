@@ -57,7 +57,8 @@ HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 JOB_FILE = HOME / "backup-job.json"
 
 GET_ROUTES = ("/backup-popup", "/backup-job", "/backup-report")
-POST_ROUTES = ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again")
+POST_ROUTES = ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again",
+               "/backup-next-off")      # v35: "Not the same shoot" under the next-card line (next_card.py)
 POST_CAP = 6000                 # a folder's path as names, a few hundred bytes; never more
 LIST_MAX = 400                  # folders shown in one listing
 SCAN_MAX = 6000                 # entries looked at in one folder before it says "there are more"
@@ -257,10 +258,27 @@ def W(key):
     return WORDS[key] if key in WORDS else OUR_WORDS[key]
 
 
+def next_card_name():
+    """The backup the next card will go on the same report as (Back up the next card, pressed on that backup's
+    report: next_card.py), by the name a page shows; None when no such press is waiting."""
+    try:
+        import next_card
+        got = next_card.pending()
+        return got["name"] if got else None
+    except Exception:  # noqa: BLE001  (a note that cannot be read is simply not shown, and not used)
+        return None
+
+
 def page_words():
     """Every word the page's script draws, with the computer's own words filled in."""
     out = dict(WORDS)
     out.update(OUR_WORDS)
+    try:    # v35: the one line the box says when the next card belongs with a backup's report (next_card.OUR_WORDS, ours)
+        import next_card
+        out.update({"next_line": next_card.OUR_WORDS["box_line"], "next_off": next_card.OUR_WORDS["box_off"],
+                    "next_off_done": next_card.OUR_WORDS["box_off_done"]})
+    except Exception:  # noqa: BLE001
+        pass
     for k in ("this_computer", "on_computer"):
         out[k] = out[k].format(computer=this_computer.COMPUTER)
     out["pick_window"] = out["pick_window"].format(files=this_computer.FILES_APP)
@@ -901,7 +919,8 @@ def state():
     rows = drive_rows()
     return {"ok": True, "card": {"name": card["name"], "files": card["files"]} if card else None,
             "drives": [{"d": i, "name": str(r["name"]), "free": free_words(int(r.get("free_gb") or 0))} for i, r in enumerate(rows)],
-            "saved": saved, "first": saved is None, "naming": naming_now(), "recent": recent_backups(), "job": job_view()}
+            "saved": saved, "first": saved is None, "naming": naming_now(), "recent": recent_backups(), "job": job_view(),
+            "next_card": next_card_name()}
 
 
 # ---------------------------------------------------------------- Start the backup
@@ -1113,6 +1132,13 @@ def handle_post(handler, path, query):
                 if set(body) != {"d", "name", "path", "new"}:
                     raise Refused(arrange.NOT_UNDERSTOOD, 400)
                 return _send(handler, new_folder(body["d"], body["name"], body["path"], body["new"]))
+            if path == "/backup-next-off":
+                # "Not the same shoot": the card about to be backed up gets a report of its own (the note is emptied)
+                if body:
+                    raise Refused(arrange.NOT_UNDERSTOOD, 400)
+                import next_card
+                next_card.clear()
+                return _send(handler, {"ok": True, "words": next_card.OUR_WORDS["box_off_done"]})
             if path == "/backup-naming":
                 import studio_file
                 if set(body) != {"offered"} or type(body["offered"]) is not int or not 1 <= body["offered"] <= len(studio_file.OFFERED):
@@ -1362,6 +1388,11 @@ const BK = (function(){
     cardT.id = 'bkCard'; driveT.id = 'bkDrive';
     flow.append(cardT, arr, driveT); top.append(flow);
     if (run) { if (job.second) top.append(rich(el('p', 'bkdest'), BW.second_run, {drive: job.second})); top.append(prog()); return; }
+    // v35: Back up the next card was pressed on a backup's report: this card goes on that report too, said here,
+    // with a way to say it is not the same shoot
+    if (S.next_card && BW.next_line) { const np = el('p', 'bknote', fill(BW.next_line, {name: S.next_card})); np.id = 'bkNext';
+      const nb = btn('lk', BW.next_off, 'bkNextOff'); nb.onclick = async () => { const d = await post('/backup-next-off', {}); if (d && d.ok) { S.next_card = null; MSG = d.words || ''; } else MSG = (d && d.words) || BW.didnt_work; draw(); };
+      np.append(' ', nb); top.append(np); }
     if (dn) {
       // how the shoot folders are named, with Change; the optional name; the second copy (asked each time)
       const inside = dn.folders.length ? dn.folders[dn.folders.length - 1] : (dn.computer ? 'Shoots' : dn.drive), nm = S.naming || {ways: []};
