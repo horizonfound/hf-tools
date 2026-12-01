@@ -192,8 +192,9 @@ def the_instructions():
                   "never move or rename anything by hand", "Shoots from two different backups can't be joined yet",
                   "Taking a joined shoot apart again is not built", "Take it out of your queue first"):
         check(f"it says: {words[:60]}", words in sec, words)
-    check("it never tells the Assistant to say the photos keep their own names to someone whose photos take the shoot's name",
-          "Never say \"your photos keep their own names\" to anyone else" in sec)
+    # (v35: naming a shoot names its folder for everyone, so the page's "your photos keep their own names" is true for all)
+    check("it says naming a shoot names its folder and the photos keep their names, with File names for the files",
+          "Naming a shoot names its FOLDER" in sec and "Only the folders get these names. Your photos keep their own names." in sec and "File names on the report" in sec)
     check("no 'your assistant', no 'Claude', no em dash in the section", "your assistant" not in sec.lower() and "Claude" not in sec and "—" not in sec)
     row = next((ln for ln in core.splitlines() if "join the two beach shoots" in ln), "")
     check("the core's table sends naming and joining to that section",
@@ -585,7 +586,7 @@ def the_page(work, shot=None):
                   and c.js("document.querySelector('.nshoot .pv').textContent") == "Folder: Shoot 1_06-04-26")
             check("Save the names and Do it later side by side, the true note under them",
                   c.js("document.getElementById('save').textContent") == "Save the names" and c.js("document.getElementById('later').textContent") == "Do it later"
-                  and "start with the first word of that name" in c.js("document.querySelector('.note').textContent"))
+                  and c.js("document.querySelector('.note').textContent") == "Only the folders get these names. Your photos keep their own names.")
             c.click("#name-s1")
             c.type_text("Aurora")
             check("the folder name updates as they type, in their pattern, with the photos' own date",
