@@ -556,7 +556,8 @@ def check_page(c, s):
     known.write_text(address, encoding="utf-8")
     c.click("#dlist .acard .pnote .choose")
     c.wait_for("location.pathname === '/make-posts'", 10)
-    case("Choose the photos myself lands on the page server's post kits screen (/make-posts)", c.js("location.href") == "http://127.0.0.1:%d/make-posts" % (s.port0 + 15), c.js("location.href"))
+    case("Choose the photos myself lands on the page server's post kits screen (/make-posts#new since v35: the + New post kit box already open)",
+         c.js("location.href") == "http://127.0.0.1:%d/make-posts#new" % (s.port0 + 15), c.js("location.href"))
     c.open(s.url() + "#stored")
     c.wait_for("document.querySelector('#stored').open", 10)
     case("#stored opens Archived (\"show my archived shoots\"); Delivered stays closed", c.js("document.querySelector('#stored').open && !document.querySelector('#delivered').open"))
