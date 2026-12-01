@@ -208,13 +208,12 @@ def check_page(w, home):
     case("no serif, no em dash, never Claude, nothing from the internet", "Fraunces" not in page and "serif" not in page.replace("sans-serif", "") and "—" not in page
          and "claude" not in page.lower() and "https://" not in page and "http://" not in page and "<link" not in page)
     case("none of her test-only lines (Preview of a look, Trying ideas, samples links)", not re.search(r"Preview of a look|Trying ideas|samples\.html|try 1|home=test|8790|8799", page))
-    # (Dec 1, her v35: Your backups wears the home look too, by her screenshots and Dustin's say, from the SAME one
-    # block, home.HOME_LOOK, never a copy of it. The post kits screen is another lane's.)
+    # (Dec 1, her v35: Your backups and the post kits page wear the home look too, by her screenshots and Dustin's
+    # say, each from the SAME one block, home.HOME_LOOK, never a copy of it.)
     other = home_base.make_posts_html()
     theirs = home_base.backups_html()
-    case("the look is one block: the post kits screen keeps look.py's, and Your backups (v35) wears home.HOME_LOOK itself, not a copy",
-         "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other
-         and theirs.count(home.HOME_LOOK) == 1 and theirs.count("--accent:#D9603A") == 1)
+    case("the look is one block: Your backups and the post kits page (v35) wear home.HOME_LOOK itself, not a copy",
+         home.HOME_LOOK in other and theirs.count(home.HOME_LOOK) == 1 and theirs.count("--accent:#D9603A") == 1)
     # no post kits: grey placeholders
     with Kits(w):
         f0 = home.facts()
@@ -222,7 +221,7 @@ def check_page(w, home):
     d0 = json.loads(part(p0, "id='facts'>", "</script>"))
     case("a brand-new Assistant (no post kits, no sample photos): the hello and the tiles are grey placeholders with nothing to load; Post kits still opens the post kits screen, which says how to make one",
          d0 == {"hello_photos": [], "tiles": [], "samples": None} and p0.count("class='tl'") == 4 and "id='kitsTile' href='/make-posts'" in p0 and "--placeholder:#D3CDC4" in p0
-         and "Select the folder with your finished photos" in home_base.make_posts_html(), d0)
+         and "+ Make my first post kit" in home_base.make_posts_html(), d0)
     case("... and the hello still says hello", f0.get("hello") is None or len(flat(part(p0, "<h2", "</h2>"))) >= 1)
     # a tile's press, for the chat (Nov 22): left out of pending; the hello stage counts it as posts started
     jp = home.JOURNEY

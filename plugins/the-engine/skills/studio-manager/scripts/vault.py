@@ -266,7 +266,7 @@ def members(vault_kit=None):
         sheet = d / ".kit" / "sheet.json"
         rows = _rows(sheet)
         day = rec.get("date") if isinstance(rec.get("date"), str) else ""
-        out.append({"folder": d.name, "name": str(rec.get("name") or d.name), "date": day, "photos": len(rows),
+        out.append({"folder": d.name, "name": posts.shown_name(rec, d.name), "date": day, "photos": len(rows),
                     "listed": sheet.is_file(), "path": d})
     out.sort(key=lambda m: (m["date"], m["folder"]), reverse=True)
     return out
@@ -1298,7 +1298,7 @@ def catalog(kit, photos=True, clips=True, with_out=False):
     is_v = rec.get(MARK) is True
     want_clips = clips
     shoots, photo_list, clips = [], [], []
-    groups = rows_by_group(kit) if is_v else [{"group": "kit", "kit": kit.name, "name": str(rec.get("name") or kit.name),
+    groups = rows_by_group(kit) if is_v else [{"group": "kit", "kit": kit.name, "name": posts.shown_name(rec, kit.name),
                                                "date": rec.get("date") if isinstance(rec.get("date"), str) else "",
                                                "rows": _rows(kit / ".kit" / "sheet.json")}]
     seen = {}
@@ -1319,7 +1319,7 @@ def catalog(kit, photos=True, clips=True, with_out=False):
             seen[g["kit"]]["tagged"] = tagged
     # the clips: the kit's own reels, and for the vault every shoot's reels too (a shoot with clips and no photos
     # on the list is still a shoot here)
-    homes = [(OWN if is_v else kit.name, "added" if is_v else "kit", kit, "" if is_v else str(rec.get("name") or kit.name), "")]
+    homes = [(OWN if is_v else kit.name, "added" if is_v else "kit", kit, "" if is_v else posts.shown_name(rec, kit.name), "")]
     clips_out = (_state(kit)["out"].get("clips") or {}) if is_v else {}
     if is_v:
         homes += [(m["folder"], "kit", m["path"], m["name"], m["date"]) for m in members(kit)]

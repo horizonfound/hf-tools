@@ -2430,7 +2430,7 @@ def shoots_for_page(open_kit=None):
             continue
         if kit_mod.is_single(rec):
             continue                    # a single post (v33: one video, no photos) is not a shoot to lay out
-        out.append({"kit": k.name, "name": rec.get("name") or k.name, "photos": len(arrange.sheet_rows(k)),
+        out.append({"kit": k.name, "name": posts.shown_name(rec, k.name), "photos": len(arrange.sheet_rows(k)),
                     "designs": count_worked_on(k), "story_designs": count_worked_on(k, STORIES),
                     "open": open_kit is not None and k.name == open_kit.name})
     out.sort(key=lambda s: s["kit"], reverse=True)          # folders start with the date: newest first
