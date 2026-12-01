@@ -927,7 +927,9 @@ def run_view(root):
     root = Path(root)
     forms = set()
     for p in (root, root.resolve()):
-        for f in (str(p), p.as_posix(), p.as_uri()):     # as_uri: a page's link to a folder (file:///...%20...)
+        crumbs = " › ".join(part for part in p.parts if part not in ("/", "\\") and not part.endswith(":\\"))
+        for f in (str(p), p.as_posix(), p.as_uri(), crumbs):  # as_uri: a page's link to a folder (file:///...%20...);
+            # crumbs: the report's "Users › me › drive" line since v35, with no slashes to find the path by
             forms.update((f, json.dumps(f)[1:-1], html.escape(f), html.escape(json.dumps(f)[1:-1])))
     forms = sorted(forms, key=len, reverse=True)
     flags = re.IGNORECASE if tc.WINDOWS else 0          # a PC's paths ignore upper and lower case
