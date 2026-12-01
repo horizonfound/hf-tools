@@ -1668,6 +1668,8 @@ def _job_line(res, n):
         return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
+    if res.get("why") == "vault" and res.get("detail"):
+        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud
     photos = res.get("photos") or []
     if res.get("why") in ("photo", "make") and photos:
         if res.get("detail"):   # a PC only: kit.rebuild_carousel names the real reason (pictures.why_not); never set on a Mac

@@ -1503,6 +1503,15 @@ def _rebuild_carousel(kit, nums=None, say_status=None, sure=True):
         finished += 1
     _clear_making(kit, sure)
     rec = load_rec(kit)
+    if is_vault(rec):
+        # My vault (v35): a photo the vault only POINTS at is copied in now that it is used (vault.use; twice copies
+        # nothing); one that can't be used as it is right now (its drive away, in iCloud, changed, gone) is a problem
+        # in plain words ("why": "vault", "detail": the line), and the Carousel folder is left as it was
+        import vault
+        order = list(nums if nums is not None else (rec.get("picks") or {}).get("carousel") or [])
+        got = vault.use(kit, [n for n in order if type(n) is int])
+        if not got["ok"]:
+            return dict(out, state="problem", why="vault", detail=got["words"], photos=[x["n"] for x in got["stuck"] if type(x.get("n")) is int])
     plan = carousel_plan(kit, rec, nums)
     if not plan.get("ok"):
         return dict(out, state="problem", why=plan.get("why"), photos=plan.get("photos") or [])
@@ -1622,6 +1631,8 @@ def carousel_trouble(res):
         return f"(could not make the carousel slides: {res.get('detail') or 'pictures cannot be made on this computer yet.'} The Carousel folder was left as it was.)"
     if why == "sheet":
         return "(could not make the carousel slides: the numbered list can't be read. The Carousel folder was left as it was.)"
+    if why == "vault":                          # My vault (v35): a pointed photo that can't be used as it is right now
+        return f"(could not make the carousel slides: {res.get('detail') or 'a photo the vault points at cannot be used right now.'} The Carousel folder was left as it was.)"
     if why == "busy":
         return "(the carousel's slides are being changed by something else right now. Nothing was changed; try again in a moment.)"
     if why == "write":
@@ -1649,11 +1660,23 @@ def build(kit):
     if not picks:
         say("STOP: no picks yet (kit.py picks).")
         return 2
-    by_n = numbered(kit)
-    made = {}
     # the reel cover: 9:16 from the cover pick (or the first reel pick), plus what the grid will show of it
     cover_n = picks.get("cover") or (picks.get("reel") or [None])[:1]
     cover_n = cover_n[0] if isinstance(cover_n, list) else cover_n
+    if is_vault(rec):
+        # My vault (v35): every picked photo the vault only POINTS at gets its full, checked copy first (vault.use;
+        # twice copies nothing); one that can't be used as it is right now stops everything in plain words, and no
+        # piece is made from another file in its place (review of v12: a changed original became a slide).
+        import vault
+        wanted = [n for key in ("carousel", "singles", "stories", "reel") for n in (picks.get(key) or []) if type(n) is int]
+        if type(cover_n) is int:
+            wanted.append(cover_n)
+        got = vault.use(kit, sorted(set(wanted)))
+        if not got["ok"]:
+            say(f"STOP: {got['words']} Nothing was made.")
+            return 2
+    by_n = numbered(kit)
+    made = {}
     # Before anything is made or moved (both only ever stop a PC; a Mac always has its own sips and no length
     # limit): a way to make pictures at all, and no piece whose full address would be longer than a PC allows
     # (the carousel's slides are checked on their own road, in rebuild_carousel).

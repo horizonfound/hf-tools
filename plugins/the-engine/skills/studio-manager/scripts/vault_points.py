@@ -11,7 +11,9 @@ Adding a photo or a video to the vault writes ONE line in the vault's own record
         "drive": {"name", "shown", "id", "rel"} | null          (how its drive is known again; null: this computer's own disk),
         "added": when,
         "copying": the name a full copy is being made under      (written BEFORE the first byte is copied),
+        "copying_sha": the hash the copy must have                (so a file of their own under that name is told apart),
         "copied": the name of the full copy in the vault's own Photos (or Footage) folder, "sha256": its hash,
+        "shared": true when that copy is a photo of the vault's own that already held the same bytes (it keeps its own number),
         "vname": a video's name on the vault's reel page}}}
     vault-points.prev.json           the version before, kept at every write
 
@@ -113,6 +115,9 @@ OUR_WORDS = {
     "stopped": "Adding stopped before it finished. Nothing is lost and nothing was moved; add the same folder again to finish.",
     "cant_read_points": ("I can't read your vault's record of the files it points to right now, so nothing was changed. "
                          "Try again in a moment. If it keeps happening, tell the Assistant."),
+    "damaged_points": ("Your vault's record of the files it points to is damaged, and there is no earlier copy of it to fall "
+                       "back on, so nothing was changed: none of those photos was dropped from your vault. The damaged "
+                       "file is left where it is. Tell the Assistant."),
 }
 
 
@@ -196,17 +201,41 @@ def load(vault_kit):
     return pts
 
 
-def readable(vault_kit):
-    """False only when the record is THERE and can't be read right now (a drive hiccup, a refusal), so a list
-    made now would drop every pointed photo. No record at all is readable: nothing is pointed at. A damaged one
-    reads as the version before (load)."""
+def why_unreadable(vault_kit):
+    """The plain words when the record is there and a list made now would drop every pointed photo, else None:
+    it can't be read right now (a drive hiccup, a refusal), or it is damaged and there is no version before to
+    fall back on ("can't read it" is never "it is empty"). No record at all is fine: nothing is pointed at. A
+    damaged one with a version before reads as that version (load, _for_write)."""
+    hid = Path(vault_kit) / ".kit"
     try:
-        (Path(vault_kit) / ".kit" / POINTS).read_bytes()
+        raw = (hid / POINTS).read_bytes()
     except FileNotFoundError:
-        return True
+        return None
     except OSError:
-        return False
-    return True
+        return OUR_WORDS["cant_read_points"]
+    if _record(raw) is not None:
+        return None
+    try:
+        before = (hid / PREV).read_bytes()
+    except FileNotFoundError:
+        return OUR_WORDS["damaged_points"]
+    except OSError:
+        return OUR_WORDS["cant_read_points"]
+    return None if _record(before) is not None else OUR_WORDS["damaged_points"]
+
+
+def readable(vault_kit):
+    """True when a list made now would not drop a pointed photo (why_unreadable says why not)."""
+    return why_unreadable(vault_kit) is None
+
+
+def _record(raw):
+    """The record in these bytes (a dict), or None when they are not one."""
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return None
+    return d if isinstance(d, dict) else None
 
 
 def _read_json(p):
@@ -220,7 +249,9 @@ def _read_json(p):
 def _for_write(vault_kit):
     """The points for whoever is about to WRITE them, under the lock. There and not readable this moment: Trouble,
     nothing is written ("can't read it" is never "it is empty", or every pointed photo would drop off the list).
-    Damaged: the version before is used, and the damaged file is kept beside it under a dated name."""
+    Damaged: the version before is used, and the damaged file is kept beside it under a dated name. Damaged with
+    no version before that reads as a record: Trouble too, and the damaged file is left as it is (a first add of
+    hundreds of files is one save, so there may be no version before; "empty" would lose every one of them)."""
     V = _vault()
     hid = Path(vault_kit) / ".kit"
     f = hid / POINTS
@@ -230,18 +261,17 @@ def _for_write(vault_kit):
         return {}
     except OSError:
         raise V.Trouble(OUR_WORDS["cant_read_points"])
-    try:
-        d = json.loads(raw.decode("utf-8"))
-        if isinstance(d, dict):
-            return {k: dict(v) for k, v in _clean(d).items()}
-    except (ValueError, UnicodeDecodeError):
-        pass
+    d = _record(raw)
+    if d is not None:
+        return {k: dict(v) for k, v in _clean(d).items()}
     try:
         before_raw = (hid / PREV).read_bytes()
     except FileNotFoundError:
-        before_raw = None
+        raise V.Trouble(OUR_WORDS["damaged_points"])
     except OSError:
         raise V.Trouble(OUR_WORDS["cant_read_points"])
+    if _record(before_raw) is None:
+        raise V.Trouble(OUR_WORDS["damaged_points"])
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     try:
         tmp = hid / f".vault-points.damaged-{stamp}.tmp"
@@ -253,11 +283,7 @@ def _for_write(vault_kit):
             tmp.unlink()                        # our own scratch copy
     except OSError:
         pass
-    try:
-        before = json.loads(before_raw.decode("utf-8")) if before_raw is not None else {}
-    except (ValueError, UnicodeDecodeError):
-        before = {}
-    return {k: dict(v) for k, v in _clean(before).items()}
+    return {k: dict(v) for k, v in _clean(_record(before_raw)).items()}
 
 
 def _save(vault_kit, pts):
@@ -466,14 +492,27 @@ def photos(vault_kit):
 
 
 def copy_names(vault_kit, what):
-    """The names in the vault's own Photos (or Footage) folder that are a pointed item's full copy, done or being
-    made, folded: those files are the pointed item's, never a second photo of the vault's own."""
+    """The names in the vault's own Photos (or Footage) folder that are a pointed item's full copy, MADE by the
+    vault, folded: those files are the pointed item's, never a second photo of the vault's own. Never a file of the
+    vault's own that happened to hold the same bytes already (`shared`: it keeps its own number), and a copy being
+    made (`copying`) only when the file under that name is the one being made (its hash is the one written down
+    before the first byte): a file of their own put there under the same name is theirs."""
     out = set()
+    folder = Path(vault_kit) / ("Photos" if what == "photo" else "Footage")
+    V = _vault()
     for p in load(vault_kit).values():
-        if p["what"] == what:
-            for k in ("copied", "copying"):
-                if isinstance(p.get(k), str) and p[k]:
-                    out.add(_fold(p[k]))
+        if p["what"] != what:
+            continue
+        if isinstance(p.get("copied"), str) and p["copied"] and not p.get("shared"):
+            out.add(_fold(p["copied"]))
+        name, want = p.get("copying"), p.get("copying_sha")
+        if isinstance(name, str) and name and isinstance(want, str) and want:
+            try:
+                f = folder / name
+                if f.is_file() and not f.is_symlink() and V._sha(f) == want:
+                    out.add(_fold(name))
+            except OSError:
+                pass
     return out
 
 
@@ -624,17 +663,13 @@ def point(paths, vault_kit=None, progress=None, left=None):
                         res["there"] += 1       # the very same photo is in the vault already, from its shoot's post kit
                         continue
                     if key[0] in own_photos:
-                        exact = own_photos[key[0]]
-                        try:
-                            f = vault_kit / "Photos" / exact
-                            if f.stat().st_size == size:
-                                if exact not in own_seen:
-                                    own_seen[exact] = V._sha(f)
-                                if own_seen[exact] == want:
-                                    res["there"] += 1       # a photo the vault COPIED in an earlier version: it stays as it is
-                                    continue
-                        except OSError:
-                            pass
+                        # a photo the vault COPIED in an earlier version: it stays as it is. Found by its bytes under
+                        # its name OR a numbered twin ("IMG_0001 (2).jpg": the name an earlier copy had to take when
+                        # another shoot's IMG_0001.jpg was there first), the walk `add` itself places copies by
+                        spot = V._place_for(vault_kit / "Photos", p.name, want, own_photos, own_seen)
+                        if spot is not None and spot[1] == "there":
+                            res["there"] += 1
+                            continue
                 pid = new_id(p.name, size, head, mtime)
                 had = pts.get(pid)
                 if had is not None:
@@ -778,13 +813,18 @@ def use(vault_kit, numbers=(), ids=()):
     The original is only read, and only when it is still the file that was added (its size, its time and its
     first megabyte): anything else is said, never used.
 
-    Returns {"ok": every one of them can be used now, "copied": [ids copied just now],
+    A file of the vault's own that already holds the very same bytes (they dragged the same photo into the vault's
+    Photos folder too) IS the copy: nothing is written over or beside it, the record says `shared`, and that photo
+    keeps its own number on the list (it is never hidden as "the pointed one's copy").
+
+    Returns {"ok": every one of them can be used now, "copied": [ids copied just now], "shared": [ids whose copy
+             is a photo of the vault's own that was there already],
              "stuck": [{"id", "n", "what", "state", "words"}], "words": the first stuck item's line or ""}.
     Numbers and ids that are not pointed items are none of this function's business (they are skipped)."""
     V = _vault()
     vault_kit = Path(vault_kit)
     forget_drives()                             # a press: which drives are plugged in is asked afresh, never remembered
-    res = {"ok": True, "copied": [], "stuck": [], "words": ""}
+    res = {"ok": True, "copied": [], "shared": [], "stuck": [], "words": ""}
     nums = number_ids(vault_kit)
     want, n_of = [], {}
     for n in numbers:
@@ -795,6 +835,12 @@ def use(vault_kit, numbers=(), ids=()):
     for i in ids:
         if isinstance(i, str) and i not in want:
             want.append(i)
+    if want:
+        why_not = why_unreadable(vault_kit)     # the record can't be read, or is damaged with nothing before it: never "nothing is pointed at"
+        if why_not:
+            res["stuck"] = [{"id": i, "n": n_of.get(i), "what": "", "state": "trouble", "words": why_not} for i in want]
+            res["ok"], res["words"] = False, why_not
+            return res
     pts = load(vault_kit)
     want = [i for i in want if i in pts]
     if not want:
@@ -832,8 +878,9 @@ def use(vault_kit, numbers=(), ids=()):
                         res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "no_name", OUR_WORDS["no_name"]))
                         continue
                     name, state = spot
+                shared = state == "there"       # a file of the vault's own holds these very bytes already: it is the copy
                 if state == "new":
-                    pt["copying"] = name
+                    pt["copying"], pt["copying_sha"] = name, want_sha
                     _save(vault_kit, pts)       # written down first: not a byte is copied before the name is on disk
                     got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
                     tries = 0
@@ -845,25 +892,31 @@ def use(vault_kit, numbers=(), ids=()):
                             break
                         name = spot[0]
                         if spot[1] == "there":
-                            got = want_sha
+                            got, shared = want_sha, True
                             break
-                        pt["copying"] = name
+                        pt["copying"], pt["copying_sha"] = name, want_sha
                         _save(vault_kit, pts)
                         got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
                     if stop_at == "after-copy":
                         os._exit(9)             # the test's cut: the copy is made, the record does not say so yet
                     if got is None:
                         pt.pop("copying", None)
+                        pt.pop("copying_sha", None)
                         _save(vault_kit, pts)
                         res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "mismatch", OUR_WORDS["mismatch"]))
                         continue
                     want_sha = got
                 pt.pop("copying", None)
+                pt.pop("copying_sha", None)
                 pt.update(copied=name, sha256=want_sha, copied_at=now_iso())
+                if shared:
+                    pt["shared"] = True         # a photo of the vault's own, there before: it keeps its own number (copy_names)
+                else:
+                    pt.pop("shared", None)
                 if not pt.get("head"):
                     pt["head"] = head           # a file that was only in iCloud when it was added: known by its bytes from now on
                 _save(vault_kit, pts)
-                res["copied"].append(i)
+                res["shared" if shared else "copied"].append(i)
             except OSError as ex:
                 _save(vault_kit, pts)
                 res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "trouble", OUR_WORDS["keep_cant"].format(why=posts.could_not(ex))))

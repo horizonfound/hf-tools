@@ -351,12 +351,22 @@ def row_file(vault_kit, row):
         return None
 
 
+UNUSABLE = "not-usable"             # in the vault's hidden folder, never made: where an unusable pointed photo's row points
+
+
 def with_files(vault_kit, rows):
     """The rows with `file` as where each photo is today (a member's export folder may have moved since the list
-    was written). A row that can't be placed keeps the path the list holds."""
+    was written). A row that can't be placed keeps the path the list holds, EXCEPT a pointed photo (v35) that
+    can't be used as it is right now (its drive away, in iCloud, changed since it was added, gone): the list holds
+    the original's place, and the original must never be used in that state, so its row gets a place under the
+    vault's hidden folder that is never there (`.kit/not-usable/<name>`). Every reader then finds no file and
+    stops, instead of making a reel or slides from a changed file (review of v12: `reel.py make` and `kit.py
+    build` did exactly that). The chat's makes ask vault.use first and say why in plain words."""
     out = []
     for x in rows:
         p = row_file(vault_kit, x)
+        if p is None and isinstance(x, dict) and x.get("kit") == OWN and isinstance(x.get("pt"), str) and x["pt"]:
+            p = Path(vault_kit) / ".kit" / UNUSABLE / (Path(str(x.get("file") or "")).name or "photo")
         out.append(dict(x, file=str(p)) if p is not None else x)
     return out
 
@@ -633,8 +643,9 @@ def relist(vault_kit, quick=False):
         if got is False:
             raise Trouble("The vault's list is being made right now. Try again in a moment.")
         import vault_points
-        if not vault_points.readable(vault_kit):        # there, and can't be read this moment: never "nothing is pointed at"
-            raise Trouble(vault_points.OUR_WORDS["cant_read_points"])
+        why_not = vault_points.why_unreadable(vault_kit)    # there and can't be read, or damaged with nothing before it: never "nothing is pointed at"
+        if why_not:
+            raise Trouble(why_not)
         sig = _signature(vault_kit)             # read BEFORE the lists, so a change made meanwhile is seen next time
         st, recovered = _state_to_write(vault_kit)      # can't be read: Trouble, nothing written, no number moves
         sheet_file = hid / "sheet.json"
@@ -892,6 +903,8 @@ ADD_WORDS = {
     "left": " {n} file{s} left where {they}: not finished photos.",
     "none": "No finished photos (JPEGs) in that folder. Nothing was copied.",
     "from_kit": "That shoot is already in your vault, from its post kit.",
+    "pointed": ("Those photos are already in your vault: it points at them where they are. Nothing was copied. To keep a "
+                "full copy of one in your vault, use Keep a copy on it."),
     "own": "That folder is your vault's own. Nothing was copied.",
     "inside": "That folder is part of your Assistant folder. Pick the folder your finished photos were exported to.",
     "no_folder": "I can't see that folder right now. Nothing was copied.",
@@ -1094,6 +1107,27 @@ def _in_a_shoot(idx, name, size, want, seen):
     return None
 
 
+def _pointed_already(vault_kit, src):
+    """"pointed" when the vault already POINTS at a finished photo in this folder (v35): a copy made now would be
+    the same photo under a second number, and using the pointed one later would then hide the copy's number. The
+    other order (pointing at a folder the vault copied) has always been refused in vault_points.point. A record
+    that can't be read right now is left alone here (the copy's own checks say so)."""
+    try:
+        import vault_points
+        pts = vault_points.load(vault_kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    if not pts:
+        return None
+    for rel in posts.walk(src):
+        if posts.kind(rel) != "photo":
+            continue
+        here = str(src / rel)
+        if any(this_computer.same_place(p.get("place", ""), here) for p in pts.values() if p.get("what") == "photo"):
+            return "pointed"
+    return None
+
+
 def add(vault_kit, folder, progress=None):
     """Copy a folder's finished photos into the vault's own Photos folder. Returns
         {"ok", "refused": key | None, "photos", "copied", "there", "left": {kind: n}, "problems": [names],
@@ -1111,7 +1145,7 @@ def add(vault_kit, folder, progress=None):
         src = src.resolve() if src.is_dir() else src
     except OSError:
         src = Path(folder)
-    why = add_refusal(vault_kit, src)
+    why = add_refusal(vault_kit, src) or _pointed_already(vault_kit, src)
     if why:
         res["refused"] = why
         res["words"] = _add_words(res)

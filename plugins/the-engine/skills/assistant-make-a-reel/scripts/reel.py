@@ -685,7 +685,30 @@ def write_status(a, **what):
             pass
 
 
+def _vault_use(a):
+    """--kit the vault (v35): the photos picked that the vault only POINTS at get their full, checked copy in the
+    vault before anything is made (vault.use; twice copies nothing). One that can't be used as it is right now
+    (its drive away, in iCloud, changed since it was added, gone) stops the make in plain words, and no reel is
+    ever made from another file in its place (review of v12: a changed original was cut straight into the reel).
+    A dry run copies nothing. Any other kit, or no kit: nothing is done."""
+    if not a.kit or a.dry_run:
+        return
+    kit = Path(a.kit).expanduser()
+    try:
+        d = json.loads((kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return
+    if not isinstance(d, dict) or d.get("vault") is not True:
+        return
+    import vault
+    got = vault.use(kit, [int(t) for t in re.findall(r"\d+", a.picks or "")])
+    if not got["ok"]:
+        say("STOP: " + got["words"])
+        sys.exit(2)
+
+
 def cmd_make(a):
+    _vault_use(a)
     clips = read_clips(a.clips) if a.clips else []
     by_n, picks, hints, order = read_picks(a, len(clips))
     photos = []
