@@ -18,6 +18,8 @@ the home card shows how it is going. Nothing here copies a photo: the backup's o
     POST /backup-start        {source: "card" | "folder", card, dest, second, shoot_name}
                               dest: {"saved": true} | {"d", "name", "path": [...]} | {"computer": true}
                               second: null | {"d", "name"}   (asked each time, never remembered: Nicole, Nov 23)
+                              with (optional): {"job": true}    this card is the next card of the shoot the last
+                                                                 backup was made from: it goes on the same report
 
 The folder browser's rules (a drive's folder names are often client names, and a wrong folder is where every later
 backup would go):
@@ -67,7 +69,8 @@ RECENT = 3                      # the last few backups at the bottom of the box 
 DONE_SHOWS_HOURS = 12           # how long the home card keeps saying Done after a backup
 PROBLEM_SHOWS_HOURS = 48        # ... and how long a backup that stopped stays on it
 FIND_FROM = 9                   # "Find a folder" shows from this many folders (hers: more than 8)
-NAME_SHOOTS = "/name-shoots.html"   # lane C's page; the home card falls back to the report when it is not there
+NAME_SHOOTS = "/name-shoots.html"   # the Name your shoots page: still answered for an old link, linked from nowhere since her v35 (section 6)
+DONE_NAMES = 12                 # how many shoot names a finished backup's line carries ("... and 3 more" after that)
 EXAMPLE_SHOOT = "Aurora"        # the name the two ways of naming are shown with (hers)
 
 # Folders never shown and never opened, whatever is in them (lower case). The Assistant's own records, the two
@@ -116,7 +119,6 @@ WORDS = {
     "like": "Like {example}",
     "nm_note": "It remembers this. You can always rename a shoot after.",
     "who_label": "What would you like to name this shoot?",
-    "who_note": "Optional. Leave it blank if there's more than one shoot on this card: you'll name them after.",
     "who_ph": "Shoot name",
     "second_add": "+ Also save a second copy on another drive",
     "second_on": "A second copy goes to <b>{drive}</b>, in the same folders",
@@ -163,9 +165,14 @@ OUR_WORDS = {
     "found_one": "We found 1 shoot on your card",
     "found_many_folder": "We found {n} shoots in your folder",
     "found_one_folder": "We found 1 shoot in your folder",
-    "name_them": "Name them",
-    "name_it": "Name it",
+    # (her v35, section 6: the report is the one page after a backup. "Name them" / "Name it" and the separate Name
+    # your shoots page are no longer linked from the card; the card's link is the report.)
     "see_report": "See the report",
+    # Card 2 is in (same shoot), on the Your backups page's Done bar (her v35, section 5): the box opens saying so
+    "join_on": "This card is part of the same shoot as the one you just backed up. Both cards go on one report.",
+    "join_off": "It's a different shoot",
+    "join_gone": "I can't find the backup this card goes with any more. Start it as a backup of its own, then tell the Assistant the two cards are one shoot.",
+    "join_not_ready": "Putting two cards on one report isn't ready from this page yet. Start it as a backup of its own, then tell the Assistant the two cards are one shoot.",
     "toast_done_folder_b": "Your folder is backed up.",
     # a backup that finished but whose records do not say every photo's copy was checked: no claim is made
     "done_plain": "Done.",
@@ -776,9 +783,11 @@ def job_view(rec=None):
         if checked:
             found = (W("found_one_folder") if shoots == 1 else W("found_many_folder").format(n=shoots)) if from_folder else \
                     (W("found_one") if shoots == 1 else W("found_many").format(n=shoots))
+            # the one page after a backup is the report (her v35, section 6): the link opens it, never Name your shoots
             v.update(head=W("done_head"), sub=found if shoots else "", safe_format=not from_folder and not other,
-                     link={"kind": "name", "words": W("name_it") if shoots == 1 else W("name_them")} if shoots else {"kind": "report", "words": W("see_report")},
+                     link={"kind": "report", "words": W("see_report")},
                      backed=(W("backed_one") if shoots == 1 else W("backed_many").format(n=shoots)) if shoots else "")
+            v["names"], v["next_card"] = shoot_names(records), cards_so_far(records) + 1
         elif records is None:
             # the backup's records can't be read just now (the drive is unplugged, most likely): that is not
             # "something needs a look". Said as what it is, with nothing claimed and nothing to open.
@@ -799,6 +808,30 @@ def job_view(rec=None):
     elif _again_ask(rec) is not None:       # the page's own job: Try again starts the same backup again
         v.update(again=W("try_again"), sub=W("problem_again"), sub_open=W("problem_again"))
     return v
+
+
+def shoot_names(records):
+    """The names of a finished backup's shoots as they are now (its own shoots.json; a rename keeps it), for the
+    Your backups page's Done bar. Names only, at most DONE_NAMES of them. Unreadable: none."""
+    try:
+        sh = json.loads((Path(records) / "shoots.json").read_text(encoding="utf-8")).get("shoots") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for s in sh:
+        if isinstance(s, dict) and s.get("folder") and isinstance(s.get("name"), str) and s["name"].strip():
+            out.append(" ".join(s["name"].split())[:120])
+    return out[:DONE_NAMES]
+
+
+def cards_so_far(records):
+    """How many cards are on this backup's report (1 unless shoot_report.py linked more)."""
+    try:
+        import shoot_report
+        link = shoot_report.read(Path(records), heal=False)
+        return max(1, len(link["cards"])) if link else 1
+    except (Exception, SystemExit):  # noqa: BLE001
+        return 1
 
 
 def _again_ask(rec):
@@ -825,7 +858,11 @@ def again():
         return {"ok": False, "words": W("again_gone"), "job": job_view()}
     source, dest, second, name = ask
     try:
-        ans = _start_job(mod, source, dest, second, name, (rec.get("private") or {}).get("as_folder") is True)
+        with_ = (rec.get("private") or {}).get("with")
+        ans = _start_job(mod, source, dest, second, name, (rec.get("private") or {}).get("as_folder") is True,
+                         with_=with_ if isinstance(with_, str) and with_ else None)
+    except Refused:
+        raise
     except (Exception, SystemExit) as e:  # noqa: BLE001
         _log(f"the backup could not be started again ({e.__class__.__name__}: {str(e)[:120]})")
         return {"ok": False, "words": W("cant_start"), "job": job_view()}
@@ -896,8 +933,10 @@ def start(body):
     """POST /backup-start. Every part is checked again here; where backups go is saved only now, and only the
     exact folder picked; then the job is asked to start. Answers {"ok", "words", "job"}."""
     import studio_file
-    if (not isinstance(body, dict) or set(body) - {"source", "card", "dest", "second", "shoot_name"}
+    if (not isinstance(body, dict) or set(body) - {"source", "card", "dest", "second", "shoot_name", "with"}
             or body.get("source") not in ("card", "folder")):
+        raise Refused(W("didnt_work"), 400)
+    if "with" in body and body["with"] != {"job": True}:
         raise Refused(W("didnt_work"), 400)
     shoot_name = body.get("shoot_name") or ""
     if not isinstance(shoot_name, str) or len(shoot_name) > 400:
@@ -911,6 +950,15 @@ def start(body):
     mod = job_module()
     if mod is None or not hasattr(mod, "start"):
         return {"ok": False, "words": W("not_ready")}
+    # Card 2 is in (same shoot): the backup it goes with is the one the last job made, read from the job's own
+    # record NOW (starting replaces that record). The page says only "the last one"; it never names a backup.
+    with_ = None
+    if body.get("with"):
+        last = job_record()
+        found = _records(last) if last.get("state") == "done" else None
+        if found is None:
+            raise Refused(W("join_gone"), 409)
+        with_ = str(found)
     # where it comes from
     if body["source"] == "card":
         card = the_card()
@@ -952,23 +1000,35 @@ def start(body):
         raise Refused(got["why"], 409)
     note_start(body["source"] == "folder")
     try:
-        ans = _start_job(mod, source, got["place"], second_path, shoot_name or None, body["source"] == "folder")
+        ans = _start_job(mod, source, got["place"], second_path, shoot_name or None, body["source"] == "folder", with_=with_)
+    except Refused:
+        raise
     except (Exception, SystemExit) as e:  # noqa: BLE001
         _log(f"the backup could not be started ({e.__class__.__name__}: {str(e)[:120]})")
         return {"ok": False, "words": W("cant_start")}
     if not isinstance(ans, dict) or not ans.get("ok"):
         why = " ".join(str((ans or {}).get("why") or "").split())[:300] if isinstance(ans, dict) else ""
         return {"ok": False, "words": why or W("cant_start"), "job": job_view()}
-    _log("a backup was started from the home page" + (" (with a second copy)" if second_path else ""))
+    _log("a backup was started from a page" + (" (with a second copy)" if second_path else "") + (" (the next card of a shoot)" if with_ else ""))
     saved = saved_place() or {}
     where = " › ".join([saved.get("drive") or ""] + list(saved.get("folders") or [])).strip(" ›")
     return {"ok": True, "from": from_name, "where": where, "second": second["name"] if second else None, "job": job_view()}
 
 
-def _start_job(mod, source, dest, second, shoot_name, as_folder):
+def _start_job(mod, source, dest, second, shoot_name, as_folder, with_=None):
     """Ask the job to start. Picked as a folder ("Back up a folder instead"), the job is told so: a folder with
     a card's DCIM folder inside it (a card dragged to the Desktop) is still a folder, and nothing may say a card
-    is safe to format (Nov 23 review). A job module that does not know the word is started as before."""
+    is safe to format (Nov 23 review). A job module that does not know the word is started as before.
+    with_: the records of the backup this card's report is joined to (Card 2 is in). A job that does not know
+    that word is NOT started: starting it on its own would break what the page just said."""
+    if with_:
+        kw = {"second": second, "shoot_name": shoot_name, "with_records": with_}
+        if as_folder:
+            kw["as_folder"] = True
+        try:
+            return mod.start(source, dest, **kw)
+        except TypeError:
+            raise Refused(W("join_not_ready"), 409)
     if as_folder:
         try:
             return mod.start(source, dest, second=second, shoot_name=shoot_name, as_folder=True)
@@ -1211,8 +1271,10 @@ def box_html():
 # ($, live, fill, many, assistant, note). It never builds markup from a name: every word goes in as text.
 JS = r"""
 const BK = (function(){
-  const box = $('bk'), s1 = $('s1'), n1 = $('n1'); if (!box || !s1 || !n1) return null;
-  let S = null, job = BJOB, DEST = null, PICK = null, LIST = null, FQ = '', NEWF = false, SECOND = null, SECPICK = false,
+  // (the home page's card is #s1 and its box #n1; the Your backups page has a button, #bkOpen, and draws the job
+  // itself in a bar of its own through window.BK_PAINT: the same box on both, her v35 section 5)
+  const box = $('bk'), s1 = $('s1') || $('bkOpen'), n1 = $('n1') || $('bkJob'); if (!box || !s1 || !n1) return null;
+  let S = null, job = BJOB, DEST = null, PICK = null, LIST = null, FQ = '', NEWF = false, SECOND = null, SECPICK = false, JOIN = false, MODE = '',
       SHOWNS = false, WHO = '', MSG = '', PMSG = '', busy = false, cleared = false, plugWait = false, asked = 0, opened = 0, timer = null, toastT = 0;
   window.BK_HOLD = false;
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -1251,6 +1313,7 @@ const BK = (function(){
     [ab, lb].forEach(x => { if (!x) return; if (any) sm.append(' \u00b7 '); sm.append(x); any = true; }); }
   function barOf(v){ const bar = el('div', 'bar2'), i = el('i'); i.style.width = Math.round(100 * (v.frac || 0)) + '%'; bar.append(i); return bar; }
   function paintCard(){
+    if (window.BK_PAINT) { if (job) window.BK_PAINT(job); return; }
     if (!job || !job.show) return;
     const k = el('div', 'bk'), v = job;
     if (v.state === 'running') { k.append(el('b', '', v.head), barOf(v), el('small', '', v.sub || ''), el('small', 'nw', BW.no_wait)); }
@@ -1270,11 +1333,8 @@ const BK = (function(){
     if (v.state === 'running') p.append(el('small', 'nw', BW.run_nw));
     return p;
   }
-  async function go(kind, b){
-    if (kind === 'name' && job && job.backup) { const u = BNAME + '?backup=' + encodeURIComponent(job.backup);
-      try { const r = await fetch(u, {cache: 'no-store'}); if (r.ok) { location.href = u; return; } } catch (e) {} }
-    assistant('/backup-report', b, BW_OPENING);
-  }
+  // the one page after a backup is the report (her v35, section 6): every link on a finished backup opens it
+  async function go(kind, b){ assistant('/backup-report', b, BW_OPENING); }
   function toast(bold, rest){ const t = $('bkToast'); t.textContent = ''; t.append(el('b', '', bold), ' ' + rest); t.classList.add('on'); hold();
     clearTimeout(toastT); toastT = setTimeout(() => { t.classList.remove('on'); hold(); }, 5200); }
   function hold(){ window.BK_HOLD = !box.hidden || $('bkToast').classList.contains('on'); }
@@ -1314,7 +1374,8 @@ const BK = (function(){
           b.append(fo(), w.label, el('small', '', fill(BW.like, {example: w.example})));
           b.onclick = async () => { const d = await post('/backup-naming', {offered: w.n}); if (d && d.ok) { S.naming = d.naming; } else MSG = (d && d.words) || BW.didnt_work; draw(); }; l.append(b); });
         l.append(el('p', 'bknote', BW.nm_note)); top.append(l); }
-      const who = el('div', 'bkwho'), lab = el('label', '', BW.who_label), inp = el('input'); lab.htmlFor = 'bkWho'; lab.append(el('small', '', BW.who_note));
+      if (JOIN) { const jp = el('p', 'bknote'); jp.id = 'bkJoin'; jp.append(BW.join_on + ' '); const jb = btn('lk', BW.join_off, 'bkJoinOff'); jb.onclick = () => { JOIN = false; draw(); }; jp.append(jb); top.append(jp); }
+      const who = el('div', 'bkwho'), lab = el('label', '', BW.who_label), inp = el('input'); lab.htmlFor = 'bkWho';
       inp.id = 'bkWho'; inp.type = 'text'; inp.placeholder = BW.who_ph; inp.maxLength = 80; inp.value = WHO; inp.autocomplete = 'off'; inp.oninput = () => { WHO = inp.value; };
       who.append(lab, inp); top.append(who);
       const sp = el('p', 'bkdest'); sp.id = 'bkSecond';
@@ -1404,7 +1465,9 @@ const BK = (function(){
   // ---- Start the backup (the only way to start): a card, or a folder picked in the computer's own window
   async function start(source){
     if (busy || !ready() || (source === 'card' && !S.card)) return; busy = true; MSG = source === 'folder' ? BW.folder_pick : BW.starting; draw();
-    const d = await post('/backup-start', {source, card: S.card ? S.card.name : null, dest: destBody(), second: SECOND ? {d: SECOND.d, name: SECOND.name} : null, shoot_name: WHO});
+    const ask = {source, card: S.card ? S.card.name : null, dest: destBody(), second: SECOND ? {d: SECOND.d, name: SECOND.name} : null, shoot_name: WHO};
+    if (JOIN) ask.with = {job: true};
+    const d = await post('/backup-start', ask);
     busy = false;
     if (d && d.ok) { job = d.job || job; MSG = ''; close(); paintCard();
       toast(fill(BW.backing_up, {card: d.from || '', where: d.where || ''}) + (d.second ? ' + ' + d.second : '') + '.', BW.toast_start_rest); soon(300); return; }
@@ -1417,7 +1480,12 @@ const BK = (function(){
     if (mine !== opened || box.hidden) return false; if (!d || !d.ok) { if (!S) { $('bkS').textContent = ''; $('bkS').append(el('p', '', BW.didnt_work)); } return false; }
     const first = !S, was = S ? JSON.stringify([S.card, S.drives, S.saved]) : ''; const keepNaming = S && S.naming; S = d; if (keepNaming && SHOWNS) S.naming = keepNaming;
     if (d.job && d.job.ok) job = d.job;
-    if (first) { DEST = (S.saved && S.saved.here) ? {kind: 'saved'} : null; draw(); return true; }
+    if (first) { DEST = (S.saved && S.saved.here) ? {kind: 'saved'} : null;
+      // opened from the Your backups page's Change (the drive and folder list, like the first time) or its
+      // "Back up a folder instead" (the box, with that link in front of them)
+      if (MODE === 'change' && !running()) { change(); return true; }
+      draw(); if (MODE === 'folder') { const f = $('bkFolder'); if (f) { try { f.scrollIntoView({block: 'nearest'}); f.focus(); } catch (e) {} } }
+      return true; }
     if (was !== JSON.stringify([S.card, S.drives, S.saved])) {
       if (PICK && !(S.drives || []).some(x => x.d === PICK.d && x.name === PICK.name)) { PICK = null; LIST = null; }
       if (DEST && DEST.kind === 'drive' && !(S.drives || []).some(x => x.d === DEST.d && x.name === DEST.name)) DEST = null;
@@ -1428,8 +1496,9 @@ const BK = (function(){
       const a = document.activeElement; if (a && a.tagName === 'INPUT' && box.contains(a)) return true;       // never under their typing: the next look redraws
       draw(); }
     return true; }
-  function open(){
+  function open(mode){
     if (!live) { note(s1.querySelector('.seeall') || n1, BW_NOT_RUNNING); return; }
+    MODE = typeof mode === 'string' ? mode : ''; JOIN = MODE === 'join';
     S = null; DEST = null; PICK = null; LIST = null; FQ = ''; NEWF = false; SECOND = null; SECPICK = false; SHOWNS = false; WHO = ''; MSG = ''; PMSG = ''; busy = false; cleared = false; plugWait = false;
     box.hidden = false; hold(); draw(); box.querySelector('.bkbox').focus(); refresh(); soon(1500);
   }
@@ -1439,7 +1508,7 @@ const BK = (function(){
     let v = null; try { v = await (await fetch('/backup-job', {cache: 'no-store'})).json(); } catch (e) {}
     if (v && v.ok) { const was = job; job = v;
       if (was && was.state === 'running' && v.state === 'done' && v.show) toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, [v.checked ? BW.toast_done_checked : '', v.backed || ''].filter(Boolean).join(' '));
-      if (v.show) paintCard(); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD) { location.reload(); return; }
+      if (v.show) paintCard(); else if (window.BK_PAINT) window.BK_PAINT(v); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD) { location.reload(); return; }
       if (!box.hidden && S) { const moved = !was || was.state !== v.state || was.step !== v.step || was.show !== v.show;
         if (moved) { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && box.contains(a)) || v.state === 'running') draw(); }
         else if (v.state === 'running' && $('bkProg')) $('bkProg').replaceWith(prog()); } }
@@ -1450,7 +1519,7 @@ const BK = (function(){
   $('bkX').onclick = close;
   box.addEventListener('click', e => { if (e.target === box) close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); close(); } });
-  s1.addEventListener('click', e => { if (e.target.closest('a, button')) return; e.preventDefault(); open(); });
+  s1.addEventListener('click', e => { const hit = e.target.closest('a, button'); if (hit && hit !== s1) return; e.preventDefault(); if (hit === s1) clicked('backup'); open(); });
   s1.addEventListener('keydown', e => { if (e.target !== s1) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clicked('backup'); open(); } });
   // the box the server drew on the card (a reload while a backup runs or has just finished): its link works too
   n1.querySelectorAll('button[data-bk]').forEach(b => { b.onclick = e => { e.stopPropagation(); if (b.dataset.bk === 'again') tryAgain(b); else go(b.dataset.bk, b); }; });
@@ -1458,7 +1527,7 @@ const BK = (function(){
   // "Back up another card" on the Name your shoots page lands here as /home#backup: the box opens by itself
   // (the mark is taken off the address, so a reload does not open it again)
   if (live && location.hash === '#backup') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} open(); }
-  return {open, close, state: () => ({S, job, DEST, PICK, LIST, SECOND})};
+  return {open, close, again: tryAgain, report: b => go('report', b), state: () => ({S, job, DEST, PICK, LIST, SECOND, JOIN})};
 })();
 """
 
@@ -1468,7 +1537,7 @@ def script():
     import home_base
     words = page_words()
     head = ("const BW = " + _json_for_script(words) + ";const BJOB = " + _json_for_script(job_view()) + ";const BFIND = %d;" % FIND_FROM
-            + "const BNAME = " + _json_for_script(NAME_SHOOTS) + ";const BW_OPENING = " + _json_for_script(home_base.W("opening_report"))
+            + "const BW_OPENING = " + _json_for_script(home_base.W("opening_report"))
             + ";const BW_NOT_RUNNING = " + _json_for_script(home_base.W("not_running")) + ";")
     return head + JS
 
