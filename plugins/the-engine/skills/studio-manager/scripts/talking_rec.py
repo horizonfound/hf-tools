@@ -127,12 +127,20 @@ LOCK_WAIT = 10.0
 LOG = fresh.LOGS / "talking.log"          # the real words of anything that went wrong; never shown on a page
 
 # What is kept beside the record, per video, and joined back on when the record is read (her shape for the page).
-WORD_FIELDS = ("words", "sentences", "info", "transcribed", "video_key", "how", "ondevice")
+WORD_FIELDS = ("words", "sentences", "info", "transcribed", "video_key", "how", "ondevice", "quiet")
+# "quiet" (her v34, section 5): where the video's SOUND is quiet, [[start, end], ...], measured once when the
+# script is made (sound.quiet_stretches) and kept with the words; talking.py closes the pauses by it in a record
+# that says "tight".
 # Everything that counts in word numbers: it belongs to one video's script and to no other. "fixes" (her v27,
 # Nov 17: words they typed over on the page) is {"<word number>": "the right words"}, laid over the words when
 # the record is read (_join); the words file itself is never rewritten.
 EDIT_FIELDS = ("cut", "claude_cut", "claude_why", "splits", "speeds", "zooms", "shots", "moves", "photos", "claude_shots",
-               "claude_placed", "fixes")
+               "claude_placed", "fixes", "cut_by", "tight")
+# "cut_by": "rule" while the cut on the record is the first cut the Assistant made by rule when the script was
+# made (her v33, section 2); gone once the chat's finer cut is saved. "tight": true when this edit's pauses are
+# closed by the sound (her v34, section 5); only ever set with a first cut or by `listen`, so an edit made before
+# Nov 30 is worked out as it always was.
+FIRST_CUT = True                          # the switch: the Assistant cuts by rule the moment a script is made
 KEPT_WHEN_REPLACED = ("cut", "shots", "zooms", "splits", "speeds", "fixes")
 FIX_MOST = 80                             # hers: the fix box's maxlength
 FIXED_COUNT = "  Words fixed on the page: {n}."   # ours, for the assistant (status): how many words they fixed, never which (rule 3)
@@ -143,7 +151,7 @@ REPLACED_KEPT = 12                        # as kit.py picks --reel keeps reel_ea
 MAX_CUTS, MAX_SPLITS, MAX_RANGES, MAX_SHOTS, MAX_NS = 2000, 500, 500, 500, 30
 PAGE_SPEEDS = (1.25, 1.5, 2.0)            # a speed of 1 is "no speed-up": dropped, as hers
 WHY_MOST, WHY_LONG = 20, 120              # hers: up to 20 reasons, 120 characters each
-PLACE_SPOTS = ("pip", "full", "center", "corner")     # hers, in her order (talking.py place)
+PLACE_SPOTS = ("pip", "circle", "full", "center", "corner")     # hers, in her order (talking.py place); circle beside pip: her v34
 KEY = reel_page.KEY
 PAGE_ID = arrange.PAGE_ID
 REV_CHECK = True                          # a save from a page that hadn't seen the newest record is refused (reel_page's rule)
@@ -163,6 +171,11 @@ NO_SCRIPT_MAKE = "Turn your video into a script first."       # hers (server.py 
 THEIR_CUTS = "they've already made their own cuts on the page. Ask before replacing them (then run again with --replace)"
 THEIR_PHOTOS = "they already have photos placed. Ask before replacing them (then run again with --replace)"
 PHOTOS_PLACED = "They already have photos placed: ask before replacing them (then place with --replace)."
+# ours (v33, section 2): what `show` says about the first cut by rule, for the assistant
+RULE_CUT_SHOW = ("Already cut, by rule, the moment the script was made (the warm-up, filler, words said twice, "
+                 "restarts). It is yours to improve: your cut file is the WHOLE cut and replaces it, so keep the ones "
+                 "you agree with:")
+RULE_CUT_NONE = "The first cut by rule found nothing to take out. Your cut replaces it."
 EXPORTED_AGAIN = ("NOTE: their talking video was exported again since this script was made, so these word times belong to "
                   "the old file. Ask them to press Edit my video again on the page before you cut")     # show and photos end with it
 
@@ -347,7 +360,7 @@ def _join(rec, kept):
                     words[i] = dict(words[i], w=text, w0=words[i]["w"])
         rec["words"] = words
         rec["sentences"] = kept.get("sentences") or []
-        for k in ("info", "transcribed", "how", "ondevice"):
+        for k in ("info", "transcribed", "how", "ondevice", "quiet"):
             if k in kept:
                 rec[k] = kept[k]
         rec["video_key"] = kept.get("key")
@@ -508,29 +521,58 @@ def switch_video(rec, new):
     return isinstance(back, dict)
 
 
-def use_video(kit, name):
+def first_cut_now(rec, entry):
+    """The first cut, by rule, on a script nobody has cut yet (her v33, section 2: "The assistant cuts it every
+    single time"). `entry` is the script (the words file's own entry). Written as the Assistant's cut
+    (cut and claude_cut the same, the reasons in claude_why) with "cut_by": "rule", so every cut word is one press
+    to bring back on the page and the chat's finer cut replaces it without asking. The pauses close by the sound
+    from here on ("tight") when the script's sound was measured. Nothing happens to a record that already has a
+    cut of any kind (theirs, the chat's, or an earlier one of this; an EMPTY assistant's cut counts: they brought
+    every word back). True when the record changed."""
+    if not FIRST_CUT or not isinstance(entry, dict) or not isinstance(entry.get("words"), list) or not entry["words"]:
+        return False
+    if _lst(rec, "cut") or isinstance(rec.get("claude_cut"), list):
+        return False
+    eng = _engine()
+    cut, why = eng.first_cut(entry["words"], entry.get("sentences") or None)
+    rec["cut"], rec["claude_cut"], rec["claude_why"] = cut, [list(c) for c in cut], why
+    rec["cut_by"] = eng.BY_RULE
+    if isinstance(entry.get("quiet"), list):
+        rec["tight"] = True
+    return True
+
+
+def use_video(kit, name, first_cut=False):
     """Make `name` (a file in the Talking folder) the video this record is about. Its script and its edit come
-    back if it was done before ("ready", no new transcription); otherwise the record waits for its words."""
+    back if it was done before ("ready", no new transcription); otherwise the record waits for its words.
+    `first_cut` (the page's Edit my video): a script that comes back with NO edit of its own (another talking reel
+    of the same video, say) gets the first cut by rule, as a script just made does; an edit that comes back is
+    left exactly as it was."""
     wf = _words_file(kit)
 
     def fn(rec):
         if rec.get("video") == name:
             return False
-        switch_video(rec, name)
+        back = switch_video(rec, name)
         entry = words_for(kit, name, wf)
         if entry:
             _stale_edit(rec, entry, "its script was made again")     # the edit that came back is another script's
             rec["words_of"] = _entry_id(entry)
+            if first_cut and not back:
+                first_cut_now(rec, entry)
         rec["status"] = "ready" if entry else ""
         rec["step"], rec["problem"] = "", ""
     return change(kit, fn)
 
 
-def put_words(kit, name, key, words, info=None, more=None, again=False, switch=True):
+def put_words(kit, name, key, words, info=None, more=None, again=False, switch=True, first_cut=False):
     """A video has just been turned into words: keep them (once, in the words file, the version before beside
     it), and make the record ready on that video. Words made again for a video that already had a script start
     its edit afresh (what was there is kept in "replaced"): the word numbers belong to the old words.
-    `key` is the video's key as it was when the words were made (video.key); `more` may hold "how", "ondevice".
+    `key` is the video's key as it was when the words were made (video.key); `more` may hold "how", "ondevice",
+    and "quiet" with "quiet_db" (where the video's sound is quiet, and the line that was used: her v34).
+    `first_cut` (the job's own save): the script is cut by rule there and then (first_cut_now), unless the record
+    already holds a cut for it.
     `again=True` is Edit my video pressed again on a video that already had its script: the edit starts afresh
     even when the words come back the same (hers always does; the plan's "replaced"). Without it, the same words
     for the same file change nothing, so a job that runs twice is harmless.
@@ -555,10 +597,16 @@ def put_words(kit, name, key, words, info=None, more=None, again=False, switch=T
         entry = {"key": key, "id": eid, "words": words, "sentences": eng.sentences(words), "transcribed": time.time()}
         if isinstance(info, dict):
             entry["info"] = info
-        for k in ("how", "ondevice"):
+        for k in ("how", "ondevice", "quiet", "quiet_db"):
             if isinstance(more, dict) and k in more:
                 entry[k] = more[k]
-        if not had or rewrote:
+        heard_now = False
+        if had and not rewrote:
+            # The same words for the same file: what is kept is the script. One thing may be new: the measure of
+            # its quiet, when the script was made before there was one (Edit my video pressed again on it).
+            heard_now = isinstance(entry.get("quiet"), list) and not isinstance(had.get("quiet"), list)
+            entry = dict(had, quiet=entry["quiet"], quiet_db=entry.get("quiet_db")) if heard_now else had
+        if not had or rewrote or heard_now:
             p = words_path(kit)
             d, there = _read_json(p)
             if there and d is None:
@@ -588,6 +636,8 @@ def put_words(kit, name, key, words, info=None, more=None, again=False, switch=T
         rec["words_of"] = eid
         rec["status"], rec["step"], rec["problem"] = "ready", "", ""
         rec.setdefault("captions", True)
+        if first_cut:
+            first_cut_now(rec, entry)
     return change(kit, fn, stale_why="Edit my video again")
 
 
@@ -1361,7 +1411,7 @@ def _save_words(kit, name, key, words, info, more, again):
     change nothing), so many minutes of work are never thrown away over a short clash."""
     for k in range(SAVE_TRIES):
         try:
-            return put_words(kit, name, key, words, info=info, more=more, again=again, switch=False)
+            return put_words(kit, name, key, words, info=info, more=more, again=again, switch=False, first_cut=True)
         except Busy:
             if k == SAVE_TRIES - 1 or time.time() > _UNTIL[0] - 2 * LOCK_WAIT:
                 raise
@@ -1412,6 +1462,17 @@ def _watchdog(kit, jid, name, finished):
             os._exit(1)
 
 
+def measure_quiet(wav, kit=None):
+    """Where a talk's sound is quiet (sound.quiet_stretches), or None when it can't be measured. Never raises:
+    a script with no measure is simply worked out from its word times, as before."""
+    try:
+        got = _sound().quiet_stretches(wav)
+    except Exception as e:  # noqa: BLE001
+        got = None
+        log(f"{Path(kit).name if kit else '?'}: the talk's quiet could not be measured ({e.__class__.__name__}: {str(e)[:200]})")
+    return got if isinstance(got, dict) and isinstance(got.get("quiet"), list) else None
+
+
 def _work(kit, j, work, lim):
     """The work of one job. Returns nothing when the record is ready; raises JobProblem (or the transcriber's
     TalkProblem) with the state the page's line comes from."""
@@ -1458,6 +1519,7 @@ def _work(kit, j, work, lim):
             if wav is None:
                 code = "no_talking" if how == _sound()._NO_SOUND else ("too_long" if "too long" in str(how) else "unreadable")
                 raise JobProblem(code, f"the sound: {how}")
+            heard = measure_quiet(wav, kit)                 # her v34: where the sound is quiet (never stops the job)
         got = tr.run(wav, LANG, time.time() + lim["words"], say)
     words = got.get("words") if isinstance(got, dict) else None
     if not words:
@@ -1465,8 +1527,11 @@ def _work(kit, j, work, lim):
     if _key_of(talk["path"]) != key:
         raise JobProblem("changed", "the video was exported again while its script was being made")
     j["key"] = key                                # the key the words were made from (for a save finished later)
+    more = {"how": got.get("how"), "ondevice": got.get("ondevice")}
+    if heard is not None:
+        more["quiet"], more["quiet_db"] = heard["quiet"], heard["db"]
     _save_words(kit, name, key, words, {"w": f.get("w"), "h": f.get("h"), "dur": f.get("length")},
-                {"how": got.get("how"), "ondevice": got.get("ondevice")}, bool(j.get("again")))
+                more, bool(j.get("again")))
 
 
 def cmd_job(kit, jid):
@@ -1651,10 +1716,119 @@ def folder_mark(kit):
     return hashlib.sha1(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
 
 
+# ---------- you in a circle: where their face is (her v34, section 6) ----------
+# A circle shows their face and shoulders, "cropped to start just above her head". Where the face is in a talking
+# video is looked for ONCE per video, the first time a circle is asked for (a save from the page that holds one,
+# `place` with one, or Make it in CapCut): three stills of the video (video.stills, the Mac's own reader, in the
+# job's scratch folder, removed afterwards) and the Mac's own face finder on them (faces.find: nothing installed,
+# nothing sent anywhere). What it found is kept in the kit's hidden folder,
+#     .kit/talking-faces.json    {"v": 1, "videos": {"<file name>": {"key", "face": [x, y, w, h] or null, "w", "h", "at"}}}
+# (the version before beside it as talking-faces.prev.json), keyed by the video's own key, so a video exported
+# again is looked at again. No face found, a PC, or the face finder not answering: the circle shows a sensible
+# middle (talking.CIRCLE_NO_FACE), and that too is kept, so nothing is looked for on every save.
+FACES, FACES_PREV, FACES_LOCK = "talking-faces.json", "talking-faces.prev.json", "talking-faces.lock"
+FACE_TIMES = (0.2, 0.45, 0.7)             # the stills looked at, as parts of the video's length
+FACE_EDGE = 640                           # the stills' long side
+FACE_WAIT = 3.0                           # how long the look waits for this computer's video turn, then leaves it for next time
+
+
+def _faces_file(kit):
+    d, _there = _read_json(Path(kit) / ".kit" / FACES)
+    if not isinstance(d, dict) or not isinstance(d.get("videos"), dict):
+        d = {"v": 1, "videos": {}}
+    return d
+
+
+def face_known(kit, name, key):
+    """What the look found for this video as it is now ({"face", "w", "h", ...}), or None when it was never
+    looked at (or was exported again since)."""
+    try:
+        e = _faces_file(kit)["videos"].get(name)
+    except Unreadable:
+        return None
+    return e if isinstance(e, dict) and e.get("key") == key and key else None
+
+
+def look_for_face(kit, name=None, wait=FACE_WAIT):
+    """Look for the face in the record's talking video (or `name`), once. Returns what is known afterwards (see
+    face_known), or None when it could not be looked at just now (the video gone, or this computer's video turn
+    taken: tried again the next time a circle is asked for). Never raises; the video is only read."""
+    kit = Path(kit)
+    work = None
+    try:
+        if name is None:
+            name = _slim(kit).get("video")
+        talk = talk_by_name(kit, name) if isinstance(name, str) and name else None
+        if talk is None or facts_problem(talk["facts"]) == "unreadable":
+            return None
+        key, f = talk["key"], talk["facts"]
+        known = face_known(kit, talk["name"], key)
+        if known is not None:
+            return known
+        face = None
+        vm = _vm()
+        length = _fnum(f.get("length"))
+        work = WORK / ("face-" + os.urandom(4).hex())
+        work.mkdir(parents=True, exist_ok=True)
+        r = vm.stills(talk["path"], [length * t for t in FACE_TIMES], work, name="face", edge=FACE_EDGE, f=f, wait=wait)
+        if not r.get("ok") and r.get("state") == "busy":
+            return None                                    # another video job has the turn: next time
+        files = [x["file"] for x in (r.get("stills") or []) if isinstance(x, dict) and x.get("file")] if r.get("ok") else []
+        files = [str(Path(r["folder"]) / Path(x).name) if not os.path.isabs(str(x)) else str(x) for x in files]
+        if files:
+            import faces
+            found = []
+            for got in faces.find(files):
+                boxes = (got or {}).get("faces") or []
+                if boxes:
+                    found.append(max(boxes, key=lambda b: b[2] * b[3]))
+            if found:
+                found.sort(key=lambda b: b[1])
+                face = [round(float(v), 4) for v in found[len(found) // 2]]      # the middle one of the stills
+        entry = {"key": key, "face": face, "w": f.get("w"), "h": f.get("h"), "at": time.time()}
+        kitmod.hidden(kit)
+        with kitmod._held(kit / ".kit" / FACES_LOCK, LOCK_WAIT) as got:
+            if got is False:
+                return None
+            p = kit / ".kit" / FACES
+            d = _faces_file(kit)
+            if p.is_file():
+                try:
+                    reel_page._write_bytes_whole(p.with_name(FACES_PREV), p.read_bytes())
+                except OSError:
+                    pass
+            d["videos"][talk["name"]] = entry
+            arrange.write_whole(p, d)
+        return entry
+    except Exception as e:  # noqa: BLE001  (the circle then shows its sensible middle; nothing stops)
+        log(f"{kit.name}: the face in the talking video could not be looked for ({e.__class__.__name__}: {str(e)[:200]})")
+        return None
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def circle_for(kit, rec):
+    """Which square of the record's talking video a circle shows (talking.circle_crop): from the face when it
+    was looked for and found, else the sensible middle. Only read; nothing is looked for here."""
+    eng = _engine()
+    info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
+    e = face_known(kit, rec.get("video"), rec.get("video_key")) if isinstance(rec.get("video"), str) else None
+    if e:
+        return eng.circle_crop(e.get("face"), e.get("w") or info.get("w"), e.get("h") or info.get("h"))
+    return eng.circle_crop(None, info.get("w"), info.get("h"))
+
+
+def has_circle(shots):
+    return any(isinstance(x, dict) and x.get("spot") == "circle" for x in (shots if isinstance(shots, list) else []))
+
+
 # ---------- what the page is given ----------
 
 PAGE_REC = ("cut", "splits", "speeds", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode",
             "cap_pos", "cap_size", "captions", "updated")
+# ours, beside hers on a whole state (v34): rec.cut_by ("rule" while the cut is the first cut by rule), "tight"
+# (the pauses are closed by the sound) and "circle" (which square of the talking video a circle shows)
 
 
 def photos_landed(kit):
@@ -1744,6 +1918,7 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
     out["cut"] = [list(p) for p in (eng._pair(x) for x in _lst(rec, "cut")) if p]
     out["claude_cut"] = rec["claude_cut"] if isinstance(rec.get("claude_cut"), list) else None    # a list, even empty: cut
     out["captions"] = rec.get("captions") is not False
+    out["cut_by"] = eng.BY_RULE if rec.get("cut_by") == eng.BY_RULE and out["claude_cut"] == out["cut"] else ""
     out["cap_size"] = eng._num(rec.get("cap_size")) or 1
     out["photo_mode"] = rec.get("photo_mode") if rec.get("photo_mode") in ("me", "assistant") else ""
     info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
@@ -1759,6 +1934,7 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
             "coming": [{"name": c["name"]} for c in coming],
             "working": working, "video_state": video_state(kit, rec), "rec": out,
             "pieces": pcs, "zooms": eng.zooms(rec), "shots": shots,
+            "tight": eng.is_tight(rec), "circle": circle_for(kit, rec),
             "captions": eng.captions(rec) if has else []}
 
 
@@ -2083,6 +2259,8 @@ def save_from_page(kit, body):
 
     try:
         change(kit, fn, src={"page": page, "base": base})
+        if has_circle(sent.get("shots")) and not result.get("newer"):
+            look_for_face(kit)                             # once per video; never raises (her v34, section 6)
     except (Refused, TypeError, ValueError, KeyError, AttributeError, ArithmeticError):
         return _bad()                                      # nothing was written
     except Busy:
@@ -2101,6 +2279,11 @@ def save_from_page(kit, body):
 
 
 # ---------- the chat's commands ----------
+
+def by_rule(rec):
+    """Is the cut on this record still the first cut the Assistant made by rule (untouched since)?"""
+    return rec.get("cut_by") == _engine().BY_RULE and isinstance(rec.get("claude_cut"), list) and rec["claude_cut"] == _lst(rec, "cut")
+
 
 def merge_ranges(pairs):
     """Cuts in order, with any two that touch or overlap made one."""
@@ -2154,6 +2337,7 @@ def save_cut(kit, given, replace=False, reel=None):
         if theirs and rec.get("cut") != cuts:
             keep_replaced(rec, "cut --replace")
         rec["cut"], rec["claude_cut"], rec["claude_why"] = cuts, [list(c) for c in cuts], why
+        rec.pop("cut_by", None)                            # the chat's own cut now, no longer the first cut by rule
         out["n"], out["secs"] = len(cuts), eng.reel_seconds(eng.pieces(rec))
     change(kit, fn, reel=reel)
     return out["n"], out["secs"]
@@ -2185,7 +2369,11 @@ def save_place(kit, given, replace=False, reel=None):
         rec["shots"], rec["photos"], rec["claude_shots"] = shots, {}, True
         rec["claude_placed"] = shots_mark(shots)           # ours: which set it was, so status can tell if it still is
         out["n"], out["photos"] = len(shots), sum(len(x["ns"]) for x in shots)
+        out["videos"], out["circle"] = sum(1 for x in shots if x["v"]), has_circle(shots)
     change(kit, fn, reel=reel)
+    if out.get("circle"):
+        look_for_face(kit)                                 # once per video; never raises
+    save_place.videos = out.get("videos", 0)
     return out["n"], out["photos"]
 
 
@@ -2203,13 +2391,67 @@ def placed_by(rec, shots):
     return "assistant" if rec["claude_placed"] == shots_mark(shots) else "changed"
 
 
+VIDEO_SLACK = 0.05                        # a Footage video may be this much shorter than its words take, no more
+VIDEO_LEAST = 0.1                         # hers (capcut.MIN_VIDEO_STRETCH): a video on a stretch is never shorter than this
+SPOT_NAMES = ", ".join(PLACE_SPOTS)
+# Ours (her v33, section 3: "you to add the videos and not me"), printed by `photos` after her photo rules. A draft
+# for Nicole.
+VIDEO_RULES = """Videos too (Nicole, Nov 23): a stretch may be ONE video from their Footage folder in place of photos:
+  {"a": first word, "b": last word, "v": the video's key from the list below, "from": the second it starts at, "spot": "pip"}.
+  Choose it by what they SAY, as with photos ("it backs up your photos" gets the backup clip). A file's name is your
+  only clue to what is in a video unless they told you, or you looked (the reel skill's footage look): when you can't
+  tell which video goes with which words, ask them; never guess (the ideas are theirs). It plays without its
+  sound, under their voice, and it must be long enough for the words it covers."""
+
+
+def footage_list(kit):
+    """This shoot's own Footage videos as place takes them: [{key, name, length, refused}], in name order."""
+    out = []
+    for v in reel_page.list_videos(Path(kit), members=False):
+        f = v.get("facts") if isinstance(v.get("facts"), dict) else {}
+        out.append({"key": v["key"], "name": v["name"], "length": _fnum(f.get("length")), "refused": bool(f.get("refused"))})
+    return out
+
+
+def _footage_for(x, s0, e0, vids):
+    """The Footage video one stretch of the assistant's file names, and where it starts: (file name, from, length).
+    `v` is the key the list gives (or the file's exact name). Stop says what is wrong."""
+    v = x.get("v")
+    if isinstance(v, dict):
+        v = v.get("key") or v.get("name")
+    if not isinstance(v, str) or not v.strip():
+        raise Stop(f"{s0}-{e0}: \"v\" should be a video's key from the Footage list (`photos` prints it)")
+    want = _nfc(v.strip()).casefold()
+    hit = next((y for y in vids if y["key"] == v.strip()), None) or next((y for y in vids if _nfc(y["name"]).casefold() == want), None)
+    if hit is None:
+        raise Stop(f"{s0}-{e0}: {v.strip()[:80]!r} isn't a video in this shoot's Footage folder (`photos` lists them with their keys)")
+    if hit["refused"] or hit["length"] <= 0 or _engine()._video_name(hit["name"]) is None:
+        raise Stop(f"{s0}-{e0}: {hit['name']} can't be read as a video, so it can't be placed")
+    if x.get("ns"):
+        raise Stop(f"{s0}-{e0}: a stretch is photos or one video, not both")
+    frm = x.get("from", 0)
+    frm = 0.0 if frm is None else frm
+    if type(frm) not in (int, float) or frm != frm or frm < 0 or frm > FAR:
+        raise Stop(f"{s0}-{e0}: \"from\" is the second the video starts at (0 or more)")
+    if hit["length"] - float(frm) < VIDEO_LEAST:
+        raise Stop(f"{s0}-{e0}: {hit['name']} is {hit['length']:.1f} s long, so it can't start at {float(frm):.1f} s")
+    return hit["name"], round(float(frm), 3), hit["length"]
+
+
 def _stretches(kit, given, rec, n, eng):
-    """The photo stretches in a file the assistant wrote, checked one by one. Stop names the first that is wrong."""
+    """The photo and video stretches in a file the assistant wrote, checked one by one. Stop names the first that
+    is wrong. A stretch is photos ("ns") or, since v33, ONE video of the shoot's Footage folder ("v": its key, and
+    "from": where it starts), with the checks photos have: kept words only, no two sharing a word, and a video
+    that is there, can be read, and is long enough for the words it covers."""
     if not isinstance(given, dict) or not isinstance(given.get("shots", []), list):
-        raise Stop('the file should be {"shots": [{"a": first word, "b": last word, "ns": [photo numbers], "spot": "pip"}, ...]}')
+        raise Stop('the file should be {"shots": [{"a": first word, "b": last word, "ns": [photo numbers], "spot": "pip"}, ...]} '
+                   '(a video instead of photos: "v": its key, "from": the second it starts at)')
     on_sheet = {x["n"] for x in arrange.sheet_rows(Path(kit))}
-    if not on_sheet:
+    wants_video = any(isinstance(x, dict) and x.get("v") for x in given.get("shots") or [])
+    if not on_sheet and not wants_video:
         raise Stop("this shoot has no numbered photo list yet (kit.py sheet makes it)")
+    vids = footage_list(kit) if wants_video else []
+    lengths = {}
     keep = eng.kept(rec)
     rows = []
     for x in given.get("shots") or []:
@@ -2221,12 +2463,20 @@ def _stretches(kit, given, rec, n, eng):
         s0, e0 = _wnum(x["a"]), _wnum(x["b"])
         if not (0 <= s0 <= e0 < n) or s0 <= last:
             raise Stop(f"{s0}-{e0} isn't a range of word numbers that follows the one before it")
-        if x.get("v"):
-            raise Stop(f"{s0}-{e0}: place takes photos only, never a video (a video is theirs to add on the page)")
+        if x.get("v"):                                     # one video of the shoot's Footage folder (her v33, section 3)
+            name, frm, length = _footage_for(x, s0, e0, vids)
+            if not isinstance(x.get("spot"), str) or x.get("spot") not in PLACE_SPOTS:
+                raise Stop(f"{s0}-{e0}: each stretch needs a spot ({SPOT_NAMES})")
+            if not any(keep[s0:e0 + 1]):
+                raise Stop(f"{s0}-{e0}: every word there is cut, so the video would never show. Cover kept words only")
+            shots.append({"a": s0, "b": e0, "ns": [], "v": name, "from": frm, "spot": x["spot"], "pos": None, "me": None})
+            lengths[s0] = length
+            last = e0
+            continue
         raw = x.get("ns") if isinstance(x.get("ns"), list) else []
         ns = [_wnum(v) for v in raw]
-        if not ns or None in ns or x.get("spot") not in PLACE_SPOTS:
-            raise Stop(f"{s0}-{e0}: each stretch needs photo numbers and a spot (pip, full, center, corner)")
+        if not ns or None in ns or not isinstance(x.get("spot"), str) or x.get("spot") not in PLACE_SPOTS:
+            raise Stop(f"{s0}-{e0}: each stretch needs photo numbers and a spot ({SPOT_NAMES})")
         missing = [k for k in ns if k not in on_sheet]
         if missing:
             raise Stop(f"{s0}-{e0}: photo {missing[0]} isn't one of this shoot's photos (the sheet's numbers are the page's)")
@@ -2234,6 +2484,17 @@ def _stretches(kit, given, rec, n, eng):
             raise Stop(f"{s0}-{e0}: every word there is cut, so the photo would never show. Cover kept words only")
         shots.append({"a": s0, "b": e0, "ns": ns[:MAX_NS], "v": None, "from": 0.0, "spot": x["spot"], "pos": None, "me": None})
         last = e0
+    if lengths:
+        # is each video long enough for the words it covers? (the time those words take on the reel as it is cut now)
+        with_these = dict(rec, shots=shots, photos={})
+        spans = eng.shot_spans(with_these, eng.pieces(with_these))
+        for x, span in zip(shots, spans):
+            if not x["v"] or span is None:
+                continue
+            have = lengths[x["a"]] - x["from"]
+            if have + VIDEO_SLACK < span["dur"]:
+                raise Stop(f"{x['a']}-{x['b']}: {x['v']} has {have:.1f} s left from {x['from']:.1f} s, and those words take "
+                           f"{span['dur']:.1f} s. Start it earlier, cover fewer words, or use a longer video")
     return shots
 
 
@@ -2249,8 +2510,12 @@ def cmd_show(kit, reel=None):
         line = " ".join(f"{i}:{words[i]['w']}" for i in range(s, e + 1))
         say(f"[{k}] {words[s]['start']:.1f}s  {line}")
     cut = [p for p in (eng._pair(x) for x in _lst(rec, "cut")) if p]
-    if cut:
+    if cut and by_rule(rec):
+        say("\n" + RULE_CUT_SHOW + " " + ", ".join(f"{x}-{y}" for x, y in cut))
+    elif cut:
         say("\nAlready cut (theirs or yours): " + ", ".join(f"{x}-{y}" for x, y in cut))
+    elif by_rule(rec):
+        say("\n" + RULE_CUT_NONE)
     if video_state(kit, rec) == "changed":
         say("\n" + EXPORTED_AGAIN + ".")
     return 0
@@ -2280,10 +2545,88 @@ def cmd_photos(kit, reel=None):
     say(f"\nTheir photos: {kitmod.photos_dir(kit)}")
     say("See them on the reel maker's contact sheet (the numbers match the page):")
     say("  " + sheet_line(kit))
+    vids = footage_list(kit)
+    say("\n" + VIDEO_RULES)
+    if vids:
+        say("\nTheir Footage videos (key, seconds, name):")
+        for v in vids:
+            say(f"  {v['key']}  {v['length']:.1f}  {v['name']}" + ("  (can't be read)" if v["refused"] else ""))
+    else:
+        say("\nTheir Footage folder has no videos, so there is none to place.")
     if eng.shots(rec):
         say("\n" + PHOTOS_PLACED)
     if video_state(kit, rec) == "changed":
         say("\n" + EXPORTED_AGAIN + " or place.")
+    return 0
+
+
+# ours (her v34, section 5), for a script made before Nov 30: `listen` measures its sound now, so its pauses
+# close by the sound too, with the edit (cuts, photos, videos) kept exactly as it is.
+LISTEN_NO = "I couldn't measure the sound of that video, so nothing was changed."
+LISTEN_ALREADY = "This talking reel's pauses are already closed by the sound. Nothing to do."
+
+
+def cmd_listen(kit, reel=None):
+    """`listen`: close this talking reel's pauses by the sound (her v34, section 5), for a reel whose script was
+    made before that existed. The video's sound is measured once (kept with its words; the words themselves and
+    every word number stay as they are), then the reel is marked "tight". Their cuts, photos and videos are not
+    touched; the reel gets shorter by the quiet that no longer plays. A Mac only. Safe to run twice."""
+    eng = _engine()
+    rec = load(kit, reel)
+    if not eng._words(rec):
+        raise Stop(NO_SCRIPT_SHOW)
+    name = rec.get("video")
+    before = eng.reel_seconds(eng.pieces(rec))
+    if eng.is_tight(rec):
+        say(LISTEN_ALREADY)
+        return 0
+    if not isinstance(rec.get("quiet"), list):
+        if job_running(kit):
+            raise Stop(STILL_SCRIPT)
+        if video_state(kit, rec) != "here":
+            raise Stop("their talking video is no longer in the Talking folder as it was when its script was made "
+                       "(gone, or exported again): ask them to press Edit my video again on the page")
+        talk = talk_by_name(kit, name)
+        work = WORK / ("listen-" + os.urandom(4).hex())
+        heard = None
+        try:
+            work.mkdir(parents=True, exist_ok=True)
+            with _vm().turn(SETUP_TURN_WAIT) as ok:
+                if not ok:
+                    raise Stop("this computer is busy with another video just now. Try again in a minute")
+                wav, how = _sound().speech_wav(talk["path"], work / "sound.wav")
+                if wav is None:
+                    log(f"{kit.name}: listen could not get the sound ({how})")
+                    raise Stop(this_computer.NO_TALKING_PC if this_computer.WINDOWS else LISTEN_NO)
+                heard = measure_quiet(wav, kit)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if heard is None or _key_of(talk["path"]) != rec.get("video_key"):
+            raise Stop(LISTEN_NO)
+        with kitmod._held(kit / ".kit" / "talking-words.lock", LOCK_WAIT) as got:
+            if got is False:
+                raise Busy(BUSY)
+            wf = _words_file(kit)
+            e = words_for(kit, name, wf)
+            if not e or e.get("key") != rec.get("video_key"):
+                raise Stop(LISTEN_NO)
+            if not isinstance(e.get("quiet"), list):
+                p = words_path(kit)
+                try:
+                    reel_page._write_bytes_whole(p.with_name(WORDS_PREV), p.read_bytes())
+                except OSError:
+                    pass
+                e["quiet"], e["quiet_db"] = heard["quiet"], heard["db"]
+                arrange.write_whole(p, wf)
+
+    def fn(r):
+        if r.get("tight") is True:
+            return False
+        r["tight"] = True
+    now = change(kit, fn, reel=reel)
+    after = eng.reel_seconds(eng.pieces(now))
+    say(f"Done: the pauses are closed by the sound now. The reel was {before:.1f} seconds and is {after:.1f}. "
+        "Their cuts, photos and videos are as they were. The page shows it in a few seconds.")
     return 0
 
 
@@ -2313,9 +2656,11 @@ def cmd_status(kit, reel=None):
     pcs = eng.pieces(rec)
     cut = _lst(rec, "cut")
     cut_by = "not cut yet" if not isinstance(rec.get("claude_cut"), list) and not cut else (
+        "the first cut, made by rule when the script was: yours to improve" if by_rule(rec) else
         "your cut" if rec.get("claude_cut") == cut else "their own cuts (ask before replacing them)")
     say(f"  Script: {len(words)} words, {sum(eng.kept(rec))} kept, {len(cut)} cuts ({cut_by}).")
-    say(f"  The reel: {eng.reel_seconds(pcs):.1f} seconds in {len(pcs)} pieces.")
+    say(f"  The reel: {eng.reel_seconds(pcs):.1f} seconds in {len(pcs)} pieces"
+        + (", its pauses closed by the sound." if eng.is_tight(rec) else "."))
     sh = eng.shots(rec)
     say(f"  Photo stretches: {len(sh)}" + {"assistant": " (placed by you)",
                                           "changed": " (changed on the page since you placed them: ask before replacing them)"}.get(placed_by(rec, sh), "")
@@ -2638,7 +2983,8 @@ def main(argv=None):
     this_computer.utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, with_file in (("show", False), ("cut", True), ("photos", False), ("place", True), ("status", False)):
+    for name, with_file in (("show", False), ("cut", True), ("photos", False), ("place", True), ("status", False),
+                            ("listen", False)):
         s = sub.add_parser(name)
         s.add_argument("shoot", help="the shoot's name as the page wrote it, or a few words of it")
         if with_file:
@@ -2676,6 +3022,8 @@ def main(argv=None):
             return cmd_photos(kit, reel)
         if a.cmd == "status":
             return cmd_status(kit, reel)
+        if a.cmd == "listen":
+            return cmd_listen(kit, reel)
         if a.cmd == "cut":
             n, secs = save_cut(kit, read_json(a.file), a.replace, reel)
             if on_page:
@@ -2685,10 +3033,13 @@ def main(argv=None):
             return 0
         if a.cmd == "place":
             n, m = save_place(kit, read_json(a.file), a.replace, reel)
+            nv = int(getattr(save_place, "videos", 0) or 0)
+            what = (f"{n} photo stretches, {m} photos" if not nv else
+                    f"{n} stretches, {m} photos and {nv} video{'s' if nv != 1 else ''}")      # hers when there is no video
             if on_page:
-                say(f"Saved: {n} photo stretches, {m} photos. The page shows them in a few seconds.")
+                say(f"Saved: {what}. The page shows them in a few seconds.")
             else:
-                say(f"Saved: {n} photo stretches, {m} photos. " + later.format(it="them"))
+                say(f"Saved: {what}. " + later.format(it="them"))
             return 0
     except Stop as e:
         say(f"STOP: {e}")

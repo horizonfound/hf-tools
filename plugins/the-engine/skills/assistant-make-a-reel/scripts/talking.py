@@ -17,6 +17,7 @@ The record (her field names; they are the page's contract):
                                                they chose one (Dustin, Nov 13): "amount" and "pace", see ZOOM_AMOUNT
     shots      [{"a", "b", "ns", "v", "from", "spot", "pos", "me"}]   photos (ns) or one Footage video (v) on words
     moves, photos                              v23's one-per-sentence fields, read only when the newer ones are empty
+    tight, quiet                               ours (her v34, section 5): see "closing the pauses by the sound" below
 
 Her numbers, number for number: a pause over 0.45 s closes by itself; a piece starts 0.08 s before its first word
 and ends 0.14 s after its last, or half way to the next kept word when that follows within 0.45 s; no moment plays
@@ -25,6 +26,17 @@ words, unless its last word plainly runs on; thirty words with no end break at t
 word on. A caption is one word, on screen from its start to 0.12 s past its end, at least 0.3 s, and each one's
 end is moved to the next one's start.
 
+Closing the pauses by the sound (her v34, section 5, Nov 30): the Mac's speech-to-text sometimes stretches a word
+over the quiet after it ("computer." lasting 2.1 s), so by the word times alone that quiet plays as part of the
+word. When a record says "tight": true and carries "quiet" (the stretches of the video's SOUND that are quiet,
+[[start, end], ...] in seconds, measured once when the script was made: sound.quiet_stretches), a word's time is
+where the VOICE is (voiced()): it ends where a quiet that runs to the end of its time begins, and starts where a
+quiet that covers its start ends. Everything else is the same arithmetic on those times, with a pause closing
+at QUIET_GAP (a third of a second) in place of 0.45. A record with no "tight" is worked out exactly as it always
+was, number for number: a reel made before this is the same reel until its script is made again.
+
+The first cut by rule (her v33, section 2: "The assistant cuts it every single time"): first_cut() below.
+
 Ours, not hers: anything in a record that can't be read (a cut that isn't two numbers, a word with no time) is
 left out instead of stopping everything; and a caption closes up every word that begins with an apostrophe
 ("you 're" shows as "you're"), where hers closed up only "'s".
@@ -32,7 +44,9 @@ left out instead of stopping everything; and a caption closes up every word that
 import math
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v")                    # hers
-SPOTS = ("full", "pip", "center", "corner")              # hers, v24: Full screen, Full screen you in the corner, Center, Small corner
+SPOTS = ("full", "pip", "circle", "center", "corner")    # hers, v24: Full screen, Full screen you in the corner, Center, Small corner;
+#                                                          and "circle" (her v34, section 6): full screen, you in a circle
+ME_SPOTS = ("pip", "circle")                             # the two where they are on top of the photo, small
 OLD_SPOTS = {"behind": "full", "top": "center"}          # hers: Behind you and Across the top were dropped (Nicole, Nov 12); read only
 MOVES = ("", "punch", "zoom")                            # hers
 SPEEDS = (1.0, 1.25, 1.5, 2.0)                           # hers
@@ -364,13 +378,19 @@ def shot_spans(rec, pcs):
     return out
 
 
-def pieces(rec, gap=0.45, pad_in=0.08, pad_out=0.14):
+def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
     """Hers: the kept stretches of the video, in play order. A new piece starts where a cut, a pause longer than
     `gap`, a new sentence, a split they made, a change of speed, the edge of a zoom or the edge of a photo stretch
     falls. Each: {"from", "to" (seconds in the video), "speed", "zoom" (its place in zooms(), or None),
-    "sentence", "words", "at", "dur" (seconds on the reel)}. A piece takes the speed and zoom of its first word."""
+    "sentence", "words", "at", "dur" (seconds on the reel)}. A piece takes the speed and zoom of its first word.
+    Ours (her v34, section 5): a record that is "tight" is worked out on where the VOICE is in each word's time
+    (voiced()), and its pauses close at QUIET_GAP; any other record exactly as before (gap 0.45, the word times)."""
     rec = _d(rec)
     words = _words(rec)
+    if is_tight(rec):
+        words = [dict(w, start=a, end=b) for w, (a, b) in zip(words, voiced(words, rec.get("quiet")))]
+        gap = QUIET_GAP if gap is None else gap
+    gap = GAP if gap is None else gap
     keep, sents = kept(rec), _sents(rec, words)
     n = len(words)
     sid = {}
@@ -427,6 +447,252 @@ def pieces(rec, gap=0.45, pad_in=0.08, pad_out=0.14):
                         "words": c, "at": round(at, 3), "dur": round((b - a) / sp, 3)})
             at += (b - a) / sp
     return res
+
+
+# ---------- closing the pauses by the sound (her v34, section 5) ----------
+
+GAP = 0.45                 # hers: a pause over this closes by itself
+QUIET_GAP = 0.34           # ours, from her "about 1/3 s": in a tight record a pause over this closes (voice to voice)
+QUIET_TAIL = 0.12          # a quiet that runs to within this of a word's end (or past it) is that word's stretched tail
+QUIET_HEAD = 0.05          # a quiet that begins within this of a word's start (or before it) covers that word's start
+VOICE_LEAST = 0.06         # a word is never left with less voice than this: then its heard times stand
+QUIET_MOST = 20000         # no talk of 30 minutes has more quiet stretches than this; a longer list is not read
+
+
+def is_tight(rec):
+    """Is this record's reel worked out by the sound? Only when it says so ("tight": true, set when its first cut
+    was made) AND carries the measured quiet (a list, even an empty one). Anything else: as it always was."""
+    rec = _d(rec)
+    return rec.get("tight") is True and isinstance(rec.get("quiet"), list)
+
+
+def quiet_list(quiet):
+    """The measured quiet as [(start, end)] in order, each a real stretch (end after start); anything that can't
+    be read is left out, and a list that is no list (or far too long) reads as none."""
+    out = []
+    if not isinstance(quiet, list) or len(quiet) > QUIET_MOST:
+        return out
+    for x in quiet:
+        if isinstance(x, (list, tuple)) and len(x) == 2:
+            a, b = _num(x[0]), _num(x[1])
+            if a is not None and b is not None and b > a >= 0:
+                out.append((float(a), float(b)))
+    out.sort()
+    return out
+
+
+def voiced(words, quiet):
+    """Where the voice is in each word's time: [(start, end)], one per word, never outside the word's own heard
+    time. A word ENDS where a quiet that runs to the end of its time (to within QUIET_TAIL of it, or past it)
+    begins: the speech-to-text stretched the word over that quiet. A word STARTS where a quiet that covers its
+    start (it begins before the word, or within QUIET_HEAD of its start) ends. A quiet with voice on both sides
+    of it inside one word's time is left alone (nobody can say which side is the word), and so is a word that
+    would be left with under VOICE_LEAST of voice, or that sits wholly inside a quiet (a soft word the computer
+    heard and the measure did not): those keep their heard times. Nothing is ever made longer."""
+    qs = quiet_list(quiet)
+    out, k = [], 0
+    for w in words:
+        s, e = float(w["start"]), float(w["end"])
+        a, b = s, e
+        while k < len(qs) and qs[k][1] <= s:               # quiets wholly before this word are done with
+            k += 1
+        j = k
+        while j < len(qs) and qs[j][0] < e:
+            q0, q1 = qs[j]
+            j += 1
+            if q0 <= s + QUIET_HEAD and q1 >= e - QUIET_TAIL:
+                a, b = s, e                                # the whole word lies in a quiet: its heard times stand
+                break
+            if q0 <= s + QUIET_HEAD:
+                a = max(a, min(q1, e))                     # the quiet covers its start
+            elif q1 >= e - QUIET_TAIL:
+                b = min(b, max(q0, s))                     # the quiet runs to its end: the stretched tail
+        if b - a < VOICE_LEAST:
+            a, b = s, e
+        out.append((round(a, 3), round(b, 3)))
+    return out
+
+
+# ---------- the first cut, by rule (her v33, section 2) ----------
+#
+# "The assistant cuts it every single time. Once you add the video, it should just start cutting it immediately."
+# A page has no Claude behind it, so the first cut is made by rule the moment the script is, from her Nov 11
+# rules as far as a rule can honestly do them. It only ever CUTS (every cut word is one press to bring back on the
+# page); it never adds, moves or rewrites a word. What it takes out:
+#   the warm-up    leading sentences that are nothing but a test or a start ("OK so this is my test", "testing one
+#                  two three", "is this recording", "here we go"), and everything up to "let me start over" /
+#                  "take two" when that is said in the first WARMUP_WITHIN seconds;
+#   filler         a word that is only ever filler (FILLER: um, uh, ...). Never "like", "so" or "you know": a rule
+#                  cannot tell when those are filler;
+#   said twice     the same word twice running ("when when": the first goes), unless it is a word people double
+#                  on purpose (DOUBLE_OK: "very very", "no no") or a number, and never across the end of a sentence;
+#   restarts       the same run of 2 to RESTART_MOST words said twice running ("her older kids. Her older kids
+#                  were picking up the baby"): the first take goes, the last, complete one stays.
+# What a rule cannot catch, and so leaves for the chat's finer cut or their own hand: a false start worded
+# differently from the take that follows ("Her kids were picking up. Her older kids..."), a sign-off ("the end":
+# it may be their real last line), filler that is also a real word, a warm-up in words nobody listed, and anything
+# that needs the meaning. When in doubt it keeps the word (her rule).
+
+FILLER = ("um", "umm", "ummm", "uh", "uhh", "uhhh", "uhm", "er", "erm", "hmm", "hm", "mm", "mmm")
+DOUBLE_OK = ("very", "really", "so", "no", "yes", "yeah", "bye", "ha", "haha", "that", "had", "far", "way", "super",
+             "long", "big", "many", "much", "never", "ever", "wait", "okay", "ok", "oh", "go", "more", "little",
+             "night", "knock", "blah", "now", "well", "please", "thank", "thanks", "wow", "yay", "love", "again")
+NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+                "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+                "thousand", "nineteen", "eighteen", "seventeen", "sixteen", "fifteen", "fourteen", "thirteen")
+ECHO_JOINERS = ("and", "or", "by", "to", "after", "upon")    # "on and on and on" is no restart
+RESTART_MOST = 6           # the longest run of words looked for as a restart
+WARMUP_WITHIN = 30.0       # "let me start over" counts only this early in the video (seconds)
+WARMUP_SENTENCES = 3       # at most this many leading sentences can be warm-up
+# A whole sentence that is only a warm-up (matched against the sentence as plain lower-case words). Named, so
+# Nicole can add to them or take from them.
+_LEAD = r"(?:(?:ok|okay|alright|all right|so|and|um|uh|well|hi|hey|hello)\s+)*"
+WARMUP = (
+    _LEAD + r"(?:this is|it's|its|just|doing|quick)?\s*(?:my|a|the)?\s*(?:quick\s+)?(?:test|testing)(?:\s+(?:test|testing|video|run|one|two|three|1|2|3))*",
+    _LEAD + r"(?:is|are)\s+(?:this|it|we|i)\s+(?:thing\s+)?(?:recording|rolling|on|working|live)(?:\s+(?:now|yet))?",
+    _LEAD + r"(?:here we go|here goes|let's go|lets go|let's do this|lets do this|let's start|lets start|ready|"
+            r"one two three|1 2 3|three two one|3 2 1)",
+)
+START_OVER = (
+    _LEAD + r"(?:let me|let's|lets|i'm going to|im going to|i'll|ill|gonna)?\s*(?:just\s+)?(?:start(?:ing)?|try|do)\s+"
+            r"(?:that|this|it)?\s*(?:over|again)(?:\s+again)?",
+    _LEAD + r"take\s+(?:two|three|four|five|2|3|4|5)",
+    _LEAD + r"one more time",
+)
+WHY_WORDS = {"warm": "the warm-up", "filler": "filler words ({n})", "twice": "words said twice ({n})",
+             "restart": "restarts ({n})"}
+BY_RULE = "rule"           # the record's "cut_by" for a cut made here
+
+
+def plain_word(w):
+    """A word as the rule compares it: lower case, no punctuation at its ends, typographic apostrophes as plain."""
+    t = str(w).lower().replace("\u2019", "'").replace("\u2018", "'")
+    return t.strip(" \t.,!?;:\"()[]{}\u2026\u2014\u2013-")
+
+
+def _ends_sentence(w):
+    return str(w).rstrip().endswith((".", "?", "!"))
+
+
+def first_cut(words, sents=None):
+    """The first cut of a script, by rule (see the note above). `words` as the record holds them; `sents` the
+    record's sentences (worked out from the words when not given).
+    Answers (cut, why): cut is [[first word, last word], ...] in order, none touching; why is a short list of
+    plain reasons for the record ("the warm-up", "filler words (3)", ...). ([], []) when there is nothing a rule
+    would take, and also when the rule would take EVERY word (a script that is only a test: nothing is cut)."""
+    import re
+    words = words if isinstance(words, list) and all(_word_ok(x) for x in words) else clean(words)
+    n = len(words)
+    if not n:
+        return [], []
+    sents = sents if sents else sentences(words)
+    plain = [plain_word(w["w"]) for w in words]
+    gone, counts = [False] * n, {"warm": 0, "filler": 0, "twice": 0, "restart": 0}
+
+    def whole(pats, a, b):
+        text = " ".join(t for t in plain[a:b + 1] if t)
+        return bool(text) and any(re.fullmatch(p, text) for p in pats)
+
+    # the warm-up: leading sentences that are only a test or a start; and everything up to an early "start over"
+    lead = 0
+    for k, (a, b) in enumerate(sents[:WARMUP_SENTENCES]):
+        if not whole(WARMUP + START_OVER, a, b):
+            break
+        lead = b + 1
+    for k, (a, b) in enumerate(sents):
+        if float(words[b]["end"]) > WARMUP_WITHIN:
+            break
+        if whole(START_OVER, a, b):
+            lead = max(lead, b + 1)
+    if 0 < lead < n:
+        for i in range(lead):
+            gone[i] = True
+        counts["warm"] = 1
+
+    # filler: a word that is only ever filler
+    for i in range(n):
+        if not gone[i] and plain[i] in FILLER:
+            gone[i] = True
+            counts["filler"] += 1
+
+    # said twice, and restarts: the same run of words twice running; the first take goes, the last stays
+    def is_number(t):
+        return t in NUMBER_WORDS or (t != "" and all(c in "0123456789" for c in t))
+
+    live = [i for i in range(n) if not gone[i] and plain[i]]
+    at = 0
+    while at < len(live):
+        hit = 0
+        for m in range(min(RESTART_MOST, (len(live) - at) // 2), 0, -1):
+            one, two = live[at:at + m], live[at + m:at + 2 * m]
+            if [plain[i] for i in one] != [plain[i] for i in two]:
+                continue
+            if all(plain[i] in DOUBLE_OK or is_number(plain[i]) for i in one):
+                continue                                   # doubled on purpose ("very very", "no no no no", "twenty twenty")
+            if m == 1 and _ends_sentence(words[one[0]]["w"]):
+                continue                                   # "It was fun. Fun!": two sentences, not a stutter
+            nxt = live[at + 2 * m] if at + 2 * m < len(live) else None
+            if m == 2 and nxt is not None and plain[nxt] == plain[one[0]] and any(plain[i] in ECHO_JOINERS for i in one):
+                continue                                   # "on and on and on", "little by little by little": meant
+            hit = m
+            break
+        if hit:
+            for i in live[at:at + hit]:
+                gone[i] = True
+            counts["twice" if hit == 1 else "restart"] += 1
+            at += hit                                      # the take that stays is looked at next (a third take: again)
+        else:
+            at += 1
+
+    if all(gone[i] or not plain[i] for i in range(n)):
+        return [], []                                      # it would take everything they said: it takes nothing
+    cut = []
+    for i in range(n):
+        if gone[i]:
+            if cut and cut[-1][1] == i - 1:
+                cut[-1][1] = i
+            else:
+                cut.append([i, i])
+    why = [WHY_WORDS[k].format(n=counts[k]) for k in ("warm", "filler", "twice", "restart") if counts[k]]
+    return cut, why
+
+
+# ---------- you in a circle (her v34, section 6) ----------
+#
+# "Full screen, you in the corner" stays exactly as it is. Beside it: their face and shoulders in a circle,
+# "cropped to start just above her head, not on the blank wall above it". Which part of the talking video the
+# circle shows is worked out once per video from where the face is (the Mac's own face finder, on a still), by
+# the ONE function below: the page's preview and the CapCut project both get its answer.
+CIRCLE_FACE = 0.44         # the face's width as a share of the circle's: face and shoulders
+CIRCLE_ABOVE = 0.42        # how far above the face box the circle starts, in face heights (the box stops at the
+#                            forehead; the hair is above it), so it starts just above the head
+CIRCLE_NO_FACE = {"x": 0.5, "y": 0.40, "s": 1.0}     # no face found: the full width, from 12% down (a 9:16 video)
+ME_CIRCLE_W = 0.34         # the circle's width before they size it, as a part of the screen's width
+
+
+def circle_crop(face, w, h):
+    """The square of the talking video a circle shows: {"x", "y": its middle, as parts of the video's width and
+    height from the top left; "s": its side, as a part of the video's WIDTH}. `face` is [x, y, w, h] (parts of the
+    picture, from the top left: faces.py's box) or None; w and h the video's size as shown. Always inside the
+    picture. With no face, or sizes nobody could read: a sensible middle (CIRCLE_NO_FACE, held inside the picture)."""
+    w, h = _num(w) or 0, _num(h) or 0
+    if w <= 0 or h <= 0:
+        return dict(CIRCLE_NO_FACE)
+    most = min(w, h)                                        # the square can be no bigger than the picture
+    ok = (isinstance(face, (list, tuple)) and len(face) == 4 and all(_num(v) is not None for v in face)
+          and face[2] > 0 and face[3] > 0)
+    if ok:
+        fx, fy, fw, fh = (float(v) for v in face)
+        side = min(most, max(fw * w / CIRCLE_FACE, fw * w * 1.2, fh * h * 1.2))
+        cx = (fx + fw / 2) * w
+        top = (fy - CIRCLE_ABOVE * fh) * h
+    else:
+        side = min(most, CIRCLE_NO_FACE["s"] * w)
+        cx = CIRCLE_NO_FACE["x"] * w
+        top = CIRCLE_NO_FACE["y"] * h - side / 2
+    cx = min(w - side / 2, max(side / 2, cx))
+    top = min(h - side, max(0.0, top))
+    return {"x": round(cx / w, 4), "y": round((top + side / 2) / h, 4), "s": round(side / w, 4)}
 
 
 def _caption_text(ws):

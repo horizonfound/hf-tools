@@ -394,6 +394,18 @@ OUR_WORDS = {
     "pace_instant": ("Instant", "a punch in that is simply closer from its first frame: hers"),
     "pace_push": ("Quick push", "a punch in that pushes in over about a third of a second and then holds"),
 }
+# v33 and v34 (Nov 30): the first cut is the Assistant's own, made the moment the script is; the chat's cut is a
+# small, optional way to improve it; and a circle beside "you in the corner". All drafts for Nicole.
+OUR_WORDS["first_cut_say"] = (
+    "The Assistant has already cut your script: the warm-up, filler, words said twice and restarts. What it cut is "
+    "crossed out in your script below. Highlight any of it and press Bring back.",
+    "her v33: \"The assistant cuts it every single time\"; her page has no line for a cut that is already made")
+OUR_WORDS["finer_cut_say"] = (
+    "Want a closer cut? Copy this into the chat and the Assistant goes through it like an editor:",
+    "the chat's cut is no longer the required next step (her v33, section 2): a small line, for those who want it")
+OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
+                            "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
+OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
 OUR_WORDS["made_only"] = (
     "Made \"{project}\" in CapCut.",
     "talking_make.MADE_ONLY: the reel is made but could not be added to CapCut's list of projects, so neither of her "
@@ -805,6 +817,11 @@ def _step1(w, short):
         "<div id='askCut' hidden><p class='say sm' style='margin:.7rem 0 .2rem'>" + e(w["cut_say"]) + "</p>"
         "<div class='line'><span id='cutLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
         "<button class='btn main' id='copyCut' type='button'>" + e(w["copy"]) + "</button></div></div>"
+        # ours (her v33, section 2): once the Assistant's first cut is on the script, the chat's cut is small and optional
+        "<div id='askFiner' class='finer' hidden><p class='say sm'>" + e(w["first_cut_say"]) + "</p>"
+        "<p class='say sm'>" + e(w["finer_cut_say"]) + "</p>"
+        "<div class='line small'><span id='finerLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
+        "<button class='btn small' id='copyFiner' type='button'>" + e(w["copy"]) + "</button></div></div>"
         "</div><div class='who'><b class='who-h'>" + e(w["who_h"]) + "</b>"
         "<p class='say sm' style='margin:.15rem 0 .1rem'>" + e(w["who_say"]) + "</p>"
         "<div class='who-row'>"
@@ -941,7 +958,11 @@ def page_html(kit_name):
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
+    cw, ch = 1080, 1920                                # the reel's frame; the circle sits where capcut.ME_CIRCLE puts it
+    circle = {"w": eng.ME_CIRCLE_W, "x": (50 + cw * eng.ME_CIRCLE_W / 2) / cw, "y": (ch - 60 - cw * eng.ME_CIRCLE_W / 2) / ch,
+              "none": dict(eng.CIRCLE_NO_FACE)}
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
+            "circle": circle,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
             "previewDone": list(reel_page.DONE_STATES)}

@@ -77,6 +77,11 @@ var vid = $('vid'), bv = $('bvid'), sc = $('screen'), wrap = $('phFront'), img =
 // hers, the same numbers CapCut gets
 var ME = {x: (50 + 1080 * 0.36 / 2) / 1080, y: (1920 - 60 - 1920 * 0.36 / 2) / 1920, w: 0.36};     // them, small, bottom left
 var CAP = {x: 0.5, y: 0.71};
+// ours (her v34, section 6): them in a circle. Where it sits before it is moved (the same numbers CapCut gets:
+// capcut.ME_CIRCLE), and which square of the talking video it shows when the state does not say (talking.CIRCLE_NO_FACE)
+var MEC = {x: T.DATA.circle.x, y: T.DATA.circle.y, w: T.DATA.circle.w};
+function isCirc(x){ return !!x && x.spot === 'circle'; }
+function crop(){ var c = T.ST.circle; return c && c.s > 0 ? c : T.DATA.circle.none; }
 var SNAP_PX = 6;               // ours: how near the preview's middle, in screen px, a dragged thing snaps to it
 var SIDE_PX = 3;               // ours: how far sideways the hand must go in a drag before a thing that was off the middle may snap to it
 var CLICK_PX = 3, RESEEK = 0.35, CAP_SHARE = 0.035;
@@ -113,7 +118,7 @@ function mediaOf(x, k){
   return p && !p.missing ? {n: n, w: p.w, h: p.h, have: !!p.have} : null;
 }
 function boxOf(x, p){ return (held && held.a === x.a && held.pos) || x.pos || defPos(x.spot, p.w, p.h); }
-function meOf(x){ return (held && held.a === x.a && held.me) || x.me || ME; }
+function meOf(x){ return (held && held.a === x.a && held.me) || x.me || (isCirc(x) ? MEC : ME); }
 function capPos(){ return (held && held.cap_pos) || T.REC.cap_pos || CAP; }
 function capSize(){ return (held && held.cap_size) || T.REC.cap_size || 1; }
 
@@ -201,7 +206,8 @@ function frame(playing){
 
   // the photo or the video: where it sits, and where they put it
   var cur = shotNow(), x = cur && cur.x, p = x ? mediaOf(x, cur.k) : null;
-  sc.classList.remove('pip');
+  sc.classList.remove('pip'); sc.classList.remove('circ');
+  vid.style.clipPath = vid.style.webkitClipPath = '';
   wrap.style.display = 'none'; $('phKnob').style.display = 'none'; $('meKnob').style.display = 'none';
   wrap.classList.remove('movable'); vid.classList.remove('movable');
   vid.style.left = vid.style.top = vid.style.width = vid.style.height = '';
@@ -240,6 +246,20 @@ function frame(playing){
       sc.classList.add('pip'); vid.classList.add('movable');
       place(vid, m.x - m.w / 2, m.y - m.w / 2, m.w, m.w);
       knob('meKnob', m.x + m.w / 2, m.y + m.w / 2);
+    }
+    if (isCirc(x)) {                                 // ours (v34): themselves in a circle, face and shoulders
+      // The talking video is drawn big enough that the square the circle shows (crop: its middle and its side, as
+      // parts of the video) is the circle's own size, moved so that square's middle is the circle's, and clipped
+      // to the circle. The same sum CapCut's copy is placed by (capcut.circle_copy). A clipped-away part takes
+      // no press, so only the circle itself drags.
+      var mc = meOf(x), c = crop(), sw = sc.clientWidth || 1, sh = sc.clientHeight || 1;
+      var va = vid.videoWidth > 0 && vid.videoHeight > 0 ? vid.videoHeight / vid.videoWidth : 16 / 9;
+      var d = mc.w * sw, vw = d / c.s, vh = vw * va;
+      sc.classList.add('pip'); sc.classList.add('circ'); vid.classList.add('movable');
+      vid.style.left = (mc.x * sw - c.x * vw) + 'px'; vid.style.top = (mc.y * sh - c.y * vh) + 'px';
+      vid.style.width = vw + 'px'; vid.style.height = vh + 'px';
+      vid.style.clipPath = vid.style.webkitClipPath = 'circle(' + (d / 2) + 'px at ' + (c.x * vw) + 'px ' + (c.y * vh) + 'px)';
+      knob('meKnob', mc.x + mc.w * 0.3536, mc.y + mc.w * 0.3536 * sw / sh);      // on the circle's edge, down and to the right
     }
   } else quietVideo();
 
@@ -362,7 +382,7 @@ sc.addEventListener('pointerdown', function(e){
   var st = kind === 'capsize' ? capSize() : kind === 'cap' ? capPos() : (kind === 'memove' || kind === 'mesize') ? meOf(x) : boxOf(x, p);
   pdrag = {kind: kind, a: onShot ? x.a : null, ratio: ratio(p), start: typeof st === 'number' ? st : {x: st.x, y: st.y, w: st.w},
            sx: e.clientX, sy: e.clientY, r: sc.getBoundingClientRect(), moved: false, id: e.pointerId, live: null,
-           cx: null, cy: null, alt: false, snap: false, side: false};
+           cx: null, cy: null, alt: false, snap: false, side: false, circ: isCirc(x)};
   if (onShot) T.SELSHOT = x.a;
   try { sc.setPointerCapture(e.pointerId); } catch (err) {}
 });
@@ -403,6 +423,10 @@ function dragTo(){
     w = cl(st.w + dx, 0.1, 1.6);
     var r = 9 / 16 * d.ratio;
     d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w * r / 2 + w * r / 2), w: r4(w)};
+  } else if (d.kind === 'mesize' && d.circ) {      // ours (v34): the circle; its top left stays put, as a square that wide
+    w = cl(st.w + dx, 0.12, 1);
+    var sq = d.r.width / d.r.height;
+    d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w * sq / 2 + w * sq / 2), w: r4(w)};
   } else if (d.kind === 'mesize') {
     w = cl(st.w + dx, 0.12, 1);
     d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w / 2 + w / 2), w: r4(w)};
@@ -482,7 +506,7 @@ if (window.MutationObserver)                         // the video picker closed:
   }).observe($('vpick'), {attributes: true, attributeFilter: ['class']});
 
 T.frame = frame; T.togglePlay = togglePlay; T.shotNow = shotNow; T.shotSpan = shotSpan; T.sentenceAt = sentenceAt;
-T.zoomSpan = zoomSpan; T.mediaOf = mediaOf; T.defPos = defPos; T.ME = ME; T.CAP = CAP;
+T.zoomSpan = zoomSpan; T.mediaOf = mediaOf; T.defPos = defPos; T.ME = ME; T.CAP = CAP; T.MEC = MEC;
 T.previewDrag = function(){ return pdrag; };
 T.previewHeld = function(){ return held; };
 T.previewBad = function(){ return Object.keys(bad).filter(isBad); };
