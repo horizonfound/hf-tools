@@ -45,6 +45,9 @@ def quiet():
     return {"creationflags": 0x08000000} if this_computer.WINDOWS else {}   # CREATE_NO_WINDOW
 
 
+# a refusal that already tells them what to do next is said as it is; any other stop gets "Tell the Assistant..."
+SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of your queue first", "Try this again when it's done",
+                   "Try again when it's done", "Type a name")
 JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
 
 
@@ -127,10 +130,10 @@ class Renames:
                 st = {"state": "done", "ok": True, "line": V["folder_saved"]}
             else:
                 why = next((x.replace("STOP: ", "", 1).strip() for x in reversed(out) if x.strip().startswith("STOP: ")), "")
+                tail = " Tell the Assistant and it'll sort it out."
                 if not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
                     why = "Something stopped it, and nothing was lost."
-                    tail = " Tell the Assistant and it'll sort it out."
-                else:
+                elif any(x in why for x in SAYS_WHAT_TO_DO):
                     tail = ""          # the script's own plain words already say what to do (a name that is taken, a backup still running)
                 st = {"state": "problem", "line": why + tail}
             st["name"] = name

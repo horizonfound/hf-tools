@@ -376,7 +376,20 @@ def routes(work):
               and (w["place"] / "Beach_06-04-26" / "The-Smiths_0001.JPG").is_file(), got)
         (w["place"] / "Beach_06-04-26" / "Other_0002.JPG").unlink()     # (the test's own file)
 
-        # Put them in one folder instead
+        # Put them in one folder instead: a refusal is said in plain words beside the button, and nothing moves
+        before_join = listing(w["place"])
+        code, _ = r.post(base, "/queue", {"shoot": "s2", "due": "2027-03-01"})
+        r.jpost(base, "/join-all", {})
+        got = wait(lambda: r.jget(base, "/join-status").get("state") in ("done", "problem") and r.jget(base, "/join-status"))
+        check("a shoot that is in the editing queue with a due date: the join is refused, said in the script's own plain words, no path",
+              code == 200 and got and got.get("state") == "problem" and "is in your editing queue with a due date" in got.get("line", "")
+              and "Take it out of your queue first" in got["line"] and r.no_path(w, got["line"]) and "STOP" not in got["line"], got)
+        check("... and nothing was moved or put on record", listing(w["place"]) == before_join and not (st / "join-log.json").exists())
+        q = jread(w["home"] / "queue.json")
+        for x in q["shoots"]:
+            if x.get("shoot") == "s2":
+                x["status"], x["due"] = "archived", None       # (taken out of the queue again, as Take out of my queue does)
+        (w["home"] / "queue.json").write_text(json.dumps(q), encoding="utf-8")
         code, j = r.jpost(base, "/join-all", {})
         check("join-all: queued", code == 200 and j == {"ok": True}, j)
         got = wait(lambda: r.jget(base, "/join-status").get("state") in ("done", "problem") and r.jget(base, "/join-status"))
