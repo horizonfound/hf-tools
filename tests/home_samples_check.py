@@ -19,6 +19,7 @@ the faces guess; a samples.json that names a file that is not there, a path, or 
 for nothing; and with no samples.json the photos are laid out as v30 did.
 """
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -90,6 +91,7 @@ def faces_table(w):
     w.put(w.pretend, t)
 
 
+SHOT = None             # --shot <png>: a picture of the brand-new home page with her starter photos, at 1440 x 900
 HERS = ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg"]
 # her samples.json's framing (UPDATE-v34 section 4), written out here so a change to the shipped file is seen
 HER_FRAMING = {"01 header.jpg": {"x": 50, "y": 18.45, "z": 1}, "02 reels.jpg": {"x": 27.55, "y": 75.75, "z": 1.66},
@@ -317,6 +319,7 @@ def check_browser(c, w, d):
             hold.rename(d)
         # her five starter photos, framed by her hand (her v34, section 4): a copy of the folder the plugin ships
         with Folder(w, d, copy_hers):
+            w.queue(shoots=[])              # no backup either: a brand-new Assistant, so the hello is her first hello
             time.sleep(1.2)
             c.js("window.__asked = []")
             c.open(w.url("/home"))
@@ -340,11 +343,17 @@ def check_browser(c, w, d):
             case("... never the faces guess for them: the faces are not even asked for", not any("home-sample-faces" in u or "kit-faces" in u for u in fr["asked"]), fr["asked"])
             case("... under the first hello's two lines, with her sample line showing, nothing broken",
                  fr["hi"] == ["Hi! I\u2019m your Assistant.", "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."] and fr["note"] and not c.page_errors(), (fr["hi"], c.page_errors()))
+            sz = c.js("[...document.querySelectorAll('.hello .tx > *')].map(x => [x.tagName, Math.round(parseFloat(getComputedStyle(x).fontSize)), getComputedStyle(x).fontWeight, getComputedStyle(x).fontFamily.split(',')[0]])")
+            case("... the two lines in her look: the heading big and bold (40 px at 1440 wide), the line under it regular at 15 px, Helvetica",
+                 sz == [["H2", 40, "700", '"Helvetica Neue"'], ["P", 15, "400", '"Helvetica Neue"']], sz)
+            if SHOT:
+                Path(SHOT).write_bytes(base64.b64decode(c.cdp("Page.captureScreenshot", {"format": "png"})["data"]))
             c.desktop((900, 700))
             time.sleep(0.8)
             again = c.js("[...document.querySelectorAll('#tiles .tl img')].map(i => [i.style.objectPosition, i.style.transform])")
             case("... and her framing holds when the window changes size", again == [[want(n)["pos"], want(n)["tf"]] for n in HERS[1:]], again)
             c.desktop((1440, 900))
+            w.queue()
     # their own kits: no samples at all
     time.sleep(1.2)
     c.js("window.__asked = []")
@@ -365,7 +374,10 @@ def main():
     ap.add_argument("--work", help="a folder under /private/tmp for this run, kept afterwards")
     ap.add_argument("--port", type=int, default=9990)
     ap.add_argument("--no-chrome", action="store_true", help="everything but the page in a browser")
+    ap.add_argument("--shot", help="write a screenshot of the brand-new home page with her starter photos here")
     a = ap.parse_args()
+    global SHOT
+    SHOT = a.shot
     if any(p in chrome_drive.NEVER_PORTS or p in (8790, 8791, 8792, 8799) for p in range(a.port, a.port + 20)):
         print("STOP: that port is one a person's own page server uses")
         return 2
