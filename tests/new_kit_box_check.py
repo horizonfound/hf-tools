@@ -418,6 +418,19 @@ def check_chat(w, src):
          and re.search(r"Done\. \d+ added; 2 already there\.", r.stdout) and "left where they are" in r.stdout, r.stdout[-300:])
     r = run("single", "carousel", str(src / "clip one.mov"))
     case("... new_kit_box.py single says what a kind still needs, and makes nothing", r.returncode == 1 and "Carousel needs at least one photo" in r.stdout, r.stdout[-200:])
+    code, v, said = py(w, "import vault; k, made = vault.ensure(); print(json.dumps({'kit': k.name}))")
+    vault_kit = w.content / v["kit"] if v else w.content / "none"
+    r = run("add", vault_kit.name, str(src / "fashion 4.jpg"), str(src / "clip one.mov"))
+    rows = {}
+    try:
+        rows = {Path(x["file"]).name: x.get("kit") for x in json.loads((vault_kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))["photos"]}
+    except (OSError, ValueError, KeyError):
+        pass
+    case("the same copy adds to My vault: the photo in its own Photos (and on its list as its own), the video in its Footage",
+         r.returncode == 0 and names(vault_kit / "Photos") == ["fashion 4.jpg"] and names(vault_kit / "Footage") == ["clip one.mov"]
+         and rows.get("fashion 4.jpg") == "" and sha(vault_kit / "Photos" / "fashion 4.jpg") == sha(src / "fashion 4.jpg"), (r.stdout[-300:], rows))
+    code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
+    case("... and the box opened on the vault from a page says so in the vault's words", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my vault", d)
     r = run("job", "../../etc")
     case("... a tray id that is not one is refused", r.returncode == 2, r.stdout[-100:])
 

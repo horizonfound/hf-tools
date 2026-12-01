@@ -429,9 +429,11 @@ def check_instructions():
     case("photos-in.md says how: the command with --as talking or clip, ask only which kind, never a folder or a name of theirs, never a copy by hand",
          all(x in photos_in for x in ("Just one video", 'one_video.py make "<the video>" --as talking', "--as clip", "is it them talking to the camera, or a clip?",
                                       "never ask them to name anything", "never copy the video by hand", "Single posts", "one_video.py status", "one_video.py list")))
-    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that one photo is for later",
-         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "One photo for a single post")))
-    case("post-kit.md says what a single post is and what not to offer for it", "## A single post: one video with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
+    # (Nicole's v35, Dec 1: Single posts replaces Just one video, and a single post can be photos too, so "one photo is
+    # for later" is gone from the part; what is held here is what the part still says of the ones made before)
+    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that photos for one came with v35",
+         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "Photos for a single post")))
+    case("post-kit.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
     case("where-things-live.md names its records", all(x in where for x in ("one-videos.json", "one-video-job.json", '"single": true', "single-post")))
     import home
     import one_video

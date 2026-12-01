@@ -311,7 +311,7 @@ def _numbers(kit, names):
     return [by[_fold(n)] for n in names if _fold(n) in by]
 
 
-def _start_reel(kit, name, kind, nums):
+def _start_reel(kit, name, kind, nums, videos=()):
     """A reel of the standing kit for this single post: started with its kind and, in order, its own photos (theirs:
     "I'll drag them in myself", so nothing is picked for them). The kit's first reel is used when nobody has
     touched it; otherwise a new one is started and the one that was open is kept as it is. Returns its id."""
@@ -343,6 +343,11 @@ def _start_reel(kit, name, kind, nums):
             raise Trouble(str(e) or OUR_WORDS["no_place"])
         saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
         rec["saved"] = saved
+        # a new reel starts with every clip found for the "shoot" (hers); here the shoot is every single post there
+        # is, so this reel keeps only the clips of its own videos (none, until a footage look of its own)
+        own = {str(v) for v in videos}
+        if isinstance(rec.get("moments"), list):
+            rec["moments"] = [m for m in rec["moments"] if isinstance(m, dict) and Path(str(m.get("video") or "")).name in own]
         reel_page.start_as(saved, kind)
         on_sheet = {x["n"] for x in rows}
         picks = [{"n": n, "h": ""} for n in nums if n in on_sheet][:reel_page.MAX_PICKS]
@@ -436,7 +441,7 @@ def finish(kit, run):
             post = {"id": run["id"], "name": name, "made": _now(), "kind": kind, "photos": photos, "videos": videos}
             nums = _numbers(kit, photos)
             if kind in REEL_KINDS:
-                post["reel"] = _start_reel(kit, name, kind, nums)
+                post["reel"] = _start_reel(kit, name, kind, nums, videos)
             elif kind == "talking":
                 if not videos:
                     raise Trouble(OUR_WORDS["cant_open"])
