@@ -2195,6 +2195,10 @@ class Handler(SimpleHTTPRequestHandler):
             # the home page's Back up a card box (Nicole's v31): backup_popup.py's to answer
             import backup_popup
             return backup_popup.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/backups-data", "/backups-rename-status"):
+            # Your backups, a list of shoots by month (Nicole's v35, section 5): backups_page.py's to answer
+            import backups_page
+            return backups_page.handle_get(self, path, urlsplit(self.path).query)
         if path == "/photo-words-state":
             # how far "Getting your photos ready to search" has got for a post kit (v29): photo_words.py's to answer
             import photo_words
@@ -2602,6 +2606,10 @@ class Handler(SimpleHTTPRequestHandler):
             # backup_popup.py checks each the way arrange.py does
             import backup_popup
             return backup_popup.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/backups-rename":
+            # Your backups: a shoot's pen and its Save (Nicole's v35). backups_page.py checks it the way arrange.py does
+            import backups_page
+            return backups_page.handle_post(self, path, urlsplit(self.path).query)
         if path in ("/vault-open", "/vault-add", "/vault-clips", "/vault-remove"):
             # My vault: its card's one press, + Add a shoot and + Add clips. vault_page.py checks each the way arrange.py does
             import vault_page

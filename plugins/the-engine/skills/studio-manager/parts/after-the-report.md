@@ -85,7 +85,9 @@ python3 <scripts>/shoot_report.py link "<card 1's backup>" "<card 2's backup>"
 
 **Nothing about names is asked before a backup.** The photos are made safe first; the names come after, on a page of their own, or by saying them to you.
 
-**The page: Name your shoots.** It opens from the home page when a backup is done ("We found 3 shoots on your card · Name them") and from the report's **Put these shoots in one folder** (under "Anything you'd like to change?", on a backup with two or more shoots). To show it yourself ("let me name my shoots", "show me the naming page"):
+**Since Dec 1 (Nicole's v35) the report is the one page after a backup.** The home page's card says "Done. Every photo checked. We found 3 shoots on your card · **See the report**", and that link opens the report; there is no "Name them" any more. A shoot is renamed on the report (its name box), on its row in Your backups (the pen by its name: a box with its own **Save**, then "✓ Saved. The folder is renamed." right beside it), or by telling you. All three go through the same rename.
+
+**The page: Name your shoots** is still there for an old link and for you to show; nothing on the home page leads to it now. (The report's **Put these shoots in one folder** may still open it until the report has that button of its own.) To show it yourself ("let me name my shoots", "show me the naming page"):
 
 ```
 python3 <scripts>/name_shoots.py url "<the backup's folder>"     # prints the page's address; load it in the pane

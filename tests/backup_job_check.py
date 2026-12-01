@@ -777,9 +777,14 @@ def folder_checks(work):
     with t.environ(**env):
         import home_base
         st = home_base.backup_status(records)
-    check("the Back up a card screen: this backup is a folder ('Copied and checked'), not a card that is safe to format",
-          st.get("folder") is True and st.get("safe") is True and "W.folder_safe" in Path(home_base.__file__).read_text(encoding="utf-8")
-          and home_base.OUR_WORDS.get("folder_safe") == "Copied and checked", str(st))
+    # (her v35: Your backups is a list of shoots; no row says "safe to format" for anything, and the Done bar says
+    # "Every photo checked." alone for a folder: backups_page.py, tests/backups_v35_check.py)
+    with t.environ(**env):
+        import backups_page
+    src_page = Path(backups_page.__file__).read_text(encoding="utf-8")
+    check("Your backups: this backup is known as a folder, and the Done bar never calls a folder a card that is safe to format",
+          st.get("folder") is True and st.get("safe") is True and "v.safe_format ? W.done_checked : W.done_checked_folder" in src_page
+          and backups_page.OUR_WORDS["done_checked_folder"] == "Every photo checked." and "format" not in backups_page.OUR_WORDS["done_checked_folder"], str(st))
     log = log_of(home)
     check("the sorter's own words no longer call an undated photo 'not a photo'",
           "1 photo or video clip with no date could not be sorted into a shoot" in log and "3 files that are not photos set aside" in log, log[-900:])

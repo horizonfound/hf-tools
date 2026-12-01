@@ -83,6 +83,7 @@ OUR_WORDS = {
     "no_folder": "I can't see that folder any more.",
     "no_dest": "I can't see the folder your photos go in. Is the drive plugged in?",
     "no_second": "I can't see the drive for your second copy. Is it plugged in?",
+    "no_with": "I can't find the backup this card goes with any more. Is its drive plugged in?",
     "cant_start": "I couldn't start the backup. Nothing was copied. Try again in a moment.",
     "died": "The backup stopped before it finished. Nothing is lost: press Try again and it picks up where it left off.",
     "quiet": ("Your memory card or your drive has stopped answering, so I stopped the backup. Nothing on your card was "
@@ -455,10 +456,12 @@ def words(rec=None):
     return out
 
 
-def start(source, dest, second=None, shoot_name=None, as_folder=False):
+def start(source, dest, second=None, shoot_name=None, as_folder=False, with_records=None):
     """Start the one detached job. {"ok": True} or {"ok": False, "why": plain words}. Nothing is copied here;
     nothing on the card is read beyond whether it is there. as_folder: it was picked as a folder ("Back up a
-    folder instead"), so it is never called a memory card, whatever is inside it."""
+    folder instead"), so it is never called a memory card, whatever is inside it.
+    with_records: the records of the first card's backup of this shoot ("Card 2 is in (same shoot)", her v35):
+    night.py is given --with, so both cards are on one report. Each card's photos stay in their own folders."""
     try:
         HOME.mkdir(parents=True, exist_ok=True)
         gate, got = backup_lock._try(START_LOCK, tries=20)
@@ -483,10 +486,19 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False):
                 return {"ok": False, "why": OUR_WORDS["no_second"]}
         except OSError:
             return {"ok": False, "why": OUR_WORDS["no_source"]}
+        with_ = None
+        if with_records:
+            try:
+                with_ = Path(str(with_records)).expanduser()
+                if not (with_ / "manifest.json").is_file():
+                    return {"ok": False, "why": OUR_WORDS["no_with"]}
+            except OSError:
+                return {"ok": False, "why": OUR_WORDS["no_with"]}
         drive, folders = place_words(dest)
         private = {"pid": None, "source": str(source), "dest": str(dest), "second": str(second) if second else None,
                    "shoot_name": " ".join(str(shoot_name or "").split()) or None, "name": None, "date": None, "session": None,
-                   "is_card": False if as_folder else is_card(source), "as_folder": bool(as_folder)}
+                   "is_card": False if as_folder else is_card(source), "as_folder": bool(as_folder),
+                   "with": str(with_) if with_ else None}
         # a Try again after a stop: the same card to the same place carries on under the same name and day
         old = before.get("private") or {}
         if before.get("state") == "problem" and old.get("name") and old.get("date") \
@@ -566,6 +578,8 @@ class Job:
             cmd += ["--again"]
         if self.p.get("as_folder"):
             cmd += ["--as-folder"]
+        if self.p.get("with"):          # the next card of a shoot: linked to the first card's backup, one report
+            cmd += ["--with", self.p["with"]]
         if budget is not None:
             cmd += ["--budget", str(budget)]
         env = dict(os.environ, STUDIO_BACKUP_JOB=str(os.getpid()), PYTHONUNBUFFERED="1")

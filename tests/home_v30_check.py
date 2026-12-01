@@ -208,8 +208,13 @@ def check_page(w, home):
     case("no serif, no em dash, never Claude, nothing from the internet", "Fraunces" not in page and "serif" not in page.replace("sans-serif", "") and "—" not in page
          and "claude" not in page.lower() and "https://" not in page and "http://" not in page and "<link" not in page)
     case("none of her test-only lines (Preview of a look, Trying ideas, samples links)", not re.search(r"Preview of a look|Trying ideas|samples\.html|try 1|home=test|8790|8799", page))
-    other = home_base.backups_html() + home_base.make_posts_html()
-    case("the look is the home page's alone: the other screens keep look.py's", "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other)
+    # (Dec 1, her v35: Your backups wears the home look too, by her screenshots and Dustin's say, from the SAME one
+    # block, home.HOME_LOOK, never a copy of it. The post kits screen is another lane's.)
+    other = home_base.make_posts_html()
+    theirs = home_base.backups_html()
+    case("the look is one block: the post kits screen keeps look.py's, and Your backups (v35) wears home.HOME_LOOK itself, not a copy",
+         "--accent:#D9603A" not in other and "--cream:#EDEAE4" not in other and home.HOME_LOOK not in other
+         and theirs.count(home.HOME_LOOK) == 1 and theirs.count("--accent:#D9603A") == 1)
     # no post kits: grey placeholders
     with Kits(w):
         f0 = home.facts()
