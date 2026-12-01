@@ -164,6 +164,14 @@ def plan_for(kit, rec=None):
     files = [str(src)]
     kit_rec = kitmod.load_rec(kit)
     rows = {x["n"]: x for x in arrange.sheet_rows(kit)}
+    if kit_rec.get("vault") is True:
+        # My vault (v35): the photos it only points at get their full, checked copy in the vault now that they are
+        # used. One that can't be used right now is found below as a photo that isn't there, and stops the make.
+        try:
+            import vault
+            vault.use(kit, sorted({n for x, _span in stretches(rec, pcs) if not x.get("v") for n in x["ns"]}))
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     footage = None
     shots, cover = [], None
     for x, span in stretches(rec, pcs):

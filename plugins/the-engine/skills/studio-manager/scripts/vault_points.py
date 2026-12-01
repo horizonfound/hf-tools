@@ -1,0 +1,986 @@
+#!/usr/bin/env python3
+"""
+The vault points to files, it never copies them (Nicole's v35, section 4: "that's the way Lightroom is").
+
+Adding a photo or a video to the vault writes ONE line in the vault's own record and nothing else:
+
+    <vault>/.kit/vault-points.json   {"points": {"<id>": {
+        "id", "what": "photo" | "video", "name": the file's name,
+        "place": where it is (kept on this computer's side only: no page is ever sent it),
+        "size", "mtime", "head": a hash of its first megabyte   (how the file is known again),
+        "drive": {"name", "shown", "id", "rel"} | null          (how its drive is known again; null: this computer's own disk),
+        "added": when,
+        "copying": the name a full copy is being made under      (written BEFORE the first byte is copied),
+        "copied": the name of the full copy in the vault's own Photos (or Footage) folder, "sha256": its hash,
+        "vname": a video's name on the vault's reel page}}}
+    vault-points.prev.json           the version before, kept at every write
+
+A pointed photo is a row of the vault's numbered list like any other (vault.py relist), with "pt": its id; its
+number is kept under "pt:<id>" and never moves. Its small copies and its search words are the vault's own, made
+while the file can be reached (arrange.py's previews, photo_words.py), so it can still be seen and found with its
+drive unplugged.
+
+The full file is copied ONLY when it is used (a reel made, slides or stories saved: `use`), or when they press
+Keep a copy (`keep`): a checked copy (posts.copy_checked: hashed while written, never over a file, read back),
+into the vault's own Photos or Footage folder. Once copied the line says so and the copy is what is used.
+Photos the vault COPIED in earlier versions are not touched by any of this: they stay the vault's own photos.
+
+A pointed file is never used silently when it is not the file that was added: where() says which of
+    "copied"   a full copy is kept in the vault
+    "here"     it is where it was, the same size and time
+    "away"     its drive is not plugged in         (hers: "This one's on Big Kahuna. Plug it in to use it.")
+    "cloud"    only a placeholder is on this computer (iCloud); the computer is asked to fetch it
+    "changed"  a file is there under that name, but it is not the one that was added
+    "gone"     nothing is there under that name
+and `use` checks the first megabyte again before a byte is copied.
+
+    vault.point(paths)               (this file's point(); what the + New post kit box calls with a list of files)
+    python3 vault.py add "<folder>"  points at every finished photo and video in a folder
+    python3 vault.py point <files>   points at these files
+    python3 vault.py keep --photo N | --video "<name>"     Keep a copy, now
+    python3 vault.py points          every pointed item and where it is right now (names only)
+
+NOT read, by design: the Photos app's library and a phone.
+"""
+import hashlib
+import json
+import os
+import sys
+import time
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import posts  # noqa: E402
+import this_computer  # noqa: E402
+
+POINTS = "vault-points.json"
+PREV = "vault-points.prev.json"
+LOCK = "vault-points.lock"
+CLOUD = "vault-cloud.json"          # {id: when the computer was asked to fetch it}: the vault's own note
+HEAD = 1 << 20                      # the first megabyte: what a file is known again by
+PT = "pt:"                          # a pointed photo's key in the vault's numbers: "pt:<id>"
+POINTED_AS = "Added to my vault"    # a pointed video on the vault's reel page: "Added to my vault/<its name>" (her group's name)
+PHOTO = frozenset(posts.PHOTO)
+VIDEO = frozenset("." + e for e in this_computer.VIDEO_PICKS)       # the videos the reel pages play
+POINT_VIDEOS = True                 # a folder's videos are pointed at too (theirs to confirm: v29 left videos where they were)
+SAVE_EVERY = 500                    # the record is saved after this many new lines (and at the end)
+NAMES_MOST = 500
+CLOUD_AGAIN = 120.0                 # seconds before the computer is asked a second time for the same file
+STATES = ("copied", "here", "away", "cloud", "changed", "gone")
+USABLE = ("copied", "here")
+
+# Nicole's, whole (UPDATE-v35.md, section 4).
+WORDS = {
+    "away": "This one's on {drive}. Plug it in to use it.",
+    "cloud_getting": "Getting it from iCloud · {n}%",
+    "cloud_many": "Getting {n} clips from iCloud",
+    "cloud_offline": "This one's in iCloud. Connect to the internet to use it.",
+    "keep": "Keep a copy",
+}
+
+# Ours, every one a draft for Dustin and Nicole.
+OUR_WORDS = {
+    "away_noname": "This one's on a drive that isn't plugged in. Plug it in to use it.",
+    "cloud_getting_plain": "Getting it from iCloud…",                       # the computer gave no percent
+    "cloud_many_photos": "Getting {n} photos from iCloud",
+    "cloud_many_mixed": "Getting {n} photos and clips from iCloud",
+    "cloud_pc": "This one's in the cloud, not on this PC yet. Open it once in File Explorer so it downloads, then use it.",
+    "changed": "This one has changed since you added it to your vault, so it isn't being used. Add it to your vault again to use it as it is now.",
+    "gone": "This one isn't where it was when you added it to your vault. If you moved it, add it again from where it is now.",
+    "on_drive": "On {drive}",                                               # the small label on a preview whose drive is away
+    "in_cloud": "In iCloud",
+    "kept": "✓ A copy is kept in your vault now. The original wasn't moved.",
+    "kept_already": "A copy is already kept in your vault.",
+    "keep_say": "A full copy in your vault, so you still have it if the original goes.",
+    "keep_cant": "A copy couldn't be made just now: {why}. Nothing was changed.",
+    "mismatch": "The copy didn't match the original, so it isn't being used. The original wasn't touched. Tell the Assistant.",
+    "no_name": "There are too many files with that name in your vault already. Tell the Assistant.",
+    "busy": "Your vault is being changed right now. Try again in a moment.",
+    "not_pointed": "That one is already a file of your vault's own. Nothing to copy.",
+    "no_item": "That isn't in your vault.",
+    "added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved.",
+    "already_some": " {n} {were} already in your vault.",
+    "already_all": "{those} already in your vault. Nothing was changed.",
+    "left": " {n} file{s} left out: not finished photos or videos.",
+    "unread": " {n} file{s} could not be read and {were} left out.",
+    "cloud_note": " {n} {are} in iCloud: {they} down when you use {them}.",
+    "none": "No finished photos or videos there. Nothing was added.",
+    "working": "Adding {n} of {of}…",
+    "starting": "Looking at what is in there…",
+    "stopped": "Adding stopped before it finished. Nothing is lost and nothing was moved; add the same folder again to finish.",
+    "cant_read_points": ("I can't read your vault's record of the files it points to right now, so nothing was changed. "
+                         "Try again in a moment. If it keeps happening, tell the Assistant."),
+}
+
+
+def _vault():
+    import vault
+    return vault
+
+
+def _kit():
+    import kit as kit_mod
+    return kit_mod
+
+
+def _nfc(s):
+    return unicodedata.normalize("NFC", str(s))
+
+
+def _fold(s):
+    return _nfc(s).casefold()
+
+
+def now_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def head_hash(path):
+    """A hash of the file's first megabyte (the whole file when it is smaller)."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read(HEAD)).hexdigest()
+
+
+def what_of(name):
+    ext = Path(str(name)).suffix.lower()
+    return "photo" if ext in PHOTO else "video" if ext in VIDEO else None
+
+
+def new_id(name, size, head, mtime):
+    """A pointed file's id: its name, its size and its first megabyte (its time when the bytes can't be read: a
+    cloud placeholder). The same file added twice is the same id."""
+    mark = head if head else f"t{int(mtime)}"
+    return hashlib.sha1(f"{_fold(name)}|{int(size)}|{mark}".encode("utf-8")).hexdigest()[:12]
+
+
+# ---------- the record ----------
+
+_CACHE = {}                         # the points file -> ((time, size), {id: point})
+
+
+def _clean(d):
+    pts = d.get("points") if isinstance(d, dict) else None
+    out = {}
+    for k, p in (pts or {}).items() if isinstance(pts, dict) else ():
+        if (isinstance(k, str) and isinstance(p, dict) and p.get("what") in ("photo", "video") and isinstance(p.get("name"), str)
+                and p["name"] and isinstance(p.get("place"), str) and p["place"] and type(p.get("size")) is int):
+            out[k] = dict(p, id=k)
+    return out
+
+
+def load(vault_kit):
+    """Every pointed item, for a READER (a page, a count): {id: point}. A file that can't be read reads as empty;
+    anything that WRITES asks _for_write, which never takes "can't read" for "empty"."""
+    f = Path(vault_kit) / ".kit" / POINTS
+    try:
+        st = f.stat()
+    except OSError:
+        return {}
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _CACHE.get(str(f))
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        pts = _clean(json.loads(f.read_text(encoding="utf-8")))
+    except OSError:
+        return {}
+    except ValueError:
+        # damaged: the version before is read (the next write keeps the damaged file aside and starts from it too)
+        return _clean(_read_json(f.with_name(PREV)))
+    if len(_CACHE) > 20:
+        _CACHE.clear()
+    _CACHE[str(f)] = (key, pts)
+    return pts
+
+
+def readable(vault_kit):
+    """False only when the record is THERE and can't be read right now (a drive hiccup, a refusal), so a list
+    made now would drop every pointed photo. No record at all is readable: nothing is pointed at. A damaged one
+    reads as the version before (load)."""
+    try:
+        (Path(vault_kit) / ".kit" / POINTS).read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _read_json(p):
+    try:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _for_write(vault_kit):
+    """The points for whoever is about to WRITE them, under the lock. There and not readable this moment: Trouble,
+    nothing is written ("can't read it" is never "it is empty", or every pointed photo would drop off the list).
+    Damaged: the version before is used, and the damaged file is kept beside it under a dated name."""
+    V = _vault()
+    hid = Path(vault_kit) / ".kit"
+    f = hid / POINTS
+    try:
+        raw = f.read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise V.Trouble(OUR_WORDS["cant_read_points"])
+    try:
+        d = json.loads(raw.decode("utf-8"))
+        if isinstance(d, dict):
+            return {k: dict(v) for k, v in _clean(d).items()}
+    except (ValueError, UnicodeDecodeError):
+        pass
+    try:
+        before_raw = (hid / PREV).read_bytes()
+    except FileNotFoundError:
+        before_raw = None
+    except OSError:
+        raise V.Trouble(OUR_WORDS["cant_read_points"])
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    try:
+        tmp = hid / f".vault-points.damaged-{stamp}.tmp"
+        tmp.write_bytes(raw)
+        for i in range(1, 100):                 # never over one already kept
+            if this_computer.rename_new(tmp, hid / f"vault-points.damaged-{stamp}{'' if i == 1 else f'-{i}'}.json"):
+                break
+        else:
+            tmp.unlink()                        # our own scratch copy
+    except OSError:
+        pass
+    try:
+        before = json.loads(before_raw.decode("utf-8")) if before_raw is not None else {}
+    except (ValueError, UnicodeDecodeError):
+        before = {}
+    return {k: dict(v) for k, v in _clean(before).items()}
+
+
+def _save(vault_kit, pts):
+    """Whole or not at all; the version before kept beside it (only one that reads as a record)."""
+    V = _vault()
+    hid = Path(vault_kit) / ".kit"
+    f = hid / POINTS
+    try:
+        was = f.read_bytes()
+        if isinstance(json.loads(was.decode("utf-8")), dict):
+            tmp = hid / f".{PREV}.{os.getpid()}.tmp"
+            tmp.write_bytes(was)
+            this_computer.replace(tmp, hid / PREV)
+    except (OSError, ValueError, UnicodeDecodeError):
+        pass
+    V._write_whole(f, {"points": {k: {a: b for a, b in p.items() if a != "id"} for k, p in sorted(pts.items())}})
+    _CACHE.pop(str(f), None)
+
+
+class _Held:
+    """The vault's points lock, with plain words when another run holds it."""
+
+    def __init__(self, vault_kit, wait=30.0):
+        self.cm = _kit()._held(Path(vault_kit) / ".kit" / LOCK, wait)
+
+    def __enter__(self):
+        if self.cm.__enter__() is False:
+            self.cm.__exit__(None, None, None)
+            raise _vault().Trouble(OUR_WORDS["busy"])
+        return self
+
+    def __exit__(self, *a):
+        return self.cm.__exit__(*a)
+
+
+# ---------- where a pointed file is right now ----------
+
+_ROOTS = {}                         # (a drive's id, its name) -> (when asked, where it is plugged in or None)
+ROOTS_FOR = 2.0                     # seconds a "which drives are plugged in" answer is kept
+
+
+def _root(drive):
+    key = (drive.get("id"), drive.get("name"))
+    hit = _ROOTS.get(key)
+    now = time.time()
+    if hit and now - hit[0] < ROOTS_FOR:
+        return hit[1]
+    got = this_computer.drive_there(drive)
+    if len(_ROOTS) > 200:
+        _ROOTS.clear()
+    _ROOTS[key] = (now, got)
+    return got
+
+
+def forget_drives():
+    """For a test (and a long job): ask again which drives are plugged in."""
+    _ROOTS.clear()
+
+
+def copy_dir(vault_kit, pt):
+    return Path(vault_kit) / ("Photos" if pt["what"] == "photo" else "Footage")
+
+
+def copy_of(vault_kit, pt):
+    """The full copy kept in the vault, when the record says there is one and it is there; else None."""
+    name = pt.get("copied")
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    p = copy_dir(vault_kit, pt) / name
+    try:
+        return p if p.is_file() and not p.is_symlink() else None
+    except OSError:
+        return None
+
+
+def place_now(pt):
+    """(where the file should be right now, None) or (None, the drive's name) when its drive is not plugged in.
+    A drive that came back under another letter or name is followed by its own number."""
+    drive = pt.get("drive") if isinstance(pt.get("drive"), dict) else None
+    if drive is None:
+        return Path(pt["place"]), None
+    root = _root(drive)
+    if root is None:
+        return None, str(drive.get("shown") or drive.get("name") or "")
+    rel = drive.get("rel")
+    if isinstance(rel, str) and rel and ".." not in rel.split("/"):
+        return Path(root).joinpath(*rel.split("/")), None
+    return Path(pt["place"]), None
+
+
+def where(vault_kit, pt):
+    """{"state": one of STATES, "path": the file to read (the copy, or the original where it is) or None,
+    "drive": the drive's name when it is away}. Never reads the file's bytes."""
+    c = copy_of(vault_kit, pt)
+    if c is not None:
+        return {"state": "copied", "path": c, "drive": ""}
+    p, away = place_now(pt)
+    if p is None:
+        return {"state": "away", "path": None, "drive": away}
+    try:
+        if this_computer.cloud_only(p):
+            return {"state": "cloud", "path": None, "drive": "", "at": p}
+        st = p.stat()
+        if p.is_symlink() or not p.is_file():
+            return {"state": "gone", "path": None, "drive": ""}
+    except OSError:
+        return {"state": "gone", "path": None, "drive": ""}
+    if st.st_size != pt["size"] or int(st.st_mtime) != pt.get("mtime"):
+        return {"state": "changed", "path": None, "drive": ""}
+    return {"state": "here", "path": p, "drive": ""}
+
+
+def file_of(vault_kit, pt):
+    """The file a reader may open for this item right now, or None (away, in the cloud, changed, gone)."""
+    return where(vault_kit, pt)["path"]
+
+
+def _cloud_notes(vault_kit):
+    d = _read_json(Path(vault_kit) / ".kit" / CLOUD)
+    return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, (int, float))}
+
+
+def _ask_cloud(vault_kit, pt, at):
+    """Ask the computer to fetch a cloud-only file (at most every CLOUD_AGAIN seconds for one file). True when
+    it was asked now or a little while ago."""
+    notes = _cloud_notes(vault_kit)
+    now = time.time()
+    if now - notes.get(pt["id"], 0) < CLOUD_AGAIN:
+        return True
+    if not this_computer.cloud_fetch(at):
+        return False
+    notes = {k: v for k, v in notes.items() if now - v < 86400}
+    notes[pt["id"]] = now
+    try:
+        _vault()._write_whole(Path(vault_kit) / ".kit" / CLOUD, notes)
+    except OSError:
+        pass
+    return True
+
+
+def line(vault_kit, pt, w=None, ask=False):
+    """The plain words for an item that can't be used right now ("" when it can). `ask`: a cloud-only file is
+    asked for (they picked it)."""
+    w = w or where(vault_kit, pt)
+    s = w["state"]
+    if s in USABLE:
+        return ""
+    if s == "away":
+        return WORDS["away"].format(drive=w["drive"]) if w["drive"] else OUR_WORDS["away_noname"]
+    if s == "cloud":
+        if this_computer.WINDOWS:
+            return OUR_WORDS["cloud_pc"]
+        if this_computer.online() is False:
+            return WORDS["cloud_offline"]
+        asked = _ask_cloud(vault_kit, pt, w.get("at")) if ask else pt["id"] in _cloud_notes(vault_kit)
+        if ask and not asked:
+            return WORDS["cloud_offline"]
+        n = this_computer.cloud_percent(w.get("at"))
+        return WORDS["cloud_getting"].format(n=n) if n is not None else OUR_WORDS["cloud_getting_plain"]
+    return OUR_WORDS[s]
+
+
+def label(w):
+    """The small label on a preview that can't be used right now: the drive's name, or In iCloud. "" otherwise."""
+    if w["state"] == "away" and w["drive"]:
+        return OUR_WORDS["on_drive"].format(drive=w["drive"])
+    if w["state"] == "cloud":
+        return OUR_WORDS["in_cloud"]
+    return ""
+
+
+def getting(vault_kit):
+    """Her line while several come down: "Getting 3 clips from iCloud" ("" when none is being fetched)."""
+    notes = _cloud_notes(vault_kit)
+    if not notes:
+        return ""
+    pts = load(vault_kit)
+    photos = clips = 0
+    for i in notes:
+        pt = pts.get(i)
+        if pt is not None and where(vault_kit, pt)["state"] == "cloud":
+            photos += pt["what"] == "photo"
+            clips += pt["what"] == "video"
+    if photos + clips < 2:
+        return ""
+    if not photos:
+        return WORDS["cloud_many"].format(n=clips)
+    return (OUR_WORDS["cloud_many_photos"] if not clips else OUR_WORDS["cloud_many_mixed"]).format(n=photos + clips)
+
+
+# ---------- what the vault's list and pages ask ----------
+
+def photos(vault_kit):
+    """The pointed photos, oldest first: [point]."""
+    return sorted((p for p in load(vault_kit).values() if p["what"] == "photo"), key=lambda p: (str(p.get("added") or ""), p["id"]))
+
+
+def copy_names(vault_kit, what):
+    """The names in the vault's own Photos (or Footage) folder that are a pointed item's full copy, done or being
+    made, folded: those files are the pointed item's, never a second photo of the vault's own."""
+    out = set()
+    for p in load(vault_kit).values():
+        if p["what"] == what:
+            for k in ("copied", "copying"):
+                if isinstance(p.get(k), str) and p[k]:
+                    out.add(_fold(p[k]))
+    return out
+
+
+def number_ids(vault_kit):
+    """{a pointed photo's vault number: its id}."""
+    V = _vault()
+    return {n: k[len(PT):] for k, n in V._state(vault_kit)["numbers"].items() if k.startswith(PT)}
+
+
+def at(vault_kit, pt):
+    """What a page is told about a pointed item: None when it can be used, else {"s": state, "w": the line,
+    "l": the small label}. No path, no file name."""
+    w = where(vault_kit, pt)
+    if w["state"] in USABLE:
+        return None
+    return {"s": w["state"], "w": line(vault_kit, pt, w), "l": label(w)}
+
+
+def video_key(pt):
+    """A pointed video's key on the vault's reel page: reel_page.member_key's recipe from what the record holds,
+    so it is the same key with the drive unplugged, and before and after a full copy is kept."""
+    return hashlib.sha1(f"{POINTED_AS}/{pt.get('vname') or pt['name']}|{pt['size']}|{int(pt.get('mtime') or 0)}".encode("utf-8")).hexdigest()[:12]
+
+
+def videos(vault_kit):
+    """The pointed videos as the vault's reel page lists them: [{"pt": id, "name": "Added to my vault/<name>",
+    "key", "path": where it would be read (may not be there), "size", "state", "words"}]."""
+    out = []
+    for p in sorted((p for p in load(vault_kit).values() if p["what"] == "video"), key=lambda p: _fold(p.get("vname") or p["name"])):
+        w = where(vault_kit, p)
+        out.append({"pt": p["id"], "name": POINTED_AS + "/" + (p.get("vname") or p["name"]), "key": video_key(p),
+                    "path": w["path"] if w["path"] is not None else Path(p["place"]), "size": p["size"],
+                    "state": w["state"], "words": line(vault_kit, p, w), "label": label(w)})
+    return out
+
+
+# ---------- pointing ----------
+
+def _refuse_place(vault_kit, p, member_dirs, content, home):
+    """Why a file is not pointed at: "own" (the vault's own folder), "shoot" (a post kit's own: already in, from
+    its shoot), "inside" (anything else of the Assistant's), or None."""
+    V = _vault()
+    if V._inside(p, vault_kit):
+        return "own"
+    for d in member_dirs:
+        if V._inside(p, d):
+            return "shoot"
+    if content is not None and V._inside(p, content):
+        return "inside"
+    if home is not None and V._inside(p, home) and not V._inside(p, Path(home) / posts.DROP_NAME):
+        return "inside"
+    return None
+
+
+def _free_vname(name, taken):
+    p = Path(name)
+    for i in range(1, NAMES_MOST + 1):
+        cand = name if i == 1 else f"{p.stem} ({i}){p.suffix}"
+        if _fold(cand) not in taken:
+            return cand
+    return None
+
+
+def point(paths, vault_kit=None, progress=None, left=None):
+    """Add files to the vault by POINTING at them where they are: nothing is copied, nothing is moved, the files
+    are only read (their first megabyte, to know them again). `paths`: any number of files, from anywhere. Makes
+    the vault if there is none. Safe to run twice (the second adds nothing); a run cut off loses nothing (only
+    the vault's own record is written, whole).
+
+    Returns {"ok", "added", "there", "photos", "videos", "cloud", "left": {kind: n}, "unread": [names],
+             "ids": [the ids of everything named that is now in the vault], "words"}.
+    Raises vault.Trouble (plain words) when the vault's record can't be read right now."""
+    V = _vault()
+    if vault_kit is None:
+        vault_kit, _made = V.ensure()
+    vault_kit = Path(vault_kit)
+    if not V.is_vault(vault_kit):
+        raise V.Trouble("That folder isn't the vault. Nothing was changed.")
+    res = {"ok": False, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": dict(left or {}), "unread": [], "ids": []}
+    paths = [Path(str(p)).expanduser() for p in paths]
+    content = vault_kit.parent
+    try:
+        home = posts.home()
+    except (Exception, SystemExit):  # noqa: BLE001
+        home = None
+    member_dirs = []
+    for m in V.members(vault_kit):
+        member_dirs.append(m["path"])
+        ph = V._member_photos(m["path"])
+        if ph is not None:
+            member_dirs.append(ph)
+    with _Held(vault_kit):
+        pts = _for_write(vault_kit)
+        by_place = {}
+        for p in pts.values():
+            by_place.setdefault(str(p["place"]), p)
+        vnames = {_fold(p.get("vname") or p["name"]) for p in pts.values() if p["what"] == "video"}
+        own_photos = V._taken(vault_kit / "Photos")
+        shoots, shoot_seen, own_seen = None, {}, {}
+        fresh = 0
+        if progress:
+            progress(0, len(paths))
+        for i, p in enumerate(paths, 1):
+            what = what_of(p.name)
+            try:
+                if p.name.startswith(".") or what is None or (what == "video" and not POINT_VIDEOS):
+                    res["left"]["other file"] = res["left"].get("other file", 0) + 1
+                    continue
+                if p.is_symlink():
+                    res["left"]["link"] = res["left"].get("link", 0) + 1
+                    continue
+                p = Path(os.path.abspath(str(p)))
+                cloud = this_computer.cloud_only(p)
+                st = p.stat()
+                if not cloud and not p.is_file():
+                    raise OSError("not a file")
+                why = _refuse_place(vault_kit, p, member_dirs, content, home)
+                if why in ("own", "shoot"):
+                    res["there"] += 1               # the vault's own, or a shoot's own photo: in the vault already
+                    continue
+                if why:
+                    res["left"]["file of the Assistant's own"] = res["left"].get("file of the Assistant's own", 0) + 1
+                    continue
+                size, mtime = st.st_size, int(st.st_mtime)
+                old = next((x for k, x in by_place.items() if this_computer.same_place(k, str(p))), None)
+                if old is not None and old["size"] == size and old.get("mtime") == mtime:
+                    res["there"] += 1
+                    res["ids"].append(old["id"])
+                    continue
+                head = None if cloud else head_hash(p)
+                if old is not None and not old.get("copied") and not old.get("copying"):
+                    # the same place, a file that changed since: adding it again points at it as it is now
+                    old.update(size=size, mtime=mtime, head=head, added=old.get("added") or now_iso(), again=now_iso())
+                    res["added"] += 1
+                    res[what + "s"] += 1
+                    res["cloud"] += 1 if cloud else 0
+                    res["ids"].append(old["id"])
+                    fresh += 1
+                    continue
+                if what == "photo" and not cloud:
+                    if shoots is None:
+                        shoots = V._shoot_index(vault_kit)
+                    key = (_fold(p.name), size)
+                    want = None
+                    if key in shoots or key[0] in own_photos:
+                        want = V._sha(p)
+                    if key in shoots and V._in_a_shoot(shoots, p.name, size, want, shoot_seen) is not None:
+                        res["there"] += 1       # the very same photo is in the vault already, from its shoot's post kit
+                        continue
+                    if key[0] in own_photos:
+                        exact = own_photos[key[0]]
+                        try:
+                            f = vault_kit / "Photos" / exact
+                            if f.stat().st_size == size:
+                                if exact not in own_seen:
+                                    own_seen[exact] = V._sha(f)
+                                if own_seen[exact] == want:
+                                    res["there"] += 1       # a photo the vault COPIED in an earlier version: it stays as it is
+                                    continue
+                        except OSError:
+                            pass
+                pid = new_id(p.name, size, head, mtime)
+                had = pts.get(pid)
+                if had is not None:
+                    w = where(vault_kit, had)
+                    if w["state"] in ("gone", "away", "changed") and not had.get("copied"):
+                        # the same file, found again somewhere else (it was moved): the line follows it
+                        had.update(place=str(p), mtime=mtime, drive=this_computer.drive_of(p), again=now_iso())
+                        by_place[str(p)] = had
+                        fresh += 1
+                    res["there"] += 1
+                    res["ids"].append(pid)
+                    continue
+                pt = {"id": pid, "what": what, "name": _nfc(p.name), "place": str(p), "size": size, "mtime": mtime, "head": head,
+                      "drive": this_computer.drive_of(p), "added": now_iso()}
+                if what == "video":
+                    vname = _free_vname(pt["name"], vnames)
+                    if vname is None:
+                        res["unread"].append(p.name)
+                        continue
+                    pt["vname"] = vname
+                    vnames.add(_fold(vname))
+                pts[pid] = pt
+                by_place[str(p)] = pt
+                res["added"] += 1
+                res[what + "s"] += 1
+                res["cloud"] += 1 if cloud else 0
+                res["ids"].append(pid)
+                fresh += 1
+                if fresh % SAVE_EVERY == 0:
+                    _save(vault_kit, pts)
+            except OSError:
+                res["unread"].append(p.name)        # one file that can't be read is named and left; the rest go on
+            finally:
+                if progress and (i % 20 == 0 or i == len(paths)):
+                    progress(i, len(paths))
+        if fresh:
+            _save(vault_kit, pts)
+    res["ok"] = not res["unread"]
+    res["words"] = point_words(res)
+    if res["added"]:
+        try:
+            V.relist(vault_kit, quick=True)         # the new photos get their numbers (the list is the vault's own)
+        except V.Trouble:
+            pass                                    # the next look at the vault lists them
+        _warm(vault_kit, [pts[i] for i in res["ids"] if i in pts and pts[i]["what"] == "video"])
+        try:
+            import arrange
+            arrange.start_previews(vault_kit)       # the small copies, the vault's own, made while the files can be reached
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
+    return res
+
+
+def _warm(vault_kit, vids):
+    """A pointed video's facts (its length and size, from its header) are read once now, while it can be reached,
+    and kept by the vault, so it can still be listed with its drive unplugged."""
+    if not vids:
+        return
+    try:
+        import reel_page
+        for pt in vids[:200]:
+            w = where(vault_kit, pt)
+            if w["state"] == "here":
+                reel_page._facts(vault_kit, w["path"], video_key(pt))
+    except (Exception, SystemExit):  # noqa: BLE001  (a courtesy: the reel page reads them itself when it can)
+        pass
+
+
+def _s(n):
+    return "" if n == 1 else "s"
+
+
+def point_words(res):
+    w = OUR_WORDS
+    ph, vi = res["photos"], res["videos"]
+    left = sum(res["left"].values())
+    tail = ""
+    if left:
+        tail += w["left"].format(n=left, s=_s(left))
+    if res["unread"]:
+        n = len(res["unread"])
+        tail += w["unread"].format(n=n, s=_s(n), were="was" if n == 1 else "were")
+    if not res["added"]:
+        if res["there"]:
+            return w["already_all"].format(those="That one is" if res["there"] == 1 else "Those are") + tail
+        return w["none"] + tail
+    parts = []
+    if ph:
+        parts.append(f"{ph:,} photo{_s(ph)}")
+    if vi:
+        parts.append(f"{vi:,} video{_s(vi)}")
+    one = res["added"] == 1
+    out = w["added"].format(what=" and ".join(parts), they="It stays" if one else "They stay", are="it is" if one else "they are")
+    if res["there"]:
+        out += w["already_some"].format(n=res["there"], were="was" if res["there"] == 1 else "were")
+    if res["cloud"]:
+        c = res["cloud"]
+        out += w["cloud_note"].format(n=c, are="is" if c == 1 else "are", they="it comes" if c == 1 else "they come", them="it" if c == 1 else "them")
+    return out + tail
+
+
+def point_folder(vault_kit, folder, progress=None):
+    """+ Add a shoot: point at every finished photo (and video) in a folder. The same refusals as before (the
+    vault's own folders, a post kit's own photos, anything else of the Assistant's). Returns point()'s answer,
+    with "refused": a key of vault.ADD_WORDS when the folder can't be added."""
+    V = _vault()
+    vault_kit = Path(vault_kit)
+    try:
+        src = Path(folder).expanduser()
+        src = src.resolve() if src.is_dir() else src
+    except OSError:
+        src = Path(folder)
+    why = V.add_refusal(vault_kit, src)
+    if why:
+        return {"ok": False, "refused": why, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": {}, "unread": [],
+                "ids": [], "words": V.ADD_WORDS[why]}
+    paths, left = [], {}
+    for rel in posts.walk(src):
+        if what_of(rel) is None or (what_of(rel) == "video" and not POINT_VIDEOS):
+            k = posts.kind(rel)
+            lab = {"raw": "RAW file", "video": "video", "working": posts.WORKING.get(Path(rel).suffix.lower(), "working file")}.get(k, "other file")
+            left[lab] = left.get(lab, 0) + 1
+            continue
+        paths.append(src / rel)
+    res = point(paths, vault_kit, progress, left=left)
+    res["refused"] = None
+    return res
+
+
+# ---------- the full copy: when it is used, or Keep a copy ----------
+
+def _stuck(vault_kit, pt, n, state, words):
+    return {"id": pt["id"], "n": n, "what": pt["what"], "state": state, "words": words}
+
+
+def use(vault_kit, numbers=(), ids=()):
+    """The pointed items among these (photos by their vault NUMBER, anything by its id) are about to be used in
+    a reel, a carousel or stories: each gets its full copy in the vault's own Photos (or Footage) folder now, if
+    it has none. A checked copy (posts.copy_checked), never over a file, the name written down BEFORE the first
+    byte; an item already copied is left alone, so twice copies nothing and a run cut off is finished by the next.
+    The original is only read, and only when it is still the file that was added (its size, its time and its
+    first megabyte): anything else is said, never used.
+
+    Returns {"ok": every one of them can be used now, "copied": [ids copied just now],
+             "stuck": [{"id", "n", "what", "state", "words"}], "words": the first stuck item's line or ""}.
+    Numbers and ids that are not pointed items are none of this function's business (they are skipped)."""
+    V = _vault()
+    vault_kit = Path(vault_kit)
+    res = {"ok": True, "copied": [], "stuck": [], "words": ""}
+    nums = number_ids(vault_kit)
+    want, n_of = [], {}
+    for n in numbers:
+        i = nums.get(n)
+        if i is not None and i not in want:
+            want.append(i)
+            n_of[i] = n
+    for i in ids:
+        if isinstance(i, str) and i not in want:
+            want.append(i)
+    pts = load(vault_kit)
+    want = [i for i in want if i in pts]
+    if not want:
+        return res
+    if all(copy_of(vault_kit, pts[i]) is not None for i in want):
+        return res                              # every one has its copy: nothing to write, nothing to lock
+    hid = vault_kit / ".kit"
+    stop_at = os.environ.get("STUDIO_VAULT_USE_STOP_FOR_TESTS")     # only a test sets it: "after-copy" is a run cut off there
+    with _Held(vault_kit):
+        pts = _for_write(vault_kit)
+        for i in want:
+            pt = pts.get(i)
+            if pt is None:
+                continue
+            w = where(vault_kit, pt)
+            if w["state"] == "copied":
+                continue
+            if w["state"] != "here":
+                res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), w["state"], line(vault_kit, pt, w, ask=True)))
+                continue
+            src = w["path"]
+            try:
+                head = head_hash(src)
+                if pt.get("head") and head != pt["head"]:
+                    res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "changed", OUR_WORDS["changed"]))
+                    continue
+                folder = copy_dir(vault_kit, pt)
+                folder.mkdir(exist_ok=True)
+                want_sha = V._sha(src)
+                name = pt.get("copying") if isinstance(pt.get("copying"), str) and pt.get("copying") else None
+                state = "new"
+                if name is None:
+                    spot = V._place_for(folder, pt["name"], want_sha, V._taken(folder), {})
+                    if spot is None:
+                        res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "no_name", OUR_WORDS["no_name"]))
+                        continue
+                    name, state = spot
+                if state == "new":
+                    pt["copying"] = name
+                    _save(vault_kit, pts)       # written down first: not a byte is copied before the name is on disk
+                    got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
+                    tries = 0
+                    while got is None and (folder / name).exists() and tries < 5:
+                        # the name holds another picture (taken meanwhile, or by a run cut off): the next free name
+                        tries += 1
+                        spot = V._place_for(folder, pt["name"], want_sha, V._taken(folder), {})
+                        if spot is None:
+                            break
+                        name = spot[0]
+                        if spot[1] == "there":
+                            got = want_sha
+                            break
+                        pt["copying"] = name
+                        _save(vault_kit, pts)
+                        got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
+                    if stop_at == "after-copy":
+                        os._exit(9)             # the test's cut: the copy is made, the record does not say so yet
+                    if got is None:
+                        pt.pop("copying", None)
+                        _save(vault_kit, pts)
+                        res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "mismatch", OUR_WORDS["mismatch"]))
+                        continue
+                    want_sha = got
+                pt.pop("copying", None)
+                pt.update(copied=name, sha256=want_sha, copied_at=now_iso())
+                if not pt.get("head"):
+                    pt["head"] = head           # a file that was only in iCloud when it was added: known by its bytes from now on
+                _save(vault_kit, pts)
+                res["copied"].append(i)
+            except OSError as ex:
+                _save(vault_kit, pts)
+                res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "trouble", OUR_WORDS["keep_cant"].format(why=posts.could_not(ex))))
+    res["ok"] = not res["stuck"]
+    res["words"] = res["stuck"][0]["words"] if res["stuck"] else ""
+    return res
+
+
+def keep(vault_kit, number=None, pid=None):
+    """Keep a copy: this one item's full copy, now (the same checked copy `use` makes). {"ok", "words", "kept":
+    True when a copy is kept after this}. A photo of the vault's own, or of a shoot, is not a pointed item."""
+    V = _vault()
+    if pid is None:
+        pid = number_ids(vault_kit).get(number)
+    pt = load(vault_kit).get(pid) if pid else None
+    if pt is None:
+        on_list = number is not None and any(x["n"] == number for x in V._rows(Path(vault_kit) / ".kit" / "sheet.json"))
+        return {"ok": False, "kept": False, "words": OUR_WORDS["not_pointed" if on_list else "no_item"]}
+    if copy_of(vault_kit, pt) is not None:
+        return {"ok": True, "kept": True, "words": OUR_WORDS["kept_already"]}
+    got = use(vault_kit, ids=[pid])
+    if got["ok"]:
+        return {"ok": True, "kept": True, "words": OUR_WORDS["kept"]}
+    return {"ok": False, "kept": False, "words": got["words"]}
+
+
+def video_by_name(vault_kit, name):
+    """A pointed video by its name on the reel page ("Added to my vault/<name>", or the bare name), or None."""
+    want = _fold(str(name).split("/", 1)[1] if str(name).startswith(POINTED_AS + "/") else name)
+    return next((p for p in load(vault_kit).values() if p["what"] == "video" and _fold(p.get("vname") or p["name"]) == want), None)
+
+
+def say_points(vault_kit, say):
+    """`vault.py points`: every pointed item and where it is right now. Names only."""
+    pts = load(vault_kit)
+    nums = {i: n for n, i in number_ids(vault_kit).items()}
+    say(f"The vault points to {len(pts):,} file{_s(len(pts))} where {'it is' if len(pts) == 1 else 'they are'}.")
+    for p in sorted(pts.values(), key=lambda p: (p["what"], nums.get(p["id"], 0), _fold(p["name"]))):
+        w = where(vault_kit, p)
+        who = f"photo {nums[p['id']]}" if p["id"] in nums else ("video" if p["what"] == "video" else "photo (not on the list yet)")
+        drive = (p.get("drive") or {}).get("shown") or "this computer"
+        state = {"copied": "a copy is kept in the vault", "here": "where it was", "away": f"its drive is not plugged in ({w['drive']})",
+                 "cloud": "in iCloud, not on this computer", "changed": "changed since it was added", "gone": "not where it was"}[w["state"]]
+        say(f"  {who} | {p.get('vname') or p['name']} | on {drive} | {state}")
+    return 0
+
+
+# ---------- on a page: a preview that can't be used right now ----------
+#
+# One small script for every page that lets a vault photo be picked (the vault's reel page, both designers' trays):
+# a tile whose photo can't be used right now is dimmed, wears the drive's name, and a press on it says the line
+# right over its row instead of picking it (and asks the computer to fetch it when it is only in iCloud).
+#   var A = vaultAway({root: <the element the tiles live in>, tile: '<selector>', at: function(n){ return {s, w, l} | null; },
+#                      load: <read the states again>});
+#   A.mark()   after the tiles are drawn or the states are read
+AWAY_CSS = r"""
+.vaway{position:relative}
+.vaway img{opacity:.45}
+.vaway[data-at]::after{content:attr(data-at);position:absolute;left:3px;right:3px;bottom:3px;font:600 10px/1.25 var(--sans,sans-serif);color:#fff;background:rgba(20,22,30,.74);border-radius:5px;padding:2px 4px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.vaway-say{margin:.2rem .8rem .5rem;font:600 13px/1.4 var(--sans,sans-serif);color:var(--coral-2,var(--accent-d,#B9542F))}
+.vaway-say:empty{display:none}
+"""
+
+AWAY_JS = r"""
+function vaultAway(opts){
+  var msg = document.createElement('p'); msg.className = 'vaway-say'; msg.setAttribute('role', 'status');
+  function tileOf(e){
+    var t = e.target && e.target.closest ? e.target.closest(opts.tile) : null;
+    return t && opts.root.contains(t) && opts.at(+t.dataset.n) ? t : null;
+  }
+  function say(t, words){
+    msg.textContent = words || '';
+    var grid = t.parentNode;
+    if (grid && grid.parentNode && msg.nextSibling !== grid) grid.parentNode.insertBefore(msg, grid);
+  }
+  function pressed(t){
+    var a = opts.at(+t.dataset.n); say(t, a.w);
+    fetch('/vault-ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n: +t.dataset.n})})
+      .then(function(r){ return r.json(); }).then(function(j){
+        if (j && j.words) say(t, j.words); else if (j && j.ok) msg.textContent = '';
+        if (opts.load) setTimeout(opts.load, j && j.ok ? 0 : 4000);
+      }).catch(function(){});
+  }
+  ['pointerdown', 'mousedown', 'touchstart', 'dragstart'].forEach(function(ev){
+    opts.root.addEventListener(ev, function(e){ if (tileOf(e)) { e.stopPropagation(); if (ev === 'dragstart') e.preventDefault(); } }, true);
+  });
+  opts.root.addEventListener('click', function(e){ var t = tileOf(e); if (!t) return; e.stopPropagation(); e.preventDefault(); pressed(t); }, true);
+  opts.root.addEventListener('keydown', function(e){
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var t = tileOf(e); if (!t) return; e.stopPropagation(); e.preventDefault(); pressed(t);
+  }, true);
+  return {
+    mark: function(){
+      Array.prototype.forEach.call(opts.root.querySelectorAll(opts.tile), function(t){
+        var a = opts.at(+t.dataset.n);
+        t.classList.toggle('vaway', !!a);
+        if (a && a.l) t.dataset.at = a.l; else delete t.dataset.at;
+        if (a) t.setAttribute('aria-disabled', 'true'); else t.removeAttribute('aria-disabled');
+      });
+    },
+    said: function(){ return msg.textContent; }
+  };
+}
+"""
+
+
+def ask_from_page(vault_kit, body):
+    """POST /vault-ask {n}: they pressed a vault photo that may not be usable right now. {"ok": it can be used,
+    "words": the plain line when it can't}. A photo that is only in iCloud is asked for here. (status, answer)."""
+    if not isinstance(body, dict) or set(body) != {"n"} or type(body["n"]) is not int or not 1 <= body["n"] <= 9999999:
+        return 400, None
+    pt = load(vault_kit).get(number_ids(vault_kit).get(body["n"]) or "")
+    if pt is None:
+        return 200, {"ok": True, "words": ""}
+    w = where(vault_kit, pt)
+    if w["state"] in USABLE:
+        return 200, {"ok": True, "words": ""}
+    words = line(vault_kit, pt, w, ask=True)
+    many = getting(vault_kit) if w["state"] == "cloud" and words != WORDS["cloud_offline"] else ""
+    return 200, {"ok": False, "state": w["state"], "words": many or words}
+
+
+def keep_from_page(vault_kit, body):
+    """POST /vault-keep {n}: Keep a copy of one pointed photo. (status, answer) with {"ok", "kept", "words"}."""
+    if not isinstance(body, dict) or set(body) != {"n"} or type(body["n"]) is not int or not 1 <= body["n"] <= 9999999:
+        return 400, None
+    try:
+        got = keep(vault_kit, number=body["n"])
+    except _vault().Trouble as t:
+        got = {"ok": False, "kept": False, "words": str(t)}
+    return 200, got

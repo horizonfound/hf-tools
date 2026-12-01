@@ -1329,6 +1329,192 @@ def open_local(url, timeout=1):
     return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
 
 
+# ---------------------------------------------------------------- which drive a file is on (to know it again)
+#
+# The vault points at files where they are (Nicole's v35, section 4), so it has to know a drive again after it
+# was unplugged: its name, and its own number where the computer has one (a PC's volume serial; a Mac's volume
+# UUID, asked of diskutil once per drive). The tests' pretend drives (STUDIO_DRIVES_FOR_TESTS) carry their own.
+
+_DRIVE_IDS = {}
+
+
+def _drive_id(vol):
+    """A drive's own number: what volumes() says (a PC, a pretend drive), else a Mac's volume UUID. None when the
+    computer cannot say. Remembered per drive (its place and its size) for as long as this program runs."""
+    if vol.get("id"):
+        return str(vol["id"])
+    if not MAC or _pretend_volumes() is not None:
+        return None
+    key = (str(vol.get("path")), vol.get("total"))
+    if key in _DRIVE_IDS:
+        return _DRIVE_IDS[key]
+    got = None
+    try:
+        import plistlib
+        import subprocess
+        r = subprocess.run(["diskutil", "info", "-plist", str(vol["path"])], capture_output=True, timeout=10)  # pc-ok: the Mac branch
+        if r.returncode == 0:
+            got = plistlib.loads(r.stdout).get("VolumeUUID") or None
+    except Exception:  # noqa: BLE001
+        got = None
+    if len(_DRIVE_IDS) > 200:
+        _DRIVE_IDS.clear()
+    _DRIVE_IDS[key] = got
+    return got
+
+
+def _under(path, root):
+    """The part of `path` after `root` (forward slashes), or None when it is not inside it."""
+    p, r = os.path.abspath(str(path)), os.path.abspath(str(root)).rstrip("/\\")
+    a, b = (p.lower(), r.lower()) if WINDOWS else (p, r)
+    if a == b:
+        return ""
+    if a.startswith(b + os.sep) or (WINDOWS and a.startswith(b + "/")):
+        return p[len(r) + 1:].replace("\\", "/")
+    return None
+
+
+def drive_of(path):
+    """The drive a file is on, to know it again later: {"name", "shown", "id", "rel": the file's place on that
+    drive}. None for a file on the computer's own disk (it is never "unplugged"), or on no drive volumes() lists."""
+    best, rel = None, None
+    for v in volumes():
+        got = _under(path, v["path"])
+        if got is not None and (best is None or len(str(v["path"])) > len(str(best["path"]))):
+            best, rel = v, got
+    if best is None or best.get("system"):
+        return None
+    return {"name": best["name"], "shown": best["shown"], "id": _drive_id(best), "rel": rel}
+
+
+def drive_there(drive):
+    """Where that drive is plugged in right now (the folder its files start at), or None. By its own number when
+    both sides have one (so a second drive with the same name is not taken for it), else by its name."""
+    if not isinstance(drive, dict):
+        return None
+    name = str(drive.get("name") or "")
+    for v in volumes():
+        if v.get("system"):
+            continue
+        if drive.get("id"):
+            vid = _drive_id(v)
+            if vid:
+                if vid == drive["id"]:
+                    return str(v["path"])
+                continue
+        if name and v["name"] == name:
+            return str(v["path"])
+    return None
+
+
+# ---------------------------------------------------------------- a file that is only in the cloud
+#
+# Many phone originals live only in iCloud: the Mac keeps a placeholder (the file is listed with its real size,
+# and its bytes come down the first time something reads it), or, on older systems, a small ".<name>.icloud"
+# stub beside where the file would be. Reading a placeholder makes the Mac download it, so nothing of ours may
+# read one by accident: cloud_only() is asked first. On a PC, OneDrive and iCloud for Windows mark a placeholder
+# with a file attribute; that is detected and nothing more (unproven on a real PC).
+# The tests' switch: STUDIO_CLOUD_FOR_TESTS names a JSON file {"cloud": [paths], "offline": bool, "percent":
+# {path: n}}; a fetch asked for is written beside it as "<that file>.asked" (one path a line).
+
+_SF_DATALESS = 0x40000000               # macOS: "this file's bytes are not on this computer"
+_RECALL = 0x00400000 | 0x00040000       # Windows: FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, _RECALL_ON_OPEN
+
+
+def _cloud_pretend():
+    where = os.environ.get("STUDIO_CLOUD_FOR_TESTS")
+    if not where:
+        return None
+    import json
+    try:
+        d = json.loads(Path(where).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cloud_stub(path):
+    """The ".<name>.icloud" stub a Mac may keep in place of a file that is only in iCloud, or None."""
+    p = Path(str(path))
+    try:
+        stub = p.with_name("." + p.name + ".icloud")
+        return stub if stub.is_file() else None
+    except OSError:
+        return None
+
+
+def cloud_only(path):
+    """Is this file only a placeholder here, its bytes in iCloud (or OneDrive)? Never reads the file."""
+    pretend = _cloud_pretend()
+    if pretend is not None:
+        return str(path) in [str(x) for x in pretend.get("cloud") or []]
+    try:
+        st = os.stat(str(path))
+    except OSError:
+        return cloud_stub(path) is not None
+    if MAC:
+        return bool(getattr(st, "st_flags", 0) & _SF_DATALESS)
+    if WINDOWS:
+        return bool(getattr(st, "st_file_attributes", 0) & _RECALL)
+    return False
+
+
+def cloud_percent(path):
+    """How much of a file being fetched is here, 0 to 100, or None when the computer does not say. Today only
+    the tests' switch says: a Mac gives no number through anything this script may ask with nothing installed."""
+    pretend = _cloud_pretend()
+    if pretend is not None:
+        n = (pretend.get("percent") or {}).get(str(path))
+        return int(n) if isinstance(n, (int, float)) and 0 <= n <= 100 else None
+    return None
+
+
+def online():
+    """Can this computer reach the internet right now? True, False, or None when it cannot say. A Mac is asked
+    for what it already knows (scutil reads its own network state; nothing is sent anywhere). unproven offline."""
+    pretend = _cloud_pretend()
+    if pretend is not None:
+        return not pretend.get("offline")
+    if not MAC:
+        return None
+    try:
+        import subprocess
+        r = subprocess.run(["/usr/sbin/scutil", "-r", "icloud.com"], capture_output=True, encoding="utf-8",  # pc-ok: the Mac branch
+                           errors="replace", timeout=5)
+        out = (r.stdout or "").strip().lower()
+        if not out:
+            return None
+        return "reachable" in out and "not reachable" not in out
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def cloud_fetch(path):
+    """Ask the computer to bring a cloud-only file down, in the background; returns at once. True when it was
+    asked. A Mac: its own `brctl download` (part of macOS). Never reads the file itself. A PC: not built (False).
+    unproven on a real iCloud placeholder."""
+    pretend = _cloud_pretend()
+    if pretend is not None:
+        try:
+            with open(os.environ["STUDIO_CLOUD_FOR_TESTS"] + ".asked", "a", encoding="utf-8") as f:
+                f.write(str(path) + "\n")
+        except OSError:
+            pass
+        return not pretend.get("offline")
+    if not MAC:
+        return False
+    try:
+        import subprocess
+        tool = Path("/usr/bin/brctl")
+        if not tool.is_file():
+            return False
+        target = cloud_stub(path) or path
+        r = subprocess.run([str(tool), "download", str(target)], capture_output=True, timeout=20)  # pc-ok: the Mac branch
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 # ---------------------------------------------------------------- a quick look, for a new computer
 
 def _gb(n):
