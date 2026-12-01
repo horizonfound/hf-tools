@@ -147,14 +147,19 @@ def _design_orders(kit, folder):
     return [nums for _, _, nums in got]
 
 
-def _grid_picks(kit, rows, pieces):
-    """The photos they picked for their grid in the posting queue, for this kit: a piece's "cover" that names one
-    of the kit's own photos ("Photos/<file name>"), the posted ones first. A carousel's cover is a slide, not a
-    photo, and is not one of these (its photos are in its design)."""
+def _names(rows):
+    """{a photo's file name: its number} for the kit's own photos (the first of a name, should two share it)."""
     by_name = {}
     for r in rows:
         if not isinstance(r.get("kit"), str):
             by_name.setdefault(_nfc(Path(r["file"]).name), r["n"])
+    return by_name
+
+
+def _grid_picks(kit, by_name, pieces):
+    """The photos they picked for their grid in the posting queue, for this kit: a piece's "cover" that names one
+    of the kit's own photos ("Photos/<file name>"), the posted ones first. A carousel's cover is a slide, not a
+    photo, and is not one of these (its photos are in its design)."""
     posted, lined = [], []
     for p in pieces:
         was, cover = p.get("kit"), p.get("cover")
@@ -185,28 +190,26 @@ def _pieces():
     return [p for p in (d if isinstance(d, list) else []) if isinstance(p, dict)]
 
 
-def chosen(kit, pieces=None):
-    """The numbers of the photos they chose in this post kit, the strongest signal first: the photos picked for
-    their grid, then the reels' orders, the carousel designs, the sets of stories and the carousel's order taking
-    turns (so the set is a mix of all of them). Only numbers on the kit's list today. [] when nothing was chosen.
-    kit: the post kit's folder (a Path). Nothing is written."""
-    kit = Path(kit)
+def _kit_choices(kit):
+    """(the numbers chosen in the kit's own records, the reels, designs, stories and carousel order taking turns;
+    {file name: number} of its photos). Read again only when one of those records changed."""
     k = kit / ".kit"
     stamp = _stamp(k / "sheet.json", k / "kit.json", k / "reel-page.json", k / "designs", k / "story-designs",
-                   k / "designs" / "sets", k / "story-designs" / "sets", HOME / "posting.json")
+                   k / "designs" / "sets", k / "story-designs" / "sets")
     with _LOCK:
         hit = _CACHE.get(str(kit))
         if hit and hit[0] == stamp:
-            return list(hit[1])
+            return hit[1], hit[2]
     try:
         import arrange
         rows = arrange.sheet_rows(kit)
     except (Exception, SystemExit):  # noqa: BLE001
         rows = []
     on_list = {r["n"] for r in rows}
-    out = []
+    out, by_name = [], {}
     if on_list:
         try:
+            by_name = _names(rows)
             rec = _read(k / "kit.json")
             picks = rec.get("picks") if isinstance(rec.get("picks"), dict) else {}
             own = lambda piece: [n for n in (picks.get(piece) if isinstance(picks.get(piece), list) else []) if type(n) is int]  # noqa: E731
@@ -216,18 +219,33 @@ def chosen(kit, pieces=None):
             lists = reels + _design_orders(kit, "designs") + _design_orders(kit, "story-designs")
             if own("carousel"):
                 lists.append(own("carousel"))
-            grid = _grid_picks(kit, rows, _pieces() if pieces is None else pieces)
-            for n in grid + _turns(lists, CHOSEN_MOST):
-                if n in on_list and n not in out:
-                    out.append(n)
-            out = out[:CHOSEN_MOST]
+            out = [n for n in _turns(lists, CHOSEN_MOST * 2) if n in on_list]
         except (Exception, SystemExit):  # noqa: BLE001  (one odd record is no choice, never a page that fails)
-            out = []
+            out, by_name = [], {}
     with _LOCK:
         if len(_CACHE) > 2000:
             _CACHE.clear()
-        _CACHE[str(kit)] = (stamp, list(out))
-    return out
+        _CACHE[str(kit)] = (stamp, list(out), dict(by_name))
+    return out, by_name
+
+
+def chosen(kit, pieces=None):
+    """The numbers of the photos they chose in this post kit, the strongest signal first: the photos picked for
+    their grid, then the reels' orders, the carousel designs, the sets of stories and the carousel's order taking
+    turns (so the set is a mix of all of them). Only numbers on the kit's list today. [] when nothing was chosen.
+    kit: the post kit's folder (a Path). pieces: the posting queue's pieces, when the caller has read them already.
+    Nothing is written."""
+    kit = Path(kit)
+    try:
+        mine, by_name = _kit_choices(kit)
+        grid = _grid_picks(kit, by_name, _pieces() if pieces is None else [p for p in pieces if isinstance(p, dict)]) if by_name else []
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+    out = []
+    for n in grid + list(mine):
+        if n not in out:
+            out.append(n)
+    return out[:CHOSEN_MOST]
 
 
 def shoots_from(kits):
