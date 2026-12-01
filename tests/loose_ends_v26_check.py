@@ -189,8 +189,10 @@ def check_parts():
         where = [n for n, t in texts.items() if re.search(pat, t)]
         case("no instruction still describes %s" % what, not where, where)
     q = texts["editing-queue.md"]
+    # (her v35, Dec 1: "Uploaded shoots" is "Not in your queue", and the check circle is Delivered)
     case("the editing queue's part names its sections in the page's own words, and says never \"finished\" or \"your shoots\"",
-         all(w in q for w in ("**Uploaded shoots**", "**Delivered (n)**", "**Archived (n)**", "Mark as delivered", "never \"finished\" or \"your shoots\"")))
+         all(w in q for w in ("**Not in your queue (n)**", "**Delivered (n)**", "**Archived (n)**", "**check circle**", "never \"finished\", \"your shoots\" or \"uploaded shoots\""))
+         and "**Uploaded shoots**" not in q)
     h = texts["hello.md"]
     # (posts first since her v29, Nov 19: the cards are no longer numbered, and the post kits are not listed;
     # since her v30, Nov 22, no "Also in your Assistant" heading either: the four photo tiles and three light cards)

@@ -346,8 +346,11 @@ def start_from_folder(folder, name=None):
     return kit
 
 
-def start_from_night(night, shoot_id):
-    """A shoot the Studio backed up: its edited exports become the kit's photos (left where they are)."""
+def start_from_night(night, shoot_id, folder=None, only_new=False):
+    """A shoot the Studio backed up: its edited exports become the kit's photos (left where they are).
+    `folder`: the export folder, when the caller has already found it (the editing queue's Make posts from this
+    shoot, v35: one look, not two). `only_new`: a folder of that name already in Your Content is never changed:
+    a post kit is handed back exactly as it is, anything else stops (exit 6)."""
     from where import locate
     import find_exports
     root, studio = locate(night)
@@ -361,16 +364,23 @@ def start_from_night(night, shoot_id):
     # Fixed Nov 6 (it stopped with an error on every computer since Oct 30): the Studio File may have no export
     # spot saved yet, and find_exports.find gives (shoot, photos, the folders it found, best first). The folder
     # taken is its best one, the same one find_exports.py itself shows and Claude confirms with them.
-    remembered = studio_file.load().get("exports") or []
-    _, _, found = find_exports.find(root, studio, shoot_id, remembered)
-    if not found or not found[0].get("folder"):
-        say("STOP: I couldn't find the edited photos for this shoot. Where did you export them? (exit 7)")
-        sys.exit(7)
-    folder = Path(found[0]["folder"])
+    if folder is None:
+        remembered = studio_file.load().get("exports") or []
+        _, _, found = find_exports.find(root, studio, shoot_id, remembered)
+        if not found or not found[0].get("folder"):
+            say("STOP: I couldn't find the edited photos for this shoot. Where did you export them? (exit 7)")
+            sys.exit(7)
+        folder = found[0]["folder"]
+    folder = Path(folder)
     sh_folder = s.get("folder")
     folder_name = Path(sh_folder).name if sh_folder else posts.folder_name(name, s.get("start") or datetime.now().isoformat())
     h = posts.need_home()
     kit = h / posts.CONTENT_NAME / folder_name
+    if only_new and kit.exists():
+        if rec_path(kit).is_file():
+            return kit                  # already a post kit: as it is, nothing re-pointed
+        say(f"STOP: there's already a folder in Content called \"{folder_name}\" that isn't a kit. Nothing was changed.")
+        sys.exit(6)
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long(night=True)  # a PC only
     kit.mkdir(parents=True, exist_ok=True)

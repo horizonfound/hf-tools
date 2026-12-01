@@ -49,7 +49,8 @@ def page(port):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/queue.html", timeout=3) as r:
             b = r.read().decode("utf-8", "replace")
-            return "wait" if "One moment" in b else ("queue" if "Editing queue" in b else "other")
+            # (the page's own name: "Editing queue" until her v35, "My editing queue" since)
+            return "wait" if "One moment" in b else ("queue" if "Editing queue" in b or "My editing queue" in b else "other")
     except Exception:  # noqa: BLE001
         return "down"
 
