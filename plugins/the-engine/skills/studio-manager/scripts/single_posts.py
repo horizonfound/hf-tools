@@ -35,6 +35,7 @@ posts page beside the new ones.
 Routes (handed over by new_kit_box.py, which checks who is asking):
     GET  /single-posts            the Single posts page (screenshot 04)
     GET  /single-posts-data       {ok, posts: [{id, name, date, files, what, cover, video}], count}
+    GET  /single-cover?id=        a small JPEG of that single post's first photo
     POST /single-rename {id, name}    the ✎ on a card: the name the Assistant shows (no folder or file is renamed)
     POST /single-open {id}        open that single post's own page: {ok, url}
 
@@ -447,6 +448,35 @@ def finish(kit, run):
     return page_for(kit, post)
 
 
+def added(kit, run):
+    """Photos and videos added from a single post's own reel page (the box, mode "add", on the standing kit) join
+    the single post whose reel is open, so its page shows them. Nothing else changes; run twice it adds nothing
+    twice. A reel that is no single post's: nothing to note."""
+    import reel_page
+    import reels
+    kit = Path(kit)
+    with _locked(kit) as got:
+        if got is False:
+            raise Trouble(OUR_WORDS["unread"])
+        d = load_posts(kit)
+        cur = reels.current(reel_page.load(kit), reel_page.REEL_FIRST)
+        post = next((p for p in d["posts"] if p.get("reel") == cur), None)
+        if post is None:
+            return False
+        changed = False
+        for m in run["moves"]:
+            if not m.get("done"):
+                continue
+            key = "photos" if m["into"] == "Photos" else "videos"
+            have = post.setdefault(key, [])
+            if _fold(m["dst"]) not in {_fold(n) for n in have}:
+                have.append(m["dst"])
+                changed = True
+        if changed:
+            save_posts(kit, d)
+        return changed
+
+
 def page_for(kit, post):
     """The page a single post opens on: the reel page as its kind, the talking page, or the designer on its design."""
     q = quote(Path(kit).name, safe="")
@@ -544,10 +574,53 @@ def scope(kit, what, ref):
         return None
 
 
+COVER = 520                             # the long edge of a card's cover
+COVERS = "single-covers"                # <standing kit>/.kit/single-covers/<post id>.jpg: small copies of ours
+
+
 def _cover(kit, post):
-    nums = _numbers(kit, (post.get("photos") or [])[:1])
-    if nums:
-        return f"/kit-photo?kit={quote(Path(kit).name, safe='')}&n={nums[0]}&size=s"
+    """The address of a single post's cover (its first photo, small), or None when it has no photo."""
+    if post.get("photos"):
+        return "/single-cover?id=" + quote(post["id"], safe="")
+    return None
+
+
+def cover_bytes(pid):
+    """GET /single-cover?id=: a small JPEG of a single post's first photo, made once in the standing kit's own
+    hidden folder (the photo is only read). None when there is none to show. The id is looked up in the records;
+    nothing a page sends is ever part of a path."""
+    if not isinstance(pid, str) or not pid or len(pid) > 64:
+        return None
+    for kit in standing_kits():
+        try:
+            post = next((p for p in load_posts(kit)["posts"] if p["id"] == pid), None)
+        except Trouble:
+            continue
+        if post is None or not post.get("photos"):
+            continue
+        name = _listed(_listing(kit / "Photos"), str(post["photos"][0]))
+        if name is None:
+            return None
+        src = kit / "Photos" / name
+        out = kit / ".kit" / COVERS / (post["id"] + ".jpg")
+        try:
+            if src.is_symlink() or not src.is_file():
+                return None
+            if not out.is_file() or out.stat().st_mtime < src.stat().st_mtime:
+                import pictures
+                out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = out.with_name(f".{post['id']}.{os.getpid()}.jpg")
+                if not pictures.make_jpeg(src, tmp, COVER):
+                    try:
+                        tmp.unlink()            # our own scratch picture
+                    except OSError:
+                        pass
+                    return None
+                this_computer.replace(tmp, out)
+            data = out.read_bytes()
+        except (OSError, Exception):  # noqa: BLE001  (a picture is a nicety, never a stop)
+            return None
+        return data if data[:2] == b"\xff\xd8" else None
     return None
 
 
@@ -565,7 +638,7 @@ def all_posts():
             n = len(p.get("photos") or []) + len(p.get("videos") or [])
             out.append({"id": p["id"], "name": str(p.get("name") or WORDS["what_" + p["kind"]]), "date": str(p.get("made") or "")[:10],
                         "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": not p.get("photos"),
-                        "_made": str(p.get("made") or "")})
+                        "_made": (str(p.get("made") or ""), len(out))})
     try:
         import one_video
         old = one_video.singles()
@@ -574,8 +647,8 @@ def all_posts():
     for s in old:
         out.append({"id": OLD + s["folder"], "name": s["name"], "date": s.get("date") or "", "files": 1,
                     "what": OUR_WORDS["old_talk"] if s["as"] == "talking" else OUR_WORDS["old_clip"], "cover": None, "video": True,
-                    "_made": s.get("date") or ""})
-    out.sort(key=lambda x: (x["_made"], x["id"]), reverse=True)
+                    "_made": (s.get("date") or "", -1)})
+    out.sort(key=lambda x: x["_made"], reverse=True)
     for x in out:
         x.pop("_made")
     return out
@@ -680,8 +753,8 @@ function draw(){
   $('empty').hidden = POSTS.length > 0;
 }
 async function load(){
-  try { const d = await (await fetch('/single-posts-data', {cache: 'no-store'})).json(); if (!d || !d.ok) throw 0; POSTS = d.posts || []; $('say').textContent = ''; draw(); }
-  catch (e) { $('say').textContent = W.cant_list; }
+  try { const d = await (await fetch('/single-posts-data', {cache: 'no-store'})).json(); if (!d || !d.ok) throw 0; POSTS = d.posts || []; $('pageSay').textContent = ''; draw(); }
+  catch (e) { $('pageSay').textContent = W.cant_list; }
 }
 $('new').onclick = () => { if (window.open_new_kit_box) open_new_kit_box({mode: 'single'}); };
 load();
@@ -704,7 +777,7 @@ def page_html():
             f"<a class='back' href='/make-posts'>&larr; {e(WORDS['back'])}</a>"
             f"<div class='head'><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
             f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button>"
-            f"<p class='say' id='say' role='status'></p>"
+            f"<p class='say' id='pageSay' role='status'></p>"
             f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p></div>"
             f"{new_kit_box.script_tag()}"
             f"<script>const W = {home._json_for_script(words)};{PAGE_JS}</script></body></html>")
@@ -720,6 +793,12 @@ def handle_get(handler, path, q):
     import new_kit_box
     if path == "/single-posts":
         return new_kit_box._send_bytes(handler, page_html().encode("utf-8"), "text/html; charset=utf-8")
+    if path == "/single-cover":
+        v = q.get("id", [""])
+        data = cover_bytes(v[0] if v else "")
+        if data is None:
+            return _send(handler, {"ok": False}, 404)
+        return new_kit_box._send_bytes(handler, data, "image/jpeg", cache="private, max-age=600")
     got = all_posts()
     return _send(handler, {"ok": True, "posts": got, "count": len(got)})
 

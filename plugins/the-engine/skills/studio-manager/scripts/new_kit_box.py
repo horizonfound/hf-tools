@@ -59,7 +59,7 @@ and any other Host; never a path in an answer):
     POST /box-make  {tray, ticked, name?, make?, kind?}   start the copy (detached): {ok, state}
     GET  /box-status[?tray=]           what the page follows: {state, words, done, of, name, kit, go}; with no
                                        tray, every kit being made right now: {making: [{kit, name, done, of}]}
-    and single_posts.py's own (GET /single-posts, /single-posts-data; POST /single-rename, /single-open)
+    and single_posts.py's own (GET /single-posts, /single-posts-data, /single-cover; POST /single-rename, /single-open)
 
 Commands (the page server runs `job`; the others are for a person or the chat):
     new_kit_box.py job <tray>                    the detached copy of one tray
@@ -199,7 +199,6 @@ OUR_WORDS = {
     "gone": "That box has been open a long while and was cleared. Open it again and add your photos.",
     "no_kit": "I can't find that post kit right now. Check that its drive is plugged in, then try again.",
     "kit_elsewhere": "This shoot's photos live in the folder you exported them to, not in the post kit. Export the new photos into that same folder and they'll show up here.",
-    "not_here": "Add photos to a single post from Single posts instead.",
     "src_gone": "{name} isn't where it was anymore, so it was left out.",
     "room": "There isn't room for these on the drive your Assistant folder is on: they need about {need}, and {free} is free. Nothing was copied.",
     "held": "Something stopped the copy part way: {why}. {n} of {of} are in, each one checked. Nothing is lost and your originals weren't moved; press the button again to finish.",
@@ -460,9 +459,10 @@ def folder_files(folder):
 
 def suggest_name(folder_name):
     """The name the box fills in from a chosen folder: the folder's own name with a date and export words left off
-    (posts.date_name, as + A new shoot named it)."""
+    (posts.date_name, as + A new shoot named it; and the date their own folder pattern puts after a name)."""
     try:
-        return posts.clean_name(posts.date_name([{"folders": [folder_name]}])) or ""
+        own = re.sub(r"_\d{2}-\d{2}-\d{2}$", "", folder_name)     # hers: "Fashion shoot_11-21-26" is "Fashion shoot"
+        return posts.clean_name(posts.date_name([{"folders": [own]}])) or new_shoot.typed_name(own) or ""
     except Exception:  # noqa: BLE001
         return ""
 
@@ -483,7 +483,7 @@ def drop_start(tray, name, size):
     if len(tray["items"]) >= TRAY_MOST:
         return None, OUR_WORDS["too_many"].format(most=TRAY_MOST)
     waiting = sum((it.get("size") or 0) - (it.get("got") or 0) for it in tray["items"] if it.get("from") == "dropped" and not it.get("ready"))
-    free = this_computer.free_bytes(BOX)
+    free = _free(BOX)
     if free is not None and size + waiting + ROOM_SPARE > free:
         return None, OUR_WORDS["drop_room"].format(name=shown)
     iid = _new_item_id(tray)
@@ -758,8 +758,6 @@ def add_refusal(kit):
                 return OUR_WORDS["kit_elsewhere"]
         except OSError:
             return OUR_WORDS["kit_elsewhere"]
-    if rec.get("singles") is True:
-        return OUR_WORDS["not_here"]
     return None
 
 
@@ -917,6 +915,10 @@ def finish_run(h, log, run, progress=None):
             rec.pop("making", None)
         kit_mod.update_rec(kit, note)
     numbered = _number(kit, mode)
+    if mode == "add" and kit_mod.load_rec(kit).get("singles") is True:
+        # added from a single post's own page (the standing Single posts kit): the files join THAT single post
+        import single_posts
+        single_posts.added(kit, run)
     go = ""
     if mode == "single":
         import single_posts
@@ -961,8 +963,17 @@ def _clear_staged(run):
             pass
 
 
+def _free(where):
+    """Room on the drive `where` is on, or None when the drive can't say. STUDIO_BOX_FREE_FOR_TESTS (only a test
+    sets it) is a pretend number of bytes, so "no room" can be tried without filling a drive."""
+    v = os.environ.get("STUDIO_BOX_FREE_FOR_TESTS")
+    if v and v.isdigit():
+        return int(v)
+    return this_computer.free_bytes(where)
+
+
 def _room(where, need):
-    free = this_computer.free_bytes(where)
+    free = _free(where)
     if free is not None and need + ROOM_SPARE > free:
         raise Trouble(OUR_WORDS["room"].format(need=_size(need), free=_size(free)))
 
@@ -1174,7 +1185,7 @@ def needs_line(kind, items):
 
 # ---------------------------------------------------------------- the routes
 
-GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data")
+GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover")
 POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open")
 
 
@@ -1254,7 +1265,7 @@ def handle_get(handler, path, query):
             if not tray_ok(tid):
                 return _send(handler, {"ok": False}, 404)
             return _send(handler, dict(job(tid), ok=True))
-        if path in ("/single-posts", "/single-posts-data"):
+        if path in ("/single-posts", "/single-posts-data", "/single-cover"):
             import single_posts
             return single_posts.handle_get(handler, path, q)
         return _send(handler, {"ok": False}, 404)

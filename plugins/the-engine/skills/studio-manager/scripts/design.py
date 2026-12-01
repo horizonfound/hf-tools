@@ -2501,6 +2501,17 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
     if story:
         out["kind"] = STORIES
         out["handle"] = story_handle()
+    if rec.get("singles") is True:
+        # the standing Single posts kit (v35, single_posts.py): every single post is a design of its own in ONE post
+        # kit, so the tray shows the photos of the single post this design is, not every single post's. Only what
+        # the page draws: a save is still checked against the whole numbered list.
+        try:
+            import single_posts
+            own = single_posts.scope(kit, "design", d["id"])
+        except (Exception, SystemExit):  # noqa: BLE001
+            own = None
+        if own is not None:
+            out["photos"] = [x for x in out["photos"] if x.get("n") in own["photos"]]
     return out
 
 

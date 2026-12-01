@@ -1552,6 +1552,9 @@ def state(kit, reel=None):
     on_sheet = {x["n"] for x in rows}
     saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else None
     kinds = kinds_of(rec)
+    own = single_scope(kit, reel or open_reel, rec_kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own photos only
+        photos = [x for x in photos if x["n"] in own["photos"]]
     return {
         "ok": True,
         "short": short_name(kit.name),
@@ -1580,6 +1583,21 @@ def state(kit, reel=None):
         "made": {k: bool(v) for k, v in made_projects(whole, rec_kit).items()},
         "queue": queue_for_page(kit, whole),
     }
+
+
+def single_scope(kit, reel=None, rec_kit=None):
+    """In the standing Single posts kit (v35, single_posts.py: every single post is a reel of its own in ONE post
+    kit) the photos and the videos that belong to the single post whose reel this is: {"photos": numbers,
+    "videos": file names}. None for every other kit, for a reel that is no single post's, and when anything can't
+    be read: then the page draws everything, as it always has. Only what a page DRAWS goes by this; every check of
+    a save still goes by the whole numbered list."""
+    try:
+        if not (rec_kit if rec_kit is not None else kit_mod.load_rec(kit)).get("singles") is True:
+            return None
+        import single_posts
+        return single_posts.scope(kit, "reel", reel or reels.current(load(kit), REEL_FIRST))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _for_page(saved, on_sheet):
@@ -2691,6 +2709,9 @@ def videos_for_page(kit, vids=None, coming=None):
         out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
                     "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
                     "preview": st, "words": words, "strip": strip_for_page(kit, v["key"]) if st == "ready" else []})
+    own = single_scope(kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own videos only
+        out = [x for x in out if x["name"] in own["videos"]]
     out.sort(key=lambda x: ("/" in x["name"], x["name"]))      # the vault: its own videos first, then each shoot's
     return out
 
@@ -5710,6 +5731,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
         "<button class='btn main' id='makeBtn' type='button'>" + e(w["make"]) + "</button></div></div>"
         "<div class='lb' id='lb'><img id='lbimg' alt=''></div>"
         "<script type='application/json' id='reelData'>" + _json_for_script(data) + "</script>"
+        "<script src='/box.js'></script>"       # the one box that adds photos anywhere (v35): + Add photos opens it
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
@@ -5925,6 +5947,8 @@ VAULT_PHOTOS_JS = r"""
   }
   function addPhotos(){
     var say = $('vpAddSay');
+    // Nicole's v35: the same box adds to the vault (the Assistant sees this kit is the vault and says so in the box)
+    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(){ R.flush().then(function(){ location.reload(); }); return false; }}); return; }
     say.textContent = W.vp_opening;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.vp_cant_open;
@@ -6872,6 +6896,9 @@ PHOTOS_JS = r"""
     $('showNew').onclick = function(){ $('showNew').disabled = true; R.flush().then(function(){ location.reload(); }); };
   };
   btn.onclick = function(){
+    // Nicole's v35: + Add photos opens the one box that adds photos anywhere (new_kit_box.py), on this post kit;
+    // the page notices the new photos by itself, as before. Without the box (it didn't load): the folder, as before.
+    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }}); return; }
     say.textContent = W.opening_photos;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.cant_open_photos;

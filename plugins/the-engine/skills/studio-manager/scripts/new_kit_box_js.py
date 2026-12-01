@@ -290,9 +290,14 @@ function entryFiles(entry, out){
 }
 async function dropped(dt){
   if (!S || !S.tray || S.following || !dt) return;
-  let files = [];
-  const entries = dt.items ? [...dt.items].map(i => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean) : [];
-  if (entries.length) { for (const e of entries) await entryFiles(e, files); } else files = [...(dt.files || [])];
+  // read at once, before anything is waited for: a browser empties what was dragged as soon as the drop is over.
+  // A folder is walked (everything in it comes in, as Choose a folder); a file is taken as it is.
+  let files = []; const entries = [];
+  if (dt.items && dt.items.length) { for (const i of [...dt.items]) { if (i.kind !== 'file') continue;
+      const en = i.webkitGetAsEntry ? i.webkitGetAsEntry() : null;
+      if (en && en.isDirectory) entries.push(en); else { const f = i.getAsFile(); if (f) files.push(f); } } }
+  else files = [...(dt.files || [])];
+  for (const en of entries) await entryFiles(en, files);
   files = files.filter(f => !f.name.startsWith('.'));
   if (!files.length) return;
   if (!(window.crypto && crypto.subtle)) { $('nkbNote').textContent = W.drop_cant; return; }
@@ -369,7 +374,7 @@ function follow(words){
     let j = null; try { j = await (await fetch('/box-status?tray=' + mine.tray, {cache: 'no-store'})).json(); } catch (e) {}
     if (mine !== S) return;
     if (j && j.state === 'done') { $('nkbMkSay').textContent = j.words; $('nkbMkBar').style.width = '100%'; mine.following = false;
-      if (typeof mine.opts.onDone === 'function') { try { if (mine.opts.onDone(j) === false) return; } catch (e) {} }
+      if (typeof mine.opts.onDone === 'function') { let stay = true; try { stay = mine.opts.onDone(j); } catch (e) {} if (stay === false) { close(); return; } }
       if (!mine.open) return;                                 // they closed the box and kept working: the page stays where it is
       if (mine.mode === 'add' || (mine.mode === 'vault' && !mine.opts.make)) { location.reload(); return; }
       if (j.go) location.href = j.go; return; }

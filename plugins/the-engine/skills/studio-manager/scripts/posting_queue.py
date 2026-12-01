@@ -2187,7 +2187,7 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots, the page after a backup (Nicole's v31, section 6): name_shoots.py's to answer
             import name_shoots
             return name_shoots.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data"):
+        if path in ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover"):
             # + New post kit, the one box that adds photos anywhere, and Single posts (Nicole's v35): new_kit_box.py's to answer
             import new_kit_box
             return new_kit_box.handle_get(self, path, urlsplit(self.path).query)
