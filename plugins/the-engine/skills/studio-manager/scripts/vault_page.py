@@ -291,7 +291,8 @@ def handle_get(handler, path, query):
 def _start_add(v, folder):
     """`vault.py add "<folder>" --job`, detached so it outlives this request (and the page server). Its own lock
     keeps two apart; its record is what the page follows."""
-    vault._job_write(v, state="working", words=vault.ADD_WORDS["starting"], done=0, of=0)
+    import vault_points
+    vault._job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0, kind="point")
     logs = vault.HOME / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     with open(logs / "vault-add.log", "ab") as out:
@@ -384,7 +385,8 @@ def handle_post(handler, path, query):
                 _log(f"couldn't start the copy ({e.__class__.__name__})")
                 vault._job_write(v, state="stopped", words=OUR_WORDS["cant_start"])
                 return _send(handler, {"ok": False, "words": OUR_WORDS["cant_start"]})
-            return _send(handler, {"ok": True, "state": "working", "words": vault.ADD_WORDS["starting"]})
+            import vault_points
+            return _send(handler, {"ok": True, "state": "working", "words": vault_points.OUR_WORDS["starting"]})
 
         return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
     except (Exception, SystemExit) as e:  # noqa: BLE001

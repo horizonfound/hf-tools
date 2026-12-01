@@ -192,6 +192,12 @@ def check_point(s):
     import vault_page
     case("no path in what the pages are given (the catalog, See everything in it)", not s.no_path(json.dumps(cat)) and not s.no_path(json.dumps(vault_page.every_data(v))),
          s.no_path(json.dumps(cat)) + s.no_path(json.dumps(vault_page.every_data(v))))
+    job = v / ".kit" / "vault-add-job.json"
+    job.write_text(json.dumps({"state": "working", "kind": "point", "pid": 2 ** 22 + 12345, "done": 3, "of": 9}))
+    got = V.add_job(v)
+    case("an add that stopped before it finished says so in its own words (nothing was being copied): " + P.OUR_WORDS["stopped"],
+         got["state"] == "stopped" and got["words"] == P.OUR_WORDS["stopped"] and "moved" in got["words"], got)
+    job.write_text(json.dumps({"state": "done", "kind": "point", "words": ""}))
     s.untouched("pointing")
     return src
 

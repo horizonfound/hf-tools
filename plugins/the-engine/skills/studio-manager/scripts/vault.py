@@ -914,7 +914,7 @@ def _job_write_pid(vault_kit, pid):
     d = _json(f)
     if d.get("state") == "working" and d.get("of") in (0, None) and not d.get("done"):
         try:
-            _write_whole(f, dict(d, pid=pid))
+            _write_whole(f, dict(d, pid=pid, kind=d.get("kind") or "point"))     # (the page's job points, since v35)
         except OSError:
             pass
 
@@ -925,7 +925,11 @@ def add_job(vault_kit):
     d = _json(Path(vault_kit) / ".kit" / ADD_JOB)
     state = d.get("state") if d.get("state") in ("working", "done", "stopped") else "none"
     if state == "working" and this_computer.still_running(d.get("pid")) is False:
-        return {"state": "stopped", "words": ADD_WORDS["stopped"], "done": d.get("done") or 0, "of": d.get("of") or 0, "copied": 0}
+        words = ADD_WORDS["stopped"]
+        if d.get("kind") == "point":            # v35: an add that points (nothing was being copied)
+            import vault_points
+            words = vault_points.OUR_WORDS["stopped"]
+        return {"state": "stopped", "words": words, "done": d.get("done") or 0, "of": d.get("of") or 0, "copied": 0}
     return {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0,
             "copied": d.get("copied") or 0}
 
@@ -1863,10 +1867,10 @@ def main():
             job = getattr(a, "job", False)
             prog = None
             if job:
-                _job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0)
+                _job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0, kind="point")
 
                 def prog(done, of):
-                    _job_write(v, state="working", words=vault_points.OUR_WORDS["working"].format(n=done, of=of) if of else vault_points.OUR_WORDS["starting"], done=done, of=of)
+                    _job_write(v, state="working", words=vault_points.OUR_WORDS["working"].format(n=done, of=of) if of else vault_points.OUR_WORDS["starting"], done=done, of=of, kind="point")
             try:
                 res = vault_points.point_folder(v, a.folder, prog) if a.cmd == "add" else vault_points.point(a.files, v, prog)
             except BaseException as e:  # noqa: BLE001
