@@ -511,7 +511,10 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False, with_reco
             # (only by a memory card: a folder backed up meanwhile is not "card 2" of anything, and the note waits
             # for the card it was pressed for. Review of Dec 1: a folder was linked and its page said "both cards".)
             nxt = next_card.take() if private["is_card"] else None
-            if nxt:
+            # (Card 2 is in (same shoot), pressed on Your backups' Done bar, names its backup itself (with_records):
+            # that press is the newer word, so it wins over a note left on some report; the note is still taken,
+            # so it never links a later backup.)
+            if nxt and not private.get("with"):
                 private["with"] = nxt["with"]
         except Exception:  # noqa: BLE001  (a note that cannot be read never stops a backup)
             pass

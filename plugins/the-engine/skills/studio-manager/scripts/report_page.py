@@ -342,6 +342,9 @@ OUR_V35 = {
                  "the computer, the photos on it go too. Plug one in before your next backup and pick it in Back up a card."),
 }
 NEXT_CARD_BOX = True    # the "Got another card from this shoot?" box under the numbers (v35, item 4)
+NEXT_CARD_AT = "/backups#backup"   # where Back up the next card / Back up a new shoot go: Your backups, with the Back
+                                   # up a card box already open (backup_popup.py opens it on that hash, on either page);
+                                   # when the backup is done that page's Done bar leads back to the report
 OLD_OPTIONS = False     # True puts "Anything you'd like to change?" back on the report, with all its panels (taken off
                         # in v35: one line and Make a second copy are what is left; the routes behind the others still answer)
 
@@ -483,7 +486,7 @@ V35_CSS = """
 """
 # The "another card" box, right under the numbers (v35, item 4). Each button asks this report's server, which
 # notes which backup the next card belongs with (Back up the next card) or clears that note (Back up a new shoot)
-# and answers with the address of the home page's Back up a card box. Never a path.
+# and answers with the address of Your backups with the Back up a card box open (NEXT_CARD_AT). Never a path.
 NEXT_SCRIPT = r"""<script>
 (function(){
   var box=document.getElementById('nx'); if(!box) return;
@@ -579,6 +582,12 @@ TWO_SCRIPT = r"""<script>
       }).catch(function(){ msg.textContent=W.sc_cant; go.disabled=false; });
   });
   if(live) ask();
+  // Make a second copy on the Your backups page's Done bar lands here as <the report>#opt-second: the box opens by
+  // itself, once (a reload, or the report rebuilding itself, does not open it again). Never on a backup that has one.
+  if(live && location.hash==='#opt-second' && !open.hidden && !open.disabled){
+    try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+    open.click();
+  }
 })();
 </script>"""
 

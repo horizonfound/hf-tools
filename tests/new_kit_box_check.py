@@ -445,9 +445,18 @@ def check_chat(w, src):
         rows = {Path(x["file"]).name: x.get("kit") for x in json.loads((vault_kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))["photos"]}
     except (OSError, ValueError, KeyError):
         pass
-    case("the same copy adds to My vault: the photo in its own Photos (and on its list as its own), the video in its Footage",
-         r.returncode == 0 and names(vault_kit / "Photos") == ["fashion 4.jpg"] and names(vault_kit / "Footage") == ["clip one.mov"]
-         and rows.get("fashion 4.jpg") == "" and sha(vault_kit / "Photos" / "fashion 4.jpg") == sha(w.work / "For the vault" / "fashion 4.jpg"), (r.stdout[-300:], rows))
+    # (since the lanes were joined, her v35 section 4: My vault POINTS at what is added, through vault.point; nothing
+    # is copied until it is used. tests/vault_points_check.py holds the pointing itself.)
+    try:
+        pts = json.loads((vault_kit / ".kit" / "vault-points.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pts = {}
+    case("the same box adds to My vault by POINTING (vault.point): the photo is on the vault's list as its own and the video is known, and nothing was copied into the vault's folders",
+         r.returncode == 0 and names(vault_kit / "Photos") == [] and names(vault_kit / "Footage") == []
+         and rows.get("fashion 4.jpg") == "" and "nothing was copied or moved" in r.stdout
+         and all(n in json.dumps(pts) for n in ("fashion 4.jpg", "clip one.mov")) and (w.work / "For the vault" / "fashion 4.jpg").is_file(), (r.stdout[-300:], rows, names(vault_kit / "Photos")))
+    r2 = run("add", vault_kit.name, str(w.work / "For the vault" / "fashion 4.jpg"), str(src / "clip one.mov"))
+    case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your vault" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
     code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
     case("... and the box opened on the vault from a page says so in the vault's words", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my vault", d)
     r = run("job", "../../etc")

@@ -772,7 +772,8 @@ class Handler(SimpleHTTPRequestHandler):
                                                           page follows join-status)
           POST next-card {"kind": "next" | "new"}          the next card goes on this backup's report (a note, see
                                                           next_card.py), or no card does; answers the address of
-                                                          the home page's Back up a card box"""
+                                                          the Your backups page with the Back up a card
+                                                          box open (report_page.NEXT_CARD_AT)"""
         import first_look
         import report_page
         try:
@@ -807,7 +808,7 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     import edit_queue
                     base = edit_queue.posting_up()
-                    url = f"{base}/home#backup" if base else None
+                    url = f"{base}{report_page.NEXT_CARD_AT}" if base else None
                 except (Exception, SystemExit) as ex:  # noqa: BLE001
                     sys.stderr.write(f"next-card: {ex.__class__.__name__}: {ex}\n")
             sys.stderr.write(f"next-card asked: {kind} -> {'ok' if url else 'no page'}\n")

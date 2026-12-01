@@ -18,7 +18,7 @@ small pictures; nothing of the real ~/.studio, no drive, no real kit; no window 
   * the page in a HIDDEN Chrome: her top (one orange button), the how-to only with no post kits, the two matching
     rows (same-size buttons, lined up; one + spot when empty), five across, the whole card opens the kit, the menu,
     Rename on the card and at the top of the kit, what's made, See archived, one photo filling a card, the two
-    hooks (window.open_new_kit_box, window.open_single_post_box) and their fall-backs, phone width.
+    one box that adds photos (open_new_kit_box) behind both buttons, /make-posts#new, phone width.
 
 Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only.
 """
@@ -386,11 +386,17 @@ def check_names(w):
     (one / ".kit").mkdir(parents=True)
     (one / ".kit" / "kit.json").write_text(json.dumps({"name": "Studoi tour", "date": "2026-11-20", "folder": one.name, "single": True, "single_as": "clip",
                                                         "made": "2026-11-20T10:00:00"}), encoding="utf-8")
-    before = [x["name"] for x in post_kits.singles_row()["list"]]
+    # (since the lanes were joined the list is the Single posts page's own, single_posts.all_posts; the row on the
+    # post kits page only counts them and shows their covers)
+    import single_posts
+    before = [x["name"] for x in single_posts.all_posts()]
     kit_mod.set_shown_name(one, "Studio tour")
+    after = single_posts.all_posts()
     row = post_kits.singles_row()
     case("the Single posts list shows a renamed single post under its new name, still by its folder",
-         before == ["Studoi tour"] and [(x["folder"], x["name"]) for x in row["list"]] == [(one.name, "Studio tour")], (before, row["list"]))
+         before == ["Studoi tour"] and [(x["id"], x["name"]) for x in after] == [("old:" + one.name, "Studio tour")], (before, after))
+    case("... and the post kits page's row counts it, with a play mark where a single post has no photo (never a path, never a list)",
+         row == {"count": 1, "pics": [None]}, row)
     shutil.rmtree(str(one))
 
     # 4. the path at the top of the pages inside a kit (look.kit_trail) names the kit as its own page does
@@ -453,8 +459,10 @@ def check_words(pk):
     case("the look is the home look, in one block: Helvetica, her greige, cream, black, gray and orange; no web font, nothing from the internet",
          all(x in page for x in ("#EDEAE4", "#F5F3EF", "#D9603A", "#6E6A64", "Helvetica")) and "DM Sans" not in page and "http://" not in page and "https://" not in page)
     case("the page keeps nothing in the browser and has no path in it", not re.search(r"localStorage|sessionStorage", page) and "/Users/" not in page and "/private/" not in page)
-    case("the two hooks are in the page's script by name, each with its fall-back",
-         "window.open_new_kit_box" in page and "window.open_single_post_box" in page and "/make-new" in page and "/make-single" in page)
+    case("the one box that adds photos is on the page by its script (/box.js), the two buttons call it by name, and the version 11 stand-ins are gone",
+         "<script src='/box.js'></script>" in page and "window.open_new_kit_box({mode: mode})" in page and "theBox('kit'" in page and "theBox('single'" in page
+         and "/make-new" not in page and "/make-single" not in page and "open_single_post_box" not in page and "spAsk" not in page and "mName" not in page)
+    case("a press on the Single posts row goes to the Single posts page", 'SINGLES_HREF = "/single-posts"' in page)
     mock = her_mock()
     if not mock:
         skip("her words compared with her mock-up (her v35 pack is not on this computer)")
@@ -498,7 +506,7 @@ def check_routes(w):
          len(kt["2026-09-23 Hannah"]["pics"]) == 3 and len(kt["2026-08-20 Katie Austin Maternity"]["pics"]) == 1 and len(kt["2026-11-23 Assistant ohotos"]["pics"]) == 1
          and kt[hbc.ODD_FOLDER]["pics"] == [] and all(p.startswith("/kit-cover?kit=") for k in d["kits"] for p in k["pics"]))
     case("... My vault is a row, not a kit, with up to three previews; Single posts has none yet",
-         "My vault" not in kt and d["vault"] and 1 <= len(d["vault"]["pics"]) <= 3 and d["singles"] == {"count": 0, "pics": [], "list": []}, (d.get("vault"), d.get("singles")))
+         "My vault" not in kt and d["vault"] and 1 <= len(d["vault"]["pics"]) <= 3 and d["singles"] == {"count": 0, "pics": []}, (d.get("vault"), d.get("singles")))
     for path in ("/post-kits-data", "/kit-cover?kit=%s&i=1" % quote("2026-09-23 Hannah")):
         c1, _ = w.get(path, headers={"Sec-Fetch-Site": "cross-site"})
         c2, _ = w.get(path, headers={"Host": "evil.example:%d" % w.port})
@@ -572,9 +580,7 @@ def check_routes(w):
 
 # ---------------------------------------------------------------- the page, in a hidden Chrome
 
-STUB = hbc.STUB_JS.replace("'/open-home':", "'/make-single': {ok: true, state: 'working', words: 'Copying your video…'},\n"
-                           "    '/make-single-status': {state: 'stopped', words: 'The copy stopped before it finished.'},\n    '/open-home':")
-
+STUB = hbc.STUB_JS
 
 def texts(c, sel):
     return hbc.texts(c, sel)
@@ -713,39 +719,41 @@ def check_page(c, w):
     case("... nothing by that name: her line", texts(c, "#grid > p") == ["No post kit called “zzz nobody”."], texts(c, "#grid > p"))
     case("... the two rows are never hidden by the search", not c.js("document.getElementById('vault').hidden") and c.js("document.getElementById('single').offsetParent !== null"))
     hbc.search(c, "")
-    # the hooks and their fall-backs
-    c.js("window.__asked = []")
-    c.click("#newBtn")
-    c.wait_for("!document.getElementById('mName').hidden", 8)
-    case("+ New post kit with no box on the page falls back to the computer's own folder window (POST /make-new), and says what is happening right under the button",
-         c.js("window.__asked[0]") == "/make-new" and "You already have a shoot called" in c.text("#newSay") and c.js("document.getElementById('mNm').value") == "Final Exports", c.js("window.__asked"))
-    c.js("window.__asked = []; window.__box = null; window.open_new_kit_box = function(o){ window.__box = o; };")
+    # the two buttons open the ONE box that adds photos (new_kit_box.py's, /box.js on this same server), each in its mode
+    c.wait_for("typeof window.open_new_kit_box === 'function'", 10)
+    c.js("window.__asked = []; window.__box = []; window.__real_box = window.open_new_kit_box; window.open_new_kit_box = function(o){ window.__box.push(o); };")
     c.click("#newBtn")
     time.sleep(0.3)
-    case("+ New post kit calls window.open_new_kit_box({from: 'post-kits', done}) when a box defines it, and asks nothing itself",
-         c.js("window.__box && window.__box.from") == "post-kits" and c.js("typeof window.__box.done") == "function" and c.js("window.__asked.length") == 0, c.js("window.__asked"))
-    c.click("#spBtn")
-    case("+ Single post with no box asks what kind of video it is, right under its row", not c.js("document.getElementById('spAsk').hidden") and c.text("#spAsk b") == "What kind of video is it?"
-         and texts(c, "#spAsk .plain") == ["Talking to camera", "A clip, no talking"] and c.js("location.pathname") == "/make-posts")
-    c.js("window.__asked = []")
-    c.click("#spTalk")
-    c.wait_for("window.__asked.length >= 2", 8)
-    case("... then asks the Assistant for the file window (POST /make-single) and shows what happened by the row",
-         c.js("window.__asked[0]") == "/make-single" and c.text("#spSay") == "The copy stopped before it finished.", (c.js("window.__asked"), c.text("#spSay")))
-    c.js("window.__asked = []; window.__sbox = null; window.open_single_post_box = function(o){ window.__sbox = o; };")
+    case("+ New post kit calls open_new_kit_box({mode: 'kit'}) and asks nothing itself (no folder window of its own)",
+         c.js("window.__box") == [{"mode": "kit"}] and not [a for a in c.js("window.__asked") if a in ("/make-new", "/make-single")], (c.js("window.__box"), c.js("window.__asked")))
     c.click("#spBtn")
     time.sleep(0.3)
-    case("+ Single post calls window.open_single_post_box({from: 'post-kits', done}) when a box defines it", c.js("window.__sbox && window.__sbox.from") == "post-kits" and c.js("window.__asked.length") == 0)
-    # single posts there are: the count, the previews' fall-back, the list under the row
-    c.js("SINGLES = {count: 3, pics: ['/kit-cover?kit=Nobody&i=1'], list: [{folder: 'My <b>talk', name: 'My <b>talk & <img src=x onerror=\"window.__got=1\">', date: '2026-11-30', as: 'talking'}, {folder: 'Quick clip', name: 'Quick clip', date: '', as: 'clip'}]}; drawRows()")
+    case("+ Single post calls open_new_kit_box({mode: 'single'}), and the page stays where it is",
+         c.js("window.__box[1]") == {"mode": "single"} and c.js("location.pathname") == "/make-posts" and not c.count("#spAsk"), c.js("window.__box"))
+    c.js("window.open_new_kit_box = window.__real_box")
+    c.click("#newBtn")
+    c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
+    case("... the real box opens on the page, in her words (New post kit, Make my post kit)",
+         "New post kit" in c.js("document.getElementById('nkbPop').innerText") and "Make my post kit" in c.js("document.getElementById('nkbPop').innerText"), c.js("document.getElementById('nkbPop').innerText")[:200])
+    c.key("Escape")
+    c.wait_for("!document.querySelector('#nkbPop.on')", 10)
+    c.click("#spBtn")
+    c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
+    case("... and + Single post opens it as her Single post box (\"No shoot or folder needed.\")",
+         "Single post" in c.js("document.getElementById('nkbPop').innerText") and "No shoot or folder needed." in c.js("document.getElementById('nkbPop').innerText"), c.js("document.getElementById('nkbPop').innerText")[:200])
+    c.key("Escape")
+    c.wait_for("!document.querySelector('#nkbPop.on')", 10)
+    # single posts there are: the count, the previews' fall-back, a video's play mark, the row opens their page
+    c.js("SINGLES = {count: 3, pics: ['/kit-cover?kit=Nobody&i=1']}; drawRows()")
     c.wait_for("!!document.querySelector('#spIms .plus')", 8)
     case("Single posts with some: '· 3 posts' on its line; a preview that can't be had leaves the + spot, never an empty square",
          c.text("#spSmall") == "When you just want to make one post, not a whole post kit · 3 posts" and c.js("document.getElementById('spIms').children.length") == 1)
+    c.js("SINGLES = {count: 2, pics: [null, null]}; drawRows()")
+    case("... a single post that is a video (no photo to show) gets a play mark, not the + spot", c.count("#spIms .vid") == 2 and c.count("#spIms .plus") == 0)
     c.js("document.querySelector('#single b').click()")
-    case("... the row opens them right under itself (until there is a Single posts page): each by name as text, its day and kind, leading to its own page",
-         not c.js("document.getElementById('spList').hidden") and c.count("#spList a.kit") == 2 and c.js("document.querySelector('#spList .meta').textContent") == "Nov 30, 2026 · Talking to camera"
-         and c.js("document.querySelector('#spList a').getAttribute('href')") == "/content/My%20%3Cb%3Etalk/Post%20kit.html" and c.js("window.__got === undefined"),
-         c.js("document.getElementById('spList').innerHTML")[:200])
+    c.wait_for("location.pathname === '/single-posts'", 10)
+    case("... a press on the row opens the Single posts page (her screenshot 04), with its way back to the post kits",
+         c.js("location.pathname") == "/single-posts" and "/make-posts" in c.js("document.body.innerHTML"))
     case("no page errors", not c.page_errors(), c.page_errors()[:2])
     # when the kits can't be read just now: the list it had stays; with no list yet it says so, never "no post kits"
     c.open(w.url("/make-posts"))
@@ -800,10 +808,17 @@ def check_empty(c, w):
          and texts(c, "#first .step b") == ["Add your finished photos and videos.", "Name it and press Make my post kit."])
     case("... and the search, the count, the grid and See archived are not", all(c.js("document.querySelector(%s).offsetParent === null" % json.dumps(s)) for s in (".tools", "#grid", ".archived")))
     case("... no My vault row with nothing in it; the Single posts row is there with its + spot", c.js("document.getElementById('vault').hidden") and c.count("#spIms .plus") == 1)
-    c.js("window.__asked = []")
+    c.js("window.__box = []; window.open_new_kit_box = function(o){ window.__box.push(o); };")
     c.click("#firstBtn")
-    c.wait_for("window.__asked.length >= 1", 8)
-    case("... + Make my first post kit does what + New post kit does", c.js("window.__asked[0]") == "/make-new", c.js("window.__asked"))
+    time.sleep(0.3)
+    case("... + Make my first post kit does what + New post kit does (the same box)", c.js("window.__box") == [{"mode": "kit"}], c.js("window.__box"))
+    # /make-posts#new (where the editing queue's Choose the photos myself lands): the box is open already, once
+    c.open(w.url("/single-posts"))           # (from another page: the same page with a # added would not load again)
+    c.open(w.url("/make-posts#new"))
+    c.wait_for("!!document.querySelector('#nkbPop.on')", 15)
+    case("/make-posts#new opens the + New post kit box by itself, and takes the #new off so a reload does not open it again",
+         c.js("location.hash") == "" and "Make my post kit" in c.js("document.getElementById('nkbPop').innerText"), c.js("location.href"))
+    c.key("Escape")
     case("no page errors", not c.page_errors(), c.page_errors()[:2])
     # many post kits: the newest SHOWN_AT_FIRST at first, a button for the rest (ours; her page has no such button)
     sys.path.insert(0, str(SCRIPTS))

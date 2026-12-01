@@ -23,7 +23,7 @@ backup whose "photos" are a few bytes each; Pictures, Desktop and Downloads are 
     date / Change due date opening a date and Save right in the row; the menu; Remove the due date; the
     drag-past-a-date rule as it reads in the new rows; Not in your queue and its "See all"; + Add a shoot (pick,
     search, by name); the check circle, the green row, Make posts from this shoot (opens the post kit; or says
-    why not, with Choose the photos myself, which calls open_new_kit_box when the page carries it); a phone.
+    why not, with Choose the photos myself, which goes to the post kits page with the + New post kit box open); a phone.
 
 The page server and the hidden Chrome are this test's own and are stopped at the end. Every line says PASS, FAIL
 or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only, a Mac or a PC.
@@ -672,15 +672,10 @@ def check_page(c, w):
          c.js("document.querySelector(%s).firstChild.textContent" % json.dumps(note)) == "I couldn't find edited photos from Lee family yet. Export them the way you always do, then press Make posts from this shoot again. Or choose the photos yourself.",
          c.text(note))
     case("with the way forward beside it, and the row still there", c.text(note + " .choose") == "Choose the photos myself" and c.count(card(s, "Lee family") + ".done") == 1 and not c.js("document.querySelector(%s).disabled" % json.dumps(card(s, "Lee family") + " .posts")))
-    c.js("window.open_new_kit_box = o => { window.__box = o }")
-    c.click(note + " .choose")
-    time.sleep(0.4)
-    case("Choose the photos myself calls open_new_kit_box (the + New post kit box) by name when the page carries it, with the shoot's name",
-         c.js("window.__box") == {"name": "Lee family"} and c.js("location.pathname") == "/queue.html", c.js("window.__box"))
-    c.js("delete window.open_new_kit_box")
     c.click(note + " .choose")
     c.wait_for("location.pathname === '/make-posts'", 10)
-    case("and where it does not, goes to the post kits screen, where that box lives", c.js("location.href") == "http://127.0.0.1:%d/make-posts" % (s.port0 + 15), c.js("location.href"))
+    case("Choose the photos myself goes to the post kits page with the + New post kit box already open (/make-posts#new: the box is the page server's, open_new_kit_box)",
+         c.js("location.href") == "http://127.0.0.1:%d/make-posts#new" % (s.port0 + 15), c.js("location.href"))
 
     # ---- a phone
     c.phone(390, 844)

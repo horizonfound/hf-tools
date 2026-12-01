@@ -15,7 +15,11 @@ Lightroom... You don't have to do a full folder." ONE box, on any page that incl
              changed; Make my post kit. `make`: the page it opens on (the home page's Create a reel box), else the
              post kit itself
     add      the same box adds photos and videos to a post kit that is there (`kit`)
-    vault    the same box adds to My vault (its own Photos and Footage folders; vault.py lists them)
+    vault    the same box adds to My vault. Since her v35 section 4 the vault POINTS at files where they are
+             (VAULT_POINTS; vault.point, vault_points.py): what was chosen with Choose photos / Choose a folder is
+             pointed at and nothing is copied until it is used. A file that was DRAGGED in has no place of its own
+             the Assistant can point at (a page is only ever given its bytes), so that one is copied into the
+             vault's own Photos / Footage, checked, as before.
     single   Single posts (her section 3; single_posts.py): no folder button, no name; "What do you want to make?"
 
 HOW THE FILES REACH THE ASSISTANT WITHOUT A PATH ON THE PAGE. Two ways in, one tray:
@@ -107,6 +111,7 @@ RUN_MARK = "box-run"                    # <kit>/.kit/box-run: the id of the run 
 MODES = ("kit", "single", "add", "vault")
 MAKES = ("reel", "carousel", "stories")
 PHOTO_EXTS = tuple(sorted(posts.PHOTO))
+VAULT_POINTS = True                     # My vault through the box: chosen files are pointed at (vault.point), never copied
 VIDEO_EXTS = (".mov", ".mp4", ".m4v")   # the videos the reel pages play (reel_page.VIDEO_EXTS; a test holds them equal)
 TRAY_ID = re.compile(r"[0-9a-f]{16}")
 ITEM_ID = re.compile(r"[0-9a-f]{10}")
@@ -203,6 +208,7 @@ OUR_WORDS = {
     "taken": "You already have a shoot called \"{name}\". Type a new name for this one. Nothing is copied until you do.",
     "starting": "Getting ready…",
     "working": "Copying {n} of {of}…",
+    "pointing": "Adding to your vault…",
     "numbering": "Getting your post kit ready…",
     "opening": "Done. Opening it now…",
     "added": "Done. {n} added.",
@@ -1060,6 +1066,18 @@ def finish_run(h, log, run, progress=None):
         ok = False
     if not ok:
         raise Trouble(OUR_WORDS["no_kit"])
+    pointed = None
+    if mode == "vault" and run.get("points"):
+        # My vault POINTS (lane V's door, vault.point): nothing copied, nothing moved; safe twice, so a run pressed
+        # again or finished after a cut-off points at nothing a second time
+        import vault
+        progress(state="working", words=OUR_WORDS["pointing"])
+        try:
+            pointed = vault.point([x["src"] for x in run["points"]], vault_kit=kit)
+        except vault.Trouble as t:
+            raise Trouble(str(t))
+        run["pointed"] = {"added": pointed.get("added", 0), "there": pointed.get("there", 0), "when": _now()}
+        write_log(h, log)
     copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=OUR_WORDS["working"].format(
         n=k["done"], of=k["of"]), **k))
     moves = [m for m in run["moves"] if not m.get("skip")]
@@ -1117,6 +1135,9 @@ def finish_run(h, log, run, progress=None):
         raise Trouble(OUR_WORDS["unnumbered"])
     words = (OUR_WORDS["all_there"] if not copied and there else
              OUR_WORDS["added_there"].format(n=copied, m=there) if there else OUR_WORDS["added"].format(n=copied))
+    if pointed is not None:     # the vault's own words for what it now points at; what was dragged in said after
+        words = str(pointed.get("words") or "") if not moves else (str(pointed.get("words") or "") + " " + words).strip()
+        copied, there = copied + int(pointed.get("added") or 0), there + int(pointed.get("there") or 0)
     return {"go": go, "copied": copied, "there": there, "words": words, "kit": kit.name}
 
 
@@ -1168,6 +1189,10 @@ def start_run(tray, ask):
         run = next((r for r in log["runs"] if r["id"] == tray["id"]), None)
     else:
         log, run = {"runs": []}, None
+    # My vault points at what was chosen where it is (her v35, section 4): only what was dragged in is copied
+    points = [it for it in items if it.get("from") == "picked"] if (mode == "vault" and VAULT_POINTS) else []
+    if points:
+        items = [it for it in items if it.get("from") != "picked"]
     done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
     need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before)
     _room(h if there else h.parent, need)
@@ -1225,6 +1250,9 @@ def start_run(tray, ask):
                     m.pop("skip", None)
                 else:
                     m["skip"] = True
+    if points:      # in the log with the plan, before anything is written: what the vault will point at (never copied)
+        have = {x.get("item") for x in run.get("points") or []}
+        run["points"] = list(run.get("points") or []) + [{"item": it["id"], "src": it["src"], "kind": it["kind"]} for it in points if it["id"] not in have]
     dirs = target_dirs(kit, mode, (run.get("ask") or {}).get("kind"))
     _plan_moves(run, items, kit, dirs)
     write_log(h, log)                           # the plan first, before a byte is copied
@@ -1354,7 +1382,7 @@ def run_job(tid):
             return 1
         words = OUR_WORDS["opening"] if tray["mode"] in ("kit", "single") else out["words"]
         job_write(tid, state="done", words=words, kit=out["kit"], go=out["go"], name=name, **counts())
-        say(f"Done: {out['kit']} ({out['copied']} copied, {out['there']} already there)")
+        say(f"Done: {out['kit']} ({out['copied']} {'added' if tray['mode'] == 'vault' else 'copied'}, {out['there']} already there)")
         return 0
 
 

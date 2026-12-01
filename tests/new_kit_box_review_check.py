@@ -273,11 +273,51 @@ def check_vault(w, kit):
     shutil.copy2(str(own), str(src))
     before = names(vk / "Photos")
     r = box(w, "add", vk.name, src)
-    case("adding to My vault a photo it already has from a shoot's post kit: not copied a second time, and said so",
-         r.returncode == 0 and names(vk / "Photos") == before and "already there" in r.stdout and "Nothing was copied twice" in r.stdout, (r.stdout[-300:], names(vk / "Photos")))
+    # (since the lanes were joined: My vault POINTS at what is chosen, vault.point; only a file DRAGGED in is copied)
+    case("adding to My vault a photo it already has from a shoot's post kit: not taken a second time, and said so",
+         r.returncode == 0 and names(vk / "Photos") == before and "already in your vault" in r.stdout and "1 already there" in r.stdout, (r.stdout[-300:], names(vk / "Photos")))
     fresh = photos(w, "For the vault new", 1, "v")[0]
     r = box(w, "add", vk.name, fresh)
-    case("... a photo no shoot has still comes into the vault's own Photos", r.returncode == 0 and "v1.jpg" in names(vk / "Photos") and "Done. 1 added." in r.stdout, r.stdout[-200:])
+    try:
+        pts = (vk / ".kit" / "vault-points.json").read_text(encoding="utf-8")
+    except OSError:
+        pts = ""
+    case("... a photo no shoot has is POINTED at where it is: on the vault's record, said plainly, and not copied into the vault's Photos",
+         r.returncode == 0 and "v1.jpg" not in names(vk / "Photos") and "v1.jpg" in pts and "Added 1 photo to your vault" in r.stdout and "nothing was copied or moved" in r.stdout
+         and fresh.is_file(), r.stdout[-200:])
+    # a file DRAGGED into the box has no place of its own to point at (a page is only given its bytes): that one is
+    # still copied into the vault's own Photos, checked, and our staged scratch copy is cleared
+    drag = photos(w, "For the vault dragged", 1, "d")[0]
+    code, out, said = py(w, "import os\n" + DRAGGED, {"kit": vk.name, "f": str(drag), "name": "d1.jpg"})
+    case("... a photo DRAGGED into the vault's box is copied into the vault's own Photos, byte for byte (there is nowhere to point), and the staged copy cleared",
+         out and out["code"] == 0 and "d1.jpg" in names(vk / "Photos") and sha(vk / "Photos" / "d1.jpg") == sha(drag) and out["staged"] == [] and "d1.jpg" not in
+         (vk / ".kit" / "vault-points.json").read_text(encoding="utf-8"), (out, said[-300:]))
+    code, out2, said2 = py(w, "B.VAULT_POINTS = False\n" + CHOSEN, {"kit": vk.name, "f": str(photos(w, "For the vault copied", 1, "c")[0])})
+    case("... and the switch (new_kit_box.VAULT_POINTS) is what makes it point: off, a chosen photo is copied as before",
+         out2 and out2["code"] == 0 and "c1.jpg" in names(vk / "Photos"), (out2, said2[-300:]))
+
+
+DRAGGED = r"""
+import hashlib, io
+t = B.tray_new("vault", args["kit"])
+data = open(args["f"], "rb").read()
+iid, why = B.drop_start(t, args["name"], len(data))
+B.drop_piece(t["id"], iid, 0, hashlib.sha256(data).hexdigest(), io.BytesIO(data), len(data))
+t = B.tray_load(t["id"])
+t["ask"] = {"ticked": [i["id"] for i in t["items"]], "name": None, "make": None, "kind": None}
+B.tray_save(t)
+code = B.run_job(t["id"])
+staged = B.tray_dir(t["id"]) / "staged"
+print(json.dumps({"code": code, "job": B.job(t["id"]), "staged": sorted(os.listdir(staged)) if staged.is_dir() else []}))
+"""
+CHOSEN = r"""
+t = B.tray_new("vault", args["kit"])
+B.add_paths(t, [args["f"]])
+t["ask"] = {"ticked": [i["id"] for i in t["items"]], "name": None, "make": None, "kind": None}
+B.tray_save(t)
+code = B.run_job(t["id"])
+print(json.dumps({"code": code, "job": B.job(t["id"])}))
+"""
 
 
 # ---------------------------------------------------------------- the pages (a page server; no Chrome)

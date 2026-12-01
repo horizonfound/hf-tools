@@ -16,14 +16,13 @@ the page over to this file). Top to bottom, as her screenshot:
 
 The look is the HOME look (home.HOME_LOOK: Helvetica, #EDEAE4, #F5F3EF, #111, #6E6A64, #D9603A), in ONE block (CSS).
 
-TWO HOOKS for the boxes another file draws (her sections 2 and 3: the + New post kit box and the Single post box):
-    + New post kit    calls  window.open_new_kit_box({from: 'post-kits', done})    when a script on the page defines it
-    + Single post     calls  window.open_single_post_box({from: 'post-kits', done}) when a script on the page defines it
-A box's own markup, styles and script are added to this page through EXTRA_PARTS (callables returning
-{"css", "html", "js"}). Until a box is there each button falls back to what version 11 does: + New post kit opens the
-computer's own folder window and makes the shoot from that folder (POST /make-new, as + A new shoot does); + Single
-post asks what kind of video it is and opens the computer's own file window (POST /make-single). SINGLES_HREF is the
-Single posts page's address once there is one; until then the row opens the single posts right under itself.
+THE BOX the two buttons open is new_kit_box.py's (her sections 2 and 3), the one box that adds photos like Lightroom.
+This page carries it with new_kit_box.script_tag() (/box.js on this same server) and calls
+    + New post kit    open_new_kit_box({mode: 'kit'})       drag in, Choose photos, Choose a folder, a name, Make my post kit
+    + Single post     open_new_kit_box({mode: 'single'})    her Single post box ("What do you want to make?")
+The Single posts row is single_posts.row_facts(): the standing Single posts kit's posts (and version 11's, listed
+beside them); a press on the row opens the Single posts page (SINGLES_HREF). /make-posts#new opens the box by
+itself (where the editing queue's "choose the photos yourself" lands).
 
 Routes (the posting server checks the Host first; these check it again):
     GET  /post-kits-data          what the page draws: names, numbers and picture addresses, never a path
@@ -61,10 +60,9 @@ SHOWN_AT_FIRST = 40             # her page shows them all; past this many a "Sho
 ROW_PREVIEWS = 3                # each cream row: up to the three newest
 COVER_FROM_PICKS = True         # a card's photos: the ones they chose for the reel first, then the first ones (ours)
 TALKING_APART = True            # "1 reel" and "1 talking reel" as two chips, as her mock-up's cards (False: one count)
-SINGLES_HREF = None             # the Single posts page (her screenshot 04), once it exists; None: the row opens them here
+SINGLES_HREF = "/single-posts"  # the Single posts page (her screenshot 04; single_posts.py): where a press on the row goes
 POST_CAP = 2000
 RAW_NAME_MOST = 400             # a typed name as it arrives; what is kept is capped by posts.SHOWN_NAME_MAX
-EXTRA_PARTS = []                # the boxes this page's two buttons open: callables returning {"css", "html", "js"}
 
 # ---------- the words ----------
 # Nicole's, from mock-ups/post-kits.html and UPDATE-v35.md section 1 and 3, whole. <em> is hers. {…} is filled in.
@@ -123,16 +121,6 @@ OUR_WORDS = {
     "older": "Show {n} older post kit{s}",
     "only": "Show only the {n} most recent",
     # the two buttons' fall-back, until the boxes of her sections 2 and 3 are on this page (what version 11 does)
-    "picking": "Pick the folder in the window that just opened…",
-    "name_label": "A name for this shoot",
-    "name_go": "Use this name",
-    "sp_ask": "What kind of video is it?",
-    "sp_talk": "Talking to camera",
-    "sp_clip": "A clip, no talking",
-    "sp_picking": "Pick your video in the window that opened. It's copied, never moved.",
-    "sp_cancel": "Never mind",
-    "sp_talk_tag": "Talking to camera",
-    "sp_clip_tag": "A clip",
     "sp_row_aria": "Single posts: see the ones you've made",
     "plus_aria": "Nothing here yet",
 }
@@ -166,9 +154,6 @@ h1 em{font-style:normal;color:var(--accent)}
 .new:hover{background:var(--accent-dark)}.new[disabled]{background:var(--accent-pale);cursor:default}
 .said{margin:6px 0 0;min-height:1.2em;font-size:13px;color:var(--ink-2);text-align:right;overflow-wrap:anywhere}
 .said:empty{min-height:0;margin:0}
-.mname{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
-.mname label{font-size:13px;color:var(--ink-2)}
-.mname input{font:700 15px/1.2 var(--sans);padding:9px 11px;border:1px solid var(--edge);background:#fff;border-radius:0;min-width:0;flex:0 1 260px}
 .plain{border:1px solid var(--ink);background:#fff;padding:9px 12px;font:700 13px/1 var(--sans);cursor:pointer}
 .plain:hover{background:var(--ink);color:#fff}.plain[disabled]{opacity:.5;cursor:default}
 .what{margin:14px 0 0;max-width:620px;background:var(--paper);padding:14px 16px;font-size:14px}
@@ -183,6 +168,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .rowc .ims{display:flex;gap:3px}
 .rowc .ims span{display:block;width:54px;height:54px;background:var(--placeholder);overflow:hidden}
 .rowc .ims span img{display:block;width:100%;height:100%;object-fit:cover}
+.rowc .ims span.vid{display:grid;place-items:center;background:var(--ink-2);color:#fff;font-size:18px;line-height:1}
 .rowc .ims span.plus{display:grid;place-items:center;background:none;border:1.5px dashed var(--dash);color:var(--ink-2);font-size:20px;line-height:1}
 .rowc b{font:700 17px/1.1 var(--sans);display:block}
 .rowc small{color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
@@ -190,14 +176,11 @@ h1 em{font-style:normal;color:var(--accent)}
 .rowc .go:hover{background:var(--ink);color:#fff}.rowc .go[disabled]{opacity:.5;cursor:default}
 .rowsaid{margin:-4px 0 10px;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
 .rowsaid:empty{display:none}
-.spask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 12px;font-size:14px}
-.spask b{margin-right:4px}
 .grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:4px}
 @media(max-width:1000px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:780px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:520px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .grid>p{grid-column:1/-1;margin:0;color:var(--ink-2)}
-.splist{margin:0 0 14px}
 .kit{position:relative;background:var(--paper);cursor:pointer;outline:2px solid transparent;outline-offset:-2px;transition:outline-color .15s;min-width:0}
 .kit:hover,.kit:focus-visible{outline-color:var(--ink)}
 .kit .ims{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:3px;aspect-ratio:4/3;background:var(--paper)}
@@ -239,7 +222,7 @@ body.empty .tools,body.empty #grid,body.empty .archived,body.empty .sub,body.emp
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:11px 16px;font-size:14px;opacity:0;transition:.25s;z-index:30;pointer-events:none;max-width:calc(100% - 32px)}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .note{display:block;font-size:13px;color:var(--ink-2);margin-top:6px;min-height:1em}
-@media(max-width:600px){.head{margin-top:22px}.new{width:100%;justify-content:center}.said{text-align:left}.mname{justify-content:flex-start}.count{display:none}
+@media(max-width:600px){.head{margin-top:22px}.new{width:100%;justify-content:center}.said{text-align:left}.count{display:none}
  .rowc{grid-template-columns:auto minmax(0,1fr)}.rowc .go{grid-column:1/-1;width:100%}.bar .when{display:none}}
 @media(prefers-reduced-motion:reduce){.toast,.kit{transition:none}}
 """
@@ -248,7 +231,7 @@ CSS_TOKENS = ":root{--accent-dark:#c4532f;--accent-pale:#e4c3b5;--edge:#d8d3cb;-
 
 JS = r"""
 const SHOWN = %(shown)d, SINGLES_HREF = %(singles_href)s;
-let KITS = [], VAULT = null, SINGLES = {count: 0, pics: [], list: []}, showAll = false, archOn = false, spOn = false, got = false;
+let KITS = [], VAULT = null, SINGLES = {count: 0, pics: []}, showAll = false, archOn = false, got = false;
 let editing = 0, again = false;                 // a name being typed: the list is not redrawn under it
 const kitUrl = f => '/content/' + encodeURIComponent(f) + '/Post%%20kit.html';
 const say = t => { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(say.t); say.t = setTimeout(() => e.classList.remove('on'), 2600); };
@@ -256,6 +239,7 @@ const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Typ
 const img = u => `<span><img src="${esc(u)}" alt="" loading="lazy" onerror="lost(this)"></span>`;
 // a picture that can't be had: in a row its square goes (a row never shows an empty square: one + spot instead)
 function lost(im){ const s = im.parentNode, box = s.parentNode; if (box && box.dataset.row) { s.remove(); if (!box.children.length) box.innerHTML = PLUS; } else im.remove(); }
+const VID = '<span class="vid" aria-hidden="true">\u25B6</span>';
 const PLUS = `<span class="plus" role="img" aria-label="${esc(W.plus_aria)}">+</span>`;
 const n1 = (n, one, more) => many(n) + ' ' + (n === 1 ? one : more);
 function chips(m){
@@ -326,7 +310,7 @@ function rowPics(id, pics){
   const sig = JSON.stringify(pics || []);
   if (box.dataset.sig === sig) return;              // the same pictures: left alone
   box.dataset.sig = sig;
-  box.innerHTML = (pics && pics.length) ? pics.slice(0, 3).map(img).join('') : PLUS;
+  box.innerHTML = (pics && pics.length) ? pics.slice(0, 3).map(u => u ? img(u) : VID).join('') : PLUS;   // (no picture: a single post that is a video)
 }
 function drawRows(){
   const v = VAULT;
@@ -335,15 +319,6 @@ function drawRows(){
   const s = SINGLES;
   $('spSmall').textContent = W.sp_small + (s.count ? ' · ' + (s.count === 1 ? W.sp_one : fill(W.sp_n, {n: many(s.count)})) : '');
   rowPics('spIms', s.pics);
-  const list = $('spList');
-  list.hidden = !(spOn && s.list && s.list.length);
-  list.innerHTML = '';
-  (s.list || []).forEach(x => {
-    const a = document.createElement('a'); a.className = 'kit'; a.href = kitUrl(x.folder); a.style.textDecoration = 'none'; a.style.color = 'inherit';
-    const meta = [x.date ? niceDay(x.date) : '', x.as === 'talking' ? W.sp_talk_tag : W.sp_clip_tag].filter(Boolean).join(' · ');
-    a.innerHTML = `<div class="tx"><div class="nm"><b>${esc(x.name)}</b></div><div class="meta">${esc(meta)}</div></div>`;
-    list.append(a);
-  });
 }
 function draw(){
   if (editing) { again = true; return; }
@@ -378,78 +353,17 @@ async function load(){
   return d;
 }
 
-// ---- + New post kit: the box's hook, or (until the box is on this page) the computer's own folder window ----
-let making = false;
+// ---- + New post kit and + Single post: the one box that adds photos like Lightroom (new_kit_box.py, /box.js) ----
 const newSay = t => { $('newSay').textContent = t || ''; };
-function nameBox(name){ const f = $('mName'); f.hidden = name == null; $('mNmGo').disabled = false; if (name != null) { $('mNm').value = name; $('mNm').focus(); $('mNm').select(); } }
-function newBtns(off){ $('newBtn').disabled = off; $('firstBtn').disabled = off; }
-async function follow(){
-  making = true; newBtns(true);
-  for (;;) {
-    let j = null; try { j = await (await fetch('/make-new-status', {cache: 'no-store'})).json(); } catch (e) {}
-    if (j && j.state === 'done' && typeof j.kit === 'string') { newSay(j.words); location.href = kitUrl(j.kit); return; }
-    if (j && j.state === 'taken') { making = false; newBtns(false); newSay(j.words || W.didnt); nameBox(j.name || ''); return; }
-    if (j && (j.state === 'stopped' || j.state === 'none' || j.state === 'done')) { making = false; newBtns(false); newSay(j.words || W.didnt); return; }
-    if (j && j.words) newSay(j.words);
-    await new Promise(r => setTimeout(r, 700));
-  }
-}
-async function pickFolderInstead(){
-  if (making) return;
-  if (!live) { newSay(W.not_running); return; }
-  newBtns(true); nameBox(null); newSay(W.picking);
-  let d = null;
-  try { d = await post('/make-new', {}); } catch (e) { d = {ok: false, words: W.not_running}; }
-  if (d && d.state === 'working') { newSay(d.words); follow(); return; }
-  newBtns(false); newSay((d && d.words) || W.didnt);
-}
-function newKit(){
-  clicked('posts');
-  if (typeof window.open_new_kit_box === 'function') { window.open_new_kit_box({from: 'post-kits', done: load}); return; }
-  pickFolderInstead();
-}
-async function useName(e){
-  e.preventDefault(); if (making) return;
-  $('mNmGo').disabled = true;
-  let d = null;
-  try { d = await post('/make-new-name', {name: $('mNm').value}); } catch (e2) { d = {ok: false, state: 'taken', words: W.not_running}; }
-  if (d && d.state === 'working') { nameBox(null); newSay(d.words); follow(); return; }
-  newSay((d && d.words) || W.didnt);
-  if (d && d.state === 'taken') { $('mNmGo').disabled = false; $('mNm').focus(); } else nameBox(null);
-}
-
-// ---- + Single post: the box's hook, or (until then) "What kind of video is it?" and the computer's own file window ----
-let singling = false;
 const spSay = t => { $('spSay').textContent = t || ''; };
-async function followSingle(){
-  singling = true; $('spBtn').disabled = true;
-  for (;;) {
-    let j = null; try { j = await (await fetch('/make-single-status', {cache: 'no-store'})).json(); } catch (e) {}
-    if (j && j.state === 'done' && j.go && typeof j.kit === 'string') { const u = j.go[j.as] || kitUrl(j.kit); if (typeof u === 'string' && u.charAt(0) === '/' && u.charAt(1) !== '/') { location.href = u; return; } }
-    if (j && j.state !== 'working') { singling = false; $('spBtn').disabled = false; spSay(j.words || W.didnt); load(); return; }
-    if (j && j.words) spSay(j.words);
-    await new Promise(r => setTimeout(r, 700));
-  }
+function theBox(mode, tell){
+  if (!live) { tell(W.not_running); return; }
+  if (typeof window.open_new_kit_box !== 'function') { tell(W.didnt); return; }      // /box.js did not arrive
+  tell(''); window.open_new_kit_box({mode: mode});
 }
-async function singleAs(kind){
-  if (singling) return;
-  $('spAsk').hidden = true;
-  if (!live) { spSay(W.not_running); return; }
-  $('spBtn').disabled = true; spSay(W.sp_picking);
-  let d = null;
-  try { d = await post('/make-single', {as: kind}); } catch (e) { d = {ok: false, words: W.not_running}; }
-  if (d && d.state === 'working') { spSay(d.words); followSingle(); return; }
-  $('spBtn').disabled = false; spSay((d && d.words) || W.didnt);
-}
-function newSingle(){
-  if (typeof window.open_single_post_box === 'function') { window.open_single_post_box({from: 'post-kits', done: load}); return; }
-  spSay(''); $('spAsk').hidden = !$('spAsk').hidden;
-  if (!$('spAsk').hidden) $('spTalk').focus();
-}
-function openSingles(){
-  if (SINGLES_HREF) { location.href = SINGLES_HREF; return; }
-  spOn = !spOn; $('single').setAttribute('aria-expanded', spOn ? 'true' : 'false'); drawRows();
-}
+function newKit(){ clicked('posts'); theBox('kit', newSay); }
+function newSingle(){ theBox('single', spSay); }
+function openSingles(){ location.href = SINGLES_HREF; }
 async function openVault(){
   const b = $('vGo');
   if (!live) { $('vSay').textContent = W.not_running; return; }
@@ -466,14 +380,14 @@ $('find').oninput = draw;
 $('archBtn').onclick = () => { archOn = !archOn; draw(); };
 $('whatBtn').onclick = () => { const w = $('what'); w.hidden = !w.hidden; $('whatBtn').setAttribute('aria-expanded', w.hidden ? 'false' : 'true'); };
 $('newBtn').onclick = newKit; $('firstBtn').onclick = newKit;
-$('mName').addEventListener('submit', useName);
 $('vault').onclick = openVault;
 $('vault').onkeydown = e => { if (e.key === 'Enter' && e.target === $('vault')) openVault(); };
 $('single').onclick = e => { if (e.target.closest('#spBtn')) { e.stopPropagation(); newSingle(); return; } openSingles(); };
 $('single').onkeydown = e => { if (e.key === 'Enter' && e.target === $('single')) openSingles(); };
-$('spTalk').onclick = () => singleAs('talking'); $('spClip').onclick = () => singleAs('clip'); $('spNo').onclick = () => { $('spAsk').hidden = true; };
 document.addEventListener('click', e => { if (!e.target.closest('.kit')) closeMenus(); });
 load().then(d => watch(d && d.stamp, load));
+// /make-posts#new: the box opens by itself (the editing queue's "choose the photos yourself" lands here); a reload does not open it again
+if (live && location.hash === '#new') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} newKit(); }
 """
 
 
@@ -485,26 +399,17 @@ def page_html():
     """The page. Everything it lists comes from /post-kits-data afterwards; nothing of a kit's is in the markup."""
     import home
     import home_base
+    import new_kit_box
     import posts
     e = html.escape
     words = dict(WORDS)
     words.update(OUR_WORDS)
     words["clips"] = home_base.W("clips")           # JS_SHARED's countWords wants it
-    parts = []
-    for make in EXTRA_PARTS:                        # the boxes the two buttons open (see the top of this file)
-        try:
-            p = make() or {}
-            parts.append({k: str(p.get(k) or "") for k in ("css", "html", "js")})
-        except (Exception, SystemExit):  # noqa: BLE001  (a box that can't be drawn never takes the page with it)
-            continue
     body = (
         f"<div class='head'><div><h1>{W('h1')}</h1>"
         f"<p class='sub'>{e(W('sub'))} <button class='lnk' type='button' id='whatBtn' aria-expanded='false' aria-controls='what'>{e(W('what'))}</button></p></div>"
         f"<button class='new' type='button' id='newBtn'>{e(W('new'))}</button></div>"
         f"<p class='said' id='newSay' role='status'></p>"
-        f"<form class='mname' id='mName' hidden><label for='mNm'>{e(W('name_label'))}</label>"
-        f"<input id='mNm' type='text' maxlength='120' autocomplete='off'>"
-        f"<button class='plain' id='mNmGo' type='submit'>{e(W('name_go'))}</button></form>"
         f"<div class='what' id='what' hidden><b>{e(W('what'))}</b>{e(W('what_p'))}</div>"
         # the how-to: only for someone with no post kits yet
         f"<div class='first' id='first' hidden><p>{e(W('first_p'))}</p><div class='steps'>"
@@ -520,26 +425,20 @@ def page_html():
         f"<div class='rowc' id='single' tabindex='0' role='button' aria-expanded='false' aria-label='{e(W('sp_row_aria'), quote=True)}'><div class='ims' id='spIms'></div>"
         f"<div><b>{e(W('sp_name'))}</b><small id='spSmall'>{e(W('sp_small'))}</small></div>"
         f"<button class='go' type='button' id='spBtn'>{e(W('sp_add'))}</button></div>"
-        f"<div class='spask' id='spAsk' hidden><b>{e(W('sp_ask'))}</b>"
-        f"<button class='plain' type='button' id='spTalk'>{e(W('sp_talk'))}</button>"
-        f"<button class='plain' type='button' id='spClip'>{e(W('sp_clip'))}</button>"
-        f"<button class='lnk' type='button' id='spNo'>{e(W('sp_cancel'))}</button></div>"
         f"<p class='rowsaid' id='spSay' role='status'></p>"
-        f"<div class='grid splist' id='spList' hidden></div>"
         f"<div class='grid' id='grid'><p>{e(W('loading'))}</p></div><div class='more-box' id='olderBox'></div>"
         f"<div class='archived'><button class='lnk' type='button' id='archBtn' aria-expanded='false' aria-controls='arch'>{e(W('see_arch').format(n=0))}</button>"
         f"<div class='grid archlist' id='arch' hidden></div></div>"
-        + "".join(p["html"] for p in parts) +
+        +
         "<div class='toast' id='toast' role='status' aria-live='polite'></div>")
     script = ("const W = " + _json_script(words) + ";const NAME_MAX = " + str(posts.SHOWN_NAME_MAX) + ";"
               + home_base.JS_SHARED
-              + JS % {"shown": SHOWN_AT_FIRST, "singles_href": _json_script(SINGLES_HREF)}
-              + "".join("\n" + p["js"] for p in parts))
+              + JS % {"shown": SHOWN_AT_FIRST, "singles_href": _json_script(SINGLES_HREF)})
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title('Your post kits'))}</title><style>{home.HOME_LOOK}{CSS_TOKENS}{CSS}{''.join(p['css'] for p in parts)}</style></head><body>"
+            f"<title>{e(brand.title('Your post kits'))}</title><style>{home.HOME_LOOK}{CSS_TOKENS}{CSS}</style></head><body>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}<a class='home' href='/home'>{e(W('home'))}</a>"
             f"<span class='when'>{e(home_base.today_words())}</span></div>"
-            f"{body}</div><script>{script}</script></body></html>")
+            f"{body}</div>{new_kit_box.script_tag()}<script>{script}</script></body></html>")
 
 
 # ---------- what the page reads ----------
@@ -662,27 +561,17 @@ def vault_row():
 
 
 def singles_row():
-    """The Single posts row: how many, up to three previews of the newest, and the list the row opens while there
-    is no Single posts page (SINGLES_HREF). Today a single post is version 11's (one_video.py: one video with a
-    home of its own); when her "one standing post kit" is built this is the one function to point at it."""
-    import one_video
-    import posts
-    import kit as kit_mod
-    h = posts.home()
-    content = (h / posts.CONTENT_NAME) if h else None
-
-    def shown(x):       # a single post they renamed (its own page has Rename) is listed under that name here too
-        try:
-            return kit_mod.shown_name(content / x["folder"]) if content else x["name"]
-        except Exception:  # noqa: BLE001
-            return x["name"]
-    items = [{"folder": x["folder"], "name": shown(x) or x["name"], "date": x["date"], "as": x["as"]} for x in one_video.singles()]
-    return {"count": len(items), "pics": [cover_url(x["folder"], 1) for x in items[:ROW_PREVIEWS]], "list": items}
+    """The Single posts row: how many, and up to three covers of the newest (None where a single post has no
+    photo, a video: the page draws a play mark). single_posts.row_facts(): her one standing Single posts kit, with
+    version 11's single posts listed beside them. A press on the row opens the Single posts page."""
+    import single_posts
+    f = single_posts.row_facts()
+    return {"count": int(f["count"]), "pics": [(c.get("url") or None) for c in f["covers"][:ROW_PREVIEWS]]}
 
 
 def data():
     """What /post-kits-data answers. Each part fails soft."""
-    out = {"ok": True, "kits": [], "vault": None, "singles": {"count": 0, "pics": [], "list": []}, "stamp": ""}
+    out = {"ok": True, "kits": [], "vault": None, "singles": {"count": 0, "pics": []}, "stamp": ""}
     try:
         out["kits"] = kits()
     except (Exception, SystemExit) as e:  # noqa: BLE001

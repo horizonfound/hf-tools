@@ -1220,11 +1220,14 @@ async function makePosts(s, btn, note){
   if(p.choose){ const b = document.createElement('button'); b.type = 'button'; b.className = 'btn choose'; b.textContent = W.choose;
     b.onclick = () => newKitBox(s); note.appendChild(b) }
 }
-// Choosing the photos by hand: the + New post kit box when this page carries it (open_new_kit_box, the post
-// kits' own), else the post kits screen, where that box lives.
-function newKitBox(s){
-  if(typeof open_new_kit_box === 'function'){ open_new_kit_box({name:s.name}); return }
-  goTo('/make-posts-url', null);
+// Choosing the photos by hand: the + New post kit box (new_kit_box.py's open_new_kit_box). The box lives on the
+// Assistant's page server, which is not this page's, so this goes to the post kits page with the box already
+// open (/make-posts#new: post_kits.py opens it by itself).
+async function newKitBox(s){
+  if(!LIVE){ toast(W.cant_go); return }
+  try{ const r = await fetch('/make-posts-url'); const j = await r.json();
+       if(j.url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/make-posts$/.test(j.url)){ location.href = j.url + '#new'; return } }catch(e){}
+  toast(W.cant_go);
 }
 // The check circle: the save comes first, always. A save that fails shows its line and nothing turns green.
 async function finish(li, s){

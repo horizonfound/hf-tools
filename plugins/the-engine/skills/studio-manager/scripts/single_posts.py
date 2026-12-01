@@ -723,6 +723,17 @@ def cover_bytes(pid):
     return None
 
 
+def _old_shown(s):
+    """A version 11 single post's name as the Assistant shows it: the name they gave it with Rename on its own
+    page (posts.shown_name, the one function that reads a kit's shown name), else the name it was made under."""
+    try:
+        h = posts.home()
+        rec = json.loads((h / posts.CONTENT_NAME / s["folder"] / ".kit" / "kit.json").read_text(encoding="utf-8"))
+        return posts.shown_name(rec, s["name"]) or s["name"]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return s["name"]
+
+
 def all_posts():
     """Every single post, newest first, as the page draws it: {id, name, date, files, what, cover, video}. The new
     ones from every standing kit, and version 11's (each in its own kit) beside them. Names and page addresses
@@ -744,7 +755,7 @@ def all_posts():
     except (Exception, SystemExit):  # noqa: BLE001
         old = []
     for s in old:
-        out.append({"id": OLD + s["folder"], "name": s["name"], "date": s.get("date") or "", "files": 1,
+        out.append({"id": OLD + s["folder"], "name": _old_shown(s), "date": s.get("date") or "", "files": 1,
                     "what": OUR_WORDS["old_talk"] if s["as"] == "talking" else OUR_WORDS["old_clip"], "cover": None, "video": True,
                     "_made": (s.get("date") or "", -1)})
     out.sort(key=lambda x: x["_made"], reverse=True)
