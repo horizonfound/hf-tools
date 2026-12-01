@@ -385,6 +385,9 @@ def check_not_a_shoot(w, kit):
     case("the post kits screen leaves it out", kit.name not in [k["folder"] for k in home_base.kits()], [k["folder"] for k in home_base.kits()])
     case("My vault leaves it out: a single post is never one of the vault's shoots", kit.name not in [m["folder"] for m in vault.members()]
          and sorted(m["folder"] for m in vault.members()) == [A, B], [m["folder"] for m in vault.members()])
+    import design
+    menu = [x["kit"] for x in design.shoots_for_page()]
+    case("the designers' shoot menu leaves it out (no photos to lay out)", kit.name not in menu and sorted(menu) == [A, B], menu)
     got = one_video.singles()
     raw = json.dumps(got)
     case("the single posts list has it, newest first, with the page it goes back to, never a path",
