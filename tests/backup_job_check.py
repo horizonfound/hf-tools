@@ -217,8 +217,14 @@ def lock_checks(work):
     codes = sorted(p.returncode for p in procs)
     ok, how = t.pictures.ready()
     if ok:
-        check("two backups of one card started at the same moment: one runs to the end, the other is told one is running",
-              codes == [0, 2] and sum(BUSY in o for o in outs) == 1, f"{codes}\n{outs[0][-300:]}\n---\n{outs[1][-300:]}")
+        # Exactly ONE of them backs the card up. The other is told one is running (exit 2), or, since a page-started
+        # backup no longer chooses first-look photos (v35) and so can finish a four-photo card inside the second
+        # the other waits for the lock, it comes after the first is done and finds the card already safe
+        # ("Nothing to do", exit 0). Never two copies.
+        told = codes == [0, 2] and sum(BUSY in o for o in outs) == 1
+        after = codes == [0, 0] and sum("Nothing to do" in o for o in outs) == 1 and not any(BUSY in o for o in outs)
+        check("two backups of one card started at the same moment: one runs to the end, the other is told one is running (or, coming after it, that the card is already safe)",
+              told or after, f"{codes}\n{outs[0][-300:]}\n---\n{outs[1][-300:]}")
         files = tree(drive2)
         check("... and the one that ran left every photo once, none half-written",
               len([f for f in files if f.endswith(".JPG")]) == 4 and not [f for f in files if "partial" in f], str(files))
