@@ -246,6 +246,17 @@ def check_cut_off(w, src):
          and all(sha(kit / "Photos" / n) == before[n] for n in names(kit / "Photos") if not n.startswith("extra_")), (r.stdout[-300:], run.get("status")))
     r2 = subprocess.run([sys.executable, str(BOX), "finish"], env=dict(w.env, STUDIO_NO_WINDOWS_FOR_TESTS="1"), capture_output=True, text=True, timeout=300)
     case("... and a second look finds nothing left to finish", r2.returncode == 0 and "Nothing was cut off" in r2.stdout, r2.stdout[-200:])
+    # the log first: a job stopped before its first byte has already written down everything it was going to copy
+    content1 = names(w.content)
+    code, out, said = make(w, mode="kit", folder=str(src), name="Plan first", env={"STUDIO_BOX_STOP_FOR_TESTS": "0"})
+    made = [n for n in names(w.content) if n not in content1]
+    run = next((x for x in log(w)["runs"] if made and x["kit"] == made[0]), {})
+    case("the log first: stopped before the first byte, the plan is already written down (every file, where it goes, none done)",
+         code == 9 and len(made) == 1 and run.get("status") == "copying" and len(run.get("moves", [])) == 8 and not any(m.get("done") for m in run["moves"])
+         and all(m.get("dst") and m.get("into") in ("Photos", "Footage") for m in run["moves"]) and names(w.content / made[0] / "Photos") == [], (code, made, run.get("status")))
+    r3 = subprocess.run([sys.executable, str(BOX), "finish"], env=dict(w.env, STUDIO_NO_WINDOWS_FOR_TESTS="1"), capture_output=True, text=True, timeout=300)
+    case("... so the next run can finish it from the log alone", r3.returncode == 0 and "Finished 1 run" in r3.stdout and made and len(names(w.content / made[0] / "Photos")) == 6
+         and "making" not in rec(w.content / made[0]), r3.stdout[-300:])
 
 
 DROP = r"""

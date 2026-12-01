@@ -809,6 +809,8 @@ def copy_run(h, log, run, progress):
     copied = there = 0
     bad, gone = [], []
     progress(done=sum(1 for m in moves if m.get("done")), of=len(moves))
+    if os.environ.get(STOP_FOR_TESTS) == "0":
+        os._exit(9)                     # a test's own hard stop before the first byte: the plan must already be in the log
     for i, m in enumerate(moves, 1):
         into = kit / m["into"]
         if m.get("done") and _listed(_listing(into), m["dst"]) is not None:
