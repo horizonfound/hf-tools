@@ -19,6 +19,18 @@ STUDIO_DRIVES_FOR_TESTS; a pretend CapCut folder; never the real ~/.studio, /Vol
      bytes and not pointed at a second time;
   5. `vault.py add <folder> --copy` after the vault points at that folder is refused, and copies nothing.
 
+The second review's findings (the fixes above, reviewed again):
+  6. a B-roll reel's clip tokens (c1, c2) are never read as vault photos 1 and 2: `reel.py make --kit <vault>` with
+     --picks c1,c2 copies no photo into the vault and never stops on a photo that is not in the reel (a vault whose
+     first numbers are pointed photos: someone with no post kit yet);
+  7. the --copy refusal follows the drive: a pointed folder's drive that came back under another path is still
+     "pointed", so --copy on the new path copies nothing;
+  8. a copy that is not the copy any more (their own `shared` file saved over, a plain copy saved over) is never
+     used: the pointed photo is read from its original again, copied afresh under a free name, and a reel made by
+     the chat holds the original's bytes; with the original away, her "Plug it in" line, never the saved-over file;
+  9. an earlier copy is found by its BYTES whatever its name: with the plain-named twin moved out ("IMG_0001 (2).jpg"
+     alone), or the match at "(3)" with "(2)" free, the same photo is not pointed at or copied a second time.
+
 Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only. A Mac
 (the pretend photos are drawn with the Mac's own sips); anywhere else it says SKIP and exits 0.
 """
@@ -69,8 +81,10 @@ def mods():
     return vault, vault_points
 
 
-def world(work, scripts, name):
-    """A fresh pretend Assistant (two shoots and the vault) in its own folder, on a pretend Big Kahuna."""
+def world(work, scripts, name, kits=True):
+    """A fresh pretend Assistant (two shoots and the vault) in its own folder, on a pretend Big Kahuna. `kits=False`:
+    a photographer who starts with the vault and has no post kit yet (the pretend kits only lend their pictures), so
+    the vault's first numbers are pointed photos."""
     w = work / name
     if w.exists():
         shutil.rmtree(w)
@@ -84,6 +98,13 @@ def world(work, scripts, name):
     s.write_cloud()
     s.fake(s.target, "Fake beach", 8)
     s.fake(s.target, "Other farm", 9)
+    if not kits:
+        pics = w / "pics"
+        pics.mkdir()
+        for d in list(s.content.iterdir()):
+            shutil.move(str(d), str(pics / d.name))
+        base = sorted((pics / "2026-11-01 Fake beach" / "Photos").glob("beach-00*.jpg"))[0].read_bytes()
+        s.pic = lambda tag, base=base: base + b"|" + str(tag).encode()
     s.write_drives()
     code, out = s.cmd("vault.py", "ensure")
     if code != 0:
@@ -325,6 +346,197 @@ def check_copy_after_point(s):
     case("the refusal's line names no path", not s.no_path(V.ADD_WORDS.get("pointed", "<no pointed line>")))
 
 
+# ---------------------------------------------------------------- 6. clip tokens are clips, never vault photos
+
+def reel_make(s, v, *more):
+    r = subprocess.run([sys.executable, "-B", str(REEL_PY), "make", "--folder", str(v / "Photos"), "--shoot", "My vault", "--kit", str(v),
+                        "--song", "none", *more], capture_output=True, text=True, env=s.env)
+    return r.returncode, r.stdout + r.stderr
+
+
+def check_clip_tokens(s):
+    group("6. a B-roll reel's clip tokens (c1, c2) are never read as vault photos 1 and 2")
+    V, P = mods()
+    v = s.vault()
+    (s.work / "home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft").mkdir(parents=True, exist_ok=True)
+    src = s.put(s.kahuna / "Trip", {"a.jpg": s.pic("a"), "b.jpg": s.pic("b"), "c.jpg": s.pic("c")})
+    code, out = s.cmd("vault.py", "add", str(src))      # through the command: this world has no post kit, and an in-process point would read an earlier world's Studio File
+    rows = own_rows(s)
+    case("(setting up) with no post kit, the vault's first numbers are pointed photos: 1, 2 and 3", code == 0 and set(rows) == {1, 2, 3} and all(pt for _, pt in rows.values()), (code, rows))
+    if str(REEL_PY.parent) not in sys.path:
+        sys.path.insert(0, str(REEL_PY.parent))
+    import reel
+    numbers = getattr(reel, "pick_numbers", lambda picks: None)
+    case("the photo numbers in a --picks line: clip tokens are not numbers, marks are dropped",
+         numbers("c1,7+,2,c2,11-,4") == [7, 2, 11, 4] and numbers("c1,c2") == [] and numbers("C3 1") == [1], numbers("c1,7+,2,c2,11-,4"))
+    clips = s.work / "clips.json"
+    clips.write_text(json.dumps([{"path": str(s.work / "nowhere.mp4"), "src": "x", "seconds": 1, "w": 1080, "h": 1920, "length": 3.0},
+                                 {"path": str(s.work / "nowhere2.mp4"), "src": "y", "seconds": 1, "w": 1080, "h": 1920, "length": 3.0}]))
+    own = s.own()
+    code, out = reel_make(s, v, "--clips", str(clips), "--picks", "c1,c2", "--name", "clips only")
+    case("plugged in, a reel of clips c1,c2 only: no photo is copied into the vault's Photos (the make itself stops later, on the pretend clips)",
+         s.own() == own and "Plug it in" not in out, (code, sorted(set(s.own()) - set(own)), out[-200:]))
+    case("... and the record says no pointed photo was copied", not any(p.get("copied") for p in s.points().values()), s.points())
+    s.unplug()
+    code, out = reel_make(s, v, "--clips", str(clips), "--picks", "c1,c2", "--name", "clips only away")
+    case("unplugged, the same clips-only reel never stops on a photo that is not in the reel (no 'Plug it in' line)",
+         "Plug it in" not in out and P.WORDS["away"].format(drive="Big Kahuna") not in out, (code, out[-300:]))
+    code, out = reel_make(s, v, "--clips", str(clips), "--picks", "c1,2,c2", "--name", "one photo away")
+    case("unplugged, a reel that DOES pick pointed photo 2 stops with her line", code == 2 and "STOP: " + P.WORDS["away"].format(drive="Big Kahuna") in out, (code, out[-300:]))
+    s.plug()
+
+
+# ---------------------------------------------------------------- 7. the --copy refusal follows the drive
+
+def check_copy_refusal_follows_drive(s):
+    group("7. --copy after pointing is refused on the drive's new path too (the drive came back under another name)")
+    V, P = mods()
+    v = s.vault()
+    src = s.put(s.kahuna / "Trip2", {"c.jpg": s.pic("c"), "d.jpg": s.pic("d")})
+    code, out = s.cmd("vault.py", "add", str(src))
+    nc = s.n_pt("c.jpg")
+    case("(setting up) the folder is pointed at, and --copy on the same path is refused", code == 0 and nc and s.cmd("vault.py", "add", str(src), "--copy")[0] == 4)
+    s.unplug()
+    s.plug(at="Kahuna remounted")
+    i, pt = s.pt("c.jpg")
+    case("(setting up) after the remount the pointed photo is found where it is now, its recorded place the old text",
+         P.where(v, dict(pt, id=i))["state"] == "here" and str(s.work / "mnt" / "Big Kahuna") in pt["place"], pt.get("place"))
+    own, rows = s.own(), own_rows(s)
+    code, out = s.cmd("vault.py", "add", str(s.kahuna / "Trip2"), "--copy")
+    case("--copy on the remounted path: refused (exit 4) with its line, nothing copied", code == 4 and V.ADD_WORDS["pointed"] in out and s.own() == own, (code, out[-300:], sorted(set(s.own()) - set(own))))
+    got = V.use(v, [nc])
+    V.relist(v, quick=True)
+    files = [n for n, (f, _) in own_rows(s).items() if f == "c.jpg"]
+    case("using the pointed photo afterwards: ONE number reads Photos/c.jpg, its copy made now", got["ok"] and got["copied"] == [i] and files == [nc], (got, own_rows(s)))
+    case("every other number is where it was", {n: r for n, r in own_rows(s).items() if n != nc} == {n: r for n, r in rows.items() if n != nc}, own_rows(s))
+    s.unplug()
+    s.plug()
+
+
+# ---------------------------------------------------------------- 8. a copy that is not the copy any more
+
+def check_saved_over_copy(s):
+    group("8. a copy saved over (their own `shared` file, or a plain copy) is never used as the pointed photo")
+    V, P = mods()
+    v = s.vault()
+    (s.work / "home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft").mkdir(parents=True, exist_ok=True)
+    src = s.put(s.kahuna / "Trip", {"a.jpg": s.pic("a"), "b.jpg": s.pic("b")})
+    P.point(sorted(src.glob("*.jpg")), v)
+    na, nb = s.n_pt("a.jpg"), s.n_pt("b.jpg")
+    shutil.copy2(src / "a.jpg", v / "Photos" / "a.jpg")           # they dragged the same photo into the vault's Photos folder too
+    V.relist(v, quick=True)
+    got = V.use(v, [na, nb])
+    ia, pa = s.pt("a.jpg")
+    case("(setting up) a is shared with their own file, b has a plain copy; the record keeps each copy's size and time",
+         got["ok"] and got["shared"] == [ia] and pa.get("shared") and isinstance(pa.get("copied_size"), int) and isinstance(pa.get("copied_mtime"), int)
+         and isinstance(s.pt("b.jpg")[1].get("copied_mtime"), int), (got, pa))
+    # they re-export their own a.jpg over the file in the vault's Photos folder (it is theirs)
+    (v / "Photos" / "a.jpg").write_bytes(s.pic("their own a.jpg, re-exported with another edit"))
+    (v / "Photos" / "b.jpg").write_bytes(s.pic("b saved over too"))
+    ia, pa = s.pt("a.jpg")
+    ib, pb = s.pt("b.jpg")
+    case("the saved-over files are nobody's copy: where() reads the pointed photos from their originals again ('here')",
+         P.copy_of(v, pa) is None and P.where(v, dict(pa, id=ia))["state"] == "here" and P.where(v, dict(pb, id=ib))["state"] == "here"
+         and P.where(v, dict(pa, id=ia))["path"] == src / "a.jpg", (P.where(v, dict(pa, id=ia)), P.where(v, dict(pb, id=ib))))
+    row = next(x for x in s.rows() if x["n"] == na)
+    case("the row's reader gets the original, never the saved-over file", V.row_file(v, row) == src / "a.jpg")
+    their_a = sha(v / "Photos" / "a.jpg")
+    got = V.use(v, [na, nb])
+    pa, pb = s.pt("a.jpg")[1], s.pt("b.jpg")[1]
+    case("use copies each afresh under a free name, never over their files; the record forgets the old copies and says the new",
+         got["ok"] and sorted(got["copied"]) == sorted([ia, ib]) and pa.get("copied") == "a (2).jpg" and not pa.get("shared") and pb.get("copied") == "b (2).jpg"
+         and sha(v / "Photos" / "a (2).jpg") == sha(src / "a.jpg") and sha(v / "Photos" / "a.jpg") == their_a, (got, pa, pb))
+    code, out = reel_make(s, v, "--picks", f"{na},{nb}", "--name", "fresh copies")
+    try:
+        paths = [x["path"] for x in json.loads((v / ".kit" / "reels" / "reel.json").read_text())["plan"]["photos"]]
+    except (OSError, ValueError, KeyError):
+        paths = []
+    case("a reel made by the chat holds the originals' bytes (from the fresh copies), never the saved-over files",
+         code == 0 and len(paths) == 2 and all(sha(p) in (sha(src / "a.jpg"), sha(src / "b.jpg")) for p in paths), (code, paths, out[-200:]))
+    V.relist(v, quick=True)
+    rows = own_rows(s)
+    case("their saved-over a.jpg and b.jpg are listed as photos of the vault's own now; the fresh copies are the pointed rows'",
+         {f for f, pt in rows.values() if pt is None} >= {"a.jpg", "b.jpg"} and "a (2).jpg" not in {f for f, _ in rows.values()}, rows)
+    # a shared copy saved over with the drive AWAY: her line, never the saved-over file
+    src2 = s.put(s.kahuna / "Trip3", {"e.jpg": s.pic("e")})
+    P.point([src2 / "e.jpg"], v)
+    ne = s.n_pt("e.jpg")
+    shutil.copy2(src2 / "e.jpg", v / "Photos" / "e.jpg")
+    V.use(v, [ne])
+    (v / "Photos" / "e.jpg").write_bytes(s.pic("e saved over"))
+    s.unplug()
+    got = V.use(v, [ne])
+    ie, pe = s.pt("e.jpg")
+    case("drive away: the pointed photo is stuck with her line, and the saved-over file is not called its copy",
+         got["ok"] is False and got["words"] == P.WORDS["away"].format(drive="Big Kahuna") and not pe.get("copied") and P.where(v, dict(pe, id=ie))["state"] == "away", (got, pe))
+    case("... the saved-over file is untouched", sha(v / "Photos" / "e.jpg") == hashlib.sha256(s.pic("e saved over")).hexdigest())
+    s.plug()
+    # an older record (no copied_size, no copied_mtime) is held to the original's size, and verified by hash at a press
+    src3 = s.put(s.kahuna / "Trip4", {"f.jpg": s.pic("f")})
+    P.point([src3 / "f.jpg"], v)
+    nf = s.n_pt("f.jpg")
+    V.use(v, [nf])
+    f = v / ".kit" / "vault-points.json"
+    pts = json.loads(f.read_text())
+    i_f = s.pt("f.jpg")[0]
+    for k in ("copied_size", "copied_mtime"):
+        pts["points"][i_f].pop(k, None)
+    f.write_text(json.dumps(pts))
+    P._CACHE.clear()
+    same_size = bytearray(src3.joinpath("f.jpg").read_bytes())
+    same_size[-1] ^= 0xFF
+    (v / "Photos" / "f.jpg").write_bytes(bytes(same_size))        # saved over with a file of the very same size
+    pf = s.pt("f.jpg")[1]
+    case("an older record's copy saved over with the same size still passes the page's cheap look (no bytes read there)...", P.copy_of(v, pf) is not None)
+    got = V.use(v, [nf])
+    pf = s.pt("f.jpg")[1]
+    case("... but a press verifies the hash: use copies afresh and the record says so", got["ok"] and pf.get("copied") == "f (2).jpg" and isinstance(pf.get("copied_mtime"), int), (got, pf))
+    case("the lines say no path", not s.no_path(P.OUR_WORDS["changed"]))
+
+
+# ---------------------------------------------------------------- 9. an earlier copy found by its bytes, whatever its name
+
+def check_copy_found_by_bytes(s):
+    group("9. an earlier copy is found by its bytes whatever name it sits under, so nothing is pointed at or copied twice")
+    V, P = mods()
+    v = s.vault()
+    f1 = s.put(s.work / "exp1", {"IMG_0001.jpg": s.pic("one")})
+    f2 = s.put(s.work / "exp2", {"IMG_0001.jpg": s.pic("two")})
+    V.add(v, f1)
+    V.add(v, f2)
+    V.relist(v, quick=True)
+    case("(setting up) two IMG_0001.jpg copied the old way", sorted(os.listdir(v / "Photos")) == ["IMG_0001 (2).jpg", "IMG_0001.jpg"])
+    (v / "Photos" / "IMG_0001.jpg").rename(s.work / "IMG_0001 moved out.jpg")     # they moved their own file out in Finder
+    V.relist(v, quick=True)
+    rows = own_rows(s)
+    code, out = s.cmd("vault.py", "add", str(f2))
+    case("case A, the plain-named twin gone: + Add a shoot on the second folder again is 'already in your vault', nothing pointed at",
+         code == 0 and "already in your vault" in out and "Added" not in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s), s.points()))
+    res = V.add(v, f2)
+    case("... and --copy copies nothing either (the bytes are there under the numbered name)", res["copied"] == 0 and res["there"] == 1 and sorted(os.listdir(v / "Photos")) == ["IMG_0001 (2).jpg"], res)
+    f4 = s.put(s.work / "exp4", {"other name.jpg": s.pic("two")})
+    got = P.point([f4 / "other name.jpg"], v)
+    case("the same bytes under a name of their own: already in too (found by bytes, not by name)", got["added"] == 0 and got["there"] == 1 and not s.points(), got)
+    # case B: the match is at (3) and (2) is free
+    g1 = s.put(s.work / "g1", {"IMG_0002.jpg": s.pic("g-one")})
+    g2 = s.put(s.work / "g2", {"IMG_0002.jpg": s.pic("g-two")})
+    g3 = s.put(s.work / "g3", {"IMG_0002.jpg": s.pic("g-three")})
+    for g in (g1, g2, g3):
+        V.add(v, g)
+    V.relist(v, quick=True)
+    (v / "Photos" / "IMG_0002 (2).jpg").rename(s.work / "IMG_0002 (2) moved out.jpg")
+    V.relist(v, quick=True)
+    rows = own_rows(s)
+    code, out = s.cmd("vault.py", "add", str(g3))
+    case("case B, the match at (3) with (2) free: already in your vault, nothing pointed at, the list unchanged",
+         code == 0 and "already in your vault" in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s)))
+    res = V.add(v, g3)
+    case("... and --copy copies nothing", res["copied"] == 0 and "IMG_0002 (2).jpg" not in os.listdir(v / "Photos"), res)
+    g5 = s.put(s.work / "g5", {"IMG_0002.jpg": s.pic("g-five, other bytes")})
+    got = P.point([g5 / "IMG_0002.jpg"], v)
+    case("other bytes under the same name are a new photo, pointed at (nothing copied)", got["added"] == 1 and len(s.points()) == 1 and "IMG_0002 (2).jpg" not in os.listdir(v / "Photos"), got)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work")
@@ -348,8 +560,9 @@ def main():
         REEL_PY = scripts.parent.parent / "assistant-make-a-reel" / "scripts" / "reel.py"
     try:
         for name, check in (("w1", check_changed_never_used), ("w2", check_own_number_kept), ("w3", check_damaged_stops),
-                            ("w4", check_numbered_twin), ("w5", check_copy_after_point)):
-            s = world(work, scripts, name)
+                            ("w4", check_numbered_twin), ("w5", check_copy_after_point), ("w6", check_clip_tokens),
+                            ("w7", check_copy_refusal_follows_drive), ("w8", check_saved_over_copy), ("w9", check_copy_found_by_bytes)):
+            s = world(work, scripts, name, kits=check is not check_clip_tokens)
             case(f"({name}) this run is on a scratch home and a pretend drive", str(s.studio).startswith(str(work)) and os.environ["STUDIO_DRIVES_FOR_TESTS"].startswith(str(work)))
             s.note()
             check(s)

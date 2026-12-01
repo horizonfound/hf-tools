@@ -1046,6 +1046,47 @@ def _place_for(photos_dir, name, want, taken, seen):
     return None
 
 
+def _own_by_size(vault_kit):
+    """Every finished photo in the vault's own Photos folder, by size: {size: [exact names]} (one stat each; a
+    file is read only when a photo being added has the same size). Hidden files, partial copies and links are
+    left out. So a photo the vault copied in an earlier version is found by its BYTES whatever name it sits
+    under now ("IMG_0001 (2).jpg" with the plain-named file moved out, a name of their own): review of v12, the
+    walk from the plain name missed those and the same photo was pointed at or copied a second time."""
+    kit_mod = _kit()
+    folder = Path(vault_kit) / "Photos"
+    idx = {}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return idx
+    for name in names:
+        if name.startswith(".") or name.endswith(".studio-partial") or Path(name).suffix.lower() not in kit_mod.PHOTO:
+            continue
+        p = folder / name
+        try:
+            if p.is_symlink() or not p.is_file():
+                continue
+            idx.setdefault(p.stat().st_size, []).append(name)
+        except OSError:
+            continue
+    return idx
+
+
+def _own_same(vault_kit, idx, size, want, seen):
+    """The exact name of a photo of the vault's own that already holds these very bytes (same size, same hash),
+    or None. `seen` keeps each own file's hash, so it is read once."""
+    photos_dir = Path(vault_kit) / "Photos"
+    for name in idx.get(size, ()):
+        if name not in seen:
+            try:
+                seen[name] = _sha(photos_dir / name)
+            except OSError:
+                seen[name] = None
+        if seen[name] == want:
+            return name
+    return None
+
+
 def _add_words(res):
     w = ADD_WORDS
     if res.get("refused"):
@@ -1119,11 +1160,26 @@ def _pointed_already(vault_kit, src):
         return None
     if not pts:
         return None
+    vault_points.forget_drives()                # a press: which drives are plugged in is asked afresh
+    places = set()
+    for p in pts.values():
+        if p.get("what") != "photo":
+            continue
+        places.add(str(p.get("place", "")))
+        # where the pointed file is RIGHT NOW: a drive that came back under another path is followed by its own
+        # number (review of v12: compared as text alone, "Kahuna remounted/Trip" was not "Big Kahuna/Trip", and
+        # --copy put the same photo in under a second number)
+        try:
+            now, _away = vault_points.place_now(p)
+        except (OSError, ValueError, TypeError, KeyError):
+            now = None
+        if now is not None:
+            places.add(str(now))
     for rel in posts.walk(src):
         if posts.kind(rel) != "photo":
             continue
         here = str(src / rel)
-        if any(this_computer.same_place(p.get("place", ""), here) for p in pts.values() if p.get("what") == "photo"):
+        if any(this_computer.same_place(k, here) for k in places):
             return "pointed"
     return None
 
@@ -1178,6 +1234,7 @@ def add(vault_kit, folder, progress=None):
         res["photos"], res["left"] = len(files), left
         taken, seen, plan = _taken(photos_dir), {}, []
         shoots, shoot_seen = _shoot_index(vault_kit), {}
+        own_sizes, own_seen = _own_by_size(vault_kit), {}
         if progress:
             progress(0, len(files), False)
         for rel in files:
@@ -1207,6 +1264,13 @@ def add(vault_kit, folder, progress=None):
             if member is not None:
                 # the very same photo is in the vault already, from that shoot's post kit: never a second copy
                 line.update(done=True, state="there", **{"in": member})
+                plan.append(line)
+                continue
+            same = _own_same(vault_kit, own_sizes, st.st_size, want, own_seen)
+            if same is not None:
+                # the vault already holds these very bytes as a photo of its own, under whatever name ("IMG_0001 (2).jpg"
+                # with the plain-named file gone): never a second copy
+                line.update(dst=same, done=True, state="there")
                 plan.append(line)
                 continue
             spot = _place_for(photos_dir, Path(rel).name, want, taken, seen)

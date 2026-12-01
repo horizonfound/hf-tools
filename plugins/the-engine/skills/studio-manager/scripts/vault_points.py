@@ -347,16 +347,55 @@ def copy_dir(vault_kit, pt):
     return Path(vault_kit) / ("Photos" if pt["what"] == "photo" else "Footage")
 
 
-def copy_of(vault_kit, pt):
-    """The full copy kept in the vault, when the record says there is one and it is there; else None."""
+def _note_copy(pt, path):
+    """What the copy looks like on disk (its size and its time), written into the record beside its name, so a
+    file saved over under that name is known for what it is (review of v12: a `shared` copy is a photo of the
+    vault's OWN, theirs to re-export over, and the pointed photo read whatever was under the name)."""
+    try:
+        st = Path(path).stat()
+        pt["copied_size"], pt["copied_mtime"] = st.st_size, int(st.st_mtime)
+    except OSError:
+        pt.pop("copied_size", None)
+        pt.pop("copied_mtime", None)
+
+
+def copy_of(vault_kit, pt, verify=False):
+    """The full copy kept in the vault, when the record says there is one and it is there AND it is still the copy
+    that was made: the same size as the original it copied (a copy is the original byte for byte) and, when the
+    record kept them, the size and time the copy had when it was made. `verify` reads the file and compares its
+    hash with the one recorded (a press: `use` asks for it; a page's listing never reads bytes). A file under that
+    name that is not the copy any more (saved over, replaced) is nobody's copy: None, and nothing is touched; the
+    pointed photo is then read from its original where it is, or said to be away. An older record (no copied_size)
+    is held to the original's size alone."""
     name = pt.get("copied")
     if not isinstance(name, str) or not name or "/" in name or "\\" in name or name.startswith("."):
         return None
     p = copy_dir(vault_kit, pt) / name
     try:
-        return p if p.is_file() and not p.is_symlink() else None
+        if not p.is_file() or p.is_symlink():
+            return None
+        st = p.stat()
     except OSError:
         return None
+    want_size = pt.get("copied_size") if isinstance(pt.get("copied_size"), int) else pt.get("size")
+    if isinstance(want_size, int) and st.st_size != want_size:
+        return None
+    if isinstance(pt.get("copied_mtime"), int) and int(st.st_mtime) != pt["copied_mtime"]:
+        return None
+    if verify and isinstance(pt.get("sha256"), str) and pt["sha256"]:
+        try:
+            if _vault()._sha(p) != pt["sha256"]:
+                return None
+        except OSError:
+            return None
+    return p
+
+
+def _drop_copy(pt):
+    """The record forgets a copy that is no longer the copy (the file under its name stays where it is, untouched:
+    it is theirs now, or always was). The pointed photo is read from its original again."""
+    for k in ("copied", "copied_at", "copied_size", "copied_mtime", "sha256", "shared"):
+        pt.pop(k, None)
 
 
 def place_now(pt):
@@ -610,7 +649,7 @@ def point(paths, vault_kit=None, progress=None, left=None):
         for p in pts.values():
             by_place.setdefault(str(p["place"]), p)
         vnames = {_fold(p.get("vname") or p["name"]) for p in pts.values() if p["what"] == "video"}
-        own_photos = V._taken(vault_kit / "Photos")
+        own_sizes = V._own_by_size(vault_kit)   # the vault's own photos by size: an earlier copy is found by its bytes, whatever its name
         shoots, shoot_seen, own_seen = None, {}, {}
         fresh = 0
         if progress:
@@ -657,19 +696,17 @@ def point(paths, vault_kit=None, progress=None, left=None):
                         shoots = V._shoot_index(vault_kit)
                     key = (_fold(p.name), size)
                     want = None
-                    if key in shoots or key[0] in own_photos:
+                    if key in shoots or size in own_sizes:
                         want = V._sha(p)
                     if key in shoots and V._in_a_shoot(shoots, p.name, size, want, shoot_seen) is not None:
                         res["there"] += 1       # the very same photo is in the vault already, from its shoot's post kit
                         continue
-                    if key[0] in own_photos:
-                        # a photo the vault COPIED in an earlier version: it stays as it is. Found by its bytes under
-                        # its name OR a numbered twin ("IMG_0001 (2).jpg": the name an earlier copy had to take when
-                        # another shoot's IMG_0001.jpg was there first), the walk `add` itself places copies by
-                        spot = V._place_for(vault_kit / "Photos", p.name, want, own_photos, own_seen)
-                        if spot is not None and spot[1] == "there":
-                            res["there"] += 1
-                            continue
+                    if size in own_sizes and V._own_same(vault_kit, own_sizes, size, want, own_seen) is not None:
+                        # a photo the vault COPIED in an earlier version: it stays as it is. Found by its BYTES under
+                        # whatever name it has now (its own, "IMG_0001 (2).jpg", one they gave it), never by the name
+                        # alone (review of v12: the walk from the plain name missed a copy whose plain-named twin was gone)
+                        res["there"] += 1
+                        continue
                 pid = new_id(p.name, size, head, mtime)
                 had = pts.get(pid)
                 if had is not None:
@@ -845,8 +882,8 @@ def use(vault_kit, numbers=(), ids=()):
     want = [i for i in want if i in pts]
     if not want:
         return res
-    if all(copy_of(vault_kit, pts[i]) is not None for i in want):
-        return res                              # every one has its copy: nothing to write, nothing to lock
+    if all(copy_of(vault_kit, pts[i], verify=True) is not None for i in want):
+        return res                              # every one has its copy, each still the copy byte for byte: nothing to write, nothing to lock
     hid = vault_kit / ".kit"
     stop_at = os.environ.get("STUDIO_VAULT_USE_STOP_FOR_TESTS")     # only a test sets it: "after-copy" is a run cut off there
     with _Held(vault_kit):
@@ -855,6 +892,12 @@ def use(vault_kit, numbers=(), ids=()):
             pt = pts.get(i)
             if pt is None:
                 continue
+            if pt.get("copied") and copy_of(vault_kit, pt, verify=True) is None:
+                # the file under the copy's name is not the copy any more (saved over, replaced: a `shared` copy is a
+                # photo of their own): the record forgets it, the file stays untouched, and the pointed photo is read
+                # from its original again, copied afresh under a free name when it is here. Never used as it is.
+                _drop_copy(pt)
+                _save(vault_kit, pts)
             w = where(vault_kit, pt)
             if w["state"] == "copied":
                 continue
@@ -909,6 +952,7 @@ def use(vault_kit, numbers=(), ids=()):
                 pt.pop("copying", None)
                 pt.pop("copying_sha", None)
                 pt.update(copied=name, sha256=want_sha, copied_at=now_iso())
+                _note_copy(pt, folder / name)   # the copy's own size and time: a file saved over under its name is known
                 if shared:
                     pt["shared"] = True         # a photo of the vault's own, there before: it keeps its own number (copy_names)
                 else:
