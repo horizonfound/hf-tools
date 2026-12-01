@@ -258,12 +258,12 @@ def check_guides():
         where = [n for n, t in (("the Mac guide", mac), ("the PC guide", pc)) if re.search(pat, t)]
         case("neither guide still describes %s" % what, not where, where)
     case("the Mac guide names the home base's cards, the four photo tiles and the two screens of their own",
-         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**See all my post kits**", "**My posting queue**", "screen of their own",
-                                "**Reels**", "**Captions**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
+         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**Post kits**", "**My posting queue**", "screen of their own",
+                                "**Reels**", "**Just one video**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
          and "Also in your Assistant" not in mac and "click **Make posts from a shoot**" not in pc)
     case("the Mac guide's first posts: the Make posts screen, the folder picker, make my posts, then the post kit and nothing picked until they ask",
          all(w in mac for w in ("It opens a screen of its own", "**Select the folder with your finished photos**", "**make my posts**",
-                                "opens the shoot's post kit beside the chat", "it doesn't pick photos or write anything until you ask",
+                                "makes the shoot's post kit and opens it", "it doesn't pick photos or write anything until you ask",
                                 "**Reel**, **Carousel** and **Stories**", "it's optional: **Add to my queue** works once a piece is made")))
     case("the Mac guide: each shoot on the report has Open this folder, and See the report is on the Back up a card screen",
          "its own **Open this folder** button" in mac and "**Back up a card** opens a screen that lists every backup" in mac and "**See the report** under it" in mac)
