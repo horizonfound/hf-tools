@@ -197,6 +197,11 @@ def defaults(work):
     sf.write_text(json.dumps(odd), encoding="utf-8")
     t.run("studio_file.py", "glance", env=w["env"])
     check("a file this version has already marked is never switched again", naming().get("file_names") == "shoot")
+    # the mark of their own choice is what protects it, even on a file that has not been through this version's switch
+    mine = {"drives": {"session": str(drive)}, "naming": {"folder_pattern": "{shoot}_{date}", "date_format": "%m-%d-%y", "since": 9, "file_names": "shoot", "file_names_chosen": True}}
+    sf.write_text(json.dumps(mine), encoding="utf-8")
+    t.run("studio_file.py", "glance", env=w["env"])
+    check("a choice marked as theirs is never switched, whatever else the file says", naming().get("file_names") == "shoot" and naming().get("files_since"), naming())
     import studio_file
     check("one place knows the default (studio_file.camera_names), and it is the camera's own names",
           studio_file.FILE_NAMES_DEFAULT == "original" and studio_file.camera_names({}) is True
