@@ -610,7 +610,10 @@ def check_whole_build():
     base = read(SCRIPTS / "home_base.py")
     cards = re.findall(r'"s3_p": "([^"]+)"', read(SCRIPTS / "home.py")) + re.findall(r'"m_lede": "([^"]+)"', base)
     case("the home base's Make posts card and screen promise no captions that 'sound like you' or are 'written the way you write'",
-         len(cards) == 2 and not any(banned.search(c) for c in cards) and all("captions" in c for c in cards), cards)
+         len(cards) == 2 and not any(banned.search(c) for c in cards)
+         # (her v34, Nov 30: Captions is off the HOME PAGE, so its line under the heading names none; the post kits
+         # screen's own line still does, since the words page stays in the post kit)
+         and "caption" not in cards[0] and cards[0] == "Turn your shoot into reels, carousels, and stories." and "captions" in cards[1], cards)
     case("... and name what the kit makes, in her words (v26)",
          len(cards) == 2 and all(all(w in c for w in ("reels", "carousels", "stories")) for c in cards))
     # (Nov 17, Nicole's v27 section 8) the Make posts screen says what a post kit is, and its third step happens inside the kit
@@ -620,11 +623,14 @@ def check_whole_build():
          and wk.group(2).endswith("Nothing is ever posted for you.") and '"m_s3": "<b>Make your posts inside your post kit.</b>"' in base
          and '"m_steps": "How to make a post kit from a shoot"' in base and "we'll build you a <b>post kit</b>" in base)
     hello_flat = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
-    case("hello.md knows the screen's What's a post kit? box and its three steps, and answers \"what's a post kit?\" in her words",
-         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "three steps" in hello_flat
-         and "Make your posts inside your post kit" in hello_flat and "I'll bring your photos in and open your new post kit" in hello_flat)
-    case("photos-in.md: after \"make my posts\" the assistant does what the screen's step 2 promised, nothing more",
-         "I'll bring your photos in and open your new post kit." in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
+    # (Nov 30, the review of version 11) the screen's button makes the shoot itself, so its paste step is not drawn:
+    # two steps, and neither part tells anyone to paste "make my posts" on that screen
+    case("hello.md knows the screen's What's a post kit? box and its two steps (no line to paste since Nov 30), and answers \"what's a post kit?\" in her words",
+         "What's a post kit?" in hello_flat and "It's one place for everything you'll post from a shoot." in hello_flat and "has its two steps" in hello_flat
+         and "Make your posts inside your post kit" in hello_flat and "never tell them to paste it there" in hello_flat
+         and "shows the steps and the words to paste" not in hello_flat and "PASTE_STEP = False" in base)
+    case("photos-in.md: \"make my posts\" only brings the photos in and opens the post kit, and the screen's own button does the same with no chat",
+         "The post kits screen's own button does the same for one folder with no chat" in re.sub(r"\s+", " ", read(SM / "parts" / "photos-in.md")))
     plug = json.loads(read(PLUGIN / ".claude-plugin" / "plugin.json"))["description"]
     market = json.loads(read(ROOT / ".claude-plugin" / "marketplace.json"))["plugins"][0]["description"]
     case("the plugin's one-line description promises no captions 'in your voice'", not banned.search(plug), plug)
@@ -642,7 +648,7 @@ def check_whole_build():
          and "use the Select the folder button on the Make posts screen" in flat("on-a-pc.md")
          and not re.search(r"home page's \"Select the folder|Select the folder button on the home page", flat("photos-in.md") + flat("on-a-pc.md")))
     # a press on step 1 or 3 opens a screen that also lists backups and kits: it may be someone only looking
-    case("hello.md: a press on See all my post kits may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
+    case("hello.md: a press on the Post kits tile (See all my post kits before her v34) may only be someone looking; what they asked is answered, then home.py seen (Back up a card never shows as a press since Nov 23)",
          "may only be someone looking" in flat("hello.md") and "answer what they asked, say nothing about the press, and run `home.py seen`" in flat("hello.md")
          and "may only be someone looking" in re.sub(r"\s+", " ", read(SM / "SKILL.md")))
     # the PC's "what can't you do" list names reminders, and the PC part points at the reminder section
@@ -745,8 +751,8 @@ def check_talking():
     # each command the part names is one the script takes
     src = read(SCRIPTS / "talking_rec.py")
     cmds = re.findall(r"python3 <scripts>/talking_rec\.py (\w+)", part)
-    case("every talking_rec.py command the part names is a command (show, cut, photos, place, status, setup)",
-         set(cmds) == {"show", "cut", "photos", "place", "status", "setup"} and all(('"%s"' % c) in src for c in set(cmds)), sorted(set(cmds)))
+    case("every talking_rec.py command the part names is a command (show, cut, photos, place, status, setup, and listen since v34)",
+         set(cmds) == {"show", "cut", "photos", "place", "status", "setup", "listen"} and all(('"%s"' % c) in src for c in set(cmds)), sorted(set(cmds)))
     case("the part opens the page with talking_page.py open, in the pane, never Chrome",
          'python3 <scripts>/talking_page.py open' in part and hasattr(talking_page, "cmd_open") and "Never Chrome" in part and "mcp__ccd_view__show_pane" in part)
     # talking_page.py open finds the shoot as every other command does (talking_rec.find -> kit.find_kit), so two
@@ -764,13 +770,34 @@ def check_talking():
          "Saved: 4 cuts. The reel is now 28.4 seconds of talking. The page shows it in a few seconds." in flat
          and 'say(f"Saved: {n} cuts. The reel is now {secs:.1f} seconds of talking. The page shows it in a few seconds.")' in src
          and "Saved: 12 photo stretches, 21 photos. The page shows them in a few seconds." in flat
-         and 'say(f"Saved: {n} photo stretches, {m} photos. The page shows them in a few seconds.")' in src)
+         # since v33 a place may hold videos: her line word for word when there is none, ours when there is
+         and 'what = (f"{n} photo stretches, {m} photos" if not nv else' in src
+         and 'say(f"Saved: {what}. The page shows them in a few seconds.")' in src
+         and "Saved: 14 stretches, 21 photos and 2 videos." in flat
+         and "f\"{n} stretches, {m} photos and {nv} video{'s' if nv != 1 else ''}\")" in src)
     case("the part's two STOP lines are the commands' own", ("`STOP: " + talking_rec.THEIR_CUTS.split(". ")[0] + ".`") in part
          and ("`STOP: " + talking_rec.THEIR_PHOTOS.split(". ")[0] + ".`") in part and talking_rec.PHOTOS_PLACED in flat)
     spots = re.search(r"The spots, as the page names them: (.*?)Stretches go in order", flat)
-    case("the four spots, in the script's order, each with the page's own name for it",
+    all_w = talking_page.page_words()                    # hers and ours: the circle's name is ours (her v34 names none)
+    case("the spots (her four, and the circle since v34), in the script's order, each with the page's own name for it",
          bool(spots) and re.findall(r"`(\w+)` is \"([^\"]+)\"", spots.group(1))
-         == [(s, W["spot_" + s]) for s in talking_rec.PLACE_SPOTS], spots and spots.group(1)[:200])
+         == [(s, all_w["spot_" + s]) for s in talking_rec.PLACE_SPOTS], spots and spots.group(1)[:200])
+    # v33 and v34 (Nov 30): the part says what the page now does by itself, and what is and is not proven
+    case("v33: the part says the script is cut by rule the moment it is made, that nobody has to ask, and what a rule cannot catch",
+         "The Assistant cuts it every single time" in flat and "## The first cut, by rule" in part
+         and "What a rule cannot catch" in flat and "Never call the first cut finished or perfect." in flat
+         and "Never tell them to copy a line so that it gets cut: it is cut already." in flat
+         and talking_rec.FIRST_CUT is True)
+    case("v33: place takes Footage videos by key and start point, chosen by what they say; when it can't tell, it asks",
+         '"v"' in part and '"from"' in part and "ask them, one short question, and never guess" in flat
+         and "place takes photos only" not in part and "place takes photos only" not in src
+         and "Photos only:" not in part)
+    case("v34: the pauses close by the sound; an older reel is as it was until `listen`; never cut a word to close a pause",
+         "## The pauses" in part and "So never cut a word to close a pause." in flat and "talking_rec.py listen" in part
+         and "is exactly as it was" in flat and hasattr(talking_rec, "cmd_listen"))
+    case("v34: the circle is named as the page names it, and the part says nobody has seen it in CapCut",
+         ("**" + all_w["spot_circle"] + "**") in part and "nobody has seen one of ours open in CapCut yet" in flat
+         and "click the small clip, Mask, Circle" in flat)
 
     # the things the assistant never does
     for what, words in (
@@ -1923,8 +1950,10 @@ def check_create_tiles():
     for line in ("Which shoot do you want to make it from?", "Pick the folder with your finished photos", "Mix photos and clips from all your shoots",
                  "Start with a shoot: pick the folder with your finished photos.", "Search your shoots"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
-    case("hello.md says where each tile lands", all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer",
-                                                                         "Stories to the stories designer", "Captions to the words page")))
+    case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing)",
+         all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer", "Stories to the stories designer",
+                                  "four photo tiles: Reels, Carousels, Stories, Post kits", "it just opens the post kits screen"))
+         and "Captions to the words page" not in hello and '"t_kits": "Post kits"' in home and "t_captions" not in home)
     case("hello.md and photos-in.md say + A new shoot copies, never moves, and lands on the page they tapped",
          "copied and checked, never moved" in hello and "not on the post kit" in hello and "the folder they picked is only read" in photos)
     case("photos-in.md's by-hand line is a command new_shoot.py has", '`python3 <scripts>/new_shoot.py make "<folder>"`' in photos and 'add_parser("make"' in ns)
@@ -2001,7 +2030,8 @@ def check_chat_no_reminders():
     case("home.py's hello words for getting-started and regular no longer ask for the day's rundown, and say never what is due",
          "The day in" not in hw and hw.count("never what is due") + hw.count("Never what is due") == 2, hw)
     case("the core no longer counts a tile press among presses that may only be someone looking (tiles never reach pending)",
-         "See all my post kits or a tile may only be" not in skill and "a press on See all my post kits may only be someone looking" in skill
+         "See all my post kits or a tile may only be" not in skill and "a press on the Post kits tile may only be someone looking" in skill
+         and "a press on See all my post kits may only be" not in skill   # (her v34, Nov 30: that button is the Post kits tile now)
          and "Back up a card or See all my post kits may only be someone looking" not in skill)
     case("posting-queue.md says the grid shows up to 12 posts in four rows (not 12 to 15, not five rows)",
          "12 to 15 posts" not in pq and "up to five rows" not in pq and "up to 12 posts show at once, four rows" in pq
@@ -2156,8 +2186,85 @@ def check_backup_box_nov23():
          "Back up a card screen" not in hello and "**What the Your backups screen says about a backup" in hello)
 
 
+def check_home_v34():
+    """The home page after Nicole's v34 and v32 section 3 (Nov 30): what the parts say, held to the code."""
+    print("\nThe home page, her v34 and v32: the first hello, Post kits, her starter photos, photos they chose (Nov 30)")
+    hello, photos, pc, where = (read(SM / "parts" / n) for n in ("hello.md", "photos-in.md", "on-a-pc.md", "where-things-live.md"))
+    home, hl, hp, sm = (read(SCRIPTS / n) for n in ("home.py", "hello_lines.py", "home_photos.py", "samples.py"))
+    heading = re.search(r'FIRST_HEADING = "([^"]+)"', hl).group(1)
+    under = re.search(r'FIRST_LINE = "([^"]+)"', hl).group(1)
+    case("hello.md says the first hello's two lines exactly as the page says them, for everyone",
+         heading == "Hi! I\u2019m your Assistant." and under == "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."
+         and f'"{heading}"' in hello and f'"{under}"' in hello and "the same two lines for everyone" in hello
+         and "and I\u2019m so glad you\u2019re here.\", with no greeting over it" not in hello)
+    case("hello.md says the line under the heading as the page has it, and that the button under the tiles is gone",
+         '"Turn your shoot into reels, carousels, and stories."' in hello and '"s3_p": "Turn your shoot into reels, carousels, and stories."' in home
+         and "no button under the tiles" in hello and "s3_see" not in home and "s3_create" not in home)
+    case("hello.md says Captions is off the home page only: the post kit's own words page still has Your words",
+         "there is no Captions tile" in hello and "only the home page stopped offering them" in hello and "Your words" in hello)
+    case("hello.md's chat hellos name the three tiles that make something, never Captions",
+         hello.count("Click Reels (or Carousels or Stories) on the page") + hello.count("click Reels (or Carousels or Stories) on the page") == 3
+         and "Click Reels, Carousels or Stories on the page" in hello and "Stories or Captions" not in hello)
+    case("a press on Post kits is kept as posts in the code, and hello.md and the core say so",
+         'TILE_KITS_ITEM = "posts"' in home and "the Post kits tile (which took the place of the See all my post kits button on Nov 30) is recorded as posts" in hello
+         and "A press on the Post kits tile may only be someone looking" in hello)
+    case("photos-in.md and on-a-pc.md name the tiles as they are now", "Reels, Carousels or Stories; since Nov 30 there is no Captions tile" in photos
+         and "Reels, Carousels, Stories and, since Nov 30, Post kits" in pc)
+    case("hello.md says the home photos are the ones they chose, a new set about every three hours, and that there is no picker on purpose",
+         "the ones they already chose" in hello and "about every three hours" in hello and "SET_HOURS = 3" in hp and "There is no picker for these, on purpose" in hello
+         and "home_photos.py show" in hello and 'if args[:1] != ["show"]' in hp)
+    case("where-things-live.md names the kept set and its earlier version, and says a post kit's records are only read",
+         "`~/.studio/home-photos.json`" in where and "`home-photos.prev.json`" in where and "never written there" in where
+         and 'STATE = HOME / "home-photos.json"' in hp and 'STATE_PREV = HOME / "home-photos.prev.json"' in hp)
+    case("hello.md and where-things-live.md say the starter photos ship now, framed by Nicole (no more 'none ship yet')",
+         "none ship yet" not in hello and "five starter photos" in hello and "five starter photos" in where and "`samples.json`" in where and 'LAYOUT = "samples.json"' in sm)
+    names = sorted(x.name for x in (SM / "samples").iterdir())
+    case("... and they are in the plugin: her five photos, her samples.json, the README", names == ["01 header.jpg", "02 reels.jpg", "03 carousels.jpg", "04 stories.jpg", "05 post kits.jpg", "README.txt", "samples.json"], names)
+    come = re.search(r'"come_back": "([^"]+)"', read(SCRIPTS / "first_look.py")).group(1)
+    reel_skill = read(SM.parent / "assistant-make-a-reel" / "SKILL.md")
+    case("the report's come-back line names the three tiles that make something, and the backup part, the part after the report and the reel skill say it word for word",
+         come == "When your edits are done, come back to your home base and click Reels, Carousels or Stories."
+         and all(come in t for t in (read(SM / "parts" / "backup.md"), read(SM / "parts" / "after-the-report.md"), reel_skill)))
+
+
+def check_v34_review_fixes():
+    """The review of the joined version 11 (Nov 30): what the parts say about a single post, Just one video and
+    "The Assistant places them", held to the code."""
+    print("\nVersion 11's review: a single post in the parts, Just one video in the hello part, placing videos (Nov 30)")
+    hello, photos, kitp, talk = (re.sub(r"\s+", " ", read(SM / "parts" / n)) for n in ("hello.md", "photos-in.md", "post-kit.md", "talking-reel.md"))
+    reel_skill = re.sub(r"\s+", " ", read(SM.parent / "assistant-make-a-reel" / "SKILL.md"))
+    core = read(SM / "SKILL.md")
+    home, tp, tr, rp, kit = (read(SCRIPTS / n) for n in ("home.py", "talking_page.py", "talking_rec.py", "reel_page.py", "kit.py"))
+    small = re.search(r'"mk_one_small": "([^"]+)"', home).group(1)
+    case("hello.md's description of the Reels box has Just one video (for a brand-new Assistant too) and the Single posts list, in the page's words",
+         "Just one video" in hello and small in hello and "What kind of video is it?" in hello and "**Single posts**" in hello
+         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home)
+    case("photos-in.md says how to get the single post's page address after one_video.py make (it prints only the tail)",
+         "talking_page.py open \"<the name it printed>\"" in photos and "reel_page.py open \"<the name it printed>\"" in photos
+         and "which prints the page to show in the pane" not in photos and "Its page: " in read(SCRIPTS / "one_video.py"))
+    case("talking-reel.md: a single post has no sheet, so step 2 is skipped there and only Footage videos are placed",
+         "## A single post" in read(SM / "parts" / "talking-reel.md") and "never run `kit.py sheet`" in talk
+         and "A single post, or any post with no photos: there is no sheet." in talk and "place Footage videos only" in talk)
+    case("... the reel skill no longer sends a single post through Step 1 for its numbered photos",
+         "The one exception is a single post" in reel_skill and "never run Step 1 or `kit.py sheet` on it" in reel_skill)
+    case("... and `photos` itself prints no sheet command for a post with no photos (talking_rec.NO_PHOTOS_HERE)",
+         "NO_PHOTOS_HERE" in tr and "if no_photos(kit):" in tr and "do NOT run kit.py sheet" in tr)
+    line = re.search(r'OUR_WORDS\["place_line_v"\] = \("([^"]+)"', tp).group(1)
+    both, vids = (line.replace("{things}", t).replace("{short}", "<shoot>") for t in ("photos and videos", "videos"))
+    case("the page's line to copy for photos and videos, and for videos alone, is in talking-reel.md word for word, and the core's row and the reel skill take it",
+         both == "Place the photos and videos in my talking reel for <shoot>" and ('"' + both + '"') in talk and ('"' + vids + '"') in talk
+         and '"the photos and videos" or "the videos"' in core and '"the photos and videos" or "the videos"' in reel_skill)
+    case("post-kit.md says what a single post's own pages show now: its Reels card, its two-kind chooser, placing videos once one is in Footage",
+         re.search(r'"single_reel_sub": "(Make a reel from this one video: talking to camera, or B-roll\.)', kit) is not None
+         and "Make a reel from this one video: talking to camera, or B-roll." in kitp and "offers only Talking to camera and B-roll" in kitp
+         and 'SINGLE_NEEDS_PHOTOS = ("bts", "photos")' in rp and "only once a video is in its Footage folder" in kitp
+         and "its talking page does not offer \"The Assistant places them\"," not in kitp)
+    case("photos-in.md no longer says a single post is nowhere on the post kits screen (it is listed there under Single posts)",
+         "under Single posts" in photos and '"m_singles_h": "Single posts"' in read(SCRIPTS / "home_base.py"))
+
+
 def main():
-    for fn in (check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole):
         try:

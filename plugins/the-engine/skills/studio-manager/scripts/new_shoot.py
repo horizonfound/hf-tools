@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """+ A new shoot (Nicole's v30, section 4): a folder of finished photos becomes a post kit, with no chat.
 
-The home page's four tiles (Reels, Carousels, Stories, Captions) ask "Which shoot do you want to make it from?".
+The home page's making tiles (Reels, Carousels, Stories; until her v34 also Captions, whose box is kept, unused)
+ask "Which shoot do you want to make it from?".
 "+ A new shoot" opens the computer's own folder picker; this script then makes that folder's post kit and the page
 lands on the page that was tapped (the reel page, the carousel designer, the stories designer, the words page),
 not on the post kit. It is the chat's "make my posts" for one folder, done by the page:

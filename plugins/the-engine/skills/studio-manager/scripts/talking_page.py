@@ -74,6 +74,7 @@ import arrange          # noqa: E402
 import brand            # noqa: E402
 import look             # noqa: E402
 import reel_page        # noqa: E402
+import kit_ready        # noqa: E402
 import this_computer    # noqa: E402
 import talking_rec as TR  # noqa: E402
 import talking_css      # noqa: E402
@@ -394,6 +395,23 @@ OUR_WORDS = {
     "pace_instant": ("Instant", "a punch in that is simply closer from its first frame: hers"),
     "pace_push": ("Quick push", "a punch in that pushes in over about a third of a second and then holds"),
 }
+# v33 and v34 (Nov 30): the first cut is the Assistant's own, made the moment the script is; the chat's cut is a
+# small, optional way to improve it; and a circle beside "you in the corner". All drafts for Nicole.
+OUR_WORDS["first_cut_say"] = (
+    "The Assistant has already cut your script: the warm-up, filler, words said twice and restarts. What it cut is "
+    "crossed out in your script below. Highlight any of it and press Bring back.",
+    "her v33: \"The assistant cuts it every single time\"; her page has no line for a cut that is already made")
+OUR_WORDS["finer_cut_say"] = (
+    "Want a closer cut? Copy this into the chat and the Assistant goes through it like an editor:",
+    "the chat's cut is no longer the required next step (her v33, section 2): a small line, for those who want it")
+OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
+                            "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
+OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
+OUR_WORDS["made_circle_square"] = (
+    "One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click that small clip of "
+    "you, then Mask, then Circle.",
+    "talking_make.CIRCLE_SQUARE, said after the made line in the result box when CapCut's own Circle mask could not be "
+    "written (none found on this computer, or the switch is off): the page says so honestly")
 OUR_WORDS["made_only"] = (
     "Made \"{project}\" in CapCut.",
     "talking_make.MADE_ONLY: the reel is made but could not be added to CapCut's list of projects, so neither of her "
@@ -402,21 +420,44 @@ OUR_WORDS["made_only_note"] = (
     "Made \"{project}\" in CapCut. {note}",
     "the same, with capcut.py's own note after it on the same line (what to do so the reel shows up in CapCut), as "
     "the photo reel's page shows it")
-OUR_WORDS["not_ready"] = (
-    "This shoot isn't ready for this yet. Tell the Assistant: make posts from this shoot.",
-    "the pickers' own line said \"to Claude\" when this page was built, which no line on this page may; the same page, reworded")
+# Her v33, section 3 (last bullet): "The Assistant places them" means photos AND videos. Her own lines (who_asst_say,
+# place_say, place_say_wait, place_line, cut_place_line) say photos only, and stay word for word for a post kit with
+# no Footage video. With Footage videos in the kit the page says these instead, {things} and {one} filled in for
+# what the kit holds: photos and videos, or (a single post: one video and no photos) videos alone. Drafts for Nicole.
+OUR_WORDS["things_both"] = ("photos and videos", "what the Assistant places, in a post kit with photos and Footage videos")
+OUR_WORDS["things_videos"] = ("videos", "the same, in a post with Footage videos and no photos (a single post)")
+OUR_WORDS["one_both"] = ("A photo or a video", "the start of the option's small line, beside her \"A photo with each part.\"")
+OUR_WORDS["one_videos"] = ("A video", "the same, with no photos in the post")
+OUR_WORDS["who_asst_say_v"] = ("{one} with each part. Swap any you like.", "her who_asst_say, for photos and videos")
+OUR_WORDS["place_say_v"] = ("Copy this into the chat, and the Assistant puts your {things} with what you say:",
+                            "her place_say, for photos and videos")
+OUR_WORDS["place_say_wait_v"] = (
+    "Once your script is ready, copy this into the chat and the Assistant puts your {things} with what you say:",
+    "her place_say_wait, for photos and videos")
+OUR_WORDS["place_line_v"] = ("Place the {things} in my talking reel for {short}",
+                             "her place_line, for photos and videos; parts/talking-reel.md takes it as it takes hers")
+OUR_WORDS["cut_place_line_v"] = ("Cut my talking reel and place the {things} for {short}", "her cut_place_line, the same way")
+# (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
+# that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
 OUR_WORDS.update({"make_" + k: v for k, v in TR.OUR_MAKE_WORDS.items()})
 
 CANT_FIND = arrange.CANT_FIND
-NOT_READY = OUR_WORDS["not_ready"][0]   # the pickers' own "not ready" page (arrange.NOT_READY), in this page's own words (theirs said "to Claude" when this page was built)
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 
 
 def not_ready_words(kit):
-    """What this page says for a post kit with no numbered photos: the pickers' "not ready" line, as ever; for the
-    vault with video clips and no photo yet (v29), that a talking reel needs photos, and that B-roll does not."""
-    return reel_page.VAULT_OUR_WORDS["talk_no_photos"] if reel_page.has_list(kit) else NOT_READY
+    """What this page says for a post kit with no numbered photos: why it can't be used, or that its photos are
+    being got ready (kit_ready.py: the page makes the list itself, Nicole's v32); for the vault with video clips
+    and no photo yet (v29), that a talking reel needs photos, and that B-roll does not."""
+    return reel_page.VAULT_OUR_WORDS["talk_no_photos"] if reel_page.has_list(kit) else kit_ready.words(kit)
+
+
+def no_photos_ok(kit):
+    """A single post (v33, "Just one video": one_video.py) is one talking video and no photos: its talking page
+    opens all the same (the cut needs no photo; the photo pop-up then has nothing to offer). Every other post kit
+    needs its numbered photos, as ever."""
+    return reel_page.is_single_kit(kit)
 
 
 def say(msg):
@@ -487,7 +528,8 @@ def start_from_page(body):
       - the video the page is already on, its script ready and made from the file as it is now: nothing to do
         ({"ok": True, "already": True}); the page scrolls to the edit instead of asking;
       - another video whose script was made before: it comes back with its edit and NOTHING is transcribed
-        again ({"ok": True, "back": True});
+        again ({"ok": True, "back": True}); a script that comes back with no edit of its own (another talking
+        reel of the same video, say) is cut by rule there and then, as a script just made is (her v33);
       - anything else: talking_rec.start, a job of its own."""
     kit, bad = _kit_only(body, ("kit", "video"))
     if bad:
@@ -509,7 +551,7 @@ def start_from_page(body):
         if not on_it:                          # no transcriber is needed for this: it works on a PC too
             entry = TR.words_for(kit, talk["name"])
             if isinstance(entry, dict) and entry.get("words") and entry.get("key") == talk["key"]:
-                TR.use_video(kit, talk["name"])
+                TR.use_video(kit, talk["name"], first_cut=True)
                 return 200, {"ok": True, "back": True}
     except TR.Busy:
         return 503, {"ok": False, "why": "busy", "words": TR.BUSY}
@@ -581,6 +623,24 @@ def _to_draw(kit, st):
         if strip:
             stills[v["key"]] = strip[0]["n"]
     st["photos"], st["stills"] = photos, stills
+    st["footage"] = footage_count(kit)
+
+
+def footage_count(kit):
+    """How many videos are in this post kit's own Footage folder, from a plain listing (nothing opened, nothing
+    made): what "The Assistant places them" goes by (her v33: it means photos and videos). 0 when it can't tell."""
+    try:
+        d = Path(kit) / reel_page.FOOTAGE
+        if not reel_page._own_folder(Path(kit), reel_page.FOOTAGE) or not d.is_dir():
+            return 0
+        n = 0
+        for f in reel_page._listing(d):
+            p = d / f
+            if not f.startswith(".") and f.lower().endswith(reel_page.VIDEO_EXTS) and not p.is_symlink() and p.is_file():
+                n += 1
+        return n
+    except OSError:
+        return 0
 
 
 def state(kit, rev=None, mark=None, photos=False):
@@ -618,7 +678,25 @@ def _get_page(handler, q):
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
     rows = arrange.sheet_rows(kit)
     if not rows:
-        return arrange._send_page(handler, arrange_page.plain_page(not_ready_words(kit)))
+        # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the page
+        # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+        # (the vault with no photo yet has a list, an empty one: its own plain line, as before; a single post,
+        # v33, is one talking video and opens with no photo at all: it only ever waits for a list being made)
+        single = no_photos_ok(kit)
+        instead = (kit_ready.page_instead(kit, arrange_page.plain_page, opens_without=True) if single
+                   else None if reel_page.has_list(kit) else kit_ready.page_instead(kit, arrange_page.plain_page))
+        rows = arrange.sheet_rows(kit)
+        if single and instead is not None:
+            return arrange._send_page(handler, instead)
+        if not rows and not single:
+            if instead is None or reel_page.has_list(kit):
+                instead = arrange_page.plain_page(not_ready_words(kit))
+            return arrange._send_page(handler, instead)
+    if TR.OPEN_BROUGHT:
+        try:
+            TR.open_brought(kit)     # v32: the open talking reel has no video and one brought from the older pages is there
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the page still opens, on the reel it was on)
+            arrange.log(f"talking page: the brought talking reel couldn't be opened ({e.__class__.__name__})")
     try:
         photos, _made = arrange.page_photos(kit, TR.kitmod.load_rec(kit), rows)
         if any(not x["have"] and not x["missing"] for x in photos) and not arrange.cant_make(kit, rows):
@@ -634,7 +712,7 @@ def _get_state(handler, q):
     kit = arrange.kit_by_name(_one(q, "kit"))
     if kit is None:
         return arrange._send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
-    if not arrange.sheet_rows(kit):
+    if not arrange.sheet_rows(kit) and not no_photos_ok(kit):
         return arrange._send_json(handler, {"ok": False, "words": not_ready_words(kit)}, 404)
     only = _one(q, "only")
     if only:
@@ -805,11 +883,16 @@ def _step1(w, short):
         "<div id='askCut' hidden><p class='say sm' style='margin:.7rem 0 .2rem'>" + e(w["cut_say"]) + "</p>"
         "<div class='line'><span id='cutLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
         "<button class='btn main' id='copyCut' type='button'>" + e(w["copy"]) + "</button></div></div>"
+        # ours (her v33, section 2): once the Assistant's first cut is on the script, the chat's cut is small and optional
+        "<div id='askFiner' class='finer' hidden><p class='say sm'>" + e(w["first_cut_say"]) + "</p>"
+        "<p class='say sm'>" + e(w["finer_cut_say"]) + "</p>"
+        "<div class='line small'><span id='finerLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
+        "<button class='btn small' id='copyFiner' type='button'>" + e(w["copy"]) + "</button></div></div>"
         "</div><div class='who'><b class='who-h'>" + e(w["who_h"]) + "</b>"
         "<p class='say sm' style='margin:.15rem 0 .1rem'>" + e(w["who_say"]) + "</p>"
         "<div class='who-row'>"
         "<button class='opt' id='whoMe' type='button' aria-pressed='false'><b>" + e(w["who_me"]) + "</b><span>" + e(w["who_me_say"]) + "</span></button>"
-        "<button class='opt' id='whoAsst' type='button' aria-pressed='false'><b>" + e(w["who_asst"]) + "</b><span>" + e(w["who_asst_say"]) + "</span></button>"
+        "<button class='opt' id='whoAsst' type='button' aria-pressed='false'><b>" + e(w["who_asst"]) + "</b><span id='whoAsstSay'>" + e(w["who_asst_say"]) + "</span></button>"
         "</div><div id='placeAsk' hidden><p class='say sm' style='margin:.6rem 0 .2rem' id='placeSay'>" + e(w["place_say"]) + "</p>"
         "<div class='line'><span id='placeLine'>" + e(w["place_line"].replace("{short}", short)) + "</span>"
         "<button class='btn main' id='copyPlace' type='button'>" + e(w["copy"]) + "</button></div></div>"
@@ -941,10 +1024,13 @@ def page_html(kit_name):
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
+    cw, ch = 1080, 1920                                # the reel's frame; the circle sits where capcut.ME_CIRCLE puts it
+    circle = {"w": eng.ME_CIRCLE_W, "x": (50 + cw * eng.ME_CIRCLE_W / 2) / cw, "y": (ch - 60 - cw * eng.ME_CIRCLE_W / 2) / ch,
+              "none": dict(eng.CIRCLE_NO_FACE)}
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
-            "previewDone": list(reel_page.DONE_STATES)}
+            "previewDone": list(reel_page.DONE_STATES), "circle": circle}
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -983,7 +1069,7 @@ def cmd_open(kit):
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in Your Content, so the page can't show it.")
         return 1
-    if not arrange.sheet_rows(kit):
+    if not arrange.sheet_rows(kit) and not no_photos_ok(kit):
         if TR.kitmod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
             if reel_page.has_list(kit):             # the vault with no photo yet: its own plain line, not "couldn't number"
                 say("STOP: " + not_ready_words(kit))

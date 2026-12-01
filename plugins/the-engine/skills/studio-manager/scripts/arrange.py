@@ -131,7 +131,27 @@ PAGE_ID = re.compile(r"[A-Za-z0-9]{6,40}")     # the name an open page gives its
 ORIGIN_ENFORCED = True
 
 CANT_FIND = "I can't find that shoot's posts. Is the drive plugged in?"
-NOT_READY = "This shoot isn't ready for this yet. Say \"make posts from this shoot\" to the Assistant first."
+# (Until Nicole's v32 a kit with no numbered list read "This shoot isn't ready for this yet. Say "make posts from
+# this shoot"..." here. No page says that any more: the page makes the list itself. See kit_ready.py.)
+# Ours, a draft: a single post (v33, one_video.py: one video, no photos) asked for a page that works from photos.
+# Never "say ... to the Assistant": there is nothing the chat could do about it.
+SINGLE_NO_PHOTOS = "This single post is one video and has no photos yet, so there is nothing to lay out here."
+
+
+def single_without_photos(kit):
+    """Is this a single post (its record's mark) whose numbered list has no photo? Then the pages that work from
+    photos (the pickers, the designers) say SINGLE_NO_PHOTOS, never "say make posts from this shoot"."""
+    try:
+        return kit_mod.is_single(kit_mod.load_rec(kit)) and not sheet_rows(kit)
+    except (OSError, ValueError):
+        return False
+
+
+def not_ready_words(kit, start=True):
+    """The line for a post kit with no numbered list to work from: kit_ready's (her v32 lines; a single post with
+    no photo gets SINGLE_NO_PHOTOS there). Never the old "say make posts from this shoot"."""
+    import kit_ready
+    return kit_ready.words(kit, start)
 CANT_REACH = "Could not reach the Assistant. Tell the Assistant in the chat instead."
 PHOTOS_CHANGED = "The photos in this shoot changed since this page opened."
 NEWER = "This order was changed somewhere else. Here's the newest."
@@ -1250,12 +1270,19 @@ def _get_state(handler, q):
     kit = kit_by_name(_one(q, "kit"))
     if kit is None:
         return _send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
+    import kit_ready
     piece = _one(q, "page")
+    if piece == "ready":
+        # the waiting page's own look (kit_ready.waiting_page): is this kit's numbered list there yet? Asking
+        # starts the making when it is needed, so another website's page gets nothing and starts nothing
+        if (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+            return _send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
+        return _send_json(handler, kit_ready.for_page(kit))
     if piece not in PIECES:
-        return _send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return _send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 404)
     st = state_for_page(kit, piece) if sheet_rows(kit) else None
     if st is None:
-        return _send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return _send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
     _send_json(handler, st)
 
 
@@ -1264,13 +1291,20 @@ def _get_page(handler, q):
     kit = kit_by_name(_one(q, "kit"))
     if kit is None:
         return _send_page(handler, arrange_page.plain_page(CANT_FIND))
+    import kit_ready
     piece = _one(q, "piece")
+    if piece not in PIECES:
+        return _send_page(handler, arrange_page.plain_page(NOT_UNDERSTOOD))
+    # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the page opens
+    # (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+    cross = (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+    instead = kit_ready.page_instead(kit, arrange_page.plain_page, cross_site=cross)
+    if instead is not None:
+        return _send_page(handler, instead)
     rows = sheet_rows(kit)
-    if piece not in PIECES or not rows:
-        return _send_page(handler, arrange_page.plain_page(NOT_READY))
-    st = state_for_page(kit, piece)
+    st = state_for_page(kit, piece) if rows else None
     if st is None:
-        return _send_page(handler, arrange_page.plain_page(NOT_READY))
+        return _send_page(handler, arrange_page.plain_page(kit_ready.words(kit, start=False)))
     to_make = any(not x["have"] and not x["missing"] for x in st["photos"])
     if to_make:
         # a PC without Pillow, or a kit too deep in folders for a PC: say so, rather than "getting your photos
@@ -1393,14 +1427,15 @@ def save_from_page(body):
     piece = body.get("piece")
     if piece not in PIECES:
         return _bad()
+    import kit_ready
     rows = sheet_rows(kit)
     if not rows:
-        return _bad(NOT_READY, 404)
+        return _bad(kit_ready.words(kit), 404)
     on_sheet = {x["n"]: x for x in rows}
     with locked(kit_lock(kit)):
         data, p = sync(kit, piece)
         if p is None:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if body.get("stamp") != p["stamp"]:
             return _bad(PHOTOS_CHANGED, 409, why="photos")
         nums = body.get("nums")
@@ -1542,6 +1577,9 @@ def cmd_open(kit, piece):
     listed = kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
+        say("STOP: " + SINGLE_NO_PHOTOS)        # nothing to number: said plainly, never "couldn't number"
         return 1
     if not sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not sheet_rows(kit):

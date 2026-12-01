@@ -430,8 +430,8 @@ def run_page(t, c, s):
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
     m = c.js("window.__menu()")
     r = c.rect('#script .seg[data-a="9"]', nth=1)
-    case("a click on the bar opens its menu and plays nothing: her quoted words, the four spots with its own lit, Change photos, Remove this one, Remove all 2",
-         m["words"] == "“was awesome and you”" and m["spots"] == [["Full screen", True], ["Full screen, you in the corner", False], ["Center", False], ["Small corner", False]]
+    case("a click on the bar opens its menu and plays nothing: her quoted words, her four spots with its own lit (and, since v34, the circle after 'you in the corner'), Change photos, Remove this one, Remove all 2",
+         m["words"] == "“was awesome and you”" and m["spots"] == [["Full screen", True], ["Full screen, you in the corner", False], ["Full screen, you in a circle", False], ["Center", False], ["Small corner", False]]
          and m["acts"] == ["Change photos", "Remove this one", "Remove all 2"] and c.js("document.getElementById('vid').paused"), m)
     case("...300 px wide, 8 px under the bar, at its left edge", abs(m["w"] - 300) < 1 and abs(m["y"] - (r["bottom"] + 8)) < 1.5 and abs(m["x"] - r["x"]) < 1.5, (m, r))
     case("the 3-second look waits while the menu is open", c.js("!window.Talk.quiet()"))

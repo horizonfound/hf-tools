@@ -68,8 +68,8 @@ JS = r"""
 (function(){
 'use strict';
 var T = window.Talk, W = T.W, $ = T.$, Q = T.Q;
-var SPOTS = [['full', W.spot_full], ['pip', W.spot_pip], ['center', W.spot_center], ['corner', W.spot_corner]];
-var SPOT_SHORT = {full: W.spot_full, pip: W.spot_short_pip, center: W.spot_center, corner: W.spot_short_corner};
+var SPOTS = [['full', W.spot_full], ['pip', W.spot_pip], ['circle', W.spot_circle], ['center', W.spot_center], ['corner', W.spot_corner]];
+var SPOT_SHORT = {full: W.spot_full, pip: W.spot_short_pip, circle: W.spot_short_circle, center: W.spot_center, corner: W.spot_short_corner};
 var MOVES = [['', W.move_none], ['punch', W.punch], ['zoom', W.slow_zoom]];
 var CLICK_PX = 5;              // hers: a press on a stretch that moves less than this is a click
 var stale = false;             // a new state came while words were highlighted: the script is drawn when they let go
@@ -450,7 +450,9 @@ function openMenu(a, j, anchor){
   SPOTS.forEach(function(s){
     var b = button('chip' + (x.spot === s[0] ? ' on' : ''), s[1], function(){
       closeMenu();
-      T.save(swap(function(y){ return {ns: y.ns, v: y.v, from: y.from, spot: s[0], pos: null, me: y.me}; }));      // a new spot: where it sits starts afresh, they stay where they put themselves
+      // a new spot: where it sits starts afresh, they stay where they put themselves; but between the corner's
+      // tall box and the circle (ours, v34) their own box starts afresh too: the two are sized differently
+      T.save(swap(function(y){ return {ns: y.ns, v: y.v, from: y.from, spot: s[0], pos: null, me: (s[0] === 'circle') !== (y.spot === 'circle') ? null : y.me}; }));
     });
     b.setAttribute('data-mspot', s[0]);
     spots.appendChild(b);

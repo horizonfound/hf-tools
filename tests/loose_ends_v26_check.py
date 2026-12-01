@@ -88,7 +88,11 @@ def check_assistant():
     import arrange
     import kit
     import reminders
-    said = {"the pickers' not-ready page": arrange.NOT_READY, "the pickers' can't-reach line": arrange.CANT_REACH,
+    import kit_ready
+    case("the pickers' old not-ready line is gone (v32: the page makes the list itself), and what is said instead never says Claude",
+         not hasattr(arrange, "NOT_READY") and not any("Claude" in x or "make posts" in x for x in
+                                                         (kit_ready.GETTING, kit_ready.NO_PHOTOS, kit_ready.AWAY, kit_ready.FAILED, kit_ready.VAULT_NONE)))
+    said = {"the pickers' can't-reach line": arrange.CANT_REACH,
             "slides not finished": arrange.NOT_FINISHED, "a name in the way": arrange.IN_THE_WAY,
             "the kit page's can't-reach line": kit.OUR_KIT_WORDS["unreached"], "the kit's saved copy": kit.OUR_KIT_WORDS["saved_copy"],
             "the kit that can't be built": kit.OUR_KIT_WORDS["cant_build"], "a reminder stopped here": reminders.STOPPED_HERE}
@@ -193,7 +197,8 @@ def check_parts():
     case("the hello part describes the home base: the four cards, posts first and not numbered, and the two screens",
          "**1 Back up a card**" not in h and "Your workflow" not in h.replace('says "Your workflow"', "") and
          all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "**Make posts from a shoot**", "**My posting queue**",
-                              "four photo tiles: Reels, Carousels, Stories, Captions", "**Create your post kits**", "**See all my post kits**", "never listed on the home page",
+                              # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles)
+                              "four photo tiles: Reels, Carousels, Stories, Post kits", "**Post kits**", "never listed on the home page",
                               "Your backups", "Your post kits", "/backups", "/make-posts")))
     a = texts["arrange.md"]
     case("the stories part speaks of sets of stories", "set of stories" in a or "sets of stories" in a)
@@ -253,12 +258,12 @@ def check_guides():
         where = [n for n, t in (("the Mac guide", mac), ("the PC guide", pc)) if re.search(pat, t)]
         case("neither guide still describes %s" % what, not where, where)
     case("the Mac guide names the home base's cards, the four photo tiles and the two screens of their own",
-         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**See all my post kits**", "**My posting queue**", "screen of their own",
-                                "**Reels**", "**Captions**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
+         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**Post kits**", "**My posting queue**", "screen of their own",
+                                "**Reels**", "**Just one video**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
          and "Also in your Assistant" not in mac and "click **Make posts from a shoot**" not in pc)
     case("the Mac guide's first posts: the Make posts screen, the folder picker, make my posts, then the post kit and nothing picked until they ask",
          all(w in mac for w in ("It opens a screen of its own", "**Select the folder with your finished photos**", "**make my posts**",
-                                "opens the shoot's post kit beside the chat", "it doesn't pick photos or write anything until you ask",
+                                "makes the shoot's post kit and opens it", "it doesn't pick photos or write anything until you ask",
                                 "**Reel**, **Carousel** and **Stories**", "it's optional: **Add to my queue** works once a piece is made")))
     case("the Mac guide: each shoot on the report has Open this folder, and See the report is on the Back up a card screen",
          "its own **Open this folder** button" in mac and "**Back up a card** opens a screen that lists every backup" in mac and "**See the report** under it" in mac)

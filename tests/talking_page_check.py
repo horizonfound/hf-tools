@@ -131,6 +131,11 @@ HERS27 = her_folder("v27", "pages/talking-reel.html", "talking_core.py", "server
 HER_CRUMBS = re.compile(r'<script src="crumbs.js"></script><script>[^<]*</script>')
 
 # In her page and, on purpose, not in ours; each with why, so that anything else of hers that goes missing shows.
+# The pretend shoot here has photos AND Footage videos, so "The Assistant places them" and its line to copy say
+# photos and videos (her v33, section 3; ours, talking_page.OUR_WORDS). Her photos-only lines, word for word, on a
+# shoot with no Footage video, and the videos-only ones, are held in tests/one_video_fixes_check.py.
+PLACE_BOTH = "Place the photos and videos in my talking reel for "
+
 HERS_NOT_OURS = {
     "The Assistant": "the top bar's name: ours is brand.bar(), the one every page of the Assistant wears",
     "by Horizon Found": "the same",
@@ -621,7 +626,7 @@ def check_routes(s):
     TR = s.TR
     kit = s.make_kit(ROUTES_KIT)
     empty = s.make_kit(EMPTY_KIT)
-    bare = s.make_kit(NO_SHEET, sheet=False)
+    bare = s.make_kit(NO_SHEET, photos=0, sheet=False)      # no photos at all: a kit that truly can't be used (with photos, the page makes the list itself since v32: tests/kit_ready_check.py)
     q, host = s.q(ROUTES_KIT), {"Host": "127.0.0.1:%d" % s.port}
     k1 = s.add_talk(kit, V1)
     k2 = s.add_talk(kit, V2)
@@ -654,11 +659,12 @@ def check_routes(s):
              code == 404 and j.get("words") == s.tp.CANT_FIND and b"startBtn" not in raw2 and s.tp.CANT_FIND in html.unescape(raw2.decode("utf-8")) and code3 == 404, (code, j, code3))
     code, _j, raw, _h = s.http("GET", "/talking.html" + s.q(NO_SHEET))
     code2, j2, _raw, _h = s.http("GET", "/talking-state" + s.q(NO_SHEET))
-    case("a kit whose photos aren't numbered yet: the pickers' own \"not ready\" page, and the state says the same",
-         code == 200 and b"startBtn" not in raw and s.tp.NOT_READY in html.unescape(raw.decode("utf-8")) and code2 == 404 and j2 == {"ok": False, "words": s.tp.NOT_READY}, (code, code2, j2))
-    case("...in this page's own words: \"the Assistant\", never \"Claude\" (the pickers' line says \"to Claude\")",
-         "claude" not in raw.decode("utf-8").lower() and "claude" not in json.dumps(j2).lower() and "the Assistant" in s.tp.NOT_READY
-         and s.tp.NOT_READY == s.tp.OUR_WORDS["not_ready"][0], j2)
+    no_photos = __import__("kit_ready").NO_PHOTOS
+    case("a kit with no photos and no numbered list: a plain page with her \"no photos\" line (Nicole's v32), and the state says the same",
+         code == 200 and b"startBtn" not in raw and no_photos in html.unescape(raw.decode("utf-8")) and code2 == 404 and j2 == {"ok": False, "words": no_photos}, (code, code2, j2))
+    case("...never \"Claude\", never \"make posts from this shoot\": the old \"not ready\" line is gone from this page",
+         "claude" not in raw.decode("utf-8").lower() and "claude" not in json.dumps(j2).lower() and "make posts" not in html.unescape(raw.decode("utf-8"))
+         and not hasattr(s.tp, "NOT_READY") and "not_ready" not in s.tp.OUR_WORDS, j2)
 
     # ---- the state, whole and short
     st = s.state(ROUTES_KIT)
@@ -872,7 +878,7 @@ def check_routes(s):
     case("GET /reel-footage?for=talking: the Footage list with no \"not ready\", and the reel page's record is neither made nor written",
          code == 200 and j["ok"] and [v["name"] for v in j["videos"]] == ["bts.mp4"] and j["moments"] == [] and not reel_rec.exists(), (code, j))
     code, j = s.http("GET", "/reel-footage" + s.q(NO_SHEET))[:2]
-    case("...the reel page's own question is as it was (not ready, for a kit with no numbered photos)", code == 404 and j == {"ok": False, "words": __import__("arrange").NOT_READY}, (code, j))
+    case("...the reel page's own question says her \"no photos\" line (a kit with no photos and no numbered list)", code == 404 and j == {"ok": False, "words": __import__("kit_ready").NO_PHOTOS}, (code, j))
 
     if not MAC:
         skip("the job behind Edit my video, by request: turning talking into words is a Mac's (the PC line is checked above)")
@@ -1020,12 +1026,12 @@ def check_page(c, s):
     c.click("#whoAsst")
     c.wait_for("!document.getElementById('placeAsk').hidden", 5)
     case("The Assistant places them, before the script: the line to copy with her \"Once your script is ready...\"",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.text("#placeSay") == W["place_say_wait"]
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_wait_v"].replace("{things}", "photos and videos")
          and c.js("document.getElementById('whoAsst').classList.contains('on') && document.getElementById('askCut').hidden") and s.rec(KIT)["photo_mode"] == "assistant",
          (c.text("#placeLine"), c.text("#placeSay")))
     c.click("#copyPlace")
     c.wait_for("document.getElementById('toast').textContent === %s" % json.dumps(W["copied"]), 5)
-    case("Copy: the line is copied and her toast says to paste it into the chat", c.js("window.Talk.lastCopied") == "Place the photos in my talking reel for " + SHORT)
+    case("Copy: the line is copied and her toast says to paste it into the chat", c.js("window.Talk.lastCopied") == PLACE_BOTH + SHORT)
     c.click("#whoAsst")
     c.wait_for("document.getElementById('placeAsk').hidden", 5)
     case("pressed again it closes (hers)", s.rec(KIT)["photo_mode"] == "" and not c.js("document.getElementById('whoAsst').classList.contains('on')"))
@@ -1143,21 +1149,27 @@ def check_edit(c, s, kit, k1, k2):
          c.js("parseInt(document.body.style.paddingBottom) === document.getElementById('dock').offsetHeight + 24 && document.getElementById('dock').offsetHeight > 100"))
 
     # ---- the lines to copy, and the empty-list rule
-    case("a script the assistant has not cut: her cut line shows (I'll add them is chosen: no place line)",
-         not c.js("document.getElementById('askCut').hidden") and c.text("#cutLine") == "Cut my talking reel for " + SHORT and c.js("document.getElementById('placeAsk').hidden"), c.text("#cutLine"))
-    c.click("#copyCut")
+    # Since v33 (Nov 30: "The assistant cuts it every single time") a script the job has just made is cut by rule there
+    # and then. Her big cut line is for a script nobody cut (one made before; tests/talking_v34_page_check.py holds
+    # it, and the one line that does both); here the small, optional line shows instead.
+    case("a script just made is cut already, by rule: her big cut line does NOT show, the small optional line does (I'll add them is chosen: no place line)",
+         c.js("document.getElementById('askCut').hidden") and not c.js("document.getElementById('askFiner').hidden")
+         and c.text("#finerLine") == "Cut my talking reel for " + SHORT and c.js("document.getElementById('placeAsk').hidden")
+         and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list), (c.text("#finerLine"), s.rec(KIT).get("cut_by")))
+    c.click("#copyFiner")
     c.wait_for("window.Talk.lastCopied === %s" % json.dumps("Cut my talking reel for " + SHORT), 5)
-    case("...and Copy copies it", toast(c) == W["copied"], toast(c))
+    case("...and its Copy copies the line", toast(c) == W["copied"], toast(c))
     c.click("#whoAsst")
     c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("The Assistant places them and nothing cut yet: ONE line does both, and the cut line hides",
-         c.text("#placeLine") == "Cut my talking reel and place the photos for " + SHORT and c.text("#placeSay") == W["place_say"] and c.js("document.getElementById('askCut').hidden"),
+    case("The Assistant places them, the script cut already: the line is the plain place line (never 'Cut ... and place': nobody has to ask for the cut)",
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_v"].replace("{things}", "photos and videos") and c.js("document.getElementById('askCut').hidden"),
          c.text("#placeLine"))
     s.cut(KIT, [])
     poll(c)
-    c.wait_for("document.getElementById('placeLine').textContent.indexOf('Place the photos') === 0", 10)
-    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos in my talking reel for <short>\", no cut line",
-         c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == [], c.text("#placeLine"))
+    c.wait_for("document.getElementById('askFiner').hidden", 10)
+    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos and videos in my talking reel for <short>\", no cut line, and the small line is gone (the cut is the chat's own now)",
+         c.text("#placeLine") == PLACE_BOTH + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == []
+         and "cut_by" not in s.rec(KIT), c.text("#placeLine"))
     c.click("#whoMe")
     c.wait_for("document.getElementById('placeAsk').hidden", 5)
     case("...and with I'll add them, no line at all once it is cut", c.js("document.getElementById('askCut').hidden && document.getElementById('placeAsk').hidden"))

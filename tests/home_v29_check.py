@@ -53,7 +53,13 @@ import nicole_nov22  # noqa: E402  Nicole, Nov 22: everything is the Assistant
 
 TODAY = v28.TODAY
 A, B = v28.A, v28.B
-LAYOUT_KEYS = ("s3_n", "s3_p", "s3_create", "s3_see", "s4_n", "s4_p", "s4_go", "s1_n", "s1_p", "s2_n", "s2_p")   # (also_h: gone in her v30)
+# (also_h: gone in her v30. s3_p, s3_create and s3_see: her v34, Nov 30, changed the line under the heading to
+# "Turn your shoot into reels, carousels, and stories." and took the button under the tiles away, so those three are
+# no longer compared with her v29 page; V34_LINE and V34_GONE hold what her v34 says instead.)
+LAYOUT_KEYS = ("s3_n", "s4_n", "s4_p", "s4_go", "s1_n", "s1_p", "s2_n", "s2_p")
+V34_LINE = "Turn your shoot into reels, carousels, and stories."
+V34_TILES = ["Reels", "Carousels", "Stories", "Post kits"]
+V34_GONE = ("See all my post kits", "Create your post kits", "captions.")
 GONE_KEYS = ("wf_h", "wf_say", "s1_go", "s2_go", "s3_go")
 GONE_LINES = ("Your workflow", "Start wherever you are", "Back up →", "Open my editing queue →", "Make posts →")
 
@@ -69,6 +75,9 @@ HERS_NOT_OURS = {
     "↻ Another hello": "gone in her v30",
     "Also in your Assistant": "gone in her v30 (hers hides the heading)",
     "▶ Watch": "her v30 reads Watch",
+    # her v34 (Nov 30): Captions is off the home page, and the button under the tiles went (the Post kits tile does its job)
+    "Turn your shoot into reels, carousels, stories, and captions.": "her v34 reads: Turn your shoot into reels, carousels, and stories.",
+    "Create your post kits →": "gone in her v34 (the Post kits tile opens the post kits screen)",
 }
 
 
@@ -112,17 +121,18 @@ def check_layout(w, home):
     v28.at(TODAY, "EOS_DIGITAL:233")
     f = home.facts()
     page = home.page_html()
-    marks = ["<section class='hello'", "id='s3'", "id='tiles'", "id='kitsBtn'", "id='s4'", "class='also'", "id='s1'", "id='s2'", "class='rc'"]
+    marks = ["<section class='hello'", "id='s3'", "id='tiles'", "id='kitsTile'", "id='s4'", "class='also'", "id='s1'", "id='s2'", "class='rc'"]
     order = [page.find(m) for m in marks]
-    case("top to bottom (her v30): the hello, Turn your shoots into posts, the tiles, See all my post kits, My posting queue, then Back up a card and My editing queue, the recap card",
+    case("top to bottom (her v30, v34): the hello, Turn your shoots into posts, the tiles (Post kits the last of them), My posting queue, then Back up a card and My editing queue, the recap card",
          -1 not in order and order == sorted(order), dict(zip(marks, order)))
     case("each of those is on the page once", all(page.count(m) == 1 for m in marks), [m for m in marks if page.count(m) != 1])
     case("two pretend post kits are there, the newer one is Katie's", f["kits"] == 2 and f["newest"]["short"] == "Katie Austin Maternity", (f["kits"], f["newest"]))
     big = part(page, "<section id='s3'>", "</section>")
-    case("Turn your shoots into posts: its title, her line, the four tiles, See all my post kits; nothing else (no Newest box: her v30)",
-         flat(big) == ["Turn your shoots into posts", "Turn your shoot into reels, carousels, stories, and captions.", "Reels", "Carousels", "Stories", "Captions", "See all my post kits →"], flat(big))
-    case("... the button is a dark, plain link to the post kits screen, and a press on it is recorded as posts",
-         "<a class='btn solid' id='kitsBtn' data-item='posts' href='/make-posts'>See all my post kits →</a>" in big and "<button" not in big)
+    case("Turn your shoots into posts: its title, her v34 line, the four tiles (no Captions, Post kits fourth); nothing else (no Newest box: her v30; no button: her v34)",
+         flat(big) == ["Turn your shoots into posts", V34_LINE] + V34_TILES, flat(big))
+    case("... Post kits is a plain link to the post kits screen (where the button went), and a press on it is recorded as posts",
+         "<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in big and "<button" not in big and "kitsBtn" not in page
+         and not any(g in page.split("<div class='mk'", 1)[0] for g in V34_GONE))
     case("... the section itself is not a link or a button (only its tiles and its button are presses)", "data-item" not in page.split("id='s3'", 1)[0].rsplit("<", 1)[1])
     cards = page.split("id='s3'", 1)[1].split("class='rc'", 1)[0]
     case("no list of post kits on the home page: the other kit's name is on no card, and nothing links to a post kit",
@@ -148,8 +158,8 @@ def check_layout(w, home):
          and "<span id='editingWords' hidden></span>" in also and "$('s2').onclick = () => assistant('/queue-url', $('editingWords'), W.opening_queue);" in page)
     case("what went: the step numbers, Your workflow, Start wherever you are, and the three old button labels",
          not any(g in page for g in GONE_LINES) and "class='k'" not in page and "flow4" not in page and not any(k in home.WORDS for k in GONE_KEYS), [g for g in GONE_LINES if g in page])
-    case("the button's words are hers and kept with her words", home.WORDS.get("s3_create") == "Create your post kits →" and home.WORDS.get("s3_see") == "See all my post kits →"
-         and not any(k in home.OUR_WORDS for k in ("s3_create", "s3_see")))
+    case("her v34 words are kept with her words: the line under the heading, and Post kits as one word in the list (the button's two labels are gone)",
+         home.WORDS.get("s3_p") == V34_LINE and home.WORDS.get("t_kits") == "Post kits" and not any(k in home.WORDS or k in home.OUR_WORDS for k in ("s3_create", "s3_see", "t_captions")))
     case("no serif, no em dash, never Claude, nothing from the internet", "serif" not in page.replace("sans-serif", "") and "Fraunces" not in page and "—" not in page and "claude" not in page.lower()
          and "https://" not in page and "http://" not in page)
     case("her accent words are in the page's own font, her one accent colour, not italic", "h1.big em{font:inherit;font-style:normal;color:var(--accent)}" in page)
@@ -160,10 +170,10 @@ def check_layout(w, home):
         f0 = home.facts()
         page0 = home.page_html()
     big0 = part(page0, "<section id='s3'>", "</section>")
-    case("with no post kits the button reads Create your post kits, the same plain link, and the tiles have no photos to show",
+    case("with no post kits the section is the same (her v34: no Create your post kits button; Post kits is the same plain link to the screen that says how to make one), and the tiles have no photos to show",
          f0["kits"] == 0 and f0["newest"] is None and f0["tiles"] == [] and f0["hello_photos"] == []
-         and flat(big0) == ["Turn your shoots into posts", "Turn your shoot into reels, carousels, stories, and captions.", "Reels", "Carousels", "Stories", "Captions", "Create your post kits →"]
-         and "<a class='btn solid' id='kitsBtn' data-item='posts' href='/make-posts'>Create your post kits →</a>" in big0 and "See all my post kits" not in page0, flat(big0))
+         and flat(big0) == ["Turn your shoots into posts", V34_LINE] + V34_TILES
+         and "<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in big0 and "Create your post kits" not in page0, flat(big0))
     case("... and the kits are back afterwards", home.facts()["kits"] == 2)
     # a card that is not in
     v28.at(TODAY)
@@ -205,8 +215,8 @@ def check_her_words(w, home):
     hers_all = "¦" + "¦".join(theirs) + "¦" + raw
     lost = [k for k in LAYOUT_KEYS if ("¦" + re.sub(r"</?em>", "", home.WORDS[k]) + "¦") not in hers_all and html_mod.escape(re.sub(r"</?em>", "", home.WORDS[k])).replace("→", "&rarr;") not in raw]
     case("every line of the new layout on ours is on her page, word for word (%d lines of ours)" % len(LAYOUT_KEYS), not lost, lost)
-    case("... her button changes the way ours does: Create with none, See all my post kits once there are some",
-         ">Create your post kits &rarr;</a>" in raw and "if (kits.length) $('kitsBtn').innerHTML = 'See all my post kits &rarr;';" in raw)
+    case("... her v29 page still had the button (Create with none, See all my post kits once there are some); her v34 took it away, and ours has none",
+         ">Create your post kits &rarr;</a>" in raw and "if (kits.length) $('kitsBtn').innerHTML = 'See all my post kits &rarr;';" in raw and "kitsBtn" not in page)
     hers_order = [raw.find(x) for x in ('id="hello"', 'id="s3"', 'id="s4"', "Also in your Assistant", 'id="s1"', 'id="s2"', 'id="rc"')]
     case("... and her page's order is the order ours is held to", -1 not in hers_order and hers_order == sorted(hers_order), hers_order)
     case("her small cards have no button label, as ours", 'class="go"' not in part(raw, '<div class="also">', "</div>\n  </div>"))
@@ -240,15 +250,16 @@ def check_browser(c, w):
 
     home_page()
     R = "(id => { const r = (typeof id === 'string' ? document.querySelector(id) : id).getBoundingClientRect(); return {t: Math.round(r.top + scrollY), l: Math.round(r.left), w: Math.round(r.width), h: Math.round(r.height)}; })"
-    m = c.js("(() => { const R = %s; return {hello: R('#hello'), s3: R('#s3'), tiles: R('#tiles'), s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), rc: R('#rc'), btn: R('#kitsBtn')}; })()" % R)
-    tops = [m[k]["t"] for k in ("hello", "s3", "tiles", "btn", "s4", "rc")]
-    case("on the screen, top to bottom: the hello, Turn your shoots into posts, the tiles, the button, the cards, the recap card", tops == sorted(tops) and len(set(tops)) == len(tops), tops)
+    m = c.js("(() => { const R = %s; return {hello: R('#hello'), s3: R('#s3'), tiles: R('#tiles'), s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), rc: R('#rc'), btn: R('#kitsTile')}; })()" % R)
+    tops = [m[k]["t"] for k in ("hello", "s3", "tiles", "s4", "rc")]
+    case("on the screen, top to bottom: the hello, Turn your shoots into posts, the tiles, the cards, the recap card (her v34: no button between)", tops == sorted(tops) and len(set(tops)) == len(tops), tops)
+    case("... Post kits is the fourth tile, in the tiles' row, at the right", m["btn"]["t"] == m["tiles"]["t"] and m["btn"]["l"] + m["btn"]["w"] >= m["tiles"]["l"] + m["tiles"]["w"] - 1, (m["btn"], m["tiles"]))
     case("My posting queue on the left, Back up a card and My editing queue stacked on the right (her v30)",
          m["s4"]["t"] == m["s1"]["t"] and m["s1"]["l"] >= m["s4"]["l"] + m["s4"]["w"] and m["s2"]["t"] >= m["s1"]["t"] + m["s1"]["h"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1, (m["s4"], m["s1"], m["s2"]))
     sizes = c.js("['#s3 h1', '#s4 .n', '#s1 .n', '#s2 .n'].map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))")
     case("the titles step down in size: Turn your shoots into posts, the posting queue, the two stacked cards", sizes[0] > sizes[1] > sizes[2] == sizes[3], sizes)
-    st = c.js("(() => { const b = getComputedStyle(document.getElementById('kitsBtn')); const e = getComputedStyle(document.querySelector('#s3 h1 em')); return {bg: b.backgroundColor, fg: b.color, text: document.getElementById('kitsBtn').textContent, font: e.fontFamily, style: e.fontStyle, color: e.color, k: document.querySelectorAll('.k').length}; })()")
-    case("the button is dark with white words and reads See all my post kits", st["text"] == "See all my post kits →" and st["fg"] == "rgb(255, 255, 255)" and st["bg"] not in ("rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"), st)
+    st = c.js("(() => { const b = getComputedStyle(document.querySelector('#kitsTile b')); const e = getComputedStyle(document.querySelector('#s3 h1 em')); return {fg: b.color, text: document.getElementById('kitsTile').textContent, btn: document.querySelectorAll('#kitsBtn, .go-row').length, font: e.fontFamily, style: e.fontStyle, color: e.color, k: document.querySelectorAll('.k').length}; })()")
+    case("the fourth tile reads Post kits in white, and there is no button under the tiles (her v34)", st["text"] == "Post kits" and st["fg"] == "rgb(255, 255, 255)" and st["btn"] == 0, st)
     case("the accent words are in Helvetica (her v30), not italic, in her one accent; no numbers on the cards",
          st["font"].startswith('"Helvetica Neue"') and "Fraunces" not in st["font"] and st["style"] == "normal" and st["color"] == "rgb(217, 96, 58)" and st["k"] == 0, st)
     case("a card is in: Back up a card is marked live", c.js("document.getElementById('s1').classList.contains('live')") is True)
@@ -260,10 +271,10 @@ def check_browser(c, w):
     c.click("#s3 h1")
     time.sleep(0.4)
     case("a press on the heading itself goes nowhere and records nothing", c.js("location.pathname") == "/home" and len(clicks(w)) == before)
-    c.click("#kitsBtn")
+    c.click("#kitsTile")
     c.wait_for("location.pathname === '/make-posts'", 15)
     chrome_drive.wait_until(lambda: clicks(w)[before:] == ["posts"], 10, what="the press recorded")
-    case("the button opens the post kits screen, and the press is recorded as posts", c.js("location.pathname") == "/make-posts" and clicks(w)[before:] == ["posts"], clicks(w)[before:])
+    case("the Post kits tile opens the post kits screen (no 'which shoot?' box), and the press is recorded as posts", c.js("location.pathname") == "/make-posts" and clicks(w)[before:] == ["posts"], clicks(w)[before:])
     home_page()
     c.click("#s4")
     c.wait_for("location.pathname === '/posting.html'", 15)
@@ -296,16 +307,16 @@ def check_browser(c, w):
     time.sleep(0.4)
     p = c.js("(() => { const R = %s; const fits = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5; }; "
              "return {sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, cols: getComputedStyle(document.querySelector('.low')).gridTemplateColumns.split(' ').length, "
-             "s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), fits: ['#s3', '#tiles', '#kitsBtn', '#s4', '#s1', '#s2'].map(fits)}; })()" % R)
-    case("at phone width: no sideways scroll, every card and the button whole on the screen, the cards one under the other",
+             "s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), fits: ['#s3', '#tiles', '#kitsTile', '#s4', '#s1', '#s2'].map(fits)}; })()" % R)
+    case("at phone width: no sideways scroll, every card and the Post kits tile whole on the screen, the cards one under the other",
          p["sw"] <= p["cw"] and all(p["fits"]) and p["cols"] == 1 and p["s1"]["t"] >= p["s4"]["t"] + p["s4"]["h"] and p["s2"]["t"] >= p["s1"]["t"] + p["s1"]["h"], p)
     # no post kits, in the browser (the page reads everything fresh on each load)
     with Kits(w):
         home_page(photos=False)
-        q = c.js("({b: document.getElementById('kitsBtn').textContent, href: document.getElementById('kitsBtn').getAttribute('href'), n3: !!document.getElementById('n3'), "
+        q = c.js("({b: document.getElementById('kitsTile').textContent, href: document.getElementById('kitsTile').getAttribute('href'), n3: !!document.getElementById('n3'), "
                  "imgs: document.querySelectorAll('#tiles img[src], .hello img[src]').length, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
-    case("with no post kits (phone width): Create your post kits, the same link, grey tiles with no photo, still no sideways scroll",
-         q["b"] == "Create your post kits →" and q["href"] == "/make-posts" and not q["n3"] and q["imgs"] == 0 and q["sw"] <= q["cw"], q)
+    case("with no post kits (phone width): the Post kits tile, the same link, grey tiles with no photo, still no sideways scroll",
+         q["b"] == "Post kits" and q["href"] == "/make-posts" and not q["n3"] and q["imgs"] == 0 and q["sw"] <= q["cw"], q)
 
 
 def summary():

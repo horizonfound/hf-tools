@@ -237,6 +237,11 @@ def is_vault(rec):
     return isinstance(rec, dict) and rec.get("vault") is True
 
 
+def is_single(rec):
+    """A single post (v33, one_video.py): one video with a home the Assistant made for it, and no photos."""
+    return isinstance(rec, dict) and rec.get("single") is True
+
+
 def photo_list(kit, rec=None):
     """A kit's photos as plain files, for the few readers that want them so (a tile, the facts): the files in its
     photos folder, exactly as before; for the vault, the photos its list points at that are there right now."""
@@ -1851,6 +1856,16 @@ OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 # the Assistant; the folder buttons say what the Assistant's own folder opener answers (it knows when the window
 # opened behind this one), where hers says "The Photos folder is open in Finder."
 OUR_KIT_WORDS = {
+    # a single post's own page (v33, one_video.py: one video, no photos): its lede, in place of "this shoot"
+    "single_lede": "Everything you need to post this one video.",
+    # ... and its Reels card (review, Nov 30): hers speaks of "this shoot", four kinds of reel and picking the reel
+    # photos; a single post has one video and no photos, so only the two kinds a video alone can be, nothing to pick
+    "single_reel_sub": "Make a reel from this one video: talking to camera, or B-roll. It opens in CapCut, ready for your look.",
+    "single_reel_none": "This post is one video, so there are no photos to pick. Click to work on your video.",
+    # ... and where its talking reel stands, which the card otherwise never says ("Not made yet" on a post whose
+    # talking reel is cut, or made): the single post's one reel is very often that one
+    "single_talk_made": "Your talking reel, in CapCut:",
+    "single_talk_cut": "Your talking reel is cut and on its page. Not made in CapCut yet.",
     "singles": "{n} single photos sized for Instagram",
     "single": "1 single photo sized for Instagram",
     "cover": "The reel cover",
@@ -2555,6 +2570,24 @@ def card_facts(kit, rec=None):
     }
 
 
+def page_for_server(kit):
+    """What the page server sends for /content/<kit>/Post kit.html: build_page's own answer, (the page, whether a
+    small copy is still to be made). Nicole's v32: a kit with photos and no numbered list yet gets its list made
+    first (kit_ready.py: `sheet` below, the one way photos get numbered, in the background), and while that takes
+    more than a moment the page is her "Getting your photos ready…", which reloads itself into the real page. A
+    kit that can't have a list (no photos yet, its drive unplugged) opens as it always did: this page works
+    without one. Never used by `kit.py page`, which writes the real page or nothing."""
+    try:
+        import kit_ready
+        instead = kit_ready.page_instead(kit, unreachable_html, opens_without=True)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the cards' photos only; the page still opens)
+        say(f"kit page: the photos of {kit.name!r} couldn't be got ready ({e.__class__.__name__}: {str(e)[:120]})")
+        instead = None
+    if instead is not None:
+        return instead, False
+    return build_page(kit)
+
+
 FAN_MOST = 9          # hers: 9 photos pile up and fan out
 
 
@@ -2630,6 +2663,23 @@ def steps_facts(kit, f):
             out["reel_words"] = words_mod.reels_status(kit, [r["id"] for r in f["reels"]])
         except (Exception, SystemExit):  # noqa: BLE001
             out["reel_words"] = {}
+    return out
+
+
+def single_talk(kit):
+    """Where a single post's talking reel stands, for its own post kit page: {"project": the newest talking reel
+    made in CapCut, or "", "cut": is there a script on its talking page}. Only read; whatever goes wrong (the
+    record busy or unreadable, no talking reel at all) reads as nothing there."""
+    out = {"project": "", "cut": False}
+    try:
+        import talking_rec
+        t = talking_rec.load(kit)
+        made = [m["project"] for m in (t.get("made") if isinstance(t.get("made"), list) else [])
+                if isinstance(m, dict) and isinstance(m.get("project"), str) and m["project"]]
+        out["project"] = made[-1] if made else ""
+        out["cut"] = bool(t.get("words"))
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
     return out
 
 
@@ -2733,8 +2783,27 @@ def build_page(kit):
                 f"<p class='sub'>{html.escape(sub)}</p>{strip}{status}" + ("<p class='went'></p>" if went else "")
                 + "</div>" + (f"<div class='words'>{wrds}</div>" if wrds is not None else "") + "</a>")
 
+    # A single post with no photo (v33, one_video.py): only its Reels card. The Carousel and Stories cards, the
+    # Photos folder's button and the photo-search line all need photos it has not got (review, Nov 30: the two
+    # designer links opened "This shoot isn't ready... say make posts from this shoot"). With photos in its list
+    # it is a post kit like any other and shows everything.
+    import arrange as _arrange
+    bare = is_single(rec) and not _arrange.sheet_rows(kit)
+    if bare:
+        # its Reels card in a single post's own words (review, Nov 30): nothing about "this shoot", the two kinds
+        # that need photos, or picking reel photos it has not got; and where its talking reel stands
+        reel_sub = OUR_KIT_WORDS["single_reel_sub"]
+        if not f["reel_order"] and not several:
+            reel_strip = f"<p class='empty'>{html.escape(OUR_KIT_WORDS['single_reel_none'])}</p>"
+        if not f["reel"] and not several:
+            talk = single_talk(kit)
+            if talk["project"]:
+                reel_status = _status(f"{html.escape(OUR_KIT_WORDS['single_talk_made'])} <b>{html.escape(talk['project'])}</b>", True)
+            elif talk["cut"]:
+                reel_status = _status(html.escape(OUR_KIT_WORDS["single_talk_cut"]), False)
     # the Stories card is as it was: no words box and no queue step (no words for stories; they aren't on the grid)
     cards = (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,
+                  reel_sub, reel_strip, reel_status, steps_col("reel", bool(f["reel"])), went=True)) if bare else (card("reel", reel_door(kit.name), KIT_WORDS["reel"], "9:16", REEL_AGAIN if f["reel"] else REEL_CREATE,
                   reel_sub, reel_strip, reel_status, steps_col("reel", bool(f["reel"])), went=True)
              + card("carousel", design_door(kit.name), KIT_WORDS["carousel"], "4:5", car_cta, car_sub,
                     car_strip, _status(html.escape(car_status), bool(slides)),
@@ -2767,7 +2836,7 @@ def build_page(kit):
 
     # her three buttons under the lede, and the line that says what happened; the queue is a page of this same server
     folders = (f"<p class='folders'><button class='go' type='button' data-sub=''>{html.escape(KIT_WORDS['open_kit'])}</button> "
-               f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> "
+               + ("" if bare else f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> ") +
                f"<a class='go' id='queueLink' href='/posting.html'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
@@ -2776,9 +2845,11 @@ def build_page(kit):
     # copy for fuller descriptions (photo_words.py). The page works the same without it.
     try:
         import photo_words
-        pw_html, pw_css, pw_tail = photo_words.page_parts(kit, rec)
+        pw_html, pw_css, pw_tail = ("", "", "") if bare else photo_words.page_parts(kit, rec)
     except Exception:  # noqa: BLE001
         pw_html, pw_css, pw_tail = "", "", ""
+    if bare:
+        lede = OUR_KIT_WORDS["single_lede"]
     if vp is not None:
         # her vault page has the strip where a shoot's page has its folder buttons (screenshot 03); the line
         # that says what a press did is inside the strip. #folderWent stays, empty, for the page's own script.

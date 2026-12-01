@@ -169,6 +169,7 @@ import kit as kit_mod  # noqa: E402
 import reels  # noqa: E402
 import brand  # noqa: E402
 import look  # noqa: E402
+import kit_ready  # noqa: E402  (v32: a kit with no numbered list gets one made by the page)
 
 this_computer.utf8_output()
 
@@ -939,6 +940,10 @@ SELECT_WORDS = {
 
 # Lines that are ours, not hers, each with why (they go on the "Tell Nicole" list):
 OUR_WORDS = {
+    # a single post with no photo (v33: one video and nothing else), on its own chooser, in place of her line about
+    # "this shoot's post kit" and four kinds (review, Nov 30). A draft for Nicole.
+    "single_chooser": ("This post is one video with no photos, so it can be a talking reel or a B-roll reel. Just photos "
+                       "and Behind the scenes need photos: put some in this post's Photos folder and they show up here."),
     # B-roll on a PC (Nicole, Nov 23: "thats ok. Make sure it states that so theyre aware if they have a PC"). Save my
     # video is a Mac's only, so a PC is told before any press: one short line on the chooser's B-roll card, and the
     # watch step says Make this one in CapCut where hers says Save my video (her sentence, with only that changed),
@@ -1059,7 +1064,6 @@ def trash_words(s):
 
 
 CANT_FIND = WORDS["reach"]
-NOT_READY = arrange.NOT_READY
 NOT_YET = "This part isn't ready yet."            # the later stages' routes, until they are built
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 
@@ -1293,7 +1297,7 @@ def has_list(kit, rows=None):
     rows = arrange.sheet_rows(kit) if rows is None else rows
     if rows:
         return True
-    if not is_vault_kit(kit):
+    if not (is_vault_kit(kit) or is_single_kit(kit)):   # a single post (v33): one video and no photo, as the vault may be
         return False
     try:
         d = json.loads((kit / ".kit" / "sheet.json").read_text(encoding="utf-8"))
@@ -1454,7 +1458,7 @@ def version_from_page(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         try:
             changed = reels.op(rec, ask, REEL_LIVE, reel_fresh, REEL_FIRST, REEL_WORD)
         except reels.Wrong as e:
@@ -1469,6 +1473,68 @@ def version_from_page(body):
         out = {"ok": True, "rev": int(rec.get("rev") or 0), "kind": reel_kind(rec.get("saved"))}
         out.update(reels.info(rec, REEL_FIRST))
     return 200, out
+
+
+# ---------- Nicole's v32, section 2: the reel that is open is empty, and one brought from the older pages is there ----------
+# bring_older.py adds an older reel BESIDE the reel that is here whenever that one can't be filled (a queued post
+# or a reel made from the chat belongs to it), and leaves the one that was open, open. So Aurora and Hannah opened
+# on a "Reel 1" that holds nothing, with the real reel out of sight under Your reels as "Reel 1 (older)". She
+# offered two ways: open the brought one, or say at the top that it is there. Built: open it.
+#   * "Open" IS the record's `current` (every save, clip and make goes by it, and a page that shows another reel
+#     is refused), so opening the brought reel is the same change the Your reels menu makes: reels.switch, under
+#     the record's lock, the version before kept, the counter moved on. Nothing else is written, and nothing on a
+#     page that has nothing to switch.
+#   * Which reel a queued post points at is its piece's own id in the posting queue; that file is not touched, and
+#     no reel's id or name changes.
+#   * Once: the record notes that it did so (BROUGHT_OPENED), so a photographer who goes back to the empty reel
+#     on purpose stays there.
+OPEN_BROUGHT = True                    # theirs to confirm: False leaves the page on the reel it was on, as before
+BROUGHT_MARK = "brought_from"          # bring_older.MARK: {reel id: {file, id, when}} at the top of the record
+BROUGHT_OPENED = "brought_opened"      # ours: {"from": the empty reel's id, "to": the brought one's, "when"}
+
+
+def _holds_nothing(rec, vid, rec_kit):
+    """Is reel `vid` empty as the page shows it: no photo, song, note or clip of its own (bring_older.reel_blank),
+    and, for the first reel, no pick of the Assistant's waiting in the kit's record? Whether a reel was ever MADE
+    from it does not count: that is exactly why an empty "Reel 1" is kept beside a brought one."""
+    import bring_older
+    found = {m.get("id") for m in (rec.get("moments_found") if isinstance(rec.get("moments_found"), list) else [])
+             if isinstance(m, dict) and isinstance(m.get("id"), str)}
+    if not bring_older.reel_blank(reels.data_of(rec, vid, REEL_LIVE, REEL_FIRST), found):
+        return False
+    if vid == reels.FIRST_ID and arrange.kit_pick(rec_kit, "reel")[0]:
+        return False
+    return True
+
+
+def open_brought(kit):
+    """When the reel being worked on holds nothing and a reel brought from the older pages is there, work on the
+    brought one (the first of them in the list that holds something). Returns its id, or None when nothing was
+    changed: no brought reel, the open reel holds something or is itself a brought one, or this was done before."""
+    with arrange.locked(lock_path(kit)):
+        rec, rows, stamp = sync(kit)
+        if not stamp or rec.get(BROUGHT_OPENED):
+            return None
+        marks = rec.get(BROUGHT_MARK)
+        if not isinstance(marks, dict) or not marks or not reels.several(rec):
+            return None
+        cur = reels.current(rec, REEL_FIRST)
+        if cur in marks:
+            return None
+        rec_kit = kit_mod.load_rec(kit)
+        if not _holds_nothing(rec, cur, rec_kit):
+            return None
+        to = next((v["id"] for v in reels.listed(rec, REEL_FIRST)
+                   if v["id"] != cur and isinstance(marks.get(v["id"]), dict) and not _holds_nothing(rec, v["id"], rec_kit)), None)
+        if to is None:
+            return None
+        reels.switch(rec, to, REEL_LIVE, REEL_FIRST)
+        rec[BROUGHT_OPENED] = {"from": cur, "to": to, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+        rec["rev"] = int(rec.get("rev") or 0) + 1
+        rec.pop("from", None)
+        _stamp_names(rec, rows, stamp)
+        save(kit, rec)
+        return to
 
 
 def state(kit, reel=None):
@@ -2323,6 +2389,14 @@ def is_vault_kit(kit):
         return False
 
 
+def is_single_kit(kit):
+    """Is this post kit a single post (v33, one_video.py: one video, no photos)? By the mark in its record."""
+    try:
+        return kit_mod.is_single(kit_mod.load_rec(kit))
+    except (OSError, ValueError):
+        return False
+
+
 def vault_members(kit):
     """The vault's shoots as [(folder name, folder)], by folder name: every other post kit (vault.members)."""
     import vault
@@ -2763,7 +2837,7 @@ def change_moments(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if _other_reel(body, rec):
             return _bad(OUR_WORDS["newer"], 409, why="newer")
         on_sheet = {x["n"] for x in rows}
@@ -2899,7 +2973,7 @@ def add_from(kit, pairs, reel=None, page_reel=None, page=False):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if page_reel is not None and page_reel != reels.current(rec, REEL_FIRST):
             return _bad(OUR_WORDS["newer"], 409, why="newer")
         on_sheet = {x["n"] for x in rows}
@@ -3304,7 +3378,7 @@ def save_from_page(body):
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
         if not stamp:
-            return _bad(NOT_READY, 404)
+            return _bad(kit_ready.words(kit), 404)
         if body.get("stamp") != stamp:
             return _bad(OUR_WORDS["photos_changed"], 409, why="photos")
         other = _other_reel(body, rec)
@@ -3505,7 +3579,7 @@ def _ask_from_page(body, kit, allowed):
         return _bad()
     rows = arrange.sheet_rows(kit)
     if not has_list(kit, rows):
-        return _bad(NOT_READY, 404)
+        return _bad(kit_ready.words(kit), 404)
     if body.get("stamp") != arrange.sheet_stamp(kit):
         return _bad(OUR_WORDS["photos_changed"], 409, why="photos")
     on_sheet = {x["n"] for x in rows}
@@ -4299,10 +4373,20 @@ def _get_page(handler, q):
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
     rows = arrange.sheet_rows(kit)
     if not has_list(kit, rows):
-        return arrange._send_page(handler, arrange_page.plain_page(NOT_READY))
+        # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the page
+        # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+        instead = kit_ready.page_instead(kit, arrange_page.plain_page)
+        rows = arrange.sheet_rows(kit)
+        if not has_list(kit, rows):
+            return arrange._send_page(handler, instead or arrange_page.plain_page(kit_ready.words(kit, start=False)))
+    if OPEN_BROUGHT:
+        try:
+            open_brought(kit)      # v32: the open reel holds nothing and a reel brought from the older pages is there
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the page still opens, on the reel it was on)
+            arrange.log(f"reel page: the brought reel couldn't be opened ({e.__class__.__name__}: {str(e)[:120]})")
     st = state(kit)
     if st is None:
-        return arrange._send_page(handler, arrange_page.plain_page(NOT_READY))
+        return arrange._send_page(handler, arrange_page.plain_page(kit_ready.words(kit, start=False)))
     if any(not x["have"] and not x["missing"] for x in st["photos"]):
         # a PC without Pillow, or a kit too deep in folders for a PC: say so. A Mac: never.
         cant = arrange.cant_make(kit, rows)
@@ -4313,8 +4397,15 @@ def _get_page(handler, q):
     # bts reel opened from a photos address shows as bts), and a reel never chosen takes the address's
     asked = _one(q, "kind")
     in_vault = is_vault_kit(kit)       # her v29: the vault's own words on top, and its clips panel in step 1
+    # A single post with no photo (v33: one video and nothing else): Just photos and Behind the scenes have nothing
+    # to work with, so their cards are not on its chooser and their addresses lead back to it (review, Nov 30:
+    # both opened whole pages about "your finished photos" with no line saying this post has none). With a
+    # photo in its list it is a post kit like any other.
+    bare = (not rows) and is_single_kit(kit)
+    if bare and (st.get("kind") or asked) in SINGLE_NEEDS_PHOTOS:
+        asked = ""
     if asked not in KINDS:
-        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault))
+        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare))
     arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault))
 
 
@@ -4351,8 +4442,11 @@ def relist_if_changed(kit):
             arrange.start_previews(kit)
             return True
         rows = arrange.sheet_rows(kit)
-        if not rows:
+        if not rows and not (kit_mod.is_single(rec) and has_list(kit, rows)):
             return False
+        # (a single post, v33: its list is a real list with no photo on it yet, so the first photos put into its
+        # Photos folder are numbered here like any later ones. Review, Nov 30: an empty list was always "nothing to
+        # compare", and photos added to a single post never showed up on any page.)
         folder = kit_mod.photos_dir(kit, rec)
         reel = _reel_module("reel")
         listed = {reel._photo_key(arrange.photo_name(x)) for x in rows}
@@ -4387,7 +4481,7 @@ def _get_state(handler, q):
     relist_if_changed(kit)
     st = state(kit) if has_list(kit) else None
     if st is None:
-        return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return arrange._send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
     arrange._send_json(handler, st)
 
 
@@ -4438,7 +4532,7 @@ def _get_footage(handler, path, q):
         if _one(q, "for") == "talking":          # the talking reel page's video picker: the list, and nothing written
             return arrange._send_json(handler, footage_for_page(kit, read_only=True))
         if not has_list(kit):
-            return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+            return arrange._send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
         return arrange._send_json(handler, footage_for_page(kit))
     if path == "/reel-moment-still":
         mid = _one(q, "id")
@@ -5450,7 +5544,10 @@ def talk_card(w, kit_name):
             + e(w["kind_talk_b"]) + "</b><span>" + e(w["kind_talk_s"]) + "</span></a>")
 
 
-def chooser_section(w, kit_name):
+SINGLE_NEEDS_PHOTOS = ("bts", "photos")       # the kinds a single post with no photo can't be
+
+
+def chooser_section(w, kit_name, single=False):
     """Her chooser (v27, #chooser): the four kinds, each a plain link written on the server (hers decided the
     links and the title in its script after the page loaded)."""
     e = html.escape
@@ -5460,6 +5557,13 @@ def chooser_section(w, kit_name):
               if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
         return ("<a class='kind' id='" + kid + "' href='" + e(kind_address(kit_name, kind), quote=True) + "'><b>"
                 + e(w["kind_%s_b" % kind]) + "</b><span>" + e(w["kind_%s_s" % kind]) + "</span>" + pc + "</a>")
+    if single:
+        # `single` (ours): a single post with no photo. Only the two kinds one video can be, and a line saying why.
+        return ("<section class='step chooser' id='chooser'>"
+                "<h2>" + e(w["chooser_h2"]) + "</h2>"
+                "<p class='say' id='singleSay'>" + e(OUR_WORDS["single_chooser"]) + "</p>"
+                "<div class='kinds'>" + talk_card(w, kit_name) + card("kBroll", "broll") + "</div>"
+                "</section>")
     return ("<section class='step chooser' id='chooser'>"
             "<h2>" + e(w["chooser_h2"]) + "</h2>"
             "<p class='say'>" + e(w["chooser_say"]) + "</p>"
@@ -5521,7 +5625,7 @@ def _back(kit_name, kit_page, w):
     return back_href, (w["back_kit"] if kit_page else OUR_WORDS["back_home"])
 
 
-def chooser_html(kit_name, short, kit_page=False, vault=False):
+def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
     """Which reel do you want to create? (her v27): the page with no kind in its address. Her title and lede are
     written here on the server; no script runs and nothing is saved by looking at it. `vault` (her v29): the
     vault's own eyebrow, title, lede and card lines (VAULT_KIND_WORDS); a plain post kit's page is as it was."""
@@ -5533,7 +5637,7 @@ def chooser_html(kit_name, short, kit_page=False, vault=False):
     title = w["title_vault"] if vault else w["title_chooser"].replace("{short}", short)
     back_href, back_words = _back(kit_name, kit_page, w)
     return (_head(w, title, e(w["lede_vault"] if vault else w["chooser_lede"]), back_href, back_words, kit_name, look.head_css() + STYLE + V27_CSS)
-            + "</header>" + chooser_section(w, kit_name) + "</div></body></html>")
+            + "</header>" + chooser_section(w, kit_name, single=single) + "</div></body></html>")
 
 
 def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
@@ -8048,7 +8152,10 @@ def cmd_open(kit):
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in Your Content, so the page can't show it.")
         return 1
-    if not arrange.sheet_rows(kit):
+    if (not arrange.sheet_rows(kit) and is_single_kit(kit) and has_list(kit)
+            and not kit_mod.photo_files(kit_mod.photos_dir(kit))):
+        pass        # a single post with no photo (v33): nothing to number, and its page opens on its video alone
+    elif not arrange.sheet_rows(kit):
         # (the vault with no photo yet still opens: its list reads and is empty, and B-roll needs clips alone)
         if kit_mod.sheet(kit) != 0 or not has_list(kit):
             say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
@@ -8065,6 +8172,8 @@ def cmd_open(kit):
         return 2
     if not got["of"] and is_vault_kit(kit):
         say("No photos in the vault yet. A B-roll reel works from its video clips alone; the other kinds need photos first.")
+    elif not got["of"] and is_single_kit(kit):
+        say("A single post: one video and no photos. A B-roll reel works from its video alone; the other kinds need photos first.")
     else:
         say(f"{got['of']} photos in the shoot.")
     kind = reel_kind((as_reel(load(kit), None).get("saved")))

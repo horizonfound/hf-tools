@@ -1053,11 +1053,12 @@ def pick_folder(prompt):
 _B64_LINE = re.compile(r"[A-Za-z0-9+/]*={0,2}")      # one line of base64, as PowerShell writes it
 
 
-def _picked(code, out):
+def _picked(code, out, file=False):
     """What a PC's folder window answered, from Windows PowerShell's output as bytes: (folder, "") when they
     chose one that is there, (None, "cancelled") when they closed it, else (None, "the folder window did not
     open"). A byte-order mark in front, the output in UTF-16, the line broken in two, or a line PowerShell
-    printed after it (a warning) are all read the same."""
+    printed after it (a warning) are all read the same. file=True: the same for the file window (pick_file), whose
+    answer must be a file that is there."""
     import base64
     out = out or b""
     if out[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in out[:64]:
@@ -1084,9 +1085,54 @@ def _picked(code, out):
             folder = base64.b64decode("".join(got), validate=True).decode("utf-8")
         except ValueError:                                # not base64, or not UTF-8 (both are ValueErrors)
             folder = ""
-        if folder and Path(folder).is_dir():
+        if folder and (Path(folder).is_file() if file else Path(folder).is_dir()):
             return folder, ""
     return None, "the folder window did not open"
+
+
+VIDEO_PICKS = ("mov", "mp4", "m4v")       # the videos the reel pages play (reel_page.VIDEO_EXTS; a test holds them equal)
+
+
+def pick_file(prompt, endings=VIDEO_PICKS):
+    """The computer's own "choose a file" window, for ONE file (v33: "Just one video"), showing only files with one
+    of `endings` (letters and digits only). (path, "") when they chose one, (None, "cancelled") when they closed
+    it, (None, why) when the window could not be shown. The file is only named here: nothing is opened or read."""
+    endings = tuple(e for e in endings if isinstance(e, str) and e.isalnum())
+    if no_windows():
+        # inside a test no window is ever shown. STUDIO_PICK_FILE_FOR_TESTS (only a test sets it) is the file the
+        # test "chose"; without it the answer is as if the window was closed.
+        chosen = os.environ.get("STUDIO_PICK_FILE_FOR_TESTS")
+        return (chosen, "") if chosen else (None, "cancelled")
+    try:
+        if MAC:
+            kinds = ", ".join('"%s"' % e for e in endings)
+            script = ('tell application "System Events" to activate\n'
+                      f'set f to choose file with prompt "{prompt}"' + (f" of type {{{kinds}}}" if kinds else "") + "\n"
+                      'POSIX path of f')
+            r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
+            chosen = r.stdout.strip()
+            if r.returncode == 0 and chosen:
+                return chosen, ""
+            return None, "cancelled" if "-128" in (r.stderr or "") else "the file window did not open"
+        if WINDOWS:
+            # unproven on a real PC [check on a PC with a video named "Café “talk” 🌊.mp4"]. The answer comes back
+            # the way pick_folder's does (base64 of its UTF-8 bytes; see there for why).
+            ps = ("Add-Type -AssemblyName System.Windows.Forms; "
+                  "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                  "$d.Title = $env:ASSISTANT_PICK_PROMPT; $d.Filter = $env:ASSISTANT_PICK_FILTER; $d.Multiselect = $false; "
+                  "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+                  "if ($d.ShowDialog($top) -eq 'OK') { "
+                  "Write-Output ('::folder::' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))) "
+                  "} else { Write-Output '::cancelled::' }")
+            stars = ";".join("*." + e for e in endings) or "*.*"
+            env = dict(os.environ, ASSISTANT_PICK_PROMPT=prompt, ASSISTANT_PICK_FILTER=f"Videos ({stars})|{stars}")
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True,
+                               timeout=300, env=env)
+            got, why = _picked(r.returncode, r.stdout, file=True)
+            return got, ("the file window did not open" if why and why != "cancelled" else why)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None, "the file window did not open"
 
 
 # ---------------------------------------------------------------- curl, the same way on both computers

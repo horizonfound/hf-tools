@@ -62,7 +62,9 @@ def skip(what):
 L = H.lines()
 ALL = [t for v in L.values() for t in v]
 LATER = set(L["later"])
-WANT = [t for g, v in L.items() if g != "later" for t in v]
+# (her two "first" lines are never drawn since her v34, Nov 30: the first hello is her two new lines, kept in the code)
+FIRST_OLD = set(L["first"])
+WANT = [t for g, v in L.items() if g not in ("later", "first") for t in v]
 
 # a Monday, a Wednesday, a Friday, a Saturday and a Sunday of the week of Nov 16, 2026
 MON, WED, FRI, SAT, SUN = (datetime(2026, 11, 16, 9, 0), datetime(2026, 11, 18, 14, 0), datetime(2026, 11, 20, 18, 30),
@@ -134,7 +136,6 @@ def check_every_line():
     scenarios = [
         (facts(), MON), (facts(), WED), (facts(), FRI), (facts(), SAT), (facts(), SUN),
         (facts(kind="carousel"), datetime(2026, 11, 18, 12, 30)),
-        (facts(first=True), MON), (facts(name="", first=True), FRI),
     ]
     for f, now in scenarios:
         gs, ls, _ = many(f, now, tries=1500)
@@ -146,6 +147,7 @@ def check_every_line():
     case("every one of her lines can be said, given facts that make it true (%d of %d)" % (len(WANT) - len(missing), len(WANT)),
          not missing, missing)
     case("no 'later' line is ever said", not (said & LATER), sorted(said & LATER))
+    case("her v34: neither of her two older 'first' lines is ever said", not (said & FIRST_OLD), sorted(said & FIRST_OLD))
 
 
 # ---------- when each can show ----------
@@ -174,12 +176,15 @@ def check_when():
         case("%d:00: morningline %s, eveningline %s" % (hr, mo, ev), ("morningline" in g) == mo and ("eveningline" in g) == ev, g)
     # first
     g = {x for _, x, _, _ in H.line_pool(facts(first=True), WED)}
-    case("before any shoot, only the first lines", g == {"first"}, g)
+    case("before any shoot, no line comes from her groups at all (her v34: the hello is her two first lines)", g == set(), g)
+    case("... and nothing is chosen from the pools then", H.choose(facts(first=True), WED, random.Random(1)) is None)
     case("with a shoot, never a first line", "first" not in {x for _, x, _, _ in H.line_pool(facts(), WED)})
     gt = {t for _, t in H.greetings(facts(first=True), WED)}
     case("before any shoot, no greeting says back or again", not [t for t in gt if re.search(r"\b(back|again)\b", t)] and gt, gt)
-    _, ls, _ = many(facts(first=True), WED, tries=300)
-    case("before any shoot, the line said is always a first line", set(ls) <= by["first"], set(ls))
+    reset()
+    said = {(H.pick(now=WED + timedelta(hours=4 * i), rng=random.Random(i), facts=facts(first=True)) or {}).get("line") for i in range(40)}
+    case("before any shoot, the line said is always her v34 line, visit after visit", said == {H.FIRST_LINE}, said)
+    reset()
     # away
     case("away lines only when away", "away" not in {x for _, x, _, _ in H.line_pool(facts(), WED)}
          and "away" in {x for _, x, _, _ in H.line_pool(facts(), WED, away=True)})
@@ -369,40 +374,73 @@ def check_kept():
     reset()
 
 
-# ---------- the very first hello: her one line alone (Nicole, Nov 22) ----------
+# ---------- the first hello: her two lines, for everyone (Nicole's v34, Nov 30, section 1) ----------
 
-ONLY = "Hi! I\u2019m your Assistant, and I\u2019m so glad you\u2019re here."
+HEADING = "Hi! I\u2019m your Assistant."
+UNDER = "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."
+OLD_ONLY = "Hi! I\u2019m your Assistant, and I\u2019m so glad you\u2019re here."
 
 
 def check_first_only():
     t0 = datetime(2026, 11, 18, 14, 0)
-    case("her line for the very first hello is in her file, exactly", ONLY in L["first"] and H.first_only_line() == ONLY, H.first_only_line())
+    case("her two lines are kept in the code, whole, with her curly apostrophes", H.FIRST_HEADING == HEADING and H.FIRST_LINE == UNDER
+         and "'" not in HEADING + UNDER, (H.FIRST_HEADING, H.FIRST_LINE))
+    case("her file still holds her two older first lines (it is hers, byte for byte: nothing was taken out of it)",
+         OLD_ONLY in L["first"] and len(L["first"]) == 2, L["first"])
     for name in ("Nicole", ""):
         reset()
         a = H.pick(now=t0, rng=random.Random(1), facts=facts(name=name, first=True))
-        case("the very first hello (no shoot, never greeted%s): only her line, no greeting over it" % (", a name known" if name else ", no name"),
-             a and a["only"] is True and a["greeting"] == "" and a["greeting_parts"] == [] and a["line"] == ONLY
-             and a["line_parts"] == [{"text": ONLY, "name": False}] and a["group"] == "first", a)
+        case("the first hello (no shoot%s): her heading and her line under it, nothing else" % (", a name known" if name else ", no name"),
+             a and a["only"] is True and a["greeting"] == HEADING and a["greeting_parts"] == [{"text": HEADING, "name": False}]
+             and a["line"] == UNDER and a["line_parts"] == [{"text": UNDER, "name": False}] and a["group"] == "first"
+             and a["greeting_group"] == "first" and not a["kept"], a)
+        case("... the name is in neither line (it is the same for everyone)", "Nicole" not in a["greeting"] + a["line"])
     reset()
     f = facts(first=True)
     a = H.pick(now=t0, rng=random.Random(2), facts=f)
     b = H.pick(now=t0 + timedelta(hours=2), rng=random.Random(3), facts=f)
-    case("... a reload within its 3 hours keeps it, still alone", b["only"] and b["kept"] and b["line"] == ONLY and b["greeting"] == "", b)
+    case("... a reload within its 3 hours keeps it", b["only"] and b["kept"] and b["line"] == UNDER and b["greeting"] == HEADING
+         and b["chosen_at"] == a["chosen_at"], b)
     c = H.pick(now=t0 + timedelta(hours=3, minutes=5), rng=random.Random(4), facts=f)
-    gt = {t for _, t in H.greetings(f, t0)}
-    case("... after that the hello works as before: a greeting and one of her first lines",
-         not c["only"] and c["greeting"] and c["line"] in L["first"] + [t.replace("{name}", "Nicole") for t in L["first"]], c)
+    case("... after its 3 hours, still no shoot: her two lines again, chosen anew (never her older first lines)",
+         c["only"] and not c["kept"] and c["greeting"] == HEADING and c["line"] == UNDER and c["line"] not in L["first"], c)
+    st = H.load_state()
+    case("... her two first lines are never noted as 'said lately' (they are not of the pools)",
+         not (st.get("recent") or {}).get("lines") and not (st.get("recent") or {}).get("greetings"), st.get("recent"))
     reset()
     H.save_state({"last_visit": H._iso(t0 - timedelta(days=1))})
     d = H.pick(now=t0, rng=random.Random(5), facts=facts(first=True))
-    case("greeted on the page before, still no shoot: as before, never the lone line", not d["only"] and d["greeting"], d)
+    case("greeted on the page before, still no shoot: her two lines all the same (every hello before a first shoot)",
+         d["only"] and d["greeting"] == HEADING and d["line"] == UNDER, d)
+    reset()
+    # a hello kept by version 10: her older one line alone. It is not the v34 hello, so it is chosen again at once.
+    H.save_state({"last_visit": H._iso(t0 - timedelta(minutes=5)),
+                  "chosen": {"only": True, "greeting_group": "", "greeting_t": "", "group": "first", "line_t": OLD_ONLY, "slots": {},
+                             "away": False, "at": H._iso(t0 - timedelta(minutes=5))}})
+    k = H.pick(now=t0, rng=random.Random(9), facts=facts(first=True))
+    case("a first hello kept by the version before (one line alone) gives way to her two lines at once",
+         k["only"] and not k["kept"] and k["greeting"] == HEADING and k["line"] == UNDER, k)
     reset()
     e = H.pick(now=t0, rng=random.Random(6), facts=facts())
-    case("a first visit with a shoot already (a backup or a post kit): as before", not e["only"] and e["greeting"] and e["group"] != "first", e)
+    case("a first visit with a shoot already (a backup or a post kit): a greeting and a line of hers, as before",
+         not e["only"] and e["greeting"] and e["group"] != "first" and e["greeting"] != HEADING, e)
     reset()
     H.pick(now=t0, rng=random.Random(7), facts=facts(first=True))
     g = H.pick(now=t0 + timedelta(minutes=30), rng=random.Random(8), facts=facts())
-    case("a first post kit coming in during the first hello's 3 hours: a new hello, as before", not g["only"] and not g["kept"] and g["greeting"], g)
+    case("a first post kit coming in during the first hello's 3 hours: a new hello, as before", not g["only"] and not g["kept"] and g["greeting"]
+         and g["greeting"] != HEADING, g)
+    reset()
+    # the switch, turned round: only the very first visit gets the two lines
+    was = H.FIRST_FOR_EVERY_HELLO
+    H.FIRST_FOR_EVERY_HELLO = False
+    try:
+        a = H.pick(now=t0, rng=random.Random(1), facts=facts(first=True))
+        b = H.pick(now=t0 + timedelta(hours=4), rng=random.Random(2), facts=facts(first=True))
+        case("FIRST_FOR_EVERY_HELLO off: the very first visit gets her two lines, a later one a greeting and a warm line, never her older first lines",
+             a["only"] and a["line"] == UNDER and not b["only"] and b["greeting"] and b["line"] and b["line"] not in L["first"]
+             and "{" not in b["line"], (a, b))
+    finally:
+        H.FIRST_FOR_EVERY_HELLO = was
     reset()
 
 

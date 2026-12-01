@@ -190,9 +190,11 @@ try:
     check("state: her keys, and ours beside them",
           {"ok", "folder", "videos", "working", "rec", "pieces", "zooms", "shots", "captions"} <= set(st)
           and {"rev", "stamp", "short", "coming", "video_state"} <= set(st), sorted(st))
-    check("state: rec holds what her page reads (made, v27: whether this reel was made, never which project), and nothing else of ours",
+    check("state: rec holds what her page reads (made, v27: whether this reel was made, never which project), and of ours only cut_by "
+          "(v33: 'rule' while the cut is the first cut by rule; empty here, where nothing cut this script)",
           set(st["rec"]) == {"words", "sentences", "cut", "video", "status", "step", "problem", "info", "transcribed", "claude_cut",
-                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made"} and st["rec"]["made"] is False
+                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made", "cut_by"} and st["rec"]["made"] is False
+          and st["rec"]["cut_by"] == "" and st["tight"] is False and set(st["circle"]) == {"x", "y", "s"}
           and set(st["rec"]["words"][0]) == {"w", "start", "end"} and st["rec"]["info"] == {"dur": 3.0}, sorted(st["rec"]))
     check("state: videos are {key, name}; the record's video is its name; it is the one the script was made from",
           st["videos"] == [{"key": KEY1, "name": "my talk.mp4"}, {"key": talks[1]["key"], "name": "second take.MOV"}]
@@ -536,9 +538,11 @@ try:
     place_stop("stretches that overlap (her line)", [{"a": 3, "b": 6, "ns": [4], "spot": "full"}, {"a": 6, "b": 7, "ns": [5], "spot": "full"}],
                "6-7 isn't a range of word numbers that follows the one before it")
     place_stop("a stretch past the last word (her line)", [{"a": 3, "b": NW, "ns": [4], "spot": "full"}], f"3-{NW} isn't a range of word numbers that follows the one before it")
-    place_stop("a stretch with no photos (her line)", [{"a": 3, "b": 6, "ns": [], "spot": "full"}], "3-6: each stretch needs photo numbers and a spot (pip, full, center, corner)")
-    place_stop("a spot that isn't one of the four (her line)", [{"a": 3, "b": 6, "ns": [4], "spot": "behind"}], "3-6: each stretch needs photo numbers and a spot (pip, full, center, corner)")
-    place_stop("a video (place takes photos only)", [{"a": 3, "b": 6, "ns": [4], "v": "clip one.mp4", "spot": "full"}], "3-6: place takes photos only, never a video")
+    # her line, with the circle named among the spots since v34 (Nov 30)
+    place_stop("a stretch with no photos (her line)", [{"a": 3, "b": 6, "ns": [], "spot": "full"}], "3-6: each stretch needs photo numbers and a spot (pip, circle, full, center, corner)")
+    place_stop("a spot that isn't one of hers (her line)", [{"a": 3, "b": 6, "ns": [4], "spot": "behind"}], "3-6: each stretch needs photo numbers and a spot (pip, circle, full, center, corner)")
+    # since v33 (Nov 23) place takes a Footage video in place of photos (tests/talking_v34_check.py); never both on one stretch
+    place_stop("photos and a video on one stretch (a stretch is one or the other)", [{"a": 3, "b": 6, "ns": [4], "v": "clip one.mp4", "spot": "full"}], "3-6: a stretch is photos or one video, not both")
     place_stop("a photo number that doesn't exist (ours)", [{"a": 3, "b": 6, "ns": [4, 99], "spot": "full"}], "3-6: photo 99 isn't one of this shoot's photos")
     place_stop("a stretch with no kept word (ours)", [{"a": 0, "b": 2, "ns": [4], "spot": "full"}], "0-2: every word there is cut")
     place_stop("a stretch with no word numbers", [{"ns": [4], "spot": "full"}], "each stretch needs a first word (a) and a last word (b)")

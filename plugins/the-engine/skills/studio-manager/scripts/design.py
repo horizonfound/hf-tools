@@ -165,6 +165,7 @@ import arrange  # noqa: E402
 import kit as kit_mod  # noqa: E402
 import posts  # noqa: E402
 import design_first  # noqa: E402
+import kit_ready  # noqa: E402  (v32: a kit with no numbered list gets one made by the page; no line sends them to the chat)
 
 HOME = arrange.HOME                     # STUDIO_HOME, as every other script resolves it
 TEMPLATES = HOME / "design-templates"
@@ -270,7 +271,6 @@ PAGE_CSP = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-i
 
 # ---------- words a photographer can see (arrange.py's are used where they already say it) ----------
 CANT_FIND = arrange.CANT_FIND
-NOT_READY = arrange.NOT_READY
 CANT_REACH = arrange.CANT_REACH
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 PHOTOS_CHANGED = arrange.PHOTOS_CHANGED
@@ -1253,7 +1253,7 @@ def new_design(kit, state=None, name=None, token=None, copy=None, kind=CAROUSEL,
     Stories come in sets (Nicole's v26): each "+ New set of stories" is a design of its own, like a carousel's."""
     rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
     if not rows or not stamp:
-        return 404, {"ok": False, "words": NOT_READY}
+        return 404, {"ok": False, "words": kit_ready.words(kit)}
     deep = too_deep(kit, kind)              # a PC only: nothing is written into a kit too deep for it
     if deep:
         return 409, {"ok": False, "why": "deep", "words": deep}
@@ -1346,7 +1346,7 @@ def save_from_page(body):
         return 400, {"ok": False, "why": "page", "words": NOT_UNDERSTOOD}
     rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
     if not rows or not stamp:
-        return 404, {"ok": False, "words": NOT_READY}
+        return 404, {"ok": False, "words": kit_ready.words(kit)}
     deep = too_deep(kit, kind)              # a PC only
     if deep:
         return 409, {"ok": False, "why": "deep", "words": deep}
@@ -2428,6 +2428,8 @@ def shoots_for_page(open_kit=None):
             rec = kit_mod.load_rec(k)
         except (OSError, ValueError):
             continue
+        if kit_mod.is_single(rec):
+            continue                    # a single post (v33: one video, no photos) is not a shoot to lay out
         out.append({"kit": k.name, "name": rec.get("name") or k.name, "photos": len(arrange.sheet_rows(k)),
                     "designs": count_worked_on(k), "story_designs": count_worked_on(k, STORIES),
                     "open": open_kit is not None and k.name == open_kit.name})
@@ -2529,9 +2531,15 @@ def _get_page(handler, q):
     kit = arrange.kit_by_name(_one(q, "kit"))
     if kit is None:
         return _send_page(handler, design_page.plain_page(CANT_FIND))
+    # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the designer
+    # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
+    cross = (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+    instead = kit_ready.page_instead(kit, design_page.plain_page, cross_site=cross)
+    if instead is not None:
+        return _send_page(handler, instead)
     st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else None
     if st is None:
-        return _send_page(handler, design_page.plain_page(NOT_READY))
+        return _send_page(handler, design_page.plain_page(kit_ready.words(kit, start=False)))
     to_make = any(not x["have"] and not x["missing"] for x in st["photos"])
     if to_make:
         # a PC without Pillow, or a kit too deep in folders for a PC: said so, as the pickers say it, rather than
@@ -2565,7 +2573,7 @@ def _get_state(handler, q):
         return arrange._send_json(handler, {"ok": False, "why": "deep", "words": deep}, 409)
     st = state_for_page(kit, want if ID.fullmatch(want) else None, kind)
     if st is None:
-        return arrange._send_json(handler, {"ok": False, "words": NOT_READY}, 404)
+        return arrange._send_json(handler, {"ok": False, "words": kit_ready.words(kit)}, 404)
     if want and not ID.fullmatch(want):
         st["fell_back"] = True
     arrange._send_json(handler, st)
@@ -2729,7 +2737,7 @@ def _post_photos(body):
         return 400, {"ok": False, "why": "kind", "words": NOT_UNDERSTOOD}
     before = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
     if not before:
-        return 404, {"ok": False, "words": NOT_READY}
+        return 404, {"ok": False, "words": kit_ready.words(kit)}
     relisted = False
     try:
         import reel_page
@@ -2739,7 +2747,7 @@ def _post_photos(body):
     after = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
     stamp = arrange.sheet_stamp(kit)
     if not after or not stamp:
-        return 404, {"ok": False, "words": NOT_READY}
+        return 404, {"ok": False, "words": kit_ready.words(kit)}
     added = sorted(n for n in after if n not in before)
     kept = all(after.get(n) == name for n, name in before.items())
     out = {"ok": True, "stamp": stamp, "added": len(added), "kept": kept, "relisted": relisted}
@@ -3349,6 +3357,9 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
     listed = arrange.kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if arrange.single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
+        say("STOP: " + arrange.SINGLE_NO_PHOTOS)    # a single post with no photo: nothing to lay out, said plainly
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
