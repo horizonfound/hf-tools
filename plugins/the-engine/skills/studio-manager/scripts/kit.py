@@ -2708,7 +2708,15 @@ def page_for_server(kit):
     first (kit_ready.py: `sheet` below, the one way photos get numbered, in the background), and while that takes
     more than a moment the page is her "Getting your photos ready…", which reloads itself into the real page. A
     kit that can't have a list (no photos yet, its drive unplugged) opens as it always did: this page works
-    without one. Never used by `kit.py page`, which writes the real page or nothing."""
+    without one. Never used by `kit.py page`, which writes the real page or nothing.
+    The standing Single posts kit (Nicole's v35, single_posts.py) is no shoot's post kit: its own page is the Single
+    posts page, so the path at the top of one of its pages ("Single posts post kit") leads there."""
+    try:
+        if load_rec(kit).get("singles") is True:
+            return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta http-equiv='refresh' content='0;url=/single-posts'>"
+                    "<title>Single posts</title></head><body><p><a href='/single-posts'>Single posts</a></p></body></html>"), False
+    except (OSError, ValueError):
+        pass
     try:
         import kit_ready
         instead = kit_ready.page_instead(kit, unreachable_html, opens_without=True)

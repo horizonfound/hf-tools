@@ -409,8 +409,8 @@ def singles():
         except OSError:
             continue
         rec = _json(d / ".kit" / "kit.json")
-        if not is_single(rec):
-            continue
+        if not is_single(rec) or rec.get("singles") is True:
+            continue                    # (the standing Single posts kit of v35, single_posts.py, is no single post itself)
         kind = rec.get("single_as") if rec.get("single_as") in KINDS else "clip"
         made = rec.get("made") if isinstance(rec.get("made"), str) else ""
         out.append({"folder": name, "name": str(rec.get("name") or name), "date": rec.get("date") if isinstance(rec.get("date"), str) else "",

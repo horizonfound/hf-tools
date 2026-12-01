@@ -21,6 +21,7 @@ anything of theirs, and no script writes a Trash of its own.
 
 Not called platform.py on purpose: that name would hide Python's own module from every script here.
 """
+import json
 import os
 import re
 import shutil
@@ -1085,7 +1086,11 @@ def _picked(code, out, file=False):
             folder = base64.b64decode("".join(got), validate=True).decode("utf-8")
         except ValueError:                                # not base64, or not UTF-8 (both are ValueErrors)
             folder = ""
-        if folder and (Path(folder).is_file() if file else Path(folder).is_dir()):
+        if file == "many":                               # pick_files: one file to a line; only files that are there
+            many = [f for f in folder.splitlines() if f and Path(f).is_file()]
+            if many:
+                return many, ""
+        elif folder and (Path(folder).is_file() if file else Path(folder).is_dir()):
             return folder, ""
     return None, "the folder window did not open"
 
@@ -1129,6 +1134,64 @@ def pick_file(prompt, endings=VIDEO_PICKS):
             r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True,
                                timeout=300, env=env)
             got, why = _picked(r.returncode, r.stdout, file=True)
+            return got, ("the file window did not open" if why and why != "cancelled" else why)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None, "the file window did not open"
+
+
+PHOTO_PICKS = ("jpg", "jpeg", "heic", "png", "webp")     # finished photos (posts.PHOTO; a test holds them equal)
+
+
+def pick_files(prompt, endings=PHOTO_PICKS + VIDEO_PICKS):
+    """The computer's own "choose files" window for ANY NUMBER of files (Nicole's v35: "add 1 photo, 10 photos ...
+    just like you would in Lightroom"), showing only files with one of `endings`. (list of paths, "") when they
+    chose some, (None, "cancelled") when they closed it, (None, why) when the window could not be shown. The files
+    are only named here: nothing is opened or read. The paths stay on this computer's side; no page is given one."""
+    endings = tuple(e for e in endings if isinstance(e, str) and e.isalnum())
+    if no_windows():
+        # inside a test no window is ever shown. STUDIO_PICK_FILES_FOR_TESTS (only a test sets it) is a JSON list
+        # of the files the test "chose"; without it the answer is as if the window was closed.
+        chosen = os.environ.get("STUDIO_PICK_FILES_FOR_TESTS")
+        if chosen:
+            try:
+                got = [f for f in json.loads(chosen) if isinstance(f, str) and f]
+            except ValueError:
+                got = []
+            if got:
+                return got, ""
+        return None, "cancelled"
+    try:
+        if MAC:
+            kinds = ", ".join('"%s"' % e for e in endings)
+            script = ('tell application "System Events" to activate\n'
+                      f'set fs to choose file with prompt "{prompt}"' + (f" of type {{{kinds}}}" if kinds else "")
+                      + " with multiple selections allowed\n"
+                      'set out to ""\n'
+                      "repeat with f in fs\n"
+                      "set out to out & POSIX path of f & linefeed\n"
+                      "end repeat\n"
+                      "out")
+            r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+            got = [f for f in (r.stdout or "").splitlines() if f.strip()]
+            if r.returncode == 0 and got:
+                return got, ""
+            return None, "cancelled" if "-128" in (r.stderr or "") else "the file window did not open"
+        if WINDOWS:
+            # unproven on a real PC. The answer comes back the way pick_folder's does (base64 of UTF-8 bytes; see
+            # there for why), every file on a line of its own inside it.
+            ps = ("Add-Type -AssemblyName System.Windows.Forms; "
+                  "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                  "$d.Title = $env:ASSISTANT_PICK_PROMPT; $d.Filter = $env:ASSISTANT_PICK_FILTER; $d.Multiselect = $true; "
+                  "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+                  "if ($d.ShowDialog($top) -eq 'OK') { "
+                  "Write-Output ('::folder::' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($d.FileNames -join \"`n\")))) "
+                  "} else { Write-Output '::cancelled::' }")
+            stars = ";".join("*." + e for e in endings) or "*.*"
+            env = dict(os.environ, ASSISTANT_PICK_PROMPT=prompt, ASSISTANT_PICK_FILTER=f"Photos and videos ({stars})|{stars}")
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True,
+                               timeout=600, env=env)
+            got, why = _picked(r.returncode, r.stdout, file="many")
             return got, ("the file window did not open" if why and why != "cancelled" else why)
     except (OSError, subprocess.SubprocessError):
         pass

@@ -1441,6 +1441,26 @@ def start_as(saved, kind):
         saved["style"] = "first"
 
 
+def _standing(kit_name):
+    """Is this the standing Single posts kit (v35)? Never raises."""
+    try:
+        import single_posts
+        return single_posts.is_standing_name(kit_name)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def version_route(body):
+    """POST /reel-version as a PAGE may ask it. In the standing Single posts kit (v35) every reel is one single post:
+    a reel started, switched to or renamed from a page there would belong to no single post (it would show every
+    single post's photos and never appear on the Single posts page), so it is refused in plain words. Single posts
+    itself opens and renames its reels through version_from_page."""
+    if isinstance(body, dict) and _standing(body.get("kit")):
+        import single_posts
+        return _bad(single_posts.OUR_WORDS["one_piece"], 409)
+    return version_from_page(body)
+
+
 def version_from_page(body):
     """POST /reel-version {kit, op: new | switch | rename, id, name, kind?}: hers (/reel/version). Start a new
     reel, work on another, or rename one. Under the record's lock, written whole with the version before kept;
@@ -1552,6 +1572,9 @@ def state(kit, reel=None):
     on_sheet = {x["n"] for x in rows}
     saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else None
     kinds = kinds_of(rec)
+    own = single_scope(kit, reel or open_reel, rec_kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own photos only
+        photos = [x for x in photos if x["n"] in own["photos"]]
     return {
         "ok": True,
         "short": short_name(kit.name),
@@ -1580,6 +1603,21 @@ def state(kit, reel=None):
         "made": {k: bool(v) for k, v in made_projects(whole, rec_kit).items()},
         "queue": queue_for_page(kit, whole),
     }
+
+
+def single_scope(kit, reel=None, rec_kit=None):
+    """In the standing Single posts kit (v35, single_posts.py: every single post is a reel of its own in ONE post
+    kit) the photos and the videos that belong to the single post whose reel this is: {"photos": numbers,
+    "videos": file names}. None for every other kit, for a reel that is no single post's, and when anything can't
+    be read: then the page draws everything, as it always has. Only what a page DRAWS goes by this; every check of
+    a save still goes by the whole numbered list."""
+    try:
+        if not (rec_kit if rec_kit is not None else kit_mod.load_rec(kit)).get("singles") is True:
+            return None
+        import single_posts
+        return single_posts.scope(kit, "reel", reel or reels.current(load(kit), REEL_FIRST))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _for_page(saved, on_sheet):
@@ -2734,6 +2772,9 @@ def videos_for_page(kit, vids=None, coming=None):
         out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
                     "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
                     "preview": st, "words": words, "strip": strip_for_page(kit, v["key"]) if st == "ready" else []})
+    own = single_scope(kit)
+    if own is not None:                 # the standing Single posts kit (v35): this single post's own videos only
+        out = [x for x in out if x["name"] in own["videos"]]
     out.sort(key=lambda x: ("/" in x["name"], x["name"]))      # the vault: its own videos first, then each shoot's
     return out
 
@@ -4823,7 +4864,7 @@ def handle_post(handler, path, query):
             return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
         route = {"/reel-save": save_from_page, "/reel-make": start_make, "/reel-open": open_music,
                  "/reel-capcut": open_capcut_for_page, "/reel-moment": change_moments,
-                 "/reel-version": version_from_page, "/reel-song-remove": remove_song,
+                 "/reel-version": version_route, "/reel-song-remove": remove_song,
                  "/reel-preview": preview_from_page, "/reel-video": save_video_from_page}.get(path)
         if route is None:
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
@@ -4994,12 +5035,14 @@ REELS_CSS = r"""
 """
 
 
-def reels_bar(w, label="reels_label", which="reels_which", new="reels_new"):
+def reels_bar(w, label="reels_label", which="reels_which", new="reels_new", hide=False):
     """Her "Your reels" bar (v25), as she wrote it: a drop-down of the shoot's reels, + Start a new reel, Rename
     (the name turns into a box with Save and Cancel). The talking reel page draws the same bar with its own
     three lines. Every name is put in by the page's script as text."""
     e = html.escape
-    return ("<div class='reels' id='reels'>"
+    # `hide` (v35): in the standing Single posts kit every reel is a single post of its own, started and opened from
+    # the Single posts page, so the bar is not shown there (its markup stays, for the script that reads it)
+    return ("<div class='reels' id='reels'" + (" style='display:none' aria-hidden='true' data-single='1'" if hide else "") + ">"
             "<label for='verSel'>" + e(w[label]) + "</label>"
             "<select id='verSel' aria-label='" + e(w[which], quote=True) + "'></select>"
             "<button class='btn new' id='verNew' type='button'>" + e(w[new]) + "</button>"
@@ -5798,7 +5841,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
     toq = ("<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>" + e(w["toq_btn"]) + "</button>"
            "<span class='went' id='went2' role='status'></span><div id='qAsk2'></div></div>")
     return (
-        head + reels_bar(w) + toq + "</header>"
+        head + reels_bar(w, hide=_standing(kit_name)) + toq + "</header>"
         + steps +
         "<div class='result' id='result'></div>"
         "</div>"
@@ -5806,6 +5849,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False):
         "<button class='btn main' id='makeBtn' type='button'>" + e(w["make"]) + "</button></div></div>"
         "<div class='lb' id='lb'><img id='lbimg' alt=''></div>"
         "<script type='application/json' id='reelData'>" + _json_for_script(data) + "</script>"
+        "<script src='/box.js'></script>"       # the one box that adds photos anywhere (v35): + Add photos opens it
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
@@ -6032,6 +6076,8 @@ VAULT_PHOTOS_JS = r"""
   }
   function addPhotos(){
     var say = $('vpAddSay');
+    // Nicole's v35: the same box adds to the vault (the Assistant sees this kit is the vault and says so in the box)
+    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(){ R.flush().then(function(){ location.reload(); }); return false; }}); return; }
     say.textContent = W.vp_opening;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.vp_cant_open;
@@ -6980,6 +7026,9 @@ PHOTOS_JS = r"""
     $('showNew').onclick = function(){ $('showNew').disabled = true; R.flush().then(function(){ location.reload(); }); };
   };
   btn.onclick = function(){
+    // Nicole's v35: + Add photos opens the one box that adds photos anywhere (new_kit_box.py), on this post kit;
+    // the page notices the new photos by itself, as before. Without the box (it didn't load): the folder, as before.
+    if (window.open_new_kit_box) { window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ say.textContent = (j && j.words) || ''; return false; }}); return; }
     say.textContent = W.opening_photos;
     R.post('/reel-open', {kit: R.kit, what: 'photos'}).then(function(res){
       say.textContent = (res.j && res.j.words) || W.cant_open_photos;

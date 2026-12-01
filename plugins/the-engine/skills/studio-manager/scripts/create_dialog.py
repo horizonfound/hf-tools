@@ -111,7 +111,13 @@ def listing():
     except (Exception, SystemExit) as e:  # noqa: BLE001  (the shoots still list)
         _log(f"the single posts couldn't be listed ({e.__class__.__name__})")
         singles = []
-    return {"ok": True, "kits": kits, "vault": vault, "singles": singles}
+    try:
+        import single_posts
+        count = single_posts.row_facts()["count"]       # v35: every single post, the standing kit's and version 11's
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the shoots still list)
+        _log(f"the single posts couldn't be counted ({e.__class__.__name__})")
+        count = len(singles)
+    return {"ok": True, "kits": kits, "vault": vault, "singles": singles, "single_posts": count}
 
 
 def handle_get(handler, path, query):

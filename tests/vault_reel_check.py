@@ -983,9 +983,13 @@ def check_photo_page(c, s):
     case("\"zoe sunset\" finds Zoë's photo in it (accents folded)", pfold(c, "Third")["seen"] == [n(T, 2)], pfold(c, "Third"))
     type_in(c, "#vpQ", "")
     # + Add photos, and a photo put in the vault's own Photos folder
+    # Since Nicole's v35 (section 2) + Add photos opens the one box that adds photos like Lightroom, here in the vault's
+    # own words (new_kit_box.py; tests/new_kit_box_check.py holds the box itself).
     c.click("#vpAdd")
-    said = c.wait_for("document.querySelector('#vpAddSay').textContent.length > 0 && document.querySelector('#vpAddSay').textContent.indexOf('Opening') < 0", 10)
-    case("+ Add photos opens the vault's own Photos folder, and says so right beside the button (no window in a test)", bool(said) and no_path(c.text("#vpAddSay")), c.text("#vpAddSay"))
+    said = c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbGo').textContent === 'Add to my vault'", 10)
+    case("+ Add photos opens the box that adds to the vault (v35), with no path anywhere in it", bool(said) and c.text("#nkbT") == "Add to my vault" and no_path(c.text("#nkbPop")), c.text("#nkbT"))
+    c.click("#nkbX")
+    c.wait_for("!document.getElementById('nkbPop').classList.contains('on')", 5)
     src = s.content / H / "Photos" / "beach-002.jpg"
     shutil.copyfile(src, v / "Photos" / "dropped.jpg")
     old = time.time() - 60

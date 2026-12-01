@@ -447,6 +447,14 @@ OUR_WORDS = {
     # Just one video (Nicole's v33, section 1), in Create a reel: everything but its name ("mk_one", hers) is ours.
     # The two kinds: "Talking to camera" is her reel chooser's own card name.
     "mk_one_small": "Pick one video from anywhere on your computer. No shoot or folder needed.",
+    # Nicole's v35 (BOX_V35): + A new shoot and the single post both open the one box that adds photos like Lightroom
+    # (new_kit_box.py). The row's name and the two small lines are cut from her own words (her box's lede, her
+    # Single posts row); "{n} posts" / "1 post" are her row's count.
+    "mk_new_small_box": "Add the finished photos and videos from your shoot. One, ten or all of them.",
+    "mk_single_post": "Single post",
+    "mk_single_post_small": "When you just want to make one post, not a whole post kit",
+    "mk_singles_n": "{n} posts",
+    "mk_singles_1": "1 post",
     "mk_one_ask": "What kind of video is it?",
     "mk_one_talk": "Talking to camera",
     "mk_one_talk_small": "You talk in it. It opens as a talking reel.",
@@ -1347,6 +1355,12 @@ const MK = (function(){
       L.append(a); });
     // the single posts (Just one video made them): in Create a reel only, under their own heading, each straight to its page
     const singles = ((make === 'reel' && list && list.singles) || []).filter(s => !q || String(s.name).toLowerCase().includes(q));
+    if (document.body.dataset.box === '1' && window.open_new_kit_box) {
+      // v35: Single posts is a page of its own; here it is one row that goes there, with how many there are
+      const n = (list && list.single_posts) || 0;
+      if (n && (!q || W.mk_singles.toLowerCase().includes(q))) { const a = row('a', 'one', '\u25B6', W.mk_singles, n === 1 ? W.mk_singles_1 : fill(W.mk_singles_n, {n: many(n)}));
+        a.id = 'mkSinglesRow'; a.setAttribute('href', '/single-posts'); L.append(a); }
+    } else
     if (singles.length) { const lab = el('p', 'mklab', W.mk_singles); lab.id = 'mkSingles'; L.append(lab);
       singles.forEach(s => { const a = row('a', 'one', '\u25B6', s.name, [niceDay(s.date), s.as === 'talking' ? W.mk_single_talk : W.mk_single_clip].filter(Boolean).join(' · '));
         a.setAttribute('href', s.go[s.as]); a.dataset.single = s.folder; L.append(a); }); }
@@ -1362,6 +1376,7 @@ const MK = (function(){
     make = TITLE[kind] ? kind : 'reel'; from = tile || null; asking = null;
     accent($('mkT'), W[TITLE[make]]);
     one = false; $('mkOneAsk').hidden = true; $('mkOne').hidden = make !== 'reel';      // Just one video: a reel only
+    if (document.body.dataset.box === '1' && window.open_new_kit_box) $('mkOne').hidden = make === 'captions';   // v35: a single post can be a carousel or stories too
     $('mkAsk').hidden = true; $('mkTop').hidden = false; $('mkL').hidden = false;
     $('mkF').value = ''; if (!following) { say(''); nameBox(null); }
     $('mkNew').disabled = following;
@@ -1406,8 +1421,21 @@ const MK = (function(){
     if (d && d.state === 'working') { say(d.words); follow(); return; }
     b.disabled = false; say(d && d.cancelled ? '' : ((d && d.words) || W.mk_didnt));     // a closed window changes nothing
   }
-  $('mkNew').onclick = newShoot;
-  $('mkOne').onclick = oneAsk; $('mkOB').onclick = oneBack;
+  // Nicole's v35: + A new shoot, and the single post, open the one box that adds photos like Lightroom (/box.js).
+  // The page stays as it is while that box is up (MK_HOLD), as it does for this one.
+  const BOX = document.body.dataset.box === '1' && !!window.open_new_kit_box;
+  function boxFor(mode){
+    const mk = make; close(); window.MK_HOLD = true;
+    const o = {mode: mode, onClose: () => { window.MK_HOLD = false; }};
+    if (mode === 'kit' && mk !== 'captions') o.make = mk;
+    if (mode === 'single' && (mk === 'carousel' || mk === 'stories')) o.kind = mk;
+    window.open_new_kit_box(o);
+  }
+  if (BOX) { $('mkNew').querySelector('small').textContent = W.mk_new_small_box;
+    $('mkOne').querySelector('b').textContent = W.mk_single_post; $('mkOne').querySelector('small').textContent = W.mk_single_post_small;
+    $('mkOne').querySelector('.im').textContent = '+'; }
+  $('mkNew').onclick = () => (BOX ? boxFor('kit') : newShoot());
+  $('mkOne').onclick = () => (BOX ? boxFor('single') : oneAsk()); $('mkOB').onclick = oneBack;
   $('mkOT').onclick = () => onePick('talking'); $('mkOC').onclick = () => onePick('clip');
   $('mkName').addEventListener('submit', useName);
   $('mkAR').onclick = () => answer('reel');
@@ -1537,6 +1565,18 @@ TILES = (("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"
 TILE_KITS_ITEM = "posts"
 
 
+# Nicole's v35, sections 2 and 3: "+ A new shoot" opens the one box that adds photos like Lightroom, and "Just one
+# video" is a single post made in the same box (new_kit_box.py, single_posts.py). One switch: False puts back
+# version 11's folder window and "Just one video". STUDIO_HOME_BOX_FOR_TESTS=v34 (only a test sets it) does the same
+# for one page server, so the older routes (/make-new, /make-single: still the chat's and still served) keep their
+# own checks.
+BOX_V35 = True
+
+
+def box_v35():
+    return BOX_V35 and os.environ.get("STUDIO_HOME_BOX_FOR_TESTS") != "v34"
+
+
 def make_box():
     """"Create a reel: which shoot?" (her section 4), drawn hidden: the page's script fills its title, its list (from
     /make-list) and its lines, all as text. + A new shoot is always there; Your shoots and the search box only when
@@ -1651,7 +1691,7 @@ def page_html(query="", start=False):
     words.update({"rc_didnt": W("rc_didnt")})
     words.update({k: W(k) for k in list(WORDS) + list(OUR_WORDS) if k.startswith("mk_")})
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}</style></head><body class='home30' data-stamp='{e(fingerprint())}'>"
+            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}</style></head><body class='home30' data-stamp='{e(fingerprint())}' data-box='{1 if box_v35() else 0}'>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}"
             f"<span class='when' id='when'>{e(f['today'])}</span>"
             f"<span class='fold'><button class='lnk' id='folder' data-item='folder' type='button'>{e(W('folder').format(short=brand.short()))}</button><span class='note' role='status'></span></span></div>"
@@ -1659,6 +1699,7 @@ def page_html(query="", start=False):
             f"{hello}{big}{low}"
             f"{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"
+            + ("<script src='/box.js'></script>" if box_v35() else "") +
             f"<script>const W = {_json_for_script(words)};{home_base.JS_SHARED}{HELLO_JS}{SCRIPT}{backup_popup.script()}</script></body></html>")
 
 

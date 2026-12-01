@@ -1987,7 +1987,9 @@ def check_create_tiles():
     print("\nThe four tiles: Create a reel, which shoot? (Nov 21)")
     hello, photos, where = read(SM / "parts" / "hello.md"), read(SM / "parts" / "photos-in.md"), read(SM / "parts" / "where-things-live.md")
     home, ns, cd = read(SCRIPTS / "home.py"), read(SCRIPTS / "new_shoot.py"), read(SCRIPTS / "create_dialog.py")
-    for line in ("Which shoot do you want to make it from?", "Pick the folder with your finished photos", "Mix photos and clips from all your shoots",
+    # (since Nicole's v35 the small line under + A new shoot is cut from her New post kit box's own line: the box adds
+    # photos like Lightroom, so "Pick the folder" is no longer what the row does)
+    for line in ("Which shoot do you want to make it from?", "Add the finished photos and videos from your shoot. One, ten or all of them.", "Mix photos and clips from all your shoots",
                  "Start with a shoot: pick the folder with your finished photos.", "Search your shoots"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
     case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing)",
@@ -1997,7 +1999,10 @@ def check_create_tiles():
     case("hello.md and photos-in.md say + A new shoot copies, never moves, and lands on the page they tapped",
          "copied and checked, never moved" in hello and "not on the post kit" in hello and "the folder they picked is only read" in photos)
     case("photos-in.md's by-hand line is a command new_shoot.py has", '`python3 <scripts>/new_shoot.py make "<folder>"`' in photos and 'add_parser("make"' in ns)
-    case("hello.md's status line is a command new_shoot.py has", "`python3 <scripts>/new_shoot.py status`" in hello and 'add_parser("status"' in ns)
+    # (v35: the home page's + A new shoot opens the New post kit box, so hello.md names that box and its part; the
+    # status command stays new_shoot.py's and photos-in.md's, for a shoot made from the chat)
+    case("hello.md sends + A new shoot to the New post kit box, and photos-in.md keeps new_shoot.py's status line",
+         "`new_kit_box.py`" in hello and "+ New post kit" in hello and "`python3 <scripts>/new_shoot.py status`" in read(SM / "parts" / "photos-in.md") and 'add_parser("status"' in ns)
     case("where-things-live names the log and the job record new_shoot.py writes", ".studio/new-shoots.json" in where and "new-shoot-job.json" in where
          and 'LOG_NAME = "new-shoots.json"' in ns and '"new-shoot-job.json"' in ns)
     case("the routes the page asks are create_dialog.py's", all(r in cd for r in ('"/make-list"', '"/make-new-status"', '"/make-new"', '"/make-vault"')))
@@ -2289,10 +2294,13 @@ def check_v34_review_fixes():
     reel_skill = re.sub(r"\s+", " ", read(SM.parent / "assistant-make-a-reel" / "SKILL.md"))
     core = read(SM / "SKILL.md")
     home, tp, tr, rp, kit = (read(SCRIPTS / n) for n in ("home.py", "talking_page.py", "talking_rec.py", "reel_page.py", "kit.py"))
-    small = re.search(r'"mk_one_small": "([^"]+)"', home).group(1)
-    case("hello.md's description of the Reels box has Just one video (for a brand-new Assistant too) and the Single posts list, in the page's words",
-         "Just one video" in hello and small in hello and "What kind of video is it?" in hello and "**Single posts**" in hello
-         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home)
+    # (Nicole's v35 replaces Just one video with Single posts: the row is "Single post", in her row's own line, in every
+    # one of the three boxes; version 11's row and its words are kept in home.py behind BOX_V35)
+    small = re.search(r'"mk_single_post_small": "([^"]+)"', home).group(1)
+    case("hello.md's description of the boxes has Single post (for a brand-new Assistant too) and the Single posts row, in the page's words",
+         "Single post**" in hello and small in hello and "took the place of v33's Just one video" in hello and "**Single posts**" in hello
+         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home
+         and "$('mkOne').hidden = make === 'captions'" in home and "BOX_V35 = True" in home)
     case("photos-in.md says how to get the single post's page address after one_video.py make (it prints only the tail)",
          "talking_page.py open \"<the name it printed>\"" in photos and "reel_page.py open \"<the name it printed>\"" in photos
          and "which prints the page to show in the pane" not in photos and "Its page: " in read(SCRIPTS / "one_video.py"))
