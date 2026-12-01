@@ -414,11 +414,15 @@ def main():
     check("a still between two whole seconds is the colour of its second", near(c, COLOURS[2]), c)
     # upright: the white block is in the top-left of the picture as stored; turned 90 clockwise it shows top-right
     rs = video.stills(side, [1.5], looks, name="sideways")
-    st = rs["stills"][0]
-    tl, size = colour_at(Path(rs["folder"]) / st["file"], 0.05, 0.05, work)
-    tr, _ = colour_at(Path(rs["folder"]) / st["file"], 0.95, 0.05, work)
+    st = (rs.get("stills") or [{}])[0]
+    if rs.get("ok") and "file" in st:
+        tl, size = colour_at(Path(rs["folder"]) / st["file"], 0.05, 0.05, work)
+        tr, _ = colour_at(Path(rs["folder"]) / st["file"], 0.95, 0.05, work)
+    else:
+        tl = tr = size = None     # the still was not made: say what the helper answered instead of crashing (a slow Mac, Dec 1)
     check("a sideways video's still comes out upright (shown 202x360, its stored top-left corner now top-right)",
-          (st["w"], st["h"]) == (202, 360) and near(tr, (255, 255, 255)) and near(tl, COLOURS[1]), (st, tl, tr, size))
+          tl is not None and (st["w"], st["h"]) == (202, 360) and near(tr, (255, 255, 255)) and near(tl, COLOURS[1]),
+          (rs, st, tl, tr, size))
     ra = video.stills(acc, [4.5], looks, name="Café")
     sa = (ra.get("stills") or [{}])[0]
     c = colour_at(Path(ra["folder"]) / sa["file"], 0.7, 0.7, work)[0] if ra.get("ok") and "file" in sa else None

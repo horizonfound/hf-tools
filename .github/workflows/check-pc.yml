@@ -386,6 +386,11 @@ on:
             "tests/edit_queue_v35_check.py", "tests/backups_v35_check.py", "tests/post_kits_check.py", "tests/vault_points_check.py", "tests/vault_points_fixes_check.py", "tests/new_kit_box_check.py", "tests/new_kit_box_review_check.py", "tests/report_v35_check.py", "tests/file_names_check.py", "tests/v35_whole_check.py", "tests/v12_fixes_check.py", "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
+env:
+  # the memory guard stops the programs a finished test left running (small-copy workers, sips), so no
+  # later step shares the machine with them (Dec 1). Tests' scratch data only.
+  GUARD_STOP_LEFTOVERS: "1"
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -812,6 +817,52 @@ jobs:
       - name: Sample photos for a brand-new Assistant, everything but the page in a browser (only while there is no post kit, names only, her line, counting in nothing, the route by exact name only and never to another website, an empty folder grey)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/home_samples_check.py --no-chrome
+      - name: The talking reel on the Mac's own Python 3.9 (nothing installed; these need nothing)
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/guard_check.py && /usr/bin/python3 tests/talking_engine_check.py && /usr/bin/python3 tests/talking_rec_check.py && /usr/bin/python3 tests/capcut_even.py && /usr/bin/python3 tests/talking_capcut_check.py && /usr/bin/python3 tests/pc_talking.py
+      - name: The words for a post and posting-day reminders on the Mac's own Python 3.9 (nothing installed; they need nothing)
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/words_check.py && /usr/bin/python3 tests/reminders_check.py && /usr/bin/python3 tests/peek_check.py
+      - name: On the Mac's own Python 3.9 with nothing installed (what a photographer's Mac runs; the PC-way checks say SKIP)
+        if: ${{ !cancelled() }}
+        env:
+          ASSISTANT_SMOKE_KEEP: ${{ runner.temp }}/pc-smoke-kept
+        run: /usr/bin/python3 tests/pc_smoke.py
+      - name: The photo pickers' locks and job check on the Mac's own Python 3.9 (the parts that draw photos say SKIP)
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/pc_arrange.py
+      - name: The reel's video helper on the Mac's own Python 3.9 (nothing installed; it needs nothing)
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/video_check.py
+      - name: The carousel designer's own machinery on the Mac's own Python 3.9 (nothing installed; it needs nothing)
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 tests/pc_design.py
+      - name: Every script compiles on the Mac's own Python 3.9
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 -m compileall -q plugins/the-engine/skills tests tools
+      - name: Pack what a failed pc_smoke left behind
+        # One archive, because a Mac's thumbnails have a colon in their names, which an upload refuses (Nov 7).
+        if: ${{ failure() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/pc-smoke-kept" ]; then tar -czf "$RUNNER_TEMP/pc-smoke-kept.tgz" -C "$RUNNER_TEMP" pc-smoke-kept; fi
+      - name: Keep what a failed pc_smoke left behind
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: pc-smoke-mac
+          path: ${{ runner.temp }}/pc-smoke-kept.tgz
+          if-no-files-found: ignore
+          retention-days: 7
+  mac-two:
+    # The second half of the mac job (Dec 1): on a slow day GitHub's Mac ran the whole list 3 to 4 times slower
+    # than usual and one job could not finish inside an hour. Two machines, each with its own hour.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
       - name: The vault as a real post kit whose photo list is references (made once, two shoots' same-named photos as two numbers, numbers that never move, every other post kit unchanged, the readers and the page server by request)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/vault_core_check.py
@@ -896,42 +947,6 @@ jobs:
       - name: Talking reels the PC's way, tried on a Mac (the named gap)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/pc_talking.py
-      - name: The talking reel on the Mac's own Python 3.9 (nothing installed; these need nothing)
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 tests/guard_check.py && /usr/bin/python3 tests/talking_engine_check.py && /usr/bin/python3 tests/talking_rec_check.py && /usr/bin/python3 tests/capcut_even.py && /usr/bin/python3 tests/talking_capcut_check.py && /usr/bin/python3 tests/pc_talking.py
-      - name: The words for a post and posting-day reminders on the Mac's own Python 3.9 (nothing installed; they need nothing)
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 tests/words_check.py && /usr/bin/python3 tests/reminders_check.py && /usr/bin/python3 tests/peek_check.py
-      - name: On the Mac's own Python 3.9 with nothing installed (what a photographer's Mac runs; the PC-way checks say SKIP)
-        if: ${{ !cancelled() }}
-        env:
-          ASSISTANT_SMOKE_KEEP: ${{ runner.temp }}/pc-smoke-kept
-        run: /usr/bin/python3 tests/pc_smoke.py
-      - name: The photo pickers' locks and job check on the Mac's own Python 3.9 (the parts that draw photos say SKIP)
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 tests/pc_arrange.py
-      - name: The reel's video helper on the Mac's own Python 3.9 (nothing installed; it needs nothing)
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 tests/video_check.py
-      - name: The carousel designer's own machinery on the Mac's own Python 3.9 (nothing installed; it needs nothing)
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 tests/pc_design.py
-      - name: Every script compiles on the Mac's own Python 3.9
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 -m compileall -q plugins/the-engine/skills tests tools
-      - name: Pack what a failed pc_smoke left behind
-        # One archive, because a Mac's thumbnails have a colon in their names, which an upload refuses (Nov 7).
-        if: ${{ failure() }}
-        run: |
-          if [ -d "$RUNNER_TEMP/pc-smoke-kept" ]; then tar -czf "$RUNNER_TEMP/pc-smoke-kept.tgz" -C "$RUNNER_TEMP" pc-smoke-kept; fi
-      - name: Keep what a failed pc_smoke left behind
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: pc-smoke-mac
-          path: ${{ runner.temp }}/pc-smoke-kept.tgz
-          if-no-files-found: ignore
-          retention-days: 7
   mac-talking:
     # Turning a talking video into words (Nicole's v23), with the PRETEND transcriber only: the real app is never
     # built or started here, so macOS is never given a reason to ask about Speech Recognition. The clips are 6 seconds

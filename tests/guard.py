@@ -262,6 +262,28 @@ class Tree:
                 pass
 
 
+def stop_leftovers(tree):
+    """After the command itself has ended: stop every program of its tree that is still running, looking again
+    until none is left. Gives back how many were still there when it gave up (0 when all are gone)."""
+    left = 0
+    until = time.time() + 10
+    while time.time() < until:
+        table = look()
+        if table is None:
+            break
+        alive = [p for p in tree.members(table) if p != tree.root]
+        left = len(alive)
+        if not alive:
+            break
+        for pid in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(0.2)
+    return left
+
+
 def not_stopped(left):
     return f" BUT {left} program{'s' if left != 1 else ''} could not be stopped and may still be running." if left else ""
 
@@ -398,6 +420,11 @@ def main(argv):
                f"(not stopped; not watched from here on)." if left else ""))
         for line in commands_of(left_pids):      # named, so a slow machine's leftovers can be read in the log
             say("  still running: " + line)
+        if left_pids and os.environ.get("GUARD_STOP_LEFTOVERS"):
+            # GitHub's checks only (Dec 1): a test's leftovers (small-copy workers, sips) stayed on the machine and
+            # every later step shared it with them. Tests' scratch data only; never set on a photographer's Mac.
+            still = stop_leftovers(tree)
+            say(f"  stopped them (GUARD_STOP_LEFTOVERS){not_stopped(still)}")
         return code_of(returncode)
 
 

@@ -166,7 +166,7 @@ def main():
     os.kill(p.pid, signal.SIGKILL)
     p.wait()
     t_kill = time.time()
-    gone = wait_for(lambda: not alive(kid[0]), 5) if kid else None
+    gone = wait_for(lambda: not alive(kid[0]), 20) if kid else None     # 5 s was too tight for GitHub's slow Mac (Dec 1)
     took = time.time() - t_kill
     time.sleep(1)
     n = len([x for x in os.listdir(orph / "look") if x.endswith(".jpg")]) if (orph / "look").is_dir() else -1
@@ -180,7 +180,7 @@ def main():
     kid = wait_for(lambda: kids(p.pid), 10, 0.002)
     os.kill(p.pid, signal.SIGKILL)
     p.wait()
-    gone = wait_for(lambda: not alive(kid[0]), 5) if kid else None
+    gone = wait_for(lambda: not alive(kid[0]), 20) if kid else None
     check("a copy: its program goes too when its Python is killed, and nothing is under the copy's real name",
           kid and gone and not out.exists(), (kid, gone))
     stale = out.with_name(".preview.part-99999-abcdef.mp4")
@@ -248,7 +248,7 @@ def main():
           (took, md.exists()))
     let_go.set()
     th.join(5)
-    got = wait_for(lambda: md.is_dir() and [x for x in os.listdir(md) if x.endswith(".jpg")], 20, 0.1)
+    got = wait_for(lambda: md.is_dir() and [x for x in os.listdir(md) if x.endswith(".jpg")], 90, 0.1)   # a slow Mac needs more than 20 s
     check("and the card's still is made afterwards, in its turn, by the preview worker", bool(got), got)
 
     # ---- 8. a video still being copied into Footage
@@ -294,7 +294,7 @@ def main():
     check("and with the usual limit it reads the sound", a is not None and how == "afconvert" and len(a) > 70000, how)
 
     # nothing left running
-    check("no video program of this test is still running", not kids(os.getpid()))
+    check("no video program of this test is still running", wait_for(lambda: not kids(os.getpid()), 15, 0.1))
     print(f"\n{RESULTS['PASS']} passed, {RESULTS['FAIL']} failed, {RESULTS['SKIP']} skipped.")
     if RESULTS["FAIL"]:
         print("Kept for a look:", work)
