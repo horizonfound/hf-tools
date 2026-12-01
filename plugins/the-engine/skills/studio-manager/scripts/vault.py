@@ -844,9 +844,12 @@ def rows_by_group(vault_kit):
     return out
 
 
-# ---------- + Add a shoot: a folder's finished photos, copied into the vault's own Photos folder ----------
+# ---------- a folder's finished photos, COPIED into the vault's own Photos folder (`vault.py add --copy`) ----------
 #
-# This is the one place the vault copies a photo, so it is built like posts.py bring (and the backup): only
+# Since v35 (Dec 1) + Add a shoot and `vault.py add` POINT at the files instead (vault_points.py), and this is
+# what `vault.py add "<folder>" --copy` runs: the way every add worked before, kept for someone who wants full
+# copies of a whole folder. The photos it copied in earlier versions are the vault's own photos and stay so.
+# It is built like posts.py bring (and the backup): only
 # finished photos (posts.PHOTO; everything else is named and left where it is), each copied with
 # posts.copy_checked (hashed while written to a partial file, given its name without ever replacing a file, read
 # back and compared). The originals are only ever read. The plan is written to .kit/vault-adds.json BEFORE the
