@@ -159,7 +159,7 @@ def main():
     case("the font list sends the few symbols DM Sans lacks to the Mac's own font, not Lucida Grande or PingFang",
          look.SANS.startswith("'Assistant Sans',-apple-system,BlinkMacSystemFont,") and "'Segoe UI'" in look.SANS)
     case("no slanted DM Sans left on the report or the queue ('Not written yet', 'Next up: <name>')",
-         "font-style:italic" not in report_page.CSS + edit_queue.CSS and "#next em{font-style:normal" in edit_queue.CSS)
+         "font-style:italic" not in report_page.CSS + edit_queue.CSS and ".sub b{color:var(--ink);font-style:normal" in edit_queue.CSS)   # v35: "Next up: <b>name</b>"
     case("the report's footer wordmark fills its band again (11.2vw, up to 144px)",
          ".wordmark{font:600 clamp(40px,11.2vw,144px)/.78 var(--sans)" in report_page.CSS)
     case("the pickers' top bar: the coral BY HORIZON FOUND and pill buttons of every other page, the old by-line on a phone so nothing wraps",
@@ -185,6 +185,8 @@ def main():
          "<link" not in page and not re.search(r"https?://", page) and "<style>" + look.head_css() in page)
     case("the report: no serif anywhere in it", not SERIF.search(sans_only(page)), SERIF.findall(sans_only(page)))
     q = edit_queue.page_html(edit_queue.load())
+    # (v35: the queue page wears the home look. The shared head still comes first, as on the home page; its own
+    # one block of colours and Helvetica follow it: tests/edit_queue_v35_check.py.)
     case("the editing queue page: no link to the internet, the shared look first, no serif",
          "<link" not in q and "fonts.googleapis" not in q and "<style>" + look.head_css() in q and not SERIF.search(sans_only(q)),
          SERIF.findall(sans_only(q)))

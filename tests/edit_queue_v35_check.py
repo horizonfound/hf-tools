@@ -335,6 +335,13 @@ def check_posts(eq, w):
     case("pressed again: it already has a post kit, handed back byte for byte (nothing made twice)",
          code == 0 and ans["state"] == "there" and ans["kit"] == SHOOT_FOLDER and ans["words"] == "%s already has a post kit. Opening it…" % SHOOT
          and (kit / ".kit" / "kit.json").read_bytes() == rec_bytes and sorted(p.name for p in w.content().iterdir() if not p.name.startswith(".")) == [SHOOT_FOLDER], (code, ans))
+    # its post kit under another folder name (the shoot was renamed since, say): found by what its record says
+    moved = w.content() / "Garcia, renamed"
+    kit.rename(moved)
+    code, ans = w.posts(SHOOT)
+    case("its post kit under another name is still its post kit (found by its record): opened, no second one made",
+         code == 0 and ans["state"] == "there" and ans["kit"] == "Garcia, renamed" and not kit.exists() and (moved / ".kit" / "kit.json").read_bytes() == rec_bytes, (code, ans))
+    moved.rename(kit)
     # a post kit of that name made some other way: never re-pointed at another folder
     other = w.content() / "Other kit_06-24-26"
     (other / ".kit").mkdir(parents=True)
