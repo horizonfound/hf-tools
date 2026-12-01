@@ -7,6 +7,12 @@ folder. The page turns it into a script; the assistant cuts the script like an e
 they ask. Nothing here writes a word of theirs: every command prints Nicole's rules again so they are never
 skipped.
 
+Since Nicole's v33 and v34 (Nov 30): the script is CUT BY RULE the moment it is made, by the job itself, with no
+line to copy and nobody asked (first_cut_now; the rule is talking.first_cut); its pauses close by the SOUND
+(measure_quiet in the job, talking.voiced in the arithmetic; "tight" in the record); `place` takes Footage videos
+as well as photos; and a stretch may put them in a CIRCLE (the spot "circle"; look_for_face, circle_for).
+The chat's cut below is now the closer cut on top of the rule's, never a step they have to take.
+
 When they paste "Cut my talking reel for <shoot>":
     python3 talking_rec.py show  "<shoot>"                 the rules, then every word numbered, by sentence
     python3 talking_rec.py cut   "<shoot>" --file cuts.json [--replace]
@@ -21,7 +27,13 @@ for <shoot>": cut first, then this):
         shots.json: {"shots": [{"a": first word, "b": last word, "ns": [photo numbers, flashing in this order],
                                 "spot": "pip" | "full" | "center" | "corner"}, ...]}
 
+        A stretch may be ONE video of the shoot's Footage folder instead of photos (v33):
+                               {"a", "b", "v": the key `photos` prints (or the file's name), "from": seconds, "spot"}
+        and the spot may be "circle" (v34: full screen, them in a circle).
+
     python3 talking_rec.py status "<shoot>"                where this shoot's talking reel stands, in a few lines
+    python3 talking_rec.py listen "<shoot>"                for a reel whose script was made before Nov 30: measure
+                                                           its sound now and close its pauses by it, the edit kept
 
 When they say "set up talking reels" (the page tells them to when a Mac needs it):
     python3 talking_rec.py setup --check                   where turning talking into words stands on this computer:
@@ -55,6 +67,11 @@ the sound removed when the job ends):
                                  each video that was turned into a script. Written once per video, never by a
                                  save from the page, so every save stays small (a 30-minute talk is about 4,500
                                  words).
+                                 Since v34 each video's entry may also hold "quiet" (where its sound is quiet,
+                                 measured once) and "quiet_db" (the line that was used).
+    .kit/talking-faces.json      where the face is in each talking video ([x, y, w, h] as parts of the picture, or
+                                 null), looked for once per video the first time a circle is asked for; the
+                                 version before beside it (talking-faces.prev.json)
     .kit/talking-job.json        the newest job that turned a video into words (its state, which video);
                                  .kit/talking-job.lock is held by that job's process for as long as it lives
     .kit/talking/<key>/preview.mp4   the small copy of a talking video the page plays (540 on its short side),

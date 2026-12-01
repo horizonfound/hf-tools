@@ -37,7 +37,15 @@ Every path stays on this side: the plan is kept in the shoot's hidden folder (.k
 Assistant's own working file, replaced by each make), and no path is ever printed.
 
 NOT YET SEEN IN CAPCUT BY ANYONE (docs/handoff-v24-build-2026-11-12.md, section 5, item 3): the project is
-written the way Nicole read her own CapCut projects; nobody has opened one of these.
+written the way Nicole read her own CapCut projects; nobody has opened one of these. (Three were opened on
+Nov 12; see CLAUDE.md.)
+
+A stretch that is "you in a circle" (her v34, Nov 30): the plan carries which square of the talking video the
+circle shows ("circle", talking_rec.circle_for: the answer the page's preview draws) and CapCut's own Circle mask
+as this computer's CapCut names it ("circle_mask", capcut.circle_mask_resource, by the projects folder written
+to). When there is no mask to write, the reel is made all the same with the small square-cornered copy, and the
+ONE line ends with CIRCLE_SQUARE, which says so and how to make it a circle in CapCut. A CIRCLE IN A PROJECT OF
+OURS HAS NEVER BEEN OPENED IN CAPCUT.
 
 Exit: 0 made (or a dry run) · 2 STOP (nothing was written).
 
