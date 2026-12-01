@@ -566,10 +566,12 @@ def check_browser_vault(c, s):
     shutil.rmtree(s.picked, ignore_errors=True)             # the test's own pretend folder, made by this test
     s.folder("Wedding exports", {"page-01.jpg": pic(s, "p1"), "page-02.jpg": pic(s, "p2"), "page-03.jpg": pic(s, "p3")})
     c.click("#vaultAdd")
-    c.wait_for("document.getElementById('invWent').textContent.indexOf('Copied 3 finished photos into your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
+    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
     c.wait_for("parseInt(document.getElementById('invCount').textContent) === %d && !document.getElementById('vaultAdd').disabled" % (before + 3), 15, tell="document.getElementById('invCount').textContent")
-    case("+ Add a shoot: the line beside the button ends Copied 3 finished photos into your vault. Your originals weren't moved., and the strip's count went up by three",
-         c.js("document.getElementById('invWent').textContent") == "Copied 3 finished photos into your vault. Your originals weren't moved." and all(n in s.own() for n in ("page-01.jpg", "page-02.jpg", "page-03.jpg")))
+    pointed = sorted(x["name"] for x in json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"].values() if x["name"].startswith("page-"))
+    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your vault. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
+         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your vault. They stay where they are: nothing was copied or moved."
+         and pointed == ["page-01.jpg", "page-02.jpg", "page-03.jpg"] and not any(n in s.own() for n in pointed), (c.js("document.getElementById('invWent').textContent"), pointed))
     case("nothing on the page names a place on this computer", not s.no_path(c.js("document.documentElement.outerHTML")), s.no_path(c.js("document.documentElement.outerHTML")))
     # the three cards
     for piece, want in (("reel", "/reel.html"), ("carousel", "/design.html"), ("stories", "/design.html")):
