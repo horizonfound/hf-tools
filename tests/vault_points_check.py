@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The vault points to files, it never copies them (Nicole's v35, section 4; vault_points.py).
 
-    python3 tests/vault_points_check.py [--port 9981] [--work <a folder under /private/tmp>] [--scripts <folder>]
+    python3 tests/vault_points_check.py [--chrome] [--port 9981] [--work <a folder under /private/tmp>] [--scripts <folder>]
 
 On pretend post kits, pretend drives and pretend iCloud placeholders it makes itself (tests/fake_kit.py under
 /private/tmp; a scratch STUDIO_HOME and HOME; STUDIO_DRIVES_FOR_TESTS and STUDIO_CLOUD_FOR_TESTS; a page server of
@@ -594,6 +594,150 @@ def check_routes(s):
     case("vault.py add --copy still copies a folder in, checked, as before v35", code == 0 and "Copied 1 finished photo into your vault." in out and set(s.own()) - set(own) == {"copied-now.jpg"}, (code, out))
 
 
+def check_make(s):
+    group("Make my reel in the vault: the full copy is made then, and only then")
+    V, P, arrange = mods()
+    import http.client
+    v = s.vault()
+    (s.work / "home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft").mkdir(parents=True, exist_ok=True)     # a pretend CapCut
+    src = s.put(s.kahuna / "For a reel", {"m1.jpg": s.pic("m1"), "m2.jpg": s.pic("m2")})
+    P.point(sorted(src.glob("*.jpg")), v)
+    n1, n2 = s.n_pt("m1.jpg"), s.n_pt("m2.jpg")
+    arrange.make_previews(v)
+    VQ = v.name.replace(" ", "%20")
+    s.start()
+    try:
+        def post(path, body):
+            c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=60)
+            c.request("POST", path, body=json.dumps(body).encode(), headers={"Host": "127.0.0.1:%d" % s.port, "Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % s.port})
+            r = c.getresponse()
+            raw = r.read()
+            c.close()
+            try:
+                return r.status, json.loads(raw.decode())
+            except ValueError:
+                return r.status, None
+
+        def make(**more):
+            st = s.http("GET", "/reel-state?kit=" + VQ)[1] or {}
+            body = dict({"kit": v.name, "stamp": st.get("stamp"), "picks": [{"n": n1, "h": ""}, {"n": n2, "h": "+"}, {"n": 1, "h": ""}], "song": "", "vibe": "beat"}, **more)
+            code, j = post("/reel-make", body)
+            jid = ((j or {}).get("job") or {}).get("id")
+            end = time.time() + 180
+            while jid and time.time() < end:
+                job = (s.http("GET", "/reel-job?kit=%s&id=%s" % (VQ, jid))[1] or {}).get("job")
+                if job and job["state"] in ("done", "problem"):
+                    return job
+                time.sleep(0.4)
+            return {"state": "never", "said": (code, j)}
+        own = s.own()
+        job = make(test=True)
+        case("a test run (and the watch step's preview) copies nothing", job.get("state") == "done" and s.own() == own, job)
+        s.unplug()
+        job = make()
+        case("Make my reel with the drive unplugged is stopped with her line, and nothing is made or copied",
+             job.get("state") == "problem" and job.get("problem") == AWAY and s.own() == own, job)
+        s.plug(at="Kahuna remounted")
+        job = make()
+        now = s.own()
+        case("plugged in: the reel is made, and the two pointed photos (only they) got their full copies in the vault's Photos folder, each the original byte for byte",
+             job.get("state") == "done" and set(now) - set(own) == {"m1.jpg", "m2.jpg"} and now["m1.jpg"] == sha(src / "m1.jpg") and now["m2.jpg"] == sha(src / "m2.jpg"), (job, sorted(set(now) - set(own))))
+        try:
+            plan = json.loads((v / ".kit" / "reels" / "reel.json").read_text())["plan"]["photos"]
+            paths = [x["path"] for x in plan]
+        except (OSError, ValueError, KeyError):
+            paths = []
+        case("the reel was made from the vault's own copies, never from the drive", str(v / "Photos" / "m1.jpg") in paths and str(v / "Photos" / "m2.jpg") in paths and not any(str(s.kahuna) in x for x in paths), paths)
+        s.unplug()
+        job = make()
+        case("made again with the drive unplugged: it works, from the copies", job.get("state") == "done" and s.own() == now, job)
+        s.plug(at="Kahuna remounted")
+    finally:
+        s.stop()
+
+
+def check_browser(s):
+    """--chrome: the pages themselves, in a hidden Chrome of the test's own (never a visible window)."""
+    group("in a browser: a preview that can't be used right now")
+    V, P, arrange = mods()
+    import chrome_drive
+    v = s.vault()
+    VQ = v.name.replace(" ", "%20")
+    src = s.put(s.kahuna / "For the pages", {"b1.jpg": s.pic("b1"), "b2.jpg": s.pic("b2")})
+    P.point(sorted(src.glob("*.jpg")), v)
+    n1, n2 = s.n_pt("b1.jpg"), s.n_pt("b2.jpg")
+    arrange.make_previews(v)
+    s.start()
+    url = lambda path: "http://127.0.0.1:%d%s" % (s.port, path)  # noqa: E731
+    try:
+        with chrome_drive.Chrome(work=str(s.work), size=(1280, 1000)) as c:
+            # --- See everything in it
+            c.open(url("/vault.html"))
+            c.wait_for("window.VaultPage && VaultPage.data()", 30)
+            c.click("#tPhotos")
+            tile = "#grid .t[data-n='%d']" % n1
+            c.wait_for("!!document.querySelector(%s)" % json.dumps(tile), 10)
+            c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(tile))
+            c.click(tile)
+            c.wait_for("!document.getElementById('view').hidden", 5)
+            case("See everything in it: a photo the vault points at has her button, Keep a copy, when it is opened", not c.js("document.getElementById('vkeep').hidden") and c.text("#vkeep").strip() == "Keep a copy", c.text("#vkeep"))
+            own = s.own()
+            c.click("#vkeep")
+            c.wait_for("document.getElementById('vkeep').hidden", 30)
+            case("pressed: the line right there says a copy is kept, the button goes, and the copy is in the vault's Photos folder",
+                 c.text("#vnote").strip() == P.OUR_WORDS["kept"] and set(s.own()) - set(own) == {"b1.jpg"}, (c.text("#vnote"), sorted(set(s.own()) - set(own))))
+            c.click("#vx")
+            s.unplug()
+            c.js("VaultPage.reload()")
+            tile2 = "#grid .t[data-n='%d']" % n2
+            c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(tile2), 15)
+            case("unplugged: the other photo's preview is dimmed and wears the drive's name (On Big Kahuna); the one with a copy is not",
+                 c.text(tile2 + " .atl").strip() == "On Big Kahuna" and not c.js("document.querySelector(%s).classList.contains('vaway')" % json.dumps(tile)), c.text(tile2 + " .atl"))
+            c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(tile2))
+            c.click(tile2)
+            c.wait_for("!document.getElementById('view').hidden", 5)
+            case("opened: her line, and no Keep a copy to press", c.text("#vnote").strip() == AWAY and c.js("document.getElementById('vkeep').hidden"), c.text("#vnote"))
+            # --- the vault's reel page, the photos step
+            c.open(url("/reel.html?kit=" + VQ + "&kind=photos"))
+            c.wait_for("window.Reel && Reel.vaultPhotos && Reel.vaultPhotos.look().ready", 60)
+            pick = "#all .pick[data-n='%d']" % n2
+            c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(pick), 20)
+            case("the vault's reel page: the unplugged photo's tile is dimmed with the drive's name on it",
+                 c.js("document.querySelector(%s).dataset.at" % json.dumps(pick)) == "On Big Kahuna" and n2 in c.js("Reel.vaultPhotos.look().away"))
+            before = c.count("#reel .tile")
+            c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(pick))
+            c.click(pick)
+            c.wait_for("Reel.vaultPhotos.look().said !== ''", 10)
+            case("a press on it says her line right over its row, and does not put it in the reel",
+                 c.js("Reel.vaultPhotos.look().said") == AWAY and c.count("#reel .tile") == before
+                 and c.js("(function(){ var m = document.querySelector('#all .vaway-say'), t = document.querySelector(%s); return !!m && m.nextElementSibling === t.parentNode; })()" % json.dumps(pick)),
+                 (c.js("Reel.vaultPhotos.look().said"), c.count("#reel .tile"), before))
+            ok = "#all .pick[data-n='%d']" % n1
+            c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(ok))
+            c.click(ok)
+            c.wait_for("document.querySelectorAll('#reel .tile').length === %d" % (before + 1), 10)
+            case("the photo whose copy is kept is picked like any other", c.count("#reel .tile") == before + 1, c.count("#reel .tile"))
+            s.plug(at="Kahuna remounted")
+            c.click(pick)
+            c.wait_for("!document.querySelector(%s).classList.contains('vaway')" % json.dumps(pick), 20)
+            case("plugged back in and pressed again: the tile is a plain tile again (the page read the states afresh)", n2 not in c.js("Reel.vaultPhotos.look().away"))
+            s.unplug()
+            # --- the carousel designer's tray
+            c.open(url("/design.html?kit=" + VQ))
+            c.wait_for("window.Designer && Designer.st && Designer.vaultTray && Designer.vaultTray.look().ready", 60)
+            th = "#thumbs .th[data-n='%d']" % n2
+            c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(th), 20)
+            blocks = c.js("JSON.stringify(Designer.st.blocks || Designer.S && Designer.S.blocks || [])")
+            c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(th))
+            c.click(th)
+            c.wait_for("Designer.vaultTray.look().said !== ''", 10)
+            case("the carousel designer's tray: the same dimmed tile, and a press says her line instead of putting it on a slide",
+                 c.js("Designer.vaultTray.look().said") == AWAY and c.js("JSON.stringify(Designer.st.blocks || Designer.S && Designer.S.blocks || [])") == blocks, c.js("Designer.vaultTray.look().said"))
+            s.plug(at="Kahuna remounted")
+    finally:
+        s.stop()
+
+
 def check_words(s, scripts):
     group("her words, whole")
     V, P, arrange = mods()
@@ -619,6 +763,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=9981)
     ap.add_argument("--work")
+    ap.add_argument("--chrome", action="store_true", help="also the pages themselves, in a hidden Chrome")
     ap.add_argument("--scripts", help="another copy of the scripts folder to test (for taking a guard out and seeing its check fail)")
     a = ap.parse_args()
     if not Path("/usr/bin/sips").exists():
@@ -662,6 +807,15 @@ def main():
         check_cloud(s)
         check_videos(s)
         check_routes(s)
+        check_make(s)
+        if a.chrome:
+            import chrome_drive
+            if chrome_drive.find_chrome():
+                check_browser(s)
+            else:
+                skip("the pages in a browser: no Chrome on this computer")
+        else:
+            skip("the pages in a browser: run with --chrome (under the one-Chrome-at-a-time lock and tests/guard.py 3000)")
         check_words(s, scripts)
         s.untouched("everything")
     finally:

@@ -3904,7 +3904,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 "way": x.get("way") or ""} for x in rows]
     if kit_mod.is_vault(rec_kit):                 # the vault: each photo is where its own post kit keeps it
         import vault
-        if not preview:
+        if not preview and not ask.get("dry"):
             # v35: what the vault only POINTS at is copied in now that it is used (a checked copy; twice copies
             # nothing). One that can't be used as it is (its drive away, in iCloud, changed, gone) stops the make
             # in plain words, and nothing is made from another file in its place.
