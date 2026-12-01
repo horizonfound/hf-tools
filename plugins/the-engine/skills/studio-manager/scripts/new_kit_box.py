@@ -63,7 +63,9 @@ and any other Host; never a path in an answer):
 
 Commands (the page server runs `job`; the others are for a person or the chat):
     new_kit_box.py job <tray>                    the detached copy of one tray
+    new_kit_box.py new "<name>" <files or folders...> [--for reel|carousel|stories]    the chat's way: a new post kit
     new_kit_box.py add "<post kit>" <files or folders...>     the chat's way: add photos and videos to a post kit
+    new_kit_box.py single <kind> <files...>      the chat's way: a single post (photos | bts | talking | broll | carousel | stories)
     new_kit_box.py finish                        finish any run that was cut off
 """
 import argparse
@@ -1495,21 +1497,9 @@ def script_tag():
 
 # ---------------------------------------------------------------- the chat's way
 
-def cmd_add(kit_words, paths):
-    """new_kit_box.py add "<post kit>" <files or folders...>: the same checked copy, from the chat."""
-    import kit as kit_mod
-    try:
-        kit = kit_mod.find_kit(kit_words)
-    except SystemExit:
-        return 1
-    rec = kit_mod.load_rec(kit)
-    mode = "vault" if kit_mod.is_vault(rec) else "add"
-    if mode == "add":
-        no = add_refusal(kit)
-        if no:
-            say("STOP: " + no)
-            return 1
-    tray = tray_new(mode, kit.name if mode == "add" else None)
+def _tray_from_paths(mode, kit_name, paths):
+    """A tray filled from files and folders named in the chat. (tray, or None when nothing usable was named)."""
+    tray = tray_new(mode, kit_name)
     files, left = [], 0
     for p in paths:
         p = Path(p).expanduser()
@@ -1527,13 +1517,68 @@ def cmd_add(kit_words, paths):
     if not tray["items"]:
         say("STOP: " + OUR_WORDS["none_usable"])
         _clear_tray(tray_dir(tray["id"]))
-        return 1
-    tray["ask"] = {"ticked": [it["id"] for it in tray["items"]], "name": None, "make": None, "kind": None}
+        return None
+    return tray
+
+
+def _run_tray(tray, **ask):
+    tray["ask"] = dict({"ticked": [it["id"] for it in tray["items"]], "name": None, "make": None, "kind": None}, **ask)
     tray_save(tray)
     code = run_job(tray["id"])
     j = job(tray["id"])
+    return code, j
+
+
+def cmd_add(kit_words, paths):
+    """new_kit_box.py add "<post kit>" <files or folders...>: the same checked copy, from the chat."""
+    import kit as kit_mod
+    try:
+        kit = kit_mod.find_kit(kit_words)
+    except SystemExit:
+        return 1
+    rec = kit_mod.load_rec(kit)
+    mode = "vault" if kit_mod.is_vault(rec) else "add"
+    if mode == "add":
+        no = add_refusal(kit)
+        if no:
+            say("STOP: " + no)
+            return 1
+    tray = _tray_from_paths(mode, kit.name if mode == "add" else None, paths)
+    if tray is None:
+        return 1
+    code, j = _run_tray(tray)
     if code == 0:
         say(j["words"])
+    return code
+
+
+def cmd_new(name, paths, make=None):
+    """new_kit_box.py new "<name>" <files or folders...> [--for reel|carousel|stories]: a new post kit, from the chat."""
+    tray = _tray_from_paths("kit", None, paths)
+    if tray is None:
+        return 1
+    code, j = _run_tray(tray, name=name, make=make)
+    if code == 0:
+        say(f"Post kit: {j.get('kit')}. Its page: {j.get('go')}")
+    return code
+
+
+def cmd_single(kind, paths):
+    """new_kit_box.py single <kind> <files...>: a single post, from the chat (Single posts, her v35 section 3)."""
+    if kind == "talking" and this_computer.WINDOWS:
+        say("STOP: " + this_computer.NO_TALKING_PC)
+        return 1
+    tray = _tray_from_paths("single", None, paths)
+    if tray is None:
+        return 1
+    line = needs_line(kind, tray["items"])
+    if line:
+        say("STOP: " + line)
+        _clear_tray(tray_dir(tray["id"]))
+        return 1
+    code, j = _run_tray(tray, kind=kind)
+    if code == 0:
+        say(f"Single post: in \"{j.get('kit')}\". Its page: {j.get('go')}")
     return code
 
 
@@ -1546,6 +1591,13 @@ def main():
     ad = sub.add_parser("add", help="add photos and videos to a post kit (copied and checked, never moved)")
     ad.add_argument("kit")
     ad.add_argument("paths", nargs="+")
+    nw = sub.add_parser("new", help="a new post kit from photos, videos or folders (copied and checked, never moved)")
+    nw.add_argument("name")
+    nw.add_argument("paths", nargs="+")
+    nw.add_argument("--for", dest="make", choices=MAKES, help="the page to name at the end (else the post kit's own)")
+    sg = sub.add_parser("single", help="a single post from a video or a few photos, with no shoot (Single posts)")
+    sg.add_argument("kind", choices=SINGLE_KINDS, help="photos: a reel of just photos; bts: behind the scenes; talking: talking to camera; broll; carousel; stories")
+    sg.add_argument("paths", nargs="+")
     sub.add_parser("finish", help="finish any run that was cut off")
     a = ap.parse_args()
     if a.cmd == "job":
@@ -1555,6 +1607,10 @@ def main():
         return run_job(a.tray)
     if a.cmd == "add":
         return cmd_add(a.kit, a.paths)
+    if a.cmd == "new":
+        return cmd_new(a.name, a.paths, a.make)
+    if a.cmd == "single":
+        return cmd_single(a.kind, a.paths)
     import kit as kit_mod
     HOME.mkdir(parents=True, exist_ok=True)
     with kit_mod._held(LOCK, 5.0) as got:

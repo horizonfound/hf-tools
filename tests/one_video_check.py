@@ -654,6 +654,11 @@ def main():
     base = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="one-video-check-", dir="/private/tmp")).resolve()
     work = base / time.strftime("run-%H%M%S")
     w = v28.World(work, a.port)
+    # Since Nicole's v35 the home page's "+ A new shoot" and "Just one video" open the one box that adds photos like
+    # Lightroom (new_kit_box.py; tests/new_kit_box_check.py holds it). What this test holds is the folder window and
+    # the one-video window they opened before, whose routes are still served and still the chat's: this switch (only
+    # a test sets it) has the page server draw the Create box as version 11 did, so they keep their checks.
+    w.env["STUDIO_HOME_BOX_FOR_TESTS"] = "v34"
     extra = dict(STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_CARD_FOR_TESTS="none", PHOTO_WORDS_PRETEND="none",
                  STUDIO_FOLDERS_FOR_TESTS=str(work / "folders"), STUDIO_TRASH_FOR_TESTS=str(work / "trash"))
     w.env.update(extra)
