@@ -838,7 +838,7 @@ def check_v26_browser(case, work, port, make_kit, Server, post, get_json, run):
             gone = [b["id"] for b in s2["blocks"] if W <= b["x"] + b["w"] / 2 < 2 * W]
             moved = {b["id"]: b["x"] for b in s2["blocks"] if b["x"] >= 2 * W}
             case("v26 browser: the x on story 2 takes out that story and what is on it; the stories after it move up; nothing else changes",
-                 s4["slides"] == 4 and len(gone) == 4 and not any(b["id"] in gone for b in s4["blocks"]) and all(b["x"] == moved[b["id"]] - W for b in s4["blocks"] if b["id"] in moved)
+                 s4["slides"] == 4 and len(gone) == len([f for f in HERS_TEMPLATES[0][4] if W <= f[0] + f[2] / 2 < 2 * W]) and not any(b["id"] in gone for b in s4["blocks"]) and all(b["x"] == moved[b["id"]] - W for b in s4["blocks"] if b["id"] in moved)
                  and [b for b in s4["blocks"] if b["id"] not in moved] == [b for b in s2["blocks"] if b["id"] not in moved and b["id"] not in gone], (s4["slides"], gone))
             case("v26 browser: ... its line names the story", c.text("#slides-line") == "Removed story 2. Undo brings it back.", c.text("#slides-line"))
             # ---- Redo ----

@@ -607,9 +607,8 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
                  g["h"] == HERS["gallery"] and g["sub"] == HERS["subEmpty"] and [x.title() for x in g["secs"]] == [x.title() for x in HERS["secs"]] and set(g["use"]) == {"Add"}, g)
             case("the window (v36, her final order): Start with Blank story, One photo per story, Editorial borders; her ten single stories; then The full story, Collage story, Sneak peek, with her words under them",
                  g["names"] == ["Blank story", "One photo per story", "Editorial borders"] + ["One with a border", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve", "Playful mosaic", "Mood board", "Overlapping collage"] + ["The full story", "Collage story", "Sneak peek"]
-                 and g["subs"][0] == HERS["blankSub"] and g["subs"][1] == "5 stories" and g["subs"][2] == "5 stories · 5 photos"
-                 and g["subs"][3:13] == ["1 story · 1 photo", "1 story · 2 photos", "1 story · 3 photos", "1 story · 4 photos", "1 story · 6 photos", "1 story · 9 photos", "1 story · 12 photos", "1 story · 7 photos", "1 story · 6 photos", "1 story · 6 photos"]
-                 and g["subs"][13:] == ["10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], g)
+                 # (her single stories are small tall cards with no line under the name, as her screenshot 04 has them)
+                 and g["subs"] == [HERS["blankSub"], "5 stories", "5 stories · 5 photos", "10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], g)
             words = J("{title: document.title, eyebrow: document.querySelector('.eyebrow').firstChild.textContent, save: document.getElementById('save-slides').textContent, "
                       "prev: document.getElementById('preview-btn').textContent, count: document.querySelector('#g-slides .lbl').textContent, "
                       "add: document.getElementById('new-design').textContent, nameShown: !document.getElementById('d-name-box').hidden, "

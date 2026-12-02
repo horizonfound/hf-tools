@@ -422,7 +422,10 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                 # five saved colors wrap under the first inside the group, as its own rule says; Undo stays in the row, and the
                 # strip moves down by those swatch lines only, never by a row of tools)
                 case(f"{k} saved brand colors at 1024 px: the slides' row is still one row, Undo in it, and the strip at most two swatch lines lower than with none (four made Undo a row of its own, the strip 38 px lower)",
-                     mk["rows2"] == 1 and mk["undo"]["top"] == base["undo"]["top"] and base["strip"]["top"] <= mk["strip"]["top"] <= base["strip"]["top"] + 48, (mk["rows2"], mk["undo"], mk["strip"]["top"], base["strip"]["top"]))
+                     # (v36: the row is taller by the swatch lines, so Undo, centered in its group, sits lower IN the row: one row
+                     # (rows2), Undo never above where it was and never below the row's bottom; owner question 1 of Lane D)
+                     mk["rows2"] == 1 and base["undo"]["top"] <= mk["undo"]["top"] and mk["undo"]["bottom"] <= mk["tools2"]["bottom"]
+                     and base["strip"]["top"] <= mk["strip"]["top"] <= base["strip"]["top"] + 48, (mk["rows2"], mk["undo"], mk["tools2"], mk["strip"]["top"], base["strip"]["top"]))
                 c.js("Designer.select(null)")
                 c.click("#slides-minus")
                 hit = J(c, "(function(){ var u = document.getElementById('undo').getBoundingClientRect(); var e = document.elementFromPoint(u.left + u.width / 2, u.top + u.height / 2); return [e ? e.id : null, document.getElementById('slides-line').textContent.slice(0, 7)]; })()")
