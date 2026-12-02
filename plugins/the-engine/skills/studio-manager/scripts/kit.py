@@ -1997,7 +1997,7 @@ PREVIEW_STYLE = ".strip img.dprev{width:auto;max-width:100%;height:120px;object-
 # v25, her style lines as she wrote them: one reel's preview on the Reel card (.onereel), each reel's place in the
 # queue (.qreels), and the question box (.nocap: the no-caption question and "Which reel goes in your queue?")
 REELS_STYLE = """.onereel{margin:.7rem 0 0}.onereel .rn{font:600 12.5px/1.2 var(--sans);margin:0 0 .35rem;color:var(--ink)}.onereel .status{margin-top:.35rem}
-/* the no-caption question (Nicole, Nov 12) */
+/* the question box (Nicole, Nov 12): which reel goes in your queue */
 .nocap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(31,36,48,.35)}
 .nocap[hidden]{display:none}
 .nocap .box{background:var(--paper);border-radius:20px;max-width:420px;width:100%;padding:1.5rem 1.4rem 1.2rem;box-shadow:0 20px 60px rgba(31,36,48,.25)}
@@ -2268,7 +2268,7 @@ if (askEl) {
   document.getElementById('nocapClose').addEventListener('click', closeAsk);
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !askEl.hidden) { e.preventDefault(); closeAsk(); } });
 }
-// (The no-caption question of Nov 12, askNoCaption, is gone since v36 section 4: no captions anywhere.)
+// (The Nov 12 question about a piece with no words is gone since v36 section 4: no words anywhere.)
 // Which reel goes in the queue, when the shoot has more than one (Nicole, Nov 12): a button for each reel that is
 // made and not in the queue yet (the button's own list, names as text); no question when only one is left
 function askWhichReel(a, then){
@@ -2279,13 +2279,12 @@ function askWhichReel(a, then){
   if (can.length === 1) { then(can[0].id, !!can[0].nocap); return; }
   askBox(W.which_title, W.which_text, can.map(function(r, i){ return {label: r.name, main: i === 0, fn: function(){ then(r.id, !!r.nocap); }}; }), a);
 }
-// A press on Add to my queue: which reel (a shoot with several), then the caption question (a piece with none),
-// then into the queue
+// A press on Add to my queue: which reel (a shoot with several), then into the queue
 function press(a){
   if (busy) return;
   const piece = a.dataset.add;
   if (!live) { say(piece, W.saved_copy); return; }
-  // v36 section 4 (Nicole, Dec 1): no captions, so the caption question is never asked; the piece goes straight in
+  // v36 section 4 (Nicole, Dec 1): nothing is asked about words; the piece goes straight in
   const then = function(reel){ add(piece, reel); };
   if (a.dataset.multi) askWhichReel(a, then); else then();
 }
@@ -2388,7 +2387,7 @@ document.querySelectorAll('img[data-again]').forEach(function(i){
   i.addEventListener('load', function(){ if (i.naturalWidth) i.classList.remove('wait'); });
   if (i.complete) { if (i.naturalWidth) i.classList.remove('wait'); else again(); }
 });
-// back to this page from the words page, the reel page or a designer: drawn again, so it shows what was just made
+// back to this page from the reel page or a designer: drawn again, so it shows what was just made
 window.addEventListener('pageshow', function(e){ if (e.persisted) location.reload(); });
 
 // The kit, made (Nicole, Nov 17): the first time a kit opens, its photos pile up, fan out and fly in an arc into

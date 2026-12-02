@@ -101,9 +101,12 @@ CRUMBS = r"""
 # One rule for every page that uses this file's styles, and home.HOME_LOOK adds the same one: an input[type=search]
 # gets the glass on the left with room for it. A page that draws its own glass beside its box (the editing queue)
 # marks that input data-nomag. The glass is a line drawing written into the rule, so nothing is loaded from anywhere.
-SEARCH_MAG = ("input[type=search]:not([data-nomag]){background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
-              "width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7080' stroke-width='2.2' stroke-linecap='round'%3E"
-              "%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E\")!important;"
+# Nicole's v36, section 17 (Dec 1): a small magnifying glass at the left of every search box, on every page (BASE),
+# with room for it; a page that draws its own marks the box data-nomag. Hers is an inline SVG; ours is the same glass
+# as a 48 px PNG (its colour #6b7080, her strokes), because an SVG data address has to carry http://www.w3.org and
+# no page of ours names an internet address (every page test holds that). Drawn once, by hand, in plain Python
+# (tools: see the v36 build notes); nothing installed.
+SEARCH_MAG = ("input[type=search]:not([data-nomag]){background-image:url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABVElEQVR42u2ZwRGEIAxFLcESKIESKIX7XrYEOrAES7AESqAES7AEF2dwZochrEJQ4nL4JxXzIAkhdK+36iirawANoAGgD8qshBOjAMCtBitjtQIy7h1eE4C0miNGQ5rdt7cBbLOoEwz3pTFWJGXWFwTjdy25q3HW+Jgxk5X6CuBdyj2LfStLA8SMHw5mG+beRYU46vMLkFl4YgwZwJ14CQANGN9n+G4PQGhsAFnA+F8QEhMglOcxNyMO7BMoABwIWOxyYMiZpLMDs0K1U/JExR6aQJ4vVZRNgTjLBvBnRRUEUIH/ZQGEllUUBBCp7npmwKsBxF8DkHch8kH8iDRKfiMjX0qQL+YeUU6TP9BceaRcSx0przrUbxqptlWSIe5ubGVD1NBaHHMgamnuJkPU1F5PgqjtguM0RI3XRhAEo3RHNlIH8CFIuZAfT6xdszaABvBggA8Q6eaxzQRZQAAAAABJRU5ErkJggg==\")!important;"
               "background-repeat:no-repeat!important;background-position:12px center!important;background-size:16px 16px!important;"
               "padding-left:36px!important}")
 BASE = BASE + CRUMBS + SEARCH_MAG

@@ -58,7 +58,7 @@ A, B = v28.A, v28.B
 # no longer compared with her v29 page; V34_LINE and V34_GONE hold what her v34 says instead.)
 LAYOUT_KEYS = ("s3_n", "s4_n", "s4_p", "s4_go", "s1_n", "s1_p", "s2_n", "s2_p")
 V34_LINE = "Turn your shoot into reels, carousels, and stories."
-V34_TILES = ["Reels", "Carousels", "Stories", "Post kits"]
+V34_TILES = ["Post kits", "Reels", "Carousels", "Stories"]   # v36 section 16 (Nicole, Dec 1): Post kits first
 V34_GONE = ("See all my post kits", "Create your post kits", "captions.")
 GONE_KEYS = ("wf_h", "wf_say", "s1_go", "s2_go", "s3_go")
 GONE_LINES = ("Your workflow", "Start wherever you are", "Back up →", "Open my editing queue →", "Make posts →")
@@ -123,12 +123,12 @@ def check_layout(w, home):
     page = home.page_html()
     marks = ["<section class='hello'", "id='s3'", "id='tiles'", "id='kitsTile'", "id='s4'", "class='also'", "id='s1'", "id='s2'", "class='rc'"]
     order = [page.find(m) for m in marks]
-    case("top to bottom (her v30, v34): the hello, Turn your shoots into posts, the tiles (Post kits the last of them), My posting queue, then Back up a card and My editing queue, the recap card",
+    case("top to bottom (her v30, v34): the hello, Turn your shoots into posts, the tiles (Post kits the first of them since v36), My posting queue, then Back up a card and My editing queue, the recap card",
          -1 not in order and order == sorted(order), dict(zip(marks, order)))
     case("each of those is on the page once", all(page.count(m) == 1 for m in marks), [m for m in marks if page.count(m) != 1])
     case("two pretend post kits are there, the newer one is Katie's", f["kits"] == 2 and f["newest"]["short"] == "Katie Austin Maternity", (f["kits"], f["newest"]))
     big = part(page, "<section id='s3'>", "</section>")
-    case("Turn your shoots into posts: its title, her v34 line, the four tiles (no Captions, Post kits fourth); nothing else (no Newest box: her v30; no button: her v34)",
+    case("Turn your shoots into posts: its title, her v34 line, the four tiles (no Captions; Post kits first since v36); nothing else (no Newest box: her v30; no button: her v34)",
          flat(big) == ["Turn your shoots into posts", V34_LINE] + V34_TILES, flat(big))
     case("... Post kits is a plain link to the post kits screen (where the button went), and a press on it is recorded as posts",
          "<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in big and "<button" not in big and "kitsBtn" not in page
@@ -253,7 +253,7 @@ def check_browser(c, w):
     m = c.js("(() => { const R = %s; return {hello: R('#hello'), s3: R('#s3'), tiles: R('#tiles'), s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), rc: R('#rc'), btn: R('#kitsTile')}; })()" % R)
     tops = [m[k]["t"] for k in ("hello", "s3", "tiles", "s4", "rc")]
     case("on the screen, top to bottom: the hello, Turn your shoots into posts, the tiles, the cards, the recap card (her v34: no button between)", tops == sorted(tops) and len(set(tops)) == len(tops), tops)
-    case("... Post kits is the fourth tile, in the tiles' row, at the right", m["btn"]["t"] == m["tiles"]["t"] and m["btn"]["l"] + m["btn"]["w"] >= m["tiles"]["l"] + m["tiles"]["w"] - 1, (m["btn"], m["tiles"]))
+    case("... Post kits is the first tile (v36 section 16), in the tiles' row, at the left", m["btn"]["t"] == m["tiles"]["t"] and abs(m["btn"]["l"] - m["tiles"]["l"]) <= 1, (m["btn"], m["tiles"]))
     case("My posting queue on the left, Back up a card and My editing queue stacked on the right (her v30)",
          m["s4"]["t"] == m["s1"]["t"] and m["s1"]["l"] >= m["s4"]["l"] + m["s4"]["w"] and m["s2"]["t"] >= m["s1"]["t"] + m["s1"]["h"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1, (m["s4"], m["s1"], m["s2"]))
     sizes = c.js("['#s3 h1', '#s4 .n', '#s1 .n', '#s2 .n'].map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))")

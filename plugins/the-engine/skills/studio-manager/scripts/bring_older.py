@@ -1384,7 +1384,7 @@ def follow_queue(kit, placed, dry=False):
                 except OSError:
                     pass
                 PQ.save(d)
-    except Exception as e:  # noqa: BLE001
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (PQ.load stops the process on a queue file it can't read: here that is one line)
         lines.append(f"(The posting queue couldn't follow the reel just now: {e.__class__.__name__}. "
                      f"Run `bring_older.py follow-queue \"{kit.name}\"` to do it later.)")
     return lines
