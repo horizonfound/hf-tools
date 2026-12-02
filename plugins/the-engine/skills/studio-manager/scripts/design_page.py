@@ -152,7 +152,13 @@ label.hint{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-s
    is a little shorter: the slides' row stays one row with five brand colors saved. Its tooltip and its name for a
    screen reader still say what it is.) */
 @media(min-width:1024px) and (max-width:1179px){#g-view>.lbl{display:none}#view-size{width:44px}}
+/* (v36: Your logo sits beside Brand colors in the slides' row, so from 1024 to 1179 its word is left out too (its + carries
+   the name in its tooltip and for a screen reader), its small pictures are a little smaller, and every group of that row
+   has a little less room at its sides: the row stays one row with four brand colors saved) */
+@media(min-width:1024px) and (max-width:1179px){#g-logo>.lbl{display:none}#g-logo .lg-sw img{height:16px}#g-logo .lg-sw{min-width:20px;max-width:44px}#tools-main .group{padding:3px 4px}#brand-row .hint,#logo-row .hint{white-space:nowrap}}
 @media(max-width:1179px){.d-tools{gap:3px}.group{padding:3px 5px}.group .dz-name{width:180px}.group .tb.dz-strong{max-width:180px}.group .tx-words{width:180px}.group .fp-btn{min-width:140px;max-width:170px}.group input[type=range]{width:68px}#view-size{width:64px}.tb{padding:4px 6px}.sw{width:20px;height:20px}#g-brand .bc-row{gap:4px}#g-brand .bc-sw{width:20px;height:20px}}
+/* (v36: the 44 px slider meant for 1024 to 1179 was written before the 64 px rule above and never applied; it is said again here, after it) */
+@media(min-width:1024px) and (max-width:1179px){#view-size{width:44px}}
 
 .stage{position:sticky;top:0;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px 18px 16px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;box-shadow:0 -6px 0 0 var(--bg),var(--shadow),0 12px 20px -16px rgba(31,36,48,.45)}
 .stripwrap{position:relative;display:inline-block;vertical-align:top}
@@ -376,7 +382,7 @@ def _shell(title, body_attrs, inner, scripts="", crumbs=""):
     back = arrange_page.BACK_HOME.replace("<a class='homelink'", "<a class='homelink' hidden", 1) if crumbs else arrange_page.BACK_HOME
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
+            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + getattr(look, "SEARCH_MAG", "") + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
             "<body class='designer'" + body_attrs + ">"
             "<div class='wrap'><div class='bar'>" + back + crumbs + brand.bar()
             + inner + scripts + "</body></html>")
@@ -410,6 +416,20 @@ def single_part():
     return ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
             "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
             "<script>" + new_kit_box_js.script().replace("</script", "<\\/script") + "</script>")
+
+
+def _library_part(kit_name, kind):
+    """A single post's designer (Nicole's v36, section 13; Lane L's library_page.section_html): the "From your library"
+    section under the photo tray, every shoot as a fold, to tick and add to this post; the photos then join the end of
+    the tray with no reload (Designer.takePhotos). Whatever goes wrong, the page is as it was without it."""
+    try:
+        import library_page
+    except ImportError:
+        return ""
+    try:
+        return library_page.section_html(kit_name, "photos", "stories" if kind == "stories" else "carousel") or ""
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 def page_html(kit_name, kind="carousel", vault=False):
@@ -491,6 +511,8 @@ def page_html(kit_name, kind="carousel", vault=False):
         "</div>"
         + "<p class='hint' id='trayhint'>" + html.escape(U(TRAY_HINT)) + "</p>"
         "<div class='thumbs' id='thumbs'></div></section>"
+        # a single post's "From your library", under the tray (v36, section 13; Lane L's section, whole)
+        + (_library_part(kit_name, kind) if single else "") +
         # The bar at the bottom of the window. Every line Save slides says, its two questions' buttons, and
         # "Open folder" with the answer it brings, are here, beside the button that was pressed.
         # The bar is pinned to the bottom and grows upward, so the three buttons that are always there never

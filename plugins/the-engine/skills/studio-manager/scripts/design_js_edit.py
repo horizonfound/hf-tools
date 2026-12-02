@@ -222,6 +222,7 @@ DESIGN_EDIT_JS = r"""
   function blockName(b){
     var k = slideOf(b);
     if (M.isText(b)) return WORDS.nameText(String(b.text || '').replace(/\s+/g, ' ').trim().slice(0, 60), k);
+    if (M.isLogo(b)) return (D.WORDS.logo ? D.WORDS.logo.name : function(k){ return 'Your logo on ' + (STORY ? 'story ' : 'slide ') + k; })(k);
     return M.isHole(b) ? WORDS.nameHole(k) : WORDS.namePhoto(b.n, k);
   }
   function draw(){

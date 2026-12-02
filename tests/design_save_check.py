@@ -214,8 +214,8 @@ def check_designs_page(case, work):
          and "setTimeout(ok, ms)" in src["DESIGN_SAVE_JS"] and "pvT = setTimeout(pushPreview, ms > 0 ? ms : PV.wait)" in src["DESIGN_SAVE_JS"],
          (src["DESIGN_DESIGNS_JS"].count("setTimeout("), src["DESIGN_SAVE_JS"].count("setTimeout(")))
     d, sv, pt = src["DESIGN_DESIGNS_JS"], src["DESIGN_SAVE_JS"], src["DESIGN_PAINT_JS"]
-    case("drawing: a photo is laid out by the strip's own rule from the loaded picture's own size, and words by the text part's own drawing",
-         "M.layoutImg(b, img.naturalWidth, img.naturalHeight)" in pt and "D.type.drawText(ctx, b, x0, 0)" in pt and pt.count("drawImage(") == 1 and "fillText" not in pt)
+    case("drawing: a photo is laid out by the strip's own rule from the loaded picture's own size, a logo drawn whole inside its box (v36), and words by the text part's own drawing",
+         "M.layoutImg(b, img.naturalWidth, img.naturalHeight)" in pt and "D.type.drawText(ctx, b, x0, 0)" in pt and pt.count("drawImage(") == 2 and "logoPicture(" in pt and "fillText" not in pt)
     # (v24: the post kit's small picture is each slide drawn small by Designer.paint, then set side by side: the one
     # drawImage in the saving script copies a slide the painter has just drawn, canvas to canvas, and nothing else)
     case("drawing: the preview, the gallery, a saved slide and the post kit's small picture are all drawn by Designer.paint (no fillText, and no drawImage on the page's later parts but the one that sets the small slides side by side)",

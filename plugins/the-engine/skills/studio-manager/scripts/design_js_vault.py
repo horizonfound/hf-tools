@@ -142,6 +142,7 @@ __WORDS_FN__
     tiles.forEach(function(t){ var k = home[+t.dataset.n]; (k !== undefined && grids[k] ? grids[k] : rest).appendChild(t); });
     thumbs.textContent = '';
     thumbs.appendChild(frag);
+    mine.hidden = !grids[''].firstChild;          // hers (v36, section 12): with nothing added straight to the vault, no group
     if (rest.firstChild) { thumbs.appendChild(rest); if (++restTries <= 5) setTimeout(load, 800); } else restTries = 0;
     thumbs.classList.remove('vpwait'); thumbs.classList.add('vp');
     wait.hidden = true;
@@ -208,7 +209,7 @@ __WORDS_FN__
       return {ready: !!CAT && thumbs.classList.contains('vp'), only: only, photos: CAT ? CAT.photos.length : 0,
               away: Object.keys(at).map(Number), said: away ? away.said() : '',
               folds: Array.prototype.map.call(thumbs.querySelectorAll('details.vfold'), function(d){
-                return {kit: d.dataset.g, open: d.open, nohit: d.classList.contains('nohit'),
+                return {kit: d.dataset.g, open: d.open, nohit: d.classList.contains('nohit'), hidden: d.hidden,
                         shown: Array.prototype.filter.call(d.querySelectorAll('.th'), function(t){ return !t.classList.contains('off'); }).map(function(t){ return +t.dataset.n; }),
                         all: d.querySelectorAll('.th').length, hit: d.querySelector('.hit') && !d.querySelector('.hit').hidden ? d.querySelector('.hit').textContent : ''};
               })};

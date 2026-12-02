@@ -87,6 +87,8 @@ DESIGN_SAVE_JS = r"""
     },
     stopped: function(i){ return 'Stopped at slide ' + i + '. Nothing was added to your Carousel folder. Press Save slides to try again.'; },
     photo: function(n){ return 'Photo ' + n + ' can’t be read. Is the drive plugged in? Nothing was added to your Carousel folder.'; },
+    // ours (v36): a logo on a slide whose file the Assistant can't find; nothing is saved without it
+    logo: 'Your logo can’t be read right now, so nothing was saved. Take it off the slide, or add it again under Your logo.',
     notSaved: 'Your design couldn’t be saved just now, so no slides were made. Nothing was added to your Carousel folder.',
     cantReach: 'Can’t reach the Assistant right now, so no slides were made. Nothing was added to your Carousel folder. Press Save slides to try again.',
     late: 'Couldn’t reach the Assistant to finish saving. Nothing was lost. Press Save slides again and it will finish.',
@@ -284,7 +286,7 @@ DESIGN_SAVE_JS = r"""
         if (!sent.ok) { say(sent.words || SW.stopped(i)); return; }
       }
     } catch (e) {
-      say(e && e.photo ? SW.photo(e.photo) : SW.stopped(i));
+      say(e && e.photo ? SW.photo(e.photo) : e && e.logo ? SW.logo : SW.stopped(i));
       return;
     } finally {
       stats.peak = sh.peak;
@@ -338,7 +340,7 @@ DESIGN_SAVE_JS = r"""
       sent = await sendSlide(id, token, k, n, blob);
       blob = null;
     } catch (e) {
-      say(SW.stoppedOne(e && e.photo ? SW.photo(e.photo) : SW.stopped(k)));
+      say(SW.stoppedOne(e && e.photo ? SW.photo(e.photo) : e && e.logo ? SW.logo : SW.stopped(k)));
       return;
     } finally {
       D.paint.letGo(sh, null);

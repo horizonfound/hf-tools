@@ -58,6 +58,21 @@ DESIGN_PAINT_JS = r"""
     e.p.then(null, function(){});       // whoever waits for it hears of a failure; nothing is left unheard
     return e.p;
   }
+  // Their logo, loaded once for as long as it is on the shelf. -> a promise of the picture; {logo: id} when it can't be read
+  function logoPicture(sh, id){
+    var key = 'logo:' + id, e = sh.map[key];
+    if (e) return e.p;
+    e = sh.map[key] = {img: new Image(), p: null};
+    sh.count += 1;
+    if (sh.count > sh.peak) sh.peak = sh.count;
+    e.p = new Promise(function(ok, bad){
+      e.img.onload = function(){ if (e.img.naturalWidth > 0) ok(e.img); else { drop(sh, key); bad({logo: id}); } };
+      e.img.onerror = function(){ drop(sh, key); bad({logo: id}); };
+      e.img.src = '/design-logo?id=' + encodeURIComponent(id);
+    });
+    e.p.then(null, function(){});
+    return e.p;
+  }
   function letGo(sh, keep){
     Object.keys(sh.map).forEach(function(k){ if (!(keep && keep[k])) drop(sh, k); });
   }
@@ -72,6 +87,7 @@ DESIGN_PAINT_JS = r"""
   function keys(st, k, out, cap){
     var o = {};
     wanted(P.slideBlocks(st, k), out, cap).forEach(function(w){ o[w.key] = true; });
+    P.slideBlocks(st, k).filter(M.isLogo).forEach(function(b){ o['logo:' + b.logo] = true; });
     return o;
   }
   // How far a block's ink can reach. A frame's is its own box (the photo is cut off at its edge). Words are
@@ -102,6 +118,14 @@ DESIGN_PAINT_JS = r"""
     blocks.forEach(function(b){
       if (M.isText(b)) { if (D.type && o.text !== false) D.type.drawText(ctx, b, x0, 0); return; }
       var x = b.x - x0;
+      if (M.isLogo(b)) {                // their logo (v36): whole, inside its box, see-through parts kept
+        var li = pics['logo:' + b.id];
+        if (li && li.naturalWidth > 0) {
+          var r = Math.min(b.w / li.naturalWidth, b.h / li.naturalHeight), lw = li.naturalWidth * r, lh = li.naturalHeight * r;
+          ctx.drawImage(li, x + (b.w - lw) / 2, b.y + (b.h - lh) / 2, lw, lh);
+        }
+        return;
+      }
       if (b.n == null) {
         if (!o.holes) return;           // an empty frame leaves the background showing
         ctx.save();
@@ -141,6 +165,7 @@ DESIGN_PAINT_JS = r"""
     // the pictures are decided now (a frame's reach is its box); what is drawn is decided again once the fonts
     // are in, because how far words reach depends on the font they are measured in
     var sh = o.shelf || shelf(), want = wanted(reaches(st, x0, width), o.out, o.cap);
+    var lgs = reaches(st, x0, width).filter(M.isLogo);
     var fonts = o.fonts === false || o.text === false || !D.type || !st.blocks.some(M.isText) ? Promise.resolve() : D.type.fonts.ready(st);
     return fonts.then(function(){
       return Promise.all(want.map(function(w){
@@ -148,10 +173,15 @@ DESIGN_PAINT_JS = r"""
         return picture(sh, w.n, w.size).then(null, function(err){ if (o.soft) return null; throw err; });
       }));
     }).then(function(imgs){
+      // the logos it reaches, loaded once each on the shelf; one that can't be read fails the drawing unless soft
+      return Promise.all(lgs.map(function(b){ return logoPicture(sh, b.logo).then(null, function(err){ if (o.soft) return null; throw err; }); }))
+        .then(function(li){ return {imgs: imgs, logos: li}; });
+    }).then(function(got){
       var pics = {};
-      want.forEach(function(w, i){ pics[w.b.id] = imgs[i]; });
+      want.forEach(function(w, i){ pics[w.b.id] = got.imgs[i]; });
+      lgs.forEach(function(b, i){ pics['logo:' + b.id] = got.logos[i]; });
       paint(ctx, st, reaches(st, x0, width), pics, x0, width, o);
-      return want.map(function(w){ return w.key; });
+      return want.map(function(w){ return w.key; }).concat(lgs.map(function(b){ return 'logo:' + b.logo; }));
     });
   }
 

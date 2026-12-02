@@ -1067,13 +1067,26 @@ def check_stories_v26():
     case("stories: the assistant never touches the words (rule 11), also when the note asks for words",
          "**You never touch the words.**" in part and "it never adds, changes or removes a text box, and neither do you" in flat and "The words are yours" in flat
          and "**The words on a story are theirs.**" in part)
-    case("stories: the template words are placeholders the assistant never fills in; My editing queue fills itself from their queue",
-         "are placeholders for them to change: you never fill them in" in flat and "**My editing queue** fills its list by itself from their editing queue" in flat
-         and "If your shoot is on here, your gallery is on its way." in flat and "I can't reach your editing queue right now." in flat
+    case("stories: the template words are placeholders the assistant never fills in; the editing queue fills nothing in the window any more (v36), and its code stays unused",
+         "any words on a story are theirs to write, and you never fill them in" in flat and "nothing in the window fills itself from the editing queue any more" in flat
+         and "fills its list by itself from their editing queue" not in flat
          and 'QUEUE_CLOSING = "If your shoot is on here, your gallery is on its way."' in design and 'QUEUE_CANT = "I can\'t reach your editing queue right now."' in design)
-    case("stories: her four templates, the guides' new name, Redo and the x on a label are in the part; the old name of the tick is gone",
-         all(x in flat for x in ("**Gallery delivered**", "**My editing queue**", "**The full story**", "**Seamless swipe**", "\"Show Instagram's guides\"", "**Redo** sits beside Undo",
-                                 "has a small x that removes that story, even an empty one")) and "Show Instagram's buttons" not in arr)
+    case("stories (v36): the window is laid out like the carousel's, her four sections and their cards named in her order; the retired sets named as gone; the guides' new name, Redo and the x on a label are in the part; the old name of the tick is gone",
+         all(x in flat for x in ("**The window is laid out like the carousel's**", "**Start with**", "**Blank story**", "**One photo per story**", "**Editorial borders**", "**Single stories**",
+                                 "**One with a border**", "**Two up**", "**Three strips**", "**Four**", "**Six**", "**Nine**", "**Twelve**", "**Playful mosaic**", "**Mood board**", "**Overlapping collage**",
+                                 "**Your templates**", "**Starter templates**", "**The full story**", "**Collage story**", "**Sneak peek**",
+                                 "**Gallery delivered, Seamless swipe, Grid to full and My editing queue are no longer offered**", "\"Show Instagram's guides\"", "**Redo** sits beside Undo",
+                                 "has a small x that removes that story, even an empty one")) and "Show Instagram's buttons" not in arr
+         and "four stories for delivery day" not in flat)
+    whole = " ".join(arr.split())          # (v36: the logo and the single post's designer are in the carousel's section, above the stories')
+    case("designer (v36): Your logo is in the part: beside Brand colors, kept once for every shoot, a click puts it on, drawn whole, not a frame, the x keeps the file, our two lines, no chat command",
+         all(x in whole for x in ("**Your logo (Nicole's v36).**", "Beside Brand colors in the slides' row", "`<studio>/brand-logos/`", "up to six", "never written over and never deleted",
+                                 "**a click puts it on the slide**", "about a third of the slide wide", "Your logo. Drag it where you want it, or pull a corner to size it.", "**Put it back**",
+                                 "drawn whole inside its box, never cropped", "it is not a photo frame", "That logo is over 2 MB even made smaller.", "Your logo can't be read right now, so nothing was saved.",
+                                 "there is no chat command for it")))
+    case("designer (v36): the vault's empty Added to my vault group is not drawn; a single post's designer shows its own photos, From your library, and the standing kit's empty design",
+         "with nothing there the group is not drawn" in whole and "**A single post's designer (Nicole's v36, since version 12's Single posts).**" in whole
+         and "**that post's own photos**" in whole and "**From your library** under the tray" in whole and "the one kit allowed an empty numbered list" in whole)
     case("stories: Save stories names a set after the set, and the kit shows the set saved last",
          "named after the set" in flat and "shows the set that was saved last as the stories" in flat)
     case("stories: an open page takes the pick by itself; otherwise open that set by its id", "The open page shows your pick by itself within a few seconds" in flat

@@ -479,6 +479,12 @@ DESIGN_CORE_JS = r"""
   // Assistant's side is not this layout, or when a photo this page knows is gone or has another number: then null, and the
   // caller treats it as the photos having changed (Reload). Returns the new photos, in number order, or null.
   D.takePhotos = function(j){
+    // Given anything but a whole /design-state answer (the library's own answer, say: {ok, added, photos}), the state is
+    // asked for and taken from here -> a promise of the new photos (or null, as below). Lane L's contract (v36).
+    if (!j || !j.design) {
+      if (!D.design) return Promise.resolve(null);
+      return getState(D.design.id).then(function(s){ return D.takePhotos(s); }).then(null, function(){ return null; });
+    }
     if (!D.st || !D.design || D.blocked || !D.save.idle() || !j || !j.ok || !j.design || j.design.id !== D.design.id) return null;
     if (JSON.stringify(M.tidy(j.design.state)) !== JSON.stringify(D.st)) return null;
     var now = {};
