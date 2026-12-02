@@ -286,7 +286,7 @@ def check_job(s):
     code, _, raw = s.http("GET", s.kit_page(D))
     page = raw.decode("utf-8", "replace")
     case("the post kit's page carries the line's place, hidden, and the line to copy with the shoot's own name",
-         code == 200 and "id='pwGetting' role='status' hidden" in page and "Describe my photos for Zoë&#x27;s hill" in page and "id='pwMore' hidden" in page, page[page.find("id='pw'"):][:500])
+         code == 200 and "id='pwGetting' role='status' hidden" in page and "Describe my photos for Zoë&#x27;s hill" in page and re.search(r"id='pwMore'[^>]*\bhidden\b", page) is not None, page[page.find("id='pw'"):][:500])
     seen = wait_done(s, D)
     dones = [d for d, _, _ in seen]
     case("the job runs by itself once the page is opened, and the state says so", any(r for _, _, r in seen), seen[:8])

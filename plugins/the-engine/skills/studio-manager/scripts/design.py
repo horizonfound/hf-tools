@@ -2723,6 +2723,12 @@ def _design_list(kit, designs, open_id=None, kind=CAROUSEL):
              "rev": d["rev"], "open": d["id"] == open_id, "set": done.get(d["id"], (None, None))[1]} for d in designs]
 
 
+OPEN_NOT_A_SHOOT = ("That isn't a shoot to lay out. A single post's carousel or stories opens from the Single posts "
+                    "page (single_posts.py list, then design.py open \"Single posts\" --design <its design id>); a new "
+                    "one is made with + New single post (new_kit_box.py single carousel|stories <photos>). Your "
+                    "library makes nothing itself. Nothing was made.")
+
+
 def not_a_shoot(rec):
     """(v36 fix round) Kits the shoot menu leaves out (section 13): Your library (the old My vault kit: nothing is
     made in it since Dec 1; the older tests' switch keeps it) and the standing Single posts kit (each single post
@@ -3773,6 +3779,12 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
     listed = arrange.kit_by_name(kit.name)
     if listed is None or listed.resolve() != kit.resolve():
         say(f"STOP: \"{kit.name}\" isn't in {posts.CONTENT_NAME}, so the page can't show it.")
+        return 1
+    if did is None and not_a_shoot(kit_mod.load_rec(kit)):
+        # (v36 fix round) the standing Single posts kit (each single post's design is opened by its own id, from the
+        # Single posts page) or Your library (nothing is made in it since Dec 1): a design opened with no id would
+        # be a new one belonging to no single post, filled with other posts' photos
+        say("STOP: " + OPEN_NOT_A_SHOOT)
         return 1
     if arrange.single_without_photos(kit) and not kit_mod.photo_files(kit_mod.photos_dir(kit)):
         say("STOP: " + arrange.SINGLE_NO_PHOTOS)    # a single post with no photo: nothing to lay out, said plainly

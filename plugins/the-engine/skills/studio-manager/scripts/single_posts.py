@@ -743,6 +743,10 @@ def page_for(kit, post, home=None):
     q = quote(Path(home).name, safe="")
     kind = post["kind"]
     if kind in REEL_KINDS:
+        if post.get("reel") and not post.get("home"):
+            # (v36 fix round) the post's own reel named in its address, so the page lands on THIS post even when
+            # another single post was made or opened since (reel_page._standing_page settles on &reel)
+            return f"/reel.html?kit={q}&kind={kind}&reel={quote(str(post['reel']), safe='')}"
         return f"/reel.html?kit={q}&kind={kind}"
     if kind == "talking":
         return f"/talking.html?kit={q}"
@@ -1430,9 +1434,19 @@ def main():
     got = all_posts()
     if not got:
         say("No single posts yet.")
+    # (v36 fix round) each post's id and its piece, for the chat: from-library --post-id, design.py open --design
+    pieces = {}
+    for kit in standing_kits():
+        try:
+            for p in load_posts(kit)["posts"]:
+                ref = next((f"{w} {p[w]}" for w in ("reel", "talk", "design") if p.get(w)), "")
+                pieces[p["id"]] = ref + (" (in the old vault's kit)" if p.get("home") else "")
+        except Trouble:
+            continue
     for p in got:
         files = "" if p["files"] is None else f", {p['files']} file{'s' if p['files'] != 1 else ''}"
-        say(f"{p['name']}  ({p['what']}{files}, {p['date']})")
+        more = f"  [id {p['id']}" + (f" | {pieces[p['id']]}" if pieces.get(p["id"]) else "") + "]" if p["id"] in pieces else ""
+        say(f"{p['name']}  ({p['what']}{files}, {p['date']}){more}")
     return 0
 
 

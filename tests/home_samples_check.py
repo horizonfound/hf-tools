@@ -139,8 +139,10 @@ def check_her_layout(w, d, samples, home):
     """Her v34 section 4: which photo goes where, and her framing, from her samples.json (a copy of the shipped folder)."""
     with v30.Kits(w), Folder(w, d, copy_hers) as f:
         s = samples.for_home()
-        case("her starter photos: 01 header on the hello, 02 to 05 on the four tiles in her order (Reels, Carousels, Stories, Post kits)",
-             s and s["hello"] == HERS[:1] and s["tiles"] == [[n] for n in HERS[1:]], s)
+        # (v36 fix round) the tiles are drawn Post kits first since v36 (section 16); her samples.json still lists them
+        # Reels, Carousels, Stories, Post kits, so each photo is matched to its tile by what the tile is
+        case("her starter photos: 01 header on the hello, 02 to 05 on the tiles they are named for (the page's order: Post kits, Reels, Carousels, Stories)",
+             s and s["hello"] == HERS[:1] and s["tiles"] == [[HERS[4]], [HERS[1]], [HERS[2]], [HERS[3]]], s)
         case("... each with HER framing, number for number (x and y the object-position in %, z the zoom)", s and s["framing"] == HER_FRAMING, s and s["framing"])
         page = home.page_html()
         data = json.loads(v30.part(page, "id='facts'>", "</script>"))["samples"]
@@ -163,7 +165,7 @@ def check_her_layout(w, d, samples, home):
                                                       "05 post kits.jpg": {"x": 10, "y": 20}}))
         b = with_json(bad)
         case("a samples.json that names a path, a file that is not a photo in the folder, or a thing that is no name: those are left out, the rest stand",
-             b and b["hello"] == ["01 header.jpg"] and b["tiles"] == [["02 reels.jpg"], [], ["04 stories.jpg"], []], b)
+             b and b["hello"] == ["01 header.jpg"] and b["tiles"] == [[], ["02 reels.jpg"], [], ["04 stories.jpg"]], b)     # (v36 fix round) in the page's order: Post kits, Reels, Carousels, Stories
         case("... a framing number out of range (or not a number) drops that photo's framing; a missing zoom is 1; a name not in the folder is no framing",
              b and b["framing"] == {"01 header.jpg": HER_FRAMING["01 header.jpg"], "05 post kits.jpg": {"x": 10.0, "y": 20.0, "z": 1.0}}, b and b["framing"])
         for what, obj in (("not JSON", "{nope"), ("a list", "[1, 2]"), ("naming nothing that is there", {"hello": ["x.jpg"], "tiles": [["y.jpg"]]})):
@@ -335,11 +337,14 @@ def check_browser(c, w, d):
             case("her starter photos on the screen: 01 header on the hello, framed as she framed it (50% 18.45%, no zoom)",
                  hh["src"] == "/home-sample?name=01 header.jpg" and hh["pos"] == want(HERS[0])["pos"] and hh["origin"].startswith(want(HERS[0])["pos"]) and hh["tf"] == "scale(1)"
                  and hh["hers"] == "1" and hh["fit"] == "cover" and hh["w"] == 1600, hh)
-            case("... 02 to 05 on Reels, Carousels, Stories, Post kits, in her order",
-                 [(t["word"], t["src"]) for t in fr["tiles"]] == list(zip(["Reels", "Carousels", "Stories", "Post kits"], ["/home-sample?name=" + n for n in HERS[1:]])), fr["tiles"])
+            # (v36 fix round) each photo on the tile it is named for, whatever order the tiles are drawn in
+            named = dict(zip(["Reels", "Carousels", "Stories", "Post kits"], HERS[1:]))
+            case("... 02 to 05 each on the tile it is named for (Reels, Carousels, Stories, Post kits), the tiles in the page's v36 order",
+                 [t["word"] for t in fr["tiles"]] == ["Post kits", "Reels", "Carousels", "Stories"]
+                 and all(t["src"] == "/home-sample?name=" + named.get(t["word"], "?") for t in fr["tiles"]), fr["tiles"])
             case("... each tile with her object-position, the transform-origin at the same point, and her zoom (the Reels tile 1.66: the model is not cut off at the neck)",
-                 all(t["pos"] == want(n)["pos"] and t["origin"].startswith(want(n)["pos"]) and t["tf"] == want(n)["tf"] and t["hers"] == "1" for t, n in zip(fr["tiles"], HERS[1:]))
-                 and fr["tiles"][0]["tf"] == "scale(1.66)", fr["tiles"])
+                 all(t["pos"] == want(named[t["word"]])["pos"] and t["origin"].startswith(want(named[t["word"]])["pos"]) and t["tf"] == want(named[t["word"]])["tf"] and t["hers"] == "1" for t in fr["tiles"] if t["word"] in named)
+                 and [t["tf"] for t in fr["tiles"] if t["word"] == "Reels"] == ["scale(1.66)"], fr["tiles"])
             case("... never the faces guess for them: the faces are not even asked for", not any("home-sample-faces" in u or "kit-faces" in u for u in fr["asked"]), fr["asked"])
             case("... under the first hello's two lines, with her sample line showing, nothing broken",
                  fr["hi"] == ["Hi! I\u2019m your Assistant.", "I\u2019m so glad you\u2019re here. I can\u2019t wait to get started with you."] and fr["note"] and not c.page_errors(), (fr["hi"], c.page_errors()))

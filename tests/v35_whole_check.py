@@ -428,7 +428,9 @@ def chrome_checks(w, work, rec1):
         c.wait_for("!document.querySelector('#nkbPop.on')", 10)
         c.click("#spBtn")
         c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
-        check("+ Single post opens it as her Single post box", "No shoot or folder needed." in c.js("document.getElementById('nkbPop').innerText"))
+        # (v36) her New single post box: 1 · What do you want to make? and 2 · Add your photos and videos
+        _sp = c.js("document.getElementById('nkbPop').innerText")
+        check("+ New single post opens it as her New single post box (v36)", "What do you want to make?" in _sp and "Choose from your library" in _sp)
         c.key("Escape")
         c.js("document.querySelector('#single b').click()")
         c.wait_for("location.pathname === '/single-posts'", 10)

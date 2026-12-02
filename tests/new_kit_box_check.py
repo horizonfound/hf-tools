@@ -652,7 +652,7 @@ def check_singles(w, src):
     r = rec(kit) if kit.is_dir() else {}
     case("... found by its mark, with everything a single post's kit already has", r.get("singles") is True and r.get("single") is True
          and all((kit / d).is_dir() for d in ("Photos", "Footage", "Talking", "Music")), r)
-    case("... the page it opens: the reel page, as Just photos", o1 and o1["job"].get("go") == "/reel.html?kit=Single%20posts&kind=photos", o1 and o1["job"])
+    case("... the page it opens: the reel page, as Just photos", o1 and o1["job"].get("go") == "/reel.html?kit=Single%20posts&kind=photos&reel=v1", o1 and o1["job"])
     c2, o2, s2 = make(w, mode="single", files=[str(src / "clip one.mov")], kind="broll")
     c3, o3, s3 = make(w, mode="single", files=[f[3], f[1]], kind="carousel")
     c4, o4, s4 = make(w, mode="single", files=[f[4]], kind="stories")
@@ -708,7 +708,7 @@ def check_pages_scope(w, kit, raw):
     got = sorted(v["name"] for v in (vids or {}).get("videos", [])) if isinstance(vids, dict) else None
     case("... and only its videos", code == 200 and got == ["talk.mp4"], (code, vids if got is None else got))
     code, d = post(w, "/single-open", {"id": raw["photos"]["id"]})
-    case("POST /single-open: that single post's reel becomes the open one, and its page is named", code == 200 and d.get("ok") and d.get("url") == "/reel.html?kit=Single%20posts&kind=photos", d)
+    case("POST /single-open: that single post's reel becomes the open one, and its page is named", code == 200 and d.get("ok") and d.get("url") == "/reel.html?kit=Single%20posts&kind=photos&reel=" + str(raw["photos"].get("reel")), d)
     code, st = w.get_json("/reel-state?kit=" + quote(kit.name))
     case("... and the page then draws ITS photos, in the order they were added", sorted(x["n"] for x in st.get("photos", [])) == [1, 2, 3]
          and [x["n"] for x in (st.get("saved") or {}).get("picks", [])] == [3, 1, 2], st.get("saved"))

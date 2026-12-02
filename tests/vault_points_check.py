@@ -676,13 +676,17 @@ def check_browser(s):
     P.point(sorted(src.glob("*.jpg")), v)
     n1, n2 = s.n_pt("b1.jpg"), s.n_pt("b2.jpg")
     arrange.make_previews(v)
+    # (v36 fix round) the vault's own reel page and designer below are the v35 pages, which lead to Your library since
+    # v36 (posting_queue.vault_piece_to_library); the tests' switch keeps them for this check, as vault_page_check has
+    s.env = dict(s.env, STUDIO_VAULT_EVERY_FOR_TESTS="1")
     s.start()
     url = lambda path: "http://127.0.0.1:%d%s" % (s.port, path)  # noqa: E731
     try:
         with chrome_drive.Chrome(work=str(s.work), size=(1280, 1000)) as c:
             # --- See everything in it is the library page since v36 (Dec 1); Keep a copy and her "On Big Kahuna" are there
             c.open(url("/library"))
-            c.wait_for("!!document.querySelector('#grid .t')", 30)
+            # (v36 fix round) the library opens on Clips, and this library has none: wait for its counts, then Photos
+            c.wait_for("/[0-9]/.test(document.getElementById('tPhotos').textContent)", 30)
             c.click("#tPhotos")
             tile = "#grid .t[data-n='%d']" % n1
             c.wait_for("!!document.querySelector(%s)" % json.dumps(tile), 10)
@@ -698,7 +702,8 @@ def check_browser(s):
             c.click("#vx")
             s.unplug()
             c.reload()
-            c.wait_for("!!document.querySelector('#grid .t')", 30)
+            # (v36 fix round) the library opens on Clips, and this library has none: wait for its counts, then Photos
+            c.wait_for("/[0-9]/.test(document.getElementById('tPhotos').textContent)", 30)
             c.click("#tPhotos")
             tile2 = "#grid .t[data-n='%d']" % n2
             c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(tile2), 15)

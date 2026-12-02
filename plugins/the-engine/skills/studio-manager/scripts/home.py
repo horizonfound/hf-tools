@@ -405,17 +405,6 @@ WORDS = {
     "mk_stories": "Create your <em>stories</em>",
     "mk_captions": "Write your <em>captions</em>",
     "mk_sub": "Start something new, or pick a post kit.",     # v36 section 16 (Nicole, Dec 1)
->>>>
-<<<<
-OUR_WORDS = {
-    # the last backup, when "every one checked" would not be true of it: no claim is made that was not measured
-====
-OUR_WORDS = {
-    # (v36 fix round) the Create window's line with no post kit yet: hers is "Start something new, or pick a post
-    # kit." (section 16) and there is none to pick; the older "pick the folder with your finished photos" is retired
-    # (section 6: Build a new post kit opens the box, and Create a single post needs no folder)
-    "mk_sub_none": "Start something new.",
-    # the last backup, when "every one checked" would not be true of it: no claim is made that was not measured
     "mk_new": "Build a new post kit",       # v36 section 14 (Nicole, Dec 1): was "A new shoot"
     "mk_new_small": "Pick the folder with your finished photos",
     "mk_one": "Just one video",                 # her v33, section 1: one word in the list, hers to rename
@@ -430,6 +419,10 @@ OUR_WORDS = {
 }
 # Ours, where hers has none. Each is a draft for Dustin and Nicole.
 OUR_WORDS = {
+    # (v36 fix round) the Create window's line with no post kit yet: hers is "Start something new, or pick a post
+    # kit." (section 16) and there is none to pick; the older "pick the folder with your finished photos" is retired
+    # (section 6: Build a new post kit opens the box, and Create a single post needs no folder)
+    "mk_sub_none": "Start something new.",
     # the last backup, when "every one checked" would not be true of it: no claim is made that was not measured
     "n1_last_plain": "{count}",
     "n1_last_sample": "Keep the card: this was a sample",          # the report's own words for a sample backup

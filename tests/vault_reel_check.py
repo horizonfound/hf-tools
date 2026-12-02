@@ -157,6 +157,11 @@ def rp(s):
 class World(core.Run):
     def __init__(self, work, port):
         super().__init__(work, port)
+        # (v36 fix round) the vault's own reel, talking and designer pages lead to Your library since v36 (her
+        # section 13; posting_queue.vault_piece_to_library). This file, and the v36 tests built on its world, drive
+        # those pages (the v29 vault reel, Use it in a reel), so they are kept here; tests/v36_fix_check.py holds the
+        # redirect itself
+        self.env["STUDIO_VAULT_PIECES_FOR_TESTS"] = "1"
         self.store = self.work / "home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft"     # a pretend CapCut
 
     # every other post kit, hashed whole (hidden folders too)

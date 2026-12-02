@@ -354,7 +354,9 @@ def check_standing_pages(w, src):
     q = quote(kit.name)
     # ---- 7: the reel page
     code, d = post(w, "/single-open", {"id": P["photos"]["id"]})
-    c0, page = w.http("GET", "/reel.html?kit=" + q + "&kind=photos")
+    # (v36 fix round) a single post's page is its own address, &reel=<its reel> (single_posts.page_for); the bare kind
+    # address settles there with a 303 (reel_page._standing_page)
+    c0, page = w.http("GET", (d or {}).get("url") or ("/reel.html?kit=" + q + "&kind=photos"))
     case("in the standing kit the reel page does not show the Your reels bar", c0 == 200 and b"id='reels' style='display:none'" in page, c0)
     c1, other = w.http("GET", "/reel.html?kit=" + quote(nb.A) + "&kind=photos")
     case("... every other post kit's reel page shows it as ever", c1 == 200 and b"<div class='reels' id='reels'>" in other, c1)

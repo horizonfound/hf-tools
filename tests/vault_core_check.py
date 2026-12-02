@@ -517,7 +517,8 @@ def check_server(s, nums):
         code, j, _ = s.http("GET", "/home-data")
         case("/home-data's kits leave it out", code == 200 and "My vault" not in [k.get("folder") for k in (j or {}).get("kits") or []] and len(j["kits"]) == 4, (code, str(j)[:200]))
         code, _, raw = s.http("GET", "/content/" + quote("My vault") + "/" + quote("Post kit.html"))
-        case("the vault's post kit page opens like any kit's", code == 200 and b"Carousel" in raw, (code, raw[:200]))
+        # (v36, section 13) the My vault post kit page goes away: its address leads to Your library (posting_queue.to_library)
+        case("the vault's post kit page leads to Your library (v36)", code == 303, (code, raw[:200]))
         # (the home page makes small copies inside the newest shoots' own kits, as it always has: that is those
         # kits' own page at work, not the vault, so nothing is compared after these)
     finally:

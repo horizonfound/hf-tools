@@ -140,6 +140,26 @@ def _num(v, lo, hi):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
 
 
+# (v36 fix round) Her samples.json lists the tiles' photos in the order the tiles had when she wrote it (her v34:
+# Reels, Carousels, Stories, Post kits: "02 reels.jpg" first). Her v36 (section 16) put Post kits first, and her file
+# was not changed, so a photo named for one tile showed on another. Her lists are matched to the tiles by what each
+# tile is, never by position: "tile_order" in her file, when she gives one, says which tile each list is for.
+HER_TILE_ORDER = ("t_reel", "t_carousel", "t_stories", "t_kits")
+PAGE_TILE_ORDER = ("t_kits", "t_reel", "t_carousel", "t_stories")     # home.TILES since v36 (read from it when it can be)
+
+
+def _in_page_order(tiles, given=None):
+    """Her lists (in HER_TILE_ORDER, or the order her file names) put in the order the home page draws its tiles."""
+    order = tuple(given) if (isinstance(given, list) and len(given) == TILES and set(given) == set(HER_TILE_ORDER)) else HER_TILE_ORDER
+    try:
+        import home
+        page = tuple(k for _, k in home.TILES)
+    except Exception:  # noqa: BLE001
+        page = PAGE_TILE_ORDER
+    by = dict(zip(order, tiles))
+    return [list(by.get(k) or []) for k in page]
+
+
 def layout():
     """Her samples.json, checked: {"hello": [names], "tiles": [[names] x TILES], "framing": {name: {x, y, z}}} with
     only names that are photos in the folder right now, or None when there is no such file or it says nothing
@@ -163,6 +183,7 @@ def layout():
     raw = d.get("tiles") if isinstance(d.get("tiles"), list) else []
     tiles = [ok(t)[:TILE_CANDS] for t in raw[:TILES]]
     tiles += [[] for _ in range(TILES - len(tiles))]
+    tiles = _in_page_order(tiles, d.get("tile_order"))
     if not hello and not any(tiles):
         return None
     framing = {}

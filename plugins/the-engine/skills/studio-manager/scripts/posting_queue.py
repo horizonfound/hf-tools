@@ -2530,7 +2530,11 @@ class Handler(SimpleHTTPRequestHandler):
         """(v36 fix round) The designers, the reel page and the talking page of the old My vault post kit: since v36
         (section 13) nothing is made in Your library, so those pages lead there, as the vault's post kit page does
         (to_library; the tests' switch keeps them for the older tests). A piece made in the vault before Dec 1 is a
-        single post now and still opens there (single_posts.vault_page_is_a_post). True when answered."""
+        single post now and still opens there (single_posts.vault_page_is_a_post). True when answered.
+        STUDIO_VAULT_PIECES_FOR_TESTS (tests only) keeps these three pages for the older tests that drive the vault's
+        own reel page (its Use it in a reel door, its clips and photos folds), while the post kit page still leads on."""
+        if os.environ.get("STUDIO_VAULT_PIECES_FOR_TESTS"):
+            return False
         try:
             import arrange
             import single_posts
