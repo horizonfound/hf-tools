@@ -92,6 +92,14 @@ def _is_vault(kit):
         return False
 
 
+def _is_standing(kit):
+    try:
+        import library_page
+        return library_page.is_standing(Path(kit))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
 def _list_file(kit):
     return Path(kit) / ".kit" / "sheet.json"
 
@@ -199,6 +207,18 @@ def look(kit, start=True):
             return {"state": "none", "words": VAULT_NONE}     # the vault's own list, with no photo on it yet
         st = _start(kit) if start else "making"
         return {"state": st, "words": GETTING if st == "making" else FAILED}
+    if _is_standing(kit):
+        # v36 section 13: the standing Single posts kit is the one kit allowed an empty numbered list (its posts take
+        # photos from Your library as they are made). A readable list, empty or not, is ready; none yet is written
+        # empty now (new_kit_box._number, the list's own writer for a single kit) and is ready the moment it is.
+        if reads == "ok":
+            return {"state": "ready", "words": ""}
+        try:
+            import new_kit_box
+            new_kit_box._number(kit, "add")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            arrange.log(f"getting photos ready: the empty list for {kit.name!r} couldn't be written: {e.__class__.__name__}: {str(e)[:160]}")
+        return {"state": "ready", "words": ""} if _list_reads(kit) == "ok" else {"state": "failed", "words": FAILED}
     there = photos_there(kit)
     if there == "none":
         # a single post (v33, one_video.py) is one video and no photos: her line names a shoot's Photos folder,

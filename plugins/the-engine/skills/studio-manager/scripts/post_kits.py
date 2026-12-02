@@ -80,13 +80,14 @@ WORDS = {
     "first_go": "+ Make my first post kit",
     "find": "Find a post kit",
     "count": "{n} post kits, newest first",
-    "v_name": "My vault",
-    "v_small": "Every photo and video from all your shoots, in one place · {n} photos",
-    "v_open": "Open my vault",
+    # v36 section 13 (hers): My vault is Your library; only single posts draw from it
+    "v_name": "Your library",
+    "v_small": "Every photo and clip from every shoot, plus anything you add · {n} photos",
+    "v_open": "Open my library",
     "sp_name": "Single posts",
-    "sp_small": "When you just want to make one post, not a whole post kit",
+    "sp_small": "One reel, carousel or stories without a whole post kit",
     "sp_n": "{n} posts",
-    "sp_add": "+ Single post",
+    "sp_add": "+ New single post",
     "rename": "Rename",
     "archive": "Archive",
     "put_back": "Put it back",
@@ -109,9 +110,9 @@ WORDS = {
 # Ours, where hers has none. Each is a draft for Dustin and Nicole.
 OUR_WORDS = {
     "count_one": "1 post kit, newest first",
-    "v_small_one": "Every photo and video from all your shoots, in one place · 1 photo",
-    "v_opening": "Opening your vault…",
-    "v_cant": "Your vault couldn't be opened just now. Try again in a moment.",
+    "v_small_one": "Every photo and clip from every shoot, plus anything you add · 1 photo",   # her v_small, for one (v36)
+    "v_opening": "Opening your library…",                                                      # v36: the vault is Your library
+    "v_cant": "Your library couldn't be opened just now. Try again in a moment.",
     "sp_one": "1 post",
     "loading": "Loading…",
     "cant": "I can't reach your post kits right now.",
@@ -159,6 +160,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .what{margin:14px 0 0;max-width:620px;background:var(--paper);padding:14px 16px;font-size:14px}
 .what b{display:block;margin-bottom:2px}
 .tools{display:flex;gap:10px;align-items:center;margin:22px 0 14px}
+#vault{margin-top:22px}
 .find{flex:1;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid var(--edge);background:#fff;border-radius:0}
 .find:focus{outline:0;border-color:var(--ink)}
 .count{margin-left:auto;font-size:13px;color:var(--ink-2)}
@@ -416,9 +418,8 @@ def page_html():
         f"<div class='step'><i>1</i><div><b>{e(W('first_1'))}</b><small>{e(W('first_1s'))}</small></div></div>"
         f"<div class='step'><i>2</i><div><b>{e(W('first_2'))}</b><small>{e(W('first_2s'))}</small></div></div></div>"
         f"<button class='new' type='button' id='firstBtn'>{e(W('first_go'))}</button></div>"
-        f"<div class='tools'><input class='find' id='find' type='search' placeholder='{e(W('find'), quote=True)}' aria-label='{e(W('find'), quote=True)}'>"
-        f"<span class='count' id='count'></span></div>"
-        # My vault, then Single posts: two matching rows, the two buttons the same size and lined up
+        # Your library, then Single posts (v36 section 13): two cards above the shoots, the two buttons the same size
+        # and lined up; the search and the count belong to the post kits under them
         f"<div class='rowc' id='vault' tabindex='0' role='link' hidden><div class='ims' id='vIms'></div>"
         f"<div><b>{e(W('v_name'))}</b><small id='vSmall'></small></div>"
         f"<button class='go' type='button' id='vGo'>{e(W('v_open'))}</button></div><p class='rowsaid' id='vSay' role='status'></p>"
@@ -426,6 +427,8 @@ def page_html():
         f"<div><b>{e(W('sp_name'))}</b><small id='spSmall'>{e(W('sp_small'))}</small></div>"
         f"<button class='go' type='button' id='spBtn'>{e(W('sp_add'))}</button></div>"
         f"<p class='rowsaid' id='spSay' role='status'></p>"
+        f"<div class='tools'><input class='find' id='find' type='search' placeholder='{e(W('find'), quote=True)}' aria-label='{e(W('find'), quote=True)}'>"
+        f"<span class='count' id='count'></span></div>"
         f"<div class='grid' id='grid'><p>{e(W('loading'))}</p></div><div class='more-box' id='olderBox'></div>"
         f"<div class='archived'><button class='lnk' type='button' id='archBtn' aria-expanded='false' aria-controls='arch'>{e(W('see_arch').format(n=0))}</button>"
         f"<div class='grid archlist' id='arch' hidden></div></div>"
@@ -572,6 +575,13 @@ def singles_row():
 def data():
     """What /post-kits-data answers. Each part fails soft."""
     out = {"ok": True, "kits": [], "vault": None, "singles": {"count": 0, "pics": []}, "stamp": ""}
+    try:
+        # v36 section 13: the old vault's reels, talking reels and designs are single posts now (single_posts.bring_vault);
+        # once, from the first look at this page after the update, planned and logged first, nothing moved
+        import single_posts
+        single_posts.bring_vault_if_needed()
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
     try:
         out["kits"] = kits()
     except (Exception, SystemExit) as e:  # noqa: BLE001

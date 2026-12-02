@@ -351,7 +351,7 @@ def handle_post(handler, path, query):
                 return _send(handler, {"ok": False, "words": str(t)})
             if made:
                 _log(f"made the vault ({v.name})")
-            return _send(handler, {"ok": True, "url": page_address(v), "made": made})
+            return _send(handler, {"ok": True, "url": "/library", "made": made})   # v36 section 13: My vault is Your library now (library_page)
 
         v = vault.find()
         if v is None:
@@ -535,7 +535,8 @@ function words(){
 function shootOf(kit){ for (var i = 0; i < DATA.shoots.length; i++) if (DATA.shoots[i].kit === kit) return DATA.shoots[i]; return {kit: kit, name: kit, date: ''}; }
 function shown(){
   var ws = words(), list = kind === 'clips' ? DATA.clips : DATA.photos;
-  return list.filter(function(it){ return (only === null || it.kit === only) && ws.every(function(w){ return it.text.indexOf(w) > -1; }); });
+  // v36 section 8: a smile word (laugh, smile, happy, grin, joy) also finds a photo tagged "smiling" (vault.SMILE_WORDS)
+  return list.filter(function(it){ return (only === null || it.kit === only) && ws.every(function(w){ return it.text.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && it.text.indexOf('smiling') > -1); }); });
 }
 function mmss(len){ var s = Math.max(1, Math.round(len)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function stillUrl(c){ return '/reel-vault-still?' + q() + '&from=' + encodeURIComponent(c.kit) + '&id=' + encodeURIComponent(c.cid); }
@@ -908,7 +909,12 @@ def handle_every_get(handler, path, query):
     q = parse_qs(query or "", keep_blank_values=True)
     v = vault.find()
     if path == "/vault.html":
-        return arrange._send_page(handler, every_html(v))
+        # v36 section 13: My vault is Your library now; the old address goes there (every_html still answers by name)
+        handler.send_response(302)
+        handler.send_header("Location", "/library")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return None
     if v is None:
         if path == "/vault-out-photo":
             return handler.send_error(404)
