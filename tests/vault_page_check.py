@@ -231,7 +231,7 @@ def check_open_guard(s):
         code, j = s.post(path, origin="http://evil.example")
         case(f"{path} from another Origin is refused (403)", code == 403 and not (j or {}).get("ok"), (code, j))
     code, j = s.post("/vault-add")
-    case("+ Add a shoot before there is a vault copies nothing and says so in plain words", code == 200 and j.get("ok") is False and "vault" in j.get("words", ""), j)
+    case("+ Add a shoot before there is a vault copies nothing and says so in plain words", code == 200 and j.get("ok") is False and "library" in j.get("words", ""), j)
     case("none of that made a vault or a folder", s.vault() is None and sorted(os.listdir(s.content)) == listing)
 
 
