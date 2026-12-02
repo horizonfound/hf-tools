@@ -159,6 +159,7 @@ OUR_WORDS = {
     "add_shoot": "Add an older shoot (a folder)",                       # + Add to my library, the first way
     "add_files": "Add photos or clips",                                 # + Add to my library, the second way (the box)
     "add_say": "Your library points to them where they are: nothing is moved, and nothing is copied until you use one.",   # under the two
+    "videos_wait": "A video you add shows in Clips once a clip is made from it on a reel page.",   # under the add row: Clips lists clips, not whole videos (review, Dec 2: a video added showed nowhere and nothing said why)
     "add_picking": "Pick the folder in the window that just opened…",  # while the folder window is up
     "photo_of": "A photo from {shoot}",                                 # a photo tile's name for a screen reader
     "tray_h": "From your library",                                      # the section on a single post's own page
@@ -273,6 +274,12 @@ def link_into(kit_folder, ids, sub, piece=None):
             tray = B.tray_new("add", kit.name)
             into_tray(tray, items)
             B.tray_save(tray)
+        # room first: a file that can't be linked here (another drive, no links) is copied in full
+        try:
+            B._room(kit, sum(it.get("size") or 0 for it in tray["items"] if not B._may_link(it.get("src"), kit)))
+        except B.Trouble:
+            B._clear_tray(B.tray_dir(tray["id"]))
+            raise
         h, _there = new_shoot.where_home()
         log = B.read_log(h)
         run = {"id": tray["id"], "mode": "add", "started": _now(), "status": "copying", "moves": [], "kit": kit.name,
@@ -375,12 +382,18 @@ def data():
             for x in rows:
                 f = arrange.photo_path(kit, rec, x)
                 try:
-                    if f is None or f.stat().st_nlink > 1:
+                    if f is None:
                         continue
+                    names = f.stat().st_nlink
                 except OSError:
                     continue
-                if f.name.casefold() in from_lib:
-                    continue                    # came from the library as a checked copy (no link there): shown once, where it is
+                src = from_lib.get(f.name.casefold())
+                if src is not None and (_is_file(src) or names > 1):
+                    # came from the library (a link, or a checked copy where no link could be made) and the library
+                    # still has it (its file is there, or the link's other name is, renamed in its shoot): shown once,
+                    # where it is. Its library file gone (and no other name): shown here, so it is never in no group.
+                    # A photo dragged in, or linked from one Single posts kit into another, is never hidden by its links.
+                    continue
                 w = words.get(str(x["n"])) or {}
                 text = " ".join(t for t in (photo_words.text_of(w), OUR_WORDS["single_posts"]) if t)
                 photos.append({"id": "s:%s:%d" % (kit.name, x["n"]), "key": key, "pk": kit.name, "n": x["n"],
@@ -397,25 +410,31 @@ def data():
             "reading": reading(v)}
 
 
+def _is_file(p):
+    try:
+        return Path(p).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def _from_library(kit):
     """The names in the standing kit's Photos that came FROM the library (the box's own log: a move with "lib" ids into
-    this kit), folded for a case-blind drive. A link has a second name and is left out by that; a library file the
-    drive could not link was copied, and this is how it is still shown once. Empty when the log can't be read."""
+    this kit), folded for a case-blind drive, each with the library file it came from (the log's own record, never a
+    page's). Empty when the log can't be read."""
     try:
         import new_kit_box as B
         import new_shoot
         h, _there = new_shoot.where_home()
-        out = set()
+        out = {}
         for run in B.read_log(h).get("runs") or []:
             if run.get("kit") != Path(kit).name:
                 continue
             for m in run.get("moves") or []:
-                if m.get("lib") and m.get("done") and m.get("into") in ("Photos", None):
-                    out.add(str(m.get("dst") or "").casefold())
-        out.discard("")
+                if m.get("lib") and m.get("done") and m.get("into") in ("Photos", None) and m.get("dst") and isinstance(m.get("src"), str):
+                    out[str(m["dst"]).casefold()] = m["src"]
         return out
     except (Exception, SystemExit):  # noqa: BLE001
-        return set()
+        return {}
 
 
 ID_P = re.compile(r"p([0-9]{1,6})")
@@ -1103,7 +1122,7 @@ def page_html():
         "<div class='addrow' id='addRow' hidden>"
         f"<button class='btn' type='button' id='addShoot'>{e(O['add_shoot'])}</button>"
         f"<button class='btn' type='button' id='addFiles'>{e(O['add_files'])}</button>"
-        f"<p class='msg'>{e(O['add_say'])}</p><p class='went' id='addWent' role='status'></p></div>"
+        f"<p class='msg'>{e(O['add_say'])}</p><p class='msg' id='videosWait'>{e(O['videos_wait'])}</p><p class='went' id='addWent' role='status'></p></div>"
         "<div class='tools'>"
         f"<input type='search' id='q' placeholder='{e(H['search'], quote=True)}' aria-label='{e(H['search_aria'], quote=True)}'>"
         f"<select id='shoot' class='shootsel' aria-label='{e(H['every_shoot'], quote=True)}'></select></div>"

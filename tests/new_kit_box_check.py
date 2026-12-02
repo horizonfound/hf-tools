@@ -586,7 +586,7 @@ def check_chat(w, src):
          and rows.get("fashion 4.jpg") == "" and "nothing was copied or moved" in r.stdout
          and all(n in json.dumps(pts) for n in ("fashion 4.jpg", "clip one.mov")) and (w.work / "For the vault" / "fashion 4.jpg").is_file(), (r.stdout[-300:], rows, names(vault_kit / "Photos")))
     r2 = run("add", vault_kit.name, str(w.work / "For the vault" / "fashion 4.jpg"), str(src / "clip one.mov"))
-    case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your vault" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
+    case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your library" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
     code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
     case("... and the box opened on the vault from a page says so in the library's words (v36)", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my library", d)
     r = run("job", "../../etc")

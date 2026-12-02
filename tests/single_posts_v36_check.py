@@ -107,7 +107,7 @@ def check_browser(c, s):
         c.wait_for("(t => t.length > 0 && t !== 'Getting ready…')(document.getElementById('nkbSay').textContent)", 30)
         said = c.js("document.getElementById('nkbSay').textContent")
         case("a carousel with no photo at all cannot open its designer in this lane (design.py has no _waits_for_library yet): our plain line, the box stays, nothing made",
-             said == "A carousel starts from a photo. Tap Choose photos, drag one in, or pick one on your library page first." and c.js("location.pathname") == "/single-posts"
+             said == "Carousels start from a photo. Drag one in or tap Choose photos first." and c.js("location.pathname") == "/single-posts"
              and len(posts_of(standing(s)) if standing(s) else []) == len(before), said)
     c.click("#nkbMakes button[data-m='bts']")
     c.click("#nkbLibWay")

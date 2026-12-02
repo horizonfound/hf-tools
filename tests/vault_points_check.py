@@ -148,8 +148,8 @@ def check_point(s):
     before = tree(src)
     sheet_before = s.rows()
     code, out = s.cmd("vault.py", "add", str(src))
-    case("vault.py add: exit 0 and its line: Added 3 photos and 1 video to your vault. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos.",
-         code == 0 and "Added 3 photos and 1 video to your vault. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos." in out, (code, out))
+    case("vault.py add: exit 0 and its line: Added 3 photos and 1 video to your library. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos.",
+         code == 0 and "Added 3 photos and 1 video to your library. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos." in out, (code, out))
     case("nothing was copied: the vault's Photos and Footage folders are what they were", s.own() == earlier_tree and not any((v / "Footage").iterdir()), sorted(s.own()))
     case("the originals are byte for byte what they were", tree(src) == before)
     pts = s.points()
@@ -168,8 +168,8 @@ def check_point(s):
     case("the vault's own record and its list are found by the command (show)", "It points to 4 files where they are." in s.cmd("vault.py", "show")[1])
     rec, sheet, vj = (v / ".kit" / "vault-points.json").read_bytes(), (v / ".kit" / "sheet.json").read_bytes(), (v / ".kit" / "vault.json").read_bytes()
     code, out = s.cmd("vault.py", "add", str(src))
-    case("the same folder again: Those are already in your vault. Nothing was changed. (and the 2 left out named)",
-         code == 0 and "Those are already in your vault. Nothing was changed." in out, (code, out))
+    case("the same folder again: Those are already in your library. Nothing was changed. (and the 2 left out named)",
+         code == 0 and "Those are already in your library. Nothing was changed." in out, (code, out))
     case("... and the record, the list and the numbers are byte for byte what they were",
          (v / ".kit" / "vault-points.json").read_bytes() == rec and (v / ".kit" / "sheet.json").read_bytes() == sheet and (v / ".kit" / "vault.json").read_bytes() == vj)
     # what is in already is not added a second time
@@ -595,8 +595,8 @@ def check_routes(s):
          code == 0 and "e.jpg | on Big Kahuna | a copy is kept in the vault" in out and not s.no_path(out), out[-400:])
     two = s.put(s.kahuna / "Loose", {"x.jpg": s.pic("x"), "y.jpg": s.pic("y")})
     code, out = s.cmd("vault.py", "point", str(two / "x.jpg"), str(two / "y.jpg"))
-    case("vault.py point <files>: Added 2 photos to your vault. They stay where they are: nothing was copied or moved.",
-         code == 0 and "Added 2 photos to your vault. They stay where they are: nothing was copied or moved." in out and "x.jpg" not in s.own(), (code, out))
+    case("vault.py point <files>: Added 2 photos to your library. They stay where they are: nothing was copied or moved.",
+         code == 0 and "Added 2 photos to your library. They stay where they are: nothing was copied or moved." in out and "x.jpg" not in s.own(), (code, out))
     own = s.own()
     more = s.put(s.work / "to copy", {"copied-now.jpg": s.pic("cn")})
     code, out = s.cmd("vault.py", "add", str(more), "--copy")

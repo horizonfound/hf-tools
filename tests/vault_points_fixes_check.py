@@ -308,8 +308,8 @@ def check_numbered_twin(s):
          sorted(os.listdir(v / "Photos")) == ["IMG_0001 (2).jpg", "IMG_0001.jpg"] and sha(v / "Photos" / "IMG_0001 (2).jpg") == sha(f2 / "IMG_0001.jpg"), sorted(os.listdir(v / "Photos")))
     rec = (v / ".kit" / "vault-points.json").read_bytes() if (v / ".kit" / "vault-points.json").exists() else None
     code, out = s.cmd("vault.py", "add", str(f2))
-    case("+ Add a shoot on the second folder again: already in your vault, nothing added, the list unchanged",
-         code == 0 and "already in your vault" in out and "Added" not in out and own_rows(s) == before, (code, out[-200:], own_rows(s)))
+    case("+ Add a shoot on the second folder again: already in your library, nothing added, the list unchanged",
+         code == 0 and "already in your library" in out and "Added" not in out and own_rows(s) == before, (code, out[-200:], own_rows(s)))
     now = (v / ".kit" / "vault-points.json").read_bytes() if (v / ".kit" / "vault-points.json").exists() else None
     case("... and the record is as it was (no new line)", now == rec)
     got = P.point([f1 / "IMG_0001.jpg"], v)
@@ -510,8 +510,8 @@ def check_copy_found_by_bytes(s):
     V.relist(v, quick=True)
     rows = own_rows(s)
     code, out = s.cmd("vault.py", "add", str(f2))
-    case("case A, the plain-named twin gone: + Add a shoot on the second folder again is 'already in your vault', nothing pointed at",
-         code == 0 and "already in your vault" in out and "Added" not in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s), s.points()))
+    case("case A, the plain-named twin gone: + Add a shoot on the second folder again is 'already in your library', nothing pointed at",
+         code == 0 and "already in your library" in out and "Added" not in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s), s.points()))
     res = V.add(v, f2)
     case("... and --copy copies nothing either (the bytes are there under the numbered name)", res["copied"] == 0 and res["there"] == 1 and sorted(os.listdir(v / "Photos")) == ["IMG_0001 (2).jpg"], res)
     f4 = s.put(s.work / "exp4", {"other name.jpg": s.pic("two")})
@@ -528,8 +528,8 @@ def check_copy_found_by_bytes(s):
     V.relist(v, quick=True)
     rows = own_rows(s)
     code, out = s.cmd("vault.py", "add", str(g3))
-    case("case B, the match at (3) with (2) free: already in your vault, nothing pointed at, the list unchanged",
-         code == 0 and "already in your vault" in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s)))
+    case("case B, the match at (3) with (2) free: already in your library, nothing pointed at, the list unchanged",
+         code == 0 and "already in your library" in out and own_rows(s) == rows and not s.points(), (code, out[-200:], own_rows(s)))
     res = V.add(v, g3)
     case("... and --copy copies nothing", res["copied"] == 0 and "IMG_0002 (2).jpg" not in os.listdir(v / "Photos"), res)
     g5 = s.put(s.work / "g5", {"IMG_0002.jpg": s.pic("g-five, other bytes")})

@@ -483,8 +483,8 @@ def check_routes(s):
     case("the press starts the add as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
     j = wait_job(s)
     own_before = s.own()
-    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
-         j.get("state") == "done" and j.get("words") == "Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
+    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your library. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
+         j.get("state") == "done" and j.get("words") == "Added 2 photos to your library. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
     own = s.own()
     pts = json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"]
     case("no photo was copied into the vault's Photos folder, the vault's record points at the two, and the originals are untouched",
@@ -493,7 +493,7 @@ def check_routes(s):
     case("the status the page follows carries no path", not s.no_path(json.dumps(j)), j)
     code, j = s.post("/vault-add")
     j2 = wait_job(s)
-    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
+    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your library" in j2.get("words", "") and s.own() == own, j2)
     code, j = s.post("/vault-clips")
     case("+ Add clips answers with the line for right beside it: Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
          code == 200 and j.get("ok") and j.get("words") == "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.", j)
@@ -567,11 +567,11 @@ def check_browser_vault(c, s):
     shutil.rmtree(s.picked, ignore_errors=True)             # the test's own pretend folder, made by this test
     s.folder("Wedding exports", {"page-01.jpg": pic(s, "p1"), "page-02.jpg": pic(s, "p2"), "page-03.jpg": pic(s, "p3")})
     c.click("#vaultAdd")
-    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
+    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your library.') === 0", 40, tell="document.getElementById('invWent').textContent")
     c.wait_for("parseInt(document.getElementById('invCount').textContent) === %d && !document.getElementById('vaultAdd').disabled" % (before + 3), 15, tell="document.getElementById('invCount').textContent")
     pointed = sorted(x["name"] for x in json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"].values() if x["name"].startswith("page-"))
-    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your vault. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
-         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your vault. They stay where they are: nothing was copied or moved."
+    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your library. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
+         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your library. They stay where they are: nothing was copied or moved."
          and pointed == ["page-01.jpg", "page-02.jpg", "page-03.jpg"] and not any(n in s.own() for n in pointed), (c.js("document.getElementById('invWent').textContent"), pointed))
     case("nothing on the page names a place on this computer", not s.no_path(c.js("document.documentElement.outerHTML")), s.no_path(c.js("document.documentElement.outerHTML")))
     # the three cards

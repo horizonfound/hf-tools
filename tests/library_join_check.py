@@ -22,6 +22,7 @@ Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -127,6 +128,25 @@ def main():
         refused = True
     case("a piece that is no single post's is refused before anything is linked", refused)
 
+    group("a library photo in a single post is shown once: under its shoot while the library has it, never in no group")
+    linked_name = got[0]["name"]
+    lib_src = L.resolve([ids[2]])[0][0]["src"]
+
+    def single_group():
+        return sorted(p_["id"] for p_ in L.data()["photos"] if p_["key"].startswith("sp:"))
+    case("linked from the library: not in 'Added in single posts' (it is under its shoot)", single_group() == [], single_group())
+    aside = run / "aside.jpg"
+    os.rename(lib_src, aside)                       # the shoot's file renamed (the link's other name is still there)
+    case("its shoot's file renamed: still shown once (the other name is there)", single_group() == [], single_group())
+    os.rename(aside, lib_src)
+    keep = run / "keep.jpg"
+    shutil.copy2(lib_src, keep)                     # the test's own pretend shoot file, kept aside as bytes
+    os.unlink(lib_src)                              # gone: the post's name is now the photo's only name
+    shown = single_group()
+    shutil.copy2(keep, lib_src)                     # put back (a file of its own now)
+    case("its shoot's file gone for good: the post's photo is shown under 'Added in single posts' (never in no group)", len(shown) == 1, shown)
+    case("... and with the library's file back, shown once again", single_group() == [], single_group())
+
     group("From your library: the reel the page shows, never another window's")
     html = L.section_html(kit.name, "photos", "photos")
     cur = reels.current(reel_page.load(kit), reel_page.REEL_FIRST)
@@ -158,6 +178,27 @@ def main():
          code == 200 and len(j.get("added") or []) == 1 and len(j.get("photos") or []) == 1 and order == j["photos"], (j, order))
     code, j = L.add_to_post(kit.name, "reel:" + d_post["reel"], [ids[6]])
     case("pressed again: nothing added twice, and none reported", code == 200 and j.get("added") == [] and picks(d_post["reel"]) == order, j)
+
+    group("the room check counts a library file that will be copied (no link possible), not one that will be linked")
+    real_free = B._free
+    src_items, _l = L.resolve([ids[7]])
+    big = src_items[0]["src"].stat().st_size if src_items else 0
+    B._free = lambda where: B.ROOM_SPARE + max(1, big // 2)       # room for less than the photo, beyond the spare
+    try:
+        os.environ["STUDIO_NO_LINK_FOR_TESTS"] = "1"
+        try:
+            L.link_into(kit.name, [ids[7]], "Photos")
+            refused = None
+        except B.Trouble as t:
+            refused = str(t)
+        os.environ.pop("STUDIO_NO_LINK_FOR_TESTS", None)
+        case("a library file that must be copied, with no room for it: refused before anything is planned, in plain words",
+             refused is not None and "room" in refused.lower() and not (kit / "Photos" / src_items[0]["name"]).exists() if src_items else False, refused)
+        got = L.link_into(kit.name, [ids[7]], "Photos")
+        case("the same file, linked (no room taken): goes in", len(got) == 1 and got[0]["linked"], got)
+    finally:
+        B._free = real_free
+        os.environ.pop("STUDIO_NO_LINK_FOR_TESTS", None)
 
     group("a damaged migration log is kept aside, the version before carries on")
     got = SP.bring_vault()

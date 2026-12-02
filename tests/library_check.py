@@ -140,6 +140,20 @@ def check_words(s):
     src = Path(L.__file__).read_text(encoding="utf-8")
     bare = [k for k in L.OUR_WORDS if not re.search(r'^[^#\n]*"%s":[^\n]*#' % re.escape(k), src, re.M)]
     case("our own lines are in OUR_WORDS, each on a line with a reason beside it (a comment)", not bare, bare)
+    case("the add row says plainly that a video shows in Clips once a clip is made from it (a video added showed nowhere)",
+         html_mod.escape(L.OUR_WORDS["videos_wait"], quote=False) in page or L.OUR_WORDS["videos_wait"] in plain)
+    import new_kit_box
+    import vault_page
+    import vault_points
+    reach = {"vault_points." + k: vault_points.OUR_WORDS[k] for k in ("added", "already_some", "already_all", "kept", "kept_already", "keep_say",
+                                                                       "changed", "gone", "no_item", "busy", "not_pointed", "no_name")}
+    reach.update({"vault_page." + k: vault_page.OUR_WORDS[k] for k in ("pick_prompt", "adding", "no_vault")})
+    reach["vault_page.kept_note"] = vault_page.EVERY_OUR_WORDS["kept_note"]
+    reach["new_kit_box.pointing"] = new_kit_box.OUR_WORDS["pointing"]
+    reach.update({"page." + k: v for k, v in L._keep_words().items()})
+    still = {k: v for k, v in reach.items() if "vault" in v.lower()}
+    case("the lines Your library shows from the vault's code (Add an older shoot, Keep a copy, the box's pointing line, a changed or gone file) say 'your library', never 'vault' (section 13)",
+         not still and all("library" in v for k, v in reach.items() if k != "page.keep"), still)
 
 
 def check_data(s, smiling_name):

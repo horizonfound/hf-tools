@@ -185,7 +185,7 @@ OUR_WORDS = {
     "post_add_lede": "Drag in your own photos and videos, or choose from your library. Your files are never moved or changed.",
     "post_add_go": "Add to my post",
     "vault_title": "Add to <em>your library</em>",                      # v36 section 13: My vault is Your library
-    "vault_lede": "Add photos and videos to your library. One, ten or a whole folder. Your files are never moved or changed.",
+    "vault_lede": "Add photos and videos to your library. One, ten or a whole folder. Your files are never moved or changed. A video shows in Clips once a clip is made from it on a reel page.",
     "vault_go": "Add to my library",
     "linking": "Adding {n} of {of}…",                                   # the bar while library files are linked, not copied (hers said "Copying 0 of 1")
     "picking_photos": "Pick your photos and videos in the window that opened. Hold Command to pick more than one.",
@@ -213,7 +213,7 @@ OUR_WORDS = {
     "taken": "You already have a shoot called \"{name}\". Type a new name for this one. Nothing is copied until you do.",
     "starting": "Getting ready…",
     "working": "Copying {n} of {of}…",
-    "pointing": "Adding to your vault…",
+    "pointing": "Adding to your library…",   # v36 section 13: the library's words (was "your vault")
     "numbering": "Getting your post kit ready…",
     "opening": "Done. Opening it now…",
     "added": "Done. {n} added.",
@@ -975,6 +975,17 @@ LINKED = "linked"                       # what a move's "sha256" says when the f
 NO_LINK_FOR_TESTS = "STUDIO_NO_LINK_FOR_TESTS"   # only a test sets it: a drive with no hard links (ExFAT, say), so every library file is copied
 
 
+def _may_link(src, where):
+    """Would a library file at src be hard-linked into a folder on the drive of `where` (the same st_dev, links not
+    switched off by a test)? Used only to leave its size out of the room check; _link itself decides for real."""
+    if not src or os.environ.get(NO_LINK_FOR_TESTS):
+        return False
+    try:
+        return os.stat(src).st_dev == os.stat(where).st_dev
+    except OSError:
+        return False
+
+
 def _link(src, dst):
     """Your library (v36 section 13): a library file goes into a single post as a HARD LINK, the same file on the
     drive under a second name: nothing is copied and no space is taken, and taking it out of the post (or the post
@@ -1293,8 +1304,11 @@ def start_run(tray, ask):
     if points:
         items = [it for it in items if it.get("from") != "picked"]
     done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
-    need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before and it.get("from") != "library")
-    _room(h if there else h.parent, need)
+    room_at = h if there else h.parent
+    # a library file costs no room only when it will be LINKED: on the same drive as the Assistant folder, with links
+    # on; one the library points at on another drive (or on a drive with no links) is copied in full, so it counts
+    need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before and not (it.get("from") == "library" and _may_link(it.get("src"), room_at)))
+    _room(room_at, need)
     if run is None and mode == "kit":
         # the name is settled before anything at all is made: an Assistant folder, a kit, a line in the log
         content = h / posts.CONTENT_NAME

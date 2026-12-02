@@ -89,13 +89,13 @@ WORDS = {
     "rename": "Rename",
     "what_photos": "Photo reel", "what_bts": "Behind the scenes reel", "what_talking": "Talking reel",
     "what_broll": "B-roll reel", "what_carousel": "Carousel", "what_stories": "Stories",
+    "library_link": "Your library →",                    # hers: the link under + New single post (her single_posts.py page, "libcard")
 }
 
 # Ours, every one a draft for Dustin and Nicole.
 OUR_WORDS = {
     "none": "No single posts yet. Press + New single post to make your first.",
     "no_match": "No single post called “{q}”.",                                   # the search found none (hers has no line)
-    "library_link": "Your library →",                                            # the link under + New single post (her mock-up's card)
     "from_vault": "Made in your old vault",                                      # a migrated piece's card line (the old My vault post kit's reels, carousels and stories)
     "bring_vault_log": "brought-to-singles.json",                                # the migration's own log, in the vault's hidden folder
     "cant_list": "Couldn't load your single posts. Try again in a moment.",
@@ -106,7 +106,7 @@ OUR_WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
-    "needs_photo_first": "A {what} starts from a photo. Tap Choose photos, drag one in, or pick one on your library page first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
+    "needs_photo_first": "{what} start from a photo. Drag one in or tap Choose photos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
     "old_talk": "Talking reel",
     "old_clip": "B-roll reel",
     "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",
@@ -543,7 +543,7 @@ def make_empty(kind):
             # a designer that does not yet open the standing kit on an empty list (Lane D's design._waits_for_library,
             # her v36 section 13): an empty carousel or set of stories cannot be made, said plainly, nothing written
             # (the reel kinds can). Once design.py has the hook, the empty post is made as hers is.
-            raise Trouble(OUR_WORDS["needs_photo_first"].format(what=WORDS["what_" + kind].lower()))
+            raise Trouble(OUR_WORDS["needs_photo_first"].format(what={"carousel": "Carousels", "stories": "Stories"}.get(kind, WORDS["what_" + kind])))
     with _locked(kit) as got:
         if got is False:
             raise Trouble(OUR_WORDS["unread"])
@@ -1106,7 +1106,7 @@ def page_html():
             f"<nav class='crumbs' aria-label='Where you are'><a href='/home'>{e(WORDS['home'])}</a> › <a href='/make-posts'>{e(WORDS['back'])}</a> › <span aria-current='page'>{e(WORDS['h1_plain'])}</span></nav>"
             f"<div class='head'><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
             f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button>"
-            f"<a class='libcard' href='/library'>{e(OUR_WORDS['library_link'])}</a>"
+            f"<a class='libcard' href='/library'>{e(WORDS['library_link'])}</a>"
             f"<input class='find' id='find' type='search' placeholder='{e(WORDS['find'], quote=True)}' aria-label='{e(WORDS['find'], quote=True)}' hidden>"
             f"<p class='say' id='pageSay' role='status'></p>"
             f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p><p class='say' id='noMatch'></p></div>"
