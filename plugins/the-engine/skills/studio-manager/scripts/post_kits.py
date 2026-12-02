@@ -552,8 +552,9 @@ def kits():
 
 
 def vault_row():
-    """The My vault row: how many photos, and up to three previews (the newest shoots that have photos). None when
-    there is no content folder yet. Reads only: the vault is made by a press, never because this page was loaded."""
+    """The Your library card (My vault before v36): how many photos, and up to three previews (the newest shoots that
+    have photos). With no content folder yet, an empty card (0 photos, nothing made), since v36 always drawn. Reads
+    only: the library is made by a press (Open my library), never because this page was loaded."""
     import posts
     import vault_page
     h = posts.home()
