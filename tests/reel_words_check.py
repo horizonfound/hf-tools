@@ -491,13 +491,15 @@ def words_rows(t):
 
 
 def check_kit(work, port):
+    # v36 (Nicole, Dec 1: "We're no longer doing captions at all"; Lane H's fix round, Dec 2): the post kit has no
+    # Your words step at all, one reel or several, and Add to my queue never asks about a caption, for any reel
     s = krq.fresh(work, "kit1", port)
     s.reel_made()
     s.start()
     try:
         _, t = krq.look(s)
-        case("a shoot with one reel: the Your words step is the one box it always was, with no reel in its link",
-             ("data-box='words-reel' role='link' tabindex='0' data-href='/words.html?kit=%s&amp;piece=reel'" % KQ) in t and "wreels'" not in t.split("<style", 1)[0] + t.split("</style>", 1)[1])
+        case("v36: a shoot with one reel: no Your words step and no link to a words page",
+             "data-box='words-reel'" not in t and "/words.html" not in t and "wreels'" not in t.split("<style", 1)[0] + t.split("</style>", 1)[1])
     finally:
         s.stop()
     s = krq.fresh(work, "kit3", port)
@@ -509,32 +511,23 @@ def check_kit(work, port):
     try:
         save(s, reel="v2", picked=[0, 4])
         code, t = krq.look(s)
-        rows = words_rows(t)
-        case("three reels: Your words lists each reel by name with where ITS words stand",
-             code == 200 and [(r[0], r[2].split("|")[1], r[2].split("|")[2]) for r in rows] == [
-                 ("v1", "Reel 1", ": not written yet"), ("v2", SECOND, ": caption ready · 10 hooks, 2 picked"), ("v3", THIRD, ": told, not written yet")], rows)
-        case("...each row is the way to that reel's own words page",
-             [r[1] for r in rows] == ["/words.html?kit=%s&reel=%s&piece=reel" % (KQ, v) for v in ("v1", "v2", "v3")], [r[1] for r in rows])
-        case("...and says Write my words or Open my words by that reel's own words",
-             ["Open my words" in r[2] for r in rows] == [False, True, False] and ["Write my words" in r[2] for r in rows] == [True, False, True])
+        case("v36: three reels, one with a caption in the older record: no Your words rows, no words page link, no caption on the page",
+             code == 200 and words_rows(t) == [] and "/words.html" not in t and "Second caption" not in t)
         case("a reel's name with a tag in it is only ever letters there", "<b>Backdrop" not in t.split("<script", 1)[0] and html.escape(SECOND) in t)
         btn = krq.add_button(t)
         can = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-        case("Add to my queue: the caption question is about THAT reel: only the reels with no caption carry the mark",
-             can == [{"id": "v1", "name": "Reel 1", "nocap": True}, {"id": "v2", "name": SECOND}, {"id": "v3", "name": THIRD, "nocap": True}]
-             and "data-nocap" not in btn, (can, btn))
-        chat(s, "draft", KIT, "reel", "--reel", "Reel 1", given={"caption": "First caption"})
+        case("v36: Add to my queue offers each made reel by name and marks none as needing a caption",
+             can == [{"id": "v1", "name": "Reel 1"}, {"id": "v2", "name": SECOND}, {"id": "v3", "name": THIRD}] and "data-nocap" not in btn, (can, btn))
         s.http("POST", "/words-rhythm", {"text": "3 a week"})
         s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel", "reel": "v2"})
         s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel", "reel": "v1"})
         _, t = krq.look(s)
         btn = krq.add_button(t)
         can = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-        case("...with only a captionless reel left to add, the button itself carries the mark too",
-             can == [{"id": "v3", "name": THIRD, "nocap": True}] and "data-nocap='1'" in btn, (can, btn))
+        case("...with only the reel that has no caption left to add: still no mark, on the list or the button",
+             can == [{"id": "v3", "name": THIRD}] and "data-nocap" not in btn, (can, btn))
         src = t.split("<script", 1)[1]
-        case("the page's script asks about the reel they picked, and Write my caption goes to that reel's words",
-             "then(r.id, !!r.nocap)" in src and "(reel ? '&reel=' + encodeURIComponent(reel) : '')" in src)
+        case("v36: the page's script never asks about a caption (no askNoCaption) and never opens a words page", "askNoCaption" not in src and "/words.html" not in src)
     finally:
         s.stop()
     # the box's makers, by hand (the older way of calling still means every reel alike)
@@ -552,6 +545,7 @@ def check_kit(work, port):
 # ---------- 5. the posting queue's panel ----------
 
 def check_queue(work, port):
+    # v36: a post's panel carries no words, whatever the older record holds for its reel
     s = krq.fresh(work, "queue", port)
     three_reels(s)
     chat(s, "draft", KIT, "reel", "--reel", "Reel 1", given={"caption": "First caption", "hooks": HOOKS})
@@ -566,24 +560,17 @@ def check_queue(work, port):
         base = next(i for i in krq.reel_pieces(s) if i.endswith("-reel"))
         code, p1, _ = ppc.panel(s, base)
         code2, p2, _ = ppc.panel(s, base + "-v2")
-        case("the panel of the first reel's post: the first reel's caption and its picked hook",
-             code == 200 and p1["words"] == {"piece": "reel", "reel": "v1", "caption": "First caption", "hook": HOOKS[2]}, p1.get("words"))
-        case("the panel of the second reel's post: the second reel's own",
-             code2 == 200 and p2["words"] == {"piece": "reel", "reel": "v2", "caption": "Second caption", "hook": HOOKS[-1]}, p2.get("words"))
+        case("v36: the panels of both reels' posts carry no words (no caption, no hook), and their kit is reached",
+             code == 200 and code2 == 200 and p1["words"] is None and p2["words"] is None and p1.get("reach") is True and p2.get("reach") is True,
+             (p1.get("words"), p2.get("words")))
         code, raw = s.http("GET", "/posting.html")[0::2]
-        case("Open my words on a reel's post goes to that reel's own words page", "(W.reel?'&reel='+encodeURIComponent(W.reel):'')" in raw.decode("utf-8"))
-        # a later reel with no words of its own has no caption: never the first reel's
-        krq.set_made(s, "v3", krq.P3)
-        krq.add(s, reel="v3")
-        code, p3, _ = ppc.panel(s, base + "-v3")
-        case("a reel with no words of its own has no caption in its panel: never another reel's",
-             code == 200 and p3["words"] == {"piece": "reel", "reel": "v3", "caption": "", "hook": ""}, p3.get("words"))
+        case("v36: no Open my words link on the posting page", "/words.html" not in raw.decode("utf-8"))
         s.slides_made(3)
         s.words("draft", "carousel", {"caption": "Carousel caption"})
         krq.add(s, "carousel")
         cid = next(x["id"] for x in s.posting()["pieces"] if x["id"].endswith("-carousel"))
         code, pc, _ = ppc.panel(s, cid)
-        case("a carousel's panel is as it was (no reel)", code == 200 and pc["words"] == {"piece": "carousel", "reel": None, "caption": "Carousel caption", "hook": ""}, pc.get("words"))
+        case("v36: a carousel's panel the same", code == 200 and pc["words"] is None and "Carousel caption" not in json.dumps(pc), pc.get("words"))
     finally:
         s.stop()
 
@@ -603,11 +590,10 @@ def check_reminders(work, port):
     car = {"id": "kit:x-carousel", "kind": "carousel", "kit": str(s.kit)}
     case("which reel's words a queue piece reads is told from its own name", [rm.words_reel(x) for x in (base, v2, v3, car, {"id": "kit:x-reel-v0", "kind": "reel"})] == [None, "v2", "v3", None, None])
     n1, n2, n3 = rm.notes(base, rm.words_for(base)), rm.notes(v2, rm.words_for(v2)), rm.notes(v3, rm.words_for(v3))
-    case("a reminder's notes for the first reel's post hold the first reel's caption", n1.endswith("First caption") and "Second caption" not in n1, n1)
-    case("...for the second reel's post, the second reel's", n2.endswith("Second caption") and "First caption" not in n2, n2)
-    case("...and for a reel with no words yet, her 'No caption yet' line, never another reel's caption", n3.endswith(rm.NO_CAPTION) and "caption" not in n3.replace(rm.NO_CAPTION, "").replace("Your caption (copy everything below):", ""), n3)
+    case("v36: a reminder's notes hold no caption for any reel's post (no cover picked: empty), never 'No caption yet'",
+         [n1, n2, n3] == ["", "", ""], (n1, n2, n3))
     whole = s.record()
-    case("the same from the whole record in hand", rm.notes(v2, whole) == n2 and rm.notes(base, whole) == n1 and rm.notes(v3, whole) == n3 and rm.notes(car, whole).endswith(rm.NO_CAPTION))
+    case("v36: the same from the whole record in hand, the carousel too", [rm.notes(x, whole) for x in (base, v2, v3, car)] == ["", "", "", ""])
 
 
 # ---------- 7. the page itself ----------
@@ -700,8 +686,8 @@ def check_page(c, work, port):
 
 
 def check_kit_page(c, work, port):
-    """The post kit's page in a browser, three reels made: Reel 1 with no caption, SECOND with its caption, THIRD
-    with none."""
+    """The post kit's page in a browser, three reels made (v36: no captions): no Your words, and Add to my queue asks
+    only which reel, then adds it at once, whether or not the older record holds a caption for it."""
     s = krq.fresh(work, "kitpage", port)
     three_reels(s)
     krq.set_made(s, "v3", krq.P3)
@@ -714,38 +700,21 @@ def check_kit_page(c, work, port):
         live = "document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')"
         c.open(url)
         c.wait_for(live, 10)
-        rows = c.js("Array.from(document.querySelectorAll('[data-box=words-reel] .wreels li')).map(function(n){ return n.textContent; })")
-        case("in a browser: Your words lists the three reels, each with its own state",
-             len(rows) == 3 and rows[0].startswith("Reel 1: not written yet") and rows[1].startswith(SECOND + ": caption ready · 10 hooks")
-             and rows[2].startswith(THIRD + ": not written yet") and c.count("[data-box=words-reel] .wreels li b *") == 0, rows)
-        c.click("[data-box=queue-reel] [data-add]")
-        c.wait_for(krq.BOX, 5)
-        case("Add to my queue asks which reel first", c.js(krq.BOX_SAYS)[0] == krq.WHICH_TITLE and c.js(krq.BOX_SAYS)[2] == ["Reel 1", SECOND, THIRD], c.js(krq.BOX_SAYS))
-        c.click("#nocapRow button", nth=1)                 # the second reel: it has its caption
-        try:
-            chrome_drive.wait_until(lambda: [x["status"] for i, x in krq.reel_pieces(s).items() if i.endswith("-reel-v2")] == ["green"], 10, what="the add")
-            added = True
-        except chrome_drive.Timeout:
-            added = False
-        case("the reel that HAS its caption goes in at once: no caption question, though the other reels have none",
-             added and c.js("window.__pop") == [] and c.js(krq.BOX) is False, krq.reel_pieces(s))
-        c.open(url)
-        c.wait_for(live, 10)
-        c.click("[data-box=queue-reel] [data-add]")
-        c.wait_for(krq.BOX, 5)
-        c.click("#nocapRow button", nth=0)                 # the first reel: no caption of its own
-        c.wait_for("document.getElementById('nocapTitle').textContent.indexOf('caption') > 0", 5)
-        said = c.js(krq.BOX_SAYS)
-        case("the reel with NO caption of its own gets her question (the second reel's caption is not its own)",
-             said[0] == krq.NOCAP_TITLE % "reel" and said[1] == krq.NOCAP_TEXT and not any(i.endswith("-reel") and x["status"] == "green" for i, x in krq.reel_pieces(s).items()), said)
-        c.click("#nocapRow button", nth=1)                 # Write my caption
-        c.wait_for("location.pathname === '/words.html'", 10)
-        case("Write my caption opens THAT reel's own words page", c.js("decodeURIComponent(location.search)") == "?kit=%s&reel=v1&piece=reel" % KIT, c.js("location.href"))
-        c.open(url)
-        c.wait_for(live, 10)
-        c.click("[data-box=words-reel] .wreels li", nth=1)
-        c.wait_for("location.pathname === '/words.html'", 10)
-        case("a row of Your words opens that reel's words page", c.js("decodeURIComponent(location.search)") == "?kit=%s&reel=v2&piece=reel" % KIT, c.js("location.href"))
+        case("v36, in a browser: no Your words box", c.count("[data-box=words-reel]") == 0 and c.count(".wreels li") == 0)
+        for nth, ends in ((1, "-reel-v2"), (0, "-reel")):
+            c.open(url)
+            c.wait_for(live, 10)
+            c.click("[data-box=queue-reel] [data-add]")
+            c.wait_for(krq.BOX, 5)
+            case("Add to my queue asks which reel first", c.js(krq.BOX_SAYS)[0] == krq.WHICH_TITLE, c.js(krq.BOX_SAYS))
+            c.click("#nocapRow button", nth=nth)
+            try:
+                chrome_drive.wait_until(lambda: [x["status"] for i, x in krq.reel_pieces(s).items() if i.endswith(ends)] == ["green"], 10, what="the add")
+                added = True
+            except chrome_drive.Timeout:
+                added = False
+            case("...the reel picked goes in at once, no caption question (%s)" % ("it has a caption in the older record" if nth else "it has none"),
+                 added and c.js("window.__pop") == [] and c.js(krq.BOX) is False, krq.reel_pieces(s))
     finally:
         s.stop()
 

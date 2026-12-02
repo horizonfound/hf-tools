@@ -70,7 +70,6 @@ THIRD = "Zoë's 🌊 third"
 P1, P2, P3 = PROJECT, SHORT + " reel 4", SHORT + " reel 5"
 LOCK_TAIL = " first. Then add it to your posting queue to see it in your feed and give it a date."
 READY = "It's ready! Add it to your posting queue so you can see it in your feed and give it a date."
-READY_NOCAP = "Add it to your posting queue so you can see it in your feed and give it a date. Its caption can come later, or not at all."
 NOCAP_TITLE = "You haven't written a caption for your %s yet"
 NOCAP_TEXT = "That's okay. Do you still want to add it to your posting queue, or write your caption first?"
 WHICH_TITLE = "Which reel goes in your queue?"
@@ -240,8 +239,7 @@ def check_words(s):
     import posting_queue as pq
     K = k.KIT_WORDS
     case("the kit page's new lines are hers, word for word",
-         K["ready_nocap"] == READY_NOCAP and K["nocap_title"] == NOCAP_TITLE.replace("%s", "{piece}") and K["nocap_text"] == NOCAP_TEXT
-         and K["nocap_add"] == "Add it to my queue" and K["nocap_write"] == "Write my caption" and K["which_title"] == WHICH_TITLE
+         K["which_title"] == WHICH_TITLE
          and K["which_text"] == WHICH_TEXT and K["reel_empty"] == "No photos picked yet."
          and (K["r_posted"], K["r_down"], K["r_in"], K["r_made"], K["r_not"]) == ("posted ✓", "down for {day}", "in your posting queue", "made, not in your queue yet", "not made yet"))
     case("the two v24 lines that asked for a caption first are gone (captions are optional now)", "need_both" not in K and "need_caption" not in K
@@ -256,15 +254,15 @@ def check_words(s):
         skip("her words against her own page (v25 or newer): her handoff (reference-private) isn't on this computer")
     else:
         t = html.unescape(f.read_text(encoding="utf-8")).replace("\\'", "'")
-        new = ("ready_nocap", "nocap_title", "nocap_text", "nocap_add", "nocap_write", "which_title", "which_text", "reel_empty",
+        new = ("which_title", "which_text", "reel_empty",
                "r_posted", "r_down", "r_in", "r_made", "r_not")
         bad = [(key, frag) for key in new for frag in re.split(r"\{\w+\}", K[key]) if frag.strip() and frag not in t]
         case("each of those %d lines is in her newest pages/post-kit.html (v25 or later)" % len(new), not bad, bad)
         raw = f.read_text(encoding="utf-8")
-        rules = [ln for ln in k.REELS_STYLE.splitlines() if ln.strip()]
+        rules = [ln for ln in k.REELS_STYLE.splitlines() if ln.strip() and not ln.strip().startswith("/*")]   # her rules; a comment is ours
         missing = [ln for ln in rules if ln not in raw]
         case("her %d style lines for the reel previews, the list of reels and the question box are in our page as she wrote them" % len(rules),
-             len(rules) >= 12 and not missing and k.REELS_STYLE in k.CSS, missing[:3])
+             len(rules) >= 11 and not missing and k.REELS_STYLE in k.CSS, missing[:3])
         case("her box's markup: a dialog, labelled by its title, with a close button", "role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"nocapTitle\"" in raw
              and "role='dialog' aria-modal='true' aria-labelledby='nocapTitle'" in k.ASK_BOX and "aria-label='Close'" in k.ASK_BOX)
     d = her("plugin-changes", "posting_queue-since-v24.diff")
@@ -301,14 +299,14 @@ def check_optional(s):
     s.reel_made()
     s.slides_made(3)
     code, t = look(s)
-    case("made, no caption: her line 'Add it to your posting queue ... Its caption can come later, or not at all.'",
-         text_of(box(t, "queue-reel")).count(READY_NOCAP) == 1 and READY not in text_of(t), text_of(box(t, "queue-reel")))
-    case("...the button is live and marked so the page asks first", add_button(t) is not None and "data-nocap='1'" in add_button(t)
-         and "data-nocap='1'" in add_button(t, "carousel") and "disabled" not in add_button(t))
+    case("made, no caption: 'It's ready! ...' all the same (v36 section 4: nothing is said about words)",
+         text_of(box(t, "queue-reel")).count(READY) == 1 and "caption" not in text_of(box(t, "queue-reel")).lower(), text_of(box(t, "queue-reel")))
+    case("...the button is live and asks nothing first (no data-nocap on the reel or the carousel)", add_button(t) is not None
+         and "data-nocap" not in add_button(t) and "data-nocap" not in add_button(t, "carousel") and "disabled" not in add_button(t))
     body = t.split("<script", 1)[0]                   # the page itself, before its words and its script
-    case("the question box is on the page once, hidden, after the last card (nothing in a card is a link)",
+    case("the question box (which reel) is on the page once, hidden, after the last card; the caption question's words are nowhere",
          body.count("id='nocap'") == 1 and "<div class='nocap' id='nocap' hidden" in body and body.index("id='nocap'") > body.rindex("</a>")
-         and text_of(body).count(NOCAP_TEXT) == 1, (body.count("id='nocap'"), text_of(body).count(NOCAP_TEXT)))
+         and NOCAP_TEXT not in t and (NOCAP_TITLE % "reel") not in t, (body.count("id='nocap'"), NOCAP_TEXT in t))
     case("the page never asks with a browser pop-up", not re.search(r"\b(alert|confirm|prompt)\s*\(", t))
     case("showing the page added nothing", not s.posting())
     code, j = add(s)
@@ -324,8 +322,7 @@ def check_optional(s):
     g = next(x for x in st["greens"] if x["role"] == "reel")
     case("the posting page is told no reel name for a shoot with one reel", g.get("reel_name") is None, g)
     code, p, _ = ppc.panel(s, g["id"])
-    case("its panel, with no caption: the words row has none to copy (the page says 'No caption yet.')",
-         code == 200 and p["words"] == {"piece": "reel", "reel": "v1", "caption": "", "hook": ""}, p.get("words"))
+    case("its panel: no words row at all (v36 section 4: no captions in the queue)", code == 200 and p.get("words") is None, p.get("words"))
     # with a caption the page says it's ready and asks nothing
     s2 = s
     s2.words("draft", "reel", {"caption": "MINI SESSIONS are coming to Laguna Beach on December 4th!!!", "hooks": HOOKS})
@@ -380,7 +377,7 @@ def check_reels(s):
     btn = add_button(t) or ""
     offered = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1))) if "data-reels" in btn else None
     case("Add to my queue offers the reels that are made and not in the queue yet: only the second", "data-multi='1'" in btn
-         and offered == [{"id": "v2", "name": SECOND, "nocap": True}], (btn, offered))
+         and offered == [{"id": "v2", "name": SECOND}], (btn, offered))
     code, j = add(s, reel="v2")
     pcs = reel_pieces(s)
     v2 = pcs.get(was["id"] + "-v2") or {}
@@ -423,7 +420,7 @@ def check_reels(s):
     code, t = look(s)
     btn = add_button(t) or ""
     offered = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-    case("the third reel made: it is the only one offered (the others are in the queue or posted)", offered == [{"id": "v3", "name": THIRD, "nocap": True}], offered)
+    case("the third reel made: it is the only one offered (the others are in the queue or posted)", offered == [{"id": "v3", "name": THIRD}], offered)
     # the open reel when none is named (hers)
     code, j = add(s)
     case("a press that names no reel adds the one being worked on (hers)", code == 200 and (was["id"] + "-v3") in reel_pieces(s)
@@ -454,8 +451,8 @@ def check_video(s):
          code == 200 and status == SAVED_VIDEO + " " + video, status)
     case("...never 'In CapCut' or 'Not made yet', and no Open in CapCut (there is no project to open)",
          "In CapCut" not in text_of(t.split("data-piece='carousel'", 1)[0]) and "Not made yet" not in status and "id='capcut'" not in t)
-    case("...and her 'Create another reel' (the reel is made), with the queue step live: her no-caption line, the button marked to ask first",
-         "Create another reel" in text_of(t) and READY_NOCAP in text_of(r) and add_button(t) is not None and "disabled" not in add_button(t), text_of(r)[:300])
+    case("...and her 'Create another reel' (the reel is made), with the queue step live: 'It's ready! ...', nothing asked first",
+         "Create another reel" in text_of(t) and READY in text_of(r) and "data-nocap" not in (add_button(t) or "") and add_button(t) is not None and "disabled" not in add_button(t), text_of(r)[:300])
     code, j = add(s)
     x = s.queue_piece("reel") or {}
     case("Add to my queue on that one reel: added, ready to post (hers refused it with the locked line)",
@@ -629,7 +626,7 @@ def check_reminders(s):
     rpc.press(s, {"action": "remind-sync"})
     ok = code == 0 and not rpc.until(lambda: "A caption written later." in (rpc.events(s, v2) or [{}])[0].get("notes", ""), 6) and rpc.settle(s)
     case("v36: a caption written later in the older words record never reaches a reminder's notes, of either reel",
-         ok and all("A caption written later." not in e.get("notes", "") for e in rpc.book(s)), (out[-200:], [e.get("notes") for e in rpc.book(s)]))
+         ok and all("A caption written later." not in e.get("notes", "") for e in rpc.book(s).values()), (out[-200:], [e.get("notes") for e in rpc.book(s).values()]))
     rpc.press(s, {"action": "unready", "id": v2})
     ok = rpc.until(lambda: not rpc.events(s, v2)) and rpc.settle(s)
     case("that reel taken out of line: its event goes, the other reel's stays", ok and len(rpc.events(s, base)) == 1, rpc.book(s))
@@ -678,40 +675,12 @@ def check_page(c, s):
     here = "location.pathname.indexOf('/content/') === 0"
     c.open(url)
     c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')", 10)
-    case("in a browser: made, no caption: her line and a live Add to my queue; the box is not showing",
-         c.text("[data-box=queue-reel] .ws") == READY_NOCAP and c.js(BOX) is False)
+    case("in a browser: made, no caption: 'It's ready! ...' and a live Add to my queue; the box is not showing",
+         c.text("[data-box=queue-reel] .ws") == READY and c.js(BOX) is False)
     c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    said = c.js(BOX_SAYS)
-    case("a press with no caption: her box, on the page: 'You haven't written a caption for your reel yet' / 'That's okay. ...'",
-         said == [NOCAP_TITLE % "reel", NOCAP_TEXT, ["Add it to my queue", "Write my caption"]], said)
-    case("...never a browser pop-up, nothing added yet, and the card's page was not opened", c.js("window.__pop") == [] and not s.posting() and c.js(here) is True)
-    case("the first button is the dark one and has the keyboard", c.js("document.activeElement === document.querySelector('#nocapRow button') && document.activeElement.className === 'main'") is True)
-    r = c.rect("#nocap .box")
-    case("the box sits over the page in the middle, at most 420 wide", r["w"] <= 420.5 and abs(r["cx"] - 640) < 2 and c.js("getComputedStyle(document.getElementById('nocap')).position") == "fixed", r)
-    c.key("Escape")
-    time.sleep(0.3)
-    case("Escape closes it with nothing done; the button it came from has the keyboard again", c.js(BOX) is False and not s.posting()
-         and c.js("document.activeElement === document.querySelector('[data-box=queue-reel] [data-add]')") is True)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    c.click("#nocapClose")
-    time.sleep(0.3)
-    case("the x closes it with nothing done", c.js(BOX) is False and not s.posting() and c.js(here) is True)
-    c.click("[data-box=queue-carousel] [data-add]")
-    c.wait_for(BOX, 5)
-    case("the carousel asks the same, about the carousel", c.js(BOX_SAYS)[0] == NOCAP_TITLE % "carousel", c.js(BOX_SAYS))
-    c.click("#nocapRow button", nth=1)
-    c.wait_for("location.pathname === '/words.html'", 10)
-    case("Write my caption opens that piece's words page, and nothing was added", c.js("decodeURIComponent(location.search)") == "?kit=%s&piece=carousel" % KIT
-         and not s.posting(), c.js("location.href"))
-    c.open(url)
-    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')", 10)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    c.click("#nocapRow button", nth=0)
     c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
-    case("Add it to my queue: the box closes and the rhythm is asked the first time, nothing added yet", c.js(BOX) is False and not s.posting())
+    case("a press with no caption asks nothing about words (v36 section 4): no box, only how often they post, the first time; nothing added yet",
+         c.js(BOX) is False and not s.posting() and c.js("window.__pop") == [] and c.js(here) is True)
     c.click("[data-box=queue-reel] .qchips button:nth-child(3)")
     try:
         c.wait_for("!!document.querySelector('[data-box=queue-reel] .qbtn.done')", 10)
@@ -720,17 +689,14 @@ def check_page(c, s):
         done = False
     case("...then it is added with no caption: 'Down for Wed, Nov 11.' and '✓ Added to my queue'", done and (s.queue_piece("reel") or {}).get("status") == "green"
          and c.text("[data-box=queue-reel] .ws") == "Down for Wed, Nov 11." and c.js(here) is True, c.text("[data-box=queue-reel]"))
-    # with a caption: no question
-    s.words("draft", "carousel", {"caption": "Hannah's baby boy was just turning one..."})
-    c.open(url)
-    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-carousel] [data-add]')", 10)
     c.click("[data-box=queue-carousel] [data-add]")
     try:
         c.wait_for("!!document.querySelector('[data-box=queue-carousel] .qbtn.done')", 10)
         done = True
     except chrome_drive.Timeout:
         done = False
-    case("a piece with its caption is added at once: no box", done and c.js(BOX) is False and c.js("window.__pop") == [], c.text("[data-box=queue-carousel]"))
+    case("the carousel, with no caption, is added at once: no box, no pop-up, no words page", done and c.js(BOX) is False and c.js("window.__pop") == []
+         and c.js(here) is True and (s.queue_piece("carousel") or {}).get("status") == "green", c.text("[data-box=queue-carousel]"))
 
     # ---- several reels
     new_reel(s, SECOND)
@@ -757,10 +723,21 @@ def check_page(c, s):
     case("Add to my queue asks 'Which reel goes in your queue?' with a button for each reel that is made and not queued",
          said == [WHICH_TITLE, WHICH_TEXT, [SECOND, THIRD]] and c.count("#nocapRow button *") == 0, said)
     case("...nothing added yet, no pop-up", len(reel_pieces(s)) == before and c.js("window.__pop") == [])
+    case("the first button is the dark one and has the keyboard", c.js("document.activeElement === document.querySelector('#nocapRow button') && document.activeElement.className === 'main'") is True)
+    r = c.rect("#nocap .box")
+    case("the box sits over the page in the middle, at most 420 wide", r["w"] <= 420.5 and abs(r["cx"] - c.js("document.documentElement.clientWidth") / 2) < 2 and c.js("getComputedStyle(document.getElementById('nocap')).position") == "fixed", r)
+    c.key("Escape")
+    time.sleep(0.3)
+    case("Escape closes it with nothing done; the button it came from has the keyboard again", c.js(BOX) is False and len(reel_pieces(s)) == before
+         and c.js("document.activeElement === document.querySelector('[data-box=queue-reel] [data-add]')") is True)
+    c.click("[data-box=queue-reel] [data-add]")
+    c.wait_for(BOX, 5)
+    c.click("#nocapClose")
+    time.sleep(0.3)
+    case("the x closes it with nothing done", c.js(BOX) is False and len(reel_pieces(s)) == before and c.js(here) is True)
+    c.click("[data-box=queue-reel] [data-add]")
+    c.wait_for(BOX, 5)
     c.click("#nocapRow button", nth=1)
-    c.wait_for("document.getElementById('nocapTitle').textContent === %s" % json.dumps(NOCAP_TITLE % "reel"), 5)
-    case("the reel picked: then the caption question, since the reel has no caption", c.js(BOX) is True and c.js(BOX_SAYS)[2] == ["Add it to my queue", "Write my caption"])
-    c.click("#nocapRow button", nth=0)
     c.wait_for("document.querySelectorAll('.qreels li')[2].textContent.indexOf('down for ') > 0", 10)
     pcs = reel_pieces(s)
     third = next((x for i, x in pcs.items() if i.endswith("-v3")), {})
@@ -770,11 +747,8 @@ def check_page(c, s):
          and lines[2].startswith(THIRD + ": down for ") and lines[1] == SECOND + ": made, not in your queue yet", (sorted(pcs), lines))
     case("the page was drawn again in place: still on the kit page, the box closed", c.js(here) is True and c.js(BOX) is False)
     c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    case("one reel left: the question is skipped, straight to the caption question", c.js(BOX_SAYS)[0] == NOCAP_TITLE % "reel", c.js(BOX_SAYS))
-    c.click("#nocapRow button", nth=0)
     c.wait_for("!!document.querySelector('[data-box=queue-reel] .qbtn.done')", 10)
-    case("...and that reel went in: all three have their own piece, the button is done", sorted(i[-3:] for i in reel_pieces(s) if re.search(r"-v\d$", i)) == ["-v2", "-v3"]
+    case("one reel left: the question is skipped and it goes straight in (no caption question since v36): all three have their own piece, the button is done", sorted(i[-3:] for i in reel_pieces(s) if re.search(r"-v\d$", i)) == ["-v2", "-v3"]
          and len(reel_pieces(s)) == 3 and c.text("[data-box=queue-reel] .qbtn") == "✓ Added to my queue", sorted(reel_pieces(s)))
     case("no error on the page, nothing asked of a browser pop-up", not c.page_errors() and c.js("window.__pop") == [], c.page_errors())
 
@@ -801,7 +775,7 @@ def check_page(c, s):
 
 
 def check_page_rhythm(c, s):
-    """The first add of all, on a shoot with two reels: which reel, the caption question, how often, and the reel
+    """The first add of all, on a shoot with two reels: which reel, how often (no caption question since v36), and the reel
     they picked is still the one that goes in."""
     two_reels(s)
     s.start()
@@ -811,8 +785,6 @@ def check_page_rhythm(c, s):
     c.wait_for(BOX, 5)
     case("two reels, nothing queued yet: both are offered, in the order they were started", c.js(BOX_SAYS)[2] == ["Reel 1", SECOND], c.js(BOX_SAYS))
     c.click("#nocapRow button", nth=0)                # Reel 1: NOT the reel open on the reel page (that is the second)
-    c.wait_for("document.getElementById('nocapTitle').textContent === %s" % json.dumps(NOCAP_TITLE % "reel"), 5)
-    c.click("#nocapRow button", nth=0)
     c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
     case("no rhythm yet: 'How often do you want to post?' comes last, and nothing is added before it is answered", not s.posting())
     c.click("[data-box=queue-reel] .qchips button:nth-child(3)")
