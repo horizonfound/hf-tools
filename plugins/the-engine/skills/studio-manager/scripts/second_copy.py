@@ -213,12 +213,18 @@ def write_whole(path, obj):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
-        this_computer.replace(tmp, path)
+        # a PC: the virus checker may hold a file just written for a few seconds, so it is given longer than
+        # this_computer.replace's usual three (GitHub's Windows machines left one scratch copy behind, Dec 2)
+        this_computer.replace(tmp, path, tries=60 if this_computer.WINDOWS else 25)
     except BaseException:
-        try:
-            tmp.unlink()        # our own scratch copy, never the real file
-        except OSError:
-            pass
+        for i in range(40 if this_computer.WINDOWS else 1):
+            try:
+                tmp.unlink()        # our own scratch copy, never the real file
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(0.05 * (i + 1) if i < 10 else 0.5)
         raise
 
 
