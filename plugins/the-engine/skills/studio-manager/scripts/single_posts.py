@@ -1153,6 +1153,8 @@ def _vault_pieces(v):
         import design
         for kind, k in (("carousel", design.CAROUSEL), ("stories", design.STORIES)):
             for d in design.list_designs(v, k):
+                if design.untouched(v, d, k):
+                    continue                    # the Assistant's own first design, never changed: nothing of theirs to bring
                 out.append(("design", str(d["id"]), kind, str(d.get("name") or WORDS["what_" + kind])))
     except (Exception, SystemExit) as e:  # noqa: BLE001
         say(f"bring-vault: the vault's designs couldn't be read ({e.__class__.__name__})")
