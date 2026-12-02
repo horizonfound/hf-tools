@@ -2215,8 +2215,12 @@ class Handler(SimpleHTTPRequestHandler):
             # how far "Getting your photos ready to search" has got for a post kit (v29): photo_words.py's to answer
             import photo_words
             return photo_words.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/vault-add-status", "/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo"):
-            # what the vault's page follows while + Add a shoot copies, and See everything in it (vault_page.py)
+        if path in ("/library", "/library-data", "/library-picks"):   # v36 L
+            # Your library (Nicole's v36, section 13): library_page.py's to answer
+            import library_page
+            return library_page.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/vault-add-status", "/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo"):   # v36 L
+            # what the vault's page follows while + Add a shoot copies; /vault.html leads to Your library (vault_page.py)
             import vault_page
             return vault_page.handle_get(self, path, urlsplit(self.path).query)
         if path in ("/open", "/open-home", "/open-drop", "/open-shoot", "/queue-url", "/report-url", "/pick-folder") \
@@ -2613,7 +2617,12 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots
             return name_shoots.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open"):
+        if path in ("/library-make", "/single-library-add", "/single-empty"):   # v36 L
+            # Your library: Make a single post with these, From your library on a single post's own page (Nicole's v36,
+            # section 13). library_page.py checks each the way arrange.py does
+            import library_page
+            return library_page.handle_post(self, path, urlsplit(self.path).query)
+        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/box-library"):   # v36 L
             # + New post kit and Single posts (Nicole's v35). new_kit_box.py checks each the way arrange.py does
             import new_kit_box
             return new_kit_box.handle_post(self, path, urlsplit(self.path).query)

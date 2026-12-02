@@ -205,7 +205,8 @@ def check_list_page(s):
     case("the Step 3 of your workflow eyebrow is gone, from the page and from the words", "of your workflow" not in page and "Make posts <em>from a shoot" not in page)
     case("What's a post kit? stays, as a link that opens her two sentences (v35)", "What's a post kit?" in html_mod.unescape(body) and "One place for everything you'll post from a shoot." in html_mod.unescape(body)
          and "id='what' hidden" in body)
-    case("the vault's row sits between the search box and the shoots", re.search(r"id='find'.*id='vault'.*id='grid'", body, re.S) is not None)
+    # v36 (Dec 1): Your library and Single posts are two cards above the kits; the search and the count sit under them
+    case("the library's card sits above the search box and the shoots (v36)", re.search(r"id='vault'.*id='single'.*id='find'.*id='grid'", body, re.S) is not None)
     code, j, _ = s.http("GET", "/home-data")
     v = (j or {}).get("vault") or {}
     case("the list's data carries the vault's card: every post kit's photos counted (8 + 9 + 10), not made yet, three shoots' pictures by folder name",
@@ -230,21 +231,21 @@ def check_open_guard(s):
         code, j = s.post(path, origin="http://evil.example")
         case(f"{path} from another Origin is refused (403)", code == 403 and not (j or {}).get("ok"), (code, j))
     code, j = s.post("/vault-add")
-    case("+ Add a shoot before there is a vault copies nothing and says so in plain words", code == 200 and j.get("ok") is False and "vault" in j.get("words", ""), j)
+    case("+ Add a shoot before there is a vault copies nothing and says so in plain words", code == 200 and j.get("ok") is False and "library" in j.get("words", ""), j)
     case("none of that made a vault or a folder", s.vault() is None and sorted(os.listdir(s.content)) == listing)
 
 
 def open_by_request(s):
     code, j = s.post("/vault-open")
-    case("the press makes the vault and answers its page's address (a path of this server, never a folder)",
-         code == 200 and j.get("ok") and j.get("made") is True and j.get("url") == s.vault_page(), j)
+    case("the press makes the vault and answers the library's address (v36: /library, a path of this server, never a folder)",
+         code == 200 and j.get("ok") and j.get("made") is True and j.get("url") == "/library", j)
 
 
 def check_made_once(s):
     group("the vault is made once")
     case("there is one vault, a real folder in Your Content with its mark", len(s.vaults()) == 1 and s.vault().name == "My vault")
     code, j = s.post("/vault-open")
-    case("a second press makes no second vault and answers the same page", code == 200 and j.get("ok") and j.get("made") is False and j.get("url") == s.vault_page() and len(s.vaults()) == 1, j)
+    case("a second press makes no second vault and answers the same page", code == 200 and j.get("ok") and j.get("made") is False and j.get("url") == "/library" and len(s.vaults()) == 1, j)
     case("its list holds every post kit's photos (27), and none was copied", len(s.rows()) == 27 and not list((s.vault() / "Photos").iterdir()))
     code, j, _ = s.http("GET", "/home-data")
     case("the card now counts the vault's own list (27), made", j["vault"]["photos"] == 27 and j["vault"]["made"] is True, j["vault"])
@@ -482,8 +483,8 @@ def check_routes(s):
     case("the press starts the add as a job the page follows", code == 200 and j.get("ok") and j.get("state") == "working", j)
     j = wait_job(s)
     own_before = s.own()
-    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
-         j.get("state") == "done" and j.get("words") == "Added 2 photos to your vault. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
+    case("the job ends with the line for beside the button (v35: it POINTS, nothing is copied): Added 2 photos to your library. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.",
+         j.get("state") == "done" and j.get("words") == "Added 2 photos to your library. They stay where they are: nothing was copied or moved. 1 file left out: not finished photos or videos.", j)
     own = s.own()
     pts = json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"]
     case("no photo was copied into the vault's Photos folder, the vault's record points at the two, and the originals are untouched",
@@ -492,7 +493,7 @@ def check_routes(s):
     case("the status the page follows carries no path", not s.no_path(json.dumps(j)), j)
     code, j = s.post("/vault-add")
     j2 = wait_job(s)
-    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your vault" in j2.get("words", "") and s.own() == own, j2)
+    case("the same folder picked again: nothing added, and it says so", j2.get("state") == "done" and "already in your library" in j2.get("words", "") and s.own() == own, j2)
     code, j = s.post("/vault-clips")
     case("+ Add clips answers with the line for right beside it: Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
          code == 200 and j.get("ok") and j.get("words") == "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.", j)
@@ -522,8 +523,8 @@ def check_browser_list(c, s):
         menus: [...document.querySelectorAll('#grid .kit .menu [data-a=arch]')].length, inGrid: !!v.closest('#grid'),
         sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
     case("My vault is first, a row of its own above the shoots", (not q["inGrid"]) and q["alone"] and q["shoots"] == 3, q)
-    case("it reads My vault / Every photo and video from all your shoots, in one place · 27 photos, with one button, Open my vault, and no Archive",
-         q["name"] == "My vault" and q["small"] == "Every photo and video from all your shoots, in one place · 27 photos" and q["buttons"] == ["Open my vault"] and q["menus"] == 3, q)
+    case("it reads Your library / Every photo and clip from every shoot, plus anything you add · 27 photos, with one button, Open my library, and no Archive (v36)",
+         q["name"] == "Your library" and q["small"] == "Every photo and clip from every shoot, plus anything you add · 27 photos" and q["buttons"] == ["Open my library"] and q["menus"] == 3, q)
     case("it is a cream row now, not the dark card", q["bg"] == "rgb(245, 243, 239)", q["bg"])
     case("the title on the screen: Your post kits", q["h1"].replace("\n", " ") == "Your post kits", q["h1"])
     c.js("(() => { const f = document.getElementById('find'); f.value = 'zzz no such shoot'; f.dispatchEvent(new Event('input')); })()")
@@ -535,9 +536,8 @@ def check_browser_list(c, s):
     c.js("(() => { const f = document.getElementById('find'); f.value = ''; f.dispatchEvent(new Event('input')); })()")
     case("still no vault on the disk: looking at the list made nothing", s.vault() is None)
     c.click("#vGo")
-    c.wait_for("location.pathname.indexOf('Post%20kit.html') > 0 && document.readyState === 'complete' && !!document.getElementById('inv')", 20)
-    case("Open my vault makes the vault and lands on its page", s.vault() is not None and len(s.vaults()) == 1 and c.js("decodeURIComponent(location.pathname)") == "/content/My vault/Post kit.html"
-         and c.js("document.querySelector('h1').innerText") == "My vault.", c.js("location.href"))
+    c.wait_for("location.pathname === '/library' && document.readyState === 'complete'", 20)
+    case("Open my library makes the vault (the library's store) and lands on Your library (v36)", s.vault() is not None and len(s.vaults()) == 1 and c.js("location.pathname") == "/library", c.js("location.href"))
     case("no error on the way", not c.errors, c.errors[:3])
 
 
@@ -567,11 +567,11 @@ def check_browser_vault(c, s):
     shutil.rmtree(s.picked, ignore_errors=True)             # the test's own pretend folder, made by this test
     s.folder("Wedding exports", {"page-01.jpg": pic(s, "p1"), "page-02.jpg": pic(s, "p2"), "page-03.jpg": pic(s, "p3")})
     c.click("#vaultAdd")
-    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your vault.') === 0", 40, tell="document.getElementById('invWent').textContent")
+    c.wait_for("document.getElementById('invWent').textContent.indexOf('Added 3 photos to your library.') === 0", 40, tell="document.getElementById('invWent').textContent")
     c.wait_for("parseInt(document.getElementById('invCount').textContent) === %d && !document.getElementById('vaultAdd').disabled" % (before + 3), 15, tell="document.getElementById('invCount').textContent")
     pointed = sorted(x["name"] for x in json.loads((s.vault() / ".kit" / "vault-points.json").read_text())["points"].values() if x["name"].startswith("page-"))
-    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your vault. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
-         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your vault. They stay where they are: nothing was copied or moved."
+    case("+ Add a shoot (v35: it points): the line beside the button ends Added 3 photos to your library. They stay where they are: nothing was copied or moved., the strip's count went up by three, and no photo was copied in",
+         c.js("document.getElementById('invWent').textContent") == "Added 3 photos to your library. They stay where they are: nothing was copied or moved."
          and pointed == ["page-01.jpg", "page-02.jpg", "page-03.jpg"] and not any(n in s.own() for n in pointed), (c.js("document.getElementById('invWent').textContent"), pointed))
     case("nothing on the page names a place on this computer", not s.no_path(c.js("document.documentElement.outerHTML")), s.no_path(c.js("document.documentElement.outerHTML")))
     # the three cards
@@ -588,7 +588,7 @@ def check_browser_vault(c, s):
     c.click(".crumbs a[href='/make-posts#kits']")
     c.wait_for("location.pathname === '/make-posts' && !document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
     q = c.js("({small: document.querySelector('#vSmall').textContent, n: document.querySelectorAll('#grid .kit').length})")
-    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and video from all your shoots, in one place · \d+ photos", q["small"]) and q["n"] == 3, q)
+    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and clip from every shoot, plus anything you add · \d+ photos", q["small"]) and q["n"] == 3, q)
     case("no error on any of these pages", not c.errors, c.errors[:3])
 
 
@@ -611,6 +611,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / "home").mkdir(exist_ok=True)
     s = World(work, a.port)
+    s.env["STUDIO_VAULT_EVERY_FOR_TESTS"] = "1"      # v36: the vault's own post kit page leads to the library; this test still drives the v29 page
     os.environ.update(STUDIO_HOME=str(s.studio), STUDIO_NO_WINDOWS_FOR_TESTS="1", HOME=str(work / "home"))
     try:
         s.fake(s.target, "Fake beach", 8)

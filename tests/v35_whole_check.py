@@ -388,7 +388,7 @@ def walk(work, port, chrome=False):
         check("My vault is there (Open my vault)", code == 200 and (d or {}).get("ok") is True and vault_kit is not None, str(d)[:200])
         code, d = w.post("/box-open", {"mode": "add", "kit": vault_kit.name if vault_kit else ""})
         tray = (d or {}).get("tray") or ""
-        check("the box opened on the vault says so in the vault's words", code == 200 and (d or {}).get("mode") == "vault" and (d or {}).get("go") == "Add to my vault", str(d)[:200])
+        check("the box opened on the vault says so in the library's words (v36)", code == 200 and (d or {}).get("mode") == "vault" and (d or {}).get("go") == "Add to my library", str(d)[:200])
         code, d = w.post("/box-choose", {"tray": tray, "what": "photos"})
         items = (d or {}).get("items") or []
         code, d = w.post("/box-make", {"tray": tray, "ticked": [i["id"] for i in items]})

@@ -64,6 +64,22 @@ A, B = v28.A, v28.B
 BOX = SCRIPTS / "new_kit_box.py"
 
 
+
+def hers_v36():
+    """Her v36 pack (Dec 1), when it is beside the project: the practice copies of the scripts the words live in, and
+    her notes, as one text (data only, never run). Empty when it is not there."""
+    out = []
+    for r in (ROOT / "reference-private", ROOT.parent / "hf-tools" / "reference-private"):
+        for d in sorted(r.glob("nicole-handoff-v36-*/*/")):
+            for f in list((d / "Changed files (practice copy)" / "skills" / "studio-manager" / "scripts").glob("*.py")) + list(d.glob("*notes*.md")):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+            if out:
+                return "\n".join(out)
+    return ""
+
 def skip(line):
     print("SKIP  " + line, flush=True)
 
@@ -570,9 +586,9 @@ def check_chat(w, src):
          and rows.get("fashion 4.jpg") == "" and "nothing was copied or moved" in r.stdout
          and all(n in json.dumps(pts) for n in ("fashion 4.jpg", "clip one.mov")) and (w.work / "For the vault" / "fashion 4.jpg").is_file(), (r.stdout[-300:], rows, names(vault_kit / "Photos")))
     r2 = run("add", vault_kit.name, str(w.work / "For the vault" / "fashion 4.jpg"), str(src / "clip one.mov"))
-    case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your vault" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
+    case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your library" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
     code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
-    case("... and the box opened on the vault from a page says so in the vault's words", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my vault", d)
+    case("... and the box opened on the vault from a page says so in the library's words (v36)", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my library", d)
     r = run("job", "../../etc")
     case("... a tray id that is not one is refused", r.returncode == 2, r.stdout[-100:])
 
@@ -590,7 +606,9 @@ def check_instructions(w):
          and all(B.WORDS[k] in photos for k in ("drop", "choose_photos", "choose_folder", "kit_tip", "name_tiny", "kit_go", "bringing", "to_single"))
          and B.OUR_WORDS["need_photo"] in photos and B.OUR_WORDS["taken"].replace("{name}", "<name>") in photos)
     case("... and every command it names is one new_kit_box.py has", all(f'`python3 <scripts>/new_kit_box.py {c}' in photos and f'add_parser("{c}"' in code for c in ("add", "new", "single", "finish")))
-    case("photos-in.md has Single posts, in her words, and says it is one standing post kit", "**Single posts (Nicole's v35" in photos and B.WORDS["single_lede"] in photos
+    case("photos-in.md has Single posts, in her words (the v36 box: the two steps, the two ways), and says it is one standing post kit",
+         "**Single posts (Nicole's v35" in photos and "1 · What do you want to make?" in photos and "2 · Add your photos and videos" in photos
+         and "**Drag in your own**" in photos and "**Choose from your library**" in photos
          and all(B.WORDS["m_" + k] in photos for k in B.SINGLE_KINDS) and "ONE standing post kit" in photos and "`python3 <scripts>/single_posts.py list`" in photos
          and B.WORDS["to_kit"] in photos and "/single-posts" in photos)
     case("... and keeps the way to a single post made before v35", "**The single posts made before Dec 1" in photos and "one_video.py list" in photos)
@@ -745,8 +763,8 @@ def check_old_single(w, src):
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     case("... its rename changes the name in its own record and nothing else", code == 200 and d.get("ok") and rec(kit).get("name") == "Announcement video"
          and all(k.startswith(".kit/kit.") for k in changed) and kit.is_dir(), changed)
-    case("the row on the post kits page: her line with the count, up to three covers, the page", s["row"]["small"] == "When you just want to make one post, not a whole post kit · 6 posts"
-         and s["row"]["button"] == "+ Single post" and len(s["row"]["covers"]) == 3 and s["row"]["page"] == "/single-posts", s["row"])
+    case("the row on the post kits page: her line with the count, up to three covers, the page (v36: + New single post)", s["row"]["small"] == "When you just want to make one post, not a whole post kit · 6 posts"
+         and s["row"]["button"] == "+ New single post" and len(s["row"]["covers"]) == 3 and s["row"]["page"] == "/single-posts", s["row"])
 
 
 def check_talking(w, src):
@@ -795,6 +813,7 @@ def check_words(w):
     update = (pack.parent.parent / "UPDATE-v35.md").read_text(encoding="utf-8")
     plain = lambda t: re.sub(r"\s+", " ", t)      # noqa: E731
     hers_p, upd_p = plain(hers), plain(update)
+    v36_p = plain(hers_v36())                      # v36 (Dec 1): the Single posts page's new lines and the box's single mode are in her practice files
     ours = dict(new_kit_box.WORDS)
     ours.update({"sp_" + k: v for k, v in single_posts.WORDS.items()})
     # hers, put together by her page's script rather than written whole: checked by their parts
@@ -805,7 +824,7 @@ def check_words(w):
     missing = []
     for k, v in ours.items():
         look = built.get(k, v)
-        if plain(look) not in hers_p and plain(look) not in upd_p and plain(look.replace("<em>", "").replace("</em>", "")) not in upd_p:
+        if plain(look) not in hers_p and plain(look) not in upd_p and plain(look.replace("<em>", "").replace("</em>", "")) not in upd_p and plain(look) not in v36_p:
             missing.append(k)
     case("every one of her lines in the two boxes and on the Single posts page is hers, whole (her mock-up and her notes)", not missing, missing)
 
@@ -871,13 +890,13 @@ def check_browser(c, w, src):
     c.open(w.url("/single-posts"))
     c.wait_for("document.querySelectorAll('.kit').length >= 6", 20)
     page = c.js("(() => ({h1: document.querySelector('h1').textContent, sub: document.querySelector('.sub').textContent, neu: document.getElementById('new').textContent,"
-                "back: document.querySelector('.back').textContent, backTo: document.querySelector('.back').getAttribute('href'),"
+                "back: document.querySelector('.crumbs a[href=\"/make-posts\"]').textContent, backTo: document.querySelector('.crumbs a[href=\"/make-posts\"]').getAttribute('href'),"
                 "cards: [...document.querySelectorAll('.kit')].map(k => ({name: k.querySelector('.nm b').textContent, meta: k.querySelector('.meta').textContent, what: k.querySelector('.made span').textContent,"
                 "pen: !!k.querySelector('.pen'), cover: k.querySelector('.im').style.backgroundImage, play: k.querySelector('.im').textContent})),"
                 "font: getComputedStyle(document.body).fontFamily, bg: getComputedStyle(document.body).backgroundColor}))()")
-    case("the Single posts page: her heading, her paragraph, + Single post, and the way back to Your post kits",
-         page["h1"] == "Single posts" and page["sub"].startswith("Want to make a single post without building a whole post kit? You can do that here.")
-         and page["neu"] == "+ Single post" and "Your post kits" in page["back"] and page["backTo"] == "/make-posts", page)
+    case("the Single posts page: her heading, her paragraph, + New single post, and the way back to Your post kits (v36)",
+         page["h1"] == "Single posts." and page["sub"].startswith("Make one reel, carousel or stories without a whole post kit.")
+         and page["neu"] == "+ New single post" and "Your post kits" in page["back"] and page["backTo"] == "/make-posts", page)
     case("... in the home look (Helvetica on the warm paper)", "Helvetica" in page["font"] and page["bg"] == "rgb(237, 234, 228)", (page["font"], page["bg"]))
     cards = {x["what"]: x for x in page["cards"]}
     case("... a small card for each single post: its cover (a play mark for a video alone), its name with a pen, its date and files, what it is",
@@ -892,25 +911,20 @@ def check_browser(c, w, src):
     c.wait_for("[...document.querySelectorAll('.kit .nm b')].some(b => b.textContent === 'Fashion stories')", 10)
     case("the pen renames a card in place, and says so on the card", c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.nm b').textContent === 'Fashion stories').querySelector('.note').textContent") == "Renamed to Fashion stories.")
 
-    # + Single post: the box as a single post
+    # + New single post: the box as a single post (v36: her two steps)
     c.click("#new")
-    c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'Single post' && !document.getElementById('nkbPickFiles').disabled", 10)
+    c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'New single post' && !document.getElementById('nkbPickFiles').disabled", 10)
     s = box(c)
-    case("+ Single post: her title and line, Drop in or Choose photos, no folder button, no name",
-         s["title"] == "Single post" and s["lede"] == "Add a video you just took or a few photos, from anywhere on your computer. No shoot or folder needed."
-         and s["files"] == "Choose photos" and s["folder"] is False and s["tip"] == "A video you just took, a few clips, a handful of photos." and not s["nameRow"] and s["makeRow"], s)
+    case("+ New single post: her title (no line), Drag in your own or Choose photos, no folder button, no name (v36)",
+         s["title"] == "New single post" and s["lede"] == "" and s["drop"] == "Drag in your own"
+         and s["files"] == "Choose photos" and s["folder"] is False and s["tip"] == "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again." and not s["nameRow"] and s["makeRow"], s)
     case("... What do you want to make? the reel page's four kinds, then Carousel and Stories; no \"single post\" choice",
          s["kinds"] == ["Just photos", "Behind the scenes", "Talking to camera", "B-roll", "Carousel", "Stories"]
-         and c.js("document.getElementById('nkbMakeLab').textContent + '|' + document.getElementById('nkbReelLab').textContent + '|' + document.getElementById('nkbOrLab').textContent") == "What do you want to make?|A reel|Or", s["kinds"])
+         and c.js("document.getElementById('nkbMakeLab').textContent + '|' + document.getElementById('nkbReelLab').textContent + '|' + document.getElementById('nkbOrLab').textContent") == "1 · What do you want to make?|A reel|Or", s["kinds"])
     case("... four across, then two", c.js("(() => { const b = [...document.querySelectorAll('#nkbMakes button')].map(x => Math.round(x.getBoundingClientRect().top)); return b[0] === b[1] && b[1] === b[2] && b[2] === b[3] && b[4] === b[5] && b[4] > b[0]; })()"))
-    case("... and the way to a whole post kit instead", s["sw"] == "Photos from a whole shoot? Make a post kit instead", s["sw"])
     c.click("#nkbMakes button[data-m='bts']")
-    case("the button names what it starts", box(c)["go"] == "Start my behind the scenes reel" and box(c)["off"], box(c)["go"])
-    c.click("#nkbToKit")
-    c.wait_for("document.getElementById('nkbT').textContent === 'New post kit'", 10)
-    c.click("#nkbToSingle")
-    c.wait_for("document.getElementById('nkbT').textContent === 'Single post'", 10)
-    case("the two switch links go between the boxes", True)
+    case("the button reads Make it (v36, hers), off with nothing to make it from", box(c)["go"] == "Make it" and box(c)["off"], box(c)["go"])
+    case("a single post's box has no switch to a post kit (v36, hers: the switch is the post kit box's only)", box(c)["sw"] == "", box(c)["sw"])
     # two files dragged in: sent in pieces, checked, then started as stories
     posts_before = len(singles(w).get("posts") or [])
     c.js("""(async () => {
@@ -931,7 +945,7 @@ def check_browser(c, w, src):
     case("... the big one arrived in pieces, byte for byte (its SHA-256 as the page worked it out)", len(staged) == 2 and sha(staged[-1]) == c.js("window.__big"), [p.stat().st_size for p in staged])
     c.click("#nkbMakes button[data-m='stories']")
     s = box(c)
-    case("stories needs only a photo: the button is ready and says Start my stories", s["go"] == "Start my stories" and not s["off"], s)
+    case("stories needs only a photo: the button is ready (Make it)", s["go"] == "Make it" and not s["off"], s)
     c.js("[...document.querySelectorAll('.nkb-th')].find(t => t.title === 'dragged clip.mov').click()")
     c.click("#nkbMakes button[data-m='broll']")
     s = box(c)
@@ -954,7 +968,7 @@ def check_browser(c, w, src):
     c.js("document.getElementById('add-photos').click()")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.startsWith('Add to')", 10)
     s = box(c)
-    case("... and its + Add photos opens the same box, to add to this single post", s["title"] == "Add to Single posts" and s["go"] == "Add to my post kit", s)
+    case("... and its + Add photos opens the same box, to add to this single post (v36, hers: Add to this post / Add to my post, Choose from your library there)", s["title"] == "Add to this post" and s["go"] == "Add to my post", s)
     c.js("document.getElementById('nkbX').click()")
     # a card opens its own page
     c.open(w.url("/single-posts"))
@@ -967,7 +981,7 @@ def check_browser(c, w, src):
     c.js("document.getElementById('addPhotos').click()")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent.startsWith('Add to')", 10)
     s = box(c)
-    case("+ Add photos on the reel page opens the same box, to add to this post kit", s["title"] == "Add to Single posts" and s["go"] == "Add to my post kit" and not s["nameRow"] and not s["makeRow"], s)
+    case("+ Add photos on the reel page opens the same box, to add to this post (v36, hers)", s["title"] == "Add to this post" and s["go"] == "Add to my post" and not s["nameRow"] and not s["makeRow"], s)
     case("no page error anywhere on the way", not c.page_errors(), c.page_errors())
 
 

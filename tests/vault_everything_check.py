@@ -526,6 +526,7 @@ def main():
     run = work / time.strftime("run-%H%M%S")
     (run / "home").mkdir(parents=True)
     s = World(run, a.port)
+    s.env["STUDIO_VAULT_EVERY_FOR_TESTS"] = "1"      # v36: /vault.html leads to the library; this test still drives the v29 page and its routes
     try:
         group("(making two shoots with footage and named clips, a third without, a described photo, and the vault with a photo of its own)")
         make_world(s, run)

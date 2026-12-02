@@ -1,0 +1,1521 @@
+#!/usr/bin/env python3
+"""Your library (Nicole's v36, section 13 and 13b with its rounds, Dec 1; her approved mock-up).
+
+"My vault" stops being a post kit and becomes Your library: every photo and clip from every shoot, plus anything they
+add, in one place to search. Only SINGLE POSTS draw from it. Post kits are unchanged.
+
+UNDER THE HOOD the library IS the vault's catalog (vault.catalog: the vault's numbered list of references to every
+shoot's photos, every shoot's clips, and what was added to the vault itself, pointed at where it is), plus the photos
+that were dragged into single posts (the standing Single posts kit's own Photos), shown as their own group. Nothing
+here writes a shoot.
+
+ONE ID PER THING, the same on the page, in the chat's command and in the box (never a path):
+    p<n>                      a photo by its number on the vault's list
+    s:<standing kit>:<n>      a photo dragged into a single post (the standing Single posts kit's own list)
+    c:<shoot folder>:<clip>   a clip, by its shoot's folder name ("" for one added to the library itself) and its id
+
+MAKING A SINGLE POST FROM THE LIBRARY goes through the one box that adds files (new_kit_box.py, mode "single"): a tray
+is filled with the library items (resolve(): the files where they are now), and the box's own detached job puts them
+in the standing Single posts kit and opens the post's page (single_posts.finish). A library file is POINTED to there
+with a HARD LINK (new_kit_box._link: the same file on the drive under a second name; no second copy, no extra space;
+taking it out of the post never touches the shoot's file). Only on the same drive, and only when the drive makes the
+link; anywhere else it is the box's usual checked copy. The kit's record of the move says "linked": true. Why a file
+in the kit at all: the reel page and the designers read a single post's photos and videos from the standing kit's own
+folders (single_posts.scope).
+
+THE CONTRACT the other lanes code against (the plan, "The contract between the lanes"):
+    section_html(kit_folder, piece, kind) -> str    the From your library section (its styles, its script), self
+                                                     contained; saves through POST /single-library-add {kit, piece, ids}
+    link_into(kit_folder, ids, sub, piece=None) -> [{name, linked, from_id}]    library files into the standing kit's
+                                                     Photos / Footage / Talking, as links where they can be, checked
+                                                     copies otherwise, never over a file; the plan is in the box's log
+                                                     first. piece ("talk:<id>", "reel:<id>", "design:<id>") joins them to
+                                                     that single post, now and when a cut-off run is finished; with no
+                                                     piece they are nobody's (the caller joins them), never the open reel's
+    (section_html's script sends piece "reel:<the reel the page shows>"; POST /single-library-add refuses a page a
+     step behind with 409 {why: "newer"})
+    is_standing(kit_folder) -> bool                  the one kit allowed an empty numbered list
+
+Routes (posting_queue.py hands them over; every POST behind arrange.guard, every GET only for this server's own page):
+    GET  /library               the page
+    GET  /library-data          {ok, vault, shoots, photos, clips, everyday, reading}: names, numbers and ids only
+    GET  /library-picks         what the Assistant last picked for them: {ok, words, ids, at}
+    POST /library-make {kind, ids}         a single post from these: {ok, tray} (the page follows /box-status?tray=)
+    POST /box-library  {tray, ids}         (through new_kit_box.handle_post) library items into a box's tray
+    POST /single-library-add {kit, piece, ids}   from a single post's own page: into THAT post, as links; the answer
+                                           {ok, added: [names], photos: [numbers], clips: [ids], words}
+    POST /single-empty {kind}              a new single post with nothing in it yet: {ok, url}
+
+Commands (for the chat; the instructions are in parts/post-kit.md, "Your library"):
+    library_page.py find "<words>" [--photos | --clips]   what matches, with the ids the page and pick use
+    library_page.py pick --for "<their words>" p12 p15 "c:2026-09-23 Hannah:m1-3fa2c1" ...
+                        mark these chosen on the page ("The Assistant picked 8 photos for ..."); also takes plain
+                        vault numbers (12 15 20-24)
+    library_page.py pick --clear
+    library_page.py status          how far the library's photos have been read for search (the tag run)
+
+Faults of hers fixed rather than copied (her practice copy, Dec 1): an add from a post's own page copied under the
+box's lock with no plan in any log, so a cut-off add was finished by nobody (ours goes through the box's own run:
+the plan in box-adds.json first, finished by the next run, safe twice); what the Assistant picked was written over
+with no version before (ours keeps library-picks.prev.json); a bare "Nothing matches that yet." while the photos were
+still being read (section 8: ours says so); a search needed the chat before "laughing" found anything (the tag run
+starts by itself when the library is opened or something comes in). Python 3.9, standard library only. A PC: the
+same, without smiles (no Core Image there; the page says nothing of it, the search still works on tags and names).
+"""
+import argparse
+import html
+import json
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import this_computer  # noqa: E402
+import vault  # noqa: E402
+
+HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
+PICKS = "library-picks.json"
+PICKS_PREV = "library-picks.prev.json"
+IDS_MOST = 400
+POST_CAP = 40000
+GET_ROUTES = ("/library", "/library-data", "/library-picks")
+POST_ROUTES = ("/library-make", "/box-library", "/single-library-add", "/single-empty")
+KINDS = ("photos", "bts", "broll", "talking", "carousel", "stories")
+PHOTO_ONLY = ("photos", "carousel", "stories")
+VIDEO_EXTS = (".mov", ".mp4", ".m4v")
+LINK_WAIT = 120.0                       # seconds an add from a post's own page waits for the box's lock
+
+# Hers, from the approved mock-up and v36 section 13, whole.
+WORDS = {
+    "crumb": "Your library",
+    "h1": "Your <em>library.</em>",
+    "lede": "Every photo and clip you have, from every shoot, plus anything you add. Search it, then make a single post from it.",
+    "clips": "Clips",
+    "photos": "Photos",
+    "select": "Select several",
+    "select_done": "Done selecting",
+    "add": "+ Add to my library",
+    "search": "Search: me with my camera, laughing, beach, kitchen",
+    "search_aria": "Search your library",
+    "every_shoot": "Every shoot",
+    "ask": "Or tell the Assistant what to find",
+    "ask_p": "It looks through everything in your library and picks the best ones. They show up chosen here, and you can tap any off or add your own.",
+    "ask_ph": "For example: “My 10 best photos of moms laughing, from any shoot.” or “Behind the scenes clips of me at the beach.”",
+    "ask_then": "Then copy this into the chat:",
+    "ask_line": "Pick from my library",
+    "copy": "Copy",
+    "copied": "Copied",
+    "picked": "The Assistant picked {what} for “{words}”. Tap any to take it off, or tap others to add them.",
+    "nothing": "Nothing matches that yet.",
+    "make_one": "Make a single post with this",
+    "make_one_p": "It opens as a new single post, with this already in. Anything else from your library can be added there.",
+    "make_many": "Make a single post with these",
+    "clear": "Clear",
+    "what": "What do you want to make?",
+    "k_photos": "Just photos", "k_photos_s": "Your photos on the beat of your song.",
+    "k_bts": "Behind the scenes", "k_bts_s": "Your clips and photos together.",
+    "k_broll": "B-roll", "k_broll_s": "Only clips, cut on the beat.",
+    "k_talking": "Talking to camera", "k_talking_s": "You talk, and photos go with what you say.",
+    "k_carousel": "Carousel", "k_carousel_s": "Slides people swipe through.",
+    "k_stories": "Stories", "k_stories_s": "A set of Instagram stories.",
+    "in_post": "In this post: {what}.",
+    "fit_photos": "Just photos uses only the photos, so the clips wait in your library.",
+    "fit_photo_kinds": "Carousels and stories hold photos, so the clips wait in your library.",
+    "fit_broll": "B-roll is only clips, so the photos wait in your library.",
+    "cancel": "Cancel",
+    "make_it": "Make it",
+    "choose_title": "Choose from your library",
+    "add_to_post": "Add to my post",
+    "chosen": "{n} chosen",
+    "close": "Close",
+    "seconds": "{n} seconds",
+    # section 8 and 13 ("Also needed"): the library's own progress line, and never a bare "Nothing matches that yet."
+    "getting": "Getting your library ready to search: {done} of {total}.",
+    "still_reading": "Your photos are still being read for things like laughing. Try again in a few minutes.",
+}
+
+# Ours, every one a draft for Dustin and Nicole (the reason beside each).
+OUR_WORDS = {
+    "tab_title": "Your library",                                        # the browser tab
+    "loading": "Loading your library…",                                 # before the first answer
+    "cant_reach": "I can't reach your library right now.",             # the data route failed
+    "none_yet": "Your library is empty so far. Every post kit you make joins it by itself, and + Add to my library brings in older shoots.",   # no shoot has a photo or clip
+    "no_vault": "Your library isn't set up yet. Open it from Your post kits and it's made for you.",   # no vault folder yet
+    "no_vault_go": "Your post kits",                                    # where that line points
+    "added_group": "Added to your library",                             # the group for what was added to the library itself (hers said "Added to my vault")
+    "singles_group": "Added in single posts",                           # the group for photos dragged into single posts
+    "pick_first": "Pick what you want to make first.",                 # Make it with no kind
+    "need_photo": "{what} needs at least one photo. Choose a photo too, or pick another.",   # a photo kind with no photo chosen
+    "need_video": "{what} needs a clip. Choose a clip too, or pick another.",               # B-roll or Talking with no clip chosen
+    "fit_talking": "Talking to camera uses one video, so the other clips wait in your library.",   # her fit lines have no talking one
+    "making": "Making your single post…",                               # after Make it
+    "opening": "Opening it now…",                                       # the job is done
+    "didnt": "That didn't work. Try again in a moment.",               # anything that failed
+    "not_running": "The Assistant isn't running right now. Ask the Assistant to show your library.",   # the page opened as a file
+    "gone_some": "{n} of those aren't in your library anymore, so they were left out.",   # an id that names nothing now
+    "away": "This one isn't where it was right now (its drive may be unplugged), so it can't go in a post yet.",   # a pointed file away
+    "one_clip": "1 clip", "many_clips": "{n} clips", "one_photo": "1 photo", "many_photos": "{n} photos",   # the counts in her bar
+    "and": " and ",                                                     # between the two counts
+    "getting_clip": "Getting this clip ready to play…",                 # a shoot's video needs its small copy first
+    "cant_play": "This clip can't be played here right now. It is still in its shoot.",   # it never came
+    "add_shoot": "Add an older shoot (a folder)",                       # + Add to my library, the first way
+    "add_files": "Add photos or clips",                                 # + Add to my library, the second way (the box)
+    "add_say": "Your library points to them where they are: nothing is moved, and nothing is copied until you use one.",   # under the two
+    "videos_wait": "A video you add shows in Clips once a clip is made from it on a reel page.",   # under the add row: Clips lists clips, not whole videos (review, Dec 2: a video added showed nowhere and nothing said why)
+    "add_picking": "Pick the folder in the window that just opened…",  # while the folder window is up
+    "photo_of": "A photo from {shoot}",                                 # a photo tile's name for a screen reader
+    "tray_h": "From your library",                                      # the section on a single post's own page
+    "tray_p": "Every shoot, plus anything you added. Tick what you want, then Add to my post. Your library's own file is used: nothing is copied.",   # under the section's heading: what it is and that a link, not a copy, goes in
+    "tray_go": "Add to my post",                                        # the section's one button (her Add to my post, kept as the button's name)
+    "tray_adding": "Adding…",                                           # on the button while the link is made
+    "tray_added_photos": "In. It's at the end of your photos above.",   # the designer took them with no reload
+    "tray_added": "In. Your post is opening again with it…",            # the reel page opens again in place
+    "tray_clips": "Clips", "tray_photos": "Photos",                     # the section's name when a page has both
+    "tray_none": "Nothing in your library yet.",                      # the section with an empty library
+    "busy": "Something is being added right now. Try again in a moment.",   # the box's lock is held
+    "for_talking": "Choose the video you'll talk in (and any photos to go with it), then press Make a single post with these.",   # /library?for=talking
+    "back": "Back",                                                     # ← Back on the two windows
+    "single_posts": "Single posts",                                     # a dragged-in photo's search text carries it
+    "reading_pc": "",                                                   # a PC: nothing is said of smiles
+    "add_started": "Your library is being added to in the background. It shows here as it comes in.",   # a folder add running
+}
+
+
+def say(msg):
+    try:
+        print(msg, flush=True)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _nice_day(iso):
+    import vault_page
+    return vault_page._nice_day(iso)
+
+
+# ---------------------------------------------------------------- the contract
+
+def _standing():
+    try:
+        import single_posts
+        return single_posts.standing_kits()
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the library shows without that group)
+        say(f"library: the Single posts kit couldn't be read ({e.__class__.__name__})")
+        return []
+
+
+def is_standing(kit_folder):
+    """The one kit allowed an empty numbered list: the standing Single posts kit, by its folder name (a page's word,
+    never a path)."""
+    try:
+        import arrange
+        import single_posts
+        kit = arrange.kit_by_name(kit_folder) if isinstance(kit_folder, str) else Path(kit_folder)
+        return kit is not None and single_posts.is_standing_kit(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def section_html(kit_folder, piece, kind):
+    """The From your library section a single post's own page drops in: its styles and one inline script (the
+    designer lets no script be loaded by address). `piece` is "photos" or "clips"; `kind` the reel kind, or
+    "carousel" / "stories" (the designers). The script fills the mount it comes with (a div the lane places where
+    the section belongs) and saves through POST /single-library-add {kit, piece, ids}."""
+    where = "design" if kind in ("carousel", "stories") else "reel"
+    piece = "clips" if piece == "clips" else "photos"
+    reel = ""
+    if where == "reel":
+        try:                                    # the reel this page shows, so Add goes into IT and no other window's
+            import arrange
+            import reel_page
+            import reels
+            kit = arrange.kit_by_name(kit_folder) if isinstance(kit_folder, str) else Path(kit_folder)
+            if kit is not None:
+                reel = str(reels.current(reel_page.load(kit), reel_page.REEL_FIRST) or "")
+        except (Exception, SystemExit):  # noqa: BLE001  (then it sends "reel": the open one, as before)
+            reel = ""
+    return (f"<div class='libtray-mount' data-piece='{piece}'></div>"
+            + single_tray_part(where, kind, kit_folder, piece, reel=reel))
+
+
+def link_into(kit_folder, ids, sub, piece=None):
+    """Library files into the standing Single posts kit's `sub` folder ("Photos", "Footage" or "Talking"): a hard
+    link where the drive makes one (the same file, a second name), a checked copy otherwise, never over a file that
+    is there. The plan goes into the box's own log (box-adds.json) before a byte moves, so a run cut off is finished
+    by the next box run, and the same ids twice add nothing twice. Returns [{name, linked, from_id}] for what is in
+    now (a file that could not be reached is left out, and the log says so). Lane R calls it for the talking video.
+
+    Whose files they are is written in the run before the plan: `piece` ("talk:<id>", "reel:<id>", "design:<id>",
+    a single post's piece) joins them to that post, now and when a cut-off run is finished later; with no piece the
+    run is marked a library link ("library") and NOBODY's, so finishing it never puts the files on whichever post is
+    open at that moment (the caller joins them)."""
+    import arrange
+    import kit as kit_mod
+    import new_kit_box as B
+    import new_shoot
+    import single_posts as SP
+    if sub not in SP.FOLDERS:
+        raise B.Trouble(OUR_WORDS["didnt"])
+    kit = arrange.kit_by_name(kit_folder) if isinstance(kit_folder, str) else Path(kit_folder)
+    if kit is None or not SP.is_standing_kit(kit):
+        raise B.Trouble(B.OUR_WORDS["no_kit"])
+    if piece is not None and SP.post_of_piece(kit, piece) is None:
+        raise B.Trouble(SP.OUR_WORDS["gone"])          # a piece that is no single post's: nothing is linked for it
+    items, _left = resolve(ids)
+    if not items:
+        return []
+    out = []
+    with kit_mod._held(B.LOCK, LINK_WAIT) as got:
+        if got is False:
+            raise B.Trouble(OUR_WORDS["busy"])
+        with B._TRAY:
+            tray = B.tray_new("add", kit.name)
+            into_tray(tray, items)
+            B.tray_save(tray)
+        # room first: a file that can't be linked here (another drive, no links) is copied in full
+        try:
+            B._room(kit, sum(it.get("size") or 0 for it in tray["items"] if not B._may_link(it.get("src"), kit)))
+        except B.Trouble:
+            B._clear_tray(B.tray_dir(tray["id"]))
+            raise
+        h, _there = new_shoot.where_home()
+        log = B.read_log(h)
+        run = {"id": tray["id"], "mode": "add", "started": _now(), "status": "copying", "moves": [], "kit": kit.name,
+               "name": SP.WORDS["h1_plain"], "ask": {"make": None, "kind": None, "piece": piece, "into": sub, "library": True}}
+        log["runs"].append(run)
+        B._plan_moves(run, tray["items"], kit, {"photo": sub, "video": sub})
+        B.write_log(h, log)                     # the plan first, before a byte is moved
+        copied, there, bad, gone = B.copy_run(h, log, run, lambda **k: None)
+        if piece is not None and (copied or there):
+            SP.added(kit, run, join_reel=False)
+        if sub == "Photos" and (copied or there):
+            B._number(kit, "add")
+        if piece is not None and (copied or there):
+            SP.join_reel_of(kit, run)
+        run["status"] = "problems" if bad else ("waiting" if gone else "done")
+        run["finished"] = _now()
+        B.write_log(h, log)
+        B._clear_tray(B.tray_dir(tray["id"]))
+        by_item = {it["id"]: it for it in tray["items"]}
+        for m in run["moves"]:
+            if not m.get("done"):
+                continue
+            it = by_item.get(m.get("item")) or {}
+            lib = list(m.get("lib") or it.get("lib") or [])
+            out.append({"name": m["dst"], "linked": bool(m.get("linked")), "from_id": lib[0] if lib else ""})
+    return out
+
+
+# ---------------------------------------------------------------- what is in the library
+
+def reading(v):
+    """How far the library's photos have been read for search (the tag run on the vault, photo_words.py): {done,
+    total, running, can}. Zeros when it can't be told."""
+    try:
+        import photo_words
+        s = photo_words.state(v)
+        return {"done": int(s.get("done") or 0), "total": int(s.get("total") or 0), "running": bool(s.get("running")), "can": bool(s.get("can"))}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {"done": 0, "total": 0, "running": False, "can": False}
+
+
+def start_reading(v):
+    """The library's own tag run (section 8, "Library search must work without the chat"): started when the library
+    is opened or something comes in, unless it is running or there is nothing to read. Never raises."""
+    try:
+        import photo_words
+        return photo_words.opened(v)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def data():
+    """What the page (and the From your library section) draws and searches. Shoots newest first, what was added to
+    the library first of all; every photo and clip with its id; text folded the way search compares it (vault.fold).
+    Never a path."""
+    v = vault.find()
+    if v is None:
+        return {"ok": True, "none": True, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
+                "reading": {"done": 0, "total": 0, "running": False, "can": False}}
+    import vault_page
+    vault_page._bring_up_to_date(v)
+    start_reading(v)
+    cat = vault.catalog(v)
+    shoots = []
+    for s in cat["shoots"]:
+        if not (s["photos"] or s["clips"]):
+            continue
+        own = s["group"] == "added"
+        shoots.append({"key": s["kit"], "name": OUR_WORDS["added_group"] if own else s["name"], "date": "" if own else _nice_day(s["date"]),
+                       "iso": "9999" if own else str(s["date"] or ""), "own": own})
+    photos = []
+    for p in cat["photos"]:
+        one = {"id": "p%d" % p["n"], "key": p["kit"], "pk": v.name, "n": p["n"], "words": p.get("words") or "", "text": vault.fold(p["text"])}
+        if p.get("pt"):
+            one["pt"] = p["pt"]                     # v35: a photo the library points at: "points", or "kept" (a full copy is kept)
+        if p.get("at"):
+            one["away"] = True
+            one["at"] = p["at"]                     # {"s": state, "w": her line, "l": the small label}; never a path
+        photos.append(one)
+    clips = [{"id": "c:" + vault.clip_out_key(c["kit"], c["id"]), "key": c["kit"], "cid": c["id"], "label": c["label"],
+              "named": bool(c["named"]), "start": c["start"], "end": c["end"], "len": round(float(c["end"]) - float(c["start"]), 1),
+              "text": vault.fold(c["text"])} for c in cat["clips"]]
+    # what was dragged into single posts is in the library too (Nicole: "if you drag a file in, yes, it gets saved
+    # to your library"): the standing Single posts kit's own photos, as one group. A photo that is a link to a file
+    # the library already has (a single post made from it) is shown once, where it is.
+    try:
+        import arrange
+        import kit as kit_mod
+        import photo_words
+        for i, kit in enumerate(_standing()):
+            rows = arrange.sheet_rows(kit)
+            if not rows:
+                continue
+            key = "sp:" + kit.name
+            words = photo_words.read(kit)
+            name = OUR_WORDS["singles_group"] + (" %d" % (i + 1) if i else "")
+            group = {"key": key, "name": name, "date": "", "iso": "9998", "own": True}
+            rec = kit_mod.load_rec(kit)
+            from_lib = _from_library(kit)
+            for x in rows:
+                f = arrange.photo_path(kit, rec, x)
+                try:
+                    if f is None:
+                        continue
+                    names = f.stat().st_nlink
+                except OSError:
+                    continue
+                src = from_lib.get(f.name.casefold())
+                if src is not None and (_is_file(src) or names > 1):
+                    # came from the library (a link, or a checked copy where no link could be made) and the library
+                    # still has it (its file is there, or the link's other name is, renamed in its shoot): shown once,
+                    # where it is. Its library file gone (and no other name): shown here, so it is never in no group.
+                    # A photo dragged in, or linked from one Single posts kit into another, is never hidden by its links.
+                    continue
+                w = words.get(str(x["n"])) or {}
+                text = " ".join(t for t in (photo_words.text_of(w), OUR_WORDS["single_posts"]) if t)
+                photos.append({"id": "s:%s:%d" % (kit.name, x["n"]), "key": key, "pk": kit.name, "n": x["n"],
+                               "words": str(w.get("words") or ""), "text": vault.fold(text)})
+                if group is not None:
+                    shoots.append(group)
+                    group = None
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (that group is a nicety; the library shows without it)
+        say(f"library: the single posts' own photos couldn't be listed ({e.__class__.__name__})")
+    shoots.sort(key=lambda s: s["iso"], reverse=True)
+    for s in shoots:
+        s.pop("iso", None)
+    return {"ok": True, "vault": v.name, "shoots": shoots, "photos": photos, "clips": clips, "everyday": sorted(vault.EVERYDAY),
+            "reading": reading(v)}
+
+
+def _is_file(p):
+    try:
+        return Path(p).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _from_library(kit):
+    """The names in the standing kit's Photos that came FROM the library (the box's own log: a move with "lib" ids into
+    this kit), folded for a case-blind drive, each with the library file it came from (the log's own record, never a
+    page's). Empty when the log can't be read."""
+    try:
+        import new_kit_box as B
+        import new_shoot
+        h, _there = new_shoot.where_home()
+        out = {}
+        for run in B.read_log(h).get("runs") or []:
+            if run.get("kit") != Path(kit).name:
+                continue
+            for m in run.get("moves") or []:
+                if m.get("lib") and m.get("done") and m.get("into") in ("Photos", None) and m.get("dst") and isinstance(m.get("src"), str):
+                    out[str(m["dst"]).casefold()] = m["src"]
+        return out
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
+
+
+ID_P = re.compile(r"p([0-9]{1,6})")
+
+
+def resolve(ids):
+    """The library items these ids name, as files where they are right now. Returns (items, left): each item
+    {"id", "kind": "photo" | "video", "src": a Path, "name", "clip": {start, end, label, named} or None}; `left`
+    counts the ids that name nothing usable now (gone, away, not of our shape). Never trusts a path from a page:
+    every place comes from the vault's list, a kit's own list or a shoot's own reel record. For the Assistant's own
+    use only: nothing here reaches a page."""
+    import arrange
+    import kit as kit_mod
+    import new_shoot
+    import reel_page
+    v = vault.find()
+    items, left = [], 0
+    vrows = None
+    standing = {k.name: k for k in _standing()}
+    srows = {}
+    for i in ids:
+        if not isinstance(i, str) or len(i) > 400:
+            left += 1
+            continue
+        try:
+            m = ID_P.fullmatch(i)
+            if m:
+                if v is None:
+                    left += 1
+                    continue
+                if vrows is None:
+                    vrows = {x["n"]: x for x in vault._rows(v / ".kit" / "sheet.json")}
+                row = vrows.get(int(m.group(1)))
+                f = vault.row_file(v, row) if row else None
+                if f is None or not f.is_file():
+                    left += 1
+                    continue
+                items.append({"id": i, "kind": "photo", "src": f.resolve(), "name": f.name, "clip": None})
+                continue
+            if i.startswith("s:"):
+                folder, _, n = i[2:].rpartition(":")
+                kit = standing.get(folder)
+                if kit is None or not n.isdigit():
+                    left += 1
+                    continue
+                if folder not in srows:
+                    srows[folder] = {x["n"]: x for x in arrange.sheet_rows(kit)}
+                row = srows[folder].get(int(n))
+                f = arrange.photo_path(kit, kit_mod.load_rec(kit), row) if row else None
+                if f is None:
+                    left += 1
+                    continue
+                items.append({"id": i, "kind": "photo", "src": f.resolve(), "name": f.name, "clip": None})
+                continue
+            if i.startswith("c:") and v is not None:
+                member, _, cid = i[2:].rpartition(":")
+                mom, _vname = reel_page.source_clip(v, member, cid)
+                home = v if member == "" else reel_page.vault_member(v, member)
+                if home is None:
+                    left += 1
+                    continue
+                f = (Path(home) / str(mom["video"])).resolve()
+                if not new_shoot._inside(f.parent, Path(home).resolve()) or not f.is_file() or f.suffix.lower() not in VIDEO_EXTS:
+                    left += 1
+                    continue
+                label = " ".join(str(mom.get("label") or "").split())
+                named = bool(label) and not label.startswith(reel_page.PICK_AT)
+                items.append({"id": i, "kind": "video", "src": f, "name": f.name,
+                              "clip": {"start": round(float(mom["start"]), 2), "end": round(float(mom["end"]), 2),
+                                       "label": label if named else "", "named": named}})
+                continue
+        except (Exception, SystemExit):  # noqa: BLE001  (one that can't be read is left out, never a stop)
+            pass
+        left += 1
+    return items, left
+
+
+def fit(kind, items):
+    """What of these can go in a single post of this kind (her lines say what waits in the library): photo kinds
+    take photos; B-roll takes clips; Talking to camera takes the photos and ONE video; behind the scenes takes
+    everything. Returns (kept, the line or "")."""
+    photos = [x for x in items if x["kind"] == "photo"]
+    videos = [x for x in items if x["kind"] == "video"]
+    if kind in PHOTO_ONLY:
+        line = "" if not videos else WORDS["fit_photos"] if kind == "photos" else WORDS["fit_photo_kinds"]
+        return photos, line
+    if kind == "broll":
+        return videos, WORDS["fit_broll"] if photos else ""
+    if kind == "talking":
+        first = videos[0]["src"] if videos else None
+        more = any(x["src"] != first for x in videos)
+        return photos + [x for x in videos if x["src"] == first], OUR_WORDS["fit_talking"] if more else ""
+    return list(items), ""
+
+
+def need_line(kind, items):
+    import new_kit_box
+    want = new_kit_box.NEEDS.get(kind)
+    what = WORDS["k_" + kind]
+    if want == "photo" and not any(x["kind"] == "photo" for x in items):
+        return OUR_WORDS["need_photo"].format(what=what)
+    if want == "video" and not any(x["kind"] == "video" for x in items):
+        return OUR_WORDS["need_video"].format(what=what)
+    return ""
+
+
+def into_tray(tray, items):
+    """Put library items in a box's tray, under the box's own rules (new_kit_box.py): one tray item per file (two
+    clips of one video share it, each clip kept), marked "library" so the page labels it and the copy points to it
+    with a link. Returns how many came in."""
+    import new_kit_box as B
+    by_src = {it.get("src"): it for it in tray["items"] if it.get("from") == "library"}
+    n = 0
+    for x in items:
+        src = str(x["src"])
+        try:
+            st = Path(src).stat()
+        except OSError:
+            continue
+        have = by_src.get(src)
+        if have is None:
+            if len(tray["items"]) >= B.TRAY_MOST:
+                break
+            have = {"id": B._new_item_id(tray), "name": x["name"], "kind": x["kind"], "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                    "src": src, "from": "library", "lib": [x["id"]], "rel": "", "ready": True}
+            tray["items"].append(have)
+            by_src[src] = have
+            n += 1
+        elif x["id"] not in have.setdefault("lib", []):
+            have["lib"].append(x["id"])
+            n += 1
+        if x.get("clip"):
+            clips = have.setdefault("clips", [])
+            if not any(c["start"] == x["clip"]["start"] and c["end"] == x["clip"]["end"] for c in clips):
+                clips.append(dict(x["clip"]))
+    return n
+
+
+def make(kind, ids):
+    """POST /library-make: a single post of this kind from these library items, through the box's own detached
+    job (new_kit_box.run_job). (status, answer)."""
+    import new_kit_box as B
+    if kind not in KINDS:
+        return 400, {"ok": False, "words": OUR_WORDS["pick_first"]}
+    if kind == "talking" and this_computer.WINDOWS:
+        return 200, {"ok": False, "words": this_computer.NO_TALKING_PC}
+    items, left = resolve(ids)
+    kept, _line = fit(kind, items)
+    need = need_line(kind, kept)
+    if need:
+        return 200, {"ok": False, "words": need}
+    with B._TRAY:
+        tray = B.tray_new("single")
+        into_tray(tray, kept)
+        ticked = [it["id"] for it in tray["items"]]
+        tray["ask"] = {"ticked": ticked, "name": None, "make": None, "kind": kind}
+        B.tray_save(tray)
+        B.job_write(tray["id"], state="working", words=OUR_WORDS["making"], done=0, of=0, name="")
+        try:
+            B._start_job(tray["id"])
+        except OSError:
+            B.job_write(tray["id"], state="stopped", words=OUR_WORDS["didnt"])
+            return 200, {"ok": False, "words": OUR_WORDS["didnt"]}
+    words = OUR_WORDS["gone_some"].format(n=left) if left else ""
+    return 200, {"ok": True, "tray": tray["id"], "words": words}
+
+
+def add_to_post(kit_name, piece, ids):
+    """POST /single-library-add: library items straight into the single post whose page is open (its From your
+    library section). Through the box's own run (new_kit_box.start_run and finish_run, mode "add" on the standing
+    kit): the plan in the box's log first, each file a link to the library's own (a checked copy only where a link
+    can't be made), the kit's list made again by the one writer, and the files join THAT single post
+    (single_posts.added; a clip becomes a clip of its reel, a photo joins its order). Only what the post's kind
+    holds goes in. Safe twice: the same ids again are "already there". (status, answer)."""
+    import arrange
+    import kit as kit_mod
+    import new_kit_box as B
+    import single_posts as SP
+    kit = arrange.kit_by_name(kit_name)
+    if kit is None or not SP.is_standing_kit(kit):
+        return 404, {"ok": False, "words": OUR_WORDS["didnt"]}
+    shown = None
+    if isinstance(piece, str) and piece.startswith("reel:"):
+        # the reel the page shows ("reel:<id>", written into its section when it was drawn): only when it is still
+        # the open one, as the reel page's own saves are; a window a step behind is told so and given the newest
+        shown = piece[len("reel:"):]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", shown):
+            return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
+        piece = "reel"
+    piece_now = SP.piece_now(kit, None if piece == "reel" else piece)
+    if shown is not None and piece_now != "reel:" + shown:
+        import reel_page
+        return 409, {"ok": False, "why": "newer", "words": reel_page.OUR_WORDS["newer"]}
+    post = SP.post_of_piece(kit, piece_now)
+    if post is None:
+        return 404, {"ok": False, "words": SP.OUR_WORDS["gone"]}
+    before = {SP._fold(str(n)) for n in (post.get("photos") or []) + (post.get("videos") or [])}
+    items, left = resolve(ids)
+    kept, line = fit(post["kind"], items)
+    if not kept:
+        words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
+        return 200, {"ok": True, "added": [], "photos": [], "clips": [], "words": words}
+    with kit_mod._held(B.LOCK, LINK_WAIT) as got:
+        if got is False:
+            return 200, {"ok": False, "words": OUR_WORDS["busy"]}
+        with B._TRAY:
+            tray = B.tray_new("add", kit.name)
+            tray["piece"] = piece_now
+            into_tray(tray, kept)
+            tray["ask"] = {"ticked": [it["id"] for it in tray["items"]], "name": None, "make": None, "kind": None}
+            B.tray_save(tray)
+        try:
+            h, log, run = B.start_run(tray, tray["ask"])
+            try:
+                B.finish_run(h, log, run)
+            except B.Waiting as w:
+                line = " ".join(t for t in (line, str(w)) if t)
+        except (B.Trouble, Exception, SystemExit) as e:  # noqa: BLE001
+            B._clear_tray(B.tray_dir(tray["id"]))
+            return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}
+        B._clear_tray(B.tray_dir(tray["id"]))
+    # what joined THIS post: a file new to its lists, whether the kit already had it (given to another single post)
+    # or it came in now; one this post already had is not counted again
+    try:
+        mine = next((p for p in SP.load_posts(kit)["posts"] if p["id"] == post["id"]), post)
+    except SP.Trouble:
+        mine = post
+    now = {SP._fold(str(n)) for n in (mine.get("photos") or []) + (mine.get("videos") or [])}
+    done = [m for m in run["moves"] if m.get("done") and SP._fold(str(m["dst"])) in now - before]
+    nums = SP._numbers(kit, [m["dst"] for m in done if m["into"] == "Photos"])
+    clip_ids = [i for m in done if m["into"] != "Photos" for i in (m.get("lib") or []) if i.startswith("c:")]
+    words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
+    return 200, {"ok": True, "added": [m["dst"] for m in done], "photos": nums, "clips": clip_ids, "words": words}
+
+
+def make_empty(kind):
+    """POST /single-empty: a new single post with nothing in it yet, to fill from the library on its own page."""
+    import single_posts as SP
+    try:
+        return 200, {"ok": True, "url": SP.make_empty(kind)}
+    except (SP.Trouble, Exception, SystemExit) as e:  # noqa: BLE001
+        return 200, {"ok": False, "words": str(e) if isinstance(e, SP.Trouble) else OUR_WORDS["didnt"]}
+
+
+def box_library(tray_id, ids):
+    """POST /box-library: library items into an open box (a new single post, or + Add on a single post's own page).
+    (status, answer: the tray as the box draws it)."""
+    import new_kit_box as B
+    with B._TRAY:
+        tray = B.tray_load(tray_id)
+        if tray is None:
+            return 200, {"ok": False, "gone": True, "words": B.OUR_WORDS["gone"]}
+        if not B.library_ok(tray) or isinstance(tray.get("ask"), dict):
+            return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
+        items, left = resolve(ids)
+        into_tray(tray, items)
+        B.tray_save(tray)
+        note = OUR_WORDS["gone_some"].format(n=left) if left else ""
+        return 200, B.tray_for_page(tray, note)
+
+
+# ---------------------------------------------------------------- what the Assistant picked (the chat's way)
+
+def picks_path():
+    return HOME / PICKS
+
+
+def read_picks():
+    try:
+        d = json.loads(picks_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"ok": True, "words": "", "ids": [], "at": ""}
+    if not isinstance(d, dict):
+        return {"ok": True, "words": "", "ids": [], "at": ""}
+    ids = [i for i in d.get("ids") or [] if isinstance(i, str)][:IDS_MOST]
+    return {"ok": True, "words": str(d.get("words") or "")[:300], "ids": ids, "at": str(d.get("at") or "")}
+
+
+def write_picks(words, ids):
+    """The version before is kept as library-picks.prev.json (hers wrote over it)."""
+    HOME.mkdir(parents=True, exist_ok=True)
+    p = picks_path()
+    try:
+        if p.is_file():
+            vault._write_whole(HOME / PICKS_PREV, json.loads(p.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    vault._write_whole(p, {"words": words, "ids": ids, "at": _now()})
+
+
+def _ids_from_args(args):
+    """Ids as the chat gives them, one per argument: our own ids (p12, s:<kit>:<n>, c:<shoot>:<clip id>), or plain
+    vault numbers ("12", "20-24", "20 to 24", "12, 15")."""
+    out = []
+    for a in args:
+        a = str(a).strip()
+        if re.fullmatch(r"p[0-9]{1,6}", a) or re.fullmatch(r"s:.+:[0-9]{1,6}", a) or re.fullmatch(r"c:.*:[mu][0-9]{1,4}-[0-9a-f]{6}", a):
+            out.append(a)
+            continue
+        for lo, hi, one in re.findall(r"([0-9]{1,6})\s*(?:-|to)\s*([0-9]{1,6})|([0-9]{1,6})", a):
+            if one:
+                out.append("p%d" % int(one))
+            else:
+                lo, hi = sorted((int(lo), int(hi)))
+                out += ["p%d" % n for n in range(lo, min(hi, lo + IDS_MOST) + 1)]
+    seen, uniq = set(), []
+    for i in out:
+        if i not in seen:
+            seen.add(i)
+            uniq.append(i)
+    return uniq[:IDS_MOST]
+
+
+# ---------------------------------------------------------------- the page
+
+CSS = r"""
+.makerow{margin:1rem 0 0}
+.tabs .right{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.shootsel{font:600 14px/1 var(--sans);padding:11px 36px 11px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23555' stroke-width='1.8'/%3E%3C/svg%3E") no-repeat right 14px center;color:var(--ink);-webkit-appearance:none;appearance:none;max-width:260px;cursor:pointer}
+.ask{border:1.5px solid var(--line);border-radius:14px;background:var(--paper);padding:10px 14px;margin:.5rem 0}
+.ask summary{font:600 14px/1.3 var(--sans);cursor:pointer;color:var(--ink)}
+.ask textarea{width:100%;box-sizing:border-box;font:500 14px/1.4 var(--sans);padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--cream);color:var(--ink);resize:vertical}
+.askline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.askline span{flex:1;min-width:200px;font:500 14px/1.4 var(--sans);background:var(--cream);border:1.5px solid var(--line);border-radius:10px;padding:9px 12px;overflow-wrap:anywhere}
+.picked{font:600 14px/1.4 var(--sans);color:var(--ink);background:var(--coral-l);border-radius:12px;padding:10px 14px;margin:.4rem 0}
+.picked[hidden]{display:none}
+.reading{font:500 13px/1.4 var(--sans);color:var(--ink-2);margin:.4rem 0}
+.reading[hidden]{display:none}
+.grid{padding-bottom:6rem;align-items:start}
+/* every picture a box of a fixed shape (padding, not aspect-ratio), so a tile can never be squashed to a strip */
+.t .im{aspect-ratio:auto;height:0;padding-top:177.78%}
+.t.ph .im{padding-top:125%}
+.t.vaway img{opacity:.45}
+.t .atl{position:absolute;left:6px;right:6px;bottom:6px;font:600 11px/1.25 var(--sans);color:#fff;background:rgba(20,22,30,.72);padding:3px 6px;border-radius:6px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vacts{display:flex;gap:8px;flex-wrap:wrap}
+.t .im img{position:absolute;left:0;top:0;width:100%;height:100%}
+.inpost .pc{aspect-ratio:auto;height:96px}
+.inpost .pc.ph{aspect-ratio:auto;height:68px}
+.t.sel .im{box-shadow:0 0 0 3px var(--coral)}
+.t .tick{position:absolute;right:5px;top:5px;width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.9);border:1.5px solid rgba(0,0,0,.15);font:700 12px/20px var(--sans);text-align:center;color:var(--ink)}
+.t.sel .tick{background:var(--coral);border-color:var(--coral);color:#fff}
+.tray{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--ink);color:#fff;border-radius:999px;padding:8px 8px 8px 20px;box-shadow:var(--shadow);max-width:calc(100% - 32px);flex-wrap:wrap;z-index:30}
+.tray[hidden]{display:none}
+.tray span{font:600 14px/1.2 var(--sans)}
+.tray .clear{background:none;border:0;color:#c9ccd4;font:600 13px/1 var(--sans);cursor:pointer;padding:8px}
+.addrow .btn{cursor:pointer}
+h2.wt{font:600 22px/1.2 var(--display);margin:0 0 .3rem}
+.mbox{display:block;max-width:760px}
+.kinds{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:.8rem 0}
+.kind{border:1.5px solid var(--line);background:var(--paper);border-radius:14px;padding:12px;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.kind b{display:block;font:600 14.5px/1.25 var(--sans)}
+.kind small{display:block;color:var(--ink-2);font-size:12px;margin-top:4px;line-height:1.35}
+.kind.on{border-color:var(--coral);background:var(--coral-l)}
+.inpost{display:flex;gap:6px;flex-wrap:wrap;min-height:20px;margin:.4rem 0}
+.inpost .pc{position:relative;width:54px;aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--sand-l)}
+.inpost .pc.ph{aspect-ratio:4/5}
+.inpost .pc img{width:100%;height:100%;object-fit:cover;display:block}
+.inpost .pc.off{opacity:.35}
+.foot{display:flex;gap:.6rem;align-items:center;justify-content:flex-end;margin-top:1rem;flex-wrap:wrap}
+.foot .msg{margin-right:auto}
+.vback{position:absolute;left:14px;top:10px;border:0;background:none;padding:0;font:600 13px/1 var(--sans);color:var(--ink);cursor:pointer;text-decoration:underline;text-underline-offset:3px;z-index:2}
+.vbox.hasback{padding-top:2.2rem}
+.forline{font:600 14px/1.4 var(--sans);background:var(--coral-l);border-radius:12px;padding:10px 14px;margin:.4rem 0}
+.forline[hidden]{display:none}
+"""
+
+PAGE_JS = r"""
+(function(){
+'use strict';
+var W = JSON.parse(document.getElementById('lib-words').textContent);
+var $ = function(id){ return document.getElementById(id); };
+var live = location.protocol.indexOf('http') === 0;
+var D = null, kind = 'clips', only = '', selecting = false, picked = [], viewing = null, making = null, mkind = '', tries = {};
+// /library?for=talking: from + New single post › Talking to camera › Choose from your library (its video comes first)
+var FOR = /[?&]for=talking(&|$)/.test(location.search) ? 'talking' : '';
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function fill(t, o){ return String(t).replace(/\{(\w+)\}/g, function(m, k){ return (o && k in o) ? o[k] : m; }); }
+function many(n){ return Number(n).toLocaleString('en-US'); }
+function fold(t){ return String(t || '').normalize('NFKD').toLowerCase().replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '); }
+function words(q){ var out = []; fold(q).split(' ').forEach(function(w){ if (w && D.everyday.indexOf(w) < 0 && out.indexOf(w) < 0) out.push(w); }); return out; }
+// her rule (section 8): a smile word also finds "smiling" (vault.found has the same rule)
+function hit(it, ws){ return ws.every(function(w){ return it.text.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && it.text.indexOf('smiling') > -1); }); }
+function shootOf(k){ for (var i = 0; i < D.shoots.length; i++) if (D.shoots[i].key === k) return D.shoots[i]; return {key: k, name: k, date: ''}; }
+function byId(id){ var l = D.photos.concat(D.clips); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+function isClip(it){ return it.id.charAt(0) === 'c'; }
+function mmss(len){ var s = Math.max(1, Math.round(len)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function stillUrl(c){ return '/reel-vault-still?kit=' + encodeURIComponent(D.vault) + '&from=' + encodeURIComponent(c.key) + '&id=' + encodeURIComponent(c.cid); }
+function photoUrl(p, size){ return '/kit-photo?kit=' + encodeURIComponent(p.pk) + '&n=' + p.n + '&size=' + size; }
+function picUrl(it){ return isClip(it) ? stillUrl(it) : photoUrl(it, 's'); }
+function picture(src, key){
+  var img = el('img'); img.alt = ''; img.loading = 'lazy'; img.src = src;
+  img.onerror = function(){ tries[key] = (tries[key] || 0) + 1;
+    if (tries[key] > 12 || !img.isConnected) { img.onerror = null; img.style.visibility = 'hidden'; return; }
+    setTimeout(function(){ if (img.isConnected) img.src = src + '&again=' + tries[key]; }, 1500); };
+  return img;
+}
+function countWords(ids){
+  var c = 0, p = 0; ids.forEach(function(i){ if (i.charAt(0) === 'c') c++; else p++; });
+  var parts = []; if (c) parts.push(c === 1 ? W.one_clip : fill(W.many_clips, {n: c})); if (p) parts.push(p === 1 ? W.one_photo : fill(W.many_photos, {n: p}));
+  return parts.join(W.and);
+}
+// section 8: never a bare "Nothing matches that yet." while the photos are still being read
+function stillReading(){ var r = D && D.reading; return !!(r && r.can && (r.running || r.done < r.total)); }
+function nothingLine(){ return (kind === 'photos' && stillReading()) ? W.still_reading : W.nothing; }
+function readingLine(){
+  var r = D && D.reading, p = $('reading');
+  if (!r || !r.can || !(r.running || r.done < r.total) || !r.total) { p.hidden = true; return; }
+  p.hidden = false; p.textContent = fill(W.getting, {done: many(r.done), total: many(r.total)});
+}
+function tile(it){
+  var clip = isClip(it), s = shootOf(it.key), sel = picked.indexOf(it.id) > -1;
+  var b = el('button', 't' + (clip ? '' : ' ph') + (sel ? ' sel' : '')); b.type = 'button'; b.dataset.id = it.id;
+  var im = el('div', 'im'); im.appendChild(picture(picUrl(it), it.id));
+  if (selecting) im.appendChild(el('span', 'tick', sel ? '✓' : ''));
+  if (clip) { im.appendChild(el('span', 'len', mmss(it.len))); b.appendChild(im); b.appendChild(el('b', '', it.label)); b.appendChild(el('small', '', s.name)); }
+  else { if (it.away) { b.classList.add('vaway'); if (it.at && it.at.l) im.appendChild(el('span', 'atl', it.at.l)); } b.dataset.n = it.n; b.appendChild(im); b.appendChild(el('small', '', s.name)); b.setAttribute('aria-label', it.words || fill(W.photo_of, {shoot: s.name})); }
+  b.setAttribute('aria-pressed', selecting ? String(sel) : 'false');
+  b.addEventListener('click', function(){
+    if (!selecting) { openView(it); return; }
+    var i = picked.indexOf(it.id); if (i > -1) picked.splice(i, 1); else picked.push(it.id);
+    render(); tray();
+  });
+  return b;
+}
+function render(){
+  if (!D) return;
+  $('tClips').textContent = W.clips + ' ' + many(D.clips.length);
+  $('tPhotos').textContent = W.photos + ' ' + many(D.photos.length);
+  $('tClips').classList.toggle('on', kind === 'clips'); $('tPhotos').classList.toggle('on', kind === 'photos');
+  $('tClips').setAttribute('aria-pressed', kind === 'clips'); $('tPhotos').setAttribute('aria-pressed', kind === 'photos');
+  // the shoots, newest first, in one drop-down (Nicole: "what happens when they start having like 50 things here?")
+  var sel = $('shoot'), opts = [['', W.every_shoot]].concat(D.shoots.map(function(s){ return [s.key, s.name + (s.date ? ' · ' + s.date : '')]; }));
+  var sig = JSON.stringify(opts);
+  if (sel.dataset.sig !== sig) { sel.textContent = ''; opts.forEach(function(o){ var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); }); sel.dataset.sig = sig; }
+  if (only && !D.shoots.some(function(s){ return s.key === only; })) only = '';
+  sel.value = only;
+  readingLine();
+  var ws = words($('q').value), all = kind === 'clips' ? D.clips : D.photos;
+  var list = all.filter(function(it){ return (!only || it.key === only) && hit(it, ws); });
+  var grid = $('grid'); grid.textContent = '';
+  if (!D.shoots.length) { grid.appendChild(el('p', 'empty', W.none_yet)); return; }
+  if (!list.length) { grid.appendChild(el('p', 'empty', nothingLine())); return; }
+  D.shoots.forEach(function(s){
+    var mine = list.filter(function(it){ return it.key === s.key; });
+    if (!mine.length) return;
+    grid.appendChild(el('h3', 'month', s.date ? s.name + ' · ' + s.date : s.name));
+    mine.forEach(function(it){ grid.appendChild(tile(it)); });
+  });
+}
+function tray(){
+  $('tray').hidden = !picked.length;
+  $('trayT').textContent = countWords(picked);
+}
+function setSelecting(on){
+  selecting = on; $('selMode').textContent = on ? W.select_done : W.select;
+  if (!on) { picked = []; $('pickedSay').hidden = true; }
+  tray(); render();
+}
+function load(then){
+  return fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+    if (!j || !j.ok) throw new Error('no');
+    if (j.none) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', W.no_vault)); D = null; return; }
+    D = j; render(); if (then) then();
+  }).catch(function(){ if (!D) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', live ? W.cant_reach : W.not_running)); } });
+}
+// the library's own reading for search: while it runs, the page asks again and redraws as the words come in
+var readTimer = null;
+function watchReading(){
+  if (readTimer) clearTimeout(readTimer);
+  if (!D || !live || !stillReading()) return;
+  readTimer = setTimeout(function(){ load(watchReading); }, 4000);
+}
+// ---- the windows and Back (Nicole, Dec 1: "if there's multiple pop-ups, you should have the ability to go back").
+// Each window that opens takes one entry in the history; the browser's or the mouse's Back, and the Back button,
+// close the top window. A window closed any other way takes its entry off again.
+var winOn = false, ignorePop = 0;
+function winOpen(){ if (winOn) { try { history.replaceState({lib: 1}, ''); } catch (e) {} return; } try { history.pushState({lib: 1}, ''); winOn = true; } catch (e) {} }
+function winGone(){ if (!winOn) return; winOn = false; if (history.state && history.state.lib) { ignorePop++; history.back(); } }
+function hideAll(){ shutView(); $('make').hidden = true; }
+window.addEventListener('popstate', function(){ if (ignorePop) { ignorePop--; return; } if (winOn) { winOn = false; hideAll(); } });
+function leave(url){ if (winOn && history.state && history.state.lib) { winOn = false; location.replace(url); } else location.href = url; }
+// ---- tap one to open it (a clip plays), then Make a single post with this
+var pollClip = null;
+function shutView(){
+  if (pollClip) { clearTimeout(pollClip); pollClip = null; }
+  var v = $('vmedia').querySelector('video'); if (v) { try { v.pause(); } catch (e) {} v.removeAttribute('src'); }
+  $('vmedia').textContent = ''; $('view').hidden = true; viewing = null;
+}
+function closeView(){ shutView(); winGone(); }
+function closeMake(){ $('make').hidden = true; winGone(); }
+function openView(it){
+  shutView(); viewing = it; winOpen();
+  var clip = isClip(it), s = shootOf(it.key), m = $('vmedia');
+  m.className = 'vmedia' + (clip ? '' : ' ph'); $('vnote').textContent = '';
+  $('vlabel').textContent = clip ? it.label : s.name;
+  $('vmeta').textContent = [s.date && clip ? s.name : '', s.date, clip ? fill(W.seconds, {n: Math.max(1, Math.round(it.len))}) : ''].filter(Boolean).join(' · ');
+  $('vdesc').textContent = clip ? '' : (it.words || '');
+  $('vmake').disabled = !!it.away; if (it.away) $('vnote').textContent = (it.at && it.at.w) || W.away;
+  else if (it.pt === 'kept') $('vnote').textContent = W.kept_note;
+  $('vkeep').hidden = !(!clip && it.pt === 'points' && !it.away); $('vkeep').disabled = false; $('vkeep').title = W.keep_say;
+  if (clip) {
+    m.appendChild(picture(stillUrl(it), 'v' + it.id));
+    var asked = 0, mine = it;
+    (function ask(){
+      fetch('/vault-clip?id=' + encodeURIComponent(it.key + ':' + it.cid), {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+        if (viewing !== mine) return;
+        if (j.ok && j.play) {
+          var v = document.createElement('video'); v.muted = true; v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+          v.src = '/reel-video?kit=' + encodeURIComponent(D.vault) + '&key=' + encodeURIComponent(j.key) + '#t=' + it.start + ',' + it.end;
+          v.addEventListener('loadedmetadata', function(){ try { v.currentTime = it.start; } catch (e) {} });
+          v.addEventListener('timeupdate', function(){ if (v.currentTime >= it.end || v.currentTime < it.start - 0.3) { v.currentTime = it.start; var p = v.play(); if (p && p.catch) p.catch(function(){}); } });
+          m.textContent = ''; m.appendChild(v); $('vnote').textContent = '';
+          var p = v.play(); if (p && p.catch) p.catch(function(){});
+        } else if (j.ok && j.wait && asked++ < 60) { $('vnote').textContent = W.getting_clip; pollClip = setTimeout(ask, 1500); }
+        else $('vnote').textContent = W.cant_play;
+      }).catch(function(){ if (viewing === mine) $('vnote').textContent = W.cant_play; });
+    })();
+  } else {
+    var big = el('img'); big.alt = it.words || ''; big.src = photoUrl(it, 'l');
+    big.onerror = function(){ big.onerror = null; big.src = photoUrl(it, 's'); };
+    m.appendChild(big);
+  }
+  $('view').hidden = false; $('vx').focus();
+}
+// ---- What do you want to make? (no "Add your photos and videos" step: they already chose in the library)
+var KINDS = ['photos', 'bts', 'broll', 'talking', 'carousel', 'stories'];
+function fitLine(k, ids){
+  var c = ids.filter(function(i){ return i.charAt(0) === 'c'; }), p = ids.length - c.length;
+  if ((k === 'carousel' || k === 'stories') && c.length) return W.fit_photo_kinds;
+  if (k === 'photos' && c.length) return W.fit_photos;
+  if (k === 'broll' && p) return W.fit_broll;
+  if (k === 'talking' && c.length > 1) return W.fit_talking;
+  return '';
+}
+function goesIn(k, id){
+  var c = id.charAt(0) === 'c';
+  if (k === 'carousel' || k === 'stories' || k === 'photos') return !c;
+  if (k === 'broll') return c;
+  if (k === 'talking' && c) { var first = making.filter(function(i){ return i.charAt(0) === 'c'; })[0]; return id === first; }
+  return true;
+}
+function drawMake(){
+  var box = $('kinds'); box.textContent = '';
+  KINDS.forEach(function(k){
+    var b = el('button', 'kind' + (mkind === k ? ' on' : '')); b.type = 'button'; b.dataset.kind = k;
+    b.setAttribute('aria-pressed', String(mkind === k));
+    if (k === 'talking' && W.pc) { b.disabled = true; b.title = W.talking_pc; }
+    b.appendChild(el('b', '', W['k_' + k])); b.appendChild(el('small', '', W['k_' + k + '_s']));
+    b.addEventListener('click', function(){ mkind = k; drawMake(); });
+    box.appendChild(b);
+  });
+  var ip = $('inpost'); ip.textContent = '';
+  making.forEach(function(id){ var it = byId(id); if (!it) return;
+    var pc = el('span', 'pc' + (isClip(it) ? '' : ' ph') + (mkind && !goesIn(mkind, id) ? ' off' : '')); pc.appendChild(picture(picUrl(it), 'm' + id)); ip.appendChild(pc); });
+  var say = fill(W.in_post, {what: countWords(making)});
+  if (mkind) { var f = fitLine(mkind, making); if (f) say += ' ' + f; }
+  $('inpostSay').textContent = say;
+}
+function startMake(ids){
+  making = ids.slice(); mkind = FOR || ''; $('mkSay').textContent = ''; $('makeIt').disabled = false;
+  drawMake(); $('make').hidden = false; winOpen();
+}
+function follow(tid){
+  var n = 0;
+  (function tick(){
+    fetch('/box-status?tray=' + tid, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.state === 'done' && j.go) { $('mkSay').textContent = W.opening; leave(j.go); return; }
+      if (j && (j.state === 'stopped' || j.state === 'taken' || j.state === 'none')) { $('mkSay').textContent = j.words || W.didnt; $('makeIt').disabled = false; return; }
+      if (j && j.words) $('mkSay').textContent = j.words;
+      if (n++ < 400) setTimeout(tick, 600);
+    }).catch(function(){ if (n++ < 400) setTimeout(tick, 1200); });
+  })();
+}
+$('makeIt').addEventListener('click', function(){
+  if (!mkind) { $('mkSay').textContent = W.pick_first; return; }
+  if (!live) { $('mkSay').textContent = W.not_running; return; }
+  $('makeIt').disabled = true; $('mkSay').textContent = W.making;
+  fetch('/library-make', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind: mkind, ids: making})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok && j.tray) { if (j.words) $('mkSay').textContent = j.words; follow(j.tray); return; }
+      $('mkSay').textContent = (j && j.words) || W.didnt; $('makeIt').disabled = false;
+    }).catch(function(){ $('mkSay').textContent = W.didnt; $('makeIt').disabled = false; });
+});
+$('vmake').addEventListener('click', function(){ if (!viewing) return; var id = viewing.id; shutView(); startMake([id]); });
+$('vkeep').addEventListener('click', function(){
+  if (!viewing || isClip(viewing)) return;
+  var mine = viewing; $('vkeep').disabled = true; $('vnote').textContent = W.keeping;
+  fetch('/vault-keep', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n: mine.n})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (viewing !== mine) return;
+      $('vnote').textContent = (j && j.words) || W.didnt;
+      if (j && j.kept) { $('vkeep').hidden = true; load(); } else $('vkeep').disabled = false;
+    }).catch(function(){ if (viewing === mine) { $('vnote').textContent = W.didnt; $('vkeep').disabled = false; } });
+});
+$('trayMake').addEventListener('click', function(){ if (picked.length) startMake(picked); });
+$('trayClear').addEventListener('click', function(){ picked = []; $('pickedSay').hidden = true; tray(); render(); });
+function closeTop(){ if (!$('make').hidden) closeMake(); else if (!$('view').hidden) closeView(); }
+document.querySelectorAll('[data-close],[data-back]').forEach(function(b){ b.addEventListener('click', function(){ if (b.closest('#view')) closeView(); else closeMake(); }); });
+$('vx').addEventListener('click', closeView);
+document.querySelectorAll('.view').forEach(function(v){ v.addEventListener('mousedown', function(e){ if (e.target === v) { if (v.id === 'view') closeView(); else closeMake(); } }); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeTop(); });
+// ---- tabs, search, the one drop-down, Select several
+$('tClips').addEventListener('click', function(){ kind = 'clips'; render(); });
+$('tPhotos').addEventListener('click', function(){ kind = 'photos'; render(); });
+$('q').addEventListener('input', render);
+$('shoot').addEventListener('change', function(){ only = $('shoot').value; render(); });
+$('selMode').addEventListener('click', function(){ setSelecting(!selecting); });
+// ---- + Add to my library: an older shoot (a folder), or photos and clips (the box, in the library's words)
+$('add').addEventListener('click', function(){ var r = $('addRow'); r.hidden = !r.hidden; $('add').setAttribute('aria-expanded', String(!r.hidden)); });
+$('addShoot').addEventListener('click', function(){
+  var b = $('addShoot'); b.disabled = true; $('addWent').textContent = W.add_picking;
+  fetch('/vault-add', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(function(r){ return r.json(); }).then(function(j){
+    $('addWent').textContent = j.words || '';
+    if (j.ok && j.state === 'working') (function f(){ fetch('/vault-add-status', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(s){
+      $('addWent').textContent = s.words || ''; if (s.state === 'working') setTimeout(f, 1200); else { b.disabled = false; load(watchReading); } }); })();
+    else b.disabled = false;
+  }).catch(function(){ $('addWent').textContent = W.not_running; b.disabled = false; });
+});
+$('addFiles').addEventListener('click', function(){ if (window.open_new_kit_box) window.open_new_kit_box({mode: 'vault'}); });
+// ---- Or tell the Assistant what to find: the line to copy carries their words
+function askLine(){ var t = $('askT').value.trim(); return W.ask_line + (t ? ': ' + t : ''); }
+$('askT').addEventListener('input', function(){ $('askLine').textContent = askLine(); });
+$('askCopy').addEventListener('click', function(){
+  var t = askLine(), done = function(){ $('askCopy').textContent = W.copied; setTimeout(function(){ $('askCopy').textContent = W.copy; }, 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function(){ fallback(t); done(); }); else { fallback(t); done(); }
+});
+function fallback(t){ var a = el('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (e) {} a.remove(); }
+// the Assistant's picks (library_page.py pick): shown chosen, once each time it picks
+var seenAt = '';
+try { seenAt = localStorage.getItem('libraryPicksSeen') || ''; } catch (e) {}
+function checkPicks(){
+  if (!D || !live) return;
+  fetch('/library-picks', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+    if (!j || !j.ok || !j.at || j.at === seenAt || !j.ids.length) return;
+    seenAt = j.at; try { localStorage.setItem('libraryPicksSeen', seenAt); } catch (e) {}
+    var ids = j.ids.filter(function(i){ return byId(i); }); if (!ids.length) return;
+    picked = ids; selecting = true; $('selMode').textContent = W.select_done;
+    var clipsOnly = ids.every(function(i){ return i.charAt(0) === 'c'; }); kind = clipsOnly ? 'clips' : (ids.some(function(i){ return i.charAt(0) === 'c'; }) && kind === 'clips' ? 'clips' : 'photos');
+    $('ask').open = false; $('pickedSay').hidden = false;
+    $('pickedSay').textContent = fill(W.picked, {what: countWords(ids), words: j.words || W.ask_line});
+    render(); tray();
+    var first = $('grid').querySelector('.t.sel'); if (first) first.scrollIntoView({block: 'center', behavior: 'smooth'});
+  }).catch(function(){});
+}
+load(function(){ checkPicks(); watchReading(); if (FOR) { $('forLine').hidden = false; if (!selecting) setSelecting(true); } });
+setInterval(function(){ if (!document.hidden) checkPicks(); }, 4000);
+window.addEventListener('focus', checkPicks);
+})();
+"""
+
+
+def _keep_words():
+    """Keep a copy and its lines (v35, vault_points.py's words, so the library says what See everything in it said)."""
+    import vault_page
+    import vault_points
+    return {"keep": vault_points.WORDS["keep"], "keep_say": vault_points.OUR_WORDS["keep_say"],
+            "kept_note": vault_page.EVERY_OUR_WORDS["kept_note"], "keeping": vault_page.EVERY_OUR_WORDS["keeping"]}
+
+
+def _words_json():
+    w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
+    w.update(OUR_WORDS)
+    w.update(_keep_words())
+    w["pc"] = bool(this_computer.WINDOWS)
+    w["talking_pc"] = this_computer.NO_TALKING_PC
+    return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
+
+
+def page_html():
+    import brand
+    import home_base
+    import look
+    import new_kit_box
+    import vault_page
+    e = html.escape
+    H, O = WORDS, OUR_WORDS
+    trail = [(H["crumb"], None)]
+    body = (
+        f"<header class='head'><h1>{H['h1']}</h1><p class='lede'>{e(H['lede'])}</p></header>"
+        "<div class='tabs'>"
+        f"<button class='tab on' type='button' id='tClips' aria-pressed='true'>{e(H['clips'])}</button>"
+        f"<button class='tab' type='button' id='tPhotos' aria-pressed='false'>{e(H['photos'])}</button>"
+        f"<span class='right'><button class='btn' type='button' id='selMode'>{e(H['select'])}</button>"
+        f"<button class='btn' type='button' id='add' aria-expanded='false' aria-controls='addRow'>{e(H['add'])}</button></span></div>"
+        "<div class='addrow' id='addRow' hidden>"
+        f"<button class='btn' type='button' id='addShoot'>{e(O['add_shoot'])}</button>"
+        f"<button class='btn' type='button' id='addFiles'>{e(O['add_files'])}</button>"
+        f"<p class='msg'>{e(O['add_say'])}</p><p class='msg' id='videosWait'>{e(O['videos_wait'])}</p><p class='went' id='addWent' role='status'></p></div>"
+        "<div class='tools'>"
+        f"<input type='search' id='q' placeholder='{e(H['search'], quote=True)}' aria-label='{e(H['search_aria'], quote=True)}'>"
+        f"<select id='shoot' class='shootsel' aria-label='{e(H['every_shoot'], quote=True)}'></select></div>"
+        f"<details class='ask' id='ask'><summary>{e(H['ask'])}</summary>"
+        f"<p class='msg' style='margin:.2rem 0 .5rem'>{e(H['ask_p'])}</p>"
+        f"<textarea id='askT' rows='2' placeholder='{e(H['ask_ph'], quote=True)}'></textarea>"
+        f"<p class='msg' style='margin:.6rem 0 .3rem'>{e(H['ask_then'])}</p>"
+        f"<div class='askline'><span id='askLine'>{e(H['ask_line'])}</span><button class='btn small' type='button' id='askCopy'>{e(H['copy'])}</button></div></details>"
+        "<p class='picked' id='pickedSay' hidden></p>"
+        "<p class='reading' id='reading' role='status' hidden></p>"
+        f"<p class='forline' id='forLine' hidden>{e(O['for_talking'])}</p>"
+        f"<div class='grid' id='grid'><p class='empty'>{e(O['loading'])}</p></div>"
+        # a photo or clip, opened
+        "<div class='view' id='view' hidden><div class='vbox hasback' role='dialog' aria-modal='true' aria-labelledby='vlabel'>"
+        f"<button class='vback' type='button' data-back>&larr; {e(O['back'])}</button>"
+        f"<button class='vx' type='button' id='vx' aria-label='{e(H['close'], quote=True)}'>&times;</button>"
+        "<div class='vmedia' id='vmedia'></div>"
+        "<div class='vinfo'><b id='vlabel'></b><small id='vmeta'></small><p class='desc' id='vdesc'></p>"
+        f"<div class='vacts'><button class='btn solid' type='button' id='vmake'>{e(H['make_one'])}</button>"
+        f"<button class='btn' type='button' id='vkeep' hidden>{e(_keep_words()['keep'])}</button></div>"
+        f"<p class='msg'>{e(H['make_one_p'])}</p><p class='msg' id='vnote'></p></div></div></div>"
+        # What do you want to make?
+        "<div class='view' id='make' hidden><div class='vbox mbox hasback' role='dialog' aria-modal='true' aria-labelledby='mkT'>"
+        f"<button class='vback' type='button' data-back>&larr; {e(O['back'])}</button>"
+        f"<button class='vx' type='button' data-close aria-label='{e(H['close'], quote=True)}'>&times;</button>"
+        f"<h2 class='wt' id='mkT'>{e(H['what'])}</h2><div class='kinds' id='kinds'></div>"
+        "<div class='inpost' id='inpost'></div><p class='msg' id='inpostSay'></p>"
+        f"<div class='foot'><p class='msg' id='mkSay' role='status'></p><button class='btn' type='button' data-close>{e(H['cancel'])}</button>"
+        f"<button class='btn solid' type='button' id='makeIt'>{e(H['make_it'])}</button></div></div></div>"
+        f"<div class='tray' id='tray' hidden><span id='trayT'></span><button class='btn coral' type='button' id='trayMake'>{e(H['make_many'])}</button>"
+        f"<button class='clear' type='button' id='trayClear'>{e(H['clear'])}</button></div>")
+    script = (f"<script type='application/json' id='lib-words'>{_words_json()}</script>"
+              f"{new_kit_box.script_tag()}<script>{PAGE_JS}</script>")
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(brand.title(O['tab_title']))}</title><style>{look.head_css()}{home_base.CSS}{vault_page.EVERY_CSS}{CSS}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{look.crumbs(trail)}{brand.bar()}</div>{body}</div>{script}</body></html>")
+
+
+# ---------------------------------------------------------------- "From your library" on a single post's own page
+
+# Nicole, Dec 1: "if you press carousels and you press choose from your library ... it should open the library in the
+# carousel single post page. It shouldn't be a drop down." So the library is a part of the post's own page: the
+# designers' photo tray (Lane D) and the reel page's footage and photos steps (Lane R) drop in section_html(). The
+# shoots are folds, shut (the first open when they arrive from the box with ?library=1); a search and a shoot
+# drop-down; tick, then Add to my post (POST /single-library-add). Every picture is a box of a fixed shape (padding,
+# not aspect-ratio), so a tile can never be squashed to a strip.
+
+TRAY_CSS = r"""
+.ltray{margin:14px 0 4px;padding:12px 14px;border:1px solid var(--line,#d8d3cb);border-radius:12px;background:var(--panel,var(--paper,#F5F3EF))}
+.ltray h3{margin:0;font:700 15px/1.2 var(--sans,Helvetica,Arial,sans-serif)}
+.ltray .lp{margin:4px 0 10px;font-size:13px;line-height:1.4;color:var(--soft,var(--ink-2,#6E6A64))}
+.ltray .ltools{display:flex;gap:8px;flex-wrap:wrap}
+.ltray .ltools input,.ltray .ltools select{font:400 14px/1.2 var(--sans,Helvetica,Arial,sans-serif);padding:9px 11px;border:1px solid var(--line,#d8d3cb);border-radius:10px;background:#fff;color:var(--ink,#111)}
+.ltray .ltools input{flex:1;min-width:180px}
+.ltray .ltools select{max-width:240px}
+.ltray details{border-top:1px solid var(--line,#d8d3cb);margin-top:8px}
+.ltray details:first-of-type{margin-top:10px}
+.ltray summary{display:flex;gap:8px;align-items:center;cursor:pointer;list-style:none;padding:9px 2px;font:600 14px/1.2 var(--sans,Helvetica,Arial,sans-serif)}
+.ltray summary::-webkit-details-marker{display:none}
+.ltray summary::before{content:'\203A';font-size:19px;line-height:1;width:12px;color:var(--soft,#6E6A64);transition:transform .2s}
+.ltray details[open]>summary::before{transform:rotate(90deg)}
+.ltray summary small{font-weight:500;font-size:12.5px;color:var(--soft,var(--ink-2,#6E6A64))}
+.ltray summary .hit{margin-left:auto;font:600 12px/1 var(--sans,Helvetica,Arial,sans-serif);color:var(--accent-d,#b84a28);border:1px solid var(--accent,#D9603A);border-radius:999px;padding:3px 8px}
+.ltray .lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px;align-items:start;padding:0 0 10px}
+.ltray .lt{display:block;width:100%;border:0;padding:0;margin:0;background:none;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.ltray .lbox{position:relative;width:100%;height:0;padding-top:177.78%;border-radius:8px;overflow:hidden;background:#cfc9bf}
+.ltray .lbox.ph{padding-top:125%}
+.ltray .lbox img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block}
+.ltray .lbox .ltk{position:absolute;right:4px;top:4px;width:20px;height:20px;border-radius:50%;border:1.5px solid #fff;background:rgba(0,0,0,.25);font:700 12px/17px var(--sans,Helvetica,Arial,sans-serif);color:#fff;text-align:center}
+.ltray .lt.on .lbox{box-shadow:inset 0 0 0 3px var(--accent,#D9603A)}
+.ltray .lt.on .ltk{background:var(--accent,#D9603A);border-color:var(--accent,#D9603A)}
+.ltray .lbox .llen{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.6);color:#fff;font-size:10px;padding:2px 4px;border-radius:3px}
+.ltray .lt b{display:block;margin-top:3px;font:500 10.5px/1.25 var(--sans,Helvetica,Arial,sans-serif);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ltray .lfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:8px;position:sticky;bottom:70px;background:inherit;padding:6px 0}
+.ltray .lfoot span{margin-right:auto;font-size:13px;color:var(--soft,var(--ink-2,#6E6A64))}
+.ltray .lfoot button{border:0;border-radius:999px;background:var(--accent,#D9603A);color:#fff;padding:10px 16px;font:700 14px/1 var(--sans,Helvetica,Arial,sans-serif);cursor:pointer}
+.ltray .lfoot button:disabled{opacity:.45;cursor:default}
+.ltray .lsay{margin:6px 0 0;font-size:13px;color:var(--ink,#111)}
+.ltray .lsay:empty{display:none}
+.ltray .lnone{font-size:13px;color:var(--soft,#6E6A64)}
+"""
+
+TRAY_JS = r"""
+(function(){
+'use strict';
+var C = window.LIB_TRAY_CONF; if (!C) return; window.LIB_TRAY_CONF = null;
+var W = C.words, D = null, tries = {};
+var WANT = /[?&]library=1(&|$)/.test(location.search);       // read now: the page may tidy its address once it starts
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function fill(t, o){ return String(t).replace(/\{(\w+)\}/g, function(m, k){ return (o && k in o) ? o[k] : m; }); }
+function fold(t){ return String(t || '').normalize('NFKD').toLowerCase().replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '); }
+function pic(src, key){ var img = el('img'); img.alt = ''; img.loading = 'lazy'; img.src = src;
+  img.onerror = function(){ tries[key] = (tries[key] || 0) + 1; if (tries[key] > 10 || !img.isConnected) { img.onerror = null; img.style.visibility = 'hidden'; return; }
+    setTimeout(function(){ if (img.isConnected) img.src = src + '&again=' + tries[key]; }, 1500); }; return img; }
+function mount(what){
+  // the lane's own mount for this piece (section_html), else her ids on the pages as they stood
+  var m = document.querySelector('.libtray-mount[data-piece="' + what + '"]:not([data-done])');
+  if (m) { m.dataset.done = '1'; return m; }
+  if (C.where === 'design') return document.getElementById('tray');
+  return document.getElementById(what === 'clips' ? 'step0' : 'step1');
+}
+var P = [{what: C.piece || (C.where === 'design' ? 'photos' : 'photos')}];
+P.forEach(function(p){ p.at = mount(p.what); });
+P = P.filter(function(p){ return p.at; });
+if (!P.length) return;
+var others = document.querySelectorAll('.ltray').length;
+P.forEach(function(p){
+  var box = el('section', 'ltray'); box.id = 'libTray' + (p.what === 'clips' ? 'Clips' : '');
+  box.appendChild(el('h3', '', W.tray_h + ((others || C.both) ? ': ' + (p.what === 'clips' ? W.tray_clips : W.tray_photos) : '')));
+  box.appendChild(el('p', 'lp', W.tray_p));
+  var tools = el('div', 'ltools'), q = el('input'), sel = el('select');
+  q.type = 'search'; q.placeholder = W.search; q.setAttribute('aria-label', W.search_aria); sel.setAttribute('aria-label', W.every_shoot);
+  tools.appendChild(q); tools.appendChild(sel); box.appendChild(tools);
+  var folds = el('div', 'lfolds'); folds.appendChild(el('p', 'lnone', W.loading)); box.appendChild(folds);
+  var foot = el('div', 'lfoot'), n = el('span'), go = el('button', '', W.tray_go); go.type = 'button'; go.disabled = true;
+  foot.appendChild(n); foot.appendChild(go); box.appendChild(foot);
+  var say = el('p', 'lsay'); say.setAttribute('role', 'status'); box.appendChild(say);
+  p.at.appendChild(box);
+  p.q = q; p.sel = sel; p.folds = folds; p.n = n; p.go = go; p.say = say; p.box = box; p.chosen = []; p.open = {};
+  q.addEventListener('input', function(){ draw(p); });
+  sel.addEventListener('change', function(){ draw(p); });
+  go.addEventListener('click', function(){ add(p); });
+});
+function stillReading(){ var r = D && D.reading; return !!(r && r.can && (r.running || r.done < r.total)); }
+function draw(p){
+  if (!D) return;
+  var list = p.what === 'clips' ? D.clips : D.photos;
+  if (!p.sel.options.length) { var o = el('option', '', W.every_shoot); o.value = ''; p.sel.appendChild(o);
+    D.shoots.forEach(function(s){ if (!list.some(function(it){ return it.key === s.key; })) return;
+      var op = el('option', '', s.name + (s.date ? ' · ' + s.date : '')); op.value = s.key; p.sel.appendChild(op); }); }
+  var ws = []; fold(p.q.value).split(' ').forEach(function(w){ if (w && D.everyday.indexOf(w) < 0) ws.push(w); });
+  var only = p.sel.value, on = ws.length > 0 || !!only;
+  p.folds.textContent = '';
+  D.shoots.forEach(function(s){
+    var all = list.filter(function(it){ return it.key === s.key; });
+    if (!all.length || (only && s.key !== only)) return;
+    var mine = all.filter(function(it){ return ws.every(function(w){ return it.text.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && it.text.indexOf('smiling') > -1); }); });
+    if (on && !mine.length) return;
+    var d = el('details'), sm = el('summary');
+    sm.appendChild(el('span', '', s.name)); sm.appendChild(el('small', '', (s.date ? s.date + ' · ' : '') + all.length));
+    if (on) sm.appendChild(el('span', 'hit', String(mine.length)));
+    d.appendChild(sm);
+    d.open = on || !!p.open[s.key];
+    d.addEventListener('toggle', function(){ if (!on) p.open[s.key] = d.open; if (d.open && !d.dataset.built) build(); });
+    var g = el('div', 'lgrid'); d.appendChild(g);
+    function build(){
+      d.dataset.built = '1';
+      mine.forEach(function(it){
+        var clip = p.what === 'clips', b = el('button', 'lt' + (p.chosen.indexOf(it.id) > -1 ? ' on' : '')); b.type = 'button';
+        var bx = el('div', 'lbox' + (clip ? '' : ' ph'));
+        bx.appendChild(pic(clip ? '/reel-vault-still?kit=' + encodeURIComponent(D.vault) + '&from=' + encodeURIComponent(it.key) + '&id=' + encodeURIComponent(it.cid)
+                                : '/kit-photo?kit=' + encodeURIComponent(it.pk) + '&n=' + it.n + '&size=s', it.id));
+        bx.appendChild(el('span', 'ltk', p.chosen.indexOf(it.id) > -1 ? '✓' : ''));
+        if (clip) { var t = Math.max(1, Math.round(it.len)); bx.appendChild(el('span', 'llen', '▶ ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'))); }
+        b.appendChild(bx);
+        if (clip) b.appendChild(el('b', '', it.label));
+        b.title = clip ? it.label : (it.words || s.name);
+        b.setAttribute('aria-pressed', String(p.chosen.indexOf(it.id) > -1));
+        b.addEventListener('click', function(){
+          var i = p.chosen.indexOf(it.id); if (i > -1) p.chosen.splice(i, 1); else p.chosen.push(it.id);
+          var onNow = p.chosen.indexOf(it.id) > -1; b.classList.toggle('on', onNow); b.querySelector('.ltk').textContent = onNow ? '✓' : '';
+          b.setAttribute('aria-pressed', String(onNow)); count(p);
+        });
+        g.appendChild(b);
+      });
+    }
+    if (d.open) build();
+    p.folds.appendChild(d);
+  });
+  if (!p.folds.firstChild) p.folds.appendChild(el('p', 'lnone', list.length ? ((p.what === 'photos' && stillReading()) ? W.still_reading : W.nothing) : W.tray_none));
+  count(p);
+}
+function count(p){ p.n.textContent = p.chosen.length ? fill(W.chosen, {n: p.chosen.length}) : ''; p.go.disabled = !p.chosen.length; }
+function piece(){
+  if (C.where !== 'design') return C.reel ? 'reel:' + C.reel : 'reel';
+  var d = window.Designer; return d && d.design ? 'design:' + d.design.id : '';
+}
+function again(){
+  try { sessionStorage.setItem('libTrayScroll', String(window.scrollY)); } catch (e) {}
+  var u = location.pathname + location.search.replace(/([?&])library=1(&|$)/, '$1').replace(/[?&]$/, '');
+  location.replace(u + (u.indexOf('?') > -1 ? '&' : '?') + 'library=1');
+}
+function add(p){
+  var pc = piece(); if (!pc || !p.chosen.length) return;
+  p.go.disabled = true; p.say.textContent = W.tray_adding;
+  fetch('/single-library-add', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kit: C.kit, piece: pc, ids: p.chosen.slice()})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.why === 'newer') { p.say.textContent = j.words || W.didnt; setTimeout(again, 1500); return; }   // another reel is open now: this page is a step behind
+      if (!j || !j.ok) { p.say.textContent = (j && j.words) || W.didnt; count(p); return; }
+      p.chosen = []; draw(p);
+      var added = (j.added || []).length;
+      var D2 = window.Designer;
+      if (C.where === 'design' && D2 && D2.takePhotos) {
+        // the designer takes the new photos the way + Add photos does (D.takePhotos): at the end of the tray, nothing reloaded
+        fetch('/design-state?' + D2.Q + D2.KQ + '&design=' + encodeURIComponent(D2.design.id), {cache: 'no-store'})
+          .then(function(r){ return r.json(); }).then(function(s){
+            var fresh = D2.takePhotos(s);
+            if (fresh && fresh.length) { p.say.textContent = (j.words ? j.words + ' ' : '') + W.tray_added_photos; return; }
+            if (!added) { p.say.textContent = j.words || ''; return; }
+            p.say.textContent = W.tray_added; D2.save.flush().then(function(){ again(); });
+          }).catch(function(){ again(); });
+        return;
+      }
+      if (!added) { p.say.textContent = j.words || ''; return; }
+      p.say.textContent = W.tray_added; setTimeout(again, 300);
+    }).catch(function(){ p.say.textContent = W.didnt; count(p); });
+}
+fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+  if (!j || !j.ok || j.none) { P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', j && j.none ? W.no_vault : W.cant_reach)); }); return; }
+  D = j;
+  P.forEach(function(p){ var list = p.what === 'clips' ? D.clips : D.photos; var first = D.shoots.filter(function(s){ return list.some(function(it){ return it.key === s.key; }); })[0];
+    if (first && WANT) p.open[first.key] = true; draw(p); });
+  var y = null; try { y = sessionStorage.getItem('libTrayScroll'); sessionStorage.removeItem('libTrayScroll'); } catch (e) {}
+  if (y !== null) setTimeout(function(){ window.scrollTo(0, +y); }, 400);
+  else if (WANT && !others) [700, 1800].forEach(function(t){ setTimeout(function(){ P[0].box.scrollIntoView({block: 'start', behavior: t > 1000 ? 'smooth' : 'auto'}); }, t); });
+}).catch(function(){ P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', W.cant_reach)); }); });
+})();
+"""
+
+
+def single_tray_part(where, kind, kit_name, piece="photos", both=False, reel=""):
+    """What a single post's own page adds for "From your library": where "design" (the designers) or "reel" (the
+    reel page), the post's kind, the Single posts kit's folder name, which piece ("photos" or "clips"). Styles and
+    one inline script (the designer lets no script be loaded by address). The styles are the same for every
+    section on a page; a page with two sections gets them twice, harmlessly."""
+    w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
+    w.update(OUR_WORDS)
+    conf = json.dumps({"where": where, "kind": kind, "kit": kit_name, "piece": piece, "both": both, "reel": reel, "words": w},
+                      ensure_ascii=True).replace("<", "\\u003c")
+    return ("<style>" + TRAY_CSS + "</style><script>window.LIB_TRAY_CONF=" + conf + ";"
+            + TRAY_JS.replace("</script", "<\\/script") + "</script>")
+
+
+# ---------------------------------------------------------------- routes
+
+def _send(handler, obj, code=200):
+    import new_kit_box
+    return new_kit_box._send(handler, obj, code)
+
+
+def handle_get(handler, path, query):
+    import arrange
+    import new_kit_box
+    try:
+        if not arrange.our_host(handler):
+            return _send(handler, {"ok": False}, 403)
+        if path == "/library":
+            return arrange._send_page(handler, page_html())
+        if new_kit_box._cross_site(handler):
+            return _send(handler, {"ok": False}, 403)
+        if path == "/library-data":
+            return _send(handler, data())
+        if path == "/library-picks":
+            return _send(handler, read_picks())
+        return _send(handler, {"ok": False}, 404)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"library: GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+
+
+def _ids_ok(ids):
+    return isinstance(ids, list) and 0 < len(ids) <= IDS_MOST and all(isinstance(i, str) and 1 <= len(i) <= 400 for i in ids)
+
+
+def handle_post(handler, path, query):
+    """POST /library-make, /single-library-add, /single-empty, each behind arrange.guard (this server's own page
+    only). (POST /box-library comes through new_kit_box.handle_post, which has checked the body.)"""
+    import arrange
+    import new_kit_box
+    try:
+        refused = arrange.guard(handler, "application/json", POST_CAP, path)
+        if refused is None and new_kit_box._cross_site(handler):
+            refused = (403, arrange.NOT_UNDERSTOOD)
+        if refused:
+            arrange._drain(handler)
+            return _send(handler, {"ok": False, "words": refused[1]}, refused[0])
+        n = int(handler.headers.get("Content-Length"))
+        try:
+            body = json.loads(handler.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        if path == "/library-make":
+            if not isinstance(body, dict) or set(body) != {"kind", "ids"} or not _ids_ok(body["ids"]):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            code, out = make(body["kind"], body["ids"])
+            return _send(handler, out, code)
+        if path == "/single-library-add":
+            if (not isinstance(body, dict) or set(body) != {"kit", "piece", "ids"} or not _ids_ok(body["ids"])
+                    or not isinstance(body["kit"], str) or not isinstance(body["piece"], str) or len(body["piece"]) > 80):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            code, out = add_to_post(body["kit"], body["piece"], body["ids"])
+            return _send(handler, out, code)
+        if path == "/single-empty":
+            if not isinstance(body, dict) or set(body) != {"kind"} or body["kind"] not in KINDS:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            code, out = make_empty(body["kind"])
+            return _send(handler, out, code)
+        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"library: POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_find(query, photos=True, clips=True):
+    d = data()
+    if d.get("none"):
+        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        return 2
+    names = {s["key"]: s["name"] for s in d["shoots"]}
+    pw = vault.search_words(query)
+    cw = vault.search_words(query, clips=True)
+    r = d.get("reading") or {}
+    if r.get("can") and (r.get("running") or r.get("done", 0) < r.get("total", 0)):
+        say("Still reading the library's photos for search: %d of %d. A word may find more in a few minutes." % (r.get("done", 0), r.get("total", 0)))
+    if photos:
+        got = [p for p in d["photos"] if vault.found(pw, p["text"])] if pw else []
+        say(f"Photos matching \"{' '.join(pw)}\": {len(got)}" if pw else "Photos: no word to search by.")
+        for p in got:
+            say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}")
+    if clips:
+        got = [c for c in d["clips"] if vault.found(cw, c["text"])] if cw else []
+        say(f"Clips matching \"{' '.join(cw)}\": {len(got)}" if cw else "Clips: no word to search by.")
+        for c in got:
+            say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s")
+    say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
+    return 0
+
+
+def cmd_pick(words, args, clear=False):
+    if clear:
+        write_picks("", [])
+        say("Cleared what the Assistant picked.")
+        return 0
+    ids = _ids_from_args(args)
+    if not ids:
+        say("STOP: give the ids to mark (p12, c:<shoot>:<clip id>, or vault numbers).")
+        return 2
+    d = data()
+    known = {x["id"] for x in d.get("photos", []) + d.get("clips", [])}
+    good = [i for i in ids if i in known]
+    bad = [i for i in ids if i not in known]
+    if not good:
+        say("STOP: none of those are in the library.")
+        return 1
+    write_picks(" ".join(str(words or "").split())[:300], good)
+    say(f"Marked {len(good)} chosen on Your library page" + (f" ({len(bad)} not in the library: {', '.join(bad[:5])})" if bad else "") + ".")
+    say("The page shows them chosen within a few seconds (it checks while it is open).")
+    return 0
+
+
+def cmd_status():
+    """How far the library's photos have been read for search, and whether this computer can read them."""
+    v = vault.find()
+    if v is None:
+        say("The library isn't set up yet (no vault).")
+        return 2
+    r = reading(v)
+    if not r["can"]:
+        say("This computer can't look at photos to tag them (a PC): search goes by the Assistant's descriptions and shoot names.")
+    say("Read for search: %d of %d photos%s." % (r["done"], r["total"], " (reading now)" if r["running"] else ""))
+    if r["can"] and not r["running"] and r["done"] < r["total"]:
+        say("Started: " + ("yes" if start_reading(v) else "no (nothing to do, or it is already running)"))
+    return 0
+
+
+def main():
+    this_computer.utf8_output()
+    ap = argparse.ArgumentParser(description="Your library: find, and mark what the Assistant picked")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("find")
+    f.add_argument("words")
+    g = f.add_mutually_exclusive_group()
+    g.add_argument("--photos", action="store_true")
+    g.add_argument("--clips", action="store_true")
+    p = sub.add_parser("pick")
+    p.add_argument("--for", dest="words", default="")
+    p.add_argument("--clear", action="store_true")
+    p.add_argument("ids", nargs="*")
+    sub.add_parser("status")
+    a = ap.parse_args()
+    if a.cmd == "find":
+        return cmd_find(a.words, photos=not a.clips, clips=not a.photos)
+    if a.cmd == "status":
+        return cmd_status()
+    return cmd_pick(a.words, a.ids, a.clear)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

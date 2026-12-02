@@ -1743,6 +1743,9 @@ def check_backup_zero():
          and "quick question" not in " ".join(list(home_base.WORDS.values()) + list(home_base.OUR_WORDS.values())))
 
 
+LIB_SEC = "## Your library: everything they have, in one place (My vault before Dec 1)"     # v36 (Dec 1): the part's section for the vault, now Your library
+
+
 def check_vault_core():
     """The vault as a real post kit (Nicole's v29, 1.3; stage 6): where it lives, and the designer's blank first design."""
     print("\nThe vault's folder and records (Nov 19)")
@@ -1768,12 +1771,14 @@ def check_vault_everything():
     print("\nSee everything in it, Remove from my vault, Put it back (Nov 19)")
     kitp, core, where = read(SM / "parts" / "post-kit.md"), read(SM / "SKILL.md"), read(SM / "parts" / "where-things-live.md")
     src, page = read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "vault_page.py")
-    sec = kitp.split("## My vault: one post kit for every shoot", 1)[-1].split("\n## ", 1)[0]
-    case("the switch is on, so the strip's link is drawn", "\nEVERYTHING = True" in src and "**See everything in it**" in sec)
-    case("See everything in it: the page's address, a route vault_page.py answers", "`/vault.html`" in sec and '"/vault.html"' in page)
-    case("her rule is there in her words, and Use it in a reel adds nothing", "**Nothing gets picked on this page; making happens in the post kit**" in sec
-         and "it adds nothing to any reel" in sec and '"use": "Use it in a reel"' in page)
-    case("take this out of my vault: `vault.py out`, a command vault.py has, by --photo or --clip", "`python3 <scripts>/vault.py out --photo <its vault number>`" in sec
+    sec = kitp.split(LIB_SEC, 1)[-1].split("\n## ", 1)[0]
+    lib = read(SM / "scripts" / "library_page.py")
+    # v36 (Dec 1): See everything in it is the library page itself; /vault.html leads there
+    case("the library page is the one page: the part says there is no separate See everything page, and /vault.html goes to /library",
+         "since v36 there is no separate See everything page" in sec and "`/library`" in sec and '"Location", "/library"' in page and '"/library"' in lib)
+    case("her rule is there: nothing gets picked by tapping; making is Make a single post with this",
+         "**Nothing gets picked by tapping; making is Make a single post with this.**" in sec and '"make_one": "Make a single post with this"' in lib)
+    case("take this out of my library: `vault.py out`, a command vault.py has, by --photo or --clip", "`python3 <scripts>/vault.py out --photo <its vault number>`" in sec
          and '`python3 <scripts>/vault.py out --clip "<shoot\'s folder>:<id>"`' in sec and '("out", "take one photo or clip out' in src and '"--photo"' in src and '"--clip"' in src)
     case("it says nothing is deleted or moved, and to ask when more than one could be meant", "**Nothing is deleted and nothing is moved:**" in sec and "ask before taking anything out" in sec)
     case("the lines it tells the assistant to say are the ones vault.py says", "Taken out of your vault. The photo itself is still in its shoot, and nothing was deleted." in sec
@@ -1782,10 +1787,10 @@ def check_vault_everything():
     case("put it back: `vault.py back`, a command vault.py has; the photo keeps its number and is not put back into a reel by itself",
          "`python3 <scripts>/vault.py back --photo <number>`" in sec and '("back", "put a photo or clip that was taken out back' in src
          and "comes back with the number it had" in sec and "not put back into a reel's order by itself" in sec)
-    case("the page's own names for it are the ones on the page", "**Put it back**" in sec and "**Taken out of my vault**" in sec and '"put_back": "Put it back"' in page
-         and '"out_fold": "Taken out of my vault ({n})"' in page and "**Remove from my vault**" in sec and '"remove": "Remove from my vault"' in page)
-    case("the core's table sends see everything, take this out and put it back to that section",
-         '| "see everything in it", "show me everything in my vault", "what\'s in my vault?", "take this out of my vault", "remove that clip from my vault", "put it back in my vault" | `parts/post-kit.md`, "My vault"' in core)
+    case("the part says the v36 library page has no Remove or Put it back of its own, and the library page has no such route",
+         "has no Remove button of its own" in sec and "There is no button for it on the v36 library page" in sec and "/library-remove" not in lib and "/library-back" not in lib)
+    case("the core's table sends what's in my library, take this out and put it back to that section",
+         '"take this out of my library", "remove that clip from my library", "put it back in my library" | `parts/post-kit.md`, "Your library"' in core)
     case("where-things-live says what the out list holds, that only vault.json is written, and names vault.prev.json", "`vault.prev.json`" in where and '"vault.prev.json"' in src
          and "`<shoot's folder>:<the clip's id>`" in where and "writes only this file" in where and "`vault.py out`" in where and "`vault.py back`" in where)
 
@@ -1800,10 +1805,16 @@ def check_vault_search():
     sec = kitp.split("## Describing photos so they can be found", 1)[-1].split("\n## ", 1)[0]
     case("it says no photo is ever renamed or changed, in her words", "**No photo is ever renamed or changed for this**" in sec and "I don't want the assistant to rename the photos" in sec)
     case("her progress line is in the part and in the code, whole", "Getting your photos ready to search: 40 of 72." in sec and '"getting": "Getting your photos ready to search: {done} of {total}."' in src)
-    case("the quiet line and the line to copy are the page's own", 'Want search to find more, like "laughing" or "a kiss"? Copy this into the chat:' in sec
-         and '"more": "Want search to find more, like \\"laughing\\" or \\"a kiss\\"? Copy this into the chat:"' in src
-         and "**Describe my photos for <shoot>**" in sec and '"line": "Describe my photos for {shoot}"' in src and '"line_vault": "Describe the photos in my vault"' in src)
-    case("descriptions only when they ask, never because a kit was opened or made", "only when they ask" in sec and "Never describe photos because a kit was opened or made." in sec)
+    # v36 section 3: the quiet line is off the post kit page; the chat's own describe command stays
+    case("the quiet line is off the page (MORE_ON_PAGE False), and the part says so", "MORE_ON_PAGE = False" in src and "is gone since v36" in sec
+         and '"line": "Describe my photos for {shoot}"' in src and "\"Describe my photos for <shoot>\"" in sec)
+    case("descriptions: when they ask, or the core's once-a-conversation step, never a whole library because a kit was opened",
+         "**Descriptions, from you.** Two ways" in sec and "Never describe a whole library because a kit was opened or made" in sec
+         and "I read 60 more of your library's photos for search while we talked." in core and "describe up to 60 of them this conversation" in core)
+    case("smiles (v36 section 8): the part names the tag and the five words, as the code has them", '**"smiling"**' in sec and "laughing, smile, happy, grin or joy" in sec
+         and 'SMILE_TAG = "smiling"' in src and 'SMILE_WORDS = ("laugh", "smil", "happy", "grin", "joy")' in vsrc and '`python3 <scripts>/photo_words.py smiles "My vault"`' in sec and '"smiles"' in src)
+    case("smiles for photos tagged before v36 come by themselves (the job, no chat), the command only when asked (review, Dec 2)",
+         "are looked at for smiles by the same job, by itself" in sec and '"smile_only"' in src and "smiles_at" in src)
     for cmd in ("status", "sheets", "describe"):
         case(f"the part names `photo_words.py {cmd}`, a command the script has", f"python3 <scripts>/photo_words.py {cmd} " in sec and (f'"{cmd}"' in src))
     case("the limits the part names are the script's: 140 letters, 2,000 photos a file, about 300 before asking, 48 to a sheet",
@@ -1814,15 +1825,16 @@ def check_vault_search():
          "**What a description may say.**" in sec and "**Never a person's name unless the photographer said it**" in sec and "never guess who someone is" in sec)
     case("descriptions are for finding photos only, never a fact in a caption, a hook, a note or story words (rule 11)",
          "**Descriptions are for finding photos only (rule 11).**" in sec and "as a fact in a caption, a hook, a note to a client or story words" in sec)
-    case("the vault: described in the post kit each photo came from; the total said first", "**\"Describe the photos in my vault\".**" in sec
+    case("the library: described in the post kit each photo came from; the total said first", "**\"Describe the photos in my library\"**" in sec
          and "described in the post kit each one came from" in sec and '`photo_words.py status "My vault"`' in sec and "Say the total first and ask before more than about 300" in sec)
-    case("find in my vault: `vault.py find`, a command vault.py has, with --photos and --clips", '`python3 <scripts>/vault.py find "<their words>"`' in sec
-         and 'add_parser("find"' in vsrc and '"--photos"' in vsrc and '"--clips"' in vsrc)
+    lib = read(SM / "scripts" / "library_page.py")
+    case("find in my library: `library_page.py find`, a command it has, with --photos and --clips (vault.py find still there)", '`python3 <scripts>/library_page.py find "<their words>"`' in sec
+         and 'add_parser("find")' in lib and '"--photos"' in lib and '"--clips"' in lib and 'add_parser("find"' in vsrc)
     case("the search rule the part tells is the code's: everyday words ignored, every other word must match, tags, descriptions and the shoot's name",
          "Everyday words (me, my, the, with, on...) are ignored and every other word has to match" in sec
          and 'EVERYDAY = frozenset("me my on the a an of with at in and i to".split())' in vsrc and 'frozenset("find every clip clips from any".split())' in vsrc)
     case("the core's table sends the two pasted lines and find in my vault to that section",
-         '"Describe my photos for <shoot>" (pasted from a post kit), "Describe the photos in my vault"' in core and '"find ... in my vault"' in core
+         '"Describe my photos for <shoot>", "Describe the photos in my library" (or "in my vault")' in core and '"find ... in my library"' in core
          and '| `parts/post-kit.md`, "Describing photos so they can be found" |' in core)
     case("where-things-live names the store, the version before, its lock, its fields and its one writer",
          all(x in where for x in ("`.kit/photo-words.json`", "`photo-words.prev.json`", "`photo-words.lock`", "`key`", "`tags`", "`words`", "`words_key`", "`unread`", "`photo_words.py` is its one writer"))
@@ -1842,7 +1854,7 @@ def check_vault_points():
     print("\nMy vault points to files, it never copies them (v35, Dec 1)")
     kitp, where, core = read(SM / "parts" / "post-kit.md"), read(SM / "parts" / "where-things-live.md"), read(SM / "SKILL.md")
     src, pts, tc = read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "vault_points.py"), read(SM / "scripts" / "this_computer.py")
-    sec = kitp.split("## My vault: one post kit for every shoot", 1)[-1].split("\n## ", 1)[0]
+    sec = kitp.split(LIB_SEC, 1)[-1].split("\n## ", 1)[0]
     for cmd, parser in (('`python3 <scripts>/vault.py point "<file>" "<file>"`', 'add_parser("point"'), ("`python3 <scripts>/vault.py keep --photo <its vault number>`", 'add_parser("keep"'),
                         ("`python3 <scripts>/vault.py points`", 'add_parser("points"')):
         case(f"the part names a command vault.py has: {cmd}", cmd in sec and parser in src)
@@ -1862,7 +1874,7 @@ def check_vault_points():
          and "`.kit/vault-cloud.json`" in where and "Not read at all: the Photos app's library, and a phone." in where
          and 'POINTS = "vault-points.json"' in pts and 'PREV = "vault-points.prev.json"' in pts and 'CLOUD = "vault-cloud.json"' in pts)
     case("the core's table has a row for the new things they say (keep a copy, plug it in, getting it from iCloud)",
-         '| "keep a copy of that one", "why does it say plug it in?"' in core and '"My vault" ("When the full file is copied", "Plug it in", "Changed or gone", "In iCloud") |' in core)
+         '| "keep a copy of that one", "why does it say plug it in?"' in core and '"Your library" ("When the full file is copied", "Plug it in", "Changed or gone", "In iCloud") |' in core)
     case("the computer's differences are in this_computer.py (the drive's own number, a cloud placeholder, the fetch), not in the vault's scripts",
          "def drive_of(path):" in tc and "def drive_there(drive):" in tc and "def cloud_only(path):" in tc and "def cloud_fetch(path):" in tc
          and "brctl" not in pts and "diskutil" not in pts and "st_flags" not in pts)
@@ -1873,39 +1885,39 @@ def check_vault_page():
     print("\nMy vault: the card, its page and adding a folder (Nov 19)")
     kitp, hello, where, core = read(SM / "parts" / "post-kit.md"), read(SM / "parts" / "hello.md"), read(SM / "parts" / "where-things-live.md"), read(SM / "SKILL.md")
     src, page = read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "vault_page.py")
-    case("post-kit.md has a My vault section", "\n## My vault: one post kit for every shoot\n" in kitp)
-    sec = kitp.split("## My vault: one post kit for every shoot", 1)[-1].split("\n## ", 1)[0]
-    case("it says what the vault is in her words: a post kit like any other, not a place to pick photos first, no photo copied to be in it",
-         "a post kit like any other" in sec and "not a place to pick photos first" in sec and "no photo is copied to be in it" in sec)
-    case("show my vault: `vault.py ensure`, then shown like any post kit", "`python3 <scripts>/vault.py ensure`" in sec and "Post kit.html" in sec and 'add_parser("ensure")' in src)
-    case("nothing is picked until they ask", "**Nothing is picked until they ask**" in sec and "Never pick, order or make anything in the vault because it was opened" in sec)
-    for line in ("My favorite maternity photos this year", "Behind the scenes at the beach", "Moms laughing, from any shoot"):
-        case(f"her example is in the part and on the page, whole: {line}", line in sec and line in page)
-    case("add this folder to my vault: `vault.py add`, a command vault.py has", '`python3 <scripts>/vault.py add "<the folder>"`' in sec and 'add_parser("add"' in src)
+    case("post-kit.md has the library's section (My vault before Dec 1)", "\n" + LIB_SEC + "\n" in kitp)
+    lib = read(SM / "scripts" / "library_page.py")
+    sec = kitp.split(LIB_SEC, 1)[-1].split("\n## ", 1)[0]
+    case("it says what the library is (v36): everything from every post kit plus what they add, nothing made in it, only single posts draw from it",
+         "It is not a post kit any more: nothing is made in it" in sec and "Only single posts draw from it" in sec and "points to where they are" in sec)
+    case("show my library: `vault.py ensure`, then the library page", "`python3 <scripts>/vault.py ensure`" in sec and "with `/library`" in sec and 'add_parser("ensure")' in src and '"/library"' in lib)
+    case("nothing is picked until they ask", "**Nothing is picked until they ask.**" in sec and "Never pick, mark or make anything in the library because it was opened" in sec)
+    case("Pick from my library: the page's line, then find and pick, nothing made", '"ask_line": "Pick from my library"' in lib and '**"Pick from my library: <their words>"**' in sec
+         and '`python3 <scripts>/library_page.py pick --for "<their words>" <ids>`' in sec and "**Nothing is made:**" in sec and 'add_parser("pick")' in lib and "--clear" in sec)
+    case("add this folder to my library: `vault.py add`, a command vault.py has", '`python3 <scripts>/vault.py add "<the folder>"`' in sec and 'add_parser("add"' in src)
     points = read(SM / "scripts" / "vault_points.py")
     case("(v35) it says the vault POINTS: finished photos and videos, nothing copied or moved, the originals never moved, renamed or changed",
          "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "it copies nothing and moves nothing" in sec and "**the originals are never moved, renamed or changed.**" in sec)
     case("(v35) it says twice adds nothing; the full copy, made only when used, is checked, finished by the next when cut off, and nothing is written over",
          "the second time adds nothing" in sec and "finished by the next one" in sec and "never over a file" in sec and "IMG_0001 (2).jpg" in sec)
-    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your vault. They stay where they are: nothing was copied or moved." in sec
-         and '"added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
+    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your library. They stay where they are: nothing was copied or moved." in sec
+         and '"added": "Added {what} to your library. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
          and '"from_kit": "That shoot is already in your vault, from its post kit."' in src)
     case("(v35) the old way is still a command, asked for by name: `vault.py add \"<the folder>\" --copy`, and its line is still vault.py's",
          '`python3 <scripts>/vault.py add "<the folder>" --copy`' in sec and 'ad.add_argument("--copy"' in src
          and "Copied {n} finished photo{s} into your vault. Your originals weren't moved." in src)
     case("the exit codes the part names are the ones vault.py gives (4 not a folder to add, 1 a copy stopped or did not match)",
          "Exit 4 means" in sec and "Exit 1 means" in sec and "return 4" in src and "return 0 if res[\"ok\"] else 1" in src)
-    case("+ Add clips: no video is copied, and the line is the page's own", "the Assistant copies no video for that button" in sec
-         and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in sec
-         and "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them." in page)
-    case("the core's table sends show my vault, open my vault and add this folder to my vault to that section",
-         '| "show my vault", "open my vault", "what\'s my vault?", "add this folder to my vault", "put these photos in my vault" | `parts/post-kit.md`, "My vault" |' in core)
+    case("+ Add to my library: the two adds the part names are the page's own", "**Add an older shoot (a folder)**" in sec and "**Add photos or clips**" in sec
+         and '"add_shoot": "Add an older shoot (a folder)"' in lib and '"add_files": "Add photos or clips"' in lib and '"add": "+ Add to my library"' in lib)
+    case("the core's table sends show my library, show my vault and add this folder to my library to that section",
+         '| "show my library", "open my library", "what\'s my library?", "show my vault", "open my vault"' in core and '"add this folder to my library", "put these photos in my library", "add my old Hawaii shoot" | `parts/post-kit.md`, "Your library" |' in core)
     # (her v35, Dec 1: My vault is a cream row on the post kits page, not the dark card; the page is headed Your post kits)
     case("hello.md says My vault is first on the post kits page, a cream row of its own, with no Archive, and names the page",
          "**My vault** first, a cream row of its own" in hello and "it has no Archive and the search never hides it" in hello and "a dark card" not in hello
          and "the **post kits page** since Dec 1" in hello and "**Turn your shoots into posts** from Nov 19" in hello)
     hb = read(SM / "scripts" / "post_kits.py")
-    case("... and the page's title in the code is hers", '"h1": "Your <em>post kits</em>"' in hb and '"v_open": "Open my vault"' in hb)
+    case("... and the page's title in the code is hers", '"h1": "Your <em>post kits</em>"' in hb and '"v_open": "Open my library"' in hb and '"v_name": "Your library"' in hb)
     case("where-things-live names the add log and what the page follows, as vault.py names them",
          "`.kit/vault-adds.json`" in where and 'ADDS = "vault-adds.json"' in src and "`.kit/vault-add-job.json`" in where and 'ADD_JOB = "vault-add-job.json"' in src)
     for key in ("status", "size", "mtime", "sha256"):
