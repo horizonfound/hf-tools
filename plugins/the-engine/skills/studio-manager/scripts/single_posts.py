@@ -106,6 +106,7 @@ OUR_WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
+    "needs_photo_first": "A {what} starts from a photo. Tap Choose photos, drag one in, or pick one on your library page first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
     "old_talk": "Talking reel",
     "old_clip": "B-roll reel",
     "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",
@@ -518,6 +519,16 @@ def finish(kit, run):
     return page_for(kit, post)
 
 
+def _designer_opens_empty():
+    """Does the carousel and stories designer open the standing Single posts kit on an empty list (her v36 section 13;
+    design._waits_for_library, Lane D's)? A stand-in until the join: False with a design.py that has no such hook."""
+    try:
+        import design
+        return callable(getattr(design, "_waits_for_library", None))
+    except Exception:  # noqa: BLE001  (a designer that cannot be loaded cannot open anything)
+        return False
+
+
 def make_empty(kind):
     """A new single post with nothing in it yet (v36 section 13, second round: + New single post › Choose from your
     library opens the post's own page, where the library is beside it). A reel of its kind or a design; Talking to
@@ -526,6 +537,13 @@ def make_empty(kind):
     if kind not in KINDS or kind == "talking":
         raise Trouble(OUR_WORDS["cant_open"])
     kit = standing_kit(kind)
+    if kind not in REEL_KINDS and not _designer_opens_empty():
+        import arrange
+        if not arrange.sheet_rows(kit):
+            # a designer that does not yet open the standing kit on an empty list (Lane D's design._waits_for_library,
+            # her v36 section 13): an empty carousel or set of stories cannot be made, said plainly, nothing written
+            # (the reel kinds can). Once design.py has the hook, the empty post is made as hers is.
+            raise Trouble(OUR_WORDS["needs_photo_first"].format(what=WORDS["what_" + kind].lower()))
     with _locked(kit) as got:
         if got is False:
             raise Trouble(OUR_WORDS["unread"])

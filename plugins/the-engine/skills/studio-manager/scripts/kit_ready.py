@@ -190,6 +190,14 @@ def _being_made(kit):
         return j["thread"] if j is not None and j["thread"].is_alive() else None
 
 
+def empty_ok(kit):
+    """May this kit's numbered list be EMPTY and the kit still be worked on? The vault (v29) and the standing Single
+    posts kit (v36 section 13): their photos come in as they are used. For design.py's "not rows" refusals to call
+    (an ask to that lane; see Lane L's report): `if (not rows and not kit_ready.empty_ok(kit)) or not stamp`."""
+    kit = Path(kit)
+    return (_is_vault(kit) or _is_standing(kit)) and _list_reads(kit) == "ok"
+
+
 def look(kit, start=True):
     """How the kit stands: {"state": ready | making | none | away | failed, "words": the line for the page}.
     Starts the list's making when it is needed and `start` is true; never waits."""
