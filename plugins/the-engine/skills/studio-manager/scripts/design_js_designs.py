@@ -186,7 +186,7 @@ DESIGN_DESIGNS_JS = r"""
   var histOn = false, histSkip = 0;
   function histOpen(){
     if (histOn) return;
-    try { window.history.pushState({dz: 1}, '', window.location.href); histOn = true; } catch (e) {}
+    try { window.history.pushState({dz: 1}, ''); histOn = true; } catch (e) {}
   }
   function histGone(){
     if (!histOn) return;
