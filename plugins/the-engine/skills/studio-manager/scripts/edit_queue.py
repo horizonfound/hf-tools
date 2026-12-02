@@ -1689,7 +1689,7 @@ function render(order){
     li.querySelector('.unq').onclick = async () => { if(await send({action:'unqueue', id:s.id})){ render(); toast(`${s.name} is back in your uploaded shoots`) } };
     // Rename (Nicole, v36 section 7): only the name shown in the queue; the shoot's folder keeps its name
     li.querySelector('.ren').onclick = () => {
-      const nm = li.querySelector('.name'); if (nm.querySelector('input')) return;
+      const nm = li.querySelector('.name'); if (nm.querySelector('input')){ nm.querySelector('input').focus(); return }   // pressed again: the one box, with the keyboard in it (ours)
       li.draggable = false;
       nm.innerHTML = `<span class="rnbox"><input type="text" maxlength="80" aria-label="${esc(W.rename_label)}"><button class="rnsave" type="button">${esc(W.save)}</button><button class="rncancel" type="button">${esc(W.cancel)}</button></span>`;
       const inp = nm.querySelector('input'); inp.value = s.name; inp.focus(); inp.select();
