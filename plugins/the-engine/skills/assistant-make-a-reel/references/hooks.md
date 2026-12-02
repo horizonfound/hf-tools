@@ -1,5 +1,7 @@
 # Writing the hook (the on-screen line)
 
+**Retired since Dec 1 (Nicole's v36: "We're no longer doing captions at all"). The Assistant writes no captions and no hooks; this section is kept for the thinking only. Never write one from it.**
+
 **Older notes, kept for the thinking (Oct). Since Nov 10 a reel's hooks are written one way: ten, on its words page, by the rules `words.py` prints (the Assistant's `parts/words.md`). Where these notes differ, those win.**
 
 The hook is measured against the client, not against taste. Nicole's rules, in her words where she gave them.

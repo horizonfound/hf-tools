@@ -1532,8 +1532,21 @@ const BK = (function(){
     MODE = typeof mode === 'string' ? mode : ''; JOIN = MODE === 'join';
     S = null; DEST = null; PICK = null; LIST = null; FQ = ''; NEWF = false; SECOND = null; SECPICK = false; SHOWNS = false; WHO = ''; MSG = ''; PMSG = ''; busy = false; cleared = false; plugWait = false;
     box.hidden = false; hold(); draw(); box.querySelector('.bkbox').focus(); refresh(); soon(1500);
+    // (v36 fix round; her v36 section 18: "If I press the back on my mouse, it doesn't work.") ONE history entry of
+    // the box's own while it is open, so the browser's or the mouse's Back closes it, as the Create window does
+    try { if (!(history.state && history.state.bk)) history.pushState({bk: 1}, ''); bkHist = true; } catch (e) {}
   }
-  function close(){ if (box.hidden) return; box.hidden = true; hold(); try { s1.focus(); } catch (e) {} }
+  let bkHist = false, bkSkip = 0;
+  // closed any other way (x, Escape, a press beside it, Start): its history entry is taken off, so no Back press is wasted
+  function close(byBack){
+    if (box.hidden) return; box.hidden = true; hold(); try { s1.focus(); } catch (e) {}
+    if (bkHist && byBack !== true && history.state && history.state.bk) { bkSkip++; try { history.back(); } catch (e) { bkSkip--; } }
+    bkHist = false;
+  }
+  addEventListener('popstate', () => {
+    if (bkSkip) { bkSkip--; return; }
+    if (bkHist && !box.hidden) { bkHist = false; close(true); }
+  });
   function soon(ms){ clearTimeout(timer); timer = setTimeout(tick, ms); }
   async function tick(){
     let v = null; try { v = await (await fetch('/backup-job', {cache: 'no-store'})).json(); } catch (e) {}
@@ -1547,7 +1560,7 @@ const BK = (function(){
     if (!box.hidden && S && !running() && (!S.card || (!DEST && !PICK))) refresh();
     soon(running() ? 1500 : (box.hidden ? 5000 : 3000));
   }
-  $('bkX').onclick = close;
+  $('bkX').onclick = () => close();
   box.addEventListener('click', e => { if (e.target === box) close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); close(); } });
   s1.addEventListener('click', e => { const hit = e.target.closest('a, button'); if (hit && hit !== s1) return; e.preventDefault(); if (hit === s1) clicked('backup'); open(); });

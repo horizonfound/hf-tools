@@ -184,6 +184,14 @@ DESIGN_CORE_JS = r"""
     blocked: false,       // the photos changed under the page: nothing more is saved until a reload
     blockTypes: {}, hints: {}, quiet: []
   };
+  // (v36 fix round; Nicole's v36 section 18: "If I press the back on my mouse, it doesn't work.") Which design is
+  // open lives in the address. A window that is open has an entry of its own in the history (D.modals, in the
+  // designs part), so the address is set through here and put back on whatever entry is current after Back.
+  D.wantUrl = '';
+  D.setUrl = function(u){
+    D.wantUrl = u;
+    try { window.history.replaceState(window.history.state, '', u); } catch (e) {}
+  };
 
   var subs = {};
   D.on = function(name, fn){ (subs[name] = subs[name] || []).push(fn); };
@@ -452,7 +460,9 @@ DESIGN_CORE_JS = r"""
     D.sel = null; D.multi = []; D.adjust = false; dirty = false;
     clearTimeout(timer); clearTimeout(retryT);
     // which design is open lives in the address, so a reload opens the same one
-    try { window.history.replaceState(null, '', '/design.html?' + Q + KQ + '&design=' + encodeURIComponent(d.id)); } catch (e) {}
+    // (v36 fix round) through D.setUrl, so a window's own history entry (Back closes it) never brings back the
+    // address of the design that was open before
+    D.setUrl('/design.html?' + Q + KQ + '&design=' + encodeURIComponent(d.id));
     $('d-name').textContent = d.name;
     D.emit('design', d);
     D.render();

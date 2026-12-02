@@ -179,6 +179,30 @@ DESIGN_DESIGNS_JS = r"""
     pops.push(p);
     return p;
   }
+  // (v36 fix round; her v36 section 18) The browser's or the mouse's Back closes the window on top, as the Create
+  // window, the box and the library's windows do. Opening the first window takes one entry in the history; a window
+  // closed any other way (x, Escape, a press beside it, a choice) takes that entry off again, and the address the
+  // page wants (D.setUrl: the design that is open now) is put back on the entry Back lands on.
+  var histOn = false, histSkip = 0;
+  function histOpen(){
+    if (histOn) return;
+    try { window.history.pushState({dz: 1}, '', window.location.href); histOn = true; } catch (e) {}
+  }
+  function histGone(){
+    if (!histOn) return;
+    histOn = false;
+    if (window.history.state && window.history.state.dz) { histSkip++; try { window.history.back(); } catch (e) { histSkip--; } }
+  }
+  window.addEventListener('popstate', function(){
+    if (histSkip) { histSkip--; if (D.wantUrl) D.setUrl(D.wantUrl); return; }
+    if (!histOn) return;
+    histOn = false;
+    if (D.wantUrl) D.setUrl(D.wantUrl);
+    if (modals.length) {
+      D.modals.close(modals[modals.length - 1].el, true);
+      if (modals.length) histOpen();       // another window is still open under it: Back again closes that one
+    }
+  });
   D.modals = {
     make: function(id){
       var m = el('div', 'dz-modal'); m.id = id; m.hidden = true;
@@ -192,16 +216,17 @@ DESIGN_DESIGNS_JS = r"""
       closePops();
       var was = document.activeElement;
       if (was && was.blur) was.blur();
+      if (!modals.length) histOpen();      // (v36 fix round) one history entry while a window is open: Back closes it
       modals.push({el: m, onClose: onClose || null, was: was});
       D.lockPage();
       m.hidden = false;
     },
-    close: function(m){
+    close: function(m, byBack){
       for (var i = modals.length - 1; i >= 0; i--) {
         if (modals[i].el !== m) continue;
         var x = modals.splice(i, 1)[0];
         m.hidden = true;
-        if (!modals.length) D.unlockPage();
+        if (!modals.length) { D.unlockPage(); if (!byBack) histGone(); }
         if (x.onClose) x.onClose();
         if (document.activeElement === document.body && x.was && x.was !== document.body && x.was.isConnected && !x.was.disabled) D.focus(x.was);
         return;
