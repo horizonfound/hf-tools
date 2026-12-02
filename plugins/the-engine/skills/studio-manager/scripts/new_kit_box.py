@@ -180,9 +180,13 @@ OUR_WORDS = {
     "add_title": "Add to <em>{name}</em>",
     "add_lede": "Add more finished photos and videos to this post kit. One, ten or a whole folder. Your files are never moved or changed.",
     "add_go": "Add to my post kit",
-    "vault_title": "Add to <em>my vault</em>",
-    "vault_lede": "Add photos and videos to your vault. One, ten or a whole folder. Your files are never moved or changed.",
-    "vault_go": "Add to my vault",
+    "post_add_title": "Add to <em>this post</em>",                      # + Add on a single post's own page: it is one post, not a post kit (v36 section 13)
+    "post_add_lede": "Drag in your own photos and videos, or choose from your library. Your files are never moved or changed.",
+    "post_add_go": "Add to my post",
+    "vault_title": "Add to <em>your library</em>",                      # v36 section 13: My vault is Your library
+    "vault_lede": "Add photos and videos to your library. One, ten or a whole folder. Your files are never moved or changed.",
+    "vault_go": "Add to my library",
+    "linking": "Adding {n} of {of}…",                                   # the bar while library files are linked, not copied (hers said "Copying 0 of 1")
     "picking_photos": "Pick your photos and videos in the window that opened. Hold Command to pick more than one.",
     "picking_photos_pc": "Pick your photos and videos in the window that opened. Hold Ctrl to pick more than one.",
     "picking_folder": "Pick the folder in the window that opened.",
@@ -407,10 +411,44 @@ def _new_item_id(tray):
 
 
 def tray_for_page(tray, note=""):
-    """The tray as the page draws it: ids, names and kinds. Never a path."""
+    """The tray as the page draws it: ids, names and kinds. Never a path. A file from Your library (v36 section 13)
+    says so ("lib"), and a library clip carries its still's address, so the box shows a picture."""
+    vname = None
+    if any(it.get("from") == "library" for it in tray["items"]):
+        try:
+            import vault
+            v = vault.find()
+            vname = v.name if v is not None else None
+        except (Exception, SystemExit):  # noqa: BLE001
+            vname = None
+    out = []
+    for it in tray["items"]:
+        one = {"id": it["id"], "name": it["name"], "kind": it["kind"], "ready": bool(it.get("ready")),
+               "dropped": it.get("from") == "dropped", "size": it.get("size") or 0}
+        if it.get("from") == "library":
+            one["lib"] = True
+            cid = next((x for x in it.get("lib") or [] if isinstance(x, str) and x.startswith("c:")), None)
+            if cid and vname:
+                member, _, mid = cid[2:].rpartition(":")
+                one["still"] = "/reel-vault-still?kit=" + quote(vname, safe="") + "&from=" + quote(member, safe="") + "&id=" + quote(mid, safe="")
+        out.append(one)
     return {"ok": True, "tray": tray["id"], "mode": tray["mode"], "suggest": tray.get("suggest") or "", "note": note,
-            "items": [{"id": it["id"], "name": it["name"], "kind": it["kind"], "ready": bool(it.get("ready")),
-                       "dropped": it.get("from") == "dropped", "size": it.get("size") or 0} for it in tray["items"]]}
+            "library": library_ok(tray), "items": out}
+
+
+def library_ok(tray):
+    """Can this box take files from Your library? A new single post, or + Add on a single post's own page (the
+    standing Single posts kit). Post kits never draw from the library (Nicole, Dec 1)."""
+    if tray.get("mode") == "single":
+        return True
+    if tray.get("mode") == "add" and tray.get("kit"):
+        try:
+            import kit as kit_mod
+            k = _existing_kit(tray["kit"])
+            return k is not None and kit_mod.load_rec(k).get("singles") is True
+        except (Exception, SystemExit):  # noqa: BLE001
+            return False
+    return False
 
 
 def _assistant_home():
@@ -833,6 +871,10 @@ def _plan_moves(run, items, kit, dirs):
         seen.add(_fold(cand))
         m = {"item": it["id"], "src": it["src"], "from": it["from"], "into": into, "dst": cand, "kind": it["kind"],
              "size": it.get("size"), "mtime_ns": it.get("mtime_ns")}
+        if it.get("from") == "library":
+            m["lib"] = list(it.get("lib") or [])
+            if it.get("clips"):
+                m["clips"] = [dict(c) for c in it["clips"]]
         run["moves"].append(m)
         by_item[it["id"]] = m
 
@@ -928,6 +970,33 @@ def _todo(m):
     return not m.get("done") and not m.get("skip")
 
 
+LINKED = "linked"                       # what a move's "sha256" says when the file is a hard link to the library's own
+
+
+def _link(src, dst):
+    """Your library (v36 section 13): a library file goes into a single post as a HARD LINK, the same file on the
+    drive under a second name: nothing is copied and no space is taken, and taking it out of the post (or the post
+    away) never touches the shoot's own file. Only on the same drive (the two folders' st_dev must agree first:
+    os.link across drives fails, and a drive that has no links, ExFAT say, refuses), and only when the link is in
+    place and IS the very same file (same st_ino and st_dev); otherwise our own new name is taken off again and None
+    says the caller makes the usual checked copy. Never over a file that is there. A hard link is never written in
+    place by anything of ours: every writer that changes a photo or video makes a new file beside it (see the
+    lane's report)."""
+    try:
+        if os.path.lexists(dst):
+            return None
+        if os.stat(src).st_dev != os.stat(Path(dst).parent).st_dev:
+            return None
+        os.link(src, dst)
+        a, b = os.stat(src), os.stat(dst)
+        if (a.st_ino, a.st_dev) == (b.st_ino, b.st_dev):
+            return LINKED
+        os.unlink(dst)                                      # not the same file after all: our own new name only
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    return None
+
+
 def copy_run(h, log, run, progress):
     """Do every copy of a run that is still to do. Each by posts.copy_checked; the same bytes already in the folder
     under ANY name are "already there" (nothing copied twice); a name taken by a different file is left alone and
@@ -976,7 +1045,11 @@ def copy_run(h, log, run, progress):
                 if spelled is not None:                     # the name is taken by a different file: left alone; a free name
                     m["dst"] = new_shoot._free_name(m["dst"], _listing(into))
                     write_log(h, log)
-                got = posts.copy_checked(src, into / m["dst"], aside=aside)
+                got = _link(src, into / m["dst"]) if m.get("from") == "library" else None
+                if got is not None:
+                    m["linked"] = True                      # Your library: the same file, a second name, no second copy
+                else:
+                    got = posts.copy_checked(src, into / m["dst"], aside=aside)
                 if got is not None:
                     have.landed(into, m["dst"], src.stat().st_size)
         except new_shoot.Trouble as t:
@@ -1084,8 +1157,8 @@ def finish_run(h, log, run, progress=None):
             raise Trouble(str(t))
         run["pointed"] = {"added": pointed.get("added", 0), "there": pointed.get("there", 0), "when": _now()}
         write_log(h, log)
-    copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=OUR_WORDS["working"].format(
-        n=k["done"], of=k["of"]), **k))
+    saying = OUR_WORDS["linking"] if all(m.get("from") == "library" for m in run["moves"] if not m.get("skip")) and run["moves"] else OUR_WORDS["working"]
+    copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=saying.format(n=k["done"], of=k["of"]), **k))
     moves = [m for m in run["moves"] if not m.get("skip")]
     n_in = sum(1 for m in moves if m.get("done"))
     progress(state="working", words=OUR_WORDS["numbering"], done=n_in, of=len(moves))
@@ -1107,6 +1180,18 @@ def finish_run(h, log, run, progress=None):
         import single_posts
         single_posts.added(kit, run)
     numbered = _number(kit, mode)
+    if mode in ("vault", "single") or (mode == "add" and kit_mod.load_rec(kit).get("singles") is True):
+        # the library's own reading for search starts as things come in (v36 section 8): the vault's photos, and a
+        # single post's own, which the library lists too. Never waits on it.
+        try:
+            import photo_words
+            import vault
+            photo_words.opened(kit)
+            v = vault.find()
+            if v is not None and mode != "vault":
+                photo_words.opened(v)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     go = ""
     if mode == "single":
         if n_in:
@@ -1200,7 +1285,7 @@ def start_run(tray, ask):
     if points:
         items = [it for it in items if it.get("from") != "picked"]
     done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
-    need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before)
+    need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before and it.get("from") != "library")
     _room(h if there else h.parent, need)
     if run is None and mode == "kit":
         # the name is settled before anything at all is made: an Assistant folder, a kit, a line in the log
@@ -1399,12 +1484,15 @@ def box_facts(tray):
     accent word, the kit's name escaped), the lede, the button."""
     import html
     mode = tray["mode"]
-    out = {"talking_ok": not this_computer.WINDOWS, "pc": bool(this_computer.WINDOWS)}
+    out = {"talking_ok": not this_computer.WINDOWS, "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
     if mode == "add":
         import kit as kit_mod
         kit = _existing_kit(tray.get("kit"))
         name = str(kit_mod.load_rec(kit).get("name") or kit.name) if kit is not None else ""
         out.update(title=OUR_WORDS["add_title"].format(name=html.escape(name)), lede=OUR_WORDS["add_lede"], go=OUR_WORDS["add_go"])
+        if out["library"]:
+            # + Add on a single post's own page (v36 section 13): it is one post, not a post kit
+            out.update(title=OUR_WORDS["post_add_title"], lede=OUR_WORDS["post_add_lede"], go=OUR_WORDS["post_add_go"])
     elif mode == "vault":
         out.update(title=OUR_WORDS["vault_title"], lede=OUR_WORDS["vault_lede"], go=OUR_WORDS["vault_go"])
     elif mode == "single":
@@ -1435,7 +1523,7 @@ def needs_line(kind, items):
 # ---------------------------------------------------------------- the routes
 
 GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover")
-POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open")
+POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/box-library")
 
 
 def _send(handler, obj, code=200):
@@ -1688,6 +1776,16 @@ def handle_post(handler, path, query):
                 tray_save(tray)
                 return _send(handler, tray_for_page(tray, note))
 
+        if path == "/box-library":
+            # Choose from your library (v36 section 13): ids only; the files are found by library_page, never a path
+            ids = body.get("ids")
+            if set(body) != {"tray", "ids"} or not isinstance(ids, list) or not 0 < len(ids) <= TRAY_MOST \
+                    or not all(isinstance(i, str) and 1 <= len(i) <= 400 for i in ids):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            import library_page
+            code, out = library_page.box_library(tid, ids)
+            return _send(handler, out, code)
+
         if path == "/box-drop-start":
             if set(body) != {"tray", "name", "size"}:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
@@ -1701,7 +1799,9 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": True, "id": iid, "chunk": CHUNK, "kind": kind_of(clean_file_name(body.get("name")))})
 
         if path == "/box-make":
-            if set(body) - {"tray", "ticked", "name", "make", "kind"}:
+            if set(body) - {"tray", "ticked", "name", "make", "kind", "library"}:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if "library" in body and body["library"] is not True:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
             ticked = body.get("ticked")
             if (not isinstance(ticked, list) or len(ticked) > TRAY_MOST
@@ -1729,7 +1829,19 @@ def handle_post(handler, path, query):
             if mode == "single":
                 if kind == "talking" and this_computer.WINDOWS:
                     return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
-                line = needs_line(kind, items)
+                # files from Your library that can't go in this kind wait in the library (her lines): left out here
+                lib = [it for it in items if it.get("from") == "library"]
+                if lib:
+                    import library_page
+                    kept, _line = library_page.fit(kind, [dict(it, src=it["src"]) for it in lib])
+                    keep_ids = {it["id"] for it in kept}
+                    items = [it for it in items if it.get("from") != "library" or it["id"] in keep_ids]
+                    ticked = [t for t in ticked if t in {it["id"] for it in items}]
+                    if not items:
+                        return _send(handler, {"ok": False, "words": OUR_WORDS["need_any"]})
+                # v36, second round: "Choose from your library" makes the post now and opens its page, where the
+                # library is beside it, so what this kind still needs comes from there
+                line = "" if body.get("library") is True else needs_line(kind, items)
                 if line:
                     return _send(handler, {"ok": False, "words": line})
             with _TRAY:

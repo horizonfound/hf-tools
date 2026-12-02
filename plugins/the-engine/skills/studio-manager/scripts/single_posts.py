@@ -73,10 +73,12 @@ OLD = "old:"                            # the id of a version 11 single post on 
 
 # Hers (UPDATE-v35 section 3, mock-ups/post-kits.html), whole.
 WORDS = {
-    "h1": "Single <em>posts</em>",
+    # (v36 section 13, her approved mock-up, Dec 1: the heading's full stop, the new lede, + New single post, the search)
+    "h1": "Single <em>posts.</em>",
     "h1_plain": "Single posts",
-    "lede": "Want to make a single post without building a whole post kit? You can do that here. Just add your video or photos, whatever you need for this one post.",
-    "new": "+ Single post",
+    "lede": "Make one reel, carousel or stories without a whole post kit. Use your own photos and videos, or choose from your library.",
+    "new": "+ New single post",
+    "find": "Find a single post",
     "back": "Your post kits",
     "home": "Home",
     "row_small": "When you just want to make one post, not a whole post kit",
@@ -91,7 +93,11 @@ WORDS = {
 
 # Ours, every one a draft for Dustin and Nicole.
 OUR_WORDS = {
-    "none": "No single posts yet. Press + Single post to make your first.",
+    "none": "No single posts yet. Press + New single post to make your first.",
+    "no_match": "No single post called “{q}”.",                                   # the search found none (hers has no line)
+    "library_link": "Your library →",                                            # the link under + New single post (her mock-up's card)
+    "from_vault": "Made in your old vault",                                      # a migrated piece's card line (the old My vault post kit's reels, carousels and stories)
+    "bring_vault_log": "brought-to-singles.json",                                # the migration's own log, in the vault's hidden folder
     "cant_list": "Couldn't load your single posts. Try again in a moment.",
     "cant_open": "I can't open that one right now. Check that the drive your Assistant folder is on is plugged in, then try again.",
     "gone": "That single post isn't there anymore.",
@@ -325,7 +331,33 @@ def _numbers(kit, names):
     return [by[_fold(n)] for n in names if _fold(n) in by]
 
 
-def _start_reel(kit, name, kind, nums, videos=()):
+def _clip_moments(rec, clips, own_videos):
+    """Clips chosen in Your library (v36 section 13): each becomes a clip of this reel, with the shoot's start, end
+    and name, "theirs" ("by": "you"), on the video as it is in this kit's Footage (a link to the shoot's own file:
+    new_kit_box._link). A clip already there (same video, start and end) is not added twice."""
+    import secrets
+    import reel_page
+    moms = rec.get("moments") if isinstance(rec.get("moments"), list) else []
+    rec["moments"] = moms
+    have = {m.get("id") for m in moms if isinstance(m, dict)}
+    for c in clips or ():
+        video = "Footage/" + str(c["dst"])
+        if Path(video).name not in own_videos:
+            continue
+        if any(isinstance(m, dict) and m.get("video") == video and m.get("start") == c["start"] and m.get("end") == c["end"] for m in moms):
+            continue
+        mid = ""
+        while not mid or mid in have:
+            mid = "u1-" + secrets.token_hex(3)
+        have.add(mid)
+        if not reel_page.MOMENT_ID.fullmatch(mid):
+            continue
+        label = str(c.get("label") or "")[:200]
+        moms.append({"id": mid, "video": video, "start": float(c["start"]), "end": float(c["end"]), "photo": None, "label": label,
+                     "keep": True, "named": bool(c.get("named")) and bool(label), "by": "you", "set": True})
+
+
+def _start_reel(kit, name, kind, nums, videos=(), clips=()):
     """A reel of the standing kit for this single post: started with its kind and, in order, its own photos (theirs:
     "I'll drag them in myself", so nothing is picked for them). The kit's first reel is used when nobody has
     touched it; otherwise a new one is started and the one that was open is kept as it is. Returns its id."""
@@ -362,6 +394,8 @@ def _start_reel(kit, name, kind, nums, videos=()):
         own = {str(v) for v in videos}
         if isinstance(rec.get("moments"), list):
             rec["moments"] = [m for m in rec["moments"] if isinstance(m, dict) and Path(str(m.get("video") or "")).name in own]
+        if clips:
+            _clip_moments(rec, clips, own)
         reel_page.start_as(saved, kind)
         on_sheet = {x["n"] for x in rows}
         picks = [{"n": n, "h": ""} for n in nums if n in on_sheet][:reel_page.MAX_PICKS]
@@ -451,11 +485,24 @@ def finish(kit, run):
             done = [m for m in run["moves"] if m.get("done")]
             photos = [m["dst"] for m in done if m["into"] == "Photos"]
             videos = [m["dst"] for m in done if m["into"] != "Photos"]
+            # v36 section 13: only what this kind holds is this post's (her lines: the rest waits in the library);
+            # a talking reel's video is the first one, a library clip's when there is one
+            if kind in ("photos", "carousel", "stories"):
+                videos = []
+            elif kind == "broll":
+                photos = []
+            clips = [dict(c, dst=m["dst"]) for m in done if m["into"] == "Footage" and m["dst"] in videos for c in (m.get("clips") or [])]
+            if kind == "talking":
+                lib_first = next((m["dst"] for m in done if m["into"] != "Photos" and m.get("from") == "library"), None)
+                if lib_first:
+                    videos = [lib_first] + [v for v in videos if v != lib_first]
             name = _free_post_name(WORDS["what_" + kind], [p.get("name") or "" for p in d["posts"]])
             post = {"id": run["id"], "name": name, "made": _now(), "kind": kind, "photos": photos, "videos": videos}
+            if any(m.get("from") == "library" for m in done):
+                post["from_library"] = sorted({i for m in done for i in (m.get("lib") or [])})
             nums = _numbers(kit, photos)
             if kind in REEL_KINDS:
-                post["reel"] = _start_reel(kit, name, kind, nums, videos)
+                post["reel"] = _start_reel(kit, name, kind, nums, videos, clips)
             elif kind == "talking":
                 if not videos:
                     raise Trouble(OUR_WORDS["cant_open"])
@@ -469,6 +516,41 @@ def finish(kit, run):
             # in now joins THIS single post, so its pages show it; nothing of the piece it started is changed
             save_posts(kit, d)
     return page_for(kit, post)
+
+
+def make_empty(kind):
+    """A new single post with nothing in it yet (v36 section 13, second round: + New single post › Choose from your
+    library opens the post's own page, where the library is beside it). A reel of its kind or a design; Talking to
+    camera needs its video first, so it is never made empty. Returns the page it opens on."""
+    import secrets
+    if kind not in KINDS or kind == "talking":
+        raise Trouble(OUR_WORDS["cant_open"])
+    kit = standing_kit(kind)
+    with _locked(kit) as got:
+        if got is False:
+            raise Trouble(OUR_WORDS["unread"])
+        d = load_posts(kit)
+        pid = secrets.token_hex(8)
+        name = _free_post_name(WORDS["what_" + kind], [p.get("name") or "" for p in d["posts"]])
+        post = {"id": pid, "name": name, "made": _now(), "kind": kind, "photos": [], "videos": []}
+        if kind in REEL_KINDS:
+            post["reel"] = _start_reel(kit, name, kind, [], [])
+        else:
+            post["design"] = _start_design(kit, name, kind, [], "single-" + pid)
+        d["posts"].append(post)
+        save_posts(kit, d)
+    return page_for(kit, post)
+
+
+def post_of_piece(kit, piece):
+    """The single post whose piece this is ("reel:<id>", "design:<id>", "talk:<id>"), or None."""
+    what, _, ref = str(piece or "").partition(":")
+    if what not in PIECE or not ref:
+        return None
+    try:
+        return next((p for p in load_posts(kit)["posts"] if p.get(what) == ref and not p.get("home")), None)
+    except Trouble:
+        return None
 
 
 def _join(post, run):
@@ -527,12 +609,61 @@ def added(kit, run):
         changed = _join(post, run)
         if changed:
             save_posts(kit, d)
+        clips = [dict(c, dst=m["dst"]) for m in run["moves"] if m.get("done") and m["into"] == "Footage" for c in (m.get("clips") or [])]
+        lib_photos = [m["dst"] for m in run["moves"] if m.get("done") and m["into"] == "Photos" and m.get("from") == "library"]
+        if (clips or lib_photos) and what == "reel":
+            _clips_join_reel(kit, ref, clips, {str(v) for v in post.get("videos") or []}, lib_photos if post["kind"] != "broll" else [])
         return changed
+
+
+def _clips_join_reel(kit, reel_id, clips, own, photos=()):
+    """From your library on a single post's reel page (v36 section 13): the clips chosen become clips of that reel,
+    and the photos chosen go at the end of its own order ("I'll drag them in myself"), when it is the reel that is
+    open (it is: they were added from its page). Never stops the add: whatever can't join is said and left."""
+    try:
+        import arrange
+        import reel_page
+        import reels
+        with arrange.locked(reel_page.lock_path(kit)):
+            rec, rows, stamp = reel_page.sync(kit)
+            if not stamp or reels.current(rec, reel_page.REEL_FIRST) != reel_id:
+                return
+            _clip_moments(rec, clips, own)
+            if photos:
+                saved = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
+                rec["saved"] = saved
+                on_sheet = {x["n"] for x in rows}
+                picks = [x for x in (saved.get("picks") or []) if isinstance(x, dict) and x.get("n") in on_sheet]
+                have = {x["n"] for x in picks}
+                for n in _numbers(kit, photos):
+                    if n in on_sheet and n not in have and len(picks) < reel_page.MAX_PICKS:
+                        picks.append({"n": n, "h": ""})
+                        have.add(n)
+                saved["picks"] = picks
+                saved["mine"] = True
+                saved["mine_picks"] = [dict(x) for x in picks]
+                saved["updated"] = datetime.now().timestamp()
+            rec["rev"] = int(rec.get("rev") or 0) + 1
+            reel_page._stamp_names(rec, rows, stamp)
+            reel_page.save(kit, rec)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"single posts: the library's clips couldn't join the reel ({e.__class__.__name__})")
+
+
+def _home_kit(kit, post):
+    """The kit a single post's piece lives in: the standing kit, or for a piece brought over from the old My vault
+    post kit (bring_vault) that kit, which stays as the library's store."""
+    home = post.get("home")
+    if not home:
+        return Path(kit)
+    import arrange
+    k = arrange.kit_by_name(str(home))
+    return k if k is not None else Path(kit)
 
 
 def page_for(kit, post):
     """The page a single post opens on: the reel page as its kind, the talking page, or the designer on its design."""
-    q = quote(Path(kit).name, safe="")
+    q = quote(Path(_home_kit(kit, post)).name, safe="")
     kind = post["kind"]
     if kind in REEL_KINDS:
         return f"/reel.html?kit={q}&kind={kind}"
@@ -556,14 +687,15 @@ def open_post(pid):
         if post is None:
             continue
         try:
+            home = _home_kit(kit, post)
             if post["kind"] in REEL_KINDS and post.get("reel"):
                 import reel_page
-                code, out = reel_page.version_from_page({"kit": kit.name, "op": "switch", "id": post["reel"]})
+                code, out = reel_page.version_from_page({"kit": home.name, "op": "switch", "id": post["reel"]})
                 if code != 200:
                     return False, str(out.get("words") or OUR_WORDS["cant_open"])
             elif post["kind"] == "talking" and post.get("talk"):
                 import talking_rec as TR
-                code, out = TR.version_op(kit, {"op": "switch", "id": post["talk"]})
+                code, out = TR.version_op(home, {"op": "switch", "id": post["talk"]})
                 if code != 200:
                     return False, str(out.get("words") or OUR_WORDS["cant_open"])
         except (Exception, SystemExit):  # noqa: BLE001
@@ -604,7 +736,7 @@ def rename_post(pid, name):
             if post.get("name") != name:
                 post["name"] = name
                 save_posts(kit, d)
-            _rename_piece(kit, post, name)
+            _rename_piece(_home_kit(kit, post), post, name)
             return True, OUR_WORDS["renamed"].format(name=name), name
     return False, OUR_WORDS["gone"], ""
 
@@ -746,9 +878,14 @@ def all_posts():
             continue
         for p in d["posts"]:
             n = len(p.get("photos") or []) + len(p.get("videos") or [])
-            out.append({"id": p["id"], "name": str(p.get("name") or WORDS["what_" + p["kind"]]), "date": str(p.get("made") or "")[:10],
-                        "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": not p.get("photos"),
-                        "_made": (str(p.get("made") or ""), len(out))})
+            one = {"id": p["id"], "name": str(p.get("name") or WORDS["what_" + p["kind"]]), "date": str(p.get("made") or "")[:10],
+                   "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": not p.get("photos"),
+                   "_made": (str(p.get("made") or ""), len(out))}
+            if p.get("home"):
+                # brought over from the old My vault post kit (bring_vault): its files are the library's, not this kit's
+                one["files"] = None
+                one["note"] = OUR_WORDS["from_vault"]
+            out.append(one)
     try:
         import one_video
         old = one_video.singles()
@@ -819,7 +956,15 @@ h1 em{font-style:normal;color:var(--accent)}
 .kit .note{margin:6px 0 0;font-size:12px;color:var(--ink-2);min-height:0}
 .kit .note:empty{display:none}
 .empty{margin-top:14px;color:var(--ink-2)}
+.crumbs{margin-top:22px;font-size:13px;color:var(--ink-2)}
+.crumbs a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.libcard{display:inline-flex;margin-left:10px;align-items:center;margin-top:16px;border:1px solid var(--ink);background:#fff;padding:12px 16px;font:700 14px/1 var(--sans);color:var(--ink);text-decoration:none}
+.libcard:hover{background:var(--ink);color:#fff}
+.find{display:block;margin-top:16px;width:100%;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid var(--line);background:#fff;border-radius:0}
+.find[hidden]{display:none}
 """
+
+FIND_FROM = 9                           # ours: the search shows once there are this many single posts (hers: "a search once there are many")
 
 PAGE_JS = r"""
 const $ = id => document.getElementById(id);
@@ -836,10 +981,10 @@ function card(p){
   el.setAttribute('role', 'link'); el.setAttribute('aria-label', fill(W.open_aria, {name: p.name}));
   const im = document.createElement('div'); im.className = 'im' + (p.cover ? '' : ' v');
   if (p.cover) im.style.backgroundImage = 'url("' + p.cover.replace(/"/g, '%22') + '")'; else im.textContent = '▶';
-  const meta = [niceDay(p.date), p.files === 1 ? W.file : fill(W.files, {n: p.files})].filter(Boolean).join(' · ');
+  const meta = [niceDay(p.date), p.files == null ? '' : (p.files === 1 ? W.file : fill(W.files, {n: p.files}))].filter(Boolean).join(' · ');
   const tx = document.createElement('div'); tx.className = 'tx';
   tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
-    <div class="meta">${esc(meta)}</div><div class="made"><span>${esc(p.what)}</span></div><p class="note" role="status"></p>`;
+    <div class="meta">${esc(meta)}</div><div class="made"><span>${esc(p.what)}</span>${p.note ? '<span>' + esc(p.note) + '</span>' : ''}</div><p class="note" role="status"></p>`;
   el.append(im, tx);
   const open = async () => { const d = await post('/single-open', {id: p.id});
     if (d && d.ok && d.url) { location.href = d.url; return; } tx.querySelector('.note').textContent = (d && d.words) || W.didnt; };
@@ -859,9 +1004,15 @@ function rename(el, p){
   inp.onkeydown = e => { if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true); inp.onclick = e => e.stopPropagation();
 }
 function draw(){
-  const g = $('grid'); g.innerHTML = ''; POSTS.forEach(p => g.append(card(p)));
+  // newest first; a search once there are many (her section 13: "people are going to have hundreds of single posts")
+  $('find').hidden = POSTS.length < FIND_FROM;
+  const q = $('find').value.trim().toLowerCase();
+  const list = POSTS.filter(p => !q || String(p.name).toLowerCase().includes(q) || String(p.what).toLowerCase().includes(q));
+  const g = $('grid'); g.innerHTML = ''; list.forEach(p => g.append(card(p)));
   $('empty').hidden = POSTS.length > 0;
+  $('noMatch').textContent = (q && !list.length) ? fill(W.no_match, {q}) : '';
 }
+$('find').oninput = () => draw();
 async function load(){
   try { const d = await (await fetch('/single-posts-data', {cache: 'no-store'})).json(); if (!d || !d.ok) throw 0; POSTS = d.posts || []; $('pageSay').textContent = ''; draw(); }
   catch (e) { $('pageSay').textContent = W.cant_list; }
@@ -878,19 +1029,21 @@ def page_html():
     import home_base
     e = html.escape
     words = {k: WORDS[k] for k in ("files", "file", "rename")}
-    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria")})
+    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match")})
     import new_kit_box
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(WORDS['h1_plain']))}</title><style>{home.HOME_LOOK}{LOOK}</style></head><body>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}<a class='home' href='/home'>&larr; {e(WORDS['home'])}</a>"
             f"<span class='when'>{e(home_base.today_words())}</span></div>"
-            f"<a class='back' href='/make-posts'>&larr; {e(WORDS['back'])}</a>"
+            f"<nav class='crumbs' aria-label='Where you are'><a href='/home'>{e(WORDS['home'])}</a> › <a href='/make-posts'>{e(WORDS['back'])}</a> › <span aria-current='page'>{e(WORDS['h1_plain'])}</span></nav>"
             f"<div class='head'><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
             f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button>"
+            f"<a class='libcard' href='/library'>{e(OUR_WORDS['library_link'])}</a>"
+            f"<input class='find' id='find' type='search' placeholder='{e(WORDS['find'], quote=True)}' aria-label='{e(WORDS['find'], quote=True)}' hidden>"
             f"<p class='say' id='pageSay' role='status'></p>"
-            f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p></div>"
+            f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p><p class='say' id='noMatch'></p></div>"
             f"{new_kit_box.script_tag()}"
-            f"<script>const W = {home._json_for_script(words)};{PAGE_JS}</script></body></html>")
+            f"<script>const W = {home._json_for_script(words)};const FIND_FROM = {FIND_FROM};{PAGE_JS}</script></body></html>")
 
 
 def _send(handler, obj, code=200):
@@ -948,17 +1101,161 @@ def handle_post(handler, path, query):
         return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
 
 
+# ---------------------------------------------------------------- moving off the old My vault post kit (v36 section 13)
+
+# Nicole: "the reels, carousels and stories made in the 'My vault' post kit (Reel 1, 2, 3…) become single posts.
+# The 'My vault' post kit page ... and its 'Your reels' bar go away." ONE migration command, run by the post kits
+# page the first time it finds a My vault kit with pieces. Our way: nothing is moved or copied. The vault's folder
+# stays as the library's store, and its reel, talking and design records stay exactly where they are (a reel of the
+# vault names its photos by the vault's numbers and its clips by "Footage/<shoot>/<file>", which are only right
+# there). Each piece gets a single post entry in the standing kit's record that says where its piece lives
+# ("home": the vault's folder name), so it is listed, opened, renamed and queued as a single post. The plan is
+# written first to the vault's own log (brought-to-singles.json: what was found, what was brought), the version
+# before of the standing kit's record is kept (save_posts), and the same piece is never brought twice (its id is
+# made from the piece: "vault:reel:v2").
+
+BRING_LOG = "brought-to-singles.json"
+
+
+def _vault_pieces(v):
+    """Every reel, talking reel and design of the old My vault post kit, as (what, ref, kind, name), the blank
+    ones (a reel page only opened) left out."""
+    out = []
+    try:
+        import bring_older
+        import reel_page
+        import reels
+        rec = reel_page.load(v)
+        names = {x["id"]: x["name"] for x in reels.listed(rec, reel_page.REEL_FIRST)}
+        for vid, d in reels.each(rec, reel_page.REEL_LIVE, reel_page.REEL_FIRST):
+            if not isinstance(d, dict):
+                continue
+            slim = {k: d[k] for k in ("saved", "moments", "claude_bts", "claude", "removed", "claude_earlier") if k in d}
+            if bring_older.reel_blank(slim) and not d.get("made"):
+                continue
+            kind = reel_page.reel_kind(d.get("saved")) or "photos"
+            out.append(("reel", str(vid), kind if kind in REEL_KINDS else "photos", str(names.get(vid) or WORDS["what_" + kind])))
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"bring-vault: the vault's reels couldn't be read ({e.__class__.__name__})")
+    try:
+        import talking_rec as TR
+        info = TR.reel_info(v)
+        for x in info.get("versions") or []:
+            try:
+                has = bool(TR.load(v, x["id"]).get("video"))
+            except (Exception, SystemExit):  # noqa: BLE001
+                has = False
+            if has:
+                out.append(("talk", str(x["id"]), "talking", str(x.get("name") or WORDS["what_talking"])))
+    except (Exception, SystemExit):  # noqa: BLE001  (a vault with no talking record)
+        pass
+    try:
+        import design
+        for kind, k in (("carousel", design.CAROUSEL), ("stories", design.STORIES)):
+            for d in design.list_designs(v, k):
+                out.append(("design", str(d["id"]), kind, str(d.get("name") or WORDS["what_" + kind])))
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"bring-vault: the vault's designs couldn't be read ({e.__class__.__name__})")
+    return out
+
+
+def bring_vault(dry_run=False):
+    """`single_posts.py bring-vault`: the old My vault post kit's reels, carousels and stories become single posts
+    (listed on the Single posts page; their records stay in the vault's folder). Plan first, log first, nothing
+    deleted or moved, safe twice. Returns {"found", "brought", "already", "vault"}; raises Trouble in plain words."""
+    import vault
+    v = vault.find()
+    if v is None:
+        return {"found": 0, "brought": 0, "already": 0, "vault": None}
+    pieces = _vault_pieces(v)
+    log_path = v / ".kit" / BRING_LOG
+    log = _json(log_path) if log_path.is_file() else {}
+    if not isinstance(log, dict):
+        log = {}
+    plan = [{"what": w, "ref": r, "kind": k, "name": n, "id": "vault:%s:%s" % (w, r)} for w, r, k, n in pieces]
+    if dry_run:
+        return {"found": len(plan), "brought": 0, "already": 0, "vault": v.name, "plan": plan}
+    log.update(plan=plan, planned=_now(), vault=v.name)
+    log.setdefault("brought", [])
+    _write_whole(log_path, log)                     # the plan first
+    if not plan:
+        log["done"] = _now()
+        _write_whole(log_path, log)
+        return {"found": 0, "brought": 0, "already": 0, "vault": v.name}
+    kit = standing_kit()
+    brought = already = 0
+    with _locked(kit) as got:
+        if got is False:
+            raise Trouble(OUR_WORDS["unread"])
+        d = load_posts(kit)
+        have = {p["id"] for p in d["posts"]}
+        taken = [p.get("name") or "" for p in d["posts"]]
+        for x in plan:
+            if x["id"] in have:
+                already += 1
+                continue
+            name = _free_post_name(x["name"], taken)
+            taken.append(name)
+            post = {"id": x["id"], "name": name, "made": _now(), "kind": x["kind"], "photos": [], "videos": [],
+                    "home": v.name, "from_vault": True, x["what"]: x["ref"]}
+            d["posts"].append(post)
+            have.add(x["id"])
+            brought += 1
+        if brought:
+            save_posts(kit, d)
+    log["brought"] = sorted(set(log.get("brought") or []) | {x["id"] for x in plan})
+    log["done"] = _now()
+    _write_whole(log_path, log)
+    return {"found": len(plan), "brought": brought, "already": already, "vault": v.name}
+
+
+def bring_vault_if_needed():
+    """What the post kits page runs on each load: the migration once, when a My vault kit is there and has not been
+    looked at yet (its log says nothing of "done"). Never raises; True when something was brought."""
+    try:
+        import vault
+        v = vault.find()
+        if v is None:
+            return False
+        log = _json(v / ".kit" / BRING_LOG)
+        if isinstance(log, dict) and log.get("done"):
+            return False
+        return bring_vault()["brought"] > 0
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"bring-vault: couldn't run ({e.__class__.__name__}: {str(e)[:120]})")
+        return False
+
+
 def main():
     this_computer.utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="the single posts, newest first")
-    ap.parse_args()
+    b = sub.add_parser("bring-vault", help="the old My vault post kit's reels, carousels and stories become single posts (safe twice)")
+    b.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "bring-vault":
+        try:
+            got = bring_vault(dry_run=a.dry_run)
+        except Trouble as t:
+            say("STOP: " + str(t))
+            return 1
+        if got["vault"] is None:
+            say("No vault here: nothing to bring over.")
+            return 0
+        if a.dry_run:
+            say(f"Would bring {got['found']} piece{'s' if got['found'] != 1 else ''} from {got['vault']} into Single posts:")
+            for x in got["plan"]:
+                say(f"  {x['what']} {x['ref']}: {x['name']} ({x['kind']})")
+            return 0
+        say(f"Found {got['found']} in {got['vault']}: {got['brought']} brought into Single posts, {got['already']} already there. Nothing was moved or deleted.")
+        return 0
     got = all_posts()
     if not got:
         say("No single posts yet.")
     for p in got:
-        say(f"{p['name']}  ({p['what']}, {p['files']} file{'s' if p['files'] != 1 else ''}, {p['date']})")
+        files = "" if p["files"] is None else f", {p['files']} file{'s' if p['files'] != 1 else ''}"
+        say(f"{p['name']}  ({p['what']}{files}, {p['date']})")
     return 0
 
 
