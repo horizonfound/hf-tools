@@ -181,6 +181,11 @@ def check_window(c, w):
     case("...and Post kits is the leftmost tile", c.rect("#kitsTile")["x"] < c.rect("#tiles .tl[data-make=reel]")["x"])
     case("the page is in the box's mode (Lane L's box is on the page: open_new_kit_box)", c.js("document.body.dataset.box === '1' && typeof window.open_new_kit_box === 'function'") is True)
     cd.open_box(c, "reel")
+    # (a slow machine: the label can show a moment before the two rows and the search box are drawn; wait for them)
+    try:
+        c.wait_for("document.querySelectorAll('#mkL .mkr').length >= 2 && !document.getElementById('mkF').hidden", 15)
+    except Exception:  # noqa: BLE001  (the cases below then say what was missing)
+        pass
     s = cd.box_state(c)
     case("Create a reel: \"%s\" under the title (section 16)" % SUB, s["sub"] == SUB, s["sub"])
     case("...\"+ Build a new post kit\" and \"+ Create a single post\" on top, in that order, with their small lines (sections 14, 16)",
