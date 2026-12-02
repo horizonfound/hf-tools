@@ -83,6 +83,7 @@ Commands (the page server runs `job`; the others are for a person or the chat):
     new_kit_box.py finish                        finish any run that was cut off
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -971,6 +972,7 @@ def _todo(m):
 
 
 LINKED = "linked"                       # what a move's "sha256" says when the file is a hard link to the library's own
+NO_LINK_FOR_TESTS = "STUDIO_NO_LINK_FOR_TESTS"   # only a test sets it: a drive with no hard links (ExFAT, say), so every library file is copied
 
 
 def _link(src, dst):
@@ -987,6 +989,8 @@ def _link(src, dst):
             return None
         if os.stat(src).st_dev != os.stat(Path(dst).parent).st_dev:
             return None
+        if os.environ.get(NO_LINK_FOR_TESTS):
+            raise OSError(errno.EPERM, "no hard links on this drive (a test)")
         os.link(src, dst)
         a, b = os.stat(src), os.stat(dst)
         if (a.st_ino, a.st_dev) == (b.st_ino, b.st_dev):
