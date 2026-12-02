@@ -761,7 +761,10 @@ def part_page(a):
             case("the design still opens with its logo block (the design is never lost for a logo's file)", c.js(LOGOS_ON + ".length") == 1)
             c.wait_for("!document.getElementById('save-slides').disabled", 20)
             c.click("#save-slides")
-            ok = c.wait_for("document.getElementById('save-line').textContent.indexOf('logo') >= 0", 60)
+            try:
+                ok = c.wait_for("document.getElementById('save-line').textContent.indexOf('logo') >= 0", 60)
+            except chrome_drive.Timeout:
+                ok = False                      # a FAIL below, never a stop (with the rule taken out the save just goes ahead)
             case("Save slides says the logo can't be read and nothing was saved (hers left it out of the slide without a word)",
                  bool(ok) and c.text("#save-line").startswith("Your logo can’t be read right now, so nothing was saved.") and set(os.listdir(carousel)) == had2, c.text("#save-line"))
             shutil.move(str(work / "logo-away.png"), str(design.LOGOS / (lid + ".png")))

@@ -607,8 +607,9 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
                  g["h"] == HERS["gallery"] and g["sub"] == HERS["subEmpty"] and [x.title() for x in g["secs"]] == [x.title() for x in HERS["secs"]] and set(g["use"]) == {"Add"}, g)
             case("the window (v36, her final order): Start with Blank story, One photo per story, Editorial borders; her ten single stories; then The full story, Collage story, Sneak peek, with her words under them",
                  g["names"] == ["Blank story", "One photo per story", "Editorial borders"] + ["One with a border", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve", "Playful mosaic", "Mood board", "Overlapping collage"] + ["The full story", "Collage story", "Sneak peek"]
-                 # (her single stories are small tall cards with no line under the name, as her screenshot 04 has them)
-                 and g["subs"] == [HERS["blankSub"], "5 stories", "5 stories · 5 photos", "10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], g)
+                 # (her single stories are small tall cards with no line under the name, as her screenshot 04 has them: their
+                 # small line is there for a screen reader's order only, empty and not shown, as a single slide's)
+                 and g["subs"] == [HERS["blankSub"], "5 stories", "5 stories · 5 photos"] + [""] * 10 + ["10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], g)
             words = J("{title: document.title, eyebrow: document.querySelector('.eyebrow').firstChild.textContent, save: document.getElementById('save-slides').textContent, "
                       "prev: document.getElementById('preview-btn').textContent, count: document.querySelector('#g-slides .lbl').textContent, "
                       "add: document.getElementById('new-design').textContent, nameShown: !document.getElementById('d-name-box').hidden, "

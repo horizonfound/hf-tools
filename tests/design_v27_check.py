@@ -2188,7 +2188,7 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             subs = Jx("Array.from(document.querySelectorAll('#gallery-singles .dz-cap small')).map(function(x){ return x.textContent; })")
             case("v27 browser (as v36 has it): Add stories, Single stories: One with a border, her six grids, then Playful mosaic, Mood board and Overlapping collage",
                  names == ["One with a border", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve", "Playful mosaic", "Mood board", "Overlapping collage"], names)
-            case("v27 browser: ... each collage says one story and how many photos", subs[-3:] == ["1 story · 7 photos", "1 story · 6 photos", "1 story · 6 photos"], subs[-3:])
+            case("v27 browser (as v36 has it): ... the collages are small tall cards with no line under the name (her Dec 1 screenshot 04)", subs[-3:] == ["", "", ""], subs[-3:])
             words = Jx("{sub: document.querySelector('#ask-box label').childNodes[1].textContent.trim(), line: document.getElementById('ask-words').textContent, open: document.getElementById('open-carousel').textContent, "
                        "openShown: !document.getElementById('open-wrap').hidden}")
             case("v27 browser: the stories page keeps its own ask words and has Open folder from the start",
