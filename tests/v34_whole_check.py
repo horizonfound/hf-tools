@@ -202,11 +202,14 @@ def check_new_browser(c, w, hers):
     case("... four tiles: Post kits first and makes nothing; Reels, Carousels, Stories make something; no Captions; no button under them",
          g["makes"] == ["", "reel", "carousel", "stories"] and [x.split(" ")[0] for x in g["words"][1:]] == ["Reels", "Carousels", "Stories"]
          and g["words"][0].startswith("Post kits") and not any("Caption" in x for x in g["words"]) and g["btn"] == 0, (g["makes"], g["words"]))
-    want_tiles = ["/home-sample?name=" + quote(t[0]) for t in js["tiles"]]
+    # her file lists the tiles in her v34 order (Reels, Carousels, Stories, Post kits); v36 draws Post kits first,
+    # and each photo goes on the tile it is named for (samples._in_page_order), so the page's order is hers, last first
+    page_tiles = js["tiles"][3:] + js["tiles"][:3]
+    want_tiles = ["/home-sample?name=" + quote(t[0]) for t in page_tiles]
     case("... her starter photos where she put them: 01 header on the hello, 02 to 05 on the four tiles in her order, and her line",
          g["hello"] == "/home-sample?name=" + quote(js["hello"][0]) and [i and i["src"] for i in g["imgs"]] == want_tiles and g["note"] == NOTE, (g["hello"], g["imgs"], g["note"]))
     ok = []
-    for i, t in zip(g["imgs"], js["tiles"]):
+    for i, t in zip(g["imgs"], page_tiles):
         f = fr[t[0]]
         ok.append(bool(i) and near(i["pos"], [f["x"], f["y"]]) and near(i["org"], [f["x"], f["y"]]) and near(i["t"], [f["z"]], 0.006))
     h = fr[js["hello"][0]]
