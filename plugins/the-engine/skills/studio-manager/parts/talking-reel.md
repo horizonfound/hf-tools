@@ -8,6 +8,7 @@ A talking reel (Nicole, Nov 11 and 12) is the photographer talking to the camera
 
 - **"Cut my talking reel for <shoot>"**: a closer cut than the first one the page made by rule. It is never a step they have to take: the page offers it as a small line under the script, for those who want it. "The cut", below.
 - **"Place the photos in my talking reel for <shoot>"**: put their photos, and their Footage videos, with what they say. "Placing the photos and videos", below. When the post kit has videos in its Footage folder the page's line says so, and means the same: **"Place the photos and videos in my talking reel for <shoot>"**, or, on a post with no photos, **"Place the videos in my talking reel for <shoot>"**.
+- **"go"** (or "go ahead", "do it") right after they pressed Edit my video on the talking reel page with **Cuts and visuals** chosen (v37, Nicole, Dec 2: the page's dark card says "Say 'go' in the chat"): do the FULL edit: the closer cut (the cut section below), then place their photos and videos the careful way by the shape ("Editing it like an editor"), following **their note about the visuals** word for word (`talking_rec.py photos` prints it first; `status` says who places them). The page has already placed some by matching words; while those are unchanged they are the Assistant's own, so your `place` replaces them with no `--replace` and no question (`photos` says so). If they changed them on the page since, ask first, as ever. The cut by rule is only a first pass: your closer cut comes first, then the place. Then one line on what you did.
 - **"Cut my talking reel and place the photos for <shoot>"** (or "... place the photos and videos ...", "... place the videos ..."): both. Cut first, all the way through to its Saved line, then place.
 - **"Set up talking reels"**: the page tells them to say this when their Mac needs one more thing first. "Set up talking reels", below.
 - **"Where did my talking reel go?"**, when the page shows no script for a shoot they made a talking reel for before an update: not this part. Read `parts/post-kit.md`, "Bring my old reels over" (`bring_older.py look` first). Never tell them to press Edit my video for it: that starts the script and the cuts afresh.
@@ -83,7 +84,7 @@ The moment a script is made, the Assistant cuts it by rule, with nobody asked (N
 - **the warm-up:** opening sentences that are only a test or a start ("OK so this is my test", "testing, one two three", "is this recording?", "here we go"), and everything before "let me start over" or "take two" when that is said in the first half minute;
 - **filler** that is only ever filler: um, uh, er, hmm. Never "like", "so" or "you know";
 - **a word said twice** running ("when when" keeps one), except words people double on purpose ("very very", "no no") and numbers;
-- **a restart of the same words:** "her older kids. Her older kids were picking up the baby" keeps the last, complete take.
+- **a restart of the same words:** "the older kids. The older kids were picking up the baby" keeps the last, complete take.
 
 **What a rule cannot catch, said plainly if they ask why something is still in:** a false start worded differently from the take that follows it, a sign-off ("the end" may be their real last line), "like" and "you know" as filler, a warm-up in words nobody listed, and anything that needs the meaning. That is what your closer cut is for, and what their own hand on the page is for. Never call the first cut finished or perfect.
 
@@ -218,6 +219,38 @@ The video itself is read as a file. The microphone is never used. The Assistant 
 ## On a PC
 
 Talking reels aren't on a PC yet. The chooser's card and the page open there, and Edit my video answers at once: "Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here." Say the same if they ask you, and never promise when it will come. `talking_rec.py setup` says "Not possible here" on a PC; don't try anything else.
+
+## Editing it like an editor: the shape of the reel (v37, Nicole, Dec 2)
+
+Nicole, on a reel whose photos were all right but whose shape was not: "it starts with me talking to the camera and then it goes to me in the
+corner. It goes from video to photo, but it's kind of like random. It doesn't feel intentional. It doesn't feel exciting." Picking the right
+photo for each line is not enough: **decide the shape first, then fill it.** Whenever you place visuals (the careful place, "go", or a second
+pass), work this way:
+
+1. **Read it as three parts.** The setup (who they are, what this is: their face carries it), the story (what happened: visuals carry it), the
+   payoff (what it means, what to do next: their face again). Find where each starts in the kept words.
+2. **The open hooks.** Their first line stays on their face (people meet them), with a **punch in** on its key words. If the first line is weak,
+   a striking full-screen photo or clip may come *under* the second line instead, never a slow, empty start.
+3. **Their face when it matters, visuals when they describe.** Claims, opinions, jokes, the promise ("you will see…", "I'm not gonna do
+   anything") and the call to action are on their face, often with a punch in. Description ("we went to the beach", "we made paper boats") is
+   visuals.
+4. **One look per part, few switches.** In the story, pick ONE look and keep it: usually "pip" (the photo full screen, them small in the corner).
+   Break it only on purpose: **"full"** (they disappear) for the one or two hero moments of the story and for clips; **"center"** for a calm beat.
+   Never flip between corner, full and center sentence by sentence.
+5. **Clips are the doing, photos are the results.** A behind-the-scenes clip when they talk about doing the work ("my photo shoot", "it was such
+   a good shoot"); photos for what came out of it. A clip is best as a bridge: into the story, or out of it.
+6. **Rhythm builds.** Early: one photo held across a line. In the middle: quicker runs (3 to 6 photos) on lists and busy moments ("their little
+   toes, their little hands", "running around in circles"). Then a breath: one strong photo held, full screen, at the emotional peak.
+7. **Wide, then close.** Open the story on a wide (the place), then medium (the people), then close-ups and details. Don't use the same photo
+   twice, and don't use every photo.
+8. **Moves on the face are motivated.** A punch in (instant) on the words that land; a slow zoom across a line that builds (the payoff). At most
+   one move per line, and none while a photo covers the face.
+9. **The end comes back to them.** The last line(s) on their face, the final words with a punch in.
+10. **Split a sentence when the picture should change mid-sentence** ("We put them in the water" / "and it was just a really great day"):
+    stretches can start and end on any kept word.
+
+There is no command for the face moves yet: until Dustin adds one, the practice copy writes them with `talking_rec.change` (rec["zooms"]
+[{"a", "b", "kind": "punch" | "zoom", "amount"?, "pace"?}], checked by `_f_zooms`). Then one line to them on the shape you gave it.
 
 ## Make it in CapCut, and afterwards
 

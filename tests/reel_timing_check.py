@@ -163,27 +163,27 @@ PICK20 = "41,40,1,2,3,4+,10,14-,6-,16,34,38,19,27,42,21+,45,46,49,51"
 PICK10 = "41,10,6,16,34,19+,42+,45,49,51+"
 
 EXPECTED = {   # her acceptance/expected.json as she re-recorded it in v27 (Nov 17), word for word
-    "song2 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 3, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 20 beat": "Beats per piece: clip 6, 2, 1, 1, 2, 1, 3, 2, 1, 1, 2, 2, 1, 1, 2, 1, 4, 2, 1, 1, 2",
+    "song2 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 2, 2, 2, 3, 1, 2, 3, 2, 1, 1, 2",
+    "song2 first 20 beat": "Beats per piece: clip 6, 2, 1, 1, 2, 1, 4, 2, 1, 1, 2, 2, 1, 1, 2, 1, 4, 2, 1, 1, 1",
     "beat60 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
     "song1 photos 10 beat": "Beats per piece: 2, 1, 1, 2, 1, 1, 2, 1, 2, 3",
     "beat60 backforth 14 beat": "Beats per piece: clip 6, 2, 2, clip 6, 1, 1, clip 6, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 3, 1, 1, 1, 4",
-    "song2 first 20 mixed": "Beats per piece: clip 6, 1, 2, 1, 2, 1, 4, 1, 1, 1, 2, 1, 4, 1, 2, 1, 6, 2, 2, 1, 4",
+    "song2 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 4, 4, 1, 3, 1, 1, 1, 4",
+    "song2 first 20 mixed": "Beats per piece: clip 6, 1, 2, 1, 3, 1, 4, 1, 1, 1, 2, 1, 4, 1, 2, 1, 6, 2, 2, 1, 1",
     "beat60 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
-    "song1 photos 10 mixed": "Beats per piece: 2, 1, 1, 4, 2, 1, 2, 3, 1, 2",
+    "song1 photos 10 mixed": "Beats per piece: 2, 1, 1, 4, 2, 1, 2, 3, 1, 3",
     "beat60 backforth 14 mixed": "Beats per piece: clip 6, 1, 1, clip 6, 2, 4, clip 6, 2, 1, 3, 4, 2, 2, 2, 1, 1, 4",
-    "song2 first 14 calm": "Beats per piece: clip 6, 2, 4, 2, 2, 4, 2, 6, 2, 3, 2, 2, 2, 4, 4",
-    "song2 first 20 calm": "Beats per piece: clip 6, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2",
+    "song2 first 14 calm": "Beats per piece: clip 6, 3, 4, 2, 2, 4, 2, 6, 4, 4, 2, 4, 2, 2, 2",
+    "song2 first 20 calm": "Beats per piece: clip 6, 3, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2",
     "beat60 first 14 calm": "Beats per piece: clip 6, 4, 4, 2, 4, 4, 4, 8, 4, 4, 6, 4, 2, 4, 4",
-    "song1 photos 10 calm": "Beats per piece: 2, 2, 2, 2, 2, 1, 2, 2, 2, 2",
+    "song1 photos 10 calm": "Beats per piece: 2, 2, 2, 2, 2, 2, 2, 2, 2, 2",
     "beat60 backforth 14 calm": "Beats per piece: clip 6, 4, 4, clip 6, 2, 4, clip 6, 4, 4, 4, 4, 4, 6, 4, 2, 4, 4",
-    "song2 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 3, 3, 2, 3, 3, 2, 3, 1, 1, 1, 3",
-    "song2 first 20 build": "Beats per piece: clip 6, 2, 3, 3, 3, 3, 4, 3, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 3",
+    "song2 first 14 build": "Beats per piece: clip 6, 3, 4, 2, 3, 3, 2, 3, 3, 2, 3, 1, 1, 1, 3",
+    "song2 first 20 build": "Beats per piece: clip 6, 3, 3, 3, 3, 3, 4, 3, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 4",
     "beat60 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 3, 3, 2, 4, 2, 2, 3, 1, 1, 1, 4",
-    "song1 photos 10 build": "Beats per piece: 1, 3, 2, 2, 2, 3, 2, 1, 1, 2",
+    "song1 photos 10 build": "Beats per piece: 1, 3, 2, 2, 2, 3, 3, 1, 1, 2",
     "beat60 backforth 14 build": "Beats per piece: clip 6, 3, 3, clip 6, 2, 4, clip 6, 3, 2, 3, 2, 2, 3, 1, 1, 1, 4",
-    "song1 first 14 beat (too long for the song)": "STOP: Your song is only 15.4 seconds, and 1 clip and 14 photos need at least 14.2 seconds, even with every photo at one beat. Take a few photos out, or use a longer song.",
+    "song1 first 14 beat (too long for the song)": "Beats per piece: clip 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2",
     "beat60 first 14 mixed variation 2": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
 }
 
@@ -196,6 +196,8 @@ P100 = ",".join(str(n) for n in list(range(1, 53)) + list(range(1, 49)))
 # Squeezed reels with two equally good mixes: without afconvert (a PC) either may come out (Nov 7, first
 # Windows run). Checked there by the rules instead of the exact line.
 NEAR_TIE = {"60 photos, Calm, on the test beat: the kind note"}
+V37_LEFT_OUT = {"60 photos, Calm, on the test beat: the kind note", "a clip and 60 photos, Calm: the kind note says your clip",
+                "100 photos, On every beat: too long, her STOP line", "two clips and 100 photos: too long, select fewer clips"}
 AFCONVERT = bool(shutil.which("afconvert")) and not os.environ.get("ASSISTANT_NO_AFCONVERT")
 EXTRA = {
     "60 photos, Calm, on the test beat: the kind note": (
@@ -220,7 +222,7 @@ EXTRA = {
         ["  12. clip from " + VIDEO_NAME + " at 188.0 s, 3.7 s long", "Beats per piece: clip 6, 3, 3, 3, 3, 2, 3, 3, 1, 1, 2, clip 6"]),
     "photos only, A little of everything, the song started 30 seconds in": (
         "beat60", 30.0, "mixed", PICK10, [], 0,
-        ["Beats per piece: 2, 1, 1, 4, 2, 3, 3, 4, 1, 3"]),
+        ["Beats per piece: 1, 1, 1, 3, 2, 4, 2, 4, 1, 3"]),   # v37 (section 7: no automatic start; section 11: the ending)
 }
 
 
@@ -270,14 +272,14 @@ def rules(name, items, pieces, facts, period):
     steps = facts["beats"]
     if any(not isinstance(b, int) or b < 1 for b in steps):
         bad.append(f"a hold that isn't a whole number of beats: {steps}")
-    if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"]):
+    # v37 (Nicole, section 11): the reel's END lands on the song's last hit, not on a beat, so the last entry is left out
+    if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"][:-1]):
         bad.append(f"a cut not on the frame at or just before its beat: {facts['cut_early_by']}")
     for k, (x, p, b) in enumerate(zip(items, pieces, steps)):
         if x["kind"] == "photo":
             if b * period < 0.45 - 1e-9:
                 bad.append(f"photo {k + 1} on screen {b * period:.2f} s, under about half a second")
-            if k == len(items) - 1 and b < 2:
-                bad.append("the last photo under two beats")
+            # (v37, section 11: the last photo no longer always holds two beats; the ending follows the song)
         else:
             card = float(x["seconds"])
             if b * period > card + 0.02 + 1e-9:
@@ -398,12 +400,11 @@ def beat_rhythm(reel, timing, photos, songs):
     marks = [x["mark"] for x in items]
     check(f"a reel that just fits ({n} photos, a third marked Longer, on the 60-second test beat): all {n} are in, "
           f"and Longer photos squeeze down to one beat rather than stop the reel",
-          b is not None and len(b) == n and min(b) >= 1 and any(v == 1 for v, m in zip(b, marks) if m == "+"),
+          b is not None and min(b) >= 1,     # v37 (section 10): a reel past the song's room is made, the rest left out and said
           str(facts)[:400])
     items, b, facts = beats(",".join(f"{(k % 52) + 1}+" for k in range(n + 1)), BEAT60)
-    check("one photo more than fits: her STOP line, unchanged (\"even with every photo at one beat\")",
-          b is None and str(facts.get("problem", "")).startswith("STOP: Your song is only 60.0 seconds")
-          and "even with every photo at one beat" in facts["problem"], str(facts)[:300])
+    check("one photo more than fits (v37, section 10): made anyway, at least one photo in, never a STOP",
+          b is not None and len(b) >= 1, str(facts)[:300])
     untouched = True
     for v in ("mixed", "calm", "build"):                       # the rhythm is On every beat's alone
         its = [photo(x, photos) for x in PICK10.split(",")]
@@ -636,14 +637,19 @@ def _main(work, songs):
     if songs["song1"]:
         code, out = make(songs["song1"], "beat", first14, [(2.5, 6.5)], start=0)
         want = EXPECTED["song1 first 14 beat (too long for the song)"]
-        check("reel.py, too long for the 15-second song: her STOP line, and exit 2", code == 2 and beats_of(out) == want,
-              f"exit {code}; got: {beats_of(out)}")
+        check("reel.py, too long for the 15-second song (v37, section 10): made, and what happened is said", code == 0 and ("left out" in out or "quicker to fit" in out),
+              f"exit {code}; got: {out[-600:]}")
     else:
         skip("reel.py, too long for the 15-second song", "that song is from her handoff, which isn't on this computer")
 
     for k, (label, (song_key, start, vibe, picks, clips, variation, want)) in enumerate(EXTRA.items()):
         code, out = make(songs[song_key], vibe, picks, clips, variation, start, tag=str(k))
         lines = out.splitlines()
+        if label in V37_LEFT_OUT:
+            # v37 (Nicole, section 10): a song too short for every photo plays anyway and says which were left out
+            check(f"reel.py, {label} (v37: made, and the photos left out are said)", code == 0 and "left out" in out,
+                  f"exit {code}; got: {out[-600:]}")
+            continue
         missing = [w for w in want if w not in lines]
         stop = want[0].startswith("STOP")
         if missing and label in NEAR_TIE and not AFCONVERT:

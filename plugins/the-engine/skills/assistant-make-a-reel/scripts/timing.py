@@ -113,6 +113,22 @@ BUILD_CHOICES = [2, 4, 6, 8]
 #   least 3 beats (MIXED_LONGER_LEAST, or twice the aim), Quicker 1.
 MIXED_HOLD_EVERY, MIXED_HOLD, MIXED_LONGER_LEAST = 4, 8, 6
 MIXED_CHOICES = [2, 4, 6, 8, 12]
+# v37 (Nicole, Dec 2): the song decides, the vibe says how to react. How heavy the song is at a point: how hard it hits
+# and how many hits you can hear in the next two beats (0 to 1). On every beat and A little of everything flash on heavy
+# hits: half a beat, never under FLASH_LEAST seconds, and only where a hit really is (FLASH_OFF_HIT otherwise).
+HEAVY_FLASH, HEAVY_ONE = 0.62, 0.38   # On every beat: at or above, a flash; at or above, one beat; under, two beats
+FLASH_LEAST = 0.2                     # a flash is never shorter than this (about a quarter of a second at most tempos)
+FLASH_OFF_HIT = 1.5                   # what a flash costs where the song doesn't really hit
+# v37, second round: a TICK is any sound you can hear starting at a point (its onset at least TICK_PART of the song's
+# typical onset, so a quiet build-up counts); the DROP is the first hit, in the first DROP_IN of the song, at least
+# DROP_HARDER times harder than anything before it, after at least DROP_AFTER seconds of build-up.
+TICK_PART = 0.9
+BUILD_FLASH = 2 / 30.0       # v37 (her example, Dec 2): a build-up photo every two frames, about 1/15 of a second
+BUILD_HOLD_MOST = 0.6        # the photo held after the flashes, up to the drop, at most this many seconds
+BUILD_AT_LEAST = 3           # fewer build-up flashes than this and the build-up is planned on the beat grid as before
+DROP_IN, DROP_HARDER, DROP_AFTER = 0.45, 1.4, 0.6
+DROP_LOUDER = 4.0            # section 12: the two seconds after a drop are at least this many dB louder than the build-up
+DROP_GAP = 0.3               # section 12: a silence this long in the build-up means it isn't one (a recording switching songs)
 
 
 def vibe_of(name):
@@ -139,6 +155,8 @@ class Grid:
         self.hits = hits or []
         self.period, self.half = period, period / 2
         self.tempo, self.meter, self.info, self.song, self.beats_from = tempo, meter, info, song, beats_from
+        self.TICK = [1] * len(T)       # v37: a sound you can hear starts here (song_grid fills it)
+        self.drop = None               # v37: the grid point of the drop, or None
 
 
 def rank(v):
@@ -232,6 +250,21 @@ def song_grid(path, beat_file=None):
             pos.append(0)
             if e:
                 en.append(e[k])
+    # v37: the grid carries on past the last beat it heard, to the song's real end (the beat, kept going), so the end of the
+    # song can be cut to as well. Every point there still moves onto a hit you can hear, below, like any other.
+    dur = float(i.get("duration") or 0)
+    if nb and dur:
+        meter_ = i.get("meter") or 4
+        last_pos = next((q for q in reversed(pos) if q), 1)
+        while nb[-1] + i["period"] / 2 <= dur - 0.06:
+            nb.append(round(nb[-1] + i["period"] / 2, 4))
+            if pos[-1]:
+                pos.append(0)
+            else:
+                last_pos = last_pos % meter_ + 1
+                pos.append(last_pos)
+            if en:
+                en.append(en[-1])
     o = i.get("onset") or []
     hits = []
     for t in nb:                                       # how hard the song hits at each grid point
@@ -249,6 +282,24 @@ def song_grid(path, beat_file=None):
     info = {"beats": nb, "bar_pos": pos, "energy": en, "duration": i.get("duration", 0), "period": half}
     g = Grid(nb, pos, rank(hits or [0.0] * len(nb)), rank(en or [0.0] * len(nb)), half * 2,
              i.get("tempo") or 0, i.get("meter") or 4, info, str(path), i.get("beats_from"), ON, hit_times)
+    if o:                                              # v37: the ticks, and the drop
+        nz = sorted(x for x in o if x > 0)
+        typical = nz[int(len(nz) * 0.7)] if nz else 0.0
+        g.TICK = []
+        for t in nb:
+            h = int(round(t * beats_lite.FPS))
+            near = max(o[max(0, h - 3):h + 4], default=0.0)
+            g.TICK.append(1 if typical and near >= TICK_PART * typical else 0)
+        dur = i.get("duration") or (len(o) / beats_lite.FPS)
+        best = 0.0
+        for k in range(1, min(len(o), int(dur * DROP_IN * beats_lite.FPS))):
+            v = o[k]
+            if k / beats_lite.FPS >= DROP_AFTER and best > 0 and v >= DROP_HARDER * best and v >= max(o[k - 3:k + 4]):
+                t_drop = k / beats_lite.FPS
+                if _real_drop(str(path), t_drop):
+                    g.drop = min(range(len(nb)), key=lambda j: abs(nb[j] - t_drop))
+                break
+            best = max(best, v)
     if key:
         _GRIDS[key] = g
     return g, None
@@ -326,11 +377,57 @@ def beat_plan(marks, seed):
     return t
 
 
-def _whole_beats(c, period):
-    """Every length a whole number of beats, and never under about half a second."""
+def _real_drop(path, t_drop):
+    """Section 12: is this a real drop? The build-up before it (from the start) is at least DROP_LOUDER dB quieter than the two
+    seconds after it, and has no silence of DROP_GAP seconds or more in it."""
+    try:
+        import sound
+        rate = 4000
+        smp, _how = sound.decode(path, rate=rate)
+    except Exception:  # noqa: BLE001  (a song that can't be read has no drop)
+        return False
+    if not smp:
+        return False
+    k = int(t_drop * rate)
+    def db(a, b):
+        seg = smp[max(0, a):max(a + 1, b)]
+        return 10 * math.log10(sum(v * v for v in seg[::4]) / max(1, len(seg[::4])) + 1.0)
+    if db(k, k + 2 * rate) - db(0, k) < DROP_LOUDER:
+        return False
+    gaps = sound.silences(smp[:k], rate, least=DROP_GAP)
+    return not any(a > 0.05 for a, b in gaps)
+
+
+def ends_hitting(grid):
+    """v37: does the song keep hitting to its very end (two hits you can hear in its last second), rather than ring out or fade?"""
+    if not grid.song or not grid.hits or not grid.T:
+        return False
+    end = grid.T[-1]
+    return sum(1 for t in grid.hits if t >= end - 1.0) >= 2
+
+
+def heaviness(grid, at):
+    """v37: how heavy the song is from grid point `at` over the next two beats, 0 (calm) to 1 (heaviest): how hard it hits
+    there (ranked against the whole song) and how many of those points are hits you can hear."""
+    if at is None or not grid.song or at >= len(grid.HIT):
+        return 0.5
+    w = range(at, min(len(grid.HIT), at + 4))
+    hit = sum(grid.HIT[j] for j in w) / len(w)
+    if not grid.hits:
+        return hit
+    dense = sum(grid.ON[j] for j in w) / len(w)
+    return 0.5 * hit + 0.5 * dense
+
+
+def _whole_beats(c, period, flash=False):
+    """Every length a whole number of beats, and never under about half a second. v37: with flash, half a beat (1) may
+    stay, when half a beat is at least FLASH_LEAST seconds."""
     hmin = 2 * max(1, math.ceil(MIN_SHOW / period))
     out = {}
     for h, k in c:
+        if flash and h == 1 and period / 2 >= FLASH_LEAST:
+            out[1] = min(k, out.get(1, k))
+            continue
         h = max(hmin, h + (h % 2))
         out[h] = min(k, out.get(h, k))
     return sorted(out.items(), key=lambda x: x[1])
@@ -365,10 +462,16 @@ def candidates(items, grid, vibe, seed, j0=None):
         first = idx == 0
         mark = x.get("mark") or ""
         frac = pk / max(1, n)
+        hv = heaviness(grid, at)                               # v37: how heavy the song is where this photo falls
+        drop = getattr(grid, "drop", None)
+        building = drop is not None and at is not None and at < drop and vibe in ("beat", "mixed")
+        landing = drop is not None and at is not None and at == drop and vibe in ("beat", "mixed")
         if vibe == "beat":
-            # Still a new photo on the beat, but with rhythm (Nicole, Nov 10): a plain photo is one beat or two,
-            # Longer aims for three (one only when the song is too short for more), Quicker stays one, and a plain
-            # opener gets two beats to be seen.
+            # v37 (Nicole, Dec 2): it listens. Heavy, a flash on the next hit (half a beat); medium, one beat; light, two.
+            # No fixed two-beat opener and no fixed rhythm: the song gives the rhythm. Longer still aims for three beats;
+            # Quicker is the shortest the song allows there.
+            # v37, section 12 (Nicole: "it was way better before"): the body is version 13's rhythm again (her v22): a plain
+            # photo one beat or two, Longer three, Quicker one, a plain opener two. Only a real build-up flashes (below).
             if mark == "+":
                 t, c = 6, _costs(6, [2, 4, 6, 8], 0.8)
             elif mark == "-":
@@ -378,6 +481,10 @@ def candidates(items, grid, vibe, seed, j0=None):
             else:
                 t = beat_t[pk]
                 c = _costs(t, [2, 4], 0.9)
+            if mark != "+" and building:                   # v37: flash through the build-up
+                t, c = 1, _costs(1, [1, 2], 0.6)
+            elif mark != "+" and landing:                  # v37: the photo on the drop holds a beat or two
+                t, c = 4, _costs(4, [2, 4, 6], 0.5)
         elif vibe == "calm":
             # Her v27 (Nicole, Nov 16: "a definite change"): Calm really breathes. A plain photo 4 beats, Longer 6,
             # Quicker still 2, since in Calm even the quick ones get a moment.
@@ -406,11 +513,18 @@ def candidates(items, grid, vibe, seed, j0=None):
                 elif grid.ENERGY[at] < 0.25 and t == 1:
                     t = 2
             t = {"+": max(MIXED_LONGER_LEAST, t * 2), "-": 2}.get(mark, t)   # Longer at least 3 beats, Quicker 1
-            c = _costs(t, MIXED_CHOICES, 0.9)
-        if last:                                               # the last photo lands: never under two beats
+            if mark != "+" and building:                     # v37: a flash only in a real build-up (section 12)
+                t = 1
+            elif mark != "+" and landing:
+                t = 4
+            c = _costs(t, MIXED_CHOICES + ([1] if building and mark != "+" else []), 0.9)
+        if last:                                               # the last photo lands
             t = (6 if mark == "+" else 4) if vibe == "beat" else 8
             c = _costs(t, [4, 6, 8], 1.0)
-        out.append(_whole_beats(c, period))
+            if vibe in ("beat", "mixed") and mark != "+" and ends_hitting(grid):
+                # v37: the song keeps hitting to its very end, so the reel keeps cutting: the last photo is a beat, on the last hit
+                t, c = 2, _costs(2, [2, 4, 6], 0.6)
+        out.append(_whole_beats(c, period, flash=vibe in ("beat", "mixed") and not last))
         pk += 1
         if at is not None:
             at += t
@@ -435,6 +549,12 @@ def plan_holds(items, grid, vibe, seed, j0, j_end):
                 if e > j_end:
                     continue
                 c = c0 + hc - W_HIT * HIT[e] + (0 if ON[e] else W_EMPTY)   # step 3: not where the song doesn't hit
+                if h == 1 and not _flash_ok(grid, e):              # v37: a flash only on a hit you can hear
+                    c += FLASH_OFF_HIT
+                if grid.drop is not None and e == grid.drop and vibe in ("beat", "mixed"):
+                    c -= 2.0                                     # v37: a cut right on the drop
+                if grid.drop is not None and j == grid.drop and vibe in ("beat", "mixed") and x["kind"] == "photo":
+                    c += 3.0 if h < 2 else 0.4 if h < 4 else 0.0    # v37: the photo on the drop holds, a beat or two
                 if P[e] == 1 and (h >= 4 or x["kind"] == "clip"):
                     c -= W_DOWN
                 if c < nxt.get(e, (INF,))[0]:
@@ -452,6 +572,26 @@ def plan_holds(items, grid, vibe, seed, j0, j_end):
     return holds[::-1]
 
 
+def _flash_ok(grid, e):
+    """v37: may a flash end at grid point e? On a hit you can hear; or, in the build-up before the drop, on any tick."""
+    return grid.drop is not None and e <= grid.drop        # section 12: only in a real build-up, up to the drop
+
+
+def _fits_its_pace(holds, grid, vibe, j0):
+    """v37: when photos have to wait anyway, the ones that stay keep the vibe's own pace: Calm at least two beats a photo,
+    Build and On every beat / A little of everything at least one beat, and a flash only on a hit you can hear."""
+    least = {"calm": 4, "build": 2}.get(vibe, 2)
+    e = j0
+    for h in holds:
+        e += h
+        if h == 1 and vibe in ("beat", "mixed"):
+            if not _flash_ok(grid, e):
+                return False
+        elif h < least:
+            return False
+    return True
+
+
 def downbeat_at_or_after(grid, t):
     return next((j for j in range(0, len(grid.T), 2) if grid.P[j] == 1 and grid.T[j] >= t - 0.02), None)
 
@@ -461,29 +601,69 @@ def _what(n_cl, n_ph):
             if n_cl else f"{n_ph} photos")
 
 
-def plan(items, grid, vibe, song_start=None, variation=0, song_length=0.0):
+def plan(items, grid, vibe, song_start=None, variation=0, song_length=0.0, _j0=None):
     """items: in play order, each {"kind": "photo", "path", "mark": "+" | "-" | ""} or {"kind": "clip", "path",
     "seconds"}. Returns {"ok": True, "holds": [half beats per piece], "j0": the grid point it starts on,
     "squeezed": bool} or {"ok": False, "stop": the STOP line, word for word, "short": True when it was the song
     that was too short (the reel page shows her "Your song is a little short for this" from this, never from the words)}."""
     seed = seed_for(items, vibe, variation)
     song = grid.song
-    j_end = len(grid.T) - 2
+    j_end = len(grid.T) - 1 if song else len(grid.T) - 2   # v37: to the song's real end
+    # v37 (her example, Dec 2): the build-up flashes fast, from the song's start to the drop; the rest is planned from the drop
+    if _j0 is None and song and getattr(grid, "drop", None) is not None and vibe in ("beat", "mixed"):
+        t0 = float(song_start or 0.0)
+        span = grid.T[grid.drop] - t0
+        lead = 0
+        while lead < len(items) and items[lead]["kind"] == "photo" and items[lead].get("mark") != "+":
+            lead += 1
+        n_flash = min(int(span / BUILD_FLASH + 1e-6), len(items) // 2, lead, len(items) - 1)
+        hold = 1 if (span - n_flash * BUILD_FLASH > 0.15 and n_flash + 1 <= min(lead, len(items) - 1)) else 0
+        n_build = n_flash + hold          # her example: the flashes at full speed, then one photo held to the drop
+        # a long build-up (the flashes would leave a photo sitting there for more than BUILD_HOLD_MOST seconds) is planned on
+        # the grid instead, flashing on its half beats as in 9b
+        if span >= DROP_AFTER and n_flash >= BUILD_AT_LEAST and span - n_flash * BUILD_FLASH <= BUILD_HOLD_MOST:
+            r = plan(items[n_build:], grid, vibe, None, variation, song_length, _j0=grid.drop)
+            if r.get("ok") and r.get("j0") == grid.drop:
+                r = dict(r, build={"n": n_build, "flashes": n_flash, "start": round(t0, 3)})
+                if r.get("kept") is not None:
+                    r["kept"] = list(range(n_build)) + [n_build + k for k in r["kept"]]
+                return r
     natural = sum(c[0][0] for c in candidates(items, grid, vibe, seed))
-    if not song:
+    if _j0 is not None:
+        j0 = _j0
+    elif not song:
         j0 = 0
     elif song_start is not None:
-        j0 = downbeat_at_or_after(grid, float(song_start))
+        # v37: the first beat at or after where the song starts (a trimmed song starts at 0), not the next bar
+        j0 = next((j for j in range(0, len(grid.T), 2) if grid.T[j] >= float(song_start) - 0.02), None)
     else:
         j0 = downbeat_at_or_after(grid, beats_lite.best_start(grid.info, natural * grid.half + grid.period))
     if j0 is None:
         j0 = downbeat_at_or_after(grid, 0) or 0
     holds = plan_holds(items, grid, vibe, seed, j0, j_end) or []
-    if not holds and song:
+    if not holds and song and _j0 is None:              # v37: after the drop, the reel starts at the drop, never earlier
         first_down = downbeat_at_or_after(grid, 0) or 0
         if first_down < j0:
             j0 = first_down
             holds = plan_holds(items, grid, vibe, seed, j0, j_end) or []
+    kept, left = None, 0
+    if song and (not holds or not _fits_its_pace(holds, grid, vibe, j0)):   # v37: too short, or only by rushing the vibe
+        holds = []
+        # v37 (Nicole, Dec 2): "It should just play it, and it should just say... your last photo is not included."
+        # The song is too short for every photo even at its quickest: the last photos in her order wait, one at a time,
+        # until the rest fit. A clip is never dropped; at least one photo stays.
+        kept = list(range(len(items)))
+        while not holds or not _fits_its_pace(holds, grid, vibe, j0):
+            ph = [k for k in kept if items[k]["kind"] == "photo"]
+            if len(ph) <= 1:
+                kept, left = None, 0
+                holds = plan_holds(items, grid, vibe, seed, j0, j_end) or []   # keep them all, quicker, as before
+                break
+            kept.remove(ph[-1])
+            left += 1
+            holds = plan_holds([items[k] for k in kept], grid, vibe, seed, j0, j_end) or []
+        if holds:
+            return {"ok": True, "holds": holds, "j0": j0, "squeezed": False, "kept": kept, "left_out": left}
     if not holds:                                      # nothing is ever left out to fit (Nicole, Nov 6)
         quickest = sum(min(h for h, _ in c) for c in candidates(items, grid, vibe, seed)) * grid.half
         n_cl = sum(1 for x in items if x["kind"] == "clip")

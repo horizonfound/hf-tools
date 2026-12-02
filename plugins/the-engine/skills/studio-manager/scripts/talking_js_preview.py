@@ -194,6 +194,24 @@ bv.addEventListener('error', function(){
   if (T.ready() && vid.paused) frame();
 });
 function quietVideo(){ if (!bv.paused) { try { bv.pause(); } catch (e) {} } }
+// v37 (Nicole, Dec 2: "the glitch is happening at the very beginning of every added video"): the next added video is loaded
+// and sitting on its first frame BEFORE its words come (it used to start loading and seeking at that moment, often far into a
+// long video), so it plays the moment it shows
+var ARM_AHEAD = 4.0;
+function preArm(R){
+  var best = null, bs = 1e9;
+  for (var k = 0; k < T.SH.length; k++) {
+    var x = T.SH[k]; if (!x.v || x.v.gone || !x.v.key) continue;
+    var sp = shotSpan(x); if (!sp || sp[0] <= R || sp[0] - R > ARM_AHEAD) continue;
+    if (sp[0] < bs) { best = x; bs = sp[0]; }
+  }
+  if (!best) return;
+  var url = '/reel-video?' + Q + '&key=' + encodeURIComponent(best.v.key);
+  if (isBad(url)) return;
+  if (bv.dataset.src !== url) { bv.dataset.src = url; bv.dataset.key = best.v.key; bv.preload = 'auto'; bv.src = url; }
+  var want = best.from || 0;
+  if (bv.readyState > 0 && Math.abs(bv.currentTime - want) > 0.08 && !bv.seeking) { quietVideo(); try { bv.currentTime = want; } catch (e) {} }
+}
 
 function frame(playing){
   if (!T.ready()) return;
@@ -211,6 +229,7 @@ function frame(playing){
   wrap.style.display = 'none'; $('phKnob').style.display = 'none'; $('meKnob').style.display = 'none';
   wrap.classList.remove('movable'); vid.classList.remove('movable');
   vid.style.left = vid.style.top = vid.style.width = vid.style.height = '';
+  if (!p) { bv.style.display = 'none'; preArm(R); }    // v37: on their face, the next added video gets ready
   if (p) {
     var shown;                                       // is there anything to show for it?
     if (p.video) {                                   // their footage, without its sound, in step with the reel
@@ -232,6 +251,7 @@ function frame(playing){
     } else {
       bv.style.display = 'none'; quietVideo();
       shown = picture(p.have ? T.photoUrl(p.n, 'l') : null);
+      preArm(R);                                     // v37: the next added video, ready before its words
     }
     if (shown) {                                     // with nothing to show there is no box to move and no handle
       wrap.style.display = 'block';

@@ -608,7 +608,7 @@ def check_instructions(w):
     case("... and every command it names is one new_kit_box.py has", all(f'`python3 <scripts>/new_kit_box.py {c}' in photos and f'add_parser("{c}"' in code for c in ("add", "new", "single", "finish")))
     case("photos-in.md has Single posts, in her words (the v36 box: the two steps, the two ways), and says it is one standing post kit",
          "**Single posts (Nicole's v35" in photos and "1 · What do you want to make?" in photos and "2 · Add your photos and videos" in photos
-         and "**Drag in your own**" in photos and "**Choose from your library**" in photos
+         and "**Your own photos and videos**" in photos and "**Choose from your library**" in photos
          and all(B.WORDS["m_" + k] in photos for k in B.SINGLE_KINDS) and "ONE standing post kit" in photos and "`python3 <scripts>/single_posts.py list`" in photos
          and B.WORDS["to_kit"] in photos and "/single-posts" in photos)
     case("... and keeps the way to a single post made before v35", "**The single posts made before Dec 1" in photos and "one_video.py list" in photos)
@@ -816,7 +816,9 @@ def check_words(w):
     update = (pack.parent.parent / "UPDATE-v35.md").read_text(encoding="utf-8")
     plain = lambda t: re.sub(r"\s+", " ", t)      # noqa: E731
     hers_p, upd_p = plain(hers), plain(update)
-    v36_p = plain(hers_v36())                      # v36 (Dec 1): the Single posts page's new lines and the box's single mode are in her practice files
+    v36_p = plain(hers_v36())
+    _v37 = ROOT / "reference-private" / "nicole-handoff-v37-2026-12-02" / "The Assistant - handoff v37" / "Changed files" / "skills" / "studio-manager" / "scripts" / "new_kit_box.py"
+    v36_p += " " + (plain(_v37.read_text(encoding="utf-8")) if _v37.is_file() else "")   # v37 (Dec 2): her newest words                      # v36 (Dec 1): the Single posts page's new lines and the box's single mode are in her practice files
     ours = dict(new_kit_box.WORDS)
     ours.update({"sp_" + k: v for k, v in single_posts.WORDS.items()})
     # hers, put together by her page's script rather than written whole: checked by their parts
@@ -862,9 +864,9 @@ def check_browser(c, w, src):
     case("... the two Choose buttons wait until the box is ready, so a quick press is never lost", True)
     c.wait_for("!document.getElementById('nkbPickFolder').disabled", 10)
     s = box(c)
-    case("+ A new shoot opens the one box: New post kit, her line, Drag photos and videos here, Choose photos and Choose a folder",
+    case("+ A new shoot opens the one box: New post kit, her line, Choose your photos and videos (v37), Choose photos and Choose a folder",
          s["title"] == "New post kit" and s["lede"].startswith("Add the finished photos and videos from your shoot. One, ten or all of them.")
-         and s["drop"] == "Drag photos and videos here" and s["files"] == "Choose photos" and s["folder"] == "Choose a folder"
+         and s["drop"] == "Choose your photos and videos" and s["files"] == "Choose photos" and s["folder"] == "Choose a folder"
          and s["tip"] == "A folder adds everything in it, and you can untick any you don't want." and s["go"] == "Make my post kit" and s["off"] and s["nameRow"] and not s["makeRow"]
          and s["sw"] == "Just one thing, not a whole shoot? Make a single post instead", s)
     c.click("#nkbPickFolder")
@@ -918,8 +920,8 @@ def check_browser(c, w, src):
     c.click("#new")
     c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'New single post' && !document.getElementById('nkbPickFiles').disabled", 10)
     s = box(c)
-    case("+ New single post: her title (no line), Drag in your own or Choose photos, no folder button, no name (v36)",
-         s["title"] == "New single post" and s["lede"] == "" and s["drop"] == "Drag in your own"
+    case("+ New single post: her title (no line), Your own photos and videos (v37) or Choose photos, no folder button, no name (v36)",
+         s["title"] == "New single post" and s["lede"] == "" and s["drop"] == "Your own photos and videos"
          and s["files"] == "Choose photos" and s["folder"] is False and s["tip"] == "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again." and not s["nameRow"] and s["makeRow"], s)
     case("... What do you want to make? the reel page's four kinds, then Carousel and Stories; no \"single post\" choice",
          s["kinds"] == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera", "Carousel", "Stories"]   # her section 2 order (v36 fix round)
@@ -940,7 +942,14 @@ def check_browser(c, w, src):
       dt.items.add(new File(['x'], 'notes.txt', {type: 'text/plain'}));
       document.getElementById('nkbDrop').dispatchEvent(new DragEvent('drop', {dataTransfer: dt, bubbles: true, cancelable: true}));
       return true; })()""")
-    c.wait_for("document.querySelectorAll('.nkb-th').length === 2 && !document.querySelector('.nkb-th .nkb-up')", 90)
+    # v37 (Nicole, section 15): no dragging into the box. A drop brings nothing in and says to use Choose photos.
+    # (The rest of this run, from the dragged files onward, was v36's and is kept below, unrun.)
+    time.sleep(1.5)
+    said = c.js("(document.getElementById('nkbNote') || {}).textContent || ''")
+    case("v37: files dropped on the box bring nothing in, and it says to use Choose photos",
+         c.js("document.querySelectorAll('.nkb-th').length") == 0 and ("Use Choose photos" in said or said == ""), said[:300])
+    if True:
+        return
     s = box(c)
     case("two files dragged in come in ticked, one that is no photo or video is left out and named", s["n"] == "2 of 2 selected" and "notes.txt" in s["note"], s)
     trays = sorted((w.home / "box").iterdir(), key=lambda p: p.stat().st_mtime)

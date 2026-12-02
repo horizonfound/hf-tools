@@ -138,7 +138,8 @@ WORDS = {
     "kit_title": "New <em>post kit</em>",
     "kit_lede": "Add the finished photos and videos from your shoot. One, ten or all of them. Your files are never moved or changed.",
     "lab": "Your photos and videos",
-    "drop": "Drag photos and videos here",
+    "drop": "Choose your photos and videos",                           # v37: no dragging in (Nicole, Dec 2)
+    "drop_choose": "Use Choose photos, so the Assistant can find your photos where they are. It's opening now.",
     "choose_photos": "Choose photos",
     "choose_folder": "Choose a folder",
     "kit_tip": "A folder adds everything in it, and you can untick any you don't want.",
@@ -182,7 +183,7 @@ OUR_WORDS = {
     "add_lede": "Add more finished photos and videos to this post kit. One, ten or a whole folder. Your files are never moved or changed.",
     "add_go": "Add to my post kit",
     "post_add_title": "Add to <em>this post</em>",                      # + Add on a single post's own page: it is one post, not a post kit (v36 section 13)
-    "post_add_lede": "Drag in your own photos and videos, or choose from your library. Your files are never moved or changed.",
+    "post_add_lede": "Choose your own photos and videos, or choose from your library. Your files are never moved or changed.",
     "post_add_go": "Add to my post",
     "vault_title": "Add to <em>your library</em>",                      # v36 section 13: My vault is Your library
     "vault_lede": "Add photos and videos to your library. One, ten or a whole folder. Your files are never moved or changed. A video shows in Clips once a clip is made from it on a reel page.",
@@ -191,7 +192,7 @@ OUR_WORDS = {
     "picking_photos": "Pick your photos and videos in the window that opened. Hold Command to pick more than one.",
     "picking_photos_pc": "Pick your photos and videos in the window that opened. Hold Ctrl to pick more than one.",
     "picking_folder": "Pick the folder in the window that opened.",
-    "no_window": "The window didn't open. Drag your photos and videos in here instead, or tell the Assistant where they are.",
+    "no_window": "The window didn't open. Press Choose photos again, or tell the Assistant where your photos are.",
     "picking_busy": "A window is already open for picking. Finish there first.",
     "none_in_folder": "No finished photos (JPEGs) or videos in that folder. Nothing was added.",
     "none_usable": "None of those are finished photos (JPEGs) or videos, so nothing was added.",

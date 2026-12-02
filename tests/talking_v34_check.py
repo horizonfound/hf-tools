@@ -721,7 +721,7 @@ def record_part():
     r = place([{"a": 6, "b": 10, "v": bkey, "from": 0.5, "spot": "pip"}, {"a": 13, "b": 15, "ns": [3, 4], "spot": "circle"}])
     check("the very same set sent again is already there: Saved, nothing asked", r.returncode == 0 and "Saved:" in r.stdout, r.stdout)
     r = place([{"a": 6, "b": 10, "v": "Backup Clip.mp4", "spot": "full"}])
-    check("a different set stops: they already have photos placed (ask before replacing)", r.returncode == 2 and TR.THEIR_PHOTOS in r.stdout, r.stdout)
+    check("a different set replaces the assistant's own unchanged set with no --replace (v37, section 16)", r.returncode == 0 and "Saved:" in r.stdout, r.stdout)
     r = place([{"a": 6, "b": 10, "v": "Backup Clip.mp4", "spot": "full"}], "--replace")
     sh = eng.shots(TR.load(KIT))
     check("...with --replace it is saved; a video may be named by its file name too (capitals or not), and starts at 0 when no start is given; what it replaced is kept",

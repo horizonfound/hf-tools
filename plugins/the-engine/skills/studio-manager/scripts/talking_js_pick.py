@@ -100,8 +100,8 @@ function pickFresh(){
 }
 T.on('photos', pickFresh);
 function pickMarks(){
-  Array.prototype.forEach.call($('pickGrid').querySelectorAll('.pk'), function(d){
-    var k = PICK.ns.indexOf(+d.getAttribute('data-n'));
+  Array.prototype.forEach.call(document.querySelectorAll('#pickGrid .pk, #pickLibGrid .pk'), function(d){
+    var id = d.getAttribute('data-lib'), k = PICK.ns.indexOf(id ? id : +d.getAttribute('data-n'));
     d.classList.toggle('on', k >= 0);
     d.setAttribute('aria-pressed', k >= 0 ? 'true' : 'false');
     d.querySelector('b').textContent = k >= 0 ? k + 1 : '';
@@ -111,12 +111,40 @@ function pickMarks(){
   $('pickUse').disabled = !n;
   $('pickUse').textContent = n > 1 ? T.fill(W.pick_use_many, {n: n}) : W.pick_use;
 }
+// ---------- v37: the whole library, in the two pop-ups of a talking single post ----------
+var LIB = null, LIBASK = null;
+function single(){ return document.body.dataset.single === '1'; }
+function libData(){ if (LIB) return Promise.resolve(LIB); if (!LIBASK) LIBASK = fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){ LIB = j && j.ok && !j.none ? j : {photos: [], clips: [], shoots: [], everyday: []}; return LIB; }).catch(function(){ LIBASK = null; return {photos: [], clips: [], shoots: [], everyday: []}; }); return LIBASK; }
+function fold(t){ return String(t || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '); }
+function words(q){ var ev = (LIB && LIB.everyday) || []; return fold(q).split(' ').filter(function(w){ return w && ev.indexOf(w) < 0; }); }
+function hits(it, ws){ var t = it.text || ''; return ws.every(function(w){ return t.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && t.indexOf('smiling') > -1); }); }
+function shootName(k){ var s = ((LIB && LIB.shoots) || []).filter(function(x){ return x.key === k; })[0]; return s ? s.name : ''; }
+function libGrid(){
+  var g = $('pickLibGrid'); if (!g || !LIB) return;
+  var sel = $('pickShoot');
+  if (!sel.options.length) { var o = el('option', '', W.lib_every); o.value = ''; sel.appendChild(o);
+    LIB.shoots.forEach(function(s){ if (!LIB.photos.some(function(p){ return p.key === s.key; })) return; var op = el('option', '', s.name); op.value = s.key === '' ? '~own' : s.key; sel.appendChild(op); }); }
+  var only = sel.value, ws = words($('pickQ').value);
+  g.textContent = '';
+  var list = LIB.photos.filter(function(p){ return (!only || p.key === (only === '~own' ? '' : only)) && hits(p, ws); }).slice(0, 300);
+  if (!list.length) { g.appendChild(el('p', 'say sm', W.lib_none)); return; }
+  list.forEach(function(p){
+    var d = el('button', 'pk'); d.type = 'button'; d.setAttribute('data-lib', p.id); d.title = p.words || shootName(p.key);
+    var i = el('img'); i.alt = p.words || ''; i.loading = 'lazy'; i.draggable = false; i.src = '/kit-photo?kit=' + encodeURIComponent(p.pk) + '&n=' + p.n + '&size=s';
+    d.appendChild(i); d.appendChild(el('b'));
+    d.addEventListener('click', function(){ if (!PICK) return; var k = PICK.ns.indexOf(p.id); if (k >= 0) PICK.ns.splice(k, 1); else PICK.ns.push(p.id); pickMarks(); });
+    g.appendChild(d);
+  });
+  pickMarks();
+}
+if ($('pickQ')) { $('pickQ').addEventListener('input', libGrid); $('pickShoot').addEventListener('change', libGrid); }
 function openPick(a, b, old){
   PICK = {a: a, b: b, old: old ? old.a : null, ns: old ? (old.ns || []).slice() : [], known: known()};
   $('pickHead').textContent = T.fill(W.pick_for, {words: T.wordsOf(a, b, 70)});
   $('addPhotosSay').textContent = '';
   pickGrid();
   $('pick').classList.add('open');
+  if (single()) { $('pickLib').hidden = false; libData().then(function(){ if (PICK) libGrid(); }); }   // v37: the whole library under the post's own
   // a small copy that was not made when the page last looked: one more look, now (the 3-second one waits while this is open)
   if (T.PHOTOS.some(function(p){ return !p.have && !p.missing; }))
     T.poll(true).then(pickFresh);
@@ -125,6 +153,18 @@ function closePick(){ $('pick').classList.remove('open'); PICK = null; }
 $('pickUse').addEventListener('click', function(){
   var p = PICK;
   if (!p || !p.ns.length) return;
+  var libIds = p.ns.filter(function(x){ return typeof x === 'string'; });
+  if (libIds.length) {                                  // v37: library photos are linked into the post, then placed
+    $('pickUse').disabled = true; $('addPhotosSay').textContent = W.lib_bringing;
+    T.post('/talking-libadd', {kit: T.KIT, ids: libIds}).then(function(res){
+      var j = res.j || {}; $('pickUse').disabled = false;
+      if (!j.ok) { $('addPhotosSay').textContent = j.words || W.didnt_work; return; }
+      p.ns = p.ns.map(function(x){ return typeof x === 'string' ? (j.photos || {})[x] : x; }).filter(function(x){ return x != null; });
+      if (!p.ns.length) { $('addPhotosSay').textContent = W.didnt_work; return; }
+      T.poll(true).then(function(){ PICK = p; $('pickUse').click(); });
+    }, function(){ $('pickUse').disabled = false; $('addPhotosSay').textContent = W.cant_reach; });
+    return;
+  }
   closePick();
   T.SELSHOT = p.a;
   T.save(function(){
@@ -192,7 +232,7 @@ function paint(c, v){
 }
 function vpList(){
   var box = $('vpList'); box.textContent = '';
-  if (!VIDS.length) { var none = el('p', 'say sm'); T.rich(none, W.vp_none); box.appendChild(none); return; }
+  if (!VIDS.length) { if (single()) return; var none = el('p', 'say sm'); T.rich(none, W.vp_none); box.appendChild(none); return; }   // v37: a single post has its library below
   VIDS.forEach(function(v){
     var c = el('button', 'vcard'); c.type = 'button'; c.setAttribute('data-name', v.name);
     c.appendChild(el('div', 'vs')); c.appendChild(el('b', '', v.name)); c.appendChild(el('span'));
@@ -227,6 +267,34 @@ function choose(name){
 }
 function at(){ var pv = $('vpVid'); return pv.readyState >= 1 ? pv.currentTime : ((VP && VP.from) || 0); }
 function showAt(){ var t = at(); $('vpAt').textContent = T.fill(W.vp_at, {t: mmss(t) + '.' + Math.floor((t % 1) * 10)}); }
+function vpLib(){
+  var g = $('vpLibList'); if (!g || !LIB) return;
+  var ws = words($('vpQ').value);
+  g.textContent = '';
+  var list = (LIB.clips || []).filter(function(c){ return hits(c, ws); }).slice(0, 120);
+  if (!list.length) { g.appendChild(el('p', 'say sm', W.lib_none)); return; }
+  list.forEach(function(c){
+    var d = el('button', 'vcard'); d.type = 'button';
+    var still = el('div', 'vs'); still.style.backgroundImage = cssUrl('/reel-vault-still?kit=' + encodeURIComponent(LIB.vault) + '&from=' + encodeURIComponent(c.key) + '&id=' + encodeURIComponent(c.cid));
+    d.appendChild(still); d.appendChild(el('b', '', c.label)); d.appendChild(el('span', '', shootName(c.key) + ' · ' + mmss(c.len)));
+    d.addEventListener('click', function(){
+      if (!VP) return;
+      var vp = VP; d.disabled = true; T.toast(W.lib_bringing);
+      T.post('/talking-libadd', {kit: T.KIT, ids: [c.id]}).then(function(res){
+        var j = res.j || {}, got = (j.clips || {})[c.id]; d.disabled = false;
+        if (!j.ok || !got) { T.toast((j && j.words) || W.didnt_work); return; }
+        closeVPick();
+        T.save(function(){
+          var old = vp.old != null ? T.findShot(vp.old) : null, near = old || over(vp.a, vp.b);
+          var base = old ? T.SH.filter(function(x){ return x !== old; }) : T.SH;
+          return {shots: T.shotsOut(T.setRange(base, vp.a, vp.b, {ns: [], v: got.key, from: got.from || 0, spot: near ? near.spot : 'full', pos: null, me: near ? near.me : null}))};
+        });
+      }, function(){ d.disabled = false; T.toast(W.cant_reach); });
+    });
+    g.appendChild(d);
+  });
+}
+if ($('vpQ')) $('vpQ').addEventListener('input', vpLib);
 function openVPick(a, b, old){
   VP = {a: a, b: b, old: old ? old.a : null, v: old && old.v ? old.v.name : null, from: old ? old.from || 0 : 0};
   $('vpHead').textContent = T.fill(W.vp_for, {words: T.wordsOf(a, b, 60)});
@@ -235,6 +303,8 @@ function openVPick(a, b, old){
   $('vpList').textContent = '';
   $('vpick').classList.add('open');
   var mine = VP;
+  if (single()) { $('vpLib').hidden = false; libData().then(function(){ if (VP === mine) vpLib(); }); }   // v37: library clips, over your video
+  if ($('vpOpen')) $('vpOpen').parentNode.hidden = single();
   return loadVids().then(function(){
     if (VP !== mine || !isOpen('vpick')) return;
     vpList();

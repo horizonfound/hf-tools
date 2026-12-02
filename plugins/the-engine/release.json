@@ -1,15 +1,14 @@
 {
-  "number": 14,
+  "number": 15,
   "date": "Dec 2, 2026",
   "new": [
-    "Your library takes far less space: it shows each shoot's own small copies instead of keeping a second set, and a larger copy of an older photo is made only when you open it (kept within 2 GB).",
-    "Your library: every photo and clip from every post kit in one place, with search (\"laughing\" finds smiles).",
-    "Single posts are made from your library: pick photos or a clip, or drag in your own.",
-    "My vault is now Your library, and it is no longer a post kit of its own.",
-    "Your logo: add it once in the designer and put it on any slide or story.",
-    "The Add stories window is laid out like the carousel's, with starter templates and single stories.",
-    "My editing queue is back to its earlier look, with Rename for a shoot's name in your queue.",
-    "No captions or hooks are written any more. The post kit is Make it, then Add to my queue.",
-    "The home page puts Post kits first, and the reel card you press always opens that kind of reel."
+    "Reels follow the song more calmly: quick flashes only in a real build-up, the ending lands on the song's last hit, and a song too short for every photo still plays, saying which photos were left out.",
+    "Trim this song, rename a song, and Remove only takes a song off your list (the file stays).",
+    "A song added to one reel can be used in every reel of the shoot.",
+    "Wide photos in a reel are placed on the people, with Move to adjust.",
+    "Your library: back and forward through it, one tap to put a photo in a reel, and a pick remembers what it saw.",
+    "Adding photos is Choose photos or Choose a folder (no dragging in).",
+    "The talking reel's first step: Choose video, then Just the cuts or Cuts and visuals; the library is in the Add photos and Add video pop-ups.",
+    "Your library takes far less space: it shows each shoot's own small copies instead of keeping a second set, and a larger copy of an older photo is made only when you open it (kept within 2 GB)."
   ]
 }

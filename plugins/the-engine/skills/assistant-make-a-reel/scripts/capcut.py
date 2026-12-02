@@ -524,7 +524,13 @@ def build(plan, parts, platform):
         mats["videos"].append(mat)
         s = ph.get("scale") or (fill_scale(w, h) if ph.get("fill", True) else 1.0)
         target = tr_f(ph["start_f"], ph["dur_f"], fps) if "start_f" in ph else tr(ph["start"], ph["dur"])
+        fr = ph.get("frame") if not is_clip and ph.get("fill", True) and w and h else None
+        if fr:                                     # v37: placed where they put it (or on the faces): the same sum as the page
+            zoom = max(1.0, min(4.0, float(fr.get("zoom") or 1.0)))
+            s = s * zoom
         seg = _segment(P, mats, mat["id"], target, {"start": 0, "duration": target["duration"]}, s)
+        if fr:
+            seg["clip"]["transform"] = frame_xy(w, h, s, fr)
         if is_clip:                                # from where the clip starts; muted under a song, its own sound with none
             src_us = int(round(float(ph["src"]) * US))
             have = int(round(float(ph["length"]) * US)) - src_us     # what the video has left from there
@@ -827,6 +833,18 @@ def box_scale(w, h, across):
     if not f or not across:
         return 1.0
     return round(across / (w * f), 6)
+
+
+def frame_xy(w, h, scale, fr):
+    """v37: CapCut's position for a photo shown at `scale` (CapCut's, 1 = fitted) and placed at fr {x, y} (0 to 1): the point
+    x across the photo sits at x across the canvas, the same as the page's object-position, so the preview and the project agree."""
+    cw, ch = CANVAS
+    fit = min(cw / w, ch / h)
+    W, H = w * fit * scale, h * fit * scale
+    x = max(0.0, min(1.0, float(fr.get("x", 0.5))))
+    y = max(0.0, min(1.0, float(fr.get("y", 0.5))))
+    left, top = -x * (W - cw), -y * (H - ch)
+    return canvas_xy(left + W / 2, top + H / 2)
 
 
 def canvas_xy(cx, cy):

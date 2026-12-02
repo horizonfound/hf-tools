@@ -87,7 +87,8 @@ import talking_js_preview  # noqa: E402
 import talking_js_timeline  # noqa: E402
 
 GET_PATHS = ("/talking.html", "/talking-state", "/talking-video")
-POST_PATHS = ("/talking-open", "/talking-start", "/talking-save", "/talking-make", "/talking-version", "/talking-capcut")
+POST_PATHS = ("/talking-open", "/talking-start", "/talking-save", "/talking-make", "/talking-version", "/talking-capcut",
+              "/talking-choose", "/talking-autoplace", "/talking-drop", "/talking-libadd")   # v37
 SAVE_CAP = 200000            # hers: a save may be this big (2000 cuts and 500 stretches)
 LOOK_EVERY_MS = 3000         # hers: the page looks for the assistant's cut, and a finished script, every 3 seconds
 TOAST_MS = 2600              # hers
@@ -111,14 +112,37 @@ WORDS = {
     "eyebrow": "Talking reel",
     "title": "{short} talking reel",
     "doc_title": "{short} · talking reel",
-    "lede": "Record your talking-to-camera reel, as messy as you like. The Assistant cuts the video for you; then you "
-            "watch it, cut or bring back words, and add your photos or videos. Then it's made in CapCut.",
+    "lede": "Talk to the camera, as messy as you like. The Assistant cuts it for you, and can add your photos and videos "
+            "with what you say. Then it's made in CapCut.",   # v37 (her approved mock-up)
     # step 1
     "s1_h2": "Your video",
     "s1_say": "Press {b}Add my video{eb} and this shoot's Talking folder opens.{br}Drag your video in, pick it here, "
               "then press {b}Edit my video{eb}.",
     "add_video": "▶ Add my video",
     "edit_video": "Edit my video",
+    # v37 (Nicole's approved mock-up, Dec 2)
+    "vc_none": "Choose your video", "vc_none_say": "The one where you're talking to the camera. It stays where it is.",
+    "vc_choose": "Choose video", "vc_change": "Change", "vc_here": "Or one already here:", "vc_say": "{dur}in your Talking folder",
+    "mode_q": "What should the Assistant do?",
+    "mode_cuts": "Just the cuts", "mode_cuts_say": "It cuts out the warm-up, the restarts and the long pauses. You add any photos or videos yourself.",
+    "mode_vis": "Cuts and visuals", "mode_vis_say": "It cuts it, then puts your photos and videos with what you say. You can swap any of them after.",
+    "mode_vis_none": "Add photos or videos to this post first, then the Assistant can place them.",
+    "vis_lab": "Anything about the visuals?", "vis_opt": "(optional)",
+    "vis_ph": "For example: the behind-the-scenes clip when I talk about the shoot, only the baby photos, or open on my favorite photo.",
+    "go_cuts": "Cuts it. You add any visuals yourself.", "go_vis": "Cuts it and places your photos and videos.", "go_first": "Choose your video first.",
+    "ready_cuts": "Your edit is ready below: cut, no visuals yet.", "ready_cuts_say": "Highlight any words in your script, then Add photos or Add video.",
+    "ready_vis": "Your quick edit is ready below: cut, with photos and videos placed by matching your words.",
+    "ready_vis_say": "Want the full edit? The Assistant cuts it like an editor and places everything by what you mean, with a shape that builds. Nothing happens until you ask:",
+    "ready_vis_note": "Want the full edit? The Assistant cuts it like an editor and places everything by what you mean, following your note (\u201c{note}\u201d). Nothing happens until you ask:",
+    "ready_placing": "Placing your photos and videos…",
+    "lib_h": "Your library", "lib_vh": "From your library", "lib_search": "Search: laughing, beach, the Hannah shoot…", "lib_every": "Every shoot",
+    "lib_vsay": "Tap a clip and it plays over your video on these words.", "lib_bringing": "Bringing it in…", "lib_none": "Nothing in your library matches that.",
+    "dropping": "Putting it with those words…", "drop_cut": "Every word there is cut. Drop it on words you kept.",
+    "ready_none": "Your edit is ready below: cut. There are no photos or videos in this post to place yet.",
+    "ready_none_say": "Add photos or videos to this post, then come back: the Assistant places them with what you say.",
+    "ready_unplaced": "Your edit is ready below: cut. The Assistant couldn't place your photos and videos this time.",
+    "go_chat": "Say \u201cgo\u201d in the chat for the full edit",
+    "choosing": "Choose your video in the window that opened.", "chose_cant": "That video couldn't be brought in. Try another, or tell the Assistant where it is.",
     "no_videos": "No videos in the Talking folder yet.",
     "talking_open": "Your Talking folder is open in Finder",
     "swap_ask": "{b}Edit {new} instead?{eb} Your edit of {old} is kept, but this page will show the new one. Press "
@@ -580,6 +604,90 @@ def start_from_page(body):
     return TR.start(kit, key)
 
 
+def libadd_from_page(body):
+    """POST /talking-libadd {kit, ids}: v37. Library photos ("p…") and clips ("c:…") into this talking single post, as links. Answers
+    {ok, photos: {id: photo number}, clips: {id: {key, from}}} for the page to place them."""
+    kit, bad = _kit_only(body, ("kit", "ids"))
+    if bad:
+        return bad
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 40 or not all(isinstance(i, str) and len(i) < 300 for i in ids):
+        return _bad()
+    try:
+        photos, clips = TR.library_into_post(kit, ids)
+    except TR.Stop as e:
+        return 200, {"ok": False, "words": str(e)}
+    return 200, {"ok": True, "photos": photos, "clips": clips}
+
+
+def drop_from_library(body):
+    """POST /talking-drop {kit, id, a, b}: v37. A library photo dragged onto the script: linked into this single post and placed on
+    words a to b (any photo or video already on those words gives way)."""
+    kit, bad = _kit_only(body, ("kit", "id", "a", "b"))
+    if bad:
+        return bad
+    pid, a, b = body.get("id"), body.get("a"), body.get("b")
+    if not (isinstance(pid, str) and re.fullmatch(r"p[0-9]{1,6}", pid) and type(a) is int and type(b) is int and 0 <= a <= b):
+        return _bad()
+    try:
+        TR.place_library_photo(kit, pid, a, b)
+    except TR.Stop as e:
+        return 200, {"ok": False, "words": str(e)}
+    return 200, {"ok": True}
+
+
+def choose_video(body):
+    """POST /talking-choose {kit}: v37. The computer's own window for one video; it is LINKED into the post's Talking folder
+    (the same file, no copy; a checked copy only across drives), never over a file of another name's. Answers {ok, name}."""
+    kit, bad = _kit_only(body)
+    if bad:
+        return bad
+    w = page_words()
+    if not TR.talking_ok(kit):
+        return 200, {"ok": False, "words": w["cant_open"]}
+    got, why = this_computer.pick_files(w["choosing"], this_computer.VIDEO_PICKS)
+    if not got:
+        return 200, {"ok": False, "cancelled": why == "cancelled", "words": "" if why == "cancelled" else w["chose_cant"]}
+    src = Path(got[0])
+    d = TR.talking_dir(kit)
+    try:
+        d.mkdir(exist_ok=True)
+        same = _same_file_in(d, src)
+        if same is not None:
+            return 200, {"ok": True, "name": same.name}
+        name, k = src.name, 1
+        while (d / name).exists():
+            k += 1
+            name = f"{src.stem} ({k}){src.suffix}"
+        dest = d / name
+        try:
+            os.link(src, dest)
+        except OSError:
+            import shutil
+            tmp = d / ("." + name + ".part")
+            shutil.copy2(src, tmp)
+            if tmp.stat().st_size != src.stat().st_size:
+                tmp.unlink()
+                raise OSError("the copy didn't match")
+            os.replace(tmp, dest)
+    except OSError as e:
+        arrange.log(f"talking page: a chosen video couldn't come in: {e.__class__.__name__}")
+        return 200, {"ok": False, "words": w["chose_cant"]}
+    return 200, {"ok": True, "name": name}
+
+
+def autoplace_from_page(body):
+    """POST /talking-autoplace {kit}: v37, Cuts and visuals: the page's own placing, once the script is ready."""
+    kit, bad = _kit_only(body)
+    if bad:
+        return bad
+    try:
+        n = TR.auto_place(kit)
+    except TR.Stop as e:
+        return 200, {"ok": False, "words": str(e)}
+    return 200, {"ok": True, "placed": n}
+
+
 def save_from_page(body):
     """POST /talking-save {kit, base, page, saved}: talking_rec.save_from_page, which checks every field."""
     if not isinstance(body.get("kit"), str):
@@ -654,6 +762,11 @@ def _to_draw(kit, st):
             st["videos"] = [v for v in st["videos"] if isinstance(v, dict) and v.get("name") in own["videos"]]
     st["photos"], st["stills"] = photos, stills
     st["footage"] = footage_count(kit)
+    if own is not None:      # v37: a single post counts only its OWN Footage videos (not the talking video, not other posts')
+        try:
+            st["footage"] = len([v for v in TR.footage_list(kit) if v["name"] in own["videos"] and not v["refused"]])
+        except Exception:  # noqa: BLE001
+            st["footage"] = 0
 
 
 def footage_count(kit):
@@ -951,7 +1064,8 @@ def open_capcut_for_page(body):
 CAPCUT_NOT_INSTALLED = "CapCut doesn't seem to be installed"
 
 ROUTES = {"/talking-open": open_talking, "/talking-start": start_from_page, "/talking-save": save_from_page,
-          "/talking-make": make_from_page, "/talking-version": version_from_page, "/talking-capcut": open_capcut_for_page}
+          "/talking-make": make_from_page, "/talking-version": version_from_page, "/talking-capcut": open_capcut_for_page,
+          "/talking-choose": choose_video, "/talking-autoplace": autoplace_from_page, "/talking-drop": drop_from_library, "/talking-libadd": libadd_from_page}   # v37
 
 
 def handle_post(handler, path, query):
@@ -1003,33 +1117,32 @@ _G_DOTS = "<svg viewBox='0 0 24 24' fill='#fff'><circle cx='5' cy='12' r='1.8'/>
 
 
 def _step1(w, short):
+    """v37 (Nicole's approved mock-up, Dec 2): Choose video, What should the Assistant do?, the visuals note, Edit my
+    video, and the ready card. Her old copy lines stay in the page, hidden, for nothing else to break."""
     e = html.escape
     return (
-        "<section class='step s1step' id='step1'><div class='s1'><div>"
+        "<section class='step s1step' id='step1'><div class='n1'>"
         "<h2><span class='num'>1</span>" + e(w["s1_h2"]) + "</h2>"
-        "<p class='say sm'>" + rich(w["s1_say"]) + "</p>"
-        "<div class='s1-row'><button class='btn main' id='addVideo' type='button'>" + e(w["add_video"]) + "</button>"
-        "<div class='vids' id='vids'></div>"
-        "<button class='btn' id='startBtn' type='button' disabled>" + e(w["edit_video"]) + "</button></div>"
+        "<div class='vchoose' id='vc'><div class='ic' id='vcIc' aria-hidden='true'>&#127909;</div>"
+        "<div class='grow'><b id='vcB'>" + e(w["vc_none"]) + "</b><small id='vcS'>" + e(w["vc_none_say"]) + "</small></div>"
+        "<button class='btn main' id='addVideo' type='button'>" + e(w["vc_choose"]) + "</button></div>"
+        "<div class='vids-wrap' id='vidsWrap' hidden><span class='vids-lab'>" + e(w["vc_here"]) + "</span><div class='vids' id='vids'></div></div>"
         "<p class='coming' id='coming' hidden></p>"
+        "<div><p class='q'>" + e(w["mode_q"]) + "</p><div class='modes'>"
+        "<button class='mode' id='whoMe' type='button' aria-pressed='false'><i class='dot'></i><div><b>" + e(w["mode_cuts"]) + "</b>"
+        "<span>" + e(w["mode_cuts_say"]) + "</span><div class='pics'><i class='v'></i><i class='v'></i><i class='v'></i></div></div></button>"
+        "<button class='mode' id='whoAsst' type='button' aria-pressed='false'><i class='dot'></i><div><b>" + e(w["mode_vis"]) + "</b>"
+        "<span id='whoAsstSay'>" + e(w["mode_vis_say"]) + "</span><div class='pics'><i class='v'></i><i></i><i></i><i class='v'></i><i></i></div></div></button>"
+        "</div><div class='vis' id='vis' hidden><label for='visNote'>" + e(w["vis_lab"]) + " <small>" + e(w["vis_opt"]) + "</small></label>"
+        "<textarea id='visNote' maxlength='400' placeholder='" + e(w["vis_ph"], quote=True) + "'></textarea></div></div>"
+        "<div class='go'><button class='btn main' id='startBtn' type='button' disabled>" + e(w["edit_video"]) + "</button><small id='goSay'></small></div>"
         "<p class='status' id='status' role='status'></p>"
-        "<div id='askCut' hidden><p class='say sm' style='margin:.7rem 0 .2rem'>" + e(w["cut_say"]) + "</p>"
-        "<div class='line'><span id='cutLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
-        "<button class='btn main' id='copyCut' type='button'>" + e(w["copy"]) + "</button></div></div>"
-        # ours (her v33, section 2): once the Assistant's first cut is on the script, the chat's cut is small and optional
-        "<div id='askFiner' class='finer' hidden><p class='say sm'>" + e(w["first_cut_say"]) + "</p>"
-        "<p class='say sm'>" + e(w["finer_cut_say"]) + "</p>"
-        "<div class='line small'><span id='finerLine'>" + e(w["cut_line"].replace("{short}", short)) + "</span>"
-        "<button class='btn small' id='copyFiner' type='button'>" + e(w["copy"]) + "</button></div></div>"
-        "</div><div class='who'><b class='who-h'>" + e(w["who_h"]) + "</b>"
-        "<p class='say sm' style='margin:.15rem 0 .1rem'>" + e(w["who_say"]) + "</p>"
-        "<div class='who-row'>"
-        "<button class='opt' id='whoMe' type='button' aria-pressed='false'><b>" + e(w["who_me"]) + "</b><span>" + e(w["who_me_say"]) + "</span></button>"
-        "<button class='opt' id='whoAsst' type='button' aria-pressed='false'><b>" + e(w["who_asst"]) + "</b><span id='whoAsstSay'>" + e(w["who_asst_say"]) + "</span></button>"
-        "</div><div id='placeAsk' hidden><p class='say sm' style='margin:.6rem 0 .2rem' id='placeSay'>" + e(w["place_say"]) + "</p>"
-        "<div class='line'><span id='placeLine'>" + e(w["place_line"].replace("{short}", short)) + "</span>"
-        "<button class='btn main' id='copyPlace' type='button'>" + e(w["copy"]) + "</button></div></div>"
-        "</div></div></section>")
+        "<div class='ready' id='ready' hidden><b id='readyB'></b><p id='readyP'></p><span class='go-chat' id='goChat' hidden>" + e(w["go_chat"]) + "</span></div>"
+        # her copy lines, kept for nothing else to break; never shown since v37
+        "<div hidden><div id='askCut'><span id='cutLine'></span><button id='copyCut' type='button'></button></div>"
+        "<div id='askFiner'><span id='finerLine'></span><button id='copyFiner' type='button'></button></div>"
+        "<div id='placeAsk'><p id='placeSay'></p><span id='placeLine'></span><button id='copyPlace' type='button'></button></div></div>"
+        "</div></section>")
 
 
 def _step2(w):
@@ -1100,6 +1213,7 @@ def _floating(w):
         "<div class='modal' id='pick'><div class='sheet'>" + head +
         "<b id='pickHead'>" + e(w["pick_head"]) + "</b><button class='btn small' id='pickClose' type='button'>" + e(w["close"]) + "</button></div>"
         "<p class='say' style='margin:.3rem 0 0'>" + e(w["pick_say"]) + "</p><div class='grid' id='pickGrid'></div>"
+        "<div class='plib' id='pickLib' hidden><b class='plib-h'>" + e(w["lib_h"]) + "</b><div class='plib-tools'><input type='search' id='pickQ' placeholder='" + q(w["lib_search"]) + "' aria-label='" + q(w["lib_search"]) + "'><select id='pickShoot' aria-label='" + q(w["lib_every"]) + "'></select></div><div class='grid' id='pickLibGrid'></div></div>"   # v37
         # her v27 footer: + Add more photos and its line at the left (her .addph span), then the count and Use
         "<div class='pickfoot'><span class='addph'><button class='btn small' id='addPhotos' type='button' title='" + q(w["add_photos_title"]) + "'>"
         + e(w["add_photos"]) + "</button><span class='hintsm' id='addPhotosSay'></span></span>"
@@ -1108,6 +1222,7 @@ def _floating(w):
         "<div class='modal' id='vpick'><div class='sheet'>" + head +
         "<b id='vpHead'>" + e(w["vp_head"]) + "</b><button class='btn small' id='vpClose' type='button'>" + e(w["close"]) + "</button></div>"
         "<p class='say sm' style='margin-top:.3rem'>" + rich(w["vp_say"]) + "</p><div class='vlist' id='vpList'></div>"
+        "<div class='plib' id='vpLib' hidden><b class='plib-h'>" + e(w["lib_vh"]) + "</b><p class='say sm'>" + e(w["lib_vsay"]) + "</p><div class='plib-tools'><input type='search' id='vpQ' placeholder='" + q(w["lib_search"]) + "' aria-label='" + q(w["lib_search"]) + "'></div><div class='vlist' id='vpLibList'></div></div>"   # v37
         "<div class='vplayer' id='vpPlayer' hidden><video id='vpVid' controls playsinline muted></video>"
         "<div class='pickfoot'><span class='hintsm' id='vpAt'></span>"
         "<button class='btn main' id='vpUse' type='button'>" + e(w["vp_use"]) + "</button></div></div>"
@@ -1190,7 +1305,8 @@ def page_html(kit_name):
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(title) + "<em>.</em></h1>"
         "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
-        + _step1(w, short) + _step2(w) + _step3(w) +
+        + _step1(w, short)
+        + _step2(w) + _step3(w) +   # v37: the library is in the Add photos and Add video pop-ups (section 19), not under the page
         "<div class='result' id='result'></div></div>"
         + _floating(w) + _dock(w) +
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
@@ -1200,6 +1316,15 @@ def page_html(kit_name):
 
 
 # ---------- the chat's side ----------
+
+def _library_tray(kit_name):
+    """v37: From your library on a talking single post (library_page.single_tray_part, the talking piece)."""
+    try:
+        import library_page
+        return library_page.single_tray_part("talk", "talking", kit_name, "photos")
+    except Exception:  # noqa: BLE001  (the page works without it)
+        return ""
+
 
 def page_address(kit):
     base = arrange.server_base()

@@ -1915,7 +1915,7 @@ def has_circle(shots):
 
 # ---------- what the page is given ----------
 
-PAGE_REC = ("cut", "splits", "speeds", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode",
+PAGE_REC = ("cut", "splits", "speeds", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode", "visual_note",
             "cap_pos", "cap_size", "captions", "updated")
 # ours, beside hers on a whole state (v34): rec.cut_by ("rule" while the cut is the first cut by rule), "tight"
 # (the pauses are closed by the sound) and "circle" (which square of the talking video a circle shows)
@@ -2243,6 +2243,7 @@ SAVE_FIELDS = {
     "cap_pos": _f_cap_pos, "cap_size": _f_cap_size, "fixes": _f_fixes,
     "captions": lambda v, ctx: v if type(v) is bool else _no("captions"),
     "photo_mode": lambda v, ctx: v if isinstance(v, str) and v in ("me", "assistant", "") else _no("photo_mode"),
+    "visual_note": lambda v, ctx: " ".join(v.split())[:400] if isinstance(v, str) else _no("visual_note"),   # v37
 }
 CLEARS = {"zooms": ("moves", {}), "shots": ("photos", {})}     # hers: saving the newer field empties v23's
 
@@ -2264,6 +2265,8 @@ def _stored(rec, k):
         return rec.get("captions") if type(rec.get("captions")) is bool else None
     if k == "photo_mode":
         return rec.get("photo_mode")
+    if k == "visual_note":
+        return rec.get("visual_note") or ""
     if k == "cap_pos":
         return rec.get(k)
     if k == "cap_size":
@@ -2447,6 +2450,250 @@ def post_scope(kit, reel=None):
         return None
 
 
+# ---------- v37 (Nicole, Dec 2): Cuts and visuals: the page places photos and videos by itself ----------
+_STOP_WORDS = set("""a an and are as at be been but by can could did do does for from had has have he her here hers him his how i
+if in into is it its just like me my of on or our out so some that the their them then there these they this to too up us
+very was we were what when where which who why will with you your yours yeah okay ok um uh really actually gonna wanna got
+get going know think one two all also about because more most much over than thing things way well want
+photo photos picture pictures shoot shoots session video videos editor edit image images talk talking show place describe
+happen happened see look example assistant reel post camera""".split())   # v37: words every talking reel says
+
+
+def _tokens(text):
+    out = set()
+    for w in re.findall(r"[a-z]+", str(text or "").lower()):
+        if len(w) < 3 or w in _STOP_WORDS:
+            continue
+        for end in ("ing", "ed", "es", "s"):
+            if w.endswith(end) and len(w) - len(end) >= 3:
+                w = w[:-len(end)]
+                break
+        out.add(w)
+    return out
+
+
+def _photo_texts(kit, nums):
+    """{n: the words that describe photo n}: its own description and tags, or, for a photo that is the same file as one
+    described in another post kit (a single post's photo is a link to its shoot's), that one's."""
+    import photo_words
+    own = photo_words.read(Path(kit))
+    by_key = {}
+    try:
+        content = Path(kit).parent
+        for d in content.iterdir():
+            if d.is_dir() and not d.name.startswith(".") and d != Path(kit):
+                for e in photo_words.read(d).values():
+                    if isinstance(e, dict) and e.get("key") and (e.get("words") or e.get("tags")):
+                        by_key.setdefault(e["key"], e)
+    except OSError:
+        pass
+    out = {}
+    for n in nums:
+        e = own.get(str(n)) or {}
+        other = by_key.get(e.get("key")) or {}
+        out[n] = " ".join([str(e.get("words") or ""), " ".join(e.get("tags") or []),
+                           str(other.get("words") or ""), " ".join(other.get("tags") or [])])
+    return out
+
+
+LIBRARY_MOST = 20                     # v37: at most this many library photos brought into a talking single post at once
+
+
+def _from_library(kit, words, keep, sents, nums, reel=None):
+    """v37 (Nicole, Dec 2): a talking single post draws from the whole library by what is said. For each sentence after the
+    first, the library photo sharing the most words with it (its shoot's name, description, tags); those are linked into the
+    post (library_page.add_to_post, the talking piece: links, never copies). Returns ({sentence index: photo number}, the post's
+    photo numbers now)."""
+    try:
+        import library_page as L
+        import vault
+        lib = L.data()
+        v = vault.find()
+        vrows = {r["n"]: r for r in arrange.sheet_rows(v)} if v is not None else {}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}, nums
+    cands = [p for p in lib.get("photos") or [] if str(p.get("id", "")).startswith("p") and not p.get("away")]
+    # the shoots they name ("the Hannah shoot"): when they name any, only those shoots' photos are looked at
+    all_said = _tokens(" ".join(words[i]["w"] for i in range(len(words)) if keep[i]))
+    named = {sh["key"] for sh in lib.get("shoots") or [] if not sh.get("own") and (_tokens(sh.get("name", "")) - {"family", "card", "christmas"}) & all_said}
+    if named:
+        cands = [p for p in cands if p.get("key") in named]
+    ctok = {p["id"]: _tokens(p.get("text", "")) for p in cands}
+    chosen, used = {}, set()
+    for k, (s0, e0) in enumerate(sents):
+        kept_i = [i for i in range(s0, e0 + 1) if keep[i]]
+        if not kept_i or k == 0 or len(used) >= LIBRARY_MOST:
+            continue
+        said = _tokens(" ".join(words[i]["w"] for i in kept_i))
+        best, score = None, 0
+        for p in cands:
+            if p["id"] in used:
+                continue
+            sc = len(said & ctok[p["id"]])
+            if sc > score:
+                best, score = p, sc
+        if best is not None:
+            used.add(best["id"])
+            chosen[k] = best["id"]
+    if named:                                  # the other sentences get more of the shoots they named, in order
+        rest = [p for p in cands if p["id"] not in used]
+        for k, (s0, e0) in enumerate(sents):
+            if k == 0 or k in chosen or not rest or len(used) >= LIBRARY_MOST or not any(keep[s0:e0 + 1]):
+                continue
+            p = rest.pop(0)
+            used.add(p["id"])
+            chosen[k] = p["id"]
+    if not chosen:
+        return {}, nums
+    try:
+        code, out = L.add_to_post(Path(kit).name, "talk", list(dict.fromkeys(chosen.values())))
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        log(f"{Path(kit).name}: library photos couldn't come into the talking post: {e.__class__.__name__}")
+        return {}, nums
+    if not out.get("ok"):
+        return {}, nums
+    scope = post_scope(kit, reel)
+    rows = arrange.sheet_rows(Path(kit))
+    mine = set(scope["photos"]) if scope else set()
+    by_name = {Path(r["file"]).name: r["n"] for r in rows if r["n"] in mine}
+    pre = {}
+    for k, pid in chosen.items():
+        r = vrows.get(int(pid[1:]))
+        n = by_name.get(Path(r["file"]).name) if r else None
+        if n is not None:
+            pre[k] = n
+    return pre, [r["n"] for r in rows if r["n"] in mine]
+
+
+def library_into_post(kit, ids, reel=None):
+    """v37: library photos and clips linked into a talking single post. Returns ({photo id: its number in the post}, {clip id:
+    {key: its Footage video's key, from: where the clip starts}}). Stop when nothing could come in."""
+    import library_page as L
+    items, _left = L.resolve(ids)
+    if not items:
+        raise Stop("Those aren't in your library any more.")
+    code, out = L.add_to_post(Path(kit).name, "talk", [x["id"] for x in items])
+    if not out.get("ok"):
+        raise Stop(out.get("words") or "That couldn't come in.")
+    scope = post_scope(kit, reel)
+    mine = set(scope["photos"]) if scope else None
+    by_name = {Path(r["file"]).name: r["n"] for r in arrange.sheet_rows(Path(kit)) if mine is None or r["n"] in mine}
+    vids = {v["name"]: v for v in footage_list(kit)}
+    photos, clips = {}, {}
+    for x in items:
+        name = Path(x["src"]).name
+        if x["kind"] == "photo" and name in by_name:
+            photos[x["id"]] = by_name[name]
+        elif x["kind"] == "video":
+            v = vids.get(name) or next((y for k2, y in vids.items() if k2.startswith(Path(name).stem)), None)
+            if v is not None:
+                clips[x["id"]] = {"key": v["key"], "from": float((x.get("clip") or {}).get("start") or 0)}
+    return photos, clips
+
+
+def place_library_photo(kit, pid, a, b, reel=None):
+    """v37: a library photo (\"p<vault number>\") dragged onto words a..b of a talking single post: linked into the post, then placed
+    there; any stretch on those words gives way. Stop says why it couldn't."""
+    import library_page as L
+    import vault
+    v = vault.find()
+    vrow = {r["n"]: r for r in arrange.sheet_rows(v)}.get(int(pid[1:])) if v is not None else None
+    if vrow is None:
+        raise Stop("That photo isn't in your library any more.")
+    code, out = L.add_to_post(Path(kit).name, "talk", [pid])
+    if not out.get("ok"):
+        raise Stop(out.get("words") or "That photo couldn't come in.")
+    scope = post_scope(kit, reel)
+    mine = set(scope["photos"]) if scope else None
+    by_name = {Path(r["file"]).name: r["n"] for r in arrange.sheet_rows(Path(kit)) if mine is None or r["n"] in mine}
+    n = by_name.get(Path(vrow["file"]).name)
+    if n is None:
+        raise Stop("That photo couldn't come in.")
+    eng = _engine()
+
+    def fn(rec):
+        words = eng._words(rec)
+        if not (0 <= a <= b < len(words)):
+            raise Stop("Those words aren't in the script any more.")
+        keep = [x for x in eng.shots(rec) if x["b"] < a or x["a"] > b]
+        keep.append({"a": a, "b": b, "ns": [n], "v": None, "from": 0.0, "spot": "pip", "pos": None, "me": None})
+        rec["shots"], rec["photos"] = sorted(keep, key=lambda x: x["a"]), {}
+    change(kit, fn, reel=reel)
+    return n
+
+
+def auto_place(kit, reel=None):
+    """Cuts and visuals (v37): one photo or Footage video with each sentence after the first (they meet the person first),
+    the one whose description, tags or name shares the most words with what is said there, else the next unused photo in
+    order; mostly "pip" (her rule). Never over photos already on the reel. Returns how many stretches were placed (0 when
+    there was nothing to place or the reel already has visuals). Saved as the Assistant's own set, so the careful place
+    from the chat may replace it while it is unchanged."""
+    eng = _engine()
+    rec = load(kit, reel)
+    words = eng._words(rec)
+    if not words or eng.shots(rec):
+        return 0
+    keep = eng.kept(rec)
+    scope = post_scope(kit, reel)
+    nums = [r["n"] for r in arrange.sheet_rows(Path(kit))]
+    if scope is not None:
+        mine = set(scope["photos"])
+        nums = [n for n in nums if n in mine]
+    vids = [v for v in footage_list(kit) if not v["refused"] and v["length"] > 0
+            and (scope is None or v["name"] in scope["videos"])]
+    if not nums and not vids and scope is None:
+        return 0
+    texts = _photo_texts(kit, nums)
+    pre = {}                                   # v37: sentence -> a library photo brought into this single post for it
+    if scope is not None:
+        pre, nums = _from_library(kit, words, keep, eng._sents(rec, words), nums, reel)
+        texts = _photo_texts(kit, nums)
+    ptok = {n: _tokens(t) for n, t in texts.items()}
+    vtok = {v["key"]: _tokens(Path(v["name"]).stem.replace("_", " ").replace("-", " ")) for v in vids}
+    used_p, used_v, shots = set(), set(), []
+    sents = [(s0, e0) for s0, e0 in eng._sents(rec, words)]
+    for k, (s0, e0) in enumerate(sents):
+        kept_i = [i for i in range(s0, e0 + 1) if keep[i]]
+        if not kept_i or k == 0:
+            continue
+        a, b = kept_i[0], kept_i[-1]
+        said = _tokens(" ".join(words[i]["w"] for i in kept_i))
+        dur = float(words[b]["end"]) - float(words[a]["start"])
+        best, score = None, 0
+        if k in pre and pre[k] not in used_p:            # v37: the library photo brought in for these words
+            used_p.add(pre[k])
+            shots.append({"a": a, "b": b, "ns": [pre[k]], "spot": "pip"})
+            continue
+        for n in nums:
+            if n in used_p:
+                continue
+            sc = len(said & ptok.get(n, set()))
+            if sc > score:
+                best, score = ("p", n), sc
+        for v in vids:
+            if v["key"] in used_v or v["length"] < dur + 0.3:
+                continue
+            sc = len(said & vtok.get(v["key"], set()))
+            if sc > score:
+                best, score = ("v", v), sc
+        if best is None:
+            rest = [n for n in nums if n not in used_p]
+            if not rest:
+                continue
+            best = ("p", rest[0])
+        if best[0] == "p":
+            used_p.add(best[1])
+            shots.append({"a": a, "b": b, "ns": [best[1]], "spot": "pip"})
+        else:
+            used_v.add(best[1]["key"])
+            shots.append({"a": a, "b": b, "v": best[1]["key"], "from": 0, "spot": "pip"})
+    if not shots:
+        return 0
+    n, _photos = save_place(kit, {"shots": shots}, replace=False, reel=reel)
+    change(kit, lambda r: r.__setitem__("auto_placed", True), reel=reel, quiet=True)
+    return n
+
+
 def save_place(kit, given, replace=False, reel=None):
     """The assistant's photo stretches. Returns (stretches, photos). Stop when they can't be saved."""
     eng = _engine()
@@ -2467,8 +2714,8 @@ def save_place(kit, given, replace=False, reel=None):
         if had and not replace:
             # the very set the assistant placed last, sent again (a run cut off or doubted): it landed, so there
             # is nothing to save and nothing to ask them. Anything else on the record stops, as ever.
-            if not (rec.get("claude_shots") and _same(had, shots)):
-                raise Stop(THEIR_PHOTOS)
+            if not (rec.get("claude_shots") and (_same(had, shots) or placed_by(rec, had) == "assistant")):
+                raise Stop(THEIR_PHOTOS)                   # v37: the Assistant's own set, unchanged, may be replaced
         if had and not _same(had, shots):
             keep_replaced(rec, "place --replace")
         rec["shots"], rec["photos"], rec["claude_shots"] = shots, {}, True
@@ -2668,6 +2915,10 @@ def cmd_photos(kit, reel=None):
     if not words:
         raise Stop(NO_SCRIPT_SHOW)
     say(eng.PHOTO_RULES)
+    if rec.get("visual_note"):                        # v37: what they asked for, on the page, word for word
+        say(f"\nTheir note about the visuals (follow it exactly): \"{rec['visual_note']}\"")
+    if rec.get("auto_placed") and placed_by(rec, eng.shots(rec)) == "assistant":
+        say("\nThe page placed photos by matching words; they are the Assistant's own and unchanged, so your place replaces them (no --replace needed).")
     keep = eng.kept(rec)
     say(f"\n{kit.name}: the kept words, by sentence. Each word is number:word.\n")
     for k, (s0, e0) in enumerate(eng._sents(rec, words)):

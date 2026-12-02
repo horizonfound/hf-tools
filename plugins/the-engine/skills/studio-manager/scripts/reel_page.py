@@ -306,9 +306,9 @@ FACES = [
 FACE_FILES = tuple(f[3] for f in FACES)       # the only names /reel-font answers to
 
 GET_PATHS = ("/reel.html", "/reel-state", "/reel-font", "/reel-job", "/reel-songs", "/reel-footage", "/reel-video",
-             "/reel-strip", "/reel-moment-still", "/reel-song", "/reel-vault-clips", "/reel-vault-photos", "/reel-vault-still")
+             "/reel-strip", "/reel-moment-still", "/reel-song", "/reel-song-wave", "/reel-frame", "/reel-vault-clips", "/reel-vault-photos", "/reel-vault-still")
 POST_PATHS = ("/reel-save", "/reel-open", "/reel-make", "/reel-capcut", "/reel-moment", "/reel-version", "/reel-song-remove",
-              "/reel-preview", "/reel-video")
+              "/reel-preview", "/reel-video", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame")
 
 # ---------- the words: hers, word for word (reel-maker.html and server.py, handoff v19) ----------
 # Each is shown exactly as written here. "_html" words carry her own <b>; {short}, {n}, {k}, {max} are filled in.
@@ -475,6 +475,19 @@ WORDS = {
     # server lines are below, with the Music folder's, since Lane E's route POST /reel-song-remove says them)
     "song_choose": "Choose a song…",
     "song_rec_tag": " (screen recording)",
+    "song_others": "Songs from your other reels",                     # v37: the drop-down's second group
+    "song_bringing": "Adding it to this reel…",
+    "trim": "✂ Trim", "trim_tag": " (trimmed)",
+    "frame_move": "↔ Move", "frame_h3": "Move this photo", "frame_say": "Drag it until it looks right. Your reel and CapCut show it just like this.",
+    "frame_zoom": "Zoom", "frame_done": "Done", "frame_cancel": "Cancel", "frame_auto_btn": "Let the Assistant place it",
+    "frame_on_faces": "The Assistant placed it on the people.", "frame_yours": "This is where you put it.",
+    "song_rename": "Rename", "song_rename_save": "Save", "song_rename_cancel": "Cancel", "song_undo": "Undo",
+    "song_rename_aria": "The song's name on your list",
+    "trim_say": "Drag the two handles to where your song starts and ends. Anything outside them is left out of your reel.",
+    "trim_hear_a": "▶ Listen from the start", "trim_hear_b": "▶ Hear the end", "trim_stop": "❚❚ Stop",
+    "trim_save": "Save", "trim_whole": "Use the whole song", "trim_cancel": "Cancel",
+    "trim_times": "Starts {a} · Ends {b} · {len} long", "trim_reading": "Reading your song…",
+    "trim_start_lab": "Song starts here", "trim_end_lab": "Song ends here",
     "song_none": "No song, I'll add music in Instagram",
     "song_aria": "Your song",
     "listen": "▶ Listen",
@@ -489,7 +502,7 @@ WORDS = {
     # the second sends POST /reel-song-remove; the page then says song_trashed. A PC reads these through
     # trash_words (the Recycle Bin, File Explorer, Restore).
     "song_remove": "Remove this song",
-    "song_sure": "Move it to the Trash?",
+    "song_sure": "Move it to the Trash?",   # v37: no longer asked (Remove only takes it off the list)
     "song_removing": "Removing…",
     "song_trashed": "Moved to the Trash. To get it back, open the Trash in Finder and choose Put Back.",
     # her server.py (/music/remove), when it can't
@@ -955,6 +968,21 @@ SELECT_WORDS = {
 
 # Lines that are ours, not hers, each with why (they go on the "Tell Nicole" list):
 OUR_WORDS = {
+    # v37 (Nicole, Dec 2): a song from another reel, picked here
+    "song_brought": "{name} is in this reel's music now. It's the same file as in your other reel, so nothing was copied.",
+    "song_bring_gone": "That song isn't in your other reel any more. Pick another, or press Add my music.",
+    "song_bring_cant": "I couldn't add that song here. Press Add my music and drag it in instead.",
+    "trim_saved": "Trimmed. Your reel uses {a} to {b} of this song.",
+    "frame_saved": "Moved. Your reel shows it there now.",
+    "frame_auto": "The Assistant places it on the people again.",
+    "song_off": "Taken off your list. The song itself is still in the Music folder.",
+    "song_back": "It's back on your list.",
+    "song_renamed": "Renamed to {name}. The file keeps its own name.",
+    "song_name_back": "It has its own name again.",
+    "song_name_bad": "A song's name can't have a slash in it.",
+    "trim_cleared": "The whole song is back.",
+    "trim_cant": "I couldn't read this song to trim it.",
+    "trim_short": "Keep at least a second of the song.",
     # + Add photos since v35 opens the box that adds photos (new_kit_box.py), so her v27 line beside it ("Opens this
     # shoot's Photos folder in Finder...") is no longer what the press does (review of v12). Hers still shows, and is
     # still true, for a post kit whose photos were left in the folder they were exported to: there the press opens
@@ -2063,8 +2091,394 @@ def list_songs(kit, rec=None):
     return out
 
 
+# ---------- v37 (Nicole, Dec 2): Trim this song ----------
+TRIM_LEAST = 1.0                       # a trimmed song is at least this many seconds
+WAVE_BARS = 600                        # the strip's bars
+
+
+def trims_path(kit):
+    return kit / ".kit" / "song-trims.json"
+
+
+def load_trims(kit):
+    try:
+        d = json.loads(trims_path(kit).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def song_trim(kit, sid):
+    """(from, to) in seconds for this song in this post kit, or None (the whole song)."""
+    t = load_trims(kit).get(sid)
+    try:
+        a, b = float(t["from"]), float(t["to"])
+    except (TypeError, KeyError, ValueError):
+        return None
+    return (a, b) if 0 <= a and b - a >= TRIM_LEAST else None
+
+
+def save_trim(kit, sid, a=None, b=None):
+    """Keep (a, b) for this song, or take its trim off (a None). The version before is kept beside it."""
+    lock = kit / ".kit" / "song-trims.lock"
+    with arrange.locked(lock):
+        d = load_trims(kit)
+        p = trims_path(kit)
+        if p.is_file():
+            try:
+                (kit / ".kit" / "song-trims.prev.json").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+            except OSError:
+                pass
+        if a is None:
+            d.pop(sid, None)
+        else:
+            d[sid] = {"from": round(float(a), 2), "to": round(float(b), 2), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        tmp = p.with_name(".song-trims.json.part")
+        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+
+
+def _audio_of(kit, s, deadline=None):
+    """The file that holds a song's sound: the song itself, or a recording's sound (sound_for). (path, why)."""
+    if s["kind"] == "video":
+        return sound_for(kit, s, deadline)
+    return s["path"], None
+
+
+def trimmed_file(kit, sid, src, a, b):
+    """The part of the song from a to b, as its own .m4a in <kit>/.kit/song-cuts (made once, by name; never over a
+    file; written under a hidden name first). A Mac cuts it with its own afconvert and Python's wave (no ffmpeg
+    needed); otherwise ffmpeg. None when it can't be made (then the whole song is used, and that is logged)."""
+    import shutil
+    import wave
+    d = kit / ".kit" / "song-cuts"
+    out = d / ("%s-%d-%d.m4a" % (sid, int(round(a * 100)), int(round(b * 100))))
+    try:
+        if out.is_file() and out.stat().st_size > 2000:
+            return out
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    tag = "%d-%d" % (os.getpid(), threading.get_ident())
+    full, part, m4a = d / (".full-%s.wav" % tag), d / (".part-%s.wav" % tag), d / (".out-%s.m4a" % tag)
+    try:
+        if shutil.which("afconvert"):  # pc-ok: a Mac only
+            r = subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@44100", str(src), str(full)],  # pc-ok: a Mac only
+                               capture_output=True, timeout=120)
+            if r.returncode != 0 or not full.is_file():
+                raise OSError("the Mac couldn't read the song")
+            with wave.open(str(full), "rb") as w:
+                rate, ch, sw, n = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+                i0, i1 = max(0, int(a * rate)), min(n, int(b * rate))
+                w.setpos(i0)
+                frames = w.readframes(max(0, i1 - i0))
+            with wave.open(str(part), "wb") as w:
+                w.setnchannels(ch)
+                w.setsampwidth(sw)
+                w.setframerate(rate)
+                w.writeframes(frames)
+            r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(part), str(m4a)], capture_output=True, timeout=120)  # pc-ok: a Mac only
+            if r.returncode != 0:
+                raise OSError("the Mac couldn't write the cut")
+        else:
+            exe = shutil.which("ffmpeg")
+            if not exe:
+                raise OSError("no way to cut a song on this computer")
+            r = subprocess.run([exe, "-v", "error", "-n", "-ss", "%.3f" % a, "-to", "%.3f" % b, "-i", str(src), "-vn",
+                                "-c:a", "aac", "-b:a", "192k", str(m4a)], capture_output=True, timeout=120)
+            if r.returncode != 0:
+                raise OSError("ffmpeg couldn't cut the song")
+        if not m4a.is_file() or m4a.stat().st_size < 2000 or out.exists():
+            raise OSError("the cut came out empty")
+        os.replace(m4a, out)
+        return out
+    except (OSError, subprocess.SubprocessError, wave.Error, EOFError) as e:
+        arrange.log(f"reel page: a trimmed song couldn't be made, so the whole song is used: {str(e)[:160]}")
+        return None
+    finally:
+        for t in (full, part, m4a):
+            try:
+                if t.exists():
+                    t.unlink()
+            except OSError:
+                pass
+
+
+def song_for_reel(kit, sid, path):
+    """The file a reel, the preview and Listen use for this song: its trimmed part when it has a trim, else itself."""
+    t = song_trim(kit, sid)
+    if not t:
+        return path
+    return trimmed_file(kit, sid, path, t[0], t[1]) or path
+
+
+def song_wave(kit, sid):
+    """GET /reel-song-wave: the strip the trim window draws. {ok, length, peaks: WAVE_BARS numbers 0..1, trim}."""
+    s = song_by_id(kit, sid)
+    if s is None:
+        return 404, {"ok": False, "words": WORDS["song_not_here"]}
+    path, why = _audio_of(kit, s)
+    if path is None:
+        return 400, {"ok": False, "words": why or OUR_WORDS["trim_cant"]}
+    snd = _reel_module("sound")
+    rate = 4000
+    samples, _how = snd.decode(path, rate=rate)
+    if not samples:
+        return 400, {"ok": False, "words": OUR_WORDS["trim_cant"]}
+    n = len(samples)
+    step = max(1, n // WAVE_BARS)
+    peaks = []
+    for i in range(0, n, step):
+        blk = samples[i:i + step]
+        peaks.append(max(abs(min(blk)), abs(max(blk))) / 32767.0 if len(blk) else 0.0)
+    top = max(peaks) or 1.0
+    peaks = [round((x / top) ** 0.7, 3) for x in peaks][:WAVE_BARS]
+    t = song_trim(kit, sid)
+    return 200, {"ok": True, "length": round(n / float(rate), 2), "peaks": peaks,
+                 "trim": {"from": t[0], "to": t[1]} if t else None}
+
+
+def trim_song(body):
+    """POST /reel-song-trim {kit, song, from, to} keeps the trim; {kit, song, whole: true} takes it off."""
+    kit = arrange.kit_by_name(body.get("kit"))
+    if kit is None:
+        return _bad(CANT_FIND, 404)
+    if set(body) - {"kit", "song", "from", "to", "whole"}:
+        return _bad()
+    sid = body.get("song")
+    if not isinstance(sid, str) or not SONG_ID.fullmatch(sid) or song_by_id(kit, sid) is None:
+        return _bad(WORDS["song_not_here"], 400)
+    if body.get("whole") is True:
+        save_trim(kit, sid)
+        return 200, {"ok": True, "words": OUR_WORDS["trim_cleared"], "songs": songs_for_page(kit)}
+    try:
+        a, b = float(body.get("from")), float(body.get("to"))
+    except (TypeError, ValueError):
+        return _bad()
+    if not (0 <= a and b - a >= TRIM_LEAST and b < 3600):
+        return _bad(OUR_WORDS["trim_short"], 400)
+    save_trim(kit, sid, a, b)
+    s = song_by_id(kit, sid)
+    path, _why = _audio_of(kit, s)
+    if path is not None:
+        trimmed_file(kit, sid, path, a, b)          # made now, so the preview doesn't wait for it
+    return 200, {"ok": True, "words": OUR_WORDS["trim_saved"].replace("{a}", _mmss(a)).replace("{b}", _mmss(b)),
+                 "songs": songs_for_page(kit)}
+
+
+def _mmss(t):
+    t = max(0.0, float(t))
+    m = int(t // 60)
+    return "%d:%04.1f" % (m, t - 60 * m)
+
+
+# ---------- v37 (Nicole, Dec 2): a post kit's song list: its own names, and songs taken off it ----------
+def song_list_path(kit):
+    return kit / ".kit" / "song-list.json"
+
+
+def load_song_list(kit):
+    try:
+        d = json.loads(song_list_path(kit).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    d["names"] = d.get("names") if isinstance(d.get("names"), dict) else {}
+    d["off"] = d.get("off") if isinstance(d.get("off"), dict) else {}
+    return d
+
+
+def _print_of(path):
+    try:
+        st = Path(path).stat()
+        return [st.st_size, int(st.st_mtime)]
+    except OSError:
+        return None
+
+
+def change_song_list(kit, fn):
+    """fn(d) changes the list; saved whole under its lock, the version before kept."""
+    with arrange.locked(kit / ".kit" / "song-list.lock"):
+        d = load_song_list(kit)
+        fn(d)
+        pth = song_list_path(kit)
+        if pth.is_file():
+            try:
+                (kit / ".kit" / "song-list.prev.json").write_text(pth.read_text(encoding="utf-8"), encoding="utf-8")
+            except OSError:
+                pass
+        tmp = pth.with_name(".song-list.json.part")
+        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        os.replace(tmp, pth)
+
+
+def is_off(d, x):
+    """Was this song taken off the list (and is it still the same file)?"""
+    o = d["off"].get(x["id"])
+    return isinstance(o, list) and o == _print_of(x["path"])
+
+
+def shown_songs(kit, rec=None):
+    """list_songs as the drop-down shows them: songs taken off left out, their own names on."""
+    d = load_song_list(kit)
+    out = []
+    for x in list_songs(kit, rec):
+        if is_off(d, x):
+            continue
+        n = d["names"].get(x["id"])
+        out.append(dict(x, name=n) if isinstance(n, str) and n.strip() else x)
+    return out
+
+
+def song_list_route(body):
+    """POST /reel-song-list {kit, song, name} renames it on the list ("" gives its file's name back);
+    {kit, song, show: true} puts a song taken off back on."""
+    kit = arrange.kit_by_name(body.get("kit"))
+    if kit is None:
+        return _bad(CANT_FIND, 404)
+    if set(body) - {"kit", "song", "name", "show"}:
+        return _bad()
+    sid = body.get("song")
+    if not isinstance(sid, str) or not SONG_ID.fullmatch(sid):
+        return _bad()
+    if body.get("show") is True:
+        change_song_list(kit, lambda d: d["off"].pop(sid, None))
+        return 200, {"ok": True, "words": OUR_WORDS["song_back"], "songs": songs_for_page(kit)}
+    if song_by_id(kit, sid) is None:
+        return _bad(WORDS["song_not_here"], 400, songs=songs_for_page(kit))
+    name = " ".join(str(body.get("name") or "").split())[:80]
+    if any(c in name for c in "/\\") or any(ord(c) < 32 for c in name):
+        return _bad(OUR_WORDS["song_name_bad"], 400)
+
+    def put(d):
+        if name:
+            d["names"][sid] = name
+        else:
+            d["names"].pop(sid, None)
+    change_song_list(kit, put)
+    return 200, {"ok": True, "words": OUR_WORDS["song_renamed"].replace("{name}", name) if name else OUR_WORDS["song_name_back"],
+                 "songs": songs_for_page(kit)}
+
+
 def songs_for_page(kit, rec=None):
-    return [{k: s[k] for k in ("id", "name", "where", "kind")} for s in list_songs(kit, rec)]
+    trims = load_trims(kit)   # v37: a trimmed song says so
+    return [dict({k: s[k] for k in ("id", "name", "where", "kind")}, **({"trim": [trims[s["id"]]["from"], trims[s["id"]]["to"]]} if isinstance(trims.get(s["id"]), dict) and "from" in trims[s["id"]] else {}))
+            for s in shown_songs(kit, rec)]   # v37: their names, and none taken off
+
+
+# v37 (Nicole, Dec 2): every reel can use a song that was added to another reel. Each post kit keeps its own Music
+# folder; the songs in the others are offered under "Songs from your other reels", and picking one links it into this
+# post kit's Music folder (the same file, no copy; a copy only when the two are on different drives).
+def other_songs(kit):
+    """The songs in the OTHER post kits' Music folders (not their Photos folders), newest kit first, one of each (same
+    name and size), leaving out a name this post kit already has. Each: {id ("x" + 12 hex), name, kind, from (the post
+    kit's name as she sees it), path, src_kit, s}. Paths never reach a page."""
+    import posts
+    content = kit.parent
+    here = {x["path"].stem.casefold() for x in list_songs(kit)}
+    out, seen = [], set()
+    try:
+        dirs = sorted([d for d in content.iterdir() if d.is_dir() and not d.name.startswith(".") and (d / ".kit").is_dir()],
+                      key=lambda d: d.name, reverse=True)
+    except OSError:
+        return []
+    for d in dirs:
+        if os.path.realpath(d) == os.path.realpath(kit) or not music_ok(d):
+            continue
+        try:
+            rec = kit_mod.load_rec(d)
+            name = posts.shown_name(rec, "") or rec.get("name") or d.name
+        except (Exception, SystemExit):  # noqa: BLE001  (a kit that can't be read offers nothing)
+            continue
+        listed = load_song_list(d)                      # v37: what was taken off there stays off; their names go with it
+        for x in list_songs(d, rec):
+            if x["where"] != "Music" or is_off(listed, x):
+                continue
+            if isinstance(listed["names"].get(x["id"]), str) and listed["names"][x["id"]].strip():
+                x = dict(x, name=listed["names"][x["id"]])
+            try:
+                size = x["path"].stat().st_size
+            except OSError:
+                continue
+            k = (x["path"].stem.casefold(), size)
+            if k in seen or x["path"].stem.casefold() in here:
+                continue
+            seen.add(k)
+            sid = "x" + hashlib.sha1(("%s\0%s" % (d.name, x["id"])).encode("utf-8")).hexdigest()[:12]
+            out.append({"id": sid, "name": x["name"], "kind": x["kind"], "from": name, "path": x["path"], "src_kit": d, "s": x})
+    return out
+
+
+def other_songs_for_page(kit):
+    return [{k: o[k] for k in ("id", "name", "kind", "from")} for o in other_songs(kit)]
+
+
+def _link_or_copy(src, dest):
+    """dest becomes the same file as src (a hard link: no space used), or a checked copy when they are on different
+    drives. Never over a file that is there."""
+    if os.path.lexists(dest):
+        raise FileExistsError(dest.name)
+    try:
+        os.link(src, dest)
+        return "link"
+    except OSError:
+        import shutil
+        tmp = dest.with_name("." + dest.name + ".part")
+        shutil.copy2(src, tmp)
+        if tmp.stat().st_size != src.stat().st_size:
+            tmp.unlink()
+            raise OSError("the copy didn't match")
+        os.replace(tmp, dest)
+        return "copy"
+
+
+def bring_song(body):
+    """POST /reel-song-bring {kit, song: an id from other_songs}. Puts that song in this post kit's Music folder (made
+    if missing) under its own name, or with " (2)" when another file has that name; a recording brings its sound
+    with it. Answers {ok, words, songs, id (the song's id here)}."""
+    kit = arrange.kit_by_name(body.get("kit"))
+    if kit is None:
+        return _bad(CANT_FIND, 404)
+    if set(body) - {"kit", "song"}:
+        return _bad()
+    sid = body.get("song")
+    if not isinstance(sid, str) or not re.fullmatch(r"x[0-9a-f]{12}", sid):
+        return _bad()
+    o = next((x for x in other_songs(kit) if x["id"] == sid), None)
+    if o is None:
+        return _bad(OUR_WORDS["song_bring_gone"], 400, songs=songs_for_page(kit))
+    if not music_ok(kit):
+        return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
+    m = music_dir(kit)
+    src = o["path"]
+    sounds = sounds_of_recording(o["src_kit"], o["s"]) if o["kind"] == "video" else []
+    sounds = [x for x in sounds if Path(x).parent == src.parent]
+    stem, ext = src.stem, src.suffix
+    for i in range(1, 50):
+        new_stem = stem if i == 1 else "%s (%d)" % (stem, i)
+        names = [new_stem + ext] + [Path(x).name.replace(stem, new_stem, 1) for x in sounds]
+        if not any(_named(m, n) for n in names):
+            break
+    else:
+        return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
+    try:
+        m.mkdir(exist_ok=True)
+        how = _link_or_copy(src, m / names[0])
+        for x, n in zip(sounds, names[1:]):
+            _link_or_copy(Path(x), m / n)
+    except OSError as e:
+        arrange.log(f"reel page: a song from another reel couldn't come in: {e.__class__.__name__}")
+        return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
+    new_id = song_id("Music", names[0])
+    t = song_trim(o["src_kit"], o["s"]["id"])         # v37: its trim comes with it
+    if o["name"] != src.stem:                          # v37: and its name on the list
+        change_song_list(kit, lambda d: d["names"].__setitem__(new_id, o["name"]))
+    if t:
+        save_trim(kit, new_id, t[0], t[1])
+    arrange.log(f"reel page: {names[0]} from {o['src_kit'].name} into {kit.name}'s Music ({how})")
+    return 200, {"ok": True, "words": OUR_WORDS["song_brought"].replace("{name}", o["name"]), "songs": songs_for_page(kit),
+                 "others": other_songs_for_page(kit), "id": new_id}
 
 
 def song_ids(kit):
@@ -2367,12 +2781,10 @@ def _clear_song(kit, sid):
 
 
 def remove_song(body):
-    """POST /reel-song-remove {kit, song: id} (hers: /music/remove {path}). (status, answer): on success
-    {ok, words (her song_trashed line), songs (the list without it), cleared (the open reel's pick was this song
-    and is now "not picked yet")}. Refused with her song_not_here line when the id is not one of this shoot's
-    songs right now, with ours when the song is in the Photos folder, and with her song_cant_trash line when
-    the computer's Trash would not take it (then "why" carries this_computer's plain reason, and, when some of
-    a recording's files had already gone, the names of those after her line). Nothing is deleted anywhere."""
+    """POST /reel-song-remove {kit, song: id}. v37 (Nicole, Dec 2: "Removing the song shouldn't move it to the trash.
+    It should just remove it from the drop-down list"): the song is taken off this post kit's list (song-list.json)
+    and nothing is moved, renamed or deleted; the open reel's pick of it is cleared as before. Answers {ok, words,
+    songs, cleared, song (for Undo: POST /reel-song-list {kit, song, show: true})}."""
     kit = arrange.kit_by_name(body.get("kit"))
     if kit is None:
         return _bad(CANT_FIND, 404)
@@ -2381,30 +2793,13 @@ def remove_song(body):
     sid = body.get("song")
     if not isinstance(sid, str) or not SONG_ID.fullmatch(sid):
         return _bad()
-    rec_kit = kit_mod.load_rec(kit)
-    s = song_by_id(kit, sid, rec_kit)
+    s = song_by_id(kit, sid)
     if s is None:
-        return _bad(WORDS["song_not_here"], 400, why="song", songs=songs_for_page(kit, rec_kit))
-    if s["where"] != "Music":
-        return _bad(OUR_WORDS["song_in_photos_stays"], 400, why="photos", songs=songs_for_page(kit, rec_kit))
-    paths = [s["path"]] + (sounds_of_recording(kit, s) if s["kind"] == "video" else [])
-    ok, why, moved, _left = this_computer.trash_many(paths, music_dir(kit))
-    moved = [Path(p) for p in moved]
-    cleared = False
-    if moved:
-        sounds = [p for p in moved if p != s["path"]]
-        if sounds:
-            _drop_sound_notes(kit, sounds)
-        if moved[0] == s["path"]:                      # the song itself is gone from the list
-            cleared = _clear_song(kit, sid)
-    songs = songs_for_page(kit, rec_kit)
-    if not ok:
-        arrange.log(f"reel page: Remove this song couldn't finish: {why} ({len(moved)} moved, {len(paths) - len(moved)} left)")
-        words = pc_words(trash_words(WORDS["song_cant_trash"]))
-        if moved:
-            words += " " + trash_words(OUR_WORDS["song_part_moved"]).replace("{names}", ", ".join(p.name for p in moved))
-        return _bad(words, 400, why=why, songs=songs, cleared=cleared)
-    return 200, {"ok": True, "words": pc_words(trash_words(WORDS["song_trashed"])), "songs": songs, "cleared": cleared}
+        return _bad(WORDS["song_not_here"], 400, why="song", songs=songs_for_page(kit))
+    pr = _print_of(s["path"])
+    change_song_list(kit, lambda d: d["off"].__setitem__(sid, pr))
+    cleared = _clear_song(kit, sid)
+    return 200, {"ok": True, "words": OUR_WORDS["song_off"], "songs": songs_for_page(kit), "cleared": cleared, "song": sid}
 
 
 # ---------- step 1: the footage (hers: server.py footage_list, previews, moments) ----------
@@ -4008,6 +4403,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
             song = got
         else:
             song = s["path"]
+        song = song_for_reel(kit, ask["song"], song)     # v37: only the trimmed part, when it has a trim
         known += [song]
     reel = _reel_module("reel")
     capcut = _reel_module("capcut")
@@ -4065,6 +4461,14 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
            "--variation", str(variation), "--name", ask.get("name") or reel.kit_reel_name(kit.name, short), "--status", str(status)]
     if preview:
         cmd += ["--work", str(work)]
+    try:                                           # v37: where each photo sits (theirs, or on its faces)
+        nums = [int(t.rstrip("+-")) for t in tokens.split(",") if t and t[0].isdigit()]
+        fr = photo_frames(kit, nums, rows)
+        if fr:
+            arrange.write_whole(work / "frames.json", {str(k): v for k, v in fr.items()})
+            cmd += ["--frames", str(work / "frames.json")]
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (placement is a nicety: the reel is made centred without it)
+        arrange.log(f"reel page: photo placement skipped: {e.__class__.__name__}")
     if ask.get("hook"):
         cmd += ["--hook", ask["hook"]]          # Claude's make only (decision 15): words on the first photo, when they ask
     elif style == BROLL_STYLE and not preview:
@@ -4082,7 +4486,9 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 return {"state": "problem", "problem": OUR_WORDS["song_start_past"]}
             cmd += ["--song-start", "%.3f" % (math.floor(start * 1000) / 1000)]   # never a hair past the beat it names
         else:
-            start = short_song_start(song, length)
+            # v37 (Nicole, Dec 2: "you don't need to put in like a skipping glitchy parts... just add the trim"): the
+            # song starts at its trim's start (the cut begins there), or at its very beginning. No automatic start.
+            start = 0.0
             if start is not None:
                 cmd += ["--song-start", "%.2f" % start]   # decision 8 and her v25: a short song starts at the top, or
                                                           # after the silence a screen recording opens with
@@ -4137,12 +4543,117 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     return {"state": "done", "words": words, "project": project, "capcut_say": None if dry else capcut_say(st)}
 
 
+# ---------- v37 (Nicole, Dec 2): where a photo sits in the tall frame ----------
+def frames_path(kit):
+    return kit / ".kit" / "photo-frames.json"
+
+
+def load_frames(kit):
+    try:
+        d = json.loads(frames_path(kit).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _wide(row):
+    w, h = float(row.get("w") or 0), float(row.get("h") or 0)
+    return bool(w and h and w > h * 1.05)
+
+
+def auto_frame(w, h, faces):
+    """Where a wide photo sits so its faces are in the middle of the tall frame: x (0 to 1) for object-position, from the
+    faces' middle. None when there are no faces."""
+    boxes = [f for f in (faces or []) if isinstance(f, (list, tuple)) and len(f) == 4]
+    if not boxes or not w or not h:
+        return None
+    a = min(b[0] for b in boxes)
+    z = max(b[0] + b[2] for b in boxes)
+    fx = (a + z) / 2
+    wr = (w / h) * (16 / 9)                      # the photo's width, filling the frame's height, in frame widths
+    if wr <= 1.001:
+        return None
+    x = (fx * wr - 0.5) / (wr - 1)
+    return {"x": round(max(0.0, min(1.0, x)), 4), "y": 0.5, "zoom": 1.0, "by": "auto"}
+
+
+def photo_frames(kit, numbers, rows=None):
+    """{n: {x, y, zoom, by}} for these photo numbers: what they set (by "you"), else, for a wide photo, on its faces (by
+    "auto"). A photo with neither is left out (the middle)."""
+    rows = rows if rows is not None else arrange.sheet_rows(kit)
+    by_n = {r["n"]: r for r in rows}
+    saved = load_frames(kit)
+    out, look = {}, []
+    for n in numbers:
+        f = saved.get(str(n))
+        if isinstance(f, dict):
+            out[n] = dict(f, by="you")
+        elif n in by_n and _wide(by_n[n]):
+            look.append(n)
+    if look:
+        try:
+            import faces as faces_mod
+            found = faces_mod.for_kit(kit, look)
+        except (Exception, SystemExit):  # noqa: BLE001  (no faces found: the middle, as before)
+            found = {}
+        for n in look:
+            d = found.get(n) or {}
+            f = auto_frame(d.get("w") or by_n[n].get("w"), d.get("h") or by_n[n].get("h"), d.get("faces"))
+            if f:
+                out[n] = f
+    return out
+
+
+def frame_route(body):
+    """POST /reel-frame {kit, n, x, y, zoom} keeps where a photo sits; {kit, n, auto: true} gives it back to the Assistant."""
+    kit = arrange.kit_by_name(body.get("kit"))
+    if kit is None:
+        return _bad(CANT_FIND, 404)
+    if set(body) - {"kit", "n", "x", "y", "zoom", "auto"}:
+        return _bad()
+    n = body.get("n")
+    if type(n) is not int or n < 1:
+        return _bad()
+    with arrange.locked(kit / ".kit" / "photo-frames.lock"):
+        d = load_frames(kit)
+        if body.get("auto") is True:
+            d.pop(str(n), None)
+        else:
+            try:
+                x, y, z = float(body.get("x")), float(body.get("y", 0.5)), float(body.get("zoom", 1.0))
+            except (TypeError, ValueError):
+                return _bad()
+            d[str(n)] = {"x": round(max(0.0, min(1.0, x)), 4), "y": round(max(0.0, min(1.0, y)), 4),
+                         "zoom": round(max(1.0, min(4.0, z)), 3)}
+        p = frames_path(kit)
+        tmp = p.with_name(".photo-frames.json.part")
+        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    f = photo_frames(kit, [n]).get(n) or {"x": 0.5, "y": 0.5, "zoom": 1.0, "by": "middle"}
+    return 200, {"ok": True, "frame": f,
+                 "words": OUR_WORDS["frame_auto"] if body.get("auto") is True else OUR_WORDS["frame_saved"]}
+
+
+def _get_frame(handler, q):
+    """GET /reel-frame?kit=&n=: where this photo sits now (theirs, on its faces, or the middle)."""
+    if _cross_site(handler):
+        return handler.send_error(403)
+    kit = arrange.kit_by_name(_one(q, "kit"))
+    n = _one(q, "n")
+    if kit is None or not re.fullmatch(r"[0-9]{1,6}", n or ""):
+        return arrange._send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
+    f = photo_frames(kit, [int(n)]).get(int(n)) or {"x": 0.5, "y": 0.5, "zoom": 1.0, "by": "middle"}
+    return arrange._send_json(handler, {"ok": True, "frame": f})
+
+
 def _preview_pieces(pieces, clip_list):
     """reel.py's pieces as the page plays them: a photo by its number, a clip by its video's key, its id and where
     it starts in its video; never a path."""
     out = []
     for p in pieces if isinstance(pieces, list) else []:
         one = {"kind": p.get("kind"), "start": p.get("start"), "dur": p.get("dur"), "fill": bool(p.get("fill", True))}
+        if isinstance(p.get("frame"), dict):          # v37: where the photo sits in the frame
+            one["frame"] = {k: p["frame"].get(k) for k in ("x", "y", "zoom")}
         if p.get("kind") == "clip":
             c = (clip_list or [])[int(p.get("c") or 0) - 1] if clip_list and 1 <= int(p.get("c") or 0) <= len(clip_list) else {}
             one.update(key=c.get("key"), id=c.get("moment"), src=p.get("src"))
@@ -4914,7 +5425,8 @@ def _get_job_or_songs(handler, path, q):
     if kit is None:
         return arrange._send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
     if path == "/reel-songs":
-        return arrange._send_json(handler, {"ok": True, "music": music_dir(kit).is_dir() and music_ok(kit), "songs": songs_for_page(kit)})
+        return arrange._send_json(handler, {"ok": True, "music": music_dir(kit).is_dir() and music_ok(kit), "songs": songs_for_page(kit),
+                                            "others": other_songs_for_page(kit)})   # v37: songs from the other reels
     jid = _one(q, "id")
     if jid and not JOB_ID.fullmatch(jid):
         return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 400)
@@ -5062,6 +5574,8 @@ def _get_song(handler, q):
         path, _why = sound_for(kit, s)
         if path is None:
             return handler.send_error(404)
+    if _one(q, "whole") != "1":
+        path = song_for_reel(kit, sid, path)      # v37: Listen plays the trimmed part
     return send_range(handler, path, SONG_TYPES.get(Path(path).suffix.lower(), "audio/mp4"))
 
 
@@ -5099,6 +5613,17 @@ def handle_get(handler, path, query):
             return _get_footage(handler, path, q)
         if path == "/reel-song":
             return _get_song(handler, q)
+        if path == "/reel-frame":                # v37: where a photo sits in the frame
+            return _get_frame(handler, q)
+        if path == "/reel-song-wave":            # v37: the trim window's strip
+            if _cross_site(handler):
+                return handler.send_error(403)
+            kit = arrange.kit_by_name(_one(q, "kit"))
+            sid = _one(q, "id")
+            if kit is None or not SONG_ID.fullmatch(sid or ""):
+                return arrange._send_json(handler, {"ok": False, "words": CANT_FIND}, 404)
+            code, out = song_wave(kit, sid)
+            return arrange._send_json(handler, out, code)
         return handler.send_error(404)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
@@ -5144,11 +5669,11 @@ def handle_post(handler, path, query):
         body = _json_body(handler, path)
         if body is None:
             return
-        if path in ("/reel-version", "/reel-song-remove") and _cross_site(handler):   # a press from another website's page
+        if path in ("/reel-version", "/reel-song-remove", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame") and _cross_site(handler):   # a press from another website's page
             return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
         route = {"/reel-save": save_from_page, "/reel-make": start_make, "/reel-open": open_music,
                  "/reel-capcut": open_capcut_for_page, "/reel-moment": change_moments,
-                 "/reel-version": version_route, "/reel-song-remove": remove_song,
+                 "/reel-version": version_route, "/reel-song-remove": remove_song, "/reel-song-bring": bring_song, "/reel-song-trim": trim_song, "/reel-song-list": song_list_route, "/reel-frame": frame_route,
                  "/reel-preview": preview_from_page, "/reel-video": save_video_from_page}.get(path)
         if route is None:
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
@@ -5526,6 +6051,35 @@ V27_CSS = r"""
 .say{max-width:64em;margin:.3rem 0 1rem;line-height:1.55}
 .linkbtn{border:0;background:none;padding:.3rem .2rem;font:600 13px/1 var(--sans);color:var(--ink-2);text-decoration:underline;cursor:pointer}
 .songpick{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.6rem 0}
+/* v37: Move a photo */
+.hold .mv{border:0;background:none;font:600 11.5px/1 var(--sans);color:var(--ink);text-decoration:underline;cursor:pointer;padding:4px 2px}
+.frbg{position:fixed;inset:0;z-index:60;background:rgba(31,36,48,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.frbg[hidden]{display:none}
+.frbox{background:var(--paper);border-radius:20px;padding:18px;max-width:420px;width:100%;max-height:calc(100vh - 32px);overflow:auto}
+.frbox h3{margin:0 0 .3rem;font:600 19px/1.2 var(--sans)}
+.frphone{position:relative;width:240px;max-width:100%;aspect-ratio:9/16;margin:.6rem auto;border-radius:20px;overflow:hidden;background:#111;cursor:grab;touch-action:none}
+.frphone:active{cursor:grabbing}
+.frphone img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;user-select:none;-webkit-user-drag:none}
+.frzoom{display:flex;gap:.6rem;align-items:center;font:600 13px/1 var(--sans);margin:.4rem 0}.frzoom input{flex:1}
+.frsay{color:var(--ink-2);font-size:13px;min-height:1em;margin:.2rem 0 .6rem}
+.fracts{display:flex;gap:.5rem;align-items:center}.fracts .grow{flex:1}
+.pvleft{display:block;margin-top:.35rem;color:var(--coral-2,#c0583a);font-weight:600}
+/* v37: Trim this song */
+.trimbox{border:1.5px solid var(--line);border-radius:16px;background:var(--paper);padding:14px;margin:.4rem 0 .8rem}
+.trimbox[hidden]{display:none}
+.renrow{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .8rem}.renrow[hidden]{display:none}
+.renrow input{font:500 15px/1.2 var(--sans);padding:.6rem .8rem;border-radius:12px;border:1.5px solid var(--line);background:var(--paper);color:var(--ink);min-width:min(320px,100%)}
+.waiting .linkbtn{margin-left:.4rem}
+.trimwave{position:relative;height:96px;margin:28px 0 6px;border-radius:10px;background:var(--sand-l,#f2ede4);touch-action:none;cursor:pointer}
+.trimwave canvas{position:absolute;inset:0;width:100%;height:100%}
+.trimout{position:absolute;top:0;bottom:0;background:rgba(31,36,48,.55);pointer-events:none}
+.trimout.l{left:0;border-radius:10px 0 0 10px}.trimout.r{right:0;border-radius:0 10px 10px 0}
+.th{position:absolute;top:-6px;bottom:-6px;width:14px;margin-left:-7px;border:0;border-radius:6px;background:var(--coral,#F07F5A);cursor:ew-resize;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.th span{position:absolute;bottom:100%;margin-bottom:6px;left:50%;transform:translateX(-50%);white-space:nowrap;font:600 11.5px/1 var(--sans);color:var(--ink)}
+.tph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
+.tph[hidden]{display:none}
+.trimtimes{font:600 13.5px/1.3 var(--sans);margin:.3rem 0 .6rem}
+.trimacts{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}.trimacts .grow{flex:1}
 .songpick select{font:500 15px/1.2 var(--sans);padding:.65rem .8rem;border-radius:12px;border:1.5px solid var(--line);background:var(--paper);color:var(--ink);min-width:min(320px,100%);max-width:100%}
 .linkbtn.sure{color:#fff;background:var(--coral-2);text-decoration:none;border-radius:999px;padding:.45rem .75rem}
 .toq{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:.6rem}.toq #qAsk2{flex-basis:100%}
@@ -5824,8 +6378,26 @@ def _song_section(w, num, kind="photos"):
         # her v27: one drop-down, Listen, Remove this song (the old rows are gone)
         "<div class='songpick' id='songPick'><select id='songSel' aria-label='" + e(w["song_aria"], quote=True) + "'></select>"
         "<button class='btn small' id='songPlay' type='button' hidden>" + e(w["listen"]) + "</button>"
+        "<button class='btn small' id='songTrim' type='button' hidden>" + e(w["trim"]) + "</button>"   # v37
+        "<button class='linkbtn' id='songRen' type='button' hidden>" + e(w["song_rename"]) + "</button>"   # v37
         "<button class='linkbtn' id='songRm' type='button' hidden title='" + e(w["song_off_list"], quote=True) + "'>" + e(w["song_remove"]) + "</button>"
         "<audio id='songAudio' preload='none'></audio></div>"
+        "<div class='renrow' id='renRow' hidden><input id='renName' type='text' maxlength='80' aria-label='" + e(w["song_rename_aria"], quote=True) + "'>"
+        "<button class='btn small main' id='renSave' type='button'>" + e(w["song_rename_save"]) + "</button>"
+        "<button class='btn small' id='renCancel' type='button'>" + e(w["song_rename_cancel"]) + "</button></div>"
+        # v37: Trim this song
+        "<div class='trimbox' id='trimBox' hidden><p class='say'>" + e(w["trim_say"]) + "</p>"
+        "<div class='trimwave' id='trimWave'><canvas id='trimCanvas'></canvas><div class='trimout l' id='trimOutL'></div><div class='trimout r' id='trimOutR'></div>"
+        "<button class='th' id='thA' type='button' aria-label='" + e(w["trim_start_lab"], quote=True) + "'><span>" + e(w["trim_start_lab"]) + "</span></button>"
+        "<button class='th' id='thB' type='button' aria-label='" + e(w["trim_end_lab"], quote=True) + "'><span>" + e(w["trim_end_lab"]) + "</span></button>"
+        "<div class='tph' id='trimHead' hidden></div></div>"
+        "<p class='trimtimes' id='trimTimes'></p>"
+        "<div class='trimacts'><button class='btn small' id='trimHearA' type='button'>" + e(w["trim_hear_a"]) + "</button>"
+        "<button class='btn small' id='trimHearB' type='button'>" + e(w["trim_hear_b"]) + "</button>"
+        "<span class='grow'></span><button class='linkbtn' id='trimWhole' type='button'>" + e(w["trim_whole"]) + "</button>"
+        "<button class='btn small' id='trimCancel' type='button'>" + e(w["trim_cancel"]) + "</button>"
+        "<button class='btn small main' id='trimSave' type='button'>" + e(w["trim_save"]) + "</button></div>"
+        "<audio id='trimAudio' preload='auto'></audio></div>"
         "<p class='note'>" + w["licence_html"] + "</p>"
         "</section>")
 
@@ -7119,6 +7691,58 @@ ORDER_JS = r"""
     }
     if (wait) wait.textContent = p && p.missing ? W.cant_read : W.getting_ready;
   }
+
+  // ---- v37: Move a wide photo in the tall frame (on its faces to start with) ----
+  var FR = {n: null, x: 0.5, y: 0.5, zoom: 1, drag: null};
+  function frBox(){
+    var bg = $('frBg'); if (bg) return bg;
+    bg = document.createElement('div'); bg.id = 'frBg'; bg.className = 'frbg'; bg.hidden = true;
+    bg.innerHTML = '<div class="frbox" role="dialog" aria-modal="true" aria-labelledby="frT"><h3 id="frT">' + esc(W.frame_h3) + '</h3>' +
+      '<p class="say sm">' + esc(W.frame_say) + '</p><div class="frphone" id="frPhone"><img id="frImg" alt="" draggable="false"></div>' +
+      '<label class="frzoom">' + esc(W.frame_zoom) + ' <input type="range" id="frZoom" min="1" max="2.5" step="0.01" value="1"></label>' +
+      '<p class="frsay" id="frSay"></p><div class="fracts"><button class="linkbtn" id="frAuto" type="button">' + esc(W.frame_auto_btn) + '</button>' +
+      '<span class="grow"></span><button class="btn small" id="frCancel" type="button">' + esc(W.frame_cancel) + '</button>' +
+      '<button class="btn small main" id="frDone" type="button">' + esc(W.frame_done) + '</button></div></div>';
+    document.body.appendChild(bg);
+    var ph = $('frPhone'), img = $('frImg');
+    function paint(){ var pos = (FR.x * 100).toFixed(2) + '% ' + (FR.y * 100).toFixed(2) + '%'; img.style.objectPosition = pos; img.style.transformOrigin = pos; img.style.transform = 'scale(' + FR.zoom + ')'; }
+    FR.paint = paint;
+    ph.addEventListener('pointerdown', function(e){ e.preventDefault(); FR.drag = {x: e.clientX, y: e.clientY}; try { ph.setPointerCapture(e.pointerId); } catch (x) {} });
+    ph.addEventListener('pointermove', function(e){
+      if (!FR.drag || !img.naturalWidth) return;
+      var fw = ph.clientWidth, fh = ph.clientHeight, cs = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * FR.zoom;
+      var ex = img.naturalWidth * cs - fw, ey = img.naturalHeight * cs - fh;
+      if (ex > 0.5) FR.x = Math.max(0, Math.min(1, FR.x - (e.clientX - FR.drag.x) / ex));
+      if (ey > 0.5) FR.y = Math.max(0, Math.min(1, FR.y - (e.clientY - FR.drag.y) / ey));
+      FR.drag = {x: e.clientX, y: e.clientY}; paint();
+    });
+    ph.addEventListener('pointerup', function(){ FR.drag = null; });
+    $('frZoom').addEventListener('input', function(){ FR.zoom = +this.value; paint(); });
+    function close(){ bg.hidden = true; }
+    $('frCancel').onclick = close;
+    bg.addEventListener('click', function(e){ if (e.target === bg) close(); });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !bg.hidden) close(); });
+    function send(body){
+      R.post('/reel-frame', body).then(function(res){
+        var j = res.j || {};
+        if (!j.ok) { $('frSay').textContent = j.words || W.didnt_work; return; }
+        close(); if (R.pvAgain) R.pvAgain();
+      }).catch(function(){ $('frSay').textContent = W.no_server_short; });
+    }
+    $('frDone').onclick = function(){ send({kit: R.kit, n: FR.n, x: FR.x, y: FR.y, zoom: FR.zoom}); };
+    $('frAuto').onclick = function(){ send({kit: R.kit, n: FR.n, auto: true}); };
+    return bg;
+  }
+  function openFrame(n){
+    var p = byN[n]; if (!p) return;
+    var bg = frBox(); FR.n = n; FR.x = 0.5; FR.y = 0.5; FR.zoom = 1; $('frSay').textContent = '';
+    $('frImg').src = R.photoUrl(p, 'l'); $('frZoom').value = 1; FR.paint(); bg.hidden = false;
+    fetch('/reel-frame?' + R.q + '&n=' + n, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok || FR.n !== n) return;
+      FR.x = j.frame.x; FR.y = j.frame.y; FR.zoom = j.frame.zoom || 1; $('frZoom').value = FR.zoom; FR.paint();
+      $('frSay').textContent = j.frame.by === 'auto' ? W.frame_on_faces : j.frame.by === 'you' ? W.frame_yours : '';
+    }).catch(function(){});
+  }
   function renderReel(){
     reelEl.innerHTML = '';
     reel.forEach(function(r, i){
@@ -7129,8 +7753,10 @@ ORDER_JS = r"""
       t.innerHTML = '<div class="ph"><span class="pos">' + (i + 1) + '</span>' +
         '<button class="x" type="button" title="' + esc(W.take_out) + '" aria-label="' + esc(R.fill(W.take_out_label, {n: i + 1})) + '">&times;</button></div>' +
         '<div class="hold"><button class="lng ' + (r.h === '+' ? 'on' : '') + '" type="button">' + esc(W.longer) + '</button>' +
-        '<button class="qk ' + (r.h === '-' ? 'on' : '') + '" type="button">' + esc(W.quicker) + '</button></div>';
+        '<button class="qk ' + (r.h === '-' ? 'on' : '') + '" type="button">' + esc(W.quicker) + '</button>' +
+        ((p.way === 'wide' || (p.w && p.h && p.w > p.h * 1.05)) ? '<button class="mv" type="button">' + esc(W.frame_move) + '</button>' : '') + '</div>';   // v37
       picture(t.querySelector('.ph'), p, 's');
+      var mv = t.querySelector('.mv'); if (mv) mv.onclick = function(e){ e.stopPropagation(); openFrame(r.n); };   // v37
       reelEl.appendChild(t);
     });
     var n = reel.length, c = $('count');
@@ -7479,8 +8105,88 @@ SONG_JS = r"""
   'use strict';
   var R = window.Reel, W = R.words, $ = R.$, esc = R.esc;
   var songs = [], seen = null, song = null;          // song: null (not picked yet), '' (No song), or a song's id
+  var others = [];                                   // v37: songs in the other post kits' Music folders
   var sel = $('songSel'), play = $('songPlay'), rm = $('songRm'), audio = $('songAudio');
   R.song = function(){ return song; };
+  // ---- v37: Trim this song (the strip, two handles, Listen from the start, Hear the end, Save) ----
+  var tbtn = $('songTrim'), tbox = $('trimBox'), cvs = $('trimCanvas'), wave = $('trimWave'), taud = $('trimAudio');
+  var T = {len: 0, peaks: [], a: 0, b: 0, sid: null, drag: null, stopAt: null};
+  function mmss(t){ t = Math.max(0, t); var m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); }
+  function trimOf(id){ var x = songs.filter(function(s){ return s.id === id; })[0]; return x && x.trim ? x.trim : null; }
+  function tdraw(){
+    var r = wave.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    cvs.width = Math.max(1, Math.round(r.width * dpr)); cvs.height = Math.max(1, Math.round(r.height * dpr));
+    var c = cvs.getContext('2d'), n = T.peaks.length, w = cvs.width / Math.max(1, n), h = cvs.height;
+    c.clearRect(0, 0, cvs.width, h); c.fillStyle = '#1F2430';
+    for (var i = 0; i < n; i++) { var bh = Math.max(1, T.peaks[i] * (h - 8)); c.fillRect(i * w, (h - bh) / 2, Math.max(1, w - (w > 2 ? 1 : 0)), bh); }
+    tplace();
+  }
+  function pct(t){ return T.len ? (100 * t / T.len) : 0; }
+  function tplace(){
+    $('thA').style.left = pct(T.a) + '%'; $('thB').style.left = pct(T.b) + '%';
+    $('trimOutL').style.width = pct(T.a) + '%'; $('trimOutR').style.width = (100 - pct(T.b)) + '%';
+    $('trimTimes').textContent = R.fill(W.trim_times, {a: mmss(T.a), b: mmss(T.b), len: mmss(T.b - T.a)});
+  }
+  function tstop(){ try { taud.pause(); } catch (e) {} T.stopAt = null; $('trimHead').hidden = true; $('trimHearA').textContent = W.trim_hear_a; $('trimHearB').textContent = W.trim_hear_b; }
+  function thear(from, btn, label){
+    if (!taud.paused && T.stopAt !== null) { tstop(); return; }
+    var u = '/reel-song?' + R.q + '&id=' + encodeURIComponent(T.sid) + '&whole=1';
+    if (taud.getAttribute('src') !== u) taud.setAttribute('src', u);
+    T.stopAt = T.b;
+    var go = function(){ try { taud.currentTime = from; } catch (e) {} taud.play().then(function(){ btn.textContent = W.trim_stop; }).catch(function(){}); };
+    if (taud.readyState >= 1) go(); else { taud.addEventListener('loadedmetadata', function f(){ taud.removeEventListener('loadedmetadata', f); go(); }); taud.load(); }
+  }
+  taud.addEventListener('timeupdate', function(){
+    if (T.stopAt === null) return;
+    $('trimHead').hidden = false; $('trimHead').style.left = pct(taud.currentTime) + '%';
+    if (taud.currentTime >= T.stopAt) tstop();
+  });
+  taud.addEventListener('ended', tstop);
+  $('trimHearA').onclick = function(){ thear(T.a, $('trimHearA')); };
+  $('trimHearB').onclick = function(){ thear(Math.max(T.a, T.b - 4), $('trimHearB')); };
+  function tAt(x){ var r = wave.getBoundingClientRect(); return Math.max(0, Math.min(T.len, (x - r.left) / Math.max(1, r.width) * T.len)); }
+  function tset(which, t){
+    if (which === 'a') T.a = Math.max(0, Math.min(t, T.b - 1)); else T.b = Math.min(T.len, Math.max(t, T.a + 1));
+    T.a = Math.round(T.a * 10) / 10; T.b = Math.round(T.b * 10) / 10; tplace();
+  }
+  ['thA', 'thB'].forEach(function(id){
+    var h = $(id), which = id === 'thA' ? 'a' : 'b';
+    h.addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); T.drag = which; tstop(); try { h.setPointerCapture(e.pointerId); } catch (x) {} });
+    h.addEventListener('pointermove', function(e){ if (T.drag === which) tset(which, tAt(e.clientX)); });
+    h.addEventListener('pointerup', function(){ T.drag = null; });
+    h.addEventListener('keydown', function(e){
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); tset(which, (which === 'a' ? T.a : T.b) + (e.key === 'ArrowLeft' ? -0.1 : 0.1) * (e.shiftKey ? 10 : 1)); }
+    });
+  });
+  wave.addEventListener('pointerdown', function(e){       // a tap on the strip moves the nearer handle there
+    if (e.target.classList.contains('th') || !T.len) return;
+    var t = tAt(e.clientX); tstop(); tset(Math.abs(t - T.a) <= Math.abs(t - T.b) ? 'a' : 'b', t);
+  });
+  window.addEventListener('resize', function(){ if (!tbox.hidden) tdraw(); });
+  function topen(){
+    if (!song) return;
+    T.sid = song; tbox.hidden = false; $('trimTimes').textContent = W.trim_reading; T.peaks = []; T.len = 0; tdraw();
+    fetch('/reel-song-wave?' + R.q + '&id=' + encodeURIComponent(song), {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok) { $('trimTimes').textContent = (j && j.words) || W.didnt_work; return; }
+      T.len = j.length; T.peaks = j.peaks || [];
+      T.a = j.trim ? j.trim.from : 0; T.b = j.trim ? j.trim.to : j.length;
+      tdraw();
+    }).catch(function(){ $('trimTimes').textContent = W.no_server_short; });
+  }
+  function tclose(){ tstop(); tbox.hidden = true; }
+  tbtn.onclick = function(){ if (tbox.hidden) topen(); else tclose(); };
+  $('trimCancel').onclick = tclose;
+  function tsend(body){
+    $('trimSave').disabled = true;
+    R.post('/reel-song-trim', body).then(function(res){
+      var j = res.j || {}; $('trimSave').disabled = false;
+      $('waiting').textContent = j.words || W.didnt_work;
+      if (Array.isArray(j.songs)) take(j.songs, true);
+      if (j.ok) { tclose(); stopSong(); audio.removeAttribute('src'); if (R.changed) R.changed(); }
+    }).catch(function(){ $('trimSave').disabled = false; $('waiting').textContent = W.no_server_short; });
+  }
+  $('trimSave').onclick = function(){ tsend({kit: R.kit, song: T.sid, from: T.a, to: T.b}); };
+  $('trimWhole').onclick = function(){ tsend({kit: R.kit, song: T.sid, whole: true}); };
   R.songName = function(){ var s = songs.filter(function(x){ return x.id === song; })[0]; return s ? s.name : ''; };
   R.songs = function(){ return songs.slice(); };
   // the watch step's song drop-down (v27) picks the song as step 3's does
@@ -7489,53 +8195,78 @@ SONG_JS = r"""
   function renderSongs(){
     var keep = sel.value;
     sel.innerHTML = (song === null ? '<option value="__" selected disabled>' + esc(W.song_choose) + '</option>' : '') +
-      songs.map(function(s){ return '<option value="' + esc(s.id) + '">' + esc(s.name) + (s.kind === 'video' ? esc(W.song_rec_tag) : '') + '</option>'; }).join('') +
-      '<option value="">' + esc(W.song_none) + '</option>';
+      songs.map(function(s){ return '<option value="' + esc(s.id) + '">' + esc(s.name) + (s.kind === 'video' ? esc(W.song_rec_tag) : '') + (s.trim ? esc(W.trim_tag) : '') + '</option>'; }).join('') +
+      '<option value="">' + esc(W.song_none) + '</option>' +
+      (others.length ? '<optgroup label="' + esc(W.song_others) + '">' + others.map(function(o){ return '<option value="' + esc(o.id) + '">' + esc(o.name) + (o.kind === 'video' ? esc(W.song_rec_tag) : '') + ' · ' + esc(o.from) + '</option>'; }).join('') + '</optgroup>' : '');
     if (song !== null) sel.value = song; else if (keep === '__' || !keep) sel.value = '__';
-    play.hidden = !song; rm.hidden = !song;
+    play.hidden = !song; rm.hidden = !song; tbtn.hidden = !song;   // v37: Trim beside Listen
+    $('songRen').hidden = !song; if (!song) $('renRow').hidden = true;
+    if (!song || (T.sid && T.sid !== song)) tclose();
     if (!song) stopSong();
     $('step3').classList.toggle('done', song !== null);
   }
   function stopSong(){ try { audio.pause(); } catch (e) {} play.textContent = W.listen; }
   sel.onchange = function(){
     if (sel.value === '__') return;
+    if (/^x[0-9a-f]{12}$/.test(sel.value)) {             // v37: a song from another reel comes in, then is picked
+      var want = sel.value; sel.disabled = true; $('waiting').textContent = W.song_bringing;
+      R.post('/reel-song-bring', {kit: R.kit, song: want}).then(function(res){
+        var j = res.j || {}; sel.disabled = false; $('waiting').textContent = j.words || W.didnt_work;
+        if (Array.isArray(j.others)) others = j.others;
+        if (Array.isArray(j.songs)) take(j.songs, true);
+        if (j.ok && j.id) { song = j.id; stopSong(); renderSongs(); R.save(); if (R.changed) R.changed(); } else renderSongs();
+      }).catch(function(){ sel.disabled = false; $('waiting').textContent = W.no_server_short; renderSongs(); });
+      return;
+    }
     song = sel.value; stopSong(); renderSongs(); R.save(); if (R.changed) R.changed();
   };
   // Listen: the song as it is, or a recording's sound, by its id (hers: /reel/song)
   play.onclick = function(){
     if (!song) return;
     if (!audio.paused) { stopSong(); return; }
-    var u = '/reel-song?' + R.q + '&id=' + encodeURIComponent(song);
+    var tr = trimOf(song), u = '/reel-song?' + R.q + '&id=' + encodeURIComponent(song) + (tr ? '&cut=' + tr[0] + '-' + tr[1] : '');
     if (audio.getAttribute('src') !== u) audio.setAttribute('src', u);
     audio.play().then(function(){ play.textContent = W.stop; }).catch(function(){});
   };
   audio.addEventListener('ended', function(){ play.textContent = W.listen; });
   audio.addEventListener('pause', function(){ play.textContent = W.listen; });
-  // Remove this song: two taps (hers), then the Assistant moves it to the Trash and the reel goes back to no song
-  var sureT = null;
-  function unsure(){ clearTimeout(sureT); sureT = null; rm.classList.remove('sure'); rm.textContent = W.song_remove; }
+  // v37: Remove takes the song off this list only (nothing goes to the Trash), with Undo; Rename names it on the list
   rm.onclick = function(){
     if (!song) return;
-    if (!rm.classList.contains('sure')) {
-      rm.classList.add('sure'); rm.textContent = W.song_sure;
-      clearTimeout(sureT); sureT = setTimeout(unsure, 4000);
-      return;
-    }
-    clearTimeout(sureT); sureT = null;
-    rm.classList.remove('sure'); rm.textContent = W.song_removing; rm.disabled = true;
-    var sid = song;
-    stopSong();
+    var sid = song; rm.disabled = true; stopSong();
     R.post('/reel-song-remove', {kit: R.kit, song: sid}).then(function(res){
-      var j = res.j || {};
-      rm.disabled = false; rm.textContent = W.song_remove;
-      if (res.code === 404 && !j.songs) { $('waiting').textContent = W.song_remove_soon; return; }
-      $('waiting').textContent = j.words || (j.ok ? W.song_trashed : W.didnt_work);
+      var j = res.j || {}; rm.disabled = false;
       if (Array.isArray(j.songs)) take(j.songs, true);
-      if (j.ok && song === sid) song = null;      // the Assistant cleared the pick itself; its record is adopted on the next look
+      if (j.ok && song === sid) song = null;
       renderSongs(); if (R.changed) R.changed();
+      if (!j.ok) { $('waiting').textContent = j.words || W.didnt_work; return; }
+      $('waiting').innerHTML = esc(j.words) + ' <button class="linkbtn" id="songUndo" type="button">' + esc(W.song_undo) + '</button>';
+      $('songUndo').onclick = function(){
+        R.post('/reel-song-list', {kit: R.kit, song: sid, show: true}).then(function(r2){
+          var k = r2.j || {}; $('waiting').textContent = k.words || W.didnt_work;
+          if (Array.isArray(k.songs)) take(k.songs, true);
+          if (k.ok) { song = sid; renderSongs(); R.save(); if (R.changed) R.changed(); }
+        }).catch(function(){ $('waiting').textContent = W.no_server_short; });
+      };
       if (j.ok) R.followNow();
-    }).catch(function(){ rm.disabled = false; rm.textContent = W.song_remove; $('waiting').textContent = W.no_server_short; });
+    }).catch(function(){ rm.disabled = false; $('waiting').textContent = W.no_server_short; });
   };
+  $('songRen').onclick = function(){
+    if (!song) return;
+    var x = songs.filter(function(s){ return s.id === song; })[0];
+    $('renName').value = x ? x.name : ''; $('renRow').hidden = false; $('renName').focus(); $('renName').select();
+  };
+  $('renCancel').onclick = function(){ $('renRow').hidden = true; };
+  function renSave(){
+    var sid = song; if (!sid) return;
+    R.post('/reel-song-list', {kit: R.kit, song: sid, name: $('renName').value}).then(function(res){
+      var j = res.j || {}; $('waiting').textContent = j.words || W.didnt_work;
+      if (Array.isArray(j.songs)) take(j.songs, true);
+      if (j.ok) { $('renRow').hidden = true; renderSongs(); if (R.changed) R.changed(); }
+    }).catch(function(){ $('waiting').textContent = W.no_server_short; });
+  }
+  $('renSave').onclick = renSave;
+  $('renName').addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); renSave(); } else if (e.key === 'Escape') $('renRow').hidden = true; });
   // hers (loadSongs): a file that wasn't there on the last look is picked by itself
   function take(list, quiet){
     var fresh = seen && !quiet ? list.filter(function(s){ return !seen[s.id]; }) : [];
@@ -7546,8 +8277,9 @@ SONG_JS = r"""
   }
   function loadSongs(){
     return fetch('/reel-songs?' + R.q, {cache: 'no-store'}).then(function(r){ return r.json(); })
-      .then(function(j){ if (j && j.ok && Array.isArray(j.songs)) take(j.songs); }).catch(function(){});
+      .then(function(j){ if (j && j.ok && Array.isArray(j.others)) others = j.others; if (j && j.ok && Array.isArray(j.songs)) take(j.songs); }).catch(function(){});
   }
+  setTimeout(loadSongs, 300);                        // v37: the other reels' songs show without waiting for the next look
   $('addMusic').onclick = function(){
     $('waiting').textContent = W.opening_music;
     R.post('/reel-open', {kit: R.kit, what: 'music'}).then(function(res){
@@ -8287,8 +9019,14 @@ WATCH_JS = r"""
     document.querySelectorAll('[data-pv-vibe]').forEach(function(b){ b.classList.toggle('on', b.dataset.pvVibe === vibe); });
     document.querySelectorAll('[data-pv-style]').forEach(function(b){ b.classList.toggle('on', b.dataset.pvStyle === style); });
   }
-  function empty(text){ $('pvEmpty').hidden = false; $('pvEmpty').textContent = text; $('pvVid').hidden = true; $('pvImg').hidden = true; }
+  function empty(text){ $('pvEmpty').hidden = false; $('pvEmpty').textContent = text; $('pvVid').hidden = true; $('pvImg').hidden = true; pvImg2().hidden = true; }
+  function pvImg2(){                                  // v37: a second picture, so the next photo is ready before it shows
+    var b = $('pvImg2'); if (b) return b;
+    b = document.createElement('img'); b.id = 'pvImg2'; b.alt = ''; b.hidden = true;
+    var a = $('pvImg'); a.parentNode.insertBefore(b, a.nextSibling); return b;
+  }
   function pvSoon(){ clearTimeout(PV.t); PV.t = setTimeout(pvLoad, D.previewAfter); }
+  R.pvAgain = pvSoon;   // v37: a photo moved
   R.save = function(){ _save.apply(this, arguments); pvSoon(); };      // every change on the page refreshes the preview a moment later (hers)
   function pvLoad(){
     clearTimeout(PV.t); PV.t = null;
@@ -8331,6 +9069,8 @@ WATCH_JS = r"""
         ? ' ' + (quick ? fill(W.pv_marks_quick, {k: quick, n: order.length}) : '') + (quick && long ? W.pv_marks_and : '') + (long ? fill(W.pv_marks_long, {j: long}) : '') + W.pv_marks_tail : '';
       out.innerHTML = '<b>' + esc(fill(W.pv_words_b, {pace: NAMES[vibe] || vibe, secs: len, was: was})) + '</b>' + esc(fill(W.pv_words_tail, {avg: avg.toFixed(1)}) + marks);
     }
+    var lo = (j.words || []).filter(function(w){ return /^I left out/.test(w); })[0];   // v37: the photos the song had no room for
+    if (lo) out.innerHTML += ' <span class="pvleft">' + esc(lo) + '</span>';
     PV.lastLen = j.length; PV.lastVibe = vibe;
   }
   function setClip(key){ var v = $('pvVid'); if (v.dataset.key !== key) { v.dataset.key = key; v.src = videoUrl(key); } }
@@ -8345,10 +9085,19 @@ WATCH_JS = r"""
       v.muted = !!R.song(); v.classList.toggle('fit', p.fill === false);
       try { v.currentTime = p.src || 0; } catch (e) {}
       if (PV.playing) v.play().catch(function(){});
-      v.hidden = false; img.hidden = true;
+      v.hidden = false; img.hidden = true; pvImg2().hidden = true;
     } else {
       v.pause(); v.hidden = true;
-      img.src = photoSrc(p.n); img.classList.toggle('fit', p.fill === false); img.hidden = false;
+      // v37: the next photo is placed out of sight and swapped in only once it is ready, so a moved photo never shows the
+      // last one jumping to its place first (Nicole: "it looks like it's flying around the screen")
+      var a = img, b = pvImg2(), shown = !a.hidden ? a : !b.hidden ? b : null, nxt = shown === a ? b : a;
+      var fr = p.frame && p.fill !== false ? p.frame : null, fpos = fr ? ((+fr.x * 100).toFixed(2) + '% ' + (+fr.y * 100).toFixed(2) + '%') : '';
+      nxt.classList.toggle('fit', p.fill === false);
+      nxt.style.objectPosition = fpos; nxt.style.transformOrigin = fpos; nxt.style.transform = fr && fr.zoom > 1 ? 'scale(' + fr.zoom + ')' : '';
+      var want = i, u = photoSrc(p.n);
+      function swap(){ if (PV.cur !== want) return; nxt.hidden = false; if (shown && shown !== nxt) shown.hidden = true; }
+      if (nxt.getAttribute('src') === u && nxt.complete && nxt.naturalWidth) swap();
+      else { nxt.onload = swap; nxt.onerror = swap; nxt.src = u; if (nxt.complete && nxt.naturalWidth) swap(); }
     }
   }
   function pvTick(){
