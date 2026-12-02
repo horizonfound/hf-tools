@@ -1900,8 +1900,8 @@ def check_vault_page():
          "finished photos (JPEG, HEIC, PNG, WebP)" in sec and "it copies nothing and moves nothing" in sec and "**the originals are never moved, renamed or changed.**" in sec)
     case("(v35) it says twice adds nothing; the full copy, made only when used, is checked, finished by the next when cut off, and nothing is written over",
          "the second time adds nothing" in sec and "finished by the next one" in sec and "never over a file" in sec and "IMG_0001 (2).jpg" in sec)
-    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your vault. They stay where they are: nothing was copied or moved." in sec
-         and '"added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
+    case("(v35) the lines it tells the Assistant to say are the ones the scripts print", "Added 48 photos and 3 videos to your library. They stay where they are: nothing was copied or moved." in sec
+         and '"added": "Added {what} to your library. {they} where {are}: nothing was copied or moved."' in points and "That shoot is already in your vault, from its post kit." in sec
          and '"from_kit": "That shoot is already in your vault, from its post kit."' in src)
     case("(v35) the old way is still a command, asked for by name: `vault.py add \"<the folder>\" --copy`, and its line is still vault.py's",
          '`python3 <scripts>/vault.py add "<the folder>" --copy`' in sec and 'ad.add_argument("--copy"' in src
