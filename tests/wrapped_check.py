@@ -470,12 +470,18 @@ def check_page(c, w, wr):
     case("and Play plays", c.text("#pp") == "Pause")
     # the stories are playing here, so on a slow machine one can move on by itself between two taps (GitHub's
     # Mac, Dec 1): each tap is judged against where the story was just before it
+    # A press held over 220 ms is "hold to pause", not a tap (hers), and a real press and release are two round trips
+    # to Chrome, which GitHub's slow Mac stretched past that (Dec 1: the tap did nothing). So the tap is sent as the
+    # page sees a quick one, pointerdown and pointerup in one breath, and judged against where it was just before.
+    def quick_tap(el):
+        return c.js("(() => { const e = document.getElementById(%r); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); "
+                    "e.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); return window.__wrapped.at(); })()" % el)
     at = c.js("window.__wrapped.at()")
-    c.click("#tapR")
-    case("a tap on the right side goes on", c.js("window.__wrapped.at()") == at + 1, (at, c.js("window.__wrapped.at()")))
-    at = c.js("window.__wrapped.at()")
-    c.click("#tapL")
-    case("a tap on the left side goes back", c.js("window.__wrapped.at()") == at - 1, (at, c.js("window.__wrapped.at()")))
+    now = quick_tap("tapR")
+    case("a tap on the right side goes on", now == at + 1, (at, now))
+    at = now
+    now = quick_tap("tapL")
+    case("a tap on the left side goes back", now == at - 1, (at, now))
     c.click("#again")
     case("Start over starts over", c.js("window.__wrapped.at()") == 0)
     case("the folder button is not there before anything is saved", c.js("document.getElementById('openF').hidden") is True)
