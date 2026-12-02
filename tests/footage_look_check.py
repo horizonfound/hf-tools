@@ -460,7 +460,9 @@ def check_moments(s, run, ftool, keys, pick):
 def check_page(c, s, run, ftool, keys, own):
     st = s.state()
     code, j, _ = s.http("POST", "/reel-save", rpc.save_body(st, {"footage": True}))
-    c.open(s.page_url())
+    # (v36: the card pressed wins: footage on makes this reel a behind-the-scenes one, so its own address is &kind=bts;
+    # the photos address would now open the shoot's photos reel instead)
+    c.open(s.page_url("bts"))
     ok = rpc_wait(c, "document.querySelectorAll('#clist .ci').length === 3", 25)
     labels = "Array.from(document.querySelectorAll('#clist .ci b')).map(function(b){ var x = b.cloneNode(true); var n = x.querySelector('.num'); if (n) n.remove(); return x.textContent; })"
     case("the page shows the moments (her v27 Your clips): their own first, as Not named yet, then Claude's", ok and c.js(labels) == ["Not named yet", "A laugh", "Walking back in"], c.js(labels))

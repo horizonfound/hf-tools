@@ -63,10 +63,11 @@ FIX = ROOT / "tests" / "fixtures"
 BEAT60 = FIX / "test-beat-60s.wav"
 
 # Her chooser, as her v27 reel-maker.html has it (the kinds' cards)
-HER_KINDS = [("kBts", "Behind the scenes", "Video clips from the shoot, mixed with your finished photos."),
-             ("kPhotos", "Just photos", "Your finished photos, cut on the beat."),
-             ("kTalk", "Talking to camera", "You talk about the shoot, and your photos go with what you say."),
-             ("kBroll", "B-roll", "Only video clips from the shoot, cut on the beat. No photos.")]
+# (in her v36 order, Dec 1: Just photos, Behind the scenes, B-roll, Talking to camera; tests/reel_v36_check.py)
+HER_KINDS = [("kPhotos", "Just photos", "Your finished photos, cut on the beat."),
+             ("kBts", "Behind the scenes", "Video clips from the shoot, mixed with your finished photos."),
+             ("kBroll", "B-roll", "Only video clips from the shoot, cut on the beat. No photos."),
+             ("kTalk", "Talking to camera", "You talk about the shoot, and your photos go with what you say.")]
 TITLES = {"bts": "behind the scenes", "photos": "reel", "broll": "B-roll"}
 TITLES_B = {"bts": "Behind the scenes", "photos": "Just photos", "broll": "B-roll"}   # her kind names on the path at the top (crumbs.js)
 sys.path.insert(0, str(SCRIPTS))
@@ -169,10 +170,11 @@ def run_words(s):
     case("every word of ours for the chooser and the kinds (%d lines) is in her v27 reel page or UPDATE-v27.md, word for word" % len(rp.KIND_WORDS), not bad, bad)
     block = re.search(r'<section class="step chooser" id="chooser" hidden>(.*?)</section>', hers, re.S).group(1)
     theirs = re.findall(r"<a class=\"kind\" id=\"(\w+)\"><b>(.*?)</b><span>(.*?)</span></a>", block)
-    case("her four cards, in her order, with her words", [(a, html.unescape(b), html.unescape(c)) for a, b, c in theirs] == HER_KINDS, theirs)
+    case("her four cards with her v27 words (the order is her v36's now: Just photos, Behind the scenes, B-roll, Talking to camera)",
+         sorted((a, html.unescape(b), html.unescape(c)) for a, b, c in theirs) == sorted(HER_KINDS), theirs)
     ours = {k: v for k, v in rp.KIND_WORDS.items() if k.startswith("kind_")}
     case("...and every word on them is in our table (both ways)",
-         all(ours["kind_%s_b" % k] == b and ours["kind_%s_s" % k] == c for k, (_i, b, c) in zip(("bts", "photos", "talk", "broll"), HER_KINDS)))
+         all(ours["kind_%s_b" % k] == b and ours["kind_%s_s" % k] == c for k, (_i, b, c) in zip(("photos", "bts", "broll", "talk"), HER_KINDS)))
     kw = re.search(r"const KIND_WORDS = \{(.*?)\n\};", hers, re.S).group(1)
     for k in KINDS:
         m = re.search(r"%s: \{title: '(.*?)', lede: '(.*?)'\}" % k, kw)
@@ -277,13 +279,24 @@ def run_kinds(s):
          "<span class='num'>2</span>Choose your photos</h2><p class='say'>" + html.escape(rp.WORDS["order_say"]) in pg
          and re.search(r"<div class='reelstick' id='reelStick'><div class='reelwrap' id='reelwrap'><div id='reel'></div></div><div class='count' id='count'></div>.*?</div><div class='addph'><button class='btn small' id='addPhotos' type='button'>\+ Add photos</button><span class='tools-say' id='addPhotosSay'>", pg)
          and pg.index("id='addPhotos'") < pg.index("id='allBox'"))
-    # a reel's own kind wins over the address
+    # the kind is saved with the reel; since her v36 (Dec 1) the card she presses wins over the open reel's kind (a
+    # 303 to its own address, with a reel of that kind opened or started: tests/reel_v36_check.py), so a saved
+    # behind-the-scenes reel opened from its own address shows as behind the scenes, and a just-photos address never
+    # shows it as behind the scenes
     code, j = save(s, kit, {"kind": "bts", "footage": True})
     case("the kind is saved with the reel (saved.kind)", code == 200 and (reel_rec(s, kit) or {}).get("saved", {}).get("kind") == "bts", (code, j))
     case("...and the state says it, for the open reel and in its list of reels",
          reel_state(s, kit)["kind"] == "bts" and reel_state(s, kit)["versions"][0].get("kind") == "bts")
-    case("a saved behind-the-scenes reel opened from a just-photos address shows as behind the scenes (ours: the reel's own kind wins)",
-         title_of(page(s, kit, "photos")[1]) == short + " behind the scenes")
+    case("a saved behind-the-scenes reel opened from its own address shows as behind the scenes",
+         title_of(page(s, kit, "bts")[1]) == short + " behind the scenes")
+    kit2 = "2026-10-04 Card wins"                 # a kit of its own, so this part's kit keeps its one reel
+    s.make_kit(kit2)
+    save(s, kit2, {"kind": "bts", "footage": True})
+    code303, _j, _raw, hdrs = s.http("GET", "/reel.html" + s.q(kit2) + "&kind=photos")
+    case("a just-photos address with a behind-the-scenes reel open is never shown as behind the scenes: a 303 to its own address (her v36: the card wins)",
+         code303 == 303 and hdrs.get("Location", "").endswith("&kind=photos"), (code303, hdrs.get("Location")))
+    case("...which opened a NEW just-photos reel beside it, the behind-the-scenes one kept",
+         [(v["id"], v.get("kind")) for v in reel_state(s, kit2)["versions"]] == [("v1", "bts"), ("v2", "photos")] and reel_state(s, kit2)["current"] == "v2", reel_state(s, kit2)["versions"])
     case("refused: a kind the page doesn't know, and a kind that isn't text", save(s, kit, {"kind": "talk"})[0] == 400 and save(s, kit, {"kind": 1})[0] == 400)
     case("B-roll's one style is taken as a style (saved.style), nothing else new is", save(s, kit, {"style": "broll"})[0] == 200 and save(s, kit, {"style": "x"})[0] == 400)
     # a reel from before v27: no kind, by its footage setting
@@ -292,10 +305,11 @@ def run_kinds(s):
     rec["saved"]["footage"] = False
     rec["saved"]["style"] = "first"
     (s.kit(kit) / ".kit" / "reel-page.json").write_text(json.dumps(rec), encoding="utf-8")
-    case("a reel saved before v27 with Just photos opens as just photos", title_of(page(s, kit, "bts")[1]) == short + " reel" and reel_state(s, kit)["kind"] == "photos")
+    case("a reel saved before v27 with Just photos opens as just photos", title_of(page(s, kit, "photos")[1]) == short + " reel" and reel_state(s, kit)["kind"] == "photos")
+    case("...and its behind-the-scenes address is a 303 (the card wins), not a page", s.http("GET", "/reel.html" + s.q(kit2) + "&kind=bts")[0] == 303)
     rec["saved"]["footage"] = True
     (s.kit(kit) / ".kit" / "reel-page.json").write_text(json.dumps(rec), encoding="utf-8")
-    case("...and with footage on, as behind the scenes", title_of(page(s, kit, "photos")[1]) == short + " behind the scenes" and reel_state(s, kit)["kind"] == "bts")
+    case("...and with footage on, as behind the scenes", title_of(page(s, kit, "bts")[1]) == short + " behind the scenes" and reel_state(s, kit)["kind"] == "bts")
     rec["saved"]["footage"] = None
     (s.kit(kit) / ".kit" / "reel-page.json").write_text(json.dumps(rec), encoding="utf-8")
     case("...and with footage never chosen, the address decides, and with no address the chooser",
@@ -700,8 +714,13 @@ def run_page(c, s):
     ver(s, kit, op="new", kind="broll")
     c.open(s.url("/reel.html" + s.q(kit) + "&kind=photos"))
     c.wait_for("window.Reel && window.Reel.state()", 20)
-    case("a B-roll reel opened from a just-photos address shows as B-roll: her title, the footage then the song, then the watch step, nothing else",
-         c.text("#title") == short + " B-roll." and nums(c) == ["step0=1", "step3=2", "watch=3"], nums(c))
+    case("a just-photos address with a B-roll reel open lands on the shoot's just-photos reel (her v36, section 1: the card they press wins): her title, its steps, the first photos reel open",
+         c.text("#title") == short + " reel." and nums(c) == ["step1=1", "step3=2", "stepDirect=3", "step4=4", "watch=5"] and c.js("window.Reel.state().current") == "v1"
+         and c.js("location.search").endswith("kind=photos"), (c.text("#title"), nums(c), c.js("window.Reel.state().current")))
+    c.open(s.url("/reel.html" + s.q(kit) + "&kind=broll"))
+    c.wait_for("window.Reel && window.Reel.state()", 20)
+    case("the B-roll address opens the B-roll reel again: her title, the footage then the song, then the watch step, nothing else",
+         c.text("#title") == short + " B-roll." and nums(c) == ["step0=1", "step3=2", "watch=3"] and c.js("window.Reel.state().current") == "v4", nums(c))
     case("the bar at the bottom still works on it (no clips to count: Make my reel waits)", c.js("document.getElementById('makeBtn').disabled") is True)
     case("no fault on the page", not c.page_errors(), c.page_errors()[:3])
     # + Add photos and Show my new photos, on the just-photos reel

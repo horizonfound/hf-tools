@@ -85,7 +85,7 @@ def run_requests(t, s):
     # ---- the card as the server writes it
     page = rp.chooser_html(name, short, True)
     kinds = re.search(r"<div class='kinds'>(.*?)</div>", page, re.S).group(1)
-    case("the card is third of the four kinds on the chooser", re.findall(r"<a class='kind' id='(k\w+)'", kinds) == ["kBts", "kPhotos", "kTalk", "kBroll"]
+    case("the card is last of the four kinds on the chooser (her v36 order: Just photos, Behind the scenes, B-roll, Talking to camera)", re.findall(r"<a class='kind' id='(k\w+)'", kinds) == ["kPhotos", "kBts", "kBroll", "kTalk"]
          and kinds.count("<a ") == 4, kinds[:300])   # the cards by their own tag: on a PC the B-roll card holds a line of ours (kBrollPc) inside it
     m = re.search(r"<a class='kind' id='kTalk' href='([^']*)'><b>(.*?)</b><span>(.*?)</span></a>", kinds)
     case("it is a plain link with the look of the other kinds (class kind), written on the server", bool(m), kinds[-300:])
@@ -136,12 +136,12 @@ def run_page(t, c, s):
               href: document.getElementById('kTalk').getAttribute('href')};
     })()""")
     a, b, k = look["a"], look["b"], look["t"]
-    case("on the chooser: her four kinds, the card third", look["ids"] == ["kBts", "kPhotos", "kTalk", "kBroll"], look["ids"])
+    case("on the chooser: her four kinds in her v36 order, the card last", look["ids"] == ["kPhotos", "kBts", "kBroll", "kTalk"], look["ids"])
     case("her words on the card", (k["b"], k["s"]) == (HER_B, HER_S), (k["b"], k["s"]))
     same = ("border", "radius", "pad", "bg", "bfont", "sfont", "scol", "bcol", "cursor", "disp")
     case("the card has the look of the others (border, corners, room inside, colours, type)", not [x for x in same if k[x] != b[x]], [(x, k[x], b[x]) for x in same if k[x] != b[x]])
     case("...is a link and is not underlined (her rule)", k["tag"] == "A" and k["deco"] == "none", (k["tag"], k["deco"]))
-    case("...sits in the same row, after them, the same width", k["top"] == b["top"] and k["left"] > b["left"] > a["left"] and abs(k["w"] - b["w"]) <= 1, (a, b, k))
+    case("...sits in the same row, after them, the same width", k["top"] == b["top"] and k["left"] > a["left"] > b["left"] and abs(k["w"] - b["w"]) <= 1, (a, b, k))
     # the reel page's record, if any, is left exactly alone by a press on the card
     before = kept(kit)
     c.clear_errors()

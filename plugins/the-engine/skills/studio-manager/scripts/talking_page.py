@@ -65,6 +65,7 @@ import json
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
@@ -347,6 +348,14 @@ OUR_WORDS = {
                   "her talking page says its folder is open whether or not it opened; this is her reel maker's line"),
     "behind": (reel_page.OUR_WORDS["behind"],
                "the folder can open behind the Claude app; every folder button of the Assistant says so"),
+    # Nicole's v36 (section 12): Use it in a reel › Talking to camera on a vault clip. The video is pointed at, never
+    # copied, so a video on another drive than the vault can't be used this way (the vault's own + Add is the way).
+    "use_cant_link": ("That clip's video couldn't be set as your talking video just now. It has to be on the same drive as your "
+                      "vault; otherwise add it to your vault's Talking folder with Add my video.",
+                      "ours: her practice copy had no way for a vault clip to become the talking video"),
+    # (v36 fix round) the talking record is being written by something else at the very moment of Use it in a reel
+    "use_busy": ("Your talking reel is being saved just now. Go back and press Talking to camera again in a moment.",
+                 "ours: the record's lock was held; before, it said the clip had to be on the same drive"),
     "cant_reach": ("I couldn't reach the Assistant just now. Try again in a moment.",
                    "hers shows the browser's own error words when her server is not there"),
     "not_understood": (arrange.NOT_UNDERSTOOD, "a request her page could never send is refused in plain words"),
@@ -716,7 +725,106 @@ def _get_page(handler, q):
             arrange.start_previews(kit)          # the photos' small copies, made in the background, as the pickers do
     except (Exception, SystemExit) as e:  # noqa: BLE001  (the photos' small copies only; the page still opens)
         arrange.log(f"talking page: the small copies couldn't be started ({e.__class__.__name__})")
+    use = _one(q, "use")
+    if use and reel_page.is_vault_kit(kit) and not reel_page._may_write(handler):
+        return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))     # (fix round) a GET that writes: own links only
+    if use and reel_page.is_vault_kit(kit):
+        # Nicole's v36 (section 12): a vault clip of the photographer talking, from Use it in a reel › Talking to
+        # camera, as the talking video: pointed at (a second name for the shoot's own file), never copied
+        ok, words = use_vault_clip(kit, use)
+        if not ok:
+            return arrange._send_page(handler, arrange_page.plain_page(words))
+        handler.send_response(303)          # the page by its own address, on that video
+        handler.send_header("Location", "/talking.html?kit=" + quote(kit.name))
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return
     arrange._send_page(handler, page_html(kit.name))
+
+
+_USE_LOCK = threading.Lock()      # (v36 fix round) one Use it in a reel at a time on this server: a double click is one
+
+
+def use_vault_clip(kit, use):
+    """A shoot's video, by one of its clips ("<shoot's folder>:<clip id>"), as the vault's talking video (Nicole's
+    v36, section 12: "a clip of the photographer talking to the camera should be usable as the talking video ...
+    point to it, don't copy it"). The whole video (a talking reel is cut from its script, not from the clip's
+    start and end) gets a second name in the vault's Talking folder, a hard link on the same drive (reel_page
+    .hard_link: never over a file, nothing copied); a video already there under that name IS the same file, or the
+    link gets the next free name. Then the open talking reel takes it when it has no video yet, else a new talking
+    reel is started on it (the card she presses wins, as on the reel page). (True, "") or (False, words).
+    (v36 fix round) All of it one press at a time on this server (a double click made two links' worth of trouble
+    and a wrong "same drive" line); the talking record is read BEFORE anything is linked, and a record that can't be
+    read or is busy says so in its own words; the clip's shoot must be in the vault; when the open talking reel is
+    already on that very video nothing new is started (the address loaded again, or pressed twice)."""
+    folder, sep, cid = str(use).rpartition(":")
+    if not sep or not folder or not cid:
+        return False, NOT_UNDERSTOOD
+    why = reel_page.use_clip_words(kit, use)
+    if why:
+        return False, why
+    m, where = reel_page.shoot_clip(folder, cid)
+    if m is None:
+        return False, where
+    with _USE_LOCK:
+        try:
+            rec = TR.load(kit)
+        except TR.Unreadable:
+            return False, TR.TROUBLE
+        except TR.Busy:
+            return False, OUR_WORDS["use_busy"][0]
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            arrange.log(f"talking page: the talking record couldn't be read ({e.__class__.__name__})")
+            return False, TR.TROUBLE
+        talking = kit / TR.TALKING
+        src = Path(where)
+        try:
+            talking.mkdir(exist_ok=True)
+            name = _same_file_in(talking, src)
+            if name is None:
+                base, i = src.name, 2
+                name = base
+                while (talking / name).exists():
+                    name = "%s %d%s" % (src.stem, i, src.suffix)
+                    i += 1
+                if reel_page.hard_link(src, talking / name) is None:
+                    # something else may have put the very same file there a moment ago: look again before saying no
+                    name = _same_file_in(talking, src)
+                    if name is None:
+                        return False, OUR_WORDS["use_cant_link"][0]
+        except OSError:
+            return False, OUR_WORDS["use_cant_link"][0]
+        try:
+            if rec.get("video") == name:
+                return True, ""                  # already the open talking reel's video: nothing new is started
+            if rec.get("video"):
+                code, out = TR.version_op(kit, {"op": "new"})
+                if code != 200:
+                    return False, str((out or {}).get("words") or OUR_WORDS["use_cant_link"][0])
+            TR.use_video(kit, name)
+        except TR.Unreadable:
+            return False, TR.TROUBLE
+        except TR.Busy:
+            return False, OUR_WORDS["use_busy"][0]
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            arrange.log(f"talking page: the vault clip's video couldn't be used ({e.__class__.__name__}: {str(e)[:120]})")
+            return False, TR.TROUBLE
+    return True, ""
+
+
+def _same_file_in(folder, src):
+    """The name in `folder` that is the very same file as `src` (same inode on the same drive), or None. Only read."""
+    want = Path(src).stat()
+    for n in sorted(os.listdir(folder)):
+        if n.startswith("."):
+            continue
+        try:
+            st = (Path(folder) / n).stat()
+        except OSError:
+            continue
+        if (st.st_ino, st.st_dev) == (want.st_ino, want.st_dev):
+            return n
+    return None
 
 
 def _get_state(handler, q):
@@ -1060,7 +1168,8 @@ def page_html(kit_name):
         # (look.crumbs: every link a path of this server, the kit by its folder name, never a path on the disk)
         "<div class='bar'><a class='homelink' id='back' style='display:none' href='/content/" + kq + "/Post%20kit.html'><span aria-hidden='true'>&larr;</span> "
         + e(w["back_kit"]) + "</a>"
-        + look.crumbs(look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
+        + look.crumbs(reel_page.single_trail(kit_name, "talking", what="talk")
+                      or look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
         + brand.bar() + "</div>"
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(w["title"].replace("{short}", short)) + "<em>.</em></h1>"

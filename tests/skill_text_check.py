@@ -1425,9 +1425,9 @@ def check_instructions_v27_lane_a():
     where = " ".join(read(SM / "parts" / "where-things-live.md").split())
     guide = " ".join(read(ROOT / "docs" / "SETUP-GUIDE-PC.md").split())
     parts = {p.name: " ".join(read(p).split()) for p in sorted((SM / "parts").glob("*.md"))}
-    case("the reel skill and arrange.md open the page on the chooser: the door line says pick the kind of reel (Just photos, Behind the scenes, Talking to camera or B-roll)",
-         "Pick the kind of reel you want (Just photos, Behind the scenes, Talking to camera or B-roll)" in reel
-         and arr.count("Pick the kind of reel you want (Just photos, Behind the scenes, Talking to camera or B-roll)") == 1 and "Pick Just photos (or Behind the scenes, with your footage)" in arr
+    case("the reel skill and arrange.md open the page on the chooser: the door line says pick the kind of reel in her v36 order (Just photos, Behind the scenes, B-roll or Talking to camera)",
+         "Pick the kind of reel you want (Just photos, Behind the scenes, B-roll or Talking to camera)" in reel
+         and arr.count("Pick the kind of reel you want (Just photos, Behind the scenes, B-roll or Talking to camera)") == 1 and "Pick Just photos (or Behind the scenes, with your footage)" in arr
          and "Choose Just photos (or add your footage)" not in reel + arr)
     case("arrange.md says the path at the top is the way back (Reels is the chooser), not the old link",
          "The path at the top of every reel page (Home › <shoot> post kit › Reels › B-roll) is the way back: Reels is the chooser" in arr and "goes back to the chooser" not in arr)

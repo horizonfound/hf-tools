@@ -400,6 +400,12 @@ def cmd_scan(kit, every=None, reel=None):
         return stop("this shoot's Footage folder is a link or not a folder, so I don't look in it.")
     coming = []
     vids = reel_page.list_videos(kit, coming, members=False)   # (the vault: the look is of its own videos, not every shoot's)
+    own = reel_page.single_scope(kit, reel)
+    if own is not None:
+        # (v36 fix round) the standing Single posts kit: the look is of THIS single post's videos only, as its reel
+        # page shows them (single_posts.scope), never every single post's
+        vids = [v for v in vids if v["name"] in own["videos"]]
+        coming = [c for c in coming if (c.get("name") if isinstance(c, dict) else str(c)) in own["videos"]]
     if not vids and coming:
         return stop("the only footage is still being copied in. Run the scan again once it's done.")
     if not vids:
