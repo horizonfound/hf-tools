@@ -80,7 +80,7 @@ DESIGN_BRAND_JS = r"""
       .then(function(r){ return r.json(); })
       .then(function(j){
         busy = false;
-        if (j && Array.isArray(j.colors) && D.S) D.S.brand = {colors: j.colors, max: most()};
+        if (j && Array.isArray(j.colors) && D.S) D.S.brand = {colors: j.colors, max: most(), logos: (D.S.brand && D.S.brand.logos) || [], logos_max: D.S.brand && D.S.brand.logos_max};
         if (j && j.ok) say(done, undoColor); else say((j && j.words) || D.WORDS.cantReach);
         draw();
       })
@@ -140,6 +140,131 @@ DESIGN_BRAND_JS = r"""
   var small = $('t-brand');
   if (small) small.addEventListener('click', onClick);
 
+  // ---------- Your logo, beside the brand colors (Nicole's v36, section 10) ----------
+  // Hers, whole: the group, its words, the file made into a PNG on the page, a click putting it on the slide a third
+  // wide, the x and Put it back, the block drawn whole. Ours underneath: the size is sent with the picture (the
+  // Assistant checks the bytes are that PNG), the 2 MB line is the Assistant's, a logo that can't be drawn stops a
+  // save (design_js_paint.py), a logo block has a smallest size of its own, Undo is one step as for any block.
+  var LW = D.WORDS.logo = {
+    // hers
+    label: 'Your logo', none: 'none yet', add: 'Add your logo',
+    addTitle: 'Pick your logo file (a PNG with a see-through background works best). It is kept here, for every shoot.',
+    put: 'Put your logo on this ' + (D.STORY ? 'story' : 'slide'), off: 'Take this logo off your list',
+    saved: 'Saved. It’s here for every shoot. Click it to put it on.', took: 'Taken off your logos.',
+    bad: 'That file isn’t a picture I can use. Try a PNG or JPG of your logo.',
+    hint: 'Your logo. Drag it where you want it, or pull a corner to size it.',
+    full: 'You\'ve saved 6 logos, which is as many as fit. Take one off first.',
+    name: function(k){ return 'Your logo on ' + (D.STORY ? 'story ' : 'slide ') + k; },
+    // ours (drafts for Nicole): a logo file bigger than the Assistant takes, said before it is sent; hers sent it
+    big: 'That logo is over 2 MB even made smaller. Try a simpler file, or a PNG of just the logo.'
+  };
+  var LOGO_SIDE = 1600, LOGO_BYTES = 2 * 1024 * 1024;
+  var lg = D.tools.group('g-logo', '', 'tools-main');
+  if (g.parentNode) g.parentNode.insertBefore(lg, g.nextSibling);         // right after Brand colors (hers)
+  lg.setAttribute('role', 'group'); lg.setAttribute('aria-label', LW.label);
+  var lLabel = el('span', 'lbl', LW.label), lRow = el('span', 'bc-row lg-row'); lRow.id = 'logo-row';
+  var lAdd = el('button', 'tb', '+'); lAdd.type = 'button'; lAdd.id = 'logo-add'; lAdd.title = LW.addTitle; lAdd.setAttribute('aria-label', LW.add);
+  var lFile = el('input', 'bc-pick'); lFile.type = 'file'; lFile.id = 'logo-file'; lFile.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; lFile.tabIndex = -1; lFile.setAttribute('aria-hidden', 'true');
+  lg.appendChild(lLabel); lg.appendChild(lRow); lg.appendChild(lAdd); lg.appendChild(lFile);
+  function logos(){ var b = D.S && D.S.brand; return b && Array.isArray(b.logos) ? b.logos.filter(function(x){ return x && /^lg[0-9a-f]{12}$/.test(String(x.id)) && x.w > 0 && x.h > 0; }) : []; }
+  function logosMost(){ var b = D.S && D.S.brand; return b && b.logos_max > 0 ? b.logos_max : 6; }
+  var lBusy = false;
+  function lSend(body, done, undoId){
+    if (lBusy) return;
+    lBusy = true;
+    fetch('/design-logo', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        lBusy = false;
+        if (j && Array.isArray(j.logos) && D.S) { D.S.brand = D.S.brand || {}; D.S.brand.logos = j.logos; }
+        if (j && j.ok) lSay(done, undoId); else lSay((j && j.words) || D.WORDS.cantReach);
+        lDraw(true);
+      })
+      .catch(function(){ lBusy = false; lSay(D.WORDS.cantReach); });
+  }
+  // the logo's lines share the brand colors' line (one line a press brings, never two)
+  function lSay(text, undoId){
+    say('');
+    if (!text) return;
+    line.title = text; line.appendChild(el('span', '', text));
+    if (undoId) {
+      var b = el('button', 'tb', BW.back); b.type = 'button'; b.id = 'logo-back';
+      b.addEventListener('click', function(){ lSend({back: undoId}, ''); });
+      line.appendChild(document.createTextNode(' ')); line.appendChild(b);
+    }
+  }
+  var lKey = '';
+  function lDraw(force){
+    var key = logos().map(function(x){ return x.id; }).join(',');
+    if (key === lKey && !force) return;
+    lKey = key; lRow.textContent = '';
+    if (!logos().length) { lRow.appendChild(el('span', 'hint', LW.none)); return; }
+    logos().forEach(function(x){
+      var w = el('span', 'bc'), s = el('button', 'bc-sw lg-sw'), im = el('img');
+      s.type = 'button'; s.dataset.logo = x.id; s.title = LW.put; s.setAttribute('aria-label', LW.put);
+      im.alt = ''; im.src = '/design-logo?id=' + encodeURIComponent(x.id); s.appendChild(im); w.appendChild(s);
+      var o = el('button', 'bc-off', '×'); o.type = 'button'; o.dataset.logoOff = x.id; o.title = LW.off; o.setAttribute('aria-label', LW.off);
+      w.appendChild(o); lRow.appendChild(w);
+    });
+  }
+  D.on('render', function(){ lDraw(false); });
+  D.on('adopt', function(){ lKey = ''; });
+  // a click: the logo goes on the slide of the selected thing (else the first in view), centred, about a third wide
+  function putLogo(id){
+    if (!D.st || D.blocked) return;
+    var x = logos().filter(function(l){ return l.id === id; })[0];
+    if (!x) return;
+    if (D.st.blocks.length >= M.RULES.blocks) { lSay(D.WORDS.many); return; }
+    var cur = D.selected(), si = cur ? D.slideOf(cur) : D.firstSlide();
+    var w = M.W * 0.32, h = w * x.h / x.w;
+    if (h > M.H * 0.3) { h = M.H * 0.3; w = h * x.w / x.h; }
+    var b = {id: M.nextId(D.st), type: 'logo', logo: id, x: M.r2(si * M.W + (M.W - w) / 2), y: M.r2((M.H - h) / 2), w: M.r2(w), h: M.r2(h)};
+    lSay('');
+    D.setState(function(st){ return M.merge(st, {blocks: st.blocks.concat([b])}); }, {sel: b.id, adjust: false});
+    D.reveal(b.id);
+  }
+  lRow.addEventListener('click', function(e){
+    var t = e.target.closest ? e.target.closest('button') : null;
+    if (!t) return;
+    if (t.dataset.logoOff) { lSend({remove: t.dataset.logoOff}, LW.took, t.dataset.logoOff); return; }
+    if (t.dataset.logo) putLogo(t.dataset.logo);
+  });
+  lAdd.addEventListener('click', function(){
+    if (!D.st) return;
+    if (logos().length >= logosMost()) { lSay(LW.full); return; }
+    lSay(''); try { lFile.value = ''; lFile.click(); } catch (x) {}
+  });
+  // the file is made into a PNG here (at most 1600 px on its longest side), so any picture works and its see-through
+  // parts stay; the size it was drawn at goes with it, and the Assistant checks the bytes are that PNG
+  function takeFile(f){
+    if (!f) return;
+    var u = URL.createObjectURL(f), im = new Image();
+    im.onload = function(){
+      var nw = im.naturalWidth || 800, nh = im.naturalHeight || 800, r = Math.min(1, LOGO_SIDE / Math.max(nw, nh));
+      var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(nw * r)); c.height = Math.max(1, Math.round(nh * r));
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      var data = ''; try { data = c.toDataURL('image/png'); } catch (x) {}
+      if (!data || data.indexOf('data:image/png;base64,') !== 0) { lSay(LW.bad); return; }
+      if ((data.length - 22) * 3 / 4 > LOGO_BYTES) { lSay(LW.big); return; }
+      lSend({add: data, w: c.width, h: c.height}, LW.saved);
+    };
+    im.onerror = function(){ URL.revokeObjectURL(u); lSay(LW.bad); };
+    im.src = u;
+  }
+  lFile.addEventListener('change', function(){ takeFile(lFile.files && lFile.files[0]); });
+  // the logo on the strip: drawn whole inside its box, never cropped, its see-through parts kept
+  D.blockTypes.logo = {
+    minW: 20, minH: 20,
+    make: function(){ var n = el('div', 'blk logo'), im = el('img'); im.alt = ''; im.draggable = false; n.appendChild(im); return n; },
+    draw: function(node, b){
+      var im = node.querySelector('img'), u = '/design-logo?id=' + encodeURIComponent(b.logo);
+      if (im.getAttribute('src') !== u) im.setAttribute('src', u);
+    }
+  };
+  D.hints.logo = function(){ return LW.hint; };
+  D.logos = {list: logos, put: putLogo, take: takeFile};        // for the tests: what the page knows, and the two presses
+
   addBtn.addEventListener('click', function(){
     if (!D.st) return;
     if (colors().length >= most()) { say(BW.full(most())); return; }
@@ -179,4 +304,9 @@ DESIGN_BRAND_CSS = """
 #brand-line>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #brand-line .tb{flex:none}
 #brand-line:empty{display:none}
+.lg-sw{width:auto!important;min-width:24px;max-width:56px;padding:2px!important;background:repeating-conic-gradient(#e7e4de 0 25%,#fff 0 50%) 50%/10px 10px!important;display:inline-flex;align-items:center;justify-content:center}
+.lg-sw img{height:20px;width:auto;max-width:52px;object-fit:contain;display:block}
+@media(hover:none) and (pointer:coarse){.lg-sw img{height:28px}}
+.blk.logo{background:transparent!important}
+.blk.logo img{position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:contain;pointer-events:none}
 """

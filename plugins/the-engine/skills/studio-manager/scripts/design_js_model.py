@@ -61,9 +61,10 @@ DESIGN_MODEL_JS = r"""
   function r3(v){ return Math.round(v * 1000) / 1000; }
   function r4(v){ return Math.round(v * 10000) / 10000; }
   function isText(b){ return !!b && b.type === 'text'; }
-  function isFrame(b){ return !!b && b.type !== 'text'; }
+  function isLogo(b){ return !!b && b.type === 'logo'; }        // their logo (Nicole's v36): drawn whole, not a photo frame
+  function isFrame(b){ return !!b && b.type !== 'text' && b.type !== 'logo'; }
   function isHole(b){ return isFrame(b) && b.n == null; }        // an empty frame: "Drop a photo"
-  function typeOf(b){ return isText(b) ? 'text' : 'photo'; }
+  function typeOf(b){ return isText(b) ? 'text' : isLogo(b) ? 'logo' : 'photo'; }
   function same(a, b){ return a === b || JSON.stringify(a) === JSON.stringify(b); }
   function copy(v){ return JSON.parse(JSON.stringify(v)); }
   function indexOf(st, id){ for (var i = 0; i < st.blocks.length; i++) { if (st.blocks[i].id === id) return i; } return -1; }
@@ -533,11 +534,12 @@ DESIGN_MODEL_JS = r"""
     var tmin = o && o.textMin > 0 ? o.textMin : RULES.frameMin, changes = {};
     list.forEach(function(b){
       if (b === ref) return;
-      var w = ref.w, h = isText(b) ? b.h : Math.max(RULES.frameMin, ref.w / (b.w / b.h)), p;
+      var w = ref.w, h = isText(b) ? b.h : Math.max(isLogo(b) ? 1 : RULES.frameMin, ref.w / (b.w / b.h)), p;
       if (isText(b)) w = Math.max(tmin, w);
       var c = clampXY(b.x, b.y, w, h, st.slides);
       p = {x: r2(c.x), y: r2(c.y), w: r2(w)};
-      if (!isText(b)) { p.h = r2(h); p.ox = 0.5; p.oy = 0.5; p.zoom = 1; }
+      if (isLogo(b)) p.h = r2(h);                                   // a logo keeps its shape and has no crop
+      else if (!isText(b)) { p.h = r2(h); p.ox = 0.5; p.oy = 0.5; p.zoom = 1; }
       changes[b.id] = p;
     });
     return manyPatch(st, changes);
@@ -690,7 +692,7 @@ DESIGN_MODEL_JS = r"""
   root.DesignModel = {
     W: W, H: H, KIND: KIND, RULES: RULES, useLimits: useLimits,
     crosses: crosses, removeSlide: removeSlide, removeStory: removeSlide, insertSlide: insertSlide, slideGroups: slideGroups, moveGroup: moveGroup,
-    clamp: clamp, r2: r2, isText: isText, isFrame: isFrame, isHole: isHole, typeOf: typeOf, same: same, copy: copy,
+    clamp: clamp, r2: r2, isText: isText, isFrame: isFrame, isLogo: isLogo, isHole: isHole, typeOf: typeOf, same: same, copy: copy,
     indexOf: indexOf, find: find, merge: merge, tidy: tidy, patch: patch, nextId: nextId,
     layoutImg: layoutImg, pan: pan, zoomTo: zoomTo, zoomBy: zoomBy,
     cropFromBlock: cropFromBlock, cropK: cropK, fitLocked: fitLocked, cropMove: cropMove, cropResize: cropResize, cropApply: cropApply,

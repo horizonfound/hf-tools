@@ -256,6 +256,7 @@ COMMIT_WAIT = 60.0                      # seconds the page's Save slides waits f
 LONGEST_ID = "d" + "0" * 13
 LONGEST_TOKEN = "s" + "0" * 13
 
+NOT_FRAMES = ("text", "logo")                           # the kinds of block that are not a photo frame
 ID = re.compile(r"[a-z][a-z0-9]{5,23}")                 # a design or template id, made here
 TOKEN = re.compile(r"[a-z0-9]{8,24}")                   # the name a page gives one press (a save, a new design)
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
@@ -655,6 +656,8 @@ def validate_state(state, on_sheet=None, template=False, kind="carousel"):
                     return None, "long"
         elif kind is None or kind == "photo":
             clean, why = _photo_block(b, slides, on_sheet, template, k)
+        elif kind == "logo":                    # their logo (Nicole's v36, section 10): drawn whole, never a photo frame
+            clean, why = _logo_block(b, slides, k)
         else:
             return None, "block"
         if clean is None:
@@ -667,12 +670,12 @@ def to_template(state):
     """A layout with its photos taken out, for use with any shoot: every frame is empty and back to the
     middle of its crop, "slot" numbers the frames in reading order (left to right, then top to bottom),
     text boxes are kept as they are, the order (which is the stacking) is kept, ids are 1 to N."""
-    frames = [b for b in state["blocks"] if b.get("type") != "text"]
+    frames = [b for b in state["blocks"] if b.get("type") not in NOT_FRAMES]
     slot = {b["id"]: i for i, b in enumerate(sorted(frames, key=lambda b: (b["x"], b["y"])), 1)}
     blocks = []
     for i, b in enumerate(state["blocks"], 1):
         c = dict(b)
-        if b.get("type") != "text":
+        if b.get("type") not in NOT_FRAMES:
             c.update(n=None, ox=0.5, oy=0.5, zoom=1, slot=slot[b["id"]])
         c["id"] = i
         blocks.append(c)
@@ -840,27 +843,30 @@ def _story_text(x, y, w, text=DEFAULT_TEXT, **more):
 
 
 def _story_templates():
-    """Her four story templates (v26, Nov 13), in her order, with her placeholder words, then her three story collages
-    (v27, Nov 17): whole sets of stories, added after the last story like any layout. "My editing queue" holds no photo; the page fills its list from the editing
-    queue when it is added ("fill": "queue", and "list" is the id of the text box the names go in)."""
-    w, h, F, T = KINDS[STORIES]["w"], KINDS[STORIES]["h"], _F, _story_text
+    """The stories designer's whole sets of stories, added at once like a carousel's starters (Nicole's v36, section 11).
+    Hers from v26 (Gallery delivered, now with no words; The full story; Seamless swipe) and four new sets of Dec 1
+    (Collage story, Grid to full, Editorial borders, Sneak peek). Which of them the window OFFERS is _story_starters
+    (Dec 1: Gallery delivered, Seamless swipe and Grid to full are no longer offered; Editorial borders sits in Start
+    with). "My editing queue" is no longer a template at all (hers: "remove my editing queue from the templates"); a set
+    made from it, or from any set no longer offered, is a set like any other and keeps its layout. Its fill code
+    (queue_names, GET /design-queue, the page's fillQueue) stays, unused."""
+    w, h, F = KINDS[STORIES]["w"], KINDS[STORIES]["h"], _F
     cw, ch = (w - 12) / 2, (h - 12) / 2
     four = [F(c * (cw + 12) + 6 * w, r * (ch + 12), cw, ch) for r in range(2) for c in range(2)]
+
+    def grid(k, cols, rows, g=12):
+        gw, gh = (w - (cols - 1) * g) / cols, (h - (rows - 1) * g) / rows
+        return [F(k * w + c * (gw + g), r * (gh + g), gw, gh) for r in range(rows) for c in range(cols)]
+
+    def moved(k, frames):
+        return [F(f["x"] + k * w, f["y"], f["w"], f["h"]) for f in frames]
+
     raw = [
         ("sg-delivered", "Gallery delivered", 4, "#f6f1e7",
          [F(0, 0, w, h),
           F(w, 0, w, 620), F(w, 650, w, 620), F(w, 1300, w, 620),
           F(2 * w + 90, 260, 900, 1150),
-          F(3 * w + 60, 330, 465, 700), F(3 * w + 555, 330, 465, 700)],
-         [T(60, 1180, 960, "Gallery delivery day", size=80),
-          T(190, 1320, 700, "for your client's name", size=56, weight=400),
-          T(w + 240, 300, 600, "A few favorites", size=64),
-          T(2 * w + 140, 1460, 800, "Your full gallery is in your inbox", size=56),
-          T(3 * w + 140, 1120, 800, "Thank you for letting me tell your story", size=60)]),
-        ("sg-queue", QUEUE_TITLE, 1, "#f6f1e7", [],
-         [T(90, 380, 900, QUEUE_TITLE, size=60, look="plain"),
-          T(90, 520, 900, QUEUE_PLACE, size=40, weight=400, lh=1.7, look="plain"),
-          T(90, 1440, 900, QUEUE_CLOSING, size=34, weight=400, italic=True, look="plain")]),
+          F(3 * w + 60, 330, 465, 700), F(3 * w + 555, 330, 465, 700)], []),
         ("sg-full", "The full story", 10, "#f6f1e7",
          [F(0, 0, w, h),
           F(w, 0, w, 950), F(w, 970, w, 950),
@@ -871,32 +877,41 @@ def _story_templates():
          + four +
          [F(7 * w, 0, w, h),
           F(8 * w, 0, 535, h), F(8 * w + 545, 0, 535, h),
-          F(9 * w + 140, 250, 800, 1000)],
-         [T(140, 1300, 800, size=80),
-          T(9 * w + 140, 1340, 800, size=64, look="plain")]),
+          F(9 * w + 140, 250, 800, 1000)], []),
         ("sg-seamless", "Seamless swipe", 6, "#ffffff",
          [F(0, 0, 3 * w, h),
           F(3 * w + 90, 300, 900, 1200),
           F(4 * w, 0, w, h),
           F(5 * w, 0, w, 950), F(5 * w, 970, w, 950)], []),
-        # her three story collages (v27, Nov 17): the carousel's Playful mosaic, Mood board and Overlapping collage,
-        # scaled by her onto one story, her numbers exactly; no words
-        ("sg-mosaic", "Playful mosaic", 1, "#f2efe8",
-         [F(91, 366, 259, 360), F(374, 200, 254, 526), F(650, 250, 231, 231), F(650, 503, 339, 525), F(266, 749, 361, 553),
-          F(650, 1051, 339, 260), F(582, 1335, 408, 385)], []),
-        ("sg-mood", "Mood board", 1, "#dcdad5",
-         [F(94, 360, 324, 567), F(457, 200, 337, 416), F(442, 639, 417, 551), F(40, 927, 383, 668), F(457, 1199, 284, 521),
-          F(796, 995, 244, 537)], []),
-        ("sg-overlap", "Overlapping collage", 1, "#d6d4cc",
-         [F(40, 200, 338, 413), F(410, 200, 335, 413), F(267, 519, 386, 306), F(693, 703, 294, 356), F(185, 828, 731, 596),
-          F(760, 1381, 280, 339)], []),
+        # her four new sets (Dec 1), from her own story layouts; the three collages are STORY_COLLAGES below
+        ("sg-collage-set", "Collage story", 5, "#f2efe8",
+         [F(0, 0, w, h)] + moved(1, STORY_COLLAGES["sg-mosaic"]) + moved(2, STORY_COLLAGES["sg-mood"]) + moved(3, STORY_COLLAGES["sg-overlap"]) + [F(4 * w, 0, w, h)], []),
+        ("sg-grid-full", "Grid to full", 4, "#ffffff",
+         grid(0, 3, 3) + grid(1, 2, 2) + grid(2, 1, 2) + [F(3 * w, 0, w, h)], []),
+        ("sg-borders", "Editorial borders", 5, "#ffffff",
+         [F(k * w + 90, 260, 900, 1400) for k in range(5)], []),
+        ("sg-peek", "Sneak peek", 4, "#e9e1d6",
+         [F(90, 260, 900, 1400), F(w, 0, w, 630), F(w, 645, w, 630), F(w, 1290, w, 630),
+          F(2 * w, 0, w, h), F(3 * w + 60, 330, 465, 700), F(3 * w + 555, 330, 465, 700), F(3 * w + 60, 1060, 960, 560)], []),
     ]
-    out = _layouts(raw, STORIES)
-    for t in out:
-        if t["id"] == "sg-queue":
-            t["fill"] = "queue"
-            t["list"] = next(b["id"] for b in t["template"]["blocks"] if b.get("text") == QUEUE_PLACE)
-    return out
+    return _layouts(raw, STORIES)
+
+
+# her three story collages (v27, Nov 17): the carousel's Playful mosaic, Mood board and Overlapping collage, scaled by
+# her onto one story, her numbers exactly; single stories since v36, and the middle of her Collage story set
+STORY_COLLAGES = {
+    "sg-mosaic": [_F(91, 366, 259, 360), _F(374, 200, 254, 526), _F(650, 250, 231, 231), _F(650, 503, 339, 525), _F(266, 749, 361, 553),
+                  _F(650, 1051, 339, 260), _F(582, 1335, 408, 385)],
+    "sg-mood": [_F(94, 360, 324, 567), _F(457, 200, 337, 416), _F(442, 639, 417, 551), _F(40, 927, 383, 668), _F(457, 1199, 284, 521),
+                _F(796, 995, 244, 537)],
+    "sg-overlap": [_F(40, 200, 338, 413), _F(410, 200, 335, 413), _F(267, 519, 386, 306), _F(693, 703, 294, 356), _F(185, 828, 731, 596),
+                   _F(760, 1381, 280, 339)],
+}
+# the sets the Add stories window no longer offers (Nicole, Dec 1: "it doesn't work", "just not a good template"); a set
+# made from one of them before is a set like any other and keeps its layout
+STORY_SETS_GONE = ("sg-delivered", "sg-seamless", "sg-grid-full")
+# the one set the window shows under Start with, beside Blank story and One photo per story (Nicole, Dec 1)
+STORY_TOP = ("sg-borders",)
 
 
 def queue_names():
@@ -926,30 +941,38 @@ def queue_names():
         return None
 
 
-def _story_starters():
-    """The stories designer's layouts: her four templates (v26) and her three collages (v27) first, then her grids
-    (v19) that cover the whole story, edge to edge, 12 px apart, each one story. "+ Add stories" puts what is picked after the last one."""
-    w, h, g = KINDS[STORIES]["w"], KINDS[STORIES]["h"], 12
-    out = _story_templates()
-    for sid, name, cols, rows in (("sg-1", "One photo", 1, 1), ("sg-2", "Two up", 1, 2), ("sg-3", "Three strips", 1, 3),
+def _story_singles():
+    """The stories designer's SINGLE STORIES (Nicole's v36, section 11): small cards across the top like the carousel's
+    single slides, one story each. One with a border, then her grids (v19), edge to edge, 12 px apart, then her three
+    collages (v27). (Nicole, Dec 1: no "One photo" here; One photo per story already does that.)"""
+    w, h, g, F = KINDS[STORIES]["w"], KINDS[STORIES]["h"], 12, _F
+    raw = [("sg-border1", "One with a border", 1, "#ffffff", [F(90, 260, 900, 1400)], [])]
+    for sid, name, cols, rows in (("sg-2", "Two up", 1, 2), ("sg-3", "Three strips", 1, 3),
                                   ("sg-4", "Four", 2, 2), ("sg-6", "Six", 2, 3), ("sg-9", "Nine", 3, 3), ("sg-12", "Twelve", 3, 4)):
         cw, ch = (w - (cols - 1) * g) / cols, (h - (rows - 1) * g) / rows
-        blocks = []
-        for r in range(rows):
-            for c in range(cols):
-                blocks.append({"id": len(blocks) + 1, "n": None, "x": c * (cw + g), "y": r * (ch + g), "w": cw, "h": ch,
-                               "ox": 0.5, "oy": 0.5, "zoom": 1, "slot": len(blocks) + 1})
-        clean, _ = validate_state({"slides": 1, "bg": "#ffffff", "blocks": blocks}, template=True, kind=STORIES)
-        if clean is not None:
-            out.append({"id": sid, "name": name, "template": clean})
-    return out
+        raw.append((sid, name, 1, "#ffffff", [F(c * (cw + g), r * (ch + g), cw, ch) for r in range(rows) for c in range(cols)], []))
+    raw += [
+        ("sg-mosaic", "Playful mosaic", 1, "#f2efe8", list(STORY_COLLAGES["sg-mosaic"]), []),
+        ("sg-mood", "Mood board", 1, "#dcdad5", list(STORY_COLLAGES["sg-mood"]), []),
+        ("sg-overlap", "Overlapping collage", 1, "#d6d4cc", list(STORY_COLLAGES["sg-overlap"]), []),
+    ]
+    return _layouts(raw, STORIES)
+
+
+def _story_starters():
+    """The stories designer's starter templates: whole sets only (the single stories are their own row). The sets no
+    longer offered (STORY_SETS_GONE) are left out; Editorial borders is among them here and the page draws it under
+    Start with (STORY_TOP)."""
+    return [t for t in _story_templates() if t["id"] not in STORY_SETS_GONE]
 
 
 STORY_STARTERS = _story_starters()
 KINDS[CAROUSEL]["starters"] = STARTERS
 KINDS[STORIES]["starters"] = STORY_STARTERS
 KINDS[CAROUSEL]["singles"] = SINGLES
-KINDS[STORIES]["singles"] = []          # hers: a story's layouts are its single stories already
+KINDS[STORIES]["singles"] = _story_singles()   # her single stories (v36), like the carousel's single slides
+KINDS[STORIES]["top"] = list(STORY_TOP)          # the set shown under Start with
+KINDS[CAROUSEL]["top"] = []
 
 
 # ---------- where a kit's designs are ----------
@@ -1251,8 +1274,8 @@ def new_design(kit, state=None, name=None, token=None, copy=None, kind=CAROUSEL,
       token  the name the page gave this press: the same token again gives the same design back, so a press
              whose answer was lost does not leave two
     Stories come in sets (Nicole's v26): each "+ New set of stories" is a design of its own, like a carousel's."""
-    rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
-    if not rows or not stamp:
+    rows, stamp = _rows_or_empty(kit)
+    if stamp is None:
         return 404, {"ok": False, "words": kit_ready.words(kit)}
     deep = too_deep(kit, kind)              # a PC only: nothing is written into a kit too deep for it
     if deep:
@@ -1344,8 +1367,8 @@ def save_from_page(body):
         return 400, {"ok": False, "why": "design", "words": NOT_UNDERSTOOD}
     if not isinstance(page, str) or not arrange.PAGE_ID.fullmatch(page) or type(base) is not int or base < 0:
         return 400, {"ok": False, "why": "page", "words": NOT_UNDERSTOOD}
-    rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
-    if not rows or not stamp:
+    rows, stamp = _rows_or_empty(kit)
+    if stamp is None:
         return 404, {"ok": False, "words": kit_ready.words(kit)}
     deep = too_deep(kit, kind)              # a PC only
     if deep:
@@ -1591,6 +1614,16 @@ def rename_template(tid, name, kind=CAROUSEL):
                      "templates": _templates_for_page(ts)}
 
 
+def _write_brand(d):
+    """brand.json written whole, with the version before kept beside it (brand.prev.json), as every record is."""
+    try:
+        if BRAND.is_file():
+            arrange.write_whole(BRAND.with_name("brand.prev.json"), _read_json(BRAND) or {})
+    except (OSError, ValueError):
+        pass
+    arrange.write_whole(BRAND, d)
+
+
 def load_brand():
     """The brand colors, in the order they were saved."""
     d = _read_json(BRAND) or {}
@@ -1622,8 +1655,155 @@ def change_brand(add=None, remove=None):
         else:
             return 200, {"ok": True, "colors": colors}
         d.update(v=1, colors=colors, removed=removed, updated=now_iso())
-        arrange.write_whole(BRAND, d)
+        _write_brand(d)
         return 200, {"ok": True, "colors": colors}
+
+
+# ---------- their logo (Nicole's v36, section 10): kept once, for every shoot, beside the brand colors ----------
+# The page turns the file they picked (PNG, JPG, WebP or SVG) into a PNG of at most LOGO_SIDE px on its longest side
+# and sends it with its size; the Assistant checks the bytes ARE a PNG of exactly that size, no bigger than LOGO_BYTES,
+# before anything is written, names the file itself, never writes over one, and lists it in brand.json under "logos".
+# The x on the page takes a logo off the list; the file stays, the entry is kept under "logos_removed", and Put it
+# back puts it back. A logo on a slide is a block {"type": "logo", "logo": "<id>", x, y, w, h}: drawn whole inside its
+# box, never cropped, see-through parts kept; not a photo frame, so Fill, the pick and a template's frames leave it be.
+LOGOS = HOME / "brand-logos"
+LOGO_MAX = 6                            # hers: up to 6
+LOGO_SIDE = 1600                        # hers: the page's resize, the longest side
+LOGO_BYTES = 2 * 1024 * 1024            # ours: 2 MB after the page's resize (hers took up to 8 MB posts)
+LOGO_CAP = LOGO_BYTES * 4 // 3 + 4096   # the POST that carries it (the PNG as base64, and the size)
+LOGO_MIN = 20                           # the smallest a logo block may be, each way (hers)
+LOGO_ID = re.compile(r"lg[0-9a-f]{12}")
+LOGO_OUR_WORDS = {
+    # ours (drafts for Nicole): hers had one line for every refusal ("That file isn't a picture I can use...")
+    "big": "That logo is over 2 MB even made smaller. Try a simpler file, or a PNG of just the logo.",      # the 2 MB cap, said plainly
+    "size": "That picture didn't arrive whole. Try adding your logo again.",                                 # the bytes are not the PNG the page said
+}
+LOGO_FULL = "You've saved 6 logos, which is as many as fit. Take one off first."          # hers
+LOGO_BAD = "That file isn't a picture I can use. Try a PNG or JPG of your logo."          # hers
+
+
+def _png_whole(raw):
+    """(w, h) when raw is a whole PNG (the signature, an IHDR first, every chunk in place, IEND last), else None."""
+    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", raw[16:24])
+    if not (0 < w <= LOGO_SIDE and 0 < h <= LOGO_SIDE):
+        return None
+    at, last = 8, b""
+    while at + 12 <= len(raw):
+        n = struct.unpack(">I", raw[at:at + 4])[0]
+        last = raw[at + 4:at + 8]
+        at += 12 + n
+    return (w, h) if at == len(raw) and last == b"IEND" else None
+
+
+def load_logos():
+    """Their logos, in the order they were saved: [{id, w, h}], only ones whose file is here."""
+    d = _read_json(BRAND) or {}
+    out = []
+    for x in d.get("logos") if isinstance(d.get("logos"), list) else []:
+        if not (isinstance(x, dict) and isinstance(x.get("id"), str) and LOGO_ID.fullmatch(x["id"])):
+            continue
+        w, h = x.get("w"), x.get("h")
+        if type(w) is int and type(h) is int and w > 0 and h > 0 and (LOGOS / (x["id"] + ".png")).is_file():
+            out.append({"id": x["id"], "w": w, "h": h})
+    return out[:LOGO_MAX]
+
+
+def change_logo(add=None, remove=None, back=None, w=None, h=None):
+    """Keep a new logo (a PNG as a data address, with the size the page drew it at), take one off the list (the
+    file stays; its entry goes under "logos_removed"), or put one back. Returns (status, answer). Nothing is ever
+    written over; a name is only ever made here."""
+    import base64
+    import secrets
+    with arrange.locked(HOME / "brand.lock"):
+        d = _read_json(BRAND) or {}
+        logos = [x for x in (d.get("logos") if isinstance(d.get("logos"), list) else []) if isinstance(x, dict)]
+        gone = [x for x in (d.get("logos_removed") if isinstance(d.get("logos_removed"), list) else []) if isinstance(x, dict)]
+        if add is not None:
+            if len(load_logos()) >= LOGO_MAX:
+                return 409, {"ok": False, "why": "full", "words": LOGO_FULL, "logos": load_logos()}
+            head = "data:image/png;base64,"
+            if not isinstance(add, str) or not add.startswith(head):
+                return 400, {"ok": False, "why": "bad", "words": LOGO_BAD, "logos": load_logos()}
+            if len(add) > LOGO_CAP:
+                return 413, {"ok": False, "why": "big", "words": LOGO_OUR_WORDS["big"], "logos": load_logos()}
+            try:
+                raw = base64.b64decode(add[len(head):], validate=True)
+            except (ValueError, TypeError):
+                return 400, {"ok": False, "why": "bad", "words": LOGO_BAD, "logos": load_logos()}
+            if len(raw) > LOGO_BYTES:
+                return 413, {"ok": False, "why": "big", "words": LOGO_OUR_WORDS["big"], "logos": load_logos()}
+            size = _png_whole(raw)
+            if size is None:
+                return 400, {"ok": False, "why": "bad", "words": LOGO_BAD, "logos": load_logos()}
+            if type(w) is not int or type(h) is not int or (w, h) != size:
+                return 400, {"ok": False, "why": "size", "words": LOGO_OUR_WORDS["size"], "logos": load_logos()}
+            arrange.make_folder(LOGOS)
+            lid = "lg" + secrets.token_hex(6)
+            while (LOGOS / (lid + ".png")).exists() or any(x.get("id") == lid for x in logos + gone):
+                lid = "lg" + secrets.token_hex(6)
+            tmp = LOGOS / f".{lid}.{os.getpid()}.tmp"
+            try:
+                tmp.write_bytes(raw)
+                this_computer.replace(tmp, LOGOS / (lid + ".png"))
+            except BaseException:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            logos.append({"id": lid, "w": size[0], "h": size[1], "at": now_iso()})
+        elif isinstance(remove, str) and LOGO_ID.fullmatch(remove):
+            if not any(x.get("id") == remove for x in logos):
+                return 200, {"ok": True, "logos": load_logos()}           # already off the list: nothing to write
+            gone = (gone + [dict(x, removed=now_iso()) for x in logos if x.get("id") == remove])[-50:]
+            logos = [x for x in logos if x.get("id") != remove]
+        elif isinstance(back, str) and LOGO_ID.fullmatch(back):
+            again = [x for x in gone if x.get("id") == back][-1:]
+            if not again or any(x.get("id") == back for x in logos):
+                return 200, {"ok": True, "logos": load_logos()}
+            if len(load_logos()) >= LOGO_MAX:
+                return 409, {"ok": False, "why": "full", "words": LOGO_FULL, "logos": load_logos()}
+            logos.append({k: v for k, v in again[0].items() if k != "removed"})
+            gone = [x for x in gone if x.get("id") != back]
+        else:
+            return 400, {"ok": False, "why": "logo", "words": NOT_UNDERSTOOD, "logos": load_logos()}
+        d.update(v=1, logos=logos, logos_removed=gone, updated=now_iso())
+        _write_brand(d)
+    return 200, {"ok": True, "logos": load_logos()}
+
+
+def _logo_block(b, slides, k=None):
+    """A logo on the strip: its id (the shape of one, never a path; whether the file is here is the page's to
+    find out when it draws it, so a design never becomes unreadable because a logo file went), its box."""
+    k = k or KINDS[CAROUSEL]
+    lid = b.get("logo")
+    if not (isinstance(lid, str) and LOGO_ID.fullmatch(lid)):
+        return None, "logo"
+    x, y = _num(b.get("x"), -XY_MAX, XY_MAX), _num(b.get("y"), -XY_MAX, XY_MAX)
+    w, h = _num(b.get("w"), LOGO_MIN, slides * k["w"]), _num(b.get("h"), LOGO_MIN, k["h"])
+    if None in (x, y, w, h) or not _on_strip(x, y, w, h, slides, k):
+        return None, "frame"
+    return {"id": b["id"], "type": "logo", "logo": lid, "x": x, "y": y, "w": w, "h": h}, None
+
+
+def _get_logo(handler, q):
+    """A logo's picture, by its id only."""
+    lid = _one(q, "id") or ""
+    p = LOGOS / (lid + ".png")
+    if not LOGO_ID.fullmatch(lid) or not p.is_file():
+        return handler.send_error(404)
+    raw = p.read_bytes()
+    if _png_whole(raw) is None:
+        return handler.send_error(404)
+    handler.send_response(200)
+    handler.send_header("Content-Type", "image/png")
+    handler.send_header("Content-Length", str(len(raw)))
+    handler.send_header("Cache-Control", "private, max-age=86400")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.end_headers()
+    handler.wfile.write(raw)
 
 
 def load_yours():
@@ -2488,15 +2668,62 @@ def story_handle():
     return h if re.fullmatch(r"[A-Za-z0-9._]{1,30}", h) else STORY_HANDLE_FALLBACK
 
 
+def _standing(kit):
+    """The standing Single posts kit (v35): the ONE kit allowed an empty numbered list (Lane L's library_page.is_standing;
+    until the join, single_posts' own mark). Never raises."""
+    try:
+        try:
+            import library_page
+            return bool(library_page.is_standing(Path(kit).name))
+        except ImportError:
+            import single_posts
+            return bool(single_posts.is_standing_name(Path(kit).name))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def _waits_for_library(kit):
+    """The standing Single posts kit with no photo on its list yet (Nicole's v36, section 13): a single post started from
+    "Choose from your library" opens its designer empty, with "From your library" under the tray, so here an empty list
+    is not a stop. Every other kit is exactly as it was."""
+    try:
+        return _standing(kit) and (Path(kit) / ".kit" / "sheet.json").is_file()
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _empty_state(kit):
+    """What arrange.state_for_page would say for a list with no photo on it, for the standing Single posts kit only
+    (_waits_for_library); None for every other kit, as before."""
+    if arrange.sheet_rows(kit) or not _waits_for_library(kit):
+        return None
+    stamp = arrange.sheet_stamp(kit)
+    if not stamp:
+        return None
+    rec = kit_mod.load_rec(kit)
+    return {"ok": True, "name": rec.get("name") or Path(kit).name, "piece": "carousel", "stamp": stamp, "rev": 0, "total": 0,
+            "photos": [], "first": {"nums": [], "marks": []}, "now": {"nums": [], "marks": []}, "previews": {"made": 0, "of": 0},
+            "kit_page": kit_mod.rec_path(kit).is_file()}
+
+
+def _rows_or_empty(kit):
+    """(rows, stamp) when the designer may go on: a list with photos on it, or the standing kit's empty one."""
+    rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
+    if (not rows and not _waits_for_library(kit)) or not stamp:
+        return None, None
+    return rows, stamp
+
+
 def state_for_page(kit, want=None, kind=CAROUSEL):
     """Everything the designer page draws from, in one answer. No path and no file name is in it. None when
     the shoot's numbered list can't be read right now. The first visit to a shoot with no design makes one
     (stories: one empty white set). want: the design (or the set of stories) to open; the newest when it is not there."""
-    st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else None
+    empty_ok = _waits_for_library(kit)
+    st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else _empty_state(kit)
     if st is None:
         return None
     rows, stamp = arrange.sheet_rows(kit), arrange.sheet_stamp(kit)
-    if not rows or stamp != st["stamp"]:
+    if (not rows and not empty_ok) or stamp != st["stamp"]:
         return None                     # the list was re-made between two looks: the page asks again
     if kit_mod.load_rec(kit).get("singles") is True and count_designs(kit, kind) == 0:
         return None                     # the standing Single posts kit: a design is only ever a single post's, never made by a visit
@@ -2518,7 +2745,8 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
         "design": _design_for_page(kit, d, kind), "fell_back": fell_back,
         "designs": _design_list(kit, designs, d["id"], kind),
         "templates": _templates_for_page(list_templates(kind)), "starters": K(kind)["starters"], "singles": K(kind)["singles"],
-        "brand": {"colors": load_brand(), "max": BRAND_MAX},
+        "top": list(K(kind)["top"]),            # v36: the starter sets the window shows under Start with (a story's Editorial borders)
+        "brand": {"colors": load_brand(), "max": BRAND_MAX, "logos": load_logos(), "logos_max": LOGO_MAX},
         "fonts": fonts_for_page(kind), "shoots": shoots_for_page(kit), "limits": limits_for(kind),
         "blank": blank_story() if story else {"slides": DEFAULT_SLIDES, "bg": kit_bg(rec), "blocks": []},
         "text": dict(STORY_TEXT, text=DEFAULT_TEXT) if story else {"text": DEFAULT_TEXT, "font": DEFAULT_FONT},
@@ -2540,6 +2768,7 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
         if own is not None:
             out["photos"] = [x for x in out["photos"] if x.get("n") in own["photos"]]
             out["designs"] = [x for x in out["designs"] if x.get("id") == d["id"]]      # one single post, one design
+            out["total"] = len(out["photos"])       # the tray's "All N photos" counts this post's own (her fault, v35: it said every single post's)
     return out
 
 
@@ -2573,10 +2802,10 @@ def _get_page(handler, q):
     # Nicole's v32: a kit with photos and no numbered list yet gets its list made here and now, and the designer
     # opens (her "Getting your photos ready…" while it does); never "say make posts from this shoot"
     cross = (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
-    instead = kit_ready.page_instead(kit, design_page.plain_page, cross_site=cross)
+    instead = kit_ready.page_instead(kit, design_page.plain_page, cross_site=cross, opens_without=_waits_for_library(kit))
     if instead is not None:
         return _send_page(handler, instead)
-    st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else None
+    st = arrange.state_for_page(kit, "carousel") if arrange.sheet_rows(kit) else _empty_state(kit)
     if st is None:
         return _send_page(handler, design_page.plain_page(kit_ready.words(kit, start=False)))
     to_make = any(not x["have"] and not x["missing"] for x in st["photos"])
@@ -2668,9 +2897,9 @@ def _get_queue(handler):
     arrange._send_json(handler, {"ok": True, "names": names[:QUEUE_NAMES], "count": len(names)})
 
 
-GET_PATHS = ("/design.html", "/design-state", "/design-font-file", "/design-preview", "/design-queue")
+GET_PATHS = ("/design.html", "/design-state", "/design-font-file", "/design-preview", "/design-queue", "/design-logo")
 POST_PATHS = ("/design", "/design-new", "/design-template", "/design-brand", "/design-font", "/design-slide", "/design-commit", "/design-photos",
-              "/design-preview", "/design-asked")
+              "/design-preview", "/design-asked", "/design-logo")
 
 
 def handle_get(handler, path, query):
@@ -2691,6 +2920,8 @@ def handle_get(handler, path, query):
             return _get_font(handler, q)
         if path == "/design-preview":
             return _get_preview(handler, q)
+        if path == "/design-logo":
+            return _get_logo(handler, q)
         if path == "/design-queue":
             # the names of their clients' shoots: for the Assistant's own page only, never another website's ask
             if (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
@@ -2700,7 +2931,7 @@ def handle_get(handler, path, query):
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
-            if path in ("/design-font-file", "/design-preview"):
+            if path in ("/design-font-file", "/design-preview", "/design-logo"):
                 handler.send_error(404)
             elif path.endswith(".html"):
                 import design_page
@@ -2780,7 +3011,7 @@ def _post_photos(body):
     if kind_ok(body.get("kind")) is None:
         return 400, {"ok": False, "why": "kind", "words": NOT_UNDERSTOOD}
     before = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
-    if not before:
+    if not before and not _waits_for_library(kit):
         return 404, {"ok": False, "words": kit_ready.words(kit)}
     relisted = False
     try:
@@ -2790,7 +3021,7 @@ def _post_photos(body):
         arrange.log(f"design photos: the Photos folder couldn't be compared with the list: {e.__class__.__name__}: {str(e)[:160]}")
     after = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
     stamp = arrange.sheet_stamp(kit)
-    if not after or not stamp:
+    if (not after and not _waits_for_library(kit)) or not stamp:
         return 404, {"ok": False, "words": kit_ready.words(kit)}
     added = sorted(n for n in after if n not in before)
     kept = all(after.get(n) == name for n, name in before.items())
@@ -3099,7 +3330,7 @@ def handle_post(handler, path, query):
         if path not in POST_PATHS:
             return handler.send_error(404)
         body = _json_body(handler, path, POST_CAP if path in ("/design", "/design-new", "/design-template")
-                          else COMMIT_CAP if path == "/design-commit" else SMALL_CAP)
+                          else COMMIT_CAP if path == "/design-commit" else LOGO_CAP if path == "/design-logo" else SMALL_CAP)
         if body is None:
             return None
         kind = kind_ok(body.get("kind")) or CAROUSEL
@@ -3111,6 +3342,8 @@ def handle_post(handler, path, query):
             code, out = _post_template(body)
         elif path == "/design-brand":
             code, out = _post_brand(body)
+        elif path == "/design-logo":
+            code, out = change_logo(add=body.get("add"), remove=body.get("remove"), back=body.get("back"), w=body.get("w"), h=body.get("h"))
         elif path == "/design-font":
             code, out = add_font(body.get("add"))
         elif path == "/design-asked":
@@ -3175,7 +3408,7 @@ OPEN_THEIRS_STORIES = "THEIRS: this shoot's stories were already here. They are 
 def _frames_in_order(state):
     """A layout's photo frames in the order they are filled: by slot, then left to right, then top to bottom (the
     page's own order, DesignPlan.holes; on a carousel that is slide by slide, since the slides lie left to right)."""
-    fr = [b for b in state["blocks"] if b.get("type") != "text"]
+    fr = [b for b in state["blocks"] if b.get("type") not in NOT_FRAMES]
     return sorted(fr, key=lambda b: (b.get("slot") or 0, b["x"], b["y"], b["id"]))
 
 
@@ -3481,8 +3714,8 @@ def cmd_show(kit, kind=CAROUSEL):
         say("  No designs yet. (design.py open makes the first one.)" if kind == CAROUSEL
             else "  No stories yet. (design.py open --kind stories makes them.)")
     for d in designs:
-        frames = [b for b in d["state"]["blocks"] if b.get("type") != "text"]
-        texts = len(d["state"]["blocks"]) - len(frames)
+        frames = [b for b in d["state"]["blocks"] if b.get("type") not in NOT_FRAMES]
+        texts = sum(1 for b in d["state"]["blocks"] if b.get("type") == "text")
         say(f"  {d['id']}  \"{d['name']}\"  {d['state']['slides']} {KW(kind, 'slides')}, {len(frames)} photo frame{'s' if len(frames) != 1 else ''}"
             f" ({sum(1 for b in frames if b.get('n') is None)} empty), {texts} text box{'es' if texts != 1 else ''}; changed {d.get('updated')}, counter {d['rev']}")
         if d.get("ask"):

@@ -49,7 +49,7 @@ DESIGN_PLAN_JS = r"""
   function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
   function copy(v){ return JSON.parse(JSON.stringify(v)); }
   function isText(b){ return !!b && b.type === 'text'; }
-  function isFrame(b){ return !!b && b.type !== 'text'; }
+  function isFrame(b){ return !!b && b.type !== 'text' && b.type !== 'logo'; }      // a logo (v36) is never filled
   function isHole(b){ return isFrame(b) && b.n == null; }
 
   // ---- filling frames ----

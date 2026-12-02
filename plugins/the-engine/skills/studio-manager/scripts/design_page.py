@@ -376,7 +376,7 @@ def _shell(title, body_attrs, inner, scripts="", crumbs=""):
     back = arrange_page.BACK_HOME.replace("<a class='homelink'", "<a class='homelink' hidden", 1) if crumbs else arrange_page.BACK_HOME
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
+            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + getattr(look, "SEARCH_MAG", "") + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
             "<body class='designer'" + body_attrs + ">"
             "<div class='wrap'><div class='bar'>" + back + crumbs + brand.bar()
             + inner + scripts + "</body></html>")
@@ -410,6 +410,20 @@ def single_part():
     return ("<style>body[data-single] #designs-btn,body[data-single] #dup-design,body[data-single] #new-set,"
             "body[data-single] #kindnav,body[data-single]:not([data-kind='stories']) #new-design{display:none!important}</style>"
             "<script>" + new_kit_box_js.script().replace("</script", "<\\/script") + "</script>")
+
+
+def _library_part(kit_name, kind):
+    """A single post's designer (Nicole's v36, section 13; Lane L's library_page.section_html): the "From your library"
+    section under the photo tray, every shoot as a fold, to tick and add to this post; the photos then join the end of
+    the tray with no reload (Designer.takePhotos). Whatever goes wrong, the page is as it was without it."""
+    try:
+        import library_page
+    except ImportError:
+        return ""
+    try:
+        return library_page.section_html(kit_name, "photos", "stories" if kind == "stories" else "carousel") or ""
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 def page_html(kit_name, kind="carousel", vault=False):
@@ -491,6 +505,8 @@ def page_html(kit_name, kind="carousel", vault=False):
         "</div>"
         + "<p class='hint' id='trayhint'>" + html.escape(U(TRAY_HINT)) + "</p>"
         "<div class='thumbs' id='thumbs'></div></section>"
+        # a single post's "From your library", under the tray (v36, section 13; Lane L's section, whole)
+        + (_library_part(kit_name, kind) if single else "") +
         # The bar at the bottom of the window. Every line Save slides says, its two questions' buttons, and
         # "Open folder" with the answer it brings, are here, beside the button that was pressed.
         # The bar is pinned to the bottom and grows upward, so the three buttons that are always there never

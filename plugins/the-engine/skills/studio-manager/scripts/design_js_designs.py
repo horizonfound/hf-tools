@@ -112,7 +112,7 @@ DESIGN_DESIGNS_JS = r"""
     galleryTitle: 'Add stories',
     // hers: what the window says depends on whether anything is on the stories yet
     gallerySub: function(){ return D.st && D.st.blocks.length ? 'Pick what to add. It goes after your last story, and nothing you made is replaced.' : 'Pick how your first story starts. You can add more any time.'; },
-    secFresh: 'Start with', secStarters: 'Layouts', use: 'Add',
+    secFresh: 'Start with', secStarters: 'Starter templates', secSingles: 'Single stories', use: 'Add',   // hers (v36): like the carousel's
     blank: 'Blank story', blankSub: function(){ return 'An empty white story'; },
     onePer: 'One photo per story', slidesSub: stories,
     // sets of stories (hers, v26): the name box, My story sets and + New set of stories, like a carousel's designs
@@ -508,7 +508,6 @@ DESIGN_DESIGNS_JS = r"""
   // hers: Start fresh, Single slides (a carousel's only), Your templates, Starter templates
   var ADDING = false;       // the window is adding to this carousel (+ Add slides), not starting a new design
   [['fresh', DW.secFresh], ['singles', DW.secSingles], ['mine', DW.secMine], ['starters', DW.secStarters]].forEach(function(x){
-    if (STORY && x[0] === 'singles') return;
     sheet.appendChild(el('div', 'dz-sec', x[1]));
     var g = el('div', 'dz-grid' + (x[0] === 'singles' ? ' dz-ones' : '')); g.id = 'gallery-' + x[0];
     sheet.appendChild(g);
@@ -536,7 +535,7 @@ DESIGN_DESIGNS_JS = r"""
     // fills its card's width (hers, v22: "it has a gap"): the card is on the page by now, so its width is known.
     var dpr = Math.min(2, window.devicePixelRatio || 1), room = o.one ? 0 : pic.clientWidth;
     var s = o.one ? Math.min(120 / M.H, 96 / M.W) : P.cardScale(layout.slides, Math.max(256, room), STORY ? 170 : 96);
-    if (STORY) pic.style.height = '170px';
+    if (STORY && !o.one) pic.style.height = '170px';
     var w = Math.max(1, Math.round(layout.slides * M.W * s)), h = Math.max(1, Math.round(M.H * s));
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     cv.style.width = w + 'px'; cv.style.height = h + 'px';
@@ -661,12 +660,17 @@ DESIGN_DESIGNS_JS = r"""
         return {stamp: S.stamp, state: P.fromTemplate(t.template, tick.checked, S.photos, S.carousel)};
       }, o);
     };
+    // hers (v36): the sets the Assistant names under "top" (a story's Editorial borders) sit in Start with, after One
+    // photo per story, not with the starters
+    var TOP = {};
+    (S.top || []).forEach(function(id){ TOP[id] = 1; });
+    (S.starters || []).forEach(function(t){ if (t && TOP[t.id]) tpl(secs.fresh, t, ''); });
     if (secs.singles) (S.singles || []).forEach(function(t){ tpl(secs.singles, t, '', {one: true}); });
     if (!(S.templates || []).length) secs.mine.appendChild(el('p', 'hint', DW.noneYet));
     (S.templates || []).forEach(function(t){
       tpl(secs.mine, t, typeof t.from === 'string' ? t.from : '', {rename: function(v){ return renameTemplate(t, v); }});
     });
-    (S.starters || []).forEach(function(t){ tpl(secs.starters, t, ''); });
+    (S.starters || []).forEach(function(t){ if (!(t && TOP[t.id])) tpl(secs.starters, t, ''); });
   }
   function closeGallery(){ D.modals.close(gallery); }
   // adding: true from "+ Add slides". With nothing on the design yet it is "+ New design" (hers).
