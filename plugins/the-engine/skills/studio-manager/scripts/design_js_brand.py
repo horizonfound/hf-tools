@@ -193,7 +193,7 @@ DESIGN_BRAND_JS = r"""
       line.appendChild(document.createTextNode(' ')); line.appendChild(b);
     }
   }
-  var lKey = '';
+  var lKey = null;                                    // null: never drawn (so 'none yet' is drawn on the first render)
   function lDraw(force){
     var key = logos().map(function(x){ return x.id; }).join(',');
     if (key === lKey && !force) return;
@@ -208,7 +208,7 @@ DESIGN_BRAND_JS = r"""
     });
   }
   D.on('render', function(){ lDraw(false); });
-  D.on('adopt', function(){ lKey = ''; });
+  D.on('adopt', function(){ lKey = null; });
   // a click: the logo goes on the slide of the selected thing (else the first in view), centred, about a third wide
   function putLogo(id){
     if (!D.st || D.blocked) return;

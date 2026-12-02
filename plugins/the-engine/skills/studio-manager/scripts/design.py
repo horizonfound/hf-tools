@@ -149,6 +149,7 @@ import random
 import re
 import socket
 import struct
+import zlib
 import subprocess
 import sys
 import threading
@@ -1692,7 +1693,10 @@ def _png_whole(raw):
     at, last = 8, b""
     while at + 12 <= len(raw):
         n = struct.unpack(">I", raw[at:at + 4])[0]
-        last = raw[at + 4:at + 8]
+        kind, data, crc = raw[at + 4:at + 8], raw[at + 8:at + 8 + n], raw[at + 8 + n:at + 12 + n]
+        if len(crc) != 4 or struct.unpack(">I", crc)[0] != (zlib.crc32(kind + data) & 0xffffffff):
+            return None                                     # a damaged chunk: not a picture to keep
+        last = kind
         at += 12 + n
     return (w, h) if at == len(raw) and last == b"IEND" else None
 
@@ -1800,7 +1804,7 @@ def _get_logo(handler, q):
     handler.send_response(200)
     handler.send_header("Content-Type", "image/png")
     handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Cache-Control", "private, max-age=86400")
+    handler.send_header("Cache-Control", "no-cache")      # asked again each time it is drawn: a file that went is then seen to be gone
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.end_headers()
     handler.wfile.write(raw)
