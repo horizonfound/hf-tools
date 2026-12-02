@@ -643,7 +643,7 @@ def check_v27_page(case, work):
              [(b["x"], b["y"], b["w"], b["h"]) for b in fr][:3])
         case(f"v27 page: {name}: every frame lies inside the story", all(0 <= b["x"] and 0 <= b["y"] and b["x"] + b["w"] <= SW and b["y"] + b["h"] <= SH for b in fr))
         case(f"v27 page: {name} is a layout a story may hold (checked like any design)", design.validate_state(tp, template=True, kind="stories")[0] == tp)
-    ov = [b for b in st[6]["template"]["blocks"]]
+    ov = [b for b in sg[-1]["template"]["blocks"]]          # Overlapping collage (v36: the last single story)
     case("v27 page: Overlapping collage: its frames really overlap (the kind of layout the designer takes since the carousel's collages)",
          any(a["x"] < c["x"] + c["w"] and c["x"] < a["x"] + a["w"] and a["y"] < c["y"] + c["h"] and c["y"] < a["y"] + a["h"] for a in ov for c in ov if a is not c))
     case("v27 page: the carousel's starters and single slides are as they were (eleven and eight, none of a story's)",
@@ -918,7 +918,10 @@ def check_v27_page(case, work):
     case("v27 page: her page's three collage rows are this file's table, number for number",
          all(hers_sg.get(i) == (n, s, b, [tuple(f) for f in fr]) for i, n, s, b, fr in HERS_COLLAGES), {i: hers_sg.get(i) for i, *_ in HERS_COLLAGES})
     order = re.findall(r"\{ id: '(sg-[a-z0-9]+)'", her)
-    case("v27 page: her page's fourteen story layouts, in her order, are exactly ours: her four, the three collages, her seven grids", order == [x["id"] for x in st], order)
+    offered = [x["id"] for x in st] + [x["id"] for x in design.KINDS["stories"]["singles"]]
+    out_v36 = set(design.STORY_SETS_GONE) | {"sg-queue", "sg-1"}       # v36 took these out of the window (her Dec 1 order); One photo is One photo per story
+    case("v27 page (as v36 has it): her v27 page's fourteen story layouts are each still offered, or one her v36 took out of the window (Gallery delivered, My editing queue, Seamless swipe, One photo)",
+         len(order) == 14 and all(i in offered or i in out_v36 for i in order) and {i for i in order if i not in out_v36} == {"sg-full", "sg-mosaic", "sg-mood", "sg-overlap", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12"}, order)
     her_open = re.findall(r"`([^`]*folder[^`]*)`", her[her.find("openSavedBtn').onclick"):her.find("openSavedBtn').onclick") + 900])
     case("v27 page: her Open folder answers are template strings for the kind's folder and the Save button's name, and ours say the same with the two filled in",
          her_open == ["Your ${sub} folder is open in Finder.", "There's no ${sub} folder yet. Press ${$('save').textContent} first and it's made for you."], her_open)

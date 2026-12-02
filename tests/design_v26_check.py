@@ -325,6 +325,13 @@ def check_v26_page(case, work):
     case("v26 page: the note is never part of a layout (a layout with an ask comes back without it)",
          "ask" not in design.validate_state({"slides": 1, "bg": "#ffffff", "blocks": [], "ask": "hello"}, kind="stories")[0])
     # ---- the rule scripts by themselves ----
+    # (v36: My editing queue is no longer a layout the Assistant offers; its fill code on the page stays, unused, so it
+    # is still tried here on her v26 queue story, made from her table above as the Assistant made it before v36)
+    qt = next(t for t in HERS_TEMPLATES if t[0] == "sg-queue")
+    qblocks = [dict(ST_DEFAULT, **dict(more, id=i + 1, type="text", text=words, x=x, y=y, w=w,
+                                       h=round(more.get("size", 72) * more.get("lh", 1.3), 1)))
+               for i, (x, y, w, words, more) in enumerate(qt[5])]
+    q = {"template": {"slides": qt[2], "bg": qt[3], "blocks": qblocks}, "list": 2}
     js = work / "v26-rules.js"
     js.write_text("var MODEL_SRC = " + json.dumps(src["DESIGN_MODEL_JS"]) + ";\nvar PLAN_SRC = " + json.dumps(src["DESIGN_PLAN_JS"]) + ";\nvar STORY_LIMITS = "
                   + json.dumps(design.limits_for("stories")) + ";\nvar QUEUE_TPL = " + json.dumps(q["template"]) + ";\nvar QUEUE_LIST = " + json.dumps(q["list"])
@@ -586,6 +593,7 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
         code, o = run(env, "design.py", "story-fill", kit_name, "--photos", "2,4,6", "--design", C)
         case("v26 server: story-fill twice on a set that had no frames: the second run is SAME (not a refusal), and the set is byte for byte as the first left it",
              code == 0 and "SAME:" in o and (sdesigns / f"{C}.json").read_bytes() == cbytes, (code, o[-300:]))
+        import design                       # (on SCRIPTS since the kit's check above, under this test's own STUDIO_HOME)
         seam = json.loads(json.dumps(next(x for x in design._story_templates() if x["id"] == "sg-seamless")["template"]))     # (v36: no longer offered in the window; still a layout)
         code, out = J(post(P, "/design-new", {"kit": kit_name, "kind": "stories", "token": "v26newset00004", "stamp": STAMP, "state": seam}))
         SM = out and out.get("design", {}).get("id")
