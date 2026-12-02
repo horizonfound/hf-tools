@@ -1202,8 +1202,8 @@ def check_empty_others(s, ids, sid):
         case("the %s address, with a B-roll reel open, starts a %s reel and sends the page there (303), never the \"isn't ready\" page" % (kind, kind),
              code == 303 and OLD_NOT_READY not in html_mod.unescape(raw.decode("utf-8", "replace")) and (s.state() or {}).get("kind") == kind, (code, (s.state() or {}).get("kind")))
     case("...two reels more, each of its kind", len(s.record().get("versions") or []) == n_before + 2
-         and [x.get("kind") for x in (s.record().get("versions") or [])[-2:]] == ["photos", "bts"], s.record().get("versions"))
-    code, j = s.post("/reel-version", {"kit": "My vault", "op": "switch", "to": next(x["id"] for x in s.record()["versions"] if x.get("name") == "Clips only")})
+         and [x.get("kind") for x in (s.state().get("versions") or [])[-2:]] == ["photos", "bts"], s.state().get("versions"))
+    code, j = s.post("/reel-version", {"kit": "My vault", "op": "switch", "id": next(x["id"] for x in s.record()["versions"] if x.get("name") == "Clips only")})
     case("(set up: back to the B-roll reel, Clips only)", code == 200 and (j or {}).get("ok") and j.get("kind") == "broll", (code, j))
     g = s.get("/reel-vault-photos?kit=" + VQ)[1]
     case("what the photos step searches: nothing yet, and it answers", bool(g) and g.get("ok") is True and g.get("photos") == [] and g.get("shoots") == [], g)

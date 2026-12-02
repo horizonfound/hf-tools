@@ -170,7 +170,8 @@ def run_words(s):
     case("every word of ours for the chooser and the kinds (%d lines) is in her v27 reel page or UPDATE-v27.md, word for word" % len(rp.KIND_WORDS), not bad, bad)
     block = re.search(r'<section class="step chooser" id="chooser" hidden>(.*?)</section>', hers, re.S).group(1)
     theirs = re.findall(r"<a class=\"kind\" id=\"(\w+)\"><b>(.*?)</b><span>(.*?)</span></a>", block)
-    case("her four cards, in her order, with her words", [(a, html.unescape(b), html.unescape(c)) for a, b, c in theirs] == HER_KINDS, theirs)
+    case("her four cards with her v27 words (the order is her v36's now: Just photos, Behind the scenes, B-roll, Talking to camera)",
+         sorted((a, html.unescape(b), html.unescape(c)) for a, b, c in theirs) == sorted(HER_KINDS), theirs)
     ours = {k: v for k, v in rp.KIND_WORDS.items() if k.startswith("kind_")}
     case("...and every word on them is in our table (both ways)",
          all(ours["kind_%s_b" % k] == b and ours["kind_%s_s" % k] == c for k, (_i, b, c) in zip(("photos", "bts", "broll", "talk"), HER_KINDS)))
