@@ -830,7 +830,9 @@ def check_empty(c, w):
          and c.text("#first p").startswith("When your editing is done, start here.") and texts(c, "#first .step i") == ["1", "2"] and c.text("#firstBtn") == "+ Make my first post kit"
          and texts(c, "#first .step b") == ["Add your finished photos and videos.", "Name it and press Make my post kit."])
     case("... and the search, the count, the grid and See archived are not", all(c.js("document.querySelector(%s).offsetParent === null" % json.dumps(s)) for s in (".tools", "#grid", ".archived")))
-    case("... no My vault row with nothing in it; the Single posts row is there with its + spot", c.js("document.getElementById('vault').hidden") and c.count("#spIms .plus") == 1)
+    # (v36 fix round: her section 13 puts both cards above the shoots, so Your library is there for someone brand new too)
+    case("... the Your library card is there with nothing in it (its + spot), and the Single posts row with its + spot",
+         not c.js("document.getElementById('vault').hidden") and c.count("#vIms .plus") == 1 and c.count("#spIms .plus") == 1)
     c.js("window.__box = []; window.open_new_kit_box = function(o){ window.__box.push(o); };")
     c.click("#firstBtn")
     time.sleep(0.3)

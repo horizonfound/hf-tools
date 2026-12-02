@@ -153,7 +153,7 @@ def check_browser(c, s):
     c.js("open_new_kit_box({mode: 'single', only: 'reel', onBack: () => { window.__back = 1; }})")
     c.wait_for("document.getElementById('nkbPop').classList.contains('on')", 10)
     b = c.js(BOX)
-    case("a box opened for the reels only: the four reel kinds, not carousel or stories, nothing picked yet", b["four"] and not b["two"] and b["kinds"] == ["photos", "bts", "talking", "broll"] and b["on"] == [], (b["kinds"], b["on"]))
+    case("a box opened for the reels only: the four reel kinds in her section 2 order (v36 fix round), not carousel or stories, nothing picked yet", b["four"] and not b["two"] and b["kinds"] == ["photos", "bts", "broll", "talking"] and b["on"] == [], (b["kinds"], b["on"]))
     case("Back shows when a page asked for it (← Back)", b["back"] and b["backText"].endswith("Back"), (b["back"], b["backText"]))
     c.click("#nkbBack")
     c.wait_for("!document.getElementById('nkbPop').classList.contains('on')", 10)

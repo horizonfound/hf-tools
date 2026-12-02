@@ -429,8 +429,12 @@ def chrome_checks(w, work, rec1):
         c.click("#spBtn")
         c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
         # (v36) her New single post box: 1 · What do you want to make? and 2 · Add your photos and videos
+        try:
+            c.wait_for("document.getElementById('nkbPop').innerText.toLowerCase().indexOf('what do you want to make?') >= 0", 10)
+        except Exception:  # noqa: BLE001  (said by the check below)
+            pass
         _sp = c.js("document.getElementById('nkbPop').innerText")
-        check("+ New single post opens it as her New single post box (v36)", "What do you want to make?" in _sp and "Choose from your library" in _sp)
+        check("+ New single post opens it as her New single post box (v36)", "what do you want to make?" in _sp.lower() and "choose from your library" in _sp.lower(), _sp[:400])   # innerText follows the box's capitals (text-transform)
         c.key("Escape")
         c.js("document.querySelector('#single b').click()")
         c.wait_for("location.pathname === '/single-posts'", 10)

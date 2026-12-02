@@ -533,6 +533,10 @@ def check_routes(s):
     V, P, arrange = mods()
     v = s.vault()
     n = s.n_pt("e.jpg")
+    # (v36 fix round) the vault's own reel page and designer are opened below for the script they carry; they lead to
+    # Your library since v36 (posting_queue.vault_piece_to_library, held by tests/v36_fix_check.py), so the tests'
+    # switch keeps them here
+    s.env = dict(s.env, STUDIO_VAULT_PIECES_FOR_TESTS="1")
     s.start()
     try:
         def post(path, body, origin=None):
@@ -678,7 +682,7 @@ def check_browser(s):
     arrange.make_previews(v)
     # (v36 fix round) the vault's own reel page and designer below are the v35 pages, which lead to Your library since
     # v36 (posting_queue.vault_piece_to_library); the tests' switch keeps them for this check, as vault_page_check has
-    s.env = dict(s.env, STUDIO_VAULT_EVERY_FOR_TESTS="1")
+    s.env = dict(s.env, STUDIO_VAULT_EVERY_FOR_TESTS="1", STUDIO_VAULT_PIECES_FOR_TESTS="1")
     s.start()
     url = lambda path: "http://127.0.0.1:%d%s" % (s.port, path)  # noqa: E731
     try:

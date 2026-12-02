@@ -356,7 +356,8 @@ def check_browser(c, w, d):
             c.desktop((900, 700))
             time.sleep(0.8)
             again = c.js("[...document.querySelectorAll('#tiles .tl img')].map(i => [i.style.objectPosition, i.style.transform])")
-            case("... and her framing holds when the window changes size", again == [[want(n)["pos"], want(n)["tf"]] for n in HERS[1:]], again)
+            case("... and her framing holds when the window changes size (the tiles in the page's order, each with its own photo's framing)",
+                 again == [[want(named[w])["pos"], want(named[w])["tf"]] for w in ["Post kits", "Reels", "Carousels", "Stories"]], again)
             c.desktop((1440, 900))
             w.queue()
     # their own kits: no samples at all

@@ -742,7 +742,7 @@ def check_page(c, s, mods, v_bts, kit, post1):
     case("+ Add photos is there", c.count("#vpAdd") == 1)
     # the single post's line to copy
     ok, where = _SP.open_post(post1["id"])          # as the Single posts page opens a post: its reel made the open one
-    case("the Single posts page opens the Just photos post on its own page", ok and where.endswith("&kind=photos"), where)
+    case("the Single posts page opens the Just photos post on its own page (its reel named in the address, v36 fix round)", ok and where.endswith("&kind=photos&reel=" + post1["reel"]), where)
     c.open(s.url(where))
     c.wait_for("window.Reel && window.Reel.state() && document.getElementById('photoPaste').textContent.length > 0", 40)
     line = c.text("#photoPaste")

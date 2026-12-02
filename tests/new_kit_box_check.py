@@ -616,9 +616,12 @@ def check_instructions(w):
     case("where-things-live.md names what the box and Single posts keep", all(x in where for x in ("~/.studio/box/", "box-adds.json", "box-adds.prev.json", ".kit/box-run", "single-posts.json", '"singles": true', "single-covers"))
          and B.LOG_NAME == "box-adds.json" and B.RUN_MARK == "box-run" and SP.RECORD == "single-posts.json" and SP.MARK == "singles" and SP.COVERS == "single-covers")
     rows = [ln for ln in (sm / "SKILL.md").read_text(encoding="utf-8").splitlines() if ln.startswith("|") and ("new_kit_box.py" in ln)]
-    case("the core's table has a row for Single posts and a row for the box, each sending to photos-in.md's own section", len(rows) == 2
-         and any('"Single posts"' in r and "`parts/photos-in.md`" in r for r in rows) and any('"+ New post kit: adding photos is like Lightroom"' in r for r in rows), rows)
-    case("hello.md describes the Create box as it is now", "Single post**" in hello and "`new_kit_box.py`" in hello)
+    # (v36 fix round: + Build a new post kit's row sends to the box's section too, and "make a single post" names
+    # new_kit_box.py single beside post-kit.md's section, so four rows name new_kit_box.py)
+    case("the core's table has a row for Single posts and a row for the box, each sending to photos-in.md's own section", len(rows) == 4
+         and sum("`parts/photos-in.md`" in r for r in rows) == 3 and any('"Single posts"' in r and "`parts/photos-in.md`" in r for r in rows) and any('"+ New post kit: adding photos is like Lightroom"' in r for r in rows), rows)
+    case("hello.md describes the Create box as it is now (v36: + New single post opens the box, no Just one video question)",
+         "**+ New single post**" in hello and "`new_kit_box.py`" in hello and "Single post** asks" not in hello)
 
 
 # ---------------------------------------------------------------- Single posts
@@ -919,7 +922,7 @@ def check_browser(c, w, src):
          s["title"] == "New single post" and s["lede"] == "" and s["drop"] == "Drag in your own"
          and s["files"] == "Choose photos" and s["folder"] is False and s["tip"] == "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again." and not s["nameRow"] and s["makeRow"], s)
     case("... What do you want to make? the reel page's four kinds, then Carousel and Stories; no \"single post\" choice",
-         s["kinds"] == ["Just photos", "Behind the scenes", "Talking to camera", "B-roll", "Carousel", "Stories"]
+         s["kinds"] == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera", "Carousel", "Stories"]   # her section 2 order (v36 fix round)
          and c.js("document.getElementById('nkbMakeLab').textContent + '|' + document.getElementById('nkbReelLab').textContent + '|' + document.getElementById('nkbOrLab').textContent") == "1 · What do you want to make?|A reel|Or", s["kinds"])
     case("... four across, then two", c.js("(() => { const b = [...document.querySelectorAll('#nkbMakes button')].map(x => Math.round(x.getBoundingClientRect().top)); return b[0] === b[1] && b[1] === b[2] && b[2] === b[3] && b[4] === b[5] && b[4] > b[0]; })()"))
     c.click("#nkbMakes button[data-m='bts']")
