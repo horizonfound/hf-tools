@@ -119,22 +119,51 @@ def check_words(w):
     # worked()
     k = w.content / B
     age(w, B, 5)                              # its small copies were made a moment ago
-    newest = k / ".kit" / "late.json"
-    newest.write_text("{}", encoding="utf-8")
+    newest = k / ".kit" / "reel-page.json"               # a save of the reel page: real work
+    had_reel = newest.exists()
+    if not had_reel:
+        newest.write_text("{}", encoding="utf-8")
     t1 = time.time() - 3600
     os.utime(str(newest), (t1, t1))
-    (k / ".kit" / "deep").mkdir(exist_ok=True)
-    deep = k / ".kit" / "deep" / "deeper.json"            # a file one folder down counts too (a design, a reel): older here
+    (k / ".kit" / "designs").mkdir(exist_ok=True)
+    deep = k / ".kit" / "designs" / "zz-test.json"        # a design's record, one folder down, counts too: older here
     deep.write_text("{}", encoding="utf-8")
     t2 = time.time() - 2 * 86400
-    for f in (deep, k / ".kit" / "deep"):
-        os.utime(str(f), (t2, t2))
+    os.utime(str(deep), (t2, t2))
     got = create_dialog.worked(B)          # by the kit folder's NAME, as /make-list calls it
-    case("create_dialog.worked(): the newest change in the kit's hidden folder, one folder down, as whole seconds",
+    case("create_dialog.worked(): the newest change to the kit's saved records (a reel page, a design one folder down), as whole seconds",
          isinstance(got, int) and abs(got - int(t1)) <= 1, (got, int(t1)))
+    # fix round, Dec 2: what merely OPENING a kit writes doesn't count (the small copies, the search tags and their job,
+    # the reel page's watch step, the picker's bookkeeping, the photo list, a design's preview picture, a lock)
+    opened = [k / ".kit" / "photo-words-job.lock", k / ".kit" / "photo-words.json", k / ".kit" / "arrange.json",
+              k / ".kit" / "sheet.json", k / ".kit" / "design.lock", k / ".kit" / "designs" / "zz-test.preview.jpg"]
+    made_dirs = [k / ".kit" / "previews", k / ".kit" / "reel-preview"]
+    kept = {}
+    for d in made_dirs:
+        d.mkdir(exist_ok=True)
+        f = d / "zz-opened.jpg"
+        f.write_bytes(b"x")
+        opened.append(f)
+    for f in opened:
+        if f.exists() and f.name not in ("zz-opened.jpg", "zz-test.preview.jpg"):
+            kept[f] = f.read_bytes()
+        else:
+            f.write_bytes(b"{}")
+    now = time.time()
+    for f in opened + made_dirs:
+        os.utime(str(f), (now, now))
+    got2 = create_dialog.worked(B)
+    case("...a kit only OPENED (small copies, search tags and their job, the watch step, the picker's bookkeeping, the photo list, a design preview, a lock) doesn't move up",
+         abs(got2 - int(t1)) <= 1, (got2, int(t1), int(now)))
     case("...a name that is no post kit, or a path: 0, never an error", create_dialog.worked("Nowhere Land") == 0 and create_dialog.worked(str(w.work / "Exports")) == 0)
-    newest.unlink()
-    shutil.rmtree(str(k / ".kit" / "deep"))
+    for f in opened:
+        if f in kept:
+            f.write_bytes(kept[f])
+        elif f.exists():
+            f.unlink()
+    if not had_reel:
+        newest.unlink()
+    deep.unlink()
     lst = create_dialog.listing()
     kits = {x["folder"]: x for x in lst["kits"]}
     case("/make-list's kits each carry \"worked\" (an int), and no path", all(isinstance(x.get("worked"), int) for x in lst["kits"])
@@ -272,7 +301,62 @@ def check_back(c, w):
         c.key("Escape")
         c.wait_for("document.getElementById('mk').hidden", 5)
         time.sleep(0.2)
+    # fix round, Dec 2: × on the box (its onClose) with the window still closed drops the window's entry too
+    cd.open_box(c, "reel")
+    c.click("#mkNew")
+    c.wait_for("!!window.__box", 5)
+    case("Build a new post kit: the window steps aside and its entry is still there under the box",
+         c.js("document.getElementById('mk').hidden && !!(history.state && history.state.mk)") is True)
+    c.js("window.__box.onClose()")
+    time.sleep(0.5)
+    case("...× on the box (onClose): the window's entry goes too, so the next Back leaves home (no dead press)",
+         c.js("document.getElementById('mk').hidden && !(history.state && history.state.mk)") is True, c.js("JSON.stringify(history.state)"))
+    c.js("window.__box = null")
+    # the one test for the box: only NewKitBox.open (version 12's name), no open_new_kit_box
+    c.js("window.open_new_kit_box = undefined; window.NewKitBox = {open: o => { window.__box = o; }};")
+    cd.open_box(c, "carousel")
+    case("with only NewKitBox.open on the page, Create a carousel still offers Create a single post, with the box's words, and no older single-post rows",
+         c.js("!document.getElementById('mkOne').hidden && document.querySelector('#mkOne b').textContent === %s && !document.getElementById('mkSingles')" % json.dumps(SINGLE)) is True)
+    c.click("#mkOne")
+    c.wait_for("!!window.__box", 5)
+    case("...and the press opens that box, with kind carousel", c.js("window.__box && window.__box.mode === 'single' && window.__box.kind === 'carousel'") is True)
+    c.js("window.__box = null")
+    c.js("history.state && history.state.mk && history.back()")
+    time.sleep(0.4)
     case("no page errors through all of it", not c.page_errors(), c.page_errors()[:3])
+
+
+def check_leave(c, w):
+    """Fix round, Dec 2 (section 18): leaving home through a post kit row takes the window's history entry with it,
+    so Back from the next page lands on home with the window closed, and the Back after that leaves home."""
+    c.open(w.url("/posting.html"))
+    time.sleep(0.5)
+    c.open(w.url("/home"))
+    cd.ready(c)
+    cd.open_box(c, "carousel")
+    c.wait_for("document.querySelectorAll('#mkL a.mkr').length >= 1", 10)
+    href = c.js("document.querySelector('#mkL a.mkr').getAttribute('href')")
+    c.click("#mkL a.mkr")
+    c.wait_for("location.pathname !== '/home'", 15)
+    case("a post kit row opens its page (%s)" % href, c.js("location.pathname + location.search") == href, c.js("location.href"))
+    c.js("history.back()")
+    c.wait_for("location.pathname === '/home'", 15)
+    time.sleep(0.8)
+    case("Back from that page: home, the window closed, no window entry left", c.js("document.getElementById('mk').hidden && !(history.state && history.state.mk)") is True,
+         c.js("JSON.stringify(history.state)"))
+    c.js("history.back()")
+    c.wait_for("location.pathname !== '/home'", 15)
+    case("...and the next Back leaves home (no dead press)", c.js("location.pathname") == "/posting.html", c.js("location.pathname"))
+    # coming back to home on a window entry left by some other way out (a page loaded again on it): the entry goes
+    c.open(w.url("/home"))
+    cd.ready(c)
+    c.js("history.pushState({mk: 1}, ''); location.reload()")
+    time.sleep(1.5)
+    c.wait_for("location.pathname === '/home' && !!document.getElementById('mk')", 15)
+    time.sleep(0.8)
+    case("home loaded again on a window entry with the window closed: the entry is dropped", c.js("!(history.state && history.state.mk)") is True,
+         c.js("JSON.stringify(history.state)"))
+    case("no page errors", not c.page_errors(), c.page_errors()[:3])
 
 
 def main():
@@ -310,6 +394,7 @@ def main():
                 group("the Create window", check_window, c, w)
                 group("the six post kits worked on last, and the search", check_recent, c, w)
                 group("Back, and the box's onBack, only and kind", check_back, c, w)
+                group("Back after leaving through a post kit row", check_leave, c, w)
     finally:
         w.stop()
         chrome_drive.stop_all()

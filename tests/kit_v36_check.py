@@ -133,6 +133,11 @@ def check_page(s, k):
          and not any(b in low2 for b in BAD_WORDS) and saved.count("class='stepno'") == 4, (code, [b for b in BAD_WORDS if b in low2]))
     case("the older record's words are still on the disk, untouched by the page", s.piece("reel").get("hooks") == HOOKS)
     case("no path in the page", str(s.work) not in p.raw and ".kit/" not in p.raw)
+    # fix round, Dec 2 (section 3, hers in kit.py): the "copy this into the chat" line for fuller photo descriptions
+    # (the Mac's "laughing or a kiss" line, the PC's line) is drawn hidden for good; the search-ready line stays
+    case("section 3: the line to copy into the chat (#pwMore) is there only hidden for good (display:none!important); 'Getting your photos ready' stays",
+         re.search(r"<div\b[^>]*\bid='pwMore'[^>]*display:none!important", p.raw) is not None and "id='pwGetting'" in p.raw,
+         re.findall(r"<div\b[^>]*\bid='pwMore'[^>]*>", p.raw))
 
 
 def main():

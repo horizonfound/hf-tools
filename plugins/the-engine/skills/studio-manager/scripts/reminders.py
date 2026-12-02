@@ -707,7 +707,10 @@ class CalendarFiles:
         """Write the post's calendar file; its id. keep_notes: the same notes as last time (kept in state.json);
         None when there is no live file of ours to move."""
         st = self._state()
-        uid = steady_uid(piece_id)
+        # The event's id stays the one it was made under when that file is ours (fix round, Dec 2): a post whose id
+        # moved (bring_older.follow_queue, a brought reel's post) keeps its one event, so their calendar app sees a
+        # change to it and never a second event beside it. A new post (no uid, or one we never made) gets its steady id.
+        uid = uid if uid and isinstance(st.get(uid), dict) else steady_uid(piece_id)
         if keep_notes:
             was = st.get(uid)
             if not isinstance(was, dict) or was.get("cancelled") or not isinstance(was.get("notes"), str):

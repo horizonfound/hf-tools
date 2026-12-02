@@ -55,7 +55,8 @@ A post's panel on the page (Nicole's v20 and v21): a click on an upcoming post i
 that post's row: the photo the post shows in the grid (a strip to pick from) and its reminder. (Copy caption, Copy
 my hook and Open my words were there until v36: Nicole, Dec 1, "We're no longer doing captions at all".) All of it
 on this one server:
-    GET  /posting/panel?id=<piece>                    the photos to pick from (panel_for; "words" is always null since v36)
+    GET  /posting/panel?id=<piece>                    the photos to pick from (panel_for; "words" is always null since v36;
+                                                      "reach" says the post's kit can be reached, which draws the reminder row)
     POST /posting {action: "cover", id, rel}          the pick: rel is "Photos/<file>" or "Carousel/<file>" of that
                                                       piece's own kit (cover_file); the piece keeps "cover" and a
                                                       new thumbnail (the earlier one is left where it is)
@@ -1067,10 +1068,14 @@ def panel_for(pid):
     x = next((y for y in p.get("pieces", []) if isinstance(y, dict) and y.get("id") == pid), None)
     if x is None or x.get("status") != "green" or not panel_role(x):
         return None
-    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None}   # words: always None since v36 (no captions)
+    # words: always None since v36 (no captions). reach: the post's kit can be reached right now (fix round, Dec 2):
+    # the row with "Set a reminder to post" is drawn on that, never on how many photos the strip has, so a kit with
+    # no numbered photos (a B-roll reel, a video-only single post) still offers its reminder, as it did before v36.
+    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None, "reach": False}
     kit = piece_kit(x)
     if kit is None:
         return out
+    out["reach"] = True
     try:
         out["choices"], need = panel_choices(x, kit)
         if need and not arrange.cant_make(kit, arrange.sheet_rows(kit)):
@@ -1618,12 +1623,7 @@ const PW={reel_line:'Pick the photo your reel shows in your grid. When you post 
  preview:'That was a preview. Nothing changed.'};   // ?try=posted (v28)
 const KINDW={reel:'reel',carousel:'carousel',single:'single post'};
 function mkel(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-function copyText(t,what){   // the old way first: the Claude app's pane refuses navigator.clipboard, and honors this from a click
- let ok=false;const a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';document.body.appendChild(a);
- try{a.select();a.setSelectionRange(0,t.length);ok=document.execCommand('copy')}catch(e){ok=false}a.remove();
- const said=()=>say(PW.copied.replace('{what}',what));
- if(ok){said();return}
- try{navigator.clipboard.writeText(t).then(said,()=>say('Could not copy that. Tell the Assistant instead.'))}catch(e){say('Could not copy that. Tell the Assistant instead.')}}
+// (copyText, the Copy caption / Copy my hook press, went with them in v36: nothing on this page copies any more)
 function closePick(){PICK=null;MORE=null;PSEQ++;PEL.hidden=true;PEL.textContent='';delete PEL.dataset.id;delete PEL.dataset.posted;document.querySelectorAll('.tile.picking').forEach(z=>z.classList.remove('picking'))}
 // Posted or not (Nicole's v27): a grey switch on the post itself, beside Done. Posted takes it out of the queue and into the
 // feed; back to Not posted puts it back in line, ready to post. Built as text (never her innerHTML), aria-checked said plainly.
@@ -1660,7 +1660,7 @@ function openPick(id,again){
   if(seq!==PSEQ||PICK!==id)return;      // closed, or another post's panel opened, while this was on its way
   drawPick(x,P&&P.ok?P:{choices:[],cover:null,words:null},fresh)})}
 function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
- drawWords(el,x,P.words,(P.choices||[]).length>0);
+ drawWords(el,x,P.words,!!P.reach);
  const ps=el.querySelector('.ps'),warn=el.querySelector('.warn'),was=ps.querySelector('.strip'),at=was?was.scrollLeft:0;ps.textContent='';warn.textContent='';
  const newStrip=()=>{const st=mkel('div','strip');ps.appendChild(st);return st};
  if(!C.length){newStrip().appendChild(mkel('p','empty',PW.cant));return}

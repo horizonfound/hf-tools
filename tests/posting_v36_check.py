@@ -79,9 +79,33 @@ def ready(s):
     return g["reel"], g["carousel"]
 
 
+EMPTY = "2026-10-02 Empty Broll"
+GONE = "2026-10-03 Gone Away"
+
+
+def add_no_photo_posts(s, pq, rid):
+    """Fix round, Dec 2: two more green reel posts beside the kit's own. One on a kit that IS there with no photos to
+    pick from (an empty Photos folder: a B-roll reel, a video-only single post); one on a kit that is not there (its
+    drive unplugged). Written straight into the scratch queue, copied from the kit's own reel post."""
+    d = pq.load()
+    src = next(x for x in d["pieces"] if x.get("id") == rid)
+    content = Path(src["kit"]).parent
+    k = content / EMPTY
+    (k / "Photos").mkdir(parents=True, exist_ok=True)
+    (k / ".kit").mkdir(exist_ok=True)
+    (k / ".kit" / "kit.json").write_text(json.dumps({"name": "Empty Broll", "folder": EMPTY, "date": "2026-10-02"}), encoding="utf-8")
+    for name, short, day in ((EMPTY, "empty-broll", "2026-12-20"), (GONE, "gone-away", "2026-12-21")):
+        x = {k2: v for k2, v in src.items() if k2 not in ("thumb", "cover", "event_uid", "event_sig", "event_cal", "remind_on", "remind_time")}
+        x.update(id="kit:%s-reel" % short, kit=str(content / name), shoot_name=name.split(" ", 1)[1], date=day, status="green")
+        d["pieces"].append(x)
+    pq.save(d)
+    return "kit:empty-broll-reel", "kit:gone-away-reel"
+
+
 def check_requests(s, pq, rem):
     reel, car = ready(s)
     rid, cid = reel["id"], car["id"]
+    s.rid = rid
     code, _, raw = s.http("GET", "/posting.html")
     page = raw.decode("utf-8")
     low = html.unescape(page).lower()
@@ -101,6 +125,12 @@ def check_requests(s, pq, rem):
     code, j2, _ = s.http("GET", "/posting/panel?id=" + quote(cid, safe=""))
     case("...and for the carousel", code == 200 and j2["words"] is None and "Their own typed caption" not in json.dumps(j2), j2.get("words"))
     case("posting_queue.panel_for answers words None in the process too", pq.panel_for(rid)["words"] is None)
+    eid, gid = add_no_photo_posts(s, pq, rid)
+    code, je, _ = s.http("GET", "/posting/panel?id=" + quote(eid, safe=""))
+    code2, jg, _ = s.http("GET", "/posting/panel?id=" + quote(gid, safe=""))
+    _, jr, _ = s.http("GET", "/posting/panel?id=" + quote(rid, safe=""))
+    case("fix round: /posting/panel says \"reach\": a kit that is there with no photos to pick from is reached (its reminder stays); a kit not there is not",
+         code == 200 and je.get("reach") is True and je["choices"] == [] and code2 == 200 and jg.get("reach") is False and jr.get("reach") is True, (je, jg))
     # the reminder's words and notes
     ask = re.search(r"ask:'([^']*)'", page)
     pc_ask = re.search(r"pc_ask:'([^']*)'", page)
@@ -133,23 +163,42 @@ def check_requests(s, pq, rem):
 
 def check_browser(c, s):
     c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
+    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 4", 10)
     m = c.js("(function(){ var g = document.getElementById('grid'), h = document.getElementById('pickhint'); var k = h.cloneNode(true); k.removeAttribute('id'); k.hidden = false;"
              " k.style.cssText += ';position:absolute;left:0;top:0;width:max-content;visibility:hidden'; h.closest('.sec').appendChild(k); var lw = k.getBoundingClientRect().width; k.remove();"
              " return {w: g.getBoundingClientRect().width, line: lw, vw: innerWidth, sw: document.documentElement.scrollWidth, hint: h.textContent}; })()")
     case("at a desktop width the grid is 564 px wide (section 19), wider than her shorter line, and the page has no sideways scroll",
          abs(m["w"] - 564) <= 1 and m["line"] < 560 and m["sw"] <= m["vw"] and m["hint"] == HINT, m)
-    c.click("#grid .tile.mine")
+    c.click("#grid .tile.mine[data-id=%s]" % json.dumps(s.rid))
     c.wait_for("!!document.getElementById('pick') && !document.getElementById('pick').hidden", 10)
     c.wait_for("!!document.querySelector('#pick .rslot') && document.querySelector('#pick .rslot').textContent.trim().length > 0", 15)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
     case("a post's panel: the row holds Set a reminder to post alone; no Copy caption, Copy my hook, Open my words", row == ["Set a reminder to post"]
          and c.count("#pick .pw button[data-c]") == 0 and c.count("#pick .pwl") == 0, row)
+    # fix round, Dec 2: the reminder row is drawn because the kit can be reached, not because the strip has photos
+    for eid, want, why in (("kit:empty-broll-reel", ["Set a reminder to post"], "a kit that is there with no photos to pick from: the row still holds Set a reminder to post"),
+                           ("kit:gone-away-reel", [], "a kit that can't be reached right now: no row, as before")):
+        c.js("typeof closePick === 'function' && closePick()")
+        c.click("#grid .tile.mine[data-id=%s]" % json.dumps(eid))
+        c.wait_for("(function(){ var p = document.getElementById('pick'), e = p && p.querySelector('.strip .empty'); return !!p && !p.hidden && p.dataset.id === %s"
+                   " && (!!p.querySelector('.strip img') || (!!e && e.textContent.indexOf('Finding') < 0)); })()" % json.dumps(eid), 15)
+        time.sleep(0.3)
+        r = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
+        case("fix round: " + why, r == want, r)
+    c.js("typeof closePick === 'function' && closePick()")
     case("...and no caption, hook or words page link anywhere in the drawn page", c.js("(function(){ var t = document.body.innerText.toLowerCase(); return [t.indexOf('caption'), t.indexOf('hook'), document.documentElement.outerHTML.indexOf('/words.html')]; })()") == [-1, -1, -1])
+    # fix round, Dec 2 (section 3): the kit page shows no "copy this into the chat" line, whatever the search says
+    c.open(s.url("/content/%s/Post%%20kit.html" % quote(wpc.KIT, safe="")))
+    c.wait_for("!!document.getElementById('pw')", 15)
+    time.sleep(3)
+    t = c.js("document.body.innerText")
+    case("section 3: the post kit page shows no line to copy into the chat (the 'laughing or a kiss' line, or the PC's)",
+         "into the chat" not in t and "laughing" not in t and c.js("getComputedStyle(document.getElementById('pwMore')).display") == "none",
+         [l for l in t.splitlines() if "chat" in l][:3])
     c.phone(390, 844)
     try:
         c.open(s.url("/posting.html"))
-        c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
+        c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 4", 10)
         p = c.js("(function(){ var g = document.getElementById('grid'); return {w: g.getBoundingClientRect().width, vw: innerWidth, sw: document.documentElement.scrollWidth}; })()")
         case("at a phone's width the grid is no wider than the page (min(564px, 100%)), no sideways scroll", p["w"] <= p["vw"] and p["sw"] <= p["vw"], p)
     finally:
@@ -171,7 +220,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     os.environ.update(STUDIO_NO_WINDOWS_FOR_TESTS="1", REMINDERS_BACKEND="file")
     s = wpc.Setup(work, a.port)
-    s.env.update(STUDIO_NO_WINDOWS_FOR_TESTS="1", REMINDERS_BACKEND="file")
+    s.env.update(STUDIO_NO_WINDOWS_FOR_TESTS="1", REMINDERS_BACKEND="file", PHOTO_WORDS_PRETEND="none")
     s.make()
     wpc.page_module(s)
     import posting_queue as pq

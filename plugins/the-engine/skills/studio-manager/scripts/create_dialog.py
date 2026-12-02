@@ -91,23 +91,39 @@ def thumb(kit_folder, i=1):
     return f"/kit-thumb?kit={quote(kit_folder, safe='')}&i={i}"
 
 
+# What counts as "worked on" (v36 section 16; fix round, Dec 2): only the records a save writes. Not what merely
+# opening a kit writes: the small copies (previews/), the search tags and their job (photo-words*), the reel page's
+# watch step (reel-preview/), the picker's own bookkeeping (arrange.json, its sheet stamps), the photo list
+# (sheet.json, remade when a page looks), the design previews (*.jpg), and any lock. Opening a kit page or the
+# designer to look leaves a kit where it was in "Your most recent post kits".
+WORKED_FILES = ("kit.json", "reel-page.json", "talking.json", "single-posts.json", "post-words.json", "reel-sounds.json")
+WORKED_FOLDERS = ("designs", "story-designs")        # a design's own record, <id>.json, one folder down
+
+
 def worked(kit_folder):
     """When this post kit was last worked on, as whole seconds (Nicole, Dec 1, v36 section 16: "most recent" means
-    worked on last, not the shoot's date): the newest change to anything in its hidden .kit folder, one folder
-    down (its record, its reels, its designs, its words). 0 when it can't be read, so such a kit sorts last. Only
-    file times are read; nothing is opened."""
+    worked on last, not the shoot's date): the newest change to one of its saved records in its hidden .kit folder
+    (WORKED_FILES), or to a design's record one folder down (WORKED_FOLDERS). 0 when none can be read, so such a kit
+    sorts last. Only file times are read; nothing is opened."""
     try:
         import arrange
         kit = arrange.kit_by_name(kit_folder)
         if kit is None:
             return 0
         top, newest = kit / ".kit", 0.0
-        for p in top.iterdir():
+        for name in WORKED_FILES:
             try:
-                newest = max(newest, p.stat().st_mtime)
-                if p.is_dir():
-                    for q in p.iterdir():
-                        newest = max(newest, q.stat().st_mtime)
+                newest = max(newest, (top / name).stat().st_mtime)
+            except OSError:
+                pass
+        for sub in WORKED_FOLDERS:
+            try:
+                for q in (top / sub).iterdir():
+                    if q.suffix.lower() == ".json" and not q.name.startswith("."):
+                        try:
+                            newest = max(newest, q.stat().st_mtime)
+                        except OSError:
+                            pass
             except OSError:
                 pass
         return int(newest)

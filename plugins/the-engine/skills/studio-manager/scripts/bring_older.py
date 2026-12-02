@@ -872,6 +872,23 @@ def queue_posts(kit):
     return out
 
 
+def queue_posts_where(kit):
+    """{reel id: [(a few words naming the post, its CapCut project or None)]}: queue_posts with each post's project,
+    so the look can tell a post the queue will move with its reel (follow_queue) from one that stays. Read only;
+    trouble is an empty answer."""
+    out = {}
+    try:
+        import posting_queue as PQ
+        d = read_json(PQ.PFILE)
+        for x in (d.get("pieces") if isinstance(d, dict) and isinstance(d.get("pieces"), list) else []):
+            if isinstance(x, dict) and PQ.kit_role(x) == "reel" and PQ.same_kit(x, kit) and x.get("status") != "posted":
+                words = f"{x.get('shoot_name') or 'this shoot'} reel" + (f" · {x['reel_name']}" if isinstance(x.get("reel_name"), str) and x["reel_name"] else "")
+                out.setdefault(PQ.reel_version(x), []).append((words, x.get("where") if isinstance(x.get("where"), str) else None))
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
 
 
 def talking_empty(slim):
@@ -1004,7 +1021,7 @@ class Shoot:
         trial = copy.deepcopy(rec)
         before = {v["id"]: v["name"] for v in reels.listed(rec, reel_page.REEL_FIRST)}
         real = {v["id"] for v in self.here_reels}
-        posts = queue_posts(kit) if todo else {}
+        posts = queue_posts_where(kit) if todo else {}
         first = not self.here_reels
         for p in todo:
             p["as"], p["lands"] = "", ""
@@ -1015,9 +1032,18 @@ class Shoot:
             if vid == reels.FIRST_ID:
                 self._first_pick(p)
             if vid != p["id"] and p["id"] in posts and p["id"] in real:
-                p["notes"].append(f"a post in the posting queue (\"{posts[p['id']]}\") belongs to the reel \"{before[p['id']]}\" "
-                                  f"that is already here. If it was added to the queue on the older page, it was meant for "
-                                  f"\"{p['name']}\": take it out of the queue and add \"{name}\" again from the post kit")
+                # fix round, Dec 2: one thing said per post. A post made from this older reel's CapCut project goes with
+                # it (follow_queue, at the end of the bring): said as a fact, with no Check. Only a post that stays with
+                # the reel already here gets the Check line, and it says that it stays.
+                projects = {m.get("project") for m in p.get("made") or [] if isinstance(m, dict) and m.get("project")}
+                for words, where in posts[p["id"]]:
+                    if projects and where in projects:
+                        p["facts"].append(f"its post in the posting queue (\"{words}\") goes with it, to \"{name}\"")
+                    else:
+                        p["notes"].append(f"a post in the posting queue (\"{words}\") belongs to the reel \"{before[p['id']]}\" "
+                                          f"that is already here, and stays with it (it wasn't made from this older reel's CapCut "
+                                          f"project). If it was added to the queue on the older page for \"{p['name']}\", take it "
+                                          f"out of the queue and add \"{name}\" again from the post kit")
         for p in todo:
             if not p["lands"]:
                 p.update(ok=False, why="this shoot can't keep another reel under that name here")
@@ -1120,6 +1146,7 @@ class Shoot:
                 return
         self.tell(True)
         if not self.todo:
+            self._follow_queue()          # a run cut off after the record was saved: the queue still follows
             return
         items = ([{"kind": "reel", "file": self.files["reel"].name, "id": p["id"], "name": p["name"], "as": p["as"]}
                   for p in self.reels if p["ok"] and not p.get("here")]
@@ -1139,6 +1166,17 @@ class Shoot:
             it["state"] = "brought" if (it["kind"], it["id"]) in done else "not brought"
         self.brought = len(done)
         journal_done(kit, j, items)
+        self._follow_queue()
+
+    def _follow_queue(self):
+        """v36 section 5 (Nicole, Dec 1): a reel brought under a NEW id takes its post in the posting queue with it.
+        Run at the end of every bring of a kit (after the record is saved, so a save that fails moves nothing), for
+        every reel the record says was brought, this run's or an earlier one's: a bring cut off before this step is
+        finished by the next run, which otherwise says "already brought" and stops. Safe twice: a moved post already
+        carries the new id."""
+        _stop_here("before-queue")
+        for line in follow_queue(self.kit, brought_placed(self.kit)):
+            say("  " + line)
 
     def _bring_reels(self):
         kit, todo = self.kit, [p for p in self.reels if p["ok"] and not p.get("here")]
@@ -1196,11 +1234,7 @@ class Shoot:
             rec.pop("from", None)
             reel_page._stamp_names(rec, rows, stamp)
             reel_page.save(kit, rec)
-        # v36 section 5 (Nicole, Dec 1): a reel brought under a NEW id takes its post in the posting queue with
-        # it. After the record is saved, so a save that fails moves nothing in the queue.
-        moved = follow_queue(kit, [(p, vid, name) for p, vid, name in placed if vid != p["id"]])
-        for line in moved:
-            say("  " + line)
+        # (v36 section 5: the queue follows in bring(), after the record is saved, for every brought reel)
         return out
 
     def _bring_talks(self):
@@ -1317,24 +1351,81 @@ class Shoot:
 # the version before kept beside it; the post's thumbnail is COPIED under the new name, never moved or written over;
 # run twice it changes nothing (the post already carries the new id). What was moved is said, by name.
 
+# What the chat is told about the queue following a reel (drafts for Nicole: the Assistant reads these back in its own
+# words; none reaches a page). Fix round, Dec 2: gathered here so they can be read and reworded in one place.
+QUEUE_WORDS = {
+    "moved": "The post \"{what}\" in your posting queue now belongs to the reel \"{name}\", the one it was made from.",
+    "would_move": "Would move the post \"{what}\" to the reel \"{name}\" (it was made from this reel's CapCut project).",
+    # a post that stays where it is, and why (said by the repair; the bring's own look says it as a Check: line)
+    "left_other": "The post \"{what}\" stays with the reel \"{here}\": it wasn't made from the brought reel \"{name}\"'s CapCut project.",
+    "left_unknown": ("The post \"{what}\" stays with the reel \"{here}\": the brought reel \"{name}\" has no CapCut project on this "
+                     "computer, so I can't tell whether the post was made from it."),
+    "left_taken": "The post \"{what}\" stays where it is: the reel \"{name}\" already has its own post in the queue.",
+    "trouble": "(The posting queue couldn't follow the reel just now: {why}. Run `bring_older.py follow-queue \"{kit}\"` to do it later.)",
+    "already": "The posting queue already follows the brought reels of \"{kit}\". Nothing to change.",
+    "nothing_brought": "No reel of \"{kit}\" was brought under a new id, so there is nothing for the queue to follow.",
+    "no_kit": "STOP: there is no post kit called \"{kit}\". Nothing was changed.",
+    "many_kits": "STOP: more than one post kit matches that: {kits}. Say the whole name.",
+}
+
+
 def _new_post_id(old, vid):
     """The post's id under the reel's new id: "...-reel" for the first reel, "...-reel-<id>" for a later one."""
     tail = "-reel" if vid == reels.FIRST_ID else "-reel-" + vid
     return re.sub(r"-reel(-v[0-9]+)?$", lambda m: tail, old)
 
 
-def follow_queue(kit, placed, dry=False):
-    """Move the posting-queue posts of reels that were brought under a new id. placed: [(plan, our id, our name)]
-    for each such reel, where plan["id"] is the OLD id (the id on the older pages) and plan["made"] its CapCut
-    projects. Returns the lines to say (one per post moved; none when nothing moved). Never raises: the reel is
-    brought either way, and the queue is a follow-on (its trouble is said, and the repair command does it later)."""
-    import posting_queue as PQ
+def _same_bytes(a, b):
+    import filecmp
+    try:
+        return filecmp.cmp(str(a), str(b), shallow=False)
+    except OSError:
+        return False
+
+
+def _copy_thumb(PQ, x, old, new):
+    """The post's thumbnail, COPIED under its new name (never moved, never over a file). Its name is the post id as
+    posting_queue.thumb_file spells it on this computer (on a PC the colon is "_"). A file already there under the
+    new name is used only when it is the very same picture; otherwise the copy takes a free name beside it."""
     import shutil
-    lines = []
+    th = x.get("thumb")
+    if not (isinstance(th, str) and th.startswith("posting-thumbs/")):
+        return
+    src = PQ.HOME / th
+    was, now = PQ.thumb_file(old).stem, PQ.thumb_file(new).stem
+    if not src.name.startswith(was):
+        return
+    dst = src.with_name(now + src.name[len(was):])
+    try:
+        if not src.is_file():
+            return
+        if dst.exists() and not _same_bytes(src, dst):
+            n = 2
+            while True:
+                alt = dst.with_name(f"{dst.stem}-moved{'' if n == 2 else n}{dst.suffix}")
+                if not alt.exists() or _same_bytes(src, alt):
+                    dst = alt
+                    break
+                n += 1
+        if not dst.exists():
+            shutil.copy2(src, dst)            # a copy under the new name; the old one stays
+        if dst.is_file() and _same_bytes(src, dst):
+            x["thumb"] = "posting-thumbs/" + dst.name
+    except OSError:
+        pass                                  # the post still moves; its picture stays the old one
+
+
+def _follow(kit, placed, dry=False):
+    """The work of follow_queue. Returns {"moved": [lines], "left": [lines], "trouble": None or a line, "followed":
+    how many posts of these reels already sit on the reel's new id}. A post is a candidate when it is this kit's
+    reel post on the brought reel's OLD id; it moves when its CapCut project ("where") is one of that reel's
+    projects and the new id is free; otherwise it stays, and "left" says why."""
+    import posting_queue as PQ
+    out = {"moved": [], "left": [], "trouble": None, "followed": 0}
     try:
         todo = [(p, vid, name) for p, vid, name in placed if vid != p["id"]]
         if not todo:
-            return lines
+            return out
         with PQ._POSTING_LOCK:
             d = PQ.load()
             pieces = [x for x in d.get("pieces") or [] if isinstance(x, dict)]
@@ -1342,40 +1433,40 @@ def follow_queue(kit, placed, dry=False):
             changed = False
             for p, vid, name in todo:
                 projects = {m.get("project") for m in (p.get("made") or []) if isinstance(m, dict) and m.get("project")}
-                if not projects:
-                    continue                                  # never made: no post was made from it
-                for x in pieces:
-                    if not (PQ.kit_role(x) == "reel" and PQ.same_kit(x, kit) and PQ.reel_version(x) == p["id"]):
+                mine = [x for x in pieces if PQ.kit_role(x) == "reel" and PQ.same_kit(x, kit)]
+                out["followed"] += sum(1 for x in mine if PQ.reel_version(x) == vid and (not projects or x.get("where") in projects))
+                for x in mine:
+                    if PQ.reel_version(x) != p["id"]:
                         continue
-                    if x.get("where") not in projects:
-                        continue                              # a post of some other reel under that id, or never made
                     old = str(x.get("id") or "")
                     new = _new_post_id(old, vid)
-                    if new == old or new in ids:
-                        continue
                     what = f"{x.get('shoot_name') or kit.name} reel"
-                    if dry:
-                        lines.append(f"Would move the post \"{what}\" to the reel \"{name}\" (it was made from this reel's CapCut project).")
+                    here = (x.get("reel_name") if isinstance(x.get("reel_name"), str) and x["reel_name"]
+                            else p.get("here_name") or "it's on now")
+                    if not projects:
+                        out["left"].append(QUEUE_WORDS["left_unknown"].format(what=what, here=here, name=name))
+                        continue                      # never made here, or its project isn't known: no post can be proven its
+                    if x.get("where") not in projects:
+                        out["left"].append(QUEUE_WORDS["left_other"].format(what=what, here=here, name=name))
+                        continue                      # a post of some other reel under that id, or never made
+                    if new == old or new in ids:
+                        out["left"].append(QUEUE_WORDS["left_taken"].format(what=what, name=name))
                         continue
-                    th = x.get("thumb")
-                    if isinstance(th, str) and th.startswith("posting-thumbs/") and old in th:
-                        src = PQ.HOME / th
-                        dst = src.with_name(src.name.replace(old, new))
-                        try:
-                            if src.is_file() and not dst.exists():
-                                shutil.copy2(src, dst)        # a copy under the new name; the old one stays
-                            if dst.is_file():
-                                x["thumb"] = "posting-thumbs/" + dst.name
-                        except OSError:
-                            pass                              # the post still moves; its picture stays the old one
+                    if dry:
+                        out["moved"].append(QUEUE_WORDS["would_move"].format(what=what, name=name))
+                        continue
+                    _copy_thumb(PQ, x, old, new)
                     rem = d.get("reminded") if isinstance(d.get("reminded"), dict) else {}
                     for k in list(rem):
+                        # her keys: due:<id>:<day>, late:<id>, stale:<id>: a nudge given under the old id stays given
                         if f":{old}:" in k:
                             rem[k.replace(f":{old}:", f":{new}:")] = rem.pop(k)
+                        elif k.endswith(":" + old):
+                            rem[k[:-len(old)] + new] = rem.pop(k)
                     x["id"], x["version"], x["reel_name"] = new, vid, name
                     ids.add(new)
                     changed = True
-                    lines.append(f"The post \"{what}\" in your posting queue now belongs to the reel \"{name}\", the one it was made from.")
+                    out["moved"].append(QUEUE_WORDS["moved"].format(what=what, name=name))
             if changed and not dry:
                 before = PQ.PFILE.with_name(PQ.PFILE.stem + ".prev.json")
                 try:
@@ -1385,29 +1476,31 @@ def follow_queue(kit, placed, dry=False):
                     pass
                 PQ.save(d)
     except (Exception, SystemExit) as e:  # noqa: BLE001  (PQ.load stops the process on a queue file it can't read: here that is one line)
-        lines.append(f"(The posting queue couldn't follow the reel just now: {e.__class__.__name__}. "
-                     f"Run `bring_older.py follow-queue \"{kit.name}\"` to do it later.)")
-    return lines
+        out["trouble"] = QUEUE_WORDS["trouble"].format(why=e.__class__.__name__, kit=kit.name)
+    return out
 
 
-def repair_queue(kit_words, dry=False):
-    """The one-time repair for a kit whose reels were brought before v36 (or whose queue couldn't follow at the
-    time): every reel the record marks as brought under a new id has its post moved by the same rules. The
-    reel record is only read. Returns an exit code; says what it did."""
-    kit = arrange.kit_by_name(kit_words)
-    if kit is None:
-        h = posts.home()
-        hits = [k for k in (posts.kits(h, vault=True, single=True) if h else [])
-                if nfc(kit_words).casefold() in nfc(k["folder"]).casefold() or nfc(kit_words).casefold() in nfc(k["name"]).casefold()]
-        if len(hits) == 1:
-            kit = Path(hits[0]["path"])
-        elif len(hits) > 1:
-            say("STOP: more than one post kit matches that: " + ", ".join(sorted(k["folder"] for k in hits)) + ". Say the whole name.")
-            return 2
-    if kit is None:
-        say(f"STOP: there is no post kit called \"{kit_words}\". Nothing was changed.")
-        return 2
-    rec = reel_page.load(kit)
+def follow_queue(kit, placed, dry=False):
+    """Move the posting-queue posts of reels that were brought under a new id. placed: [(plan, our id, our name)]
+    for each such reel, where plan["id"] is the OLD id (the id on the older pages) and plan["made"] its CapCut
+    projects. Returns the lines to say (one per post moved; the trouble line when the queue couldn't be read; none
+    when nothing moved). Never raises: the reel is brought either way, and the queue is a follow-on (its trouble is
+    said, and the repair command does it later)."""
+    r = _follow(kit, placed, dry=dry)
+    return r["moved"] + ([r["trouble"]] if r["trouble"] else [])
+
+
+def brought_placed(kit):
+    """[(plan, our id, our name)] for every reel of this kit's record that was brought under a new id, read from
+    the record itself (each reel's brought_from mark and the record's made list): what follow_queue needs, for the
+    repair, and for the end of every bring (so a bring cut off between saving the record and following the queue
+    is finished by the next run). The record is only read; one that can't be read is an empty list."""
+    try:
+        if reel_record(kit)[0] == "trouble":
+            return []
+        rec = reel_page.load(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
     mark = rec.get(MARK) if isinstance(rec.get(MARK), dict) else {}
     first = reel_page.REEL_FIRST
     several = reels.several(rec)
@@ -1416,17 +1509,43 @@ def repair_queue(kit_words, dry=False):
     for vid, m in mark.items():
         if not isinstance(m, dict) or not isinstance(m.get("id"), str) or m["id"] == vid:
             continue
-        own = [x for x in made if (x.get("version") if several else reels.FIRST_ID) == vid or (not several)]
-        placed.append(({"id": m["id"], "made": own}, vid, reels.name_of(rec, vid, first)))
+        own = [x for x in made if (not several) or reel_page.made_for(x) == vid]
+        ids = {v["id"] for v in reels.listed(rec, first)}
+        here = reels.name_of(rec, m["id"], first) if m["id"] in ids else ""
+        placed.append(({"id": m["id"], "made": own, "here_name": here}, vid, reels.name_of(rec, vid, first)))
+    return placed
+
+
+def repair_queue(kit_words, dry=False):
+    """The one-time repair for a kit whose reels were brought before v36 (or whose queue couldn't follow at the
+    time): every reel the record marks as brought under a new id has its post moved by the same rules. The
+    reel record is only read. Returns an exit code (1 when the queue couldn't be read); says what it did, and
+    names every post that stayed where it was, and why."""
+    kit = arrange.kit_by_name(kit_words)
+    if kit is None:
+        h = posts.home()
+        hits = [k for k in (posts.kits(h, vault=True, single=True) if h else [])
+                if nfc(kit_words).casefold() in nfc(k["folder"]).casefold() or nfc(kit_words).casefold() in nfc(k["name"]).casefold()]
+        if len(hits) == 1:
+            kit = Path(hits[0]["path"])
+        elif len(hits) > 1:
+            say(QUEUE_WORDS["many_kits"].format(kits=", ".join(sorted(k["folder"] for k in hits))))
+            return 2
+    if kit is None:
+        say(QUEUE_WORDS["no_kit"].format(kit=kit_words))
+        return 2
+    placed = brought_placed(kit)
     if not placed:
-        say(f"No reel of \"{kit.name}\" was brought under a new id, so there is nothing for the queue to follow.")
+        say(QUEUE_WORDS["nothing_brought"].format(kit=kit.name))
         return 0
-    lines = follow_queue(kit, placed, dry=dry)
-    if not lines:
-        say(f"The posting queue already follows the brought reels of \"{kit.name}\". Nothing to change.")
-        return 0
-    for line in lines:
+    r = _follow(kit, placed, dry=dry)
+    if r["trouble"]:
+        say(r["trouble"])
+        return 1
+    for line in r["moved"] + r["left"]:
         say(line)
+    if not r["moved"] and not r["left"]:
+        say(QUEUE_WORDS["already"].format(kit=kit.name))
     return 0
 
 

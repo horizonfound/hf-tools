@@ -411,7 +411,9 @@ def check_words_v36():
     case("the posting page's grid tiles, hint and reminder lines carry no caption",
          "Click to change its photo · drag to move it" in pq and "Click on a post to change the photo it shows in your grid.</p>" in pq
          and "Your phone will tell you when to post.'" in pq and "on3:' calendar.'" in pq and "I'll make a calendar file to add to your calendar.'" in pq)
-    case("the panel's answer carries no words (panel_for never reads words.py)", '"words": None}   # words: always None since v36' in pq
+    case("the panel's answer carries no words (panel_for never reads words.py), and says whether the kit can be reached (the reminder row)",
+         'out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None, "reach": False}' in pq and 'out["reach"] = True' in pq
+         and "drawWords(el,x,P.words,!!P.reach)" in pq
          and "out[\"words\"] = panel_words(" not in pq)
     import kit
     K = kit.KIT_WORDS

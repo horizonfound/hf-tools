@@ -3032,6 +3032,11 @@ def build_page(kit):
     try:
         import photo_words
         pw_html, pw_css, pw_tail = ("", "", "") if bare else photo_words.page_parts(kit, rec)
+        # v36 section 3 (Nicole, Dec 1): no "copy this into the chat" line on the kit page (the Mac's "laughing or a
+        # kiss" line and the PC's). "Getting your photos ready to search" stays. Hers hides #pwMore the same way; the
+        # element stays (the script beside it reads it) and can never show. A photo_words that no longer draws it
+        # changes nothing here.
+        pw_html = re.sub(r"(<div\b[^>]*\bid=(['\"])pwMore\2)", r"\1 style='display:none!important'", pw_html, count=1)
     except Exception:  # noqa: BLE001
         pw_html, pw_css, pw_tail = "", "", ""
     if bare:
@@ -3177,24 +3182,8 @@ def show(kit):
         say(f"  {k.capitalize()}: {len(v)} made")
     if rec.get("reel"):
         say(f"  Reel: CapCut project \"{rec['reel']['project']}\"")
-    try:
-        st = words_status(kit)
-    except (Exception, SystemExit):  # noqa: BLE001
-        st = {}
-    def _stand(w):
-        return "caption written" if (w or {}).get("caption") else "told, not written" if (w or {}).get("answered") else "not yet"
-    try:
-        import words as words_mod
-        names, _ = words_mod.kit_reel_names(kit)
-        per_reel = words_mod.reels_status(kit, [v["id"] for v in names]) if names else {}
-    except (Exception, SystemExit):  # noqa: BLE001
-        names, per_reel = [], {}
-    if names:
-        # each reel has its own words (Nicole, Nov 23): said by name, so the chat never takes one reel's for another's
-        say("  Words: " + ", ".join(f"reel \"{v['name']}\" " + _stand(per_reel.get(v["id"])) for v in names)
-            + ", carousel " + _stand(st.get("carousel")))
-    else:
-        say("  Words: " + ", ".join(f"{k} " + _stand(st.get(k)) for k in ("reel", "carousel")))
+    # (v36 section 4, Nicole, Dec 1: no captions. The "Words:" line went from here in the fix round, Dec 2, so the
+    # chat is never invited to offer a caption or a hook.)
     say(f"  Page: {page_path(kit)}" if page_path(kit).exists() else "  Page: not yet")
 
 
@@ -3272,7 +3261,7 @@ def main():
             except (OSError, UnicodeDecodeError) as e:
                 say(f"STOP: I couldn't read {a.text_file} ({e.__class__.__name__}). Nothing kept.")
                 return 1
-        told(kit, said); say("Kept. It'll shape the captions."); return 0
+        told(kit, said); say("Kept."); return 0      # v36: no captions, so it shapes none
     if a.cmd == "sheet":
         return sheet(kit)
     if a.cmd == "picks":

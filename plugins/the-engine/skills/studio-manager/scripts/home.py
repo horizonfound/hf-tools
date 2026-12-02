@@ -1256,6 +1256,19 @@ const MK = (function(){
   let make = 'reel', from = null, list = null, following = false, asked = 0, asking = null;
   const RECENT = 6;             // v36 section 16: how many post kits "Your most recent post kits" shows (the six worked on last)
   window.MK_HOLD = false;
+  // v36: whether the one box (/box.js, Lane L's) is on this page, asked the same way everywhere and at the moment it
+  // matters: NewKitBox.open (version 12's name) or open_new_kit_box (the older one). One test, so the window can't
+  // show the box's rows in one place and the older Just one video rows in another.
+  const hasBox = () => document.body.dataset.box === '1' && !!((window.NewKitBox && window.NewKitBox.open) || window.open_new_kit_box);
+  // v36 section 18: leaving the page from inside the window (a post kit row, a made post kit) first takes back the
+  // window's own history entry, so Back from the next page lands on home with the window closed and the Back after
+  // that leaves home: no dead press. The entry is dropped (history.back()), and the page is left once that is done.
+  let leaving = null;
+  function leave(url){
+    if (!(history.state && history.state.mk)) { location.href = url; return; }
+    leaving = url; history.back();
+    setTimeout(() => { if (leaving) { const u = leaving; leaving = null; location.href = u; } }, 600);   // a browser that didn't answer
+  }
   const accent = (el, s) => { el.textContent = ''; const m = /^(.*)<em>(.*)<\/em>(.*)$/.exec(s);
     if (!m) { el.textContent = s; return; } const e = document.createElement('em'); e.textContent = m[2]; el.append(m[1], e, m[3]); };
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -1297,7 +1310,7 @@ const MK = (function(){
   }
   async function answer(piece){
     const t = asking; if (!t) return;
-    if (!t.vault) { location.href = t.go['captions_' + piece] || t.go.captions; return; }
+    if (!t.vault) { leave(t.go['captions_' + piece] || t.go.captions); return; }
     $('mkAR').disabled = $('mkAC').disabled = true;
     try { const r = await fetch('/make-vault', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({make})});
       const d = await r.json(); if (d && d.ok && (d.go || d.url)) { location.href = (d.go && d.go['captions_' + piece]) || d.url; return; } say((d && d.words) || W.mk_didnt); }
@@ -1323,7 +1336,7 @@ const MK = (function(){
     const tick = async () => {
       let j = null; try { j = await (await fetch('/make-single-status', {cache: 'no-store'})).json(); } catch (e) {}
       if (j && j.state === 'done' && j.go && j.as) { following = false; say(j.words);
-        if (!box.hidden) { location.href = j.go[j.as]; return; } window.MK_HOLD = false; oneOff(false); return; }
+        if (!box.hidden) { leave(j.go[j.as]); return; } window.MK_HOLD = false; oneOff(false); return; }
       if (j && (j.state === 'stopped' || j.state === 'none')) { following = false; oneOff(false); say(j.words || W.mk_didnt);
         if (box.hidden) window.MK_HOLD = false; return; }
       if (j && j.words) say(j.words);
@@ -1354,17 +1367,20 @@ const MK = (function(){
                   : kits.slice().sort((a, b) => (b.worked || 0) - (a.worked || 0) || String(b.date || '').localeCompare(String(a.date || ''))).slice(0, RECENT);
     hit.forEach(k => { const a = row('a', '', [k.thumb], k.name, [niceDay(k.date), photos(k.photos)].filter(Boolean).join(' · '));
       a.setAttribute('href', k.go[make]); a.dataset.kit = k.folder;
-      if (make === 'captions') a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); ask({go: k.go, name: k.name}); });
+      a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault();
+        if (make === 'captions') ask({go: k.go, name: k.name}); else leave(k.go[make]); });
       L.append(a); });
     // the single posts (Just one video made them): in Create a reel only, under their own heading, each straight to its page
     const singles = ((make === 'reel' && list && list.singles) || []).filter(s => !q || String(s.name).toLowerCase().includes(q));
     if (!q && kits.length > RECENT) { const m = el('p', 'mkmore', fill(W.mk_more, {n: many(kits.length)})); m.id = 'mkMore'; L.append(m); }
-    if (document.body.dataset.box === '1' && window.open_new_kit_box) {
+    if (hasBox()) {
       // v36: Single posts is a page of its own and is not a row here (v35 had one row that went there)
     } else
     if (singles.length) { const lab = el('p', 'mklab', W.mk_singles); lab.id = 'mkSingles'; L.append(lab);
       singles.forEach(s => { const a = row('a', 'one', '\u25B6', s.name, [niceDay(s.date), s.as === 'talking' ? W.mk_single_talk : W.mk_single_clip].filter(Boolean).join(' · '));
-        a.setAttribute('href', s.go[s.as]); a.dataset.single = s.folder; L.append(a); }); }
+        a.setAttribute('href', s.go[s.as]); a.dataset.single = s.folder;
+        a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); leave(s.go[s.as]); });
+        L.append(a); }); }
     if (q && !L.children.length && kits.length) L.append(el('p', 'mknothing', fill(W.mk_nothing, {q: $('mkF').value.trim()})));
   }
   async function load(){
@@ -1377,7 +1393,7 @@ const MK = (function(){
     make = TITLE[kind] ? kind : 'reel'; from = tile || null; asking = null;
     accent($('mkT'), W[TITLE[make]]);
     one = false; $('mkOneAsk').hidden = true; $('mkOne').hidden = make !== 'reel';      // Just one video: a reel only
-    if (document.body.dataset.box === '1' && window.open_new_kit_box) $('mkOne').hidden = make === 'captions';   // v35: a single post can be a carousel or stories too
+    if (hasBox()) { boxLabels(); $('mkOne').hidden = make === 'captions'; }   // v35: a single post can be a carousel or stories too
     $('mkAsk').hidden = true; $('mkTop').hidden = false; $('mkL').hidden = false;
     $('mkF').value = ''; if (!following) { say(''); nameBox(null); }
     $('mkNew').disabled = following;
@@ -1401,6 +1417,7 @@ const MK = (function(){
     if (history.state && history.state.mk) { skipPop = true; history.back(); }
   }
   addEventListener('popstate', e => {
+    if (leaving) { const u = leaving; leaving = null; skipPop = false; closeQuiet(); location.href = u; return; }   // the entry is gone: now leave
     if (skipPop) { skipPop = false; return; }
     const st = e.state || {};
     if (!box.hidden && !st.mk) {                // Back while the window is open
@@ -1409,6 +1426,11 @@ const MK = (function(){
       closeQuiet(); return;
     }
     if (box.hidden && st.mk && !window.MK_HOLD) { skipPop = true; history.back(); }   // an entry left by a window that is gone
+  });
+  // Coming back to home on the window's own entry with the window closed (the page was left some way that didn't
+  // drop it, or it was loaded again): the entry goes, so the next Back leaves home. Held back while the box is up.
+  addEventListener('pageshow', () => {
+    if (history.state && history.state.mk && box.hidden && !window.MK_HOLD) { skipPop = true; history.back(); }
   });
   async function toVault(b){
     if (make === 'captions') { ask({vault: true, name: W.mk_vault}); return; }
@@ -1424,7 +1446,7 @@ const MK = (function(){
       let j = null; try { j = await (await fetch('/make-new-status', {cache: 'no-store'})).json(); } catch (e) {}
       if (j && j.state === 'done' && j.go) { following = false; say(j.words);
         if (!box.hidden && make === 'captions') { $('mkNew').disabled = false; ask({go: j.go, name: j.kit || ''}); return; }
-        if (!box.hidden) { location.href = j.go[make]; return; } window.MK_HOLD = false; $('mkNew').disabled = false; return; }
+        if (!box.hidden) { leave(j.go[make]); return; } window.MK_HOLD = false; $('mkNew').disabled = false; return; }
       if (j && j.state === 'taken') { following = false; $('mkNew').disabled = false; say(j.words || W.mk_didnt); nameBox(j.name || '');
         if (box.hidden) window.MK_HOLD = false; return; }
       if (j && (j.state === 'stopped' || j.state === 'none')) { following = false; $('mkNew').disabled = false; say(j.words || W.mk_didnt);
@@ -1445,25 +1467,29 @@ const MK = (function(){
   }
   // Nicole's v35: + A new shoot, and the single post, open the one box that adds photos like Lightroom (/box.js).
   // The page stays as it is while that box is up (MK_HOLD), as it does for this one.
-  const BOX = document.body.dataset.box === '1' && !!((window.NewKitBox && window.NewKitBox.open) || window.open_new_kit_box);
   // v36 section 18: the box is opened with onBack, so its "← Back" (and the mouse's Back) brings this window back
   // where it was; this window's own history entry stays for the box to take over (closeQuiet, not close).
   // v36 section 13, third round: from Create a reel the box offers only the four reel kinds (only: 'reel'); from
   // Create a carousel / your stories only that one (kind). Lane L's box reads both; until it does it shows all six.
   function boxFor(mode){
     const mk = make, back = from; closeQuiet(); window.MK_HOLD = true;
-    const o = {mode: mode, onClose: () => { window.MK_HOLD = false; }, onBack: () => { open(mk, back); }};
+    // × on the box (onClose) with this window still closed: its history entry goes too, so no dead Back press is
+    // left (a moment later, so a box that calls onClose and then onBack gets the window back instead)
+    const o = {mode: mode, onClose: () => { window.MK_HOLD = false;
+      setTimeout(() => { if (box.hidden && !window.MK_HOLD && history.state && history.state.mk) { skipPop = true; history.back(); } }, 80); },
+      onBack: () => { open(mk, back); }};
     if (mode === 'kit' && mk !== 'captions') o.make = mk;
     if (mode === 'single' && (mk === 'carousel' || mk === 'stories')) o.kind = mk;
     if (mode === 'single' && mk === 'reel') o.only = 'reel';
     const openBox = (window.NewKitBox && window.NewKitBox.open) || window.open_new_kit_box;
     openBox(o);
   }
-  if (BOX) { $('mkNew').querySelector('small').textContent = W.mk_new_small_box;
+  function boxLabels(){ $('mkNew').querySelector('small').textContent = W.mk_new_small_box;
     $('mkOne').querySelector('b').textContent = W.mk_single_post; $('mkOne').querySelector('small').textContent = W.mk_single_post_small;
     $('mkOne').querySelector('.im').textContent = '+'; }
-  $('mkNew').onclick = () => (BOX ? boxFor('kit') : newShoot());
-  $('mkOne').onclick = () => (BOX ? boxFor('single') : oneAsk()); $('mkOB').onclick = oneBack;
+  if (hasBox()) boxLabels();
+  $('mkNew').onclick = () => (hasBox() ? boxFor('kit') : newShoot());
+  $('mkOne').onclick = () => (hasBox() ? boxFor('single') : oneAsk()); $('mkOB').onclick = oneBack;
   $('mkOT').onclick = () => onePick('talking'); $('mkOC').onclick = () => onePick('clip');
   $('mkName').addEventListener('submit', useName);
   $('mkAR').onclick = () => answer('reel');

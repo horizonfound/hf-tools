@@ -97,10 +97,6 @@ CRUMBS = r"""
 .crumbs .here{padding:.42rem .2rem;opacity:.75}
 .crumbs a,.crumbs .here{overflow-wrap:anywhere}
 """
-# Every search bar shows a small grey magnifying glass (Nicole, Dec 1, v36 section 17: "like most search bars do").
-# One rule for every page that uses this file's styles, and home.HOME_LOOK adds the same one: an input[type=search]
-# gets the glass on the left with room for it. A page that draws its own glass beside its box (the editing queue)
-# marks that input data-nomag. The glass is a line drawing written into the rule, so nothing is loaded from anywhere.
 # Nicole's v36, section 17 (Dec 1): a small magnifying glass at the left of every search box, on every page (BASE),
 # with room for it; a page that draws its own marks the box data-nomag. Hers is an inline SVG; ours is the same glass
 # as a 48 px PNG (its colour #6b7080, her strokes), because an SVG data address has to carry http://www.w3.org and
