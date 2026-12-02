@@ -158,6 +158,72 @@ def check_shown(w):
     return eq
 
 
+def check_fixes(eq, w):
+    """The review round (Dec 2): two shoots that read alike, the register line, the move line, Make posts' words,
+    the instructions."""
+    import subprocess
+    s = w.s
+    # 1. a shown name that is another shoot's name: said at the rename, and the chat never acts on the wrong shoot
+    code, out = s.run("add-manual", "--name", "Shoot 2")
+    code, out = s.run("rename", "shoot 2", "--to", "Lee wedding")
+    case("renaming to another shoot's name: her Renamed line, then a line that says the two read alike, with the id to tell them apart",
+         code == 0 and out.startswith("Renamed: Shoot 2 is Lee wedding in your queue now. Your folder keeps its name.")
+         and "Another shoot is called that too (Lee wedding (in Delivered)), so the two read alike in your queue." in out and s.shoot("Shoot 2")["id"] in out, out)
+    code, out = s.run("done", "lee wedding")
+    case("a command on the shared name takes the one shoot in the queue (never the delivered one, silently)",
+         code == 0 and s.shoot("Shoot 2")["status"] == "finished" and s.shoot("Lee wedding")["status"] == "finished" and "Lee wedding" in out, out)
+    code, out = s.run("where", "lee wedding")
+    case("with both out of the queue the chat stops and names each shoot by its own name, its shown name and where it is",
+         code != 0 and out.startswith("STOP: more than one shoot is called 'lee wedding': ") and "Shoot 2 (shown as Lee wedding in your queue, in Delivered)" in out
+         and "Lee wedding (in Delivered)" in out and out.endswith("Say which (its own name, or its id)."), out)
+    code, out = s.run("where", s.shoot("Shoot 2")["id"])
+    case("its id finds it", code == 0 and out.startswith("Lee wedding: in Delivered"), out)
+    code, out = s.run("where", "shoot 2")
+    case("and so does its own name", code == 0 and out.startswith("Lee wedding: in Delivered"), out)
+    code, out = s.run("rename", "shoot 2", "--to", "Shoot Two")
+    case("renamed to a name nobody else has: no alike line", code == 0 and "Another shoot" not in out, out)
+    # 2. Make posts from this shoot says the name the queue shows
+    code, out = s.run("posts", "shoot two")
+    case("Make posts' line says the name the queue shows, not the shoot's own", out.startswith("Shoot Two was added by name") and "Shoot 2 was" not in out, out)
+    code, st = s.run("undo", "shoot two")
+    code, out = s.run("rename", "shoot two", "--to", "Shoot 2")
+    code, out = s.run("unqueue", "shoot 2")
+    case("Shoot 2 back in Uploaded shoots (the page's cards as before)", code == 0 and s.shoot("Shoot 2")["status"] == "archived", out)
+    # 3. the move refusal names the other shoot as the queue shows it
+    s.run("rename", "patio", "--to", "Patio Deck")
+    code, out = s.run("move", "garcia", "--to", "1")
+    case("the move line names the other shoot by the name the queue shows", "Patio Deck is due" in out and "Patio session is due" not in out, out)
+    s.run("rename", "patio", "--to", "Patio session")
+    case("Patio's shown name cleared again", "shown" not in s.shoot("Patio session"))
+    # 4. the register line names the fold the page has
+    other = w.work / "other-home"
+    other.mkdir()
+    drive2 = w.work / "drive2"
+    drive2.mkdir()
+    night2 = v35.pretend_backup(drive2)
+    env = dict(s.env, STUDIO_HOME=str(other))
+    r = subprocess.run([sys.executable, str(SCRIPTS / "edit_queue.py"), "register", "--night", str(night2)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    case("edit_queue.py register (the line night.py reads after every backup) says Uploaded shoots, the fold the page has",
+         r.returncode == 0 and r.stdout.strip().endswith("shoots added, in Uploaded shoots.") and "Not in your queue" not in r.stdout, r.stdout + r.stderr)
+    src = (SCRIPTS / "edit_queue.py").read_text(encoding="utf-8")
+    case("\"Not in your queue\" is left in the script only as her v35 page's words and comments that say so",
+         all("v35" in ln for ln in src.splitlines() if "Not in your queue" in ln), [ln.strip()[:90] for ln in src.splitlines() if "Not in your queue" in ln and "v35" not in ln])
+    case("version 10's due toast no longer escapes a name it sets as text (Tom & Jo, not Tom &amp; Jo)", "toast(esc(" not in eq.V10_SCRIPT)
+    # 5. the instructions know the queue's own rename and the shown field
+    sm = SCRIPTS.parent
+    skill = (sm / "SKILL.md").read_text(encoding="utf-8")
+    row = next((r for r in skill.splitlines() if r.startswith("|") and r.rstrip().endswith("`parts/editing-queue.md` |") and "what's in my queue" in r), "")
+    case("the core's editing-queue row sends \"rename the Garcias in my queue\" to the queue's rename, never the folder's",
+         "rename the Garcias in my queue" in row and "edit_queue.py rename" in row, row[:200])
+    after = (sm / "parts" / "after-the-report.md").read_text(encoding="utf-8")
+    case("after-the-report.md: a name asked for in the queue is the shown name, not the folder", "is the editing queue's own shown name" in after and "edit_queue.py rename" in after)
+    where = (sm / "parts" / "where-things-live.md").read_text(encoding="utf-8")
+    case("where-things-live.md names `shown` in queue.json and calls the fold Uploaded shoots",
+         "`shown`, the name the queue page shows" in where and "(the page's Uploaded shoots)" in where and "the page's Not in your queue" not in where)
+    part = (sm / "parts" / "editing-queue.md").read_text(encoding="utf-8")
+    case("editing-queue.md says what happens when two shoots read alike", "two shoots then read alike" in part and "by its own name or id" in part)
+
+
 def check_source(eq, w):
     page = eq.page_html(eq.load())
     v = eq.page_html_v35(eq.load())
@@ -210,7 +276,14 @@ def check_server(w):
     code, out = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "The Garcias"}, headers={"Origin": "http://evil.example"})
     case("another website's press is refused", code == 403 and (s.home / "queue.json").read_bytes() == bad, code)
     code, st = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "The Garcias"})
-    case("the same name again: answered, nothing changed on disk", code == 200 and (s.home / "queue.json").read_bytes() == bad)
+    case("the same name again: answered, nothing changed on disk, and the answer says so", code == 200 and (s.home / "queue.json").read_bytes() == bad and st.get("changed") is False, st.get("changed"))
+    code, st = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "The  Garcias"})
+    case("the same name with other spacing: nothing changed, the answer says so", code == 200 and (s.home / "queue.json").read_bytes() == bad and st.get("changed") is False)
+    code, st = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "lee wedding"})
+    case("a name another shoot has (its own, letters' case aside): changed, and the answer names that shoot as the queue shows it",
+         code == 200 and st.get("changed") is True and st.get("alike") == "Lee wedding" and s.shoot("Zoë Garcia").get("shown") == "lee wedding", (code, st.get("changed"), st.get("alike")))
+    code, st = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "The Garcias"})
+    case("a name nobody else has: no alike in the answer", code == 200 and st.get("changed") is True and "alike" not in st, st.get("alike"))
     code, st = s.post({"action": "rename", "id": ids["Zoë Garcia"], "name": "Zoë Garcia"})
     case("the shoot's own name typed back clears the shown one", code == 200 and "shown" not in s.shoot("Zoë Garcia") and any(x["name"] == "Zoë Garcia" for x in st["waiting"]))
     # every action of version 12 still answers
@@ -232,6 +305,8 @@ def check_server(w):
     for name, body, ok in steps:
         code, st = s.post(body)
         case("version 12's action still answers: " + name, code == 200 and isinstance(st, dict) and ok(), (code, str(st)[:80]))
+        if name == "due":
+            case("other actions carry no rename fields", "changed" not in st and "alike" not in st)
     code, st = s.post({"action": "posts", "id": patio})
     case("posts on a shoot still in the queue: refused with the lists (409)", code == 409 and isinstance(st, dict) and "waiting" in st, code)
     code, st = s.post({"action": "posts", "id": lee})
@@ -329,6 +404,34 @@ def check_page(c, w):
     c.key("Enter")
     time.sleep(0.5)
     case("the same name saved again: the box just closes, nothing sent, no toast", c.count(sel + " .rnbox") == 0 and c.js("window.__toasts") == [] and "shown" not in s.shoot("Zoë Garcia"), (c.count(sel + " .rnbox"), c.js("window.__toasts"), s.shoot("Zoë Garcia").get("shown")))
+    c.click(sel + " .ren")
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(sel + " .rnbox input"), 5)
+    c.key("Mod+a")
+    c.type_text("Zoë   Garcia")
+    c.js("window.__toasts.length = 0")
+    c.key("Enter")
+    time.sleep(0.5)
+    case("the same name with other spacing: the box closes, nothing changed, and no Renamed toast that is not true",
+         c.count(sel + " .rnbox") == 0 and c.js("window.__toasts") == [] and "shown" not in s.shoot("Zoë Garcia") and c.text(sel + " .name") == "Zoë Garcia", (c.js("window.__toasts"), s.shoot("Zoë Garcia").get("shown")))
+    c.click(sel + " .ren")
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(sel + " .rnbox input"), 5)
+    c.key("Mod+a")
+    c.type_text("Lee wedding")
+    c.js("document.querySelector('#toast').classList.remove('on')")
+    c.key("Enter")
+    base.toast(c, "Renamed. Your folder keeps its name. Another shoot is called Lee wedding too, so the two read alike here.")
+    c.wait_for("!document.querySelector(%s)" % json.dumps(sel + " .rnbox"), 5)
+    case("renamed to a name another shoot has (the delivered Lee wedding): her Renamed line, then the line that says the two read alike",
+         c.text(sel + " .name") == "Lee wedding" and s.shoot("Zoë Garcia").get("shown") == "Lee wedding", c.js("window.__toasts"))
+    c.click(sel + " .ren")
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(sel + " .rnbox input"), 5)
+    c.key("Mod+a")
+    c.type_text("Zoë Garcia")
+    c.js("document.querySelector('#toast').classList.remove('on')")
+    c.key("Enter")
+    base.toast(c, "Renamed. Your folder keeps its name.")
+    c.wait_for("!document.querySelector(%s)" % json.dumps(sel + " .rnbox"), 5)
+    case("back to its own name: the plain Renamed line, no alike", "shown" not in s.shoot("Zoë Garcia") and not any("alike" in x for x in c.js("window.__toasts")), c.js("window.__toasts"))
     c.click(sel + " .ren")
     c.wait_for("!!document.querySelector(%s)" % json.dumps(sel + " .rnbox input"), 5)
     c.key("Mod+a")
@@ -435,6 +538,7 @@ def main():
         group("the words", check_words, w)
         eq = group("the name shown in the queue", check_shown, w)
         if eq:
+            group("the review round's fixes", check_fixes, eq, w)
             group("the page's source", check_source, eq, w)
         pretend = base.pretend_server(a.port + 15)      # stands in for the Assistant's own page server (/home, /make-posts)
         w.s.start()

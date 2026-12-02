@@ -369,6 +369,14 @@ def find(q, text, include_finished=True):
     t = text.strip().lower()
     names = lambda s: {s["name"].lower(), shown_name(s).lower()}  # noqa: E731  the shoot's own name and the one the queue shows
     exact = [s for s in pool if s["id"] == text or t in names(s)]
+    if len(exact) > 1:
+        # two shoots read alike exactly (a shown name that is another shoot's own or shown name, Nicole's v36
+        # Rename): the one in the queue when it is the only one there, else ask which, naming each shoot by its
+        # own name and the name the queue shows for it, so the chat never acts on the wrong shoot without a word
+        live = [s for s in exact if is_waiting(s)]
+        if len(live) == 1:
+            return live[0]
+        sys.exit("STOP: more than one shoot is called '" + text + "': " + "; ".join(alike_words(s) for s in exact) + ". Say which (its own name, or its id).")
     if exact:
         return exact[0]
     hits = [s for s in pool if any(t in n for n in names(s))]
@@ -385,6 +393,26 @@ def find(q, text, include_finished=True):
                          f"To put it back in the queue: edit_queue.py undo \"{text}\".")
         sys.exit(f"STOP: no shoot matches '{text}'.")
     sys.exit("STOP: more than one shoot matches '" + text + "': " + "; ".join(s["name"] for s in hits) + ". Say which.")
+
+
+def alike_words(s):
+    """One shoot named for the chat when two read alike: its own name, the name the queue shows when that
+    differs, and where it is ("Shoot 2 (shown as Beach day in your queue, in the queue)")."""
+    shown = shown_name(s)
+    own = s.get("name") or ""
+    return own + (f" (shown as {shown} in your queue, " if shown != own else " (") + where_words(s) + ")"
+
+
+def same_name_as(q, s, name):
+    """Another shoot whose own name or shown name reads the same as `name` (letters' case aside), or None: so a
+    rename can say when two shoots will read alike in the queue. Never the shoot itself."""
+    want = " ".join((name or "").split()).lower()
+    for x in q["shoots"]:
+        if x is s or not isinstance(x, dict) or not want:
+            continue
+        if want in {(x.get("name") or "").lower(), shown_name(x).lower()}:
+            return x
+    return None
 
 
 def slug(text):
@@ -592,7 +620,7 @@ def make_posts(s):
     photos found, or too few that match to take a folder unasked: POSTS_MIN_MATCH), nobackup (a shoot added by
     name), unplugged, gone, taken (a folder of that name that is not a post kit: left alone), problem.
     Nothing of theirs is copied, moved or changed; run twice, the second run opens the kit the first made."""
-    name = s.get("name") or ""
+    name = shown_name(s)            # the words say the name the queue shows (the kit and the look for exports go by the shoot's own)
 
     def out(state, key, kit=None, **kw):
         return {"state": state, "words": OUR_WORDS[key].format(name=name, **kw), "kit": kit, "choose": state in CHOOSE_AFTER}
@@ -837,7 +865,7 @@ WORDS = {
     "posts": "Make posts from this shoot",
     "later": "Later",
     "empty": "Nothing to edit right now. Enjoy it.",
-    "notq_h": "Not in your queue",
+    "notq_h": "Not in your queue",                      # her v35 page's (page_html_v35) only: the live page says Uploaded shoots
     "notq_p": "Shoots you've backed up that aren't client galleries to edit, or not yet.",
     "add_to": "+ Add to my queue",
     "delivered": "Delivered",
@@ -849,7 +877,7 @@ WORDS = {
     "pop_none": "Every shoot you've backed up is already in your queue.",
     "close": "Close",
     "toast_due": "Due {day}",
-    "toast_out": "{name} is out of your queue. It's under Not in your queue.",
+    "toast_out": "{name} is out of your queue. It's under Not in your queue.",     # her v35 page's only (page_html_v35)
     "toast_in": "{name} is in your queue. Set a due date when you know it.",
     "toast_dated": "That one has a due date, so it stays in date order. Remove its date to move it freely.",
     # hers from v26 (Delivered and Archived) and v28 (the preview), still on the page
@@ -885,6 +913,9 @@ OUR_WORDS = {
     "keep_none": "Keep no due date",
     "pick": "Pick a date",
     "toast_undated": "{name} has no due date, so it stays below the shoots that have one.",
+    # after Rename, when another shoot already reads the same (its own name or its shown name): said after her
+    # "Renamed." line, so they know two shoots now look alike in the queue (ours; the chat says it too)
+    "rename_alike": "Another shoot is called {name} too, so the two read alike here.",
     "due_label": "Due date for {name}",
     "see_all": "See all {n}",
     "no_match": "No shoot by that name.",
@@ -914,7 +945,7 @@ OUR_WORDS = {
     "cant_go": "I couldn't open that just now. Go to Home, then Post kits.",
 }
 
-NOT_IN_MOST = 8          # "Not in your queue" shows this many (two rows), newest first, then "See all N" (ours)
+NOT_IN_MOST = 8          # her v35 page's "Not in your queue" shows this many (two rows), newest first, then "See all N" (ours)
 ADD_SEARCH_FROM = 7      # the + Add a shoot box gets its search from this many shoots (as her v30 Create box)
 ADD_BY_NAME = True       # the box also takes a shoot by name alone (Dustin, Oct 31: a list kept in Notes); ours
 CONFETTI = 34            # her v28 count, kept: a small burst from the check circle when a row turns green
@@ -1068,7 +1099,7 @@ const W = JSON.parse(document.getElementById('words').textContent);
 const $ = s => document.querySelector(s);
 const TODAY = new Date(Q.today + 'T12:00:00');
 const JUST = {};      // shoots marked delivered on this page a moment ago: their green row stays until Make posts or Later
-let ALL_NQ = false;   // "See all N" was pressed under Not in your queue
+let ALL_NQ = false;   // "See all N" was pressed under Not in your queue (her v35 page)
 function at(iso){return new Date(iso + 'T12:00:00')}
 function days(iso){return Math.round((at(iso) - TODAY) / 864e5)}
 function day(iso, o){return at(iso).toLocaleDateString('en-US', o || {month:'short', day:'numeric'})}
@@ -1134,7 +1165,7 @@ function row(s){
     if(await send({action:'due', id:s.id, due:v})){ render(); toast(fill(W.toast_due, {day:day(v, {weekday:'long', month:'long', day:'numeric'})})) } };
   input.onkeydown = e => { if(e.key == 'Enter'){ e.preventDefault(); q('.save').onclick() } if(e.key == 'Escape'){ e.stopPropagation(); q('.cancel').onclick() } };
   wireMenu(li);
-  // Take out of my queue: not a client gallery after all; it goes under Not in your queue, no date
+  // Take out of my queue: not a client gallery after all; it goes back to the uploaded shoots ("Not in your queue" on this v35 page only), no date
   q('.unq').onclick = async () => { if(await send({action:'unqueue', id:s.id})){ render(); toast(fill(W.toast_out, {name:s.name})) } };
   // Remove the due date: still in the queue, below the dated ones (the date it had is kept in the record)
   if(q('.undue')) q('.undue').onclick = async () => { if(await send({action:'undue', id:s.id})) render() };
@@ -1382,7 +1413,7 @@ document.addEventListener('keydown', e => { if(e.key == 'Escape'){ closeMenus();
 if(!LIVE) $('#offline').hidden = false;
 render();
 if(new URLSearchParams(location.search).get('try') === 'delivered' && Q.waiting.length) setTimeout(tryDelivered, 1800);
-// #archive scrolls to Not in your queue ("show the archive"); #delivered and #stored open that section and scroll
+// #archive scrolls to Uploaded shoots ("Not in your queue" on the v35 page; "show the archive"); #delivered and #stored open that section and scroll
 // to it ("show what I've delivered", "show my archived shoots")
 if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:calm() ? 'auto' : 'smooth'}), 200);
 if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:calm() ? 'auto' : 'smooth'}) }, 200);
@@ -1694,8 +1725,9 @@ function render(order){
       nm.innerHTML = `<span class="rnbox"><input type="text" maxlength="80" aria-label="${esc(W.rename_label)}"><button class="rnsave" type="button">${esc(W.save)}</button><button class="rncancel" type="button">${esc(W.cancel)}</button></span>`;
       const inp = nm.querySelector('input'); inp.value = s.name; inp.focus(); inp.select();
       const close = () => { li.draggable = true; nm.textContent = s.name };
-      const save = async () => { const v = inp.value.trim(); if(!v){ inp.focus(); return } if(v == s.name){ close(); return }
-        if(await send({action:'rename', id:s.id, name:v})){ render(); toast(W.renamed) } };
+      const save = async () => { const v = inp.value.trim().replace(/\s+/g, ' '); if(!v){ inp.focus(); return } if(v == s.name){ close(); return }
+        if(await send({action:'rename', id:s.id, name:v})){ const a = Q.alike, ch = Q.changed !== false; render();
+          if(ch) toast(a ? W.renamed + ' ' + fill(W.rename_alike, {name:a}) : W.renamed); else close() } };
       nm.querySelector('.rnsave').onclick = save; nm.querySelector('.rncancel').onclick = close;
       inp.onkeydown = e => { if(e.key == 'Enter'){ e.preventDefault(); save() } if(e.key == 'Escape'){ e.stopPropagation(); close() } };
     };
@@ -1947,7 +1979,7 @@ function pickDue(li, s){
   const input = box.querySelector('input'), go = box.querySelector('.go');
   input.focus(); try{ input.showPicker() }catch(e){}
   input.oninput = () => { go.disabled = !input.value || input.value == s.due };
-  go.onclick = async () => { if(input.value && await send({action:'due', id:s.id, due:input.value})){render();toast(esc(s.name) + ' due ' + nice(input.value))} };
+  go.onclick = async () => { if(input.value && await send({action:'due', id:s.id, due:input.value})){render();toast(s.name + ' due ' + nice(input.value))} };
   box.querySelector('.keep').onclick = () => box.remove();
   li.scrollIntoView({block:'nearest', behavior:'smooth'});
 }
@@ -2156,6 +2188,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.answer(dict(state(q), posts=posts_for_page(sid)))
             with _QUEUE_LOCK:               # two presses at once: the second reads the queue the first saved
                 q = load()
+                alike = None
                 act = body.get("action")
                 changed = True
                 if act in ("done", "undo", "due", "requeue", "unqueue", "undue", "store", "unstore"):
@@ -2184,6 +2217,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if s is None:
                         raise ValueError("no such shoot")
                     changed = rename_shown(s, body.get("name"))
+                    alike = same_name_as(q, s, shown_name(s)) if changed and s.get("shown") else None
                 elif act == "order":
                     reorder(q, [str(i) for i in body.get("ids", [])])
                 elif act == "add":
@@ -2198,6 +2232,10 @@ class Handler(SimpleHTTPRequestHandler):
                     save(q)
                     write_page(q)
                 out = state(q)
+                if act == "rename":
+                    out["changed"] = bool(changed)              # so the page says Renamed only when something changed
+                    if alike is not None:                        # two shoots now read alike: the page says so
+                        out["alike"] = shown_name(alike)
         except (StopIteration, ValueError, SystemExit, TypeError, AttributeError) as e:   # AttributeError: a body that isn't {...}
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
@@ -2395,6 +2433,10 @@ def main():
             say(f"Renamed: {before} is {shown_name(s)} in your queue now. Your folder keeps its name.")
         else:
             say(f"{shown_name(s)} shows its own name again in your queue. Your folder keeps its name.")
+        other = same_name_as(q, s, shown_name(s))
+        if other is not None:       # two shoots now read alike: say so, and how to tell them apart
+            say(f"Another shoot is called that too ({alike_words(other)}), so the two read alike in your queue. "
+                f"To tell them apart, say the shoot's own name, or its id: {s['id']}.")
     elif a.cmd == "due":
         s = find(q, a.which, include_finished=False)
         s["due"], how = due_date(a.when)
@@ -2414,7 +2456,7 @@ def main():
         at = [x["id"] for x in w].index(s["id"])
         if at != want:  # soonest due is always on top, so a move across due dates needs a new date
             other = w[want]
-            say(f"{shown_name(s)} is {due_words(s.get('due'))} and {other['name']} is {due_words(other.get('due'))}, "
+            say(f"{shown_name(s)} is {due_words(s.get('due'))} and {shown_name(other)} is {due_words(other.get('due'))}, "
                 f"so the soonest stays on top. To move {shown_name(s)} there, give it a new due date.")
         show(q)
     elif a.cmd == "options":
@@ -2442,7 +2484,7 @@ def main():
         n = register_night(q, a.night)
         save(q)
         write_page(q)
-        say(f"{n} shoot{'s' if n != 1 else ''} added, under Not in your queue." if n else "Those shoots were already there.")
+        say(f"{n} shoot{'s' if n != 1 else ''} added, in Uploaded shoots." if n else "Those shoots were already there.")
     elif a.cmd == "scan":
         total = 0
         for night in nights_known():
