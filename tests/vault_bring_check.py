@@ -124,9 +124,17 @@ def main():
     SP.save_posts(pre, {"v": 1, "posts": []})
     case("the standing Single posts kit can be made first (its record is written by the first post)", pre is not None and standing(s) == pre
          and (pre / ".kit" / "single-posts.json").is_file())
+    os.environ["STUDIO_BRING_VAULT_UNREAD_FOR_TESTS"] = "1"     # a part of the vault that cannot be read just now
     got = SP.bring_vault()
+    os.environ.pop("STUDIO_BRING_VAULT_UNREAD_FOR_TESTS", None)
     kit = standing(s)
     case("brought 3, nothing already; the standing Single posts kit is made", got["found"] == 3 and got["brought"] == 3 and got["already"] == 0 and kit is not None, got)
+    log0 = json.loads((v / ".kit" / "brought-to-singles.json").read_text(encoding="utf-8"))
+    case("with a part that could not be read, the log is NOT marked done (never taken for 'nothing there')", got.get("whole") is False and "done" not in log0, sorted(log0))
+    case("... so the post kits page's next look runs it again; this time every part reads and it is done, nothing brought twice",
+         SP.bring_vault_if_needed() is False and "done" in json.loads((v / ".kit" / "brought-to-singles.json").read_text(encoding="utf-8")) and len(posts_of(kit)) == 3)
+    case("... and the log's version before is kept beside it (brought-to-singles.prev.json)", (v / ".kit" / "brought-to-singles.prev.json").is_file()
+         and "done" not in json.loads((v / ".kit" / "brought-to-singles.prev.json").read_text(encoding="utf-8")))
     log = json.loads((v / ".kit" / "brought-to-singles.json").read_text(encoding="utf-8"))
     case("the log in the vault's hidden folder: the plan, when it was planned, what was brought, done", set(log) >= {"plan", "planned", "brought", "done", "vault"}
          and sorted(log["brought"]) == sorted(x["id"] for x in plan["plan"]), sorted(log))

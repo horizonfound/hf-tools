@@ -1137,8 +1137,10 @@ BRING_LOG = "brought-to-singles.json"
 
 def _vault_pieces(v):
     """Every reel, talking reel and design of the old My vault post kit, as (what, ref, kind, name), the blank
-    ones (a reel page only opened) left out."""
+    ones (a reel page only opened) left out. Also says whether every part could be read: a part that could not be
+    read is never taken for "nothing there" (the migration is then not marked done, and the next look tries again)."""
     out = []
+    whole = [True]
     try:
         import bring_older
         import reel_page
@@ -1154,6 +1156,7 @@ def _vault_pieces(v):
             kind = reel_page.reel_kind(d.get("saved")) or "photos"
             out.append(("reel", str(vid), kind if kind in REEL_KINDS else "photos", str(names.get(vid) or WORDS["what_" + kind])))
     except (Exception, SystemExit) as e:  # noqa: BLE001
+        whole[0] = False
         say(f"bring-vault: the vault's reels couldn't be read ({e.__class__.__name__})")
     try:
         import talking_rec as TR
@@ -1175,8 +1178,11 @@ def _vault_pieces(v):
                     continue                    # the Assistant's own first design, never changed: nothing of theirs to bring
                 out.append(("design", str(d["id"]), kind, str(d.get("name") or WORDS["what_" + kind])))
     except (Exception, SystemExit) as e:  # noqa: BLE001
+        whole[0] = False
         say(f"bring-vault: the vault's designs couldn't be read ({e.__class__.__name__})")
-    return out
+    if os.environ.get("STUDIO_BRING_VAULT_UNREAD_FOR_TESTS"):
+        whole[0] = False                            # tests only: as if a part could not be read just now
+    return out, whole[0]
 
 
 def bring_vault(dry_run=False):
@@ -1187,21 +1193,24 @@ def bring_vault(dry_run=False):
     v = vault.find()
     if v is None:
         return {"found": 0, "brought": 0, "already": 0, "vault": None}
-    pieces = _vault_pieces(v)
+    pieces, whole = _vault_pieces(v)
     log_path = v / ".kit" / BRING_LOG
     log = _json(log_path) if log_path.is_file() else {}
     if not isinstance(log, dict):
         log = {}
     plan = [{"what": w, "ref": r, "kind": k, "name": n, "id": "vault:%s:%s" % (w, r)} for w, r, k, n in pieces]
     if dry_run:
-        return {"found": len(plan), "brought": 0, "already": 0, "vault": v.name, "plan": plan}
+        return {"found": len(plan), "brought": 0, "already": 0, "vault": v.name, "plan": plan, "whole": whole}
+    if log:
+        _write_whole(log_path.with_name("brought-to-singles.prev.json"), log)    # the version before, kept
     log.update(plan=plan, planned=_now(), vault=v.name)
     log.setdefault("brought", [])
     _write_whole(log_path, log)                     # the plan first
     if not plan:
-        log["done"] = _now()
-        _write_whole(log_path, log)
-        return {"found": 0, "brought": 0, "already": 0, "vault": v.name}
+        if whole:
+            log["done"] = _now()
+            _write_whole(log_path, log)
+        return {"found": 0, "brought": 0, "already": 0, "vault": v.name, "whole": whole}
     kit = standing_kit()
     brought = already = 0
     with _locked(kit) as got:
@@ -1224,9 +1233,10 @@ def bring_vault(dry_run=False):
         if brought:
             save_posts(kit, d)
     log["brought"] = sorted(set(log.get("brought") or []) | {x["id"] for x in plan})
-    log["done"] = _now()
+    if whole:
+        log["done"] = _now()                        # only when every part was read; otherwise the next look tries again
     _write_whole(log_path, log)
-    return {"found": len(plan), "brought": brought, "already": already, "vault": v.name}
+    return {"found": len(plan), "brought": brought, "already": already, "vault": v.name, "whole": whole}
 
 
 def bring_vault_if_needed():
