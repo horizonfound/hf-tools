@@ -556,6 +556,144 @@ def check_browser(s, pts):
         case("the waiting line is not left under it once it is shown", "Getting this photo ready" not in note, note)
 
 
+def check_two_makers(s):
+    group("two makers finishing the same copy at once: the first one's is never written over")
+    arrange, kit_mod, V = mods()
+    v = s.vault()
+    kA = s.content / A
+    rowA = arrange.sheet_rows(kA)[1]
+    lrow = next(x for x in arrange.sheet_rows(v) if x.get("kit") == A and x.get("src") == rowA["n"])
+    src = arrange.photo_path(kA, kit_mod.load_rec(kA), rowA)
+    t0 = time.time() + 9
+    os.utime(src, (t0, t0))             # "exported again" (a scratch test photo): no copy of it as it is now yet
+    dst = arrange.preview_file(kA, rowA, 1600, src)
+    case("(setting up) the library's copy of it is the kit's own, not made yet", not dst.exists()
+         and arrange.preview_file(v, lrow, 1600, arrange.photo_path(v, kit_mod.load_rec(v), lrow)) == dst)
+    bar = threading.Barrier(2)
+    tc = arrange.this_computer
+    real = {"replace": tc.replace, "rename_new": tc.rename_new}
+    placed = []
+
+    def held(name):
+        def place(a, b, *more):
+            try:
+                bar.wait(20)            # both makers reach the last step together
+            except threading.BrokenBarrierError:
+                pass
+            got = real[name](a, b, *more)
+            try:
+                placed.append(os.stat(b).st_ino)
+            except OSError:
+                pass
+            return got
+        return place
+
+    tc.replace, tc.rename_new = held("replace"), held("rename_new")
+    res = {}
+    try:
+        t1 = threading.Thread(target=lambda: res.__setitem__("kit", arrange.make_one(kA, rowA, 1600, src=src)))
+        t2 = threading.Thread(target=lambda: res.__setitem__("library", arrange.make_one(v, lrow, 1600)))
+        t1.start(); t2.start(); t1.join(60); t2.join(60)
+    finally:
+        tc.replace, tc.rename_new = real["replace"], real["rename_new"]
+    case("one maker made it, the other found it made (never two 'made')", sorted(res.values()) == ["made", "there"], res)
+    case("the copy is the one file the first maker placed: never written over", dst.is_file() and len(set(placed)) == 1
+         and os.stat(dst).st_ino == placed[0], placed)
+    left = [f for f in os.listdir(dst.parent) if f.startswith(".")]
+    case("neither maker's scratch copy is left behind", not left, left)
+
+
+def check_stale_row(s):
+    group("a kit renamed by hand and a new one under its old name: nothing is filed under another photo's number")
+    arrange, kit_mod, V = mods()
+    import vault_page
+    v = s.vault()
+    rows = [x for x in arrange.sheet_rows(v) if x.get("kit") == A]
+    by_src = {x["src"]: x for x in rows}
+    # one photo taken out of the library first (its tile is shown from its kit's own copy)
+    out_row = by_src[sorted(by_src)[1]]       # its number in the new kit below will be another photo
+    V.in_or_out(v, "photo", out_row["n"], False)
+    V.relist(v, quick=True)
+    os.rename(s.content / A, s.content / (A + " (renamed by hand)"))
+    s.fake(s.target, "Fake beach", 8)
+    kA2 = s.content / A
+    (kA2 / "Photos" / "beach-001.jpg").unlink()             # the new kit's numbers fall on other photos
+    for x in ("sheet.json", "sheet.prev.json"):
+        if (kA2 / ".kit" / x).exists():
+            (kA2 / ".kit" / x).unlink()
+    code, out = s.cmd("kit.py", "sheet", str(kA2))
+    got2 = arrange.make_previews(kA2)       # the new kit's own copies, all made before anything is measured
+    code2, out2 = (0 if got2.get("failed", 0) == 0 else 1), str(got2)
+    theirs = {x["n"]: x for x in arrange.sheet_rows(kA2)}
+    stale = [r for r in rows if r["src"] in theirs and arrange.photo_name(theirs[r["src"]]) != arrange.photo_name(r) and r is not out_row]
+    case("(setting up) the new kit under the old name has made its own copies, and its numbers are other photos",
+         code == 0 and code2 == 0 and stale and out_row["src"] in theirs
+         and arrange.photo_name(theirs[out_row["src"]]) != arrange.photo_name(out_row), (out[-200:], out2[-200:], len(stale)))
+    if not stale:
+        return
+    rec = kit_mod.load_rec(v)
+    row = next((r for r in stale if arrange.photo_path(v, rec, r) is not None), stale[0])   # one whose file is still there by name
+    before = set(os.listdir(arrange.previews_dir(kA2)))
+    got = arrange.make_one(v, row, arrange.SIZES["s"])
+    # (the new kit's own run may still be making its own copies meanwhile: those are its own photos, rightly)
+    wrong = sorted(f for f in set(os.listdir(arrange.previews_dir(kA2))) - before
+                   if f.startswith("%04d-" % row["src"]) and ("-%s-" % arrange._name6(arrange.photo_name(theirs[row["src"]]))) not in f)
+    case("nothing is filed in the new kit under its number %d that is not its own photo %d" % (row["src"], row["src"]), not wrong, wrong)
+    home, _r = arrange.copy_home(v, row)
+    mine = own_files(v, row["n"], arrange.SIZES["s"], "previews")
+    case("its copy is the library's own, under the library's number, as before version 14", home == v and got in ("made", "there") and mine, (str(home), got, mine))
+    f = vault_page.out_photo_file(v, str(out_row["n"]))
+    want = arrange._name6(arrange.photo_name(out_row))
+    case("a photo taken out shows only a copy that carries its own name (never the new kit's photo under that number)",
+         f is None or ("-%s-" % want) in f.name, f and f.name)
+    V.in_or_out(v, "photo", out_row["n"], True)
+
+
+def waited(c, cond, secs):
+    """chrome_drive's wait_for, as True or False (never a crash on running out of time)."""
+    import chrome_drive
+    try:
+        return bool(c.wait_for(cond, secs))
+    except chrome_drive.Timeout:
+        return False
+
+
+def check_reel_big_view(s):
+    group("the reel page's big view: the waiting line while the big copy comes, the tile when it can't")
+    arrange, kit_mod, V = mods()
+    import chrome_drive
+    k = s.content / B
+    rows = arrange.sheet_rows(k)
+    n_slow, n_gone = rows[2]["n"], rows[3]["n"]
+    src = arrange.photo_path(k, kit_mod.load_rec(k), rows[3])
+    gone = arrange.preview_file(k, rows[3], 1600, src)
+    aside = s.work / "set-aside-for-the-test"
+    aside.mkdir(exist_ok=True)
+    os.rename(gone, aside / gone.name)  # this test's own scratch copy, moved aside: its big copy "can't be had"
+    try:
+        with chrome_drive.Chrome(work=str(s.work), size=(1100, 900)) as c:
+            c.open("http://127.0.0.1:%d/reel.html?kit=%s&kind=photos" % (s.port, quote(B)))
+            waited(c, "document.querySelectorAll('#all .pick img').length > 4", 60)
+            c.cdp("Network.enable")
+            c.cdp("Network.setCacheDisabled", {"cacheDisabled": True})
+            c.cdp("Network.emulateNetworkConditions", {"offline": False, "latency": 1800, "downloadThroughput": -1, "uploadThroughput": -1})
+            c.js("document.querySelector(\"#all .pick[data-n='%d'] .zoom\").click()" % n_slow)
+            time.sleep(0.9)
+            say = c.text("#lbsay")
+            case("a slow big copy: \"Getting this photo ready...\" under it after a moment", "Getting this photo ready" in say, say)
+            ok = waited(c, "document.getElementById('lbimg').complete && document.getElementById('lbimg').naturalWidth > 0", 30)
+            time.sleep(0.3)
+            case("... and gone once the photo is shown", ok and c.text("#lbsay") == "", c.text("#lbsay"))
+            c.cdp("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+            c.js("document.getElementById('lb').click()")
+            c.js("document.querySelector(\"#all .pick[data-n='%d'] .zoom\").click()" % n_gone)
+            ok = waited(c, "(() => { const i = document.getElementById('lbimg'); return i.getAttribute('src').indexOf('size=s') > 0 && i.complete && i.naturalWidth > 0; })()", 30)
+            case("a big copy that can't be had: the tile is shown instead of nothing, with no line left", ok and c.text("#lbsay") == "",
+                 c.js("document.getElementById('lbimg').getAttribute('src')"))
+    finally:
+        os.rename(aside / gone.name, gone)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=9701)
@@ -607,14 +745,17 @@ def main():
         check_twice(s, pts)
         check_limit(s)
         check_pc(s)
+        check_two_makers(s)
         if a.chrome:
             import chrome_drive
             if chrome_drive.find_chrome():
                 check_browser(s, pts)
+                check_reel_big_view(s)
             else:
                 skip("the page in a browser: no Chrome on this computer")
         else:
             skip("the page in a browser: run with --chrome (under the one-Chrome-at-a-time lock and tests/guard.py 3000)")
+        check_stale_row(s)          # last: it renames a post kit by hand
     finally:
         s.stop()
         if not a.work and not core.FAILED:

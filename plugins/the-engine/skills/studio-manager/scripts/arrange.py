@@ -62,7 +62,7 @@ Python 3.9, standard library only on a Mac. A Mac and a PC (Nov 6):
     .failed mark, so it is tried again by the next open once the add-on is there. A PC with long paths off
     (Windows' own setting) whose kit sits too deep for the copies' names (cant_make) makes and marks nothing,
     and says so in plain words; a PC's scratch copy has a short name, so it is never the longest one.
-    On a PC a new copy that something holds for longer than this_computer.replace waits (most often the virus
+    On a PC a new copy that something holds for longer than this_computer.rename_new waits (most often the virus
     checker reading a file just written), or that could not be written though the photo opens, is "later": no
     mark, tried again a few seconds on, and otherwise left for the next run. A Mac never gets "later".
   * the background runs' output: on a Mac they write to arrange.log through the server's own handle, as before;
@@ -429,7 +429,8 @@ _THEIR = {}                             # a post kit's folder -> (its sheet.json
 
 
 def _their_row(home, n, name):
-    """That post kit's own row for its photo number n, when it is still the photo called `name`; else None."""
+    """That post kit's own row for its photo number n, when it is still the photo called `name`; None when n is
+    not on its list (or the list can't be read); False when n is on its list as ANOTHER photo."""
     f = home / ".kit" / "sheet.json"
     try:
         st = f.stat()
@@ -443,7 +444,9 @@ def _their_row(home, n, name):
         hit = (stamp, {x["n"]: x for x in sheet_rows(home)})
         _THEIR[str(home)] = hit
     x = hit[1].get(n)
-    return x if x is not None and photo_name(x) == name else None
+    if x is None:
+        return None
+    return x if photo_name(x) == name else False
 
 
 def copy_home(kit, row):
@@ -464,7 +467,12 @@ def copy_home(kit, row):
     except (Exception, SystemExit):  # noqa: BLE001
         return Path(kit), row
     theirs = _their_row(home, n, photo_name(row))
-    if theirs is None:              # not on its list as that photo right now: filed under its number all the same
+    if theirs is False:
+        # that kit's number n is ANOTHER photo now (a kit renamed by hand and a new one made under its old name,
+        # before the library's list has caught up): never filed there, where it would sit under another photo's
+        # number. The library's own place, under its own number, as before version 14, until the list catches up.
+        return Path(kit), row
+    if theirs is None:              # not on its list right now: filed under its number all the same
         theirs = {"n": n, "file": row["file"], "w": row.get("w") or 0, "h": row.get("h") or 0}
     return home, theirs
 
@@ -657,18 +665,16 @@ def _jpeg_copy(src, dst, edge, size):
         except OSError:
             pass
         return "later" if later else None
-    if dst.exists():
-        try:
-            tmp.unlink()        # someone made the same copy a moment ago; theirs stays
-        except OSError:
-            pass
-        return "there"
     try:
-        this_computer.replace(tmp, dst)
+        # Placed under a name that is not there yet, never over one (this_computer.rename_new: a link on a Mac,
+        # Windows' own rename on a PC). Since version 14 a post kit's copies are made by two makers, that kit's own
+        # run and the library's (copy_home), so two can finish the same copy at once: the second finds it there
+        # and its own scratch copy goes, and the first one's copy is never written over.
+        placed = this_computer.rename_new(tmp, dst)
     except PermissionError:
         # A PC only: something (most often the virus checker reading the new copy) held it for longer than
-        # this_computer.replace waits. The photo is fine, so no mark: "later". A Mac's os.replace never refuses
-        # like this, and anything a Mac raises is raised as before. unproven on a real PC.
+        # this_computer.rename_new waits. The photo is fine, so no mark: "later". Anything a Mac raises is raised
+        # as before. unproven on a real PC.
         if not this_computer.WINDOWS:
             raise
         try:
@@ -676,6 +682,12 @@ def _jpeg_copy(src, dst, edge, size):
         except OSError:
             pass
         return "there" if dst.is_file() else "later"
+    if not placed:
+        try:
+            tmp.unlink()        # someone made the same copy a moment ago; theirs stays
+        except OSError:
+            pass
+        return "there"
     return "made"
 
 

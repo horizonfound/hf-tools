@@ -901,13 +901,16 @@ def out_photo_file(vault_kit, n_text):
     places = []
     key = vault._photo_key_of(vault_kit, n) or ""
     member, sep, src = key.rpartition("#")
+    name = _out_photo_name(vault_kit, n)
     if sep and not vault._is_own(key) and re.fullmatch(r"[0-9]{1,6}", src):
-        home, _row = arrange.copy_home(vault_kit, {"kit": member, "src": int(src), "file": ""})
+        home, _row = arrange.copy_home(vault_kit, {"kit": member, "src": int(src), "file": name})
         if home != Path(vault_kit):
             places.append((home / ".kit" / "previews", int(src)))
     places.append((Path(vault_kit) / ".kit" / "previews", n))
     for d, num in places:
-        front = f"{num:04d}-{arrange.SIZES['s']}-"
+        # by the photo's own name too (a copy's name carries it, arrange._older_copy), so a number that is another
+        # photo's in that kit now never shows the wrong picture; with no name on record, by number alone, as before
+        front = f"{num:04d}-{arrange.SIZES['s']}-" + (arrange._name6(name) + "-" if name else "")
         try:
             hits = sorted((f for f in os.listdir(d) if f.startswith(front) and f.endswith(".jpg")), key=lambda f: (d / f).stat().st_mtime)
         except OSError:
@@ -915,6 +918,21 @@ def out_photo_file(vault_kit, n_text):
         if hits:
             return d / hits[-1]
     return None
+
+
+def _out_photo_name(vault_kit, n):
+    """The file name the vault's own list keeps for its number n (a photo taken out stays there under "retired"),
+    or "" when it has none. Only the name, never a path; only read."""
+    try:
+        d = json.loads((Path(vault_kit) / ".kit" / "sheet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    for part in ("photos", "retired"):
+        for x in d.get(part) if isinstance(d, dict) and isinstance(d.get(part), list) else []:
+            if isinstance(x, dict) and x.get("n") == n and type(x.get("n")) is int:
+                name = Path(str(x.get("file") or "")).name
+                return "" if name in ("", "?") else name
+    return ""
 
 
 def _bring_up_to_date(v):
