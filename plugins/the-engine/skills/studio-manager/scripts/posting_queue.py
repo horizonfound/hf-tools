@@ -52,9 +52,10 @@ Kept in ~/.studio/posting.json with a thumbnail per piece in ~/.studio/posting-t
 A piece is named "<shoot> reel" or "<shoot> carousel"; a word or two from that is enough to find it.
 
 A post's panel on the page (Nicole's v20 and v21): a click on an upcoming post in the grid opens it right under
-that post's row: the photo the post shows in the grid (a strip to pick from), Copy caption, Copy my hook, Open my
-words. All of it on this one server:
-    GET  /posting/panel?id=<piece>                    the photos to pick from and the post's words (panel_for)
+that post's row: the photo the post shows in the grid (a strip to pick from) and its reminder. (Copy caption, Copy
+my hook and Open my words were there until v36: Nicole, Dec 1, "We're no longer doing captions at all".) All of it
+on this one server:
+    GET  /posting/panel?id=<piece>                    the photos to pick from (panel_for; "words" is always null since v36)
     POST /posting {action: "cover", id, rel}          the pick: rel is "Photos/<file>" or "Carousel/<file>" of that
                                                       piece's own kit (cover_file); the piece keeps "cover" and a
                                                       new thumbnail (the earlier one is left where it is)
@@ -1035,7 +1036,8 @@ def panel_choices(x, kit):
 
 
 def panel_words(x, kit):
-    """The post's words for its panel, straight from words.py: {piece, reel, caption, hook}. The caption is the
+    """Retired in v36 (section 4, no captions): nothing calls it; panel_for answers "words": None. Kept as code
+    nothing links to. Before: the post's words for its panel, straight from words.py: {piece, reel, caption, hook}. The caption is the
     drafted one, or their own when that is all there is; the hook is the first one they picked (a reel's). None
     for a piece that has no words record (reminders.words_piece decides whose words a piece reads). A reel's
     words are THAT reel's own (Nicole, Nov 23: each reel gets its own caption): which reel is read from the
@@ -1065,7 +1067,7 @@ def panel_for(pid):
     x = next((y for y in p.get("pieces", []) if isinstance(y, dict) and y.get("id") == pid), None)
     if x is None or x.get("status") != "green" or not panel_role(x):
         return None
-    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None}
+    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None}   # words: always None since v36 (no captions)
     kit = piece_kit(x)
     if kit is None:
         return out
@@ -1073,16 +1075,13 @@ def panel_for(pid):
         out["choices"], need = panel_choices(x, kit)
         if need and not arrange.cant_make(kit, arrange.sheet_rows(kit)):
             arrange.start_previews(kit)                # a photo in the strip has no small copy yet: made in the background
-    except (Exception, SystemExit) as e:  # noqa: BLE001  (the strip only: the words below are still theirs to copy)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the strip only)
         say(f"posting panel: the photos of {kit.name!r} couldn't be listed ({e.__class__.__name__}: {str(e)[:160]})")
         out["choices"] = []
     rels = [c["rel"] for c in out["choices"]]
     cover = x.get("cover") if isinstance(x.get("cover"), str) else None
     out["cover"] = next((r for r in rels if cover and _nfc(r) == _nfc(cover)), rels[0] if rels else None)
-    try:
-        out["words"] = panel_words(x, kit)
-    except (Exception, SystemExit) as e:  # noqa: BLE001
-        say(f"posting panel: the words of {kit.name!r} couldn't be read ({e.__class__.__name__}: {str(e)[:160]})")
+    # (v36 section 4: the post's words are no longer read for the panel; "words" stays None)
     return out
 
 
@@ -1388,6 +1387,10 @@ h1{margin:0;font:600 clamp(32px,4.6vw,54px)/1.03 var(--sans);letter-spacing:-.03
    number: the box takes the line's own width (fit-content), and the grid and the panel take the box's width while
    adding nothing to it (width 0, min-width 100%). With the line hidden (no post to click) it keeps its width and no height. */
 .gridbox{width:fit-content;max-width:100%;display:flex;flex-direction:column;gap:.3rem}   /* (a column, with the section's own .3rem gap: the room between her line and the grid stays as it was) */
+/* v36 section 19 (Nicole, Dec 1: "bring it back to the large size"): the grid is at least its earlier width, 564px, or the
+   whole column on a narrow window, so it no longer follows the length of the hint line above it (which got shorter when
+   the caption words came off it). Dustin: a size, not a line of words, should set it. */
+.gridbox{min-width:min(564px,100%)}
 .gridbox>.grid,.gridbox>.pick{width:0;min-width:100%}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:1rem 0 .4rem;background:var(--paper);padding:4px;border-radius:18px;box-shadow:0 1px 0 var(--line)}
 .tile{position:relative;aspect-ratio:4/5;background:var(--sand-l);overflow:hidden;border-radius:6px;cursor:grab;user-select:none;transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
@@ -1542,7 +1545,7 @@ function render(S){LAST=S;
  {const h=$('#pickhint');if(h)h.hidden=!(live&&S.greens.some(x=>x.role))}   // her note, only when there is a post to click
  const nextId=S.greens[0]&&S.greens[0].id;   // first in line: the next post
  greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;
-  if(live&&x.role){t.title='Click to change its photo or copy its caption · drag to move it';t.tabIndex=0}
+  if(live&&x.role){t.title='Click to change its photo · drag to move it';t.tabIndex=0}   // v36: no captions
   t.innerHTML=(x.thumb?`<img src="${esc(x.thumb)}" alt="">`:'')+`<span class="k">${x.kind==='reel'?'&#9654;&#xFE0E; Reel':x.kind==='single'?'&#9634;&#xFE0E; Single post':'&#10697; Carousel'}</span><span class="d">${x.id===nextId?'Next up · ':''}${nice(x.date)}</span>`;g.appendChild(t)});
  // Posted, on the post itself (Nicole's v27): a post marked Posted shows here at once as an ordinary feed post, after the
  // upcoming ones: no date, no "posted on" label (that day is only the day they said so), a small mark for what it is.
@@ -1606,9 +1609,7 @@ const PW={reel_line:'Pick the photo your reel shows in your grid. When you post 
  any_other:'Any other photo from the shoot',photo_n:'Photo {n} in your reel',
  warn:'This isn’t your first slide, so your real grid will show slide 1 instead. To match, move this one to the front in the carousel designer.',
  changed_reel:'Changed. Pick this one as the cover when you post.',changed_carousel:'Changed. That’s its photo in your grid now.',
- copy_caption:'Copy caption',copy_hook:'Copy my hook',open_words:'Open my words',write_words:'Write my words',no_caption:'No caption yet.',
- no_hook:'Pick a hook on your words page first.',no_hook_tip:'Pick a hook on your words page first',
- copied:'Copied {what}. Paste it into Instagram.',your_caption:'your caption',your_hook:'your hook',
+ // (Copy caption, Copy my hook, Open my words, Write my words, "No caption yet." and the copied toast are gone since v36 section 4)
  // Posted, on the post itself (Nicole's v27): the switch, the posted post's line and tooltip, the two toasts
  not_posted:'Not posted',posted:'Posted',
  in_feed:'It’s in your feed. If it didn’t actually go out, switch it back to Not posted and it goes back in your queue.',
@@ -1646,7 +1647,7 @@ function openPick(id,again){
   const phr=mkel('div','phr');phr.appendChild(postedSwitch(x));   // the switch, then Done (v27)
   const done=mkel('button','x',PW.done);done.type='button';done.onclick=closePick;phr.appendChild(done);ph.appendChild(phr);PEL.appendChild(ph);
   if(!posted){   // a posted post's panel is the header, her line, the switch and Done only: no photos, words or reminder
-  PEL.appendChild(mkel('div','pw'));      // the button row: Copy caption, Copy my hook, [stage 4's reminder button], Open my words
+  PEL.appendChild(mkel('div','pw'));      // the button row: the reminder button alone since v36 (no captions: no Copy caption / hook / words)
   PEL.appendChild(mkel('div','pr'));      // the reminder drop-down opens here (closed, it is empty and takes no room)
   PEL.appendChild(mkel('div','pn'));      // ours: one plain line when the calendar could not be updated (empty otherwise)
   const ps=mkel('div','ps'),strip=mkel('div','strip');strip.appendChild(mkel('p','empty',PW.finding));ps.appendChild(strip);PEL.appendChild(ps);
@@ -1692,16 +1693,12 @@ function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
  const one=C.find(c=>c.first);
  warn.textContent=(!reel&&one&&cur!==one.rel)?PW.warn:'';
  if(fresh&&on&&on.offsetParent){const st=on.parentNode;st.scrollLeft=Math.max(0,on.offsetLeft-st.offsetLeft-(st.clientWidth-on.offsetWidth)/2)}else if(first)first.scrollLeft=at}
-function drawWords(el,x,W){const w=el.querySelector('.pw');w.textContent='';if(!W||!x.folder)return;   // no words record for this post: no row
- const page='/words.html?kit='+encodeURIComponent(x.folder)+(W.reel?'&reel='+encodeURIComponent(W.reel):'')+'&piece='+encodeURIComponent(W.piece);
- const link=t=>{const a=mkel('a','pwl',t+' →');a.href=page;return a};
+// v36 section 4 (Nicole, Dec 1: no captions): the row under a post's heading holds the reminder button alone. It no
+// longer reads the post's words at all (the server's "words" is null), so no caption, hook or words link is drawn.
+function drawWords(el,x,W){const w=el.querySelector('.pw');w.textContent='';if(!x.folder)return;
  // the "Set a reminder to post" button sits in this place in the row (remindButton(x) returns it, or null)
  const slot=mkel('span','rslot');slot.dataset.remindSlot=x.id;const rb=remindButton(x);if(rb)slot.appendChild(rb);
- if(!W.caption){w.appendChild(mkel('span','pwn',PW.no_caption));w.appendChild(slot);w.appendChild(link(PW.write_words));wireRemind(el,x);return}
- const cap=mkel('button','btn',PW.copy_caption);cap.type='button';cap.dataset.c='cap';cap.onclick=()=>copyText(W.caption,PW.your_caption);w.appendChild(cap);
- if(x.kind==='reel'){const hb=mkel('button','btn o',PW.copy_hook);hb.type='button';hb.dataset.c='hook';if(!W.hook)hb.title=PW.no_hook_tip;
-  hb.onclick=()=>W.hook?copyText(W.hook,PW.your_hook):say(PW.no_hook);w.appendChild(hb)}
- w.appendChild(slot);w.appendChild(link(PW.open_words));wireRemind(el,x)}
+ w.appendChild(slot);wireRemind(el,x)}
 // ---------- posting-day reminders (Nicole's v21) ----------
 // A drop-down, closed until they press "Set a reminder to post" (she found it too big open all the time). One pale
 // yellow line: text, then buttons, a small × on the right. Every word a Mac shows is hers. The calendar itself is
@@ -1712,11 +1709,11 @@ const TIMES=[['09:00','9 am'],['12:00','Noon'],['18:00','6 pm'],['20:00','8 pm']
 let RMODE={};   // which post's reminder drop-down is open, and how: 'ask' | 'time' | 'cal' (kept outside the panel: it is redrawn often)
 let CALS=null;  // the calendar list being asked for: {st:'wait'|'ok'|'fail', names, problem, slow}
 const RW={set:'Set a reminder to post',on:'🔔 Reminder: ',close:'Close',
- ask:'Want a reminder on its posting day? Your phone will tell you when to post, with your caption ready to copy.',
+ ask:'Want a reminder on its posting day? Your phone will tell you when to post.',   // v36: no caption said
  yes:'Remind me',no:"I'll post it myself",what:'What time?',or:'or ',own:'Set',
  finding:'Finding your calendars…',cant:'I can’t reach your Calendar right now.',
  which:'Which calendar does your phone show?',which2:' Your reminders go there.',
- on1:"🔔 I'll remind you on ",on2:' on your ',on3:' calendar, with your caption in it.',change:'Change time',off:'Turn off',
+ on1:"🔔 I'll remind you on ",on2:' on your ',on3:' calendar.',change:'Change time',off:'Turn off',   // v36: no caption said
  set_toast:'Reminder set: {when}.',off_toast:'No reminder for this one.',
  // ours (hers has none of these): a slow or failing calendar, and trying again
  slow:' If your Mac asks whether this can use your Calendar, say yes.',again:'Try again',
@@ -1724,7 +1721,7 @@ const RW={set:'Set a reminder to post',on:'🔔 Reminder: ',close:'Close',
  // ours: a post with no posting day yet (no rhythm set). Its reminder is not on any calendar, so nothing may say it is
  wait1:'🔔 Your reminder at ',wait2:' is waiting until this post has a posting day.',
  // ours, a PC only: a reminder there is a calendar file they open in their calendar app
- pc_ask:'Want a reminder on its posting day? I’ll make a calendar file to add to your calendar, with your caption in it.',
+ pc_ask:'Want a reminder on its posting day? I’ll make a calendar file to add to your calendar.',   // v36: no caption said
  pc_new1:'🔔 Your reminder for ',pc_new2:' is ready. It isn’t on your calendar until you add it.',
  pc_again2:' has changed. Add it to your calendar again.',
  pc_handed1:'🔔 Reminder for ',pc_handed2:': opened in your calendar app. I can’t see your calendar, so check that it’s there and that it has an alert.',
@@ -1905,7 +1902,7 @@ def page_html(p):
             "<div class='tankbar' id='tankbar'><i></i></div><span class='rhythm' id='rhythm'></span>"
             "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p></header>"
             "<section class='sec'><h2>Your Instagram grid, with your new posts in it</h2><p>Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. Drag one to a different spot to change the order; the dates update to match.</p>"
-            "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid, or to copy its caption.</p>"
+            "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid.</p>"
             "<div class='grid' id='grid'></div><div class='pick' id='pick' hidden></div></div><p class='gridnote' id='gridnote'></p></section>"
             "<section class='sec'><h2>Ready to post</h2></section><ul class='list' id='greens'></ul>"
             "<section class='sec'><h2>Still finishing</h2><p>These are made but you're still working on them in CapCut or Canva. Press Ready when one is done.</p></section><ul class='list' id='yellows'></ul>"
@@ -2095,7 +2092,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.answer({"ok": False}, HTTPStatus.FORBIDDEN)
             return self.answer(remind_state())
         if path == "/posting.html":
-            remind_soon()          # a caption edited on the words page since: the reminder's notes follow (in the background)
+            remind_soon()          # anything changed since (a grid photo picked): the reminders follow (in the background)
             body = page_html(load()).encode()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")

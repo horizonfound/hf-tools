@@ -97,7 +97,16 @@ CRUMBS = r"""
 .crumbs .here{padding:.42rem .2rem;opacity:.75}
 .crumbs a,.crumbs .here{overflow-wrap:anywhere}
 """
-BASE = BASE + CRUMBS
+# Every search bar shows a small grey magnifying glass (Nicole, Dec 1, v36 section 17: "like most search bars do").
+# One rule for every page that uses this file's styles, and home.HOME_LOOK adds the same one: an input[type=search]
+# gets the glass on the left with room for it. A page that draws its own glass beside its box (the editing queue)
+# marks that input data-nomag. The glass is a line drawing written into the rule, so nothing is loaded from anywhere.
+SEARCH_MAG = ("input[type=search]:not([data-nomag]){background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+              "width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7080' stroke-width='2.2' stroke-linecap='round'%3E"
+              "%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E\")!important;"
+              "background-repeat:no-repeat!important;background-position:12px center!important;background-size:16px 16px!important;"
+              "padding-left:36px!important}")
+BASE = BASE + CRUMBS + SEARCH_MAG
 # A page that keeps a saved copy of itself (the kit page, in the kit's hidden folder) marks its body .live when a
 # server is behind it; the saved copy has none, so its path is drawn as plain words, the way it hides its Back to
 # home. Only such a page adds this rule to its own style (kit.py): a page that never marks itself .live (the words

@@ -91,6 +91,30 @@ def thumb(kit_folder, i=1):
     return f"/kit-thumb?kit={quote(kit_folder, safe='')}&i={i}"
 
 
+def worked(kit_folder):
+    """When this post kit was last worked on, as whole seconds (Nicole, Dec 1, v36 section 16: "most recent" means
+    worked on last, not the shoot's date): the newest change to anything in its hidden .kit folder, one folder
+    down (its record, its reels, its designs, its words). 0 when it can't be read, so such a kit sorts last. Only
+    file times are read; nothing is opened."""
+    try:
+        import arrange
+        kit = arrange.kit_by_name(kit_folder)
+        if kit is None:
+            return 0
+        top, newest = kit / ".kit", 0.0
+        for p in top.iterdir():
+            try:
+                newest = max(newest, p.stat().st_mtime)
+                if p.is_dir():
+                    for q in p.iterdir():
+                        newest = max(newest, q.stat().st_mtime)
+            except OSError:
+                pass
+        return int(newest)
+    except (Exception, SystemExit):  # noqa: BLE001  (a kit whose folder can't be read right now still lists)
+        return 0
+
+
 def listing():
     """What the box lists: the post kits (home_base.kits: the ones the post kits screen shows, newest first), not
     archived, and My vault's little mosaic (up to four shoots' pictures) when there are any."""
@@ -100,7 +124,7 @@ def listing():
         if k.get("archived"):
             continue
         kits.append({"folder": k["folder"], "name": k["name"], "date": k.get("date") or "", "photos": k.get("photos") or 0,
-                     "thumb": thumb(k["folder"]), "go": new_shoot.go(k["folder"])})
+                     "thumb": thumb(k["folder"]), "go": new_shoot.go(k["folder"]), "worked": worked(k["folder"])})
     vault = None
     if kits:
         with_photos = [k["folder"] for k in kits if k["photos"]][:VAULT_THUMBS]

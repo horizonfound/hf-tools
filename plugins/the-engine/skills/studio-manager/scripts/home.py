@@ -404,15 +404,16 @@ WORDS = {
     "mk_carousel": "Create a <em>carousel</em>",
     "mk_stories": "Create your <em>stories</em>",
     "mk_captions": "Write your <em>captions</em>",
-    "mk_sub": "Which shoot do you want to make it from?",
+    "mk_sub": "Start something new, or pick a post kit.",     # v36 section 16 (Nicole, Dec 1)
     "mk_sub_none": "Start with a shoot: pick the folder with your finished photos.",
-    "mk_new": "A new shoot",
+    "mk_new": "Build a new post kit",       # v36 section 14 (Nicole, Dec 1): was "A new shoot"
     "mk_new_small": "Pick the folder with your finished photos",
     "mk_one": "Just one video",                 # her v33, section 1: one word in the list, hers to rename
-    "mk_shoots": "Your shoots",
+    "mk_shoots": "Your most recent post kits",   # v36 section 16: the six worked on last; the search finds the rest
+    "mk_more": "Search to find any of your {n} post kits.",   # v36 section 16: under the six, when there are more
     "mk_vault": "My vault",
     "mk_vault_small": "Mix photos and clips from all your shoots",
-    "mk_find": "Search your shoots",
+    "mk_find": "Search your post kits",       # v36 section 16
     "mk_nothing": "Nothing matches \"{q}\".",
     "mk_close": "Close",
     "mk_photos": "{n} photos",
@@ -451,7 +452,7 @@ OUR_WORDS = {
     # (new_kit_box.py). The row's name and the two small lines are cut from her own words (her box's lede, her
     # Single posts row); "{n} posts" / "1 post" are her row's count.
     "mk_new_small_box": "Add the finished photos and videos from your shoot. One, ten or all of them.",
-    "mk_single_post": "Single post",
+    "mk_single_post": "Create a single post",   # hers since v36 section 16 (Nicole, Dec 1); was "Single post"
     "mk_single_post_small": "When you just want to make one post, not a whole post kit",
     "mk_singles_n": "{n} posts",
     "mk_singles_1": "1 post",
@@ -911,7 +912,7 @@ def facts(force_year=False, start=False):
 # corners, a thin black line under the top bar, few boxes, calm sizes; the photos bring the colour. Helvetica is the
 # computer's own (a Mac has it; a PC gets Arial): nothing is downloaded. Every other page keeps look.py's look until
 # Dustin and Nicole say; the colours and the type live in this one block so they can move into look.py in one step.
-HOME_LOOK = r"""
+HOME_LOOK = look.SEARCH_MAG + r"""
 :root{--accent:#D9603A;--cream:#EDEAE4;--paper:#F5F3EF;--tan:#DED8CD;--ink:#111;--ink-2:#6E6A64;--line:rgba(17,17,17,.14);
 --placeholder:#D3CDC4;--late:#B3402A;--name-on-photo:#FFB08F;
 --coral:#D9603A;--coral-2:#D9603A;--coral-l:#E2DED6;--sand-l:#E2DED6;
@@ -1025,7 +1026,7 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .mkh button{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--ink-2);padding:4px 6px}
 .mkh button:hover,.mkh button:focus-visible{color:var(--ink)}
 .mkbox>p{margin:.3rem 0 1rem;color:var(--ink-2);font-size:14px}
-.mkfind{box-sizing:border-box;width:100%;font:400 15px/1 var(--sans);letter-spacing:-.01em;padding:12px 14px;border:1px solid var(--line);border-radius:0;background:#fff;color:var(--ink);margin-bottom:10px}
+.mkfind{margin-top:14px;box-sizing:border-box;width:100%;font:400 15px/1 var(--sans);letter-spacing:-.01em;padding:12px 14px;border:1px solid var(--line);border-radius:0;background:#fff;color:var(--ink);margin-bottom:10px}
 .mkfind[hidden]{display:none}
 .mklist{display:grid;gap:6px}
 #mkL{max-height:52vh;overflow:auto}
@@ -1046,6 +1047,7 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .mkr.v .im{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:1px;background:var(--ink)}
 .mklab{margin:10px 0 6px;font:700 11px/1 var(--sans);text-transform:uppercase;letter-spacing:.02em;color:var(--ink-2)}
 .mklab[hidden]{display:none}
+.mkmore{margin:8px 0 0;font-size:12.5px;color:var(--ink-2)}
 .mknote{margin:6px 0 0;background:#fff;padding:12px 14px;font-size:13.5px;color:var(--ink);border-left:3px solid var(--accent)}
 .mknote[hidden]{display:none}
 .mknothing{margin:0;background:#fff;padding:12px 14px;font-size:13.5px;color:var(--ink-2)}
@@ -1252,6 +1254,7 @@ const MK = (function(){
   const box = $('mk'); if (!box) return null;
   const TITLE = {reel: 'mk_reel', carousel: 'mk_carousel', stories: 'mk_stories', captions: 'mk_captions'};
   let make = 'reel', from = null, list = null, following = false, asked = 0, asking = null;
+  const RECENT = 6;             // v36 section 16: how many post kits "Your most recent post kits" shows (the six worked on last)
   window.MK_HOLD = false;
   const accent = (el, s) => { el.textContent = ''; const m = /^(.*)<em>(.*)<\/em>(.*)$/.exec(s);
     if (!m) { el.textContent = s; return; } const e = document.createElement('em'); e.textContent = m[2]; el.append(m[1], e, m[3]); };
@@ -1342,24 +1345,22 @@ const MK = (function(){
     if (asking) return;
     const L = $('mkL'), kits = (list && list.kits) || [], q = ($('mkF').value || '').trim().toLowerCase();
     $('mkS').textContent = (list && !kits.length) ? W.mk_sub_none : W.mk_sub;
-    $('mkLab').hidden = !kits.length; $('mkF').hidden = kits.length < 7;
+    // v36 section 16 (Nicole, Dec 1): the search is always there once there are post kits; the label names the six
+    // worked on last and hides while a search is typed, which looks through every post kit. My vault (now Your
+    // library, reached through Create a single post) and Single posts (its own page) are no longer rows here.
+    $('mkLab').hidden = !kits.length || !!q; $('mkF').hidden = !kits.length;
     L.textContent = '';
-    if (list && list.vault && kits.length && (!q || W.mk_vault.toLowerCase().includes(q))) {
-      const v = row('button', 'v', list.vault.thumbs || [], W.mk_vault, W.mk_vault_small); v.id = 'mkVault';
-      v.onclick = () => toVault(v); L.append(v);
-    }
-    const hit = kits.filter(k => !q || String(k.name).toLowerCase().includes(q));
+    const hit = q ? kits.filter(k => String(k.name).toLowerCase().includes(q))
+                  : kits.slice().sort((a, b) => (b.worked || 0) - (a.worked || 0) || String(b.date || '').localeCompare(String(a.date || ''))).slice(0, RECENT);
     hit.forEach(k => { const a = row('a', '', [k.thumb], k.name, [niceDay(k.date), photos(k.photos)].filter(Boolean).join(' · '));
       a.setAttribute('href', k.go[make]); a.dataset.kit = k.folder;
       if (make === 'captions') a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); ask({go: k.go, name: k.name}); });
       L.append(a); });
     // the single posts (Just one video made them): in Create a reel only, under their own heading, each straight to its page
     const singles = ((make === 'reel' && list && list.singles) || []).filter(s => !q || String(s.name).toLowerCase().includes(q));
+    if (!q && kits.length > RECENT) { const m = el('p', 'mkmore', fill(W.mk_more, {n: many(kits.length)})); m.id = 'mkMore'; L.append(m); }
     if (document.body.dataset.box === '1' && window.open_new_kit_box) {
-      // v35: Single posts is a page of its own; here it is one row that goes there, with how many there are
-      const n = (list && list.single_posts) || 0;
-      if (n && (!q || W.mk_singles.toLowerCase().includes(q))) { const a = row('a', 'one', '\u25B6', W.mk_singles, n === 1 ? W.mk_singles_1 : fill(W.mk_singles_n, {n: many(n)}));
-        a.id = 'mkSinglesRow'; a.setAttribute('href', '/single-posts'); L.append(a); }
+      // v36: Single posts is a page of its own and is not a row here (v35 had one row that went there)
     } else
     if (singles.length) { const lab = el('p', 'mklab', W.mk_singles); lab.id = 'mkSingles'; L.append(lab);
       singles.forEach(s => { const a = row('a', 'one', '\u25B6', s.name, [niceDay(s.date), s.as === 'talking' ? W.mk_single_talk : W.mk_single_clip].filter(Boolean).join(' · '));
@@ -1381,13 +1382,34 @@ const MK = (function(){
     $('mkF').value = ''; if (!following) { say(''); nameBox(null); }
     $('mkNew').disabled = following;
     draw(); box.hidden = false; window.MK_HOLD = true; box.querySelector('.mkbox').focus();
+    // v36 section 18 (Nicole, Dec 1): Back works. The window has ONE history entry of its own ({mk: 1}), so the
+    // mouse's or the browser's Back closes it; an entry the box left ({box}) is taken over rather than stacked.
+    if (history.state && history.state.box) history.replaceState({mk: 1}, '');
+    else if (!(history.state && history.state.mk)) history.pushState({mk: 1}, '');
     load();
   }
-  function close(){
+  let skipPop = false;
+  function closeQuiet(){
     if (box.hidden) return;
     box.hidden = true; if (!following) window.MK_HOLD = false;
     if (from) try { from.focus(); } catch (e) {}
   }
+  // × (and Escape, a click outside) also drops the window's history entry, so no dead Back press is left behind
+  function close(){
+    if (box.hidden) return;
+    closeQuiet();
+    if (history.state && history.state.mk) { skipPop = true; history.back(); }
+  }
+  addEventListener('popstate', e => {
+    if (skipPop) { skipPop = false; return; }
+    const st = e.state || {};
+    if (!box.hidden && !st.mk) {                // Back while the window is open
+      if (one) { oneBack(); history.pushState({mk: 1}, ''); return; }       // a step inside it: back to the list first
+      if (asking) { asking = null; $('mkAsk').hidden = true; $('mkTop').hidden = false; $('mkL').hidden = false; draw(); history.pushState({mk: 1}, ''); return; }
+      closeQuiet(); return;
+    }
+    if (box.hidden && st.mk && !window.MK_HOLD) { skipPop = true; history.back(); }   // an entry left by a window that is gone
+  });
   async function toVault(b){
     if (make === 'captions') { ask({vault: true, name: W.mk_vault}); return; }
     b.disabled = true;
@@ -1423,13 +1445,19 @@ const MK = (function(){
   }
   // Nicole's v35: + A new shoot, and the single post, open the one box that adds photos like Lightroom (/box.js).
   // The page stays as it is while that box is up (MK_HOLD), as it does for this one.
-  const BOX = document.body.dataset.box === '1' && !!window.open_new_kit_box;
+  const BOX = document.body.dataset.box === '1' && !!((window.NewKitBox && window.NewKitBox.open) || window.open_new_kit_box);
+  // v36 section 18: the box is opened with onBack, so its "← Back" (and the mouse's Back) brings this window back
+  // where it was; this window's own history entry stays for the box to take over (closeQuiet, not close).
+  // v36 section 13, third round: from Create a reel the box offers only the four reel kinds (only: 'reel'); from
+  // Create a carousel / your stories only that one (kind). Lane L's box reads both; until it does it shows all six.
   function boxFor(mode){
-    const mk = make; close(); window.MK_HOLD = true;
-    const o = {mode: mode, onClose: () => { window.MK_HOLD = false; }};
+    const mk = make, back = from; closeQuiet(); window.MK_HOLD = true;
+    const o = {mode: mode, onClose: () => { window.MK_HOLD = false; }, onBack: () => { open(mk, back); }};
     if (mode === 'kit' && mk !== 'captions') o.make = mk;
     if (mode === 'single' && (mk === 'carousel' || mk === 'stories')) o.kind = mk;
-    window.open_new_kit_box(o);
+    if (mode === 'single' && mk === 'reel') o.only = 'reel';
+    const openBox = (window.NewKitBox && window.NewKitBox.open) || window.open_new_kit_box;
+    openBox(o);
   }
   if (BOX) { $('mkNew').querySelector('small').textContent = W.mk_new_small_box;
     $('mkOne').querySelector('b').textContent = W.mk_single_post; $('mkOne').querySelector('small').textContent = W.mk_single_post_small;
@@ -1558,7 +1586,7 @@ def _parts(parts):
 # the page's script); the post kits screen stays the plain link (a saved copy of the page, a new tab).
 # Since her v34 (Nov 30) the fourth is Post kits: no "which shoot?", it opens the post kits screen itself (where the
 # See all my post kits button went), so it carries no data-make and its press is a plain link.
-TILES = (("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"), ("", "t_kits"))
+TILES = (("", "t_kits"), ("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"))   # v36 section 16: Post kits first
 # What a press on Post kits is kept as. Ours to confirm: "posts", as the button it replaces was (so the chat may
 # still treat it as "someone looking at their post kits"); "tile" would keep the chat quiet about it, as the other
 # three tiles are.
@@ -1603,8 +1631,8 @@ def make_box():
             f"<form class='mkname' id='mkName' hidden><label for='mkNm'>{e(W('mk_name_label'))}</label><div class='mknr'>"
             f"<input id='mkNm' type='text' maxlength='60' autocomplete='off' spellcheck='false'>"
             f"<button type='submit' id='mkNmGo'>{e(W('mk_name_go'))}</button></div></form>"
-            f"<p class='mklab' id='mkLab' hidden>{e(W('mk_shoots'))}</p>"
             f"<input class='mkfind' id='mkF' type='search' placeholder='{e(W('mk_find'), quote=True)}' aria-label='{e(W('mk_find'), quote=True)}' hidden>"
+            f"<p class='mklab' id='mkLab' hidden>{e(W('mk_shoots'))}</p>"
             f"<div class='mklist' id='mkL'></div></div></div>")
 
 
