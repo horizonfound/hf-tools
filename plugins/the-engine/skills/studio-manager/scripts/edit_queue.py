@@ -2240,12 +2240,12 @@ def show(q, all_=False):
         say("Nothing waiting in the editing queue.")
     for i, s in enumerate(w, 1):
         extra = f", {count_words(s)}" if count_words(s) else ""
-        say(f"{i}. {s['name']}: {due_words(s.get('due'))}{extra}")
+        say(f"{i}. {shown_name(s)}: {due_words(s.get('due'))}{extra}")
     if all_:
         for title, rows in (("Uploaded shoots", uploaded(q)), ("Delivered", delivered(q)), ("Archived", stored(q))):
             say(f"{title} ({len(rows)}):")
             for s in rows:
-                say(f"   {s.get('shot') or 'no date'}  {s['name']}")
+                say(f"   {s.get('shot') or 'no date'}  {shown_name(s)}")
 
 
 def main():
@@ -2313,25 +2313,25 @@ def main():
         s = find(q, a.which)
         if a.cmd == "done":
             if not is_waiting(s):            # only a shoot in the queue is ticked off (as before v26)
-                say(f"{s['name']} was already delivered." if s.get("status") == "finished"
-                    else f"{s['name']} isn't in the editing queue, so there is nothing to mark.")
+                say(f"{shown_name(s)} was already delivered." if s.get("status") == "finished"
+                    else f"{shown_name(s)} isn't in the editing queue, so there is nothing to mark.")
                 return
             mark_delivered(s, "claude")
         else:
             if is_waiting(s):
-                say(f"{s['name']} is already in the queue.")
+                say(f"{shown_name(s)} is already in the queue.")
                 return
             back_in_queue(q, s, s.get("due"))
         save(q)
         write_page(q)
-        say(f"{'Delivered' if a.cmd == 'done' else 'Back in the queue'}: {s['name']}.")
+        say(f"{'Delivered' if a.cmd == 'done' else 'Back in the queue'}: {shown_name(s)}.")
         if a.cmd == "done" and s.get("studio"):
             say(f"backup: {Path(s['studio'])}  shoot: {s['shoot']}")  # for the next step (finding the exports)
     elif a.cmd == "where":
         # which shoot they mean and where it is; changes nothing ("I'm done editing the beach shoot": the next
         # step needs the backup and the shoot, and the shoot stays in the queue until its gallery is delivered)
         s = find(q, a.which)
-        say(f"{s['name']}: {where_words(s)}" + (f", {due_words(s.get('due'))}" if is_waiting(s) else "") + ".")
+        say(f"{shown_name(s)}: {where_words(s)}" + (f", {due_words(s.get('due'))}" if is_waiting(s) else "") + ".")
         if s.get("studio"):
             say(f"backup: {Path(s['studio'])}  shoot: {s['shoot']}")
     elif a.cmd == "posts":
@@ -2362,22 +2362,22 @@ def main():
         try:
             changed = press(q, a.cmd, s)
         except Elsewhere:
-            sys.exit(f"STOP: {s['name']} is {where_words(s)}, so there is nothing to " +
+            sys.exit(f"STOP: {shown_name(s)} is {where_words(s)}, so there is nothing to " +
                      {"unqueue": "take out of the queue.", "store": "archive: only a delivered shoot can be archived.",
                       "undue": "take a due date off: only a shoot in the queue has one.",
                       "unstore": "bring back: it isn't archived."}[a.cmd])
         if not changed:                 # asked twice: nothing changed, and that is fine
-            say({"unqueue": f"{s['name']} is already out of your queue.", "store": f"{s['name']} is already archived.",
-                 "undue": f"{s['name']} has no due date.",
-                 "unstore": f"{s['name']} is already in Delivered."}[a.cmd])
+            say({"unqueue": f"{shown_name(s)} is already out of your queue.", "store": f"{shown_name(s)} is already archived.",
+                 "undue": f"{shown_name(s)} has no due date.",
+                 "unstore": f"{shown_name(s)} is already in Delivered."}[a.cmd])
             return
         was = s.get("due_before")
         save(q)
         write_page(q)
         say({"unqueue": f"{shown_name(s)} is out of your queue. It's back in Uploaded shoots.",
-             "undue": f"{s['name']}: no due date now" + (f" (it was {nice_day(was)})." if was else "."),
-             "store": f"Archived: {s['name']}. Nothing is deleted; it can come back any time.",
-             "unstore": f"Back in Delivered: {s['name']}."}[a.cmd])
+             "undue": f"{shown_name(s)}: no due date now" + (f" (it was {nice_day(was)})." if was else "."),
+             "store": f"Archived: {shown_name(s)}. Nothing is deleted; it can come back any time.",
+             "unstore": f"Back in Delivered: {shown_name(s)}."}[a.cmd])
     elif a.cmd == "rename":
         # the name the queue shows, in any list (Nicole, v36 section 7). Never the folder, never the backup's records.
         s = find(q, a.which)
@@ -2401,7 +2401,7 @@ def main():
         s.pop("reminded", None)
         save(q)
         write_page(q)
-        say(f"{s['name']}: now {due_words(s['due'])}.")
+        say(f"{shown_name(s)}: now {due_words(s['due'])}.")
     elif a.cmd == "move":
         s = find(q, a.which, include_finished=False)
         ids = [x["id"] for x in waiting(q) if x["id"] != s["id"]]
@@ -2414,8 +2414,8 @@ def main():
         at = [x["id"] for x in w].index(s["id"])
         if at != want:  # soonest due is always on top, so a move across due dates needs a new date
             other = w[want]
-            say(f"{s['name']} is {due_words(s.get('due'))} and {other['name']} is {due_words(other.get('due'))}, "
-                f"so the soonest stays on top. To move {s['name']} there, give it a new due date.")
+            say(f"{shown_name(s)} is {due_words(s.get('due'))} and {other['name']} is {due_words(other.get('due'))}, "
+                f"so the soonest stays on top. To move {shown_name(s)} there, give it a new due date.")
         show(q)
     elif a.cmd == "options":
         say(json.dumps(options(q)))
@@ -2429,7 +2429,7 @@ def main():
             if hits:
                 save(q)
         for n, s in hits:
-            say(f"{s['name']} is {due_words(s['due'])}.")
+            say(f"{shown_name(s)} is {due_words(s['due'])}.")
     elif a.cmd == "page":
         say(str(write_page(q)))
     elif a.cmd == "setup":
@@ -2463,7 +2463,7 @@ def main():
         # and is offered once if it is brought back)
         hits = [s for s in delivered(q) if s.get("finished_by") == "page" and not s.get("offered")]
         for s in hits:
-            say(f"{s['name']}" + (f"  (backup: {s['studio']}  shoot: {s['shoot']})" if s.get("studio") else ""))
+            say(f"{shown_name(s)}" + (f"  (backup: {s['studio']}  shoot: {s['shoot']})" if s.get("studio") else ""))
             if a.mark:
                 s["offered"] = datetime.now().isoformat(timespec="seconds")
         if a.mark and hits:
