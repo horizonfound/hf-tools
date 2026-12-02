@@ -262,6 +262,80 @@ def part_rules(port):
         (design.LOGOS / (ids[4] + ".png")).unlink()
         case("a logo whose file went is left off the list (the entry stays in brand.json)", [x["id"] for x in design.load_logos()] == [i for i in ids if i not in (ids[2], ids[4])] + [ids[2]] and any(x["id"] == ids[4] for x in d["logos"]))
 
+        group("the fix round: Put it back on a logo whose file went, a brand record that can't be read, a disk that won't take the file")
+        code, out = design.change_logo(remove=ids[4])
+        case("(x on the logo whose file went: its entry goes under logos_removed)", code == 200 and any(x["id"] == ids[4] for x in json.loads(design.BRAND.read_text())["logos_removed"]))
+        was = (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns)
+        code, out = design.change_logo(back=ids[4])
+        d = json.loads(design.BRAND.read_text())
+        case("Put it back on a logo whose FILE went: refused in plain words, it stays under logos_removed, nothing written",
+             code == 409 and out["why"] == "gone" and out["words"] == design.LOGO_OUR_WORDS["gone"] and any(x["id"] == ids[4] for x in d["logos_removed"])
+             and not any(x["id"] == ids[4] for x in d["logos"]) and (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns) == was, (code, out))
+        good = design.BRAND.read_bytes()
+        prev_good = (studio / "brand.prev.json").read_bytes()
+        prev_rec = json.loads(prev_good)
+        design.BRAND.write_bytes(good[: len(good) // 2])                      # half written: damaged
+        case("a damaged brand.json: the page's lists come from the version before (nothing seems lost)",
+             design.load_brand() == [c for c in prev_rec.get("colors", [])] and [x["id"] for x in design.load_logos()] == [x["id"] for x in prev_rec.get("logos", []) if (design.LOGOS / (x["id"] + ".png")).is_file()][:6])
+        code, out = design.change_brand(add="#abcdef")
+        d = json.loads(design.BRAND.read_text())
+        kept = sorted(studio.glob("brand.damaged-*.json"))
+        case("a color added over a DAMAGED brand.json: the colors and logos of the version before are kept, the new color added",
+             code == 200 and d["colors"] == prev_rec.get("colors", []) + ["#abcdef"] and [x["id"] for x in d["logos"]] == [x["id"] for x in prev_rec["logos"]], (code, d))
+        case("...the damaged file is kept beside it, byte for byte, under a dated name", len(kept) == 1 and kept[0].read_bytes() == good[: len(good) // 2], [k.name for k in kept])
+        case("...and brand.prev.json, the one version that could bring them back, is NOT written over with nothing", (studio / "brand.prev.json").read_bytes() == prev_good)
+        design.BRAND.write_bytes(good[: len(good) // 3])
+        prev_now = (studio / "brand.prev.json").read_bytes()
+        code, out = design.change_logo(add=data_url(png_bytes(33, 22)), w=33, h=22)
+        d = json.loads(design.BRAND.read_text())
+        case("a logo added over a damaged brand.json: the logos before are kept and the new one listed; the damaged file kept aside too",
+             code == 200 and [x["id"] for x in d["logos"]][:-1] == [x["id"] for x in prev_rec["logos"]] and d["logos"][-1]["w"] == 33
+             and len(list(studio.glob("brand.damaged-*.json"))) == 2 and (studio / "brand.prev.json").read_bytes() == prev_now, (code, out))
+        design.BRAND.write_bytes(good)
+        snap = lambda: (design.BRAND.read_bytes(), (studio / "brand.prev.json").read_bytes(), sorted(p.name for p in design.LOGOS.iterdir()))
+        before = snap()
+        if os.name != "nt":
+            os.chmod(design.BRAND, 0)
+            try:
+                c1 = design.change_brand(add="#445566")
+                c2 = design.change_logo(remove=ids[0])
+                c3 = design.change_logo(add=data_url(png_bytes(31, 21)), w=31, h=21)
+            finally:
+                os.chmod(design.BRAND, 0o644)
+            case("a brand.json that can't be OPENED just now: every press is refused (503, plain words, no list in the answer) and nothing is written",
+                 all(c[0] == 503 and c[1]["why"] == "busy" and c[1]["words"] == design.BRAND_OUR_WORDS["busy"] and "colors" not in c[1] and "logos" not in c[1] for c in (c1, c2, c3))
+                 and snap() == before, (c1, c2, c3))
+        else:
+            skip("a brand.json made unreadable with chmod (not on a PC)")
+        design.BRAND.rename(studio / "brand.away")
+        design.BRAND.mkdir()                                                   # a name that can't be read as a file, on a Mac and a PC alike
+        try:
+            c1 = design.change_brand(add="#445566")
+            c2 = design.change_logo(add=data_url(png_bytes(31, 21)), w=31, h=21)
+        finally:
+            design.BRAND.rmdir()
+            (studio / "brand.away").rename(design.BRAND)
+        case("...the same when brand.json is there and can't be read as a file (503, nothing written)", c1[0] == 503 and c2[0] == 503 and snap() == before, (c1, c2))
+        design.LOGOS.rename(studio / "brand-logos.away")
+        design.LOGOS.write_text("not a folder")
+        try:
+            c1 = design.change_logo(add=data_url(png_bytes(31, 21)), w=31, h=21)
+            on_disk = design.BRAND.read_bytes()
+        finally:
+            design.LOGOS.unlink()
+            (studio / "brand-logos.away").rename(design.LOGOS)
+        case("a disk that won't take the logo's file: said plainly (507), nothing listed", c1[0] == 507 and c1[1]["words"] == design.LOGO_OUR_WORDS["disk"] and on_disk == before[0], c1)
+        if os.name != "nt":
+            os.chmod(design.LOGOS, 0o500)                                      # the folder is there and won't take a file
+            try:
+                c1 = design.change_logo(add=data_url(png_bytes(31, 21)), w=31, h=21)
+            finally:
+                os.chmod(design.LOGOS, 0o755)
+            case("...nor a logos folder that won't take a file: 507, plain words, nothing listed, no scratch file left",
+                 c1[0] == 507 and c1[1]["words"] == design.LOGO_OUR_WORDS["disk"] and snap() == before, c1)
+        else:
+            skip("a logos folder made read-only with chmod (not on a PC)")
+
         group("the stories window's lists (hers, Dec 1, final)")
         st = design.STORY_STARTERS
         case("Starter templates: The full story (10), Collage story (5), Sneak peek (4); Editorial borders (5) is among them for Start with",
@@ -366,6 +440,10 @@ def part_rules_server(port):
         lid = out["logos"][0]["id"]
         code, _, got = ask("GET", "/design-logo?id=" + lid)
         case("GET /design-logo?id= serves the PNG, byte for byte, as image/png", code == 200 and got == raw)
+        code, _, got = ask("GET", "/design-logo?id=" + lid, headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+        case("GET /design-logo from another website: 404, no picture (the fix round)", code == 404 and got != raw, code)
+        code, _, got = ask("GET", "/design-logo?id=" + lid, headers={"Sec-Fetch-Site": "same-origin"})
+        case("...the designer's own page still gets it", code == 200 and got == raw, code)
         for bad in ("../../brand.json", lid + "x", "lg000000000000", "", lid.upper()):
             code, _, _ = ask("GET", "/design-logo?id=" + quote(bad))
             case("GET /design-logo with %r: 404" % bad, code == 404, code)
@@ -424,6 +502,49 @@ def part_rules_server(port):
         st = design.state_for_page(standing, want=did)
         case("a single post's tray counts ITS OWN photos: 1 of the kit's 2 (her fault in v35: it said every single post's)", st and st["total"] == 1 and [p["n"] for p in st["photos"]] == [1], st and (st["total"], [p["n"] for p in st["photos"]]))
         case("a plain kit's state still counts every photo", design.state_for_page(kit)["total"] == 10)
+
+        group("the fix round: an empty single post, and a standing kit's list that can't be read")
+        srec = kit_mod.load_rec(standing)
+        srows = arrange.sheet_rows(standing)
+        seeded = design.seed_state(srec, [], srows)
+        case("a single post started with NO photo, in a standing kit already holding other posts' photos: one white slide, no frame (not their photos)",
+             seeded["slides"] == design.SLIDES_MIN and seeded["blocks"] == [] and len(srows) == 2, seeded)
+        plain = design.seed_state(kit_mod.load_rec(kit), [], arrange.sheet_rows(kit))
+        case("...a plain shoot with no carousel order still starts on its first photos, as before", [b["n"] for b in plain["blocks"]] == [r["n"] for r in arrange.sheet_rows(kit)[:design.SEED_MOST]])
+        try:
+            nid = single_posts._start_design(standing, "Nothing yet", "carousel", [], "single-nothing01")
+            nd = json.loads((standing / ".kit" / "designs" / (nid + ".json")).read_text())
+            case("...and through single_posts' own start: the empty post's design is one slide with no photo on it", nd["state"]["slides"] == design.SLIDES_MIN and nd["state"]["blocks"] == [], nd["state"])
+        except AttributeError:
+            skip("single_posts._start_design is not here (Lane L's file changed): seed_state above holds the rule")
+        code, out = design.new_design(standing, state={"slides": 2, "bg": "#ffffff", "blocks": [{"id": 1, "n": 1, "x": 0, "y": 0, "w": W, "h": H, "ox": 0.5, "oy": 0.5, "zoom": 1},
+                                                                                              {"id": 2, "n": 2, "x": W, "y": 0, "w": W, "h": H, "ox": 0.5, "oy": 0.5, "zoom": 1}]},
+                                      name="Two photos", token="single-twophotos")
+        tid = out["design"]["id"]
+        design.state_for_page(standing, want=tid)                  # settled on the list as it is
+        dfile = standing / ".kit" / "designs" / (tid + ".json")
+        sheet = standing / ".kit" / "sheet.json"
+        good_sheet = sheet.read_bytes()
+        for broken, what in ((good_sheet[: len(good_sheet) // 2], "half written"), (b"[]", "a list, not a record"), (b'{"photos": {}}', "photos not a list")):
+            was = dfile.read_bytes()
+            sheet.write_bytes(broken)
+            try:
+                st = design.state_for_page(standing, want=tid)
+                code, out, _ = ask("POST", "/design", {"kit": standing.name, "design": tid, "page": "p" + "1" * 12, "base": 0, "stamp": "x", "state": {"slides": 2, "bg": "#ffffff", "blocks": []}, "name": "Two photos"})
+            finally:
+                sheet.write_bytes(good_sheet)
+            case("the standing kit's list %s: the designer stops as for any kit (no state, a save refused) and the single post's design is byte for byte as it was" % what,
+                 st is None and code == 404 and dfile.read_bytes() == was, (st and st.get("total"), code))
+        was = dfile.read_bytes()
+        sheet.write_text(json.dumps({"single": True, "photos": [], "retired": []}))
+        try:
+            st = design.state_for_page(standing, want=tid)
+        finally:
+            sheet.write_bytes(good_sheet)
+        case("a TRULY empty list never empties a design's frames: it opens and the design file is untouched",
+             st is not None and dfile.read_bytes() == was and [b.get("n") for b in st["design"]["state"]["blocks"]] == [1, 2], st and st["design"]["state"]["blocks"])
+        st = design.state_for_page(standing, want=tid)
+        case("...and with the list back, the photos are where they were", st and [b.get("n") for b in st["design"]["state"]["blocks"]] == [1, 2] and not st["design"].get("dropped"))
         src = (SCRIPTS / "design.py").read_text(encoding="utf-8")
         case("the standing kit opens without a list only through kit_ready's own opens_without (no new way past the waiting page)", "opens_without=_waits_for_library(kit)" in src)
     finally:

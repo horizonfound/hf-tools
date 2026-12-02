@@ -1183,6 +1183,10 @@ def _sync(kit, d, rows, stamp, kind=CAROUSEL):
     if not d.get("stamp"):
         d["stamp"] = stamp
         return d
+    if not rows:
+        # only the standing Single posts kit gets here with no photo on its list (_waits_for_library): a list with
+        # nothing on it never empties a design's frames; they are found again by name once photos are listed
+        return d
     old = json.loads(json.dumps(d))
     n_of = {}
     for x in rows:
@@ -1217,7 +1221,9 @@ def seed_state(rec, nums, rows):
     no carousel order yet), on the kit's slide background."""
     on_sheet = {x["n"] for x in rows}
     nums = [n for n in nums if n in on_sheet][:SLIDES_MAX]
-    if not nums:
+    if not nums and rec.get("singles") is not True:
+        # the first few photos of the shoot; never in the standing Single posts kit, whose photos are every OTHER single
+        # post's: a single post started with none opens on one white slide (her section 13; the fix round of v36)
         nums = [x["n"] for x in rows[:SEED_MOST]]
     blocks = [{"id": i + 1, "n": n, "x": i * W, "y": 0, "w": W, "h": H, "ox": 0.5, "oy": 0.5, "zoom": 1, "slot": i + 1}
               for i, n in enumerate(nums)]
@@ -1615,19 +1621,95 @@ def rename_template(tid, name, kind=CAROUSEL):
                      "templates": _templates_for_page(ts)}
 
 
-def _write_brand(d):
-    """brand.json written whole, with the version before kept beside it (brand.prev.json), as every record is."""
+BRAND_OUR_WORDS = {
+    # ours (drafts for Nicole): hers read a brand record it could not open as an empty one and saved over it, so every
+    # brand color and logo went from the list at the next press; ours stops instead, and says so
+    "busy": "I can't open your brand colors and logos right now, so nothing was changed. Try again in a moment.",
+}
+
+
+def _brand_read():
+    """(record, why): the brand record and how it was found, so a record that can't be read is never taken for an
+    empty one (the fix round of v36, Lane D). why: "" read; "none" no record yet ({}); "busy" there but it could not
+    be opened just now (None: the caller writes nothing); "damaged" there and not a record (half written, or not
+    JSON): the version before (brand.prev.json) stands in for it, or {} when that can't be read either."""
+    if not os.path.lexists(BRAND):
+        return {}, "none"
+    tries = 5 if this_computer.WINDOWS else 1
+    text = None
+    for i in range(tries):
+        try:
+            text = BRAND.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return {}, "none"
+        except UnicodeDecodeError:
+            text = ""                   # bytes that are not words: damaged, not busy
+            break
+        except OSError:
+            if i == tries - 1:
+                return None, "busy"
+            time.sleep(0.01 * (i + 1))
     try:
-        if BRAND.is_file():
-            arrange.write_whole(BRAND.with_name("brand.prev.json"), _read_json(BRAND) or {})
-    except (OSError, ValueError):
+        d = json.loads(text)
+    except (ValueError, RecursionError):
+        d = None
+    if isinstance(d, dict):
+        return d, ""
+    return (_read_json(BRAND.with_name("brand.prev.json")) or {}), "damaged"
+
+
+def _brand_aside():
+    """A damaged brand.json kept beside it under a dated name before anything is written in its place (never over a
+    file). False when it could not be kept: then nothing is written."""
+    try:
+        raw = BRAND.read_bytes()
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+        tmp = BRAND.with_name(f".brand.damaged-{stamp}.tmp")
+        tmp.write_bytes(raw)
+        for i in range(1, 100):
+            if this_computer.rename_new(tmp, BRAND.with_name(f"brand.damaged-{stamp}{'' if i == 1 else f'-{i}'}.json")):
+                return True
+        tmp.unlink()                    # our own scratch copy
+    except OSError:
         pass
+    return False
+
+
+def _brand_busy():
+    """Nothing written. No list in the answer: what the page shows stays as it was (a list read now would be empty)."""
+    return 503, {"ok": False, "why": "busy", "words": BRAND_OUR_WORDS["busy"]}
+
+
+def _write_brand(d, why=""):
+    """brand.json written whole. The version before is kept beside it (brand.prev.json) only when it read as a
+    record: a record that could not be read is never copied over the one version that could bring it back (the fix
+    round of v36). A damaged one is kept aside first (brand.damaged-<date>.json), and its brand.prev.json, which
+    the new record was made from, is left as it was."""
+    if why == "damaged":
+        if not _brand_aside():
+            return False
+    elif why == "kept":
+        pass                            # kept aside already (a logo's add); its brand.prev.json is what d was made from
+    else:
+        before = _read_json(BRAND) if BRAND.is_file() else None
+        if isinstance(before, dict):
+            try:
+                arrange.write_whole(BRAND.with_name("brand.prev.json"), before)
+            except (OSError, ValueError):
+                pass
     arrange.write_whole(BRAND, d)
+    return True
+
+
+def _brand_now():
+    """The brand record as the pages read it: a damaged one shows the version before; one that can't be opened, {}."""
+    return _brand_read()[0] or {}
 
 
 def load_brand():
     """The brand colors, in the order they were saved."""
-    d = _read_json(BRAND) or {}
+    d = _brand_now()
     out = []
     for c in d.get("colors") if isinstance(d.get("colors"), list) else []:
         c = _color(c)
@@ -1643,7 +1725,9 @@ def change_brand(add=None, remove=None):
     if color is None or (add is not None and remove is not None):
         return 400, {"ok": False, "why": "color", "words": NOT_UNDERSTOOD}
     with arrange.locked(HOME / "brand.lock"):
-        d = _read_json(BRAND) or {}
+        d, why = _brand_read()
+        if d is None:
+            return _brand_busy()     # can't be opened just now: nothing is written over it
         colors = load_brand()
         removed = [x for x in (d.get("removed") if isinstance(d.get("removed"), list) else []) if isinstance(x, dict)]
         if add is not None and color not in colors:
@@ -1656,7 +1740,8 @@ def change_brand(add=None, remove=None):
         else:
             return 200, {"ok": True, "colors": colors}
         d.update(v=1, colors=colors, removed=removed, updated=now_iso())
-        _write_brand(d)
+        if not _write_brand(d, why):
+            return _brand_busy()
         return 200, {"ok": True, "colors": colors}
 
 
@@ -1678,6 +1763,8 @@ LOGO_OUR_WORDS = {
     # ours (drafts for Nicole): hers had one line for every refusal ("That file isn't a picture I can use...")
     "big": "That logo is over 2 MB even made smaller. Try a simpler file, or a PNG of just the logo.",      # the 2 MB cap, said plainly
     "size": "That picture didn't arrive whole. Try adding your logo again.",                                 # the bytes are not the PNG the page said
+    "gone": "That logo's file isn't there anymore, so it can't be put back. Add it again with +.",           # Put it back on a logo whose file went (the fix round)
+    "disk": "I couldn't save your logo on this computer just now. Check there's room, then try again.",      # the logos folder can't be written (a full or locked disk)
 }
 LOGO_FULL = "You've saved 6 logos, which is as many as fit. Take one off first."          # hers
 LOGO_BAD = "That file isn't a picture I can use. Try a PNG or JPG of your logo."          # hers
@@ -1703,7 +1790,7 @@ def _png_whole(raw):
 
 def load_logos():
     """Their logos, in the order they were saved: [{id, w, h}], only ones whose file is here."""
-    d = _read_json(BRAND) or {}
+    d = _brand_now()
     out = []
     for x in d.get("logos") if isinstance(d.get("logos"), list) else []:
         if not (isinstance(x, dict) and isinstance(x.get("id"), str) and LOGO_ID.fullmatch(x["id"])):
@@ -1721,7 +1808,9 @@ def change_logo(add=None, remove=None, back=None, w=None, h=None):
     import base64
     import secrets
     with arrange.locked(HOME / "brand.lock"):
-        d = _read_json(BRAND) or {}
+        d, why = _brand_read()
+        if d is None:
+            return _brand_busy()      # can't be opened just now: nothing is written over it
         logos = [x for x in (d.get("logos") if isinstance(d.get("logos"), list) else []) if isinstance(x, dict)]
         gone = [x for x in (d.get("logos_removed") if isinstance(d.get("logos_removed"), list) else []) if isinstance(x, dict)]
         if add is not None:
@@ -1743,7 +1832,14 @@ def change_logo(add=None, remove=None, back=None, w=None, h=None):
                 return 400, {"ok": False, "why": "bad", "words": LOGO_BAD, "logos": load_logos()}
             if type(w) is not int or type(h) is not int or (w, h) != size:
                 return 400, {"ok": False, "why": "size", "words": LOGO_OUR_WORDS["size"], "logos": load_logos()}
-            arrange.make_folder(LOGOS)
+            if why == "damaged":
+                if not _brand_aside():                  # the damaged record kept aside BEFORE a file of ours is made
+                    return _brand_busy()
+                why = "kept"
+            try:
+                arrange.make_folder(LOGOS)
+            except OSError:
+                return 507, {"ok": False, "why": "disk", "words": LOGO_OUR_WORDS["disk"], "logos": load_logos()}
             lid = "lg" + secrets.token_hex(6)
             while (LOGOS / (lid + ".png")).exists() or any(x.get("id") == lid for x in logos + gone):
                 lid = "lg" + secrets.token_hex(6)
@@ -1751,11 +1847,14 @@ def change_logo(add=None, remove=None, back=None, w=None, h=None):
             try:
                 tmp.write_bytes(raw)
                 this_computer.replace(tmp, LOGOS / (lid + ".png"))
-            except BaseException:
+            except BaseException as e:
                 try:
                     tmp.unlink()
                 except OSError:
                     pass
+                if isinstance(e, OSError):
+                    # a full or locked disk, or a file where the folder should be: said plainly, nothing listed
+                    return 507, {"ok": False, "why": "disk", "words": LOGO_OUR_WORDS["disk"], "logos": load_logos()}
                 raise
             logos.append({"id": lid, "w": size[0], "h": size[1], "at": now_iso()})
         elif isinstance(remove, str) and LOGO_ID.fullmatch(remove):
@@ -1767,6 +1866,10 @@ def change_logo(add=None, remove=None, back=None, w=None, h=None):
             again = [x for x in gone if x.get("id") == back][-1:]
             if not again or any(x.get("id") == back for x in logos):
                 return 200, {"ok": True, "logos": load_logos()}
+            if not (LOGOS / (back + ".png")).is_file():
+                # its file went since it was taken off (the fix round of v36): it would go back on the list and never
+                # show, with no x to take it off again, so it stays under logos_removed and the page says why
+                return 409, {"ok": False, "why": "gone", "words": LOGO_OUR_WORDS["gone"], "logos": load_logos()}
             if len(load_logos()) >= LOGO_MAX:
                 return 409, {"ok": False, "why": "full", "words": LOGO_FULL, "logos": load_logos()}
             logos.append({k: v for k, v in again[0].items() if k != "removed"})
@@ -1774,7 +1877,8 @@ def change_logo(add=None, remove=None, back=None, w=None, h=None):
         else:
             return 400, {"ok": False, "why": "logo", "words": NOT_UNDERSTOOD, "logos": load_logos()}
         d.update(v=1, logos=logos, logos_removed=gone, updated=now_iso())
-        _write_brand(d)
+        if not _write_brand(d, why):
+            return _brand_busy()
     return 200, {"ok": True, "logos": load_logos()}
 
 
@@ -2689,10 +2793,18 @@ def _standing(kit):
 def _waits_for_library(kit):
     """The standing Single posts kit with no photo on its list yet (Nicole's v36, section 13): a single post started from
     "Choose from your library" opens its designer empty, with "From your library" under the tray, so here an empty list
-    is not a stop. Every other kit is exactly as it was."""
+    is not a stop. Every other kit is exactly as it was.
+
+    The list must be TRULY empty: sheet.json read whole as a record whose "photos" is an empty list. One that can't be
+    read (half written, damaged, the wrong shape, refused for a moment) is a stop here as for every other kit, never
+    taken for an empty one: the designer would otherwise empty every frame of the open single post and save it so
+    (the fix round of v36, Lane D)."""
     try:
-        return _standing(kit) and (Path(kit) / ".kit" / "sheet.json").is_file()
-    except (OSError, ValueError, AttributeError):
+        if not _standing(kit):
+            return False
+        d = json.loads((Path(kit) / ".kit" / "sheet.json").read_text(encoding="utf-8"))
+        return isinstance(d, dict) and isinstance(d.get("photos"), list) and not d["photos"]
+    except (OSError, ValueError, AttributeError, RecursionError):
         return False
 
 
@@ -2925,6 +3037,10 @@ def handle_get(handler, path, query):
         if path == "/design-preview":
             return _get_preview(handler, q)
         if path == "/design-logo":
+            # their logo, for the Assistant's own page only (the fix round of v36): another website that learned an
+            # id is told there is nothing there, as /design-queue refuses it
+            if (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+                return handler.send_error(404)
             return _get_logo(handler, q)
         if path == "/design-queue":
             # the names of their clients' shoots: for the Assistant's own page only, never another website's ask
