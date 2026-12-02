@@ -91,6 +91,46 @@ def thumb(kit_folder, i=1):
     return f"/kit-thumb?kit={quote(kit_folder, safe='')}&i={i}"
 
 
+# What counts as "worked on" (v36 section 16; fix round, Dec 2): only the records a save writes. Not what merely
+# opening a kit writes: the small copies (previews/), the search tags and their job (photo-words*), the reel page's
+# watch step (reel-preview/), the picker's own bookkeeping (arrange.json, its sheet stamps), the photo list
+# (sheet.json, remade when a page looks), the design previews (*.jpg), and any lock. Opening a kit page or the
+# designer to look leaves a kit where it was in "Your most recent post kits".
+WORKED_FILES = ("kit.json", "reel-page.json", "talking.json", "single-posts.json", "post-words.json", "reel-sounds.json")
+WORKED_FOLDERS = ("designs", "story-designs")        # a design's own record, <id>.json, one folder down
+
+
+def worked(kit_folder):
+    """When this post kit was last worked on, as whole seconds (Nicole, Dec 1, v36 section 16: "most recent" means
+    worked on last, not the shoot's date): the newest change to one of its saved records in its hidden .kit folder
+    (WORKED_FILES), or to a design's record one folder down (WORKED_FOLDERS). 0 when none can be read, so such a kit
+    sorts last. Only file times are read; nothing is opened."""
+    try:
+        import arrange
+        kit = arrange.kit_by_name(kit_folder)
+        if kit is None:
+            return 0
+        top, newest = kit / ".kit", 0.0
+        for name in WORKED_FILES:
+            try:
+                newest = max(newest, (top / name).stat().st_mtime)
+            except OSError:
+                pass
+        for sub in WORKED_FOLDERS:
+            try:
+                for q in (top / sub).iterdir():
+                    if q.suffix.lower() == ".json" and not q.name.startswith("."):
+                        try:
+                            newest = max(newest, q.stat().st_mtime)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return int(newest)
+    except (Exception, SystemExit):  # noqa: BLE001  (a kit whose folder can't be read right now still lists)
+        return 0
+
+
 def listing():
     """What the box lists: the post kits (home_base.kits: the ones the post kits screen shows, newest first), not
     archived, and My vault's little mosaic (up to four shoots' pictures) when there are any."""
@@ -100,7 +140,7 @@ def listing():
         if k.get("archived"):
             continue
         kits.append({"folder": k["folder"], "name": k["name"], "date": k.get("date") or "", "photos": k.get("photos") or 0,
-                     "thumb": thumb(k["folder"]), "go": new_shoot.go(k["folder"])})
+                     "thumb": thumb(k["folder"]), "go": new_shoot.go(k["folder"]), "worked": worked(k["folder"])})
     vault = None
     if kits:
         with_photos = [k["folder"] for k in kits if k["photos"]][:VAULT_THUMBS]

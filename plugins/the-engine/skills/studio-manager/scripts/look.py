@@ -97,7 +97,15 @@ CRUMBS = r"""
 .crumbs .here{padding:.42rem .2rem;opacity:.75}
 .crumbs a,.crumbs .here{overflow-wrap:anywhere}
 """
-BASE = BASE + CRUMBS
+# Nicole's v36, section 17 (Dec 1): a small magnifying glass at the left of every search box, on every page (BASE),
+# with room for it; a page that draws its own marks the box data-nomag. Hers is an inline SVG; ours is the same glass
+# as a 48 px PNG (its colour #6b7080, her strokes), because an SVG data address has to carry http://www.w3.org and
+# no page of ours names an internet address (every page test holds that). Drawn once, by hand, in plain Python
+# (tools: see the v36 build notes); nothing installed.
+SEARCH_MAG = ("input[type=search]:not([data-nomag]){background-image:url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABVElEQVR42u2ZwRGEIAxFLcESKIESKIX7XrYEOrAES7AESqAES7AEF2dwZochrEJQ4nL4JxXzIAkhdK+36iirawANoAGgD8qshBOjAMCtBitjtQIy7h1eE4C0miNGQ5rdt7cBbLOoEwz3pTFWJGXWFwTjdy25q3HW+Jgxk5X6CuBdyj2LfStLA8SMHw5mG+beRYU46vMLkFl4YgwZwJ14CQANGN9n+G4PQGhsAFnA+F8QEhMglOcxNyMO7BMoABwIWOxyYMiZpLMDs0K1U/JExR6aQJ4vVZRNgTjLBvBnRRUEUIH/ZQGEllUUBBCp7npmwKsBxF8DkHch8kH8iDRKfiMjX0qQL+YeUU6TP9BceaRcSx0przrUbxqptlWSIe5ubGVD1NBaHHMgamnuJkPU1F5PgqjtguM0RI3XRhAEo3RHNlIH8CFIuZAfT6xdszaABvBggA8Q6eaxzQRZQAAAAABJRU5ErkJggg==\")!important;"
+              "background-repeat:no-repeat!important;background-position:12px center!important;background-size:16px 16px!important;"
+              "padding-left:36px!important}")
+BASE = BASE + CRUMBS + SEARCH_MAG
 # A page that keeps a saved copy of itself (the kit page, in the kit's hidden folder) marks its body .live when a
 # server is behind it; the saved copy has none, so its path is drawn as plain words, the way it hides its Back to
 # home. Only such a page adds this rule to its own style (kit.py): a page that never marks itself .live (the words

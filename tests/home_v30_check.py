@@ -59,7 +59,7 @@ A, B = v28.A, v28.B
 # Her v34 (Nov 30): Captions is off the home page; the fourth tile is Post kits, which makes nothing (no data-make)
 # and opens the post kits screen; the See all my post kits button under the tiles is gone.
 MAKES = ["reel", "carousel", "stories"]
-TILE_WORDS = ["Reels", "Carousels", "Stories", "Post kits"]
+TILE_WORDS = ["Post kits", "Reels", "Carousels", "Stories"]   # v36 section 16 (Nicole, Dec 1): Post kits first
 HERS_GONE_V34 = ("Turn your shoot into reels, carousels, stories, and captions.", "See all my post kits &rarr;", "'Captions'")
 # words that would make the hello a reminder (her section 3: "it's not a reminder header")
 REMINDERS = ("waiting", "late", "due", "pressure", "card", "Still up", "Late-night", "left ready", "back up", "queue", "Psst", "Heads up", "Today’s the day", "goes out today")
@@ -169,7 +169,7 @@ def check_page(w, home):
     case("Turn your shoots into posts, 'into posts' the accent word, and her line", "<h1 class='big'>Turn your shoots <em>into posts</em></h1>" in s3
          and "<p class='sub'>Turn your shoot into reels, carousels, and stories.</p>" in s3 and "caption" not in s3.lower())
     makes = re.findall(r"data-make='(\w+)'", s3)
-    case("four photo tiles, Reels, Carousels, Stories, Post kits (her v34: no Captions); the three that make something have data-make",
+    case("four photo tiles, Post kits, Reels, Carousels, Stories (her v34: no Captions; v36: Post kits first); the three that make something have data-make",
          makes == MAKES and flat(part(s3, "id='tiles'>", "</div>")) == TILE_WORDS, (makes, flat(part(s3, "id='tiles'>", "</div>"))))
     case("... each a link to the post kits screen (a saved copy, a new tab); the three ask which shoot and are recorded as a tile press (Nov 22)",
          s3.count("class='tl' href='/make-posts'") + s3.count("class='tl' id='kitsTile' href='/make-posts'") == 4 and s3.count("data-item='tile'") == 3)
@@ -337,7 +337,7 @@ def check_browser(c, w, shot):
              "srcs: el.map(x => x.querySelector('img').getAttribute('src')), color: getComputedStyle(el[0].querySelector('b')).color, font: getComputedStyle(el[0].querySelector('b')).fontFamily, "
              "weight: getComputedStyle(el[0].querySelector('b')).fontWeight, faces: el.map(x => x.querySelector('img').dataset.faces), tops: el.map(x => Math.round(x.getBoundingClientRect().top)), "
              "em: getComputedStyle(document.querySelector('#s3 h1 em')).color, h1: getComputedStyle(document.querySelector('#s3 h1')).fontFamily}; })()")
-    case("four photo tiles in a row: Reels, Carousels, Stories, Post kits, the word in white Helvetica Bold", t["makes"] == MAKES + [None] and t["words"] == TILE_WORDS and len(set(t["tops"])) == 1
+    case("four photo tiles in a row: Post kits, Reels, Carousels, Stories (v36), the word in white Helvetica Bold", t["makes"] == [None] + MAKES and t["words"] == TILE_WORDS and len(set(t["tops"])) == 1
          and t["color"] == "rgb(255, 255, 255)" and t["font"].startswith('"Helvetica Neue"') and t["weight"] == "700", t)
     case("... four different photos, each the 1600 px copy, none the hello's own", len(set(t["srcs"])) == 4 and all("&size=l&" in s for s in t["srcs"]) and h["src"] not in t["srcs"], t["srcs"])
     case("... each tile chose a photo with a face when it had one (the pretend faces are on the odd photos)", all(x == "1" for x in t["faces"]), t["faces"])

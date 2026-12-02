@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The post kit's three steps per piece (Nicole's v20: Make it, Your words, Add to my queue), checked by request
-and on the real page in a HIDDEN Chrome.
+"""The post kit's steps per piece (Nicole's v20: Make it, Your words, Add to my queue; since her v36, Dec 1, two:
+Make it, Add to my queue, no words anywhere), checked by request and on the real page in a HIDDEN Chrome.
 
     python3 tests/kit_steps_check.py [--port 8880] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -65,8 +65,8 @@ KIT, SHORT, PROJECT, HOOKS, WINDOWS = wpc.KIT, wpc.SHORT, wpc.PROJECT, wpc.HOOKS
 KQ = quote(KIT, safe="")
 JSQ = quote(KIT, safe="!~*'()")              # as the page's own encodeURIComponent writes it
 PAGE = "/content/%s/Post%%20kit.html" % KQ
-LEDE = ("Everything you need to post this shoot, in one place. Make your reel or carousel, write its words, then add it "
-        "to your posting queue. Nothing gets posted for you.")
+LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it "
+        "to your posting queue. Nothing gets posted for you.")   # her v36 (section 4: no words to write)
 LOCK_TAIL = " first. Then add it to your posting queue to see it in your feed and give it a date."
 READY = "It's ready! Add it to your posting queue so you can see it in your feed and give it a date."
 READY_NOCAP = "Add it to your posting queue so you can see it in your feed and give it a date. Its caption can come later, or not at all."
@@ -115,6 +115,16 @@ def her_page():
         for h in sorted((base / "reference-private").glob("nicole-handoff-v2[0-9]-*"), reverse=True):
             f = h / "Carousel designer and reel picker" / "pages" / "post-kit.html"
             if f.is_file() and "Add to my queue" in f.read_text(encoding="utf-8"):
+                return f
+    return None
+
+
+def her_v36_kit():
+    """Her v36 practice copy of kit.py (Dec 1): the new lede, the Reels card's line and + Add photos and videos.
+    Read as text only, never run."""
+    for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools")):
+        for h in sorted((base / "reference-private").glob("nicole-handoff-v36-*"), reverse=True):
+            for f in h.rglob("Changed files*/skills/studio-manager/scripts/kit.py"):
                 return f
     return None
 
@@ -262,12 +272,18 @@ def set_status(s, piece, status):
 # ---------- 1. her words ----------
 
 def check_words(k):
-    case("the lede is her v20 one, word for word", k.KIT_WORDS["lede"] == LEDE)
+    case("the lede is her v36 one, word for word (section 4: no words to write)", k.KIT_WORDS["lede"] == LEDE)
     f = her_page()
+    f36 = her_v36_kit()
     if f is None:
         skip("her words against her own page: her handoff (reference-private) isn't on this computer")
     else:
         t = html.unescape(nicole_nov22.read(f)).replace("\\'", "'")   # Nicole, Nov 22: everything is the Assistant
+        if f36 is not None:
+            t += "\n" + re.sub(r'"\s*\n\s*"', "", f36.read_text(encoding="utf-8")).replace("\\'", "'")   # her v36 kit.py: the lede, reel_sub, add_photos (a line split over two quoted pieces joined)
+        else:
+            skip("her v36 practice copy of kit.py isn't on this computer: its three lines are checked against our own")
+            t += "\n" + "\n".join(k.KIT_WORDS[x] for x in ("lede", "reel_sub", "add_photos"))
         bad = []
         for key, v in k.KIT_WORDS.items():
             if key.startswith("preview_") and "design_preview" not in t:
@@ -303,34 +319,29 @@ def check_states(s, k):
     btns = [(b.text(), b.attrs.get("data-sub")) for b in top.find("button")]
     link = top.find("a")
     # (+ Add photos is ours, since the review of version 12: the box that adds photos, on this kit's own page)
-    case("her three buttons: Open the kit folder, Open the Photos folder, My posting queue →, and our + Add photos before the link",
-         btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos"), ("+ Add photos", None)] and len(link) == 1
+    case("her three buttons: Open the kit folder, Open the Photos folder, My posting queue →, and her v36 + Add photos and videos before the link",
+         btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos"), ("+ Add photos and videos", None)] and len(link) == 1
          and top.find("button")[2].attrs.get("id") == "kitAdd"
          and link[0].text() == "My posting queue →" and link[0].attrs.get("href") == "/posting.html", (btns, [a.attrs for a in link]))
     case("...and the line under them that says what happened", [n.attrs.get("id") for n in p.root.find("p", class_="went") if n.parent.tag == "header"] == ["folderWent"])
     for piece in ("reel", "carousel"):
         c = p.card(piece)
         steps = [(n.find(class_="stepno")[0].text(), n.text()) for n in c.find(class_="stepk")]
-        label = "Your words: caption & hooks" if piece == "reel" else "Your words: caption"
-        case("the %s card: three numbered steps, 1 Make it, 2 %s, 3 Add to my queue" % (piece, label),
-             steps == [("1", "1Make it"), ("2", "2" + label), ("3", "3Add to my queue")], steps)
+        case("the %s card: two numbered steps since v36 (section 4: no Your words), 1 Make it, 2 Add to my queue" % piece,
+             steps == [("1", "1Make it"), ("2", "2Add to my queue")], steps)
+        case("...and no words box, no Write my words, no words page anywhere on the %s card" % piece,
+             p.words(piece) is None and "Write my words" not in c.text() and "Your words" not in c.text() and "/words.html" not in p.raw, c.text()[:200])
     st = p.card("stories")
     case("the Stories card is as it was: no steps, no words box, no queue step",
          st is not None and not st.find(class_="stepk") and not st.find(class_="w") and not st.find("button") and "Make my stories →" in st.text())
+    low = html.unescape(p.raw).lower()
+    case("v36 section 4: no caption, hook or 'your words' anywhere on the page", "caption" not in low and "hook" not in low and "your words" not in low)
 
-    what = {"reel": "caption and hooks", "carousel": "caption"}
-    for piece in ("reel", "carousel"):
-        w = p.words(piece)
-        case("step 2, the %s, nothing said: 'Not written yet. Tell me about it and I'll help with your %s.' and 'Write my words →'" % (piece, what[piece]),
-             w[1] == "Not written yet. Tell me about it and I'll help with your %s." % what[piece] and w[2] == "Write my words →", w)
-        case("...and the whole box opens the words page for the %s (a link by role, not an <a>)" % piece,
-             w[3] == "/words.html?kit=%s&piece=%s" % (KQ, piece) and p.box("words-" + piece).tag == "div"
-             and p.box("words-" + piece).attrs.get("role") == "link" and p.box("words-" + piece).attrs.get("tabindex") == "0", w[3])
     q = p.queue("reel")
-    case("step 3, a reel never made and not written: 'Make your reel first. ...' (v25: the caption is not asked for), locked, a grey disabled Add to my queue",
+    case("step 2, a reel never made: 'Make your reel first. ...', locked, a grey disabled Add to my queue",
          q == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True), q)
     q = p.queue("carousel")
-    case("step 3, no carousel: 'Make your carousel first. ...', locked",
+    case("step 2, no carousel: 'Make your carousel first. ...', locked",
          q == ("Make your carousel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True), q)
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel"})
     case("...and a piece that is not made is refused by the Assistant too, whatever the page shows", code == 409 and not s.posting(), (code, j))
@@ -342,22 +353,18 @@ def check_states(s, k):
     s.words("answer", "reel", {"about": "A mommy & me morning in Laguna."})
     s.words("answer", "carousel", {"about": "Hannah's baby boy was just turning one."})
     p = look(s, "answered")
-    case("step 2, told but not written: 'You've told me about it. Copy the line on the page into the chat and I'll write your caption and hooks.'",
-         p.words("reel")[1:3] == ("You've told me about it. Copy the line on the page into the chat and I'll write your caption and hooks.", "Write my words →"), p.words("reel"))
-    case("...and for the carousel: '... I'll write your caption.'",
-         p.words("carousel")[1:3] == ("You've told me about it. Copy the line on the page into the chat and I'll write your caption.", "Write my words →"), p.words("carousel"))
+    case("told in the chat (an older record's answers): the page is unchanged, nothing of it shows (v36)",
+         p.words("reel") is None and p.words("carousel") is None and "Laguna" not in p.raw and "told me about it" not in p.raw, p.raw.count("Laguna"))
 
     # the caption and hooks are written; the reel is still not made
     s.words("draft", "reel", {"caption": "MINI SESSIONS are coming to Laguna Beach on December 4th!!!", "hooks": HOOKS})
     p = look(s, "written, not made")
-    case("step 2, written: 'Caption ready · 10 hooks' and 'Open my words →'", p.words("reel")[1:3] == ("Caption ready · 10 hooks", "Open my words →"), p.words("reel"))
-    case("step 3, written but not made: 'Make your reel first. ...', still locked",
-         p.queue("reel") == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True), p.queue("reel"))
+    case("a caption in an older record, the reel not made: 'Make your reel first. ...', still locked, and no 'Caption ready' (v36)",
+         p.queue("reel") == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True) and "Caption ready" not in p.raw, p.queue("reel"))
     s.save("reel", picked=[2])
     p = look(s, "a hook picked")
-    case("a hook picked on the words page: 'Caption ready · 10 hooks, 1 picked'", p.words("reel")[1] == "Caption ready · 10 hooks, 1 picked", p.words("reel"))
-    case("the words themselves are not on the kit page (they are one press away, on the words page)",
-         "MINI SESSIONS" not in p.raw and HOOKS[0] not in html.unescape(p.raw))
+    case("the words themselves are never on the kit page (an older record's caption and hooks stay in their file, unread by the page)",
+         "MINI SESSIONS" not in p.raw and HOOKS[0] not in html.unescape(p.raw) and "picked" not in p.raw)
 
     # made, but the caption taken away again
     s.reel_made()
@@ -365,11 +372,11 @@ def check_states(s, k):
     p = look(s, "made, no caption")
     b = p.box("queue-reel")
     btn = b.find("button")[0]
-    case("step 3, made but no caption (v25, captions are optional): her line 'Add it to your posting queue ... Its caption can come later, or not at all.' "
-         "with a live Add to my queue that asks first (data-nocap)",
-         b.find("p", class_="ws")[0].text() == READY_NOCAP and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
-         and btn.attrs.get("data-add") == "reel" and btn.attrs.get("data-nocap") == "1" and "locked" not in b.attrs["class"], b.text())
-    case("step 2, hooks but no caption: '10 hooks, 1 picked' (hers), 'Open my words →'", p.words("reel")[1:3] == ("10 hooks, 1 picked", "Open my words →"), p.words("reel"))
+    case("step 2, made with no caption anywhere (v36: there are no captions): 'It's ready! Add it to your posting queue ...' "
+         "with a live Add to my queue that never asks (no data-nocap)",
+         b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
+         and btn.attrs.get("data-add") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"]
+         and READY_NOCAP not in html.unescape(p.raw) and "data-nocap" not in p.raw, b.text())
     case("...and showing that page added nothing", not s.posting())
     case("made: 'In CapCut: <project>' with Open in CapCut, a button", PROJECT in p.card("reel").text() and p.root.find("button", id="capcut")[0].text() == "Open in CapCut")
 
@@ -378,7 +385,7 @@ def check_states(s, k):
     p = look(s, "ready")
     b = p.box("queue-reel")
     btn = b.find("button")[0]
-    case("step 3, made and written: 'It's ready! Add it to your posting queue ...' with a live Add to my queue",
+    case("step 2, made (a caption in an older record changes nothing): 'It's ready! Add it to your posting queue ...' with a live Add to my queue",
          b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
          and btn.attrs.get("data-add") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"] and not b.find(class_="qlink"), b.text())
     case("no rhythm yet: the page knows to ask (and shows no chips until Add is pressed)",
@@ -433,8 +440,7 @@ def check_states(s, k):
     # their own caption, no draft: a caption all the same (hers)
     s.save("carousel", own="Hannah's boy turned one. We went to the beach.")
     p = look(s, "own caption")
-    case("their own caption counts: 'Caption ready' (a carousel never says hooks) and 'Open my words →'",
-         p.words("carousel")[1:3] == ("Caption ready", "Open my words →"), p.words("carousel"))
+    case("their own typed caption in an older record: nothing of it on the page (v36)", p.words("carousel") is None and "Caption ready" not in p.raw and "Hannah's boy" not in html.unescape(p.raw))
     case("...the carousel isn't made: 'Make your carousel first. ...'", p.queue("carousel")[0] == "Make your carousel" + LOCK_TAIL and p.queue("carousel")[5], p.queue("carousel"))
 
     # a one-slide carousel is a single post, and its words are the carousel's (decision 6)
@@ -452,15 +458,15 @@ def check_states(s, k):
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "carousel"})
     x = s.queue_piece("carousel") or {}
     p2 = look(s, "own caption, added")
-    case("a piece whose only caption is their own typed one: the page says it's ready, and Add to my queue adds it (not 'write its caption')",
+    case("a made piece (whatever an older record's caption): the page says it's ready, and Add to my queue adds it (never 'write its caption')",
          p.queue("carousel")[:3] == (READY, "Add to my queue", False) and code == 200 and x.get("status") == "green"
          and p2.queue("carousel")[1] == "✓ Added to my queue", (p.queue("carousel"), code, j, p2.queue("carousel")))
     s.write_posting(kept)                     # as it was, for what follows
     s.words("draft", "carousel", {"caption": "Hannah's baby boy was just turning one..."})
     p = look(s, "one slide")
-    case("a one-slide carousel: '1 slide saved in the Carousel folder', its words box is the carousel's, and it is ready",
-         "1 slide saved in the Carousel folder" in p.card("carousel").text() and p.words("carousel")[0] == "2Your words: caption"
-         and p.words("carousel")[3].endswith("&piece=carousel") and p.queue("carousel")[:3] == (READY, "Add to my queue", False), (p.words("carousel"), p.queue("carousel")))
+    case("a one-slide carousel: '1 slide saved in the Carousel folder', no words box (v36), and it is ready",
+         "1 slide saved in the Carousel folder" in p.card("carousel").text() and p.words("carousel") is None
+         and p.queue("carousel")[:3] == (READY, "Add to my queue", False), p.queue("carousel"))
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "carousel"})
     p = look(s, "one slide, added")
     x = s.queue_piece("carousel") or {}
@@ -495,7 +501,8 @@ def check_states(s, k):
     low = html.unescape(p.raw).lower()
     case("no hashtags and no short caption anywhere on the page", "hashtag" not in low and "short caption" not in low and "#oldtag" not in low
          and "old short one" not in low and "an older caption" not in low and "an older hook" not in low and "story line" not in low and "written from" not in low)
-    case("no Copy buttons, no word boxes of the old page", "class='copy'" not in p.raw and "class='w hook'" not in p.raw)
+    case("no Copy buttons, no word boxes of the old page, and no words box of v20 to v35 (v36)", "class='copy'" not in p.raw and "class='w hook'" not in p.raw
+         and "data-box='words-" not in p.raw and "/words.html" not in p.raw)
     case("no path in the page, nothing from the internet, no serif",
          str(s.work) not in p.raw and ".kit/" not in p.raw and "kit.json" not in p.raw and not re.search(r"https?://|googleapis|Fraunces|--display", p.raw))
     if not WINDOWS:
@@ -525,11 +532,12 @@ def check_states(s, k):
          and facts.get("words", {}).get("reel", {}).get("caption") is True and "existing_words" not in facts
          and json.loads((s.studio / "studio.json").read_text(encoding="utf-8"))["voice"]["hashtags"] == "#fromlastyear", (code, out[-300:]))
     code, out = s.cmd("kit.py", "show", KIT)
-    case("kit.py show: the words by piece, from the words page's record", code == 0 and "Words: reel caption written, carousel caption written" in out, out[-300:])
+    case("kit.py show still runs (an older record's words line is the chat's, not the page's)", code == 0 and "Traceback" not in out, out[-300:])
     code, out = s.cmd("kit.py", "page", KIT)
     saved = s.kit / ".kit" / "Post kit.html"
-    case("kit.py page: the saved copy is today's page too (the steps, no old words)", code == 0 and saved.is_file() and k.PAGE_MARK in saved.read_text(encoding="utf-8")
-         and "#oldtag" not in saved.read_text(encoding="utf-8") and "data-box='queue-reel'" in saved.read_text(encoding="utf-8"), (code, out[-200:]))
+    case("kit.py page: the saved copy is today's page too (the steps, no old words, no words box)", code == 0 and saved.is_file() and k.PAGE_MARK in saved.read_text(encoding="utf-8")
+         and "#oldtag" not in saved.read_text(encoding="utf-8") and "data-box='queue-reel'" in saved.read_text(encoding="utf-8")
+         and "data-box='words-" not in saved.read_text(encoding="utf-8"), (code, out[-200:]))
     case("the older kit's words.json and captions file are still on the disk, byte for byte", (digest(old_words), digest(old_text)) == was)
     case("the kit's record of the words page was never touched by the kit page", s.piece("reel").get("caption", "").startswith("MINI SESSIONS"))
 
@@ -553,7 +561,7 @@ def check_browser(c, s):
          c.js("document.querySelectorAll('#pieces > a.piece').length === 3 && document.querySelectorAll('#pieces > *').length === 3"
               " && document.querySelectorAll('a a').length === 0"
               " && ['reel','carousel'].every(function(p){var a=document.querySelector('a.piece[data-piece='+p+']');"
-              "return a.contains(document.querySelector('[data-box=words-'+p+']')) && a.contains(document.querySelector('[data-box=queue-'+p+']'))})") is True)
+              "return !document.querySelector('[data-box=words-'+p+']') && a.contains(document.querySelector('[data-box=queue-'+p+']'))})") is True)
     case("in a browser: her lede, and the shoot's name only as text", c.text(".lede") == LEDE and c.text("h1") == SHORT + "."
          and c.js("document.querySelectorAll('h1 b').length === 0 && window.pwned === undefined") is True, c.text("h1"))
     steps = c.js("Array.from(document.querySelectorAll('.bar nav.crumbs > *')).map(function(n){ return [n.tagName, n.textContent, n.getAttribute('href'), n.getAttribute('aria-current')]; })")
@@ -562,10 +570,9 @@ def check_browser(c, s):
          and c.js("getComputedStyle(document.querySelector('.bar .homelink')).display") == "none" and c.count(".bar a") == 2
          and c.js("document.querySelectorAll('a.piece nav, a.piece .crumbs').length") == 0, steps)
     nums = c.js("Array.from(document.querySelectorAll('a.piece')).map(function(a){return Array.from(a.querySelectorAll('.stepno')).map(function(n){return n.textContent}).join('')})")
-    case("in a browser: 1 2 3 on the Reel and Carousel cards, none on Stories", nums == ["123", "123", ""], nums)
-    case("in a browser: two columns, the words box above the queue box, beside the photos",
-         c.rect("[data-box=words-reel]")["x"] > c.rect("[data-piece=reel] .strip")["x"] + 100
-         and c.rect("[data-box=queue-reel]")["y"] > c.rect("[data-box=words-reel]")["bottom"] - 1)
+    case("in a browser: 1 2 on the Reel and Carousel cards (v36), none on Stories", nums == ["12", "12", ""], nums)
+    case("in a browser: two columns, the queue box beside the photos",
+         c.rect("[data-box=queue-reel]")["x"] > c.rect("[data-piece=reel] .strip")["x"] + 100)
 
     # the folder buttons at the top
     c.click("button.go[data-sub='Photos']")
@@ -590,7 +597,7 @@ def check_browser(c, s):
     spot = c.rect("[data-box=queue-reel] [data-add]")
     c.mouse_move(spot["cx"], spot["cy"])          # the card lifts a little under the pointer: measured with the pointer already on it
     time.sleep(0.5)
-    before = {k: c.rect(k) for k in ("a.piece[data-piece=reel]", "[data-piece=reel] .strip", "[data-box=words-reel]", "a.piece[data-piece=carousel] h2")}
+    before = {k: c.rect(k) for k in ("a.piece[data-piece=reel]", "[data-piece=reel] .strip", "[data-piece=reel] .status", "a.piece[data-piece=carousel] h2")}
     c.click("[data-box=queue-reel] [data-add]")
     c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
     chips = c.js("Array.from(document.querySelectorAll('[data-box=queue-reel] .qchips button')).map(function(b){return b.textContent})")
@@ -618,9 +625,9 @@ def check_browser(c, s):
         case("'See it in my feed →' is on its own line under the button", c.text("[data-box=queue-reel] .qlink") == "See it in my feed →"
              and feed["y"] >= btn["bottom"] and abs(feed["x"] - btn["x"]) < 3, (btn, feed))
     after = {k: c.rect(k) for k in before}
-    same = all(abs(before[k][d] - after[k][d]) < 0.5 for k in ("[data-piece=reel] .strip", "[data-box=words-reel]") for d in ("x", "y", "w", "h"))
+    same = all(abs(before[k][d] - after[k][d]) < 0.5 for k in ("[data-piece=reel] .strip", "[data-piece=reel] .status") for d in ("x", "y", "w", "h"))
     card_same = all(abs(before["a.piece[data-piece=reel]"][d] - after["a.piece[data-piece=reel]"][d]) < 0.5 for d in ("x", "y", "w"))
-    case("the page was drawn again without a reload and nothing jumped: the card, its photos and its words box are where they were",
+    case("the page was drawn again without a reload and nothing jumped: the card, its photos and its status line are where they were",
          c.js("window.__same") == 1 and same and card_same, [(k, d, before[k][d], after[k][d]) for k in before for d in ("x", "y", "w", "h") if abs(before[k][d] - after[k][d]) >= 0.5])
     case("the card is still whole after the change (her broken card: three pieces)", c.js("document.querySelectorAll('#pieces > *').length === 3 && document.querySelectorAll('a a').length === 0"
                                                                                       " && document.querySelector('a.piece[data-piece=reel]').contains(document.querySelector('[data-box=queue-reel]'))") is True)
@@ -656,26 +663,9 @@ def check_browser(c, s):
     case("the carousel, added next: no rhythm question this time, 'Down for Fri, Nov 13.', the designer not opened",
          done and c.text("[data-box=queue-carousel] .ws") == "Down for Fri, Nov 13." and c.js(here) is True and s.posting().get("interval") == 3.0, c.text("[data-box=queue-carousel]"))
 
-    # the words box opens the words page; See it in my feed opens the posting queue
-    c.click("[data-box=words-carousel] .ws")
-    try:
-        c.wait_for("location.pathname === '/words.html'", 10)
-        went = c.js("location.search")
-    except chrome_drive.Timeout:
-        went = None
-    case("a press anywhere in the Your words box opens the words page for that piece (not the designer)", went == "?kit=%s&piece=carousel" % KQ, c.js("location.href"))
-    c.open(url)
-    c.wait_for("document.querySelectorAll('a.piece').length === 3", 10)
-    c.js("document.querySelector('[data-box=words-reel]').focus()")
-    c.key("Enter")
-    try:
-        c.wait_for("location.pathname === '/words.html'", 10)
-        went = c.js("location.search")
-    except chrome_drive.Timeout:
-        went = None
-    case("...and so does Enter with the box in focus (the reel's)", went == "?kit=%s&piece=reel" % KQ, c.js("location.href"))
-    c.open(url)
-    c.wait_for("document.querySelectorAll('a.piece').length === 3", 10)
+    # (v36: there is no words box and no words page link anywhere on the page); See it in my feed opens the posting queue
+    case("in a browser: no words box and no words page link on the page (v36)", c.count("[data-box^=words-]") == 0 and c.count("[data-href*='words.html']") == 0
+         and c.js("document.documentElement.outerHTML.indexOf('/words.html')") == -1)
     c.click("[data-box=queue-reel] .qlink")
     try:
         c.wait_for("location.pathname === '/posting.html'", 10)
@@ -713,7 +703,7 @@ def check_browser(c, s):
         wide = c.js(WIDE_JS)
         case("at a phone's width: one column (the steps under the photos), no sideways scroll, nothing hanging out of a card (six slides)",
              wide == {"page": 390, "scroll": 390, "out": []} and c.count("[data-piece=carousel] .strip img") >= 6
-             and c.rect("[data-box=words-reel]")["y"] > c.rect("[data-piece=reel] .status")["y"], wide)
+             and c.rect("[data-box=queue-reel]")["y"] > c.rect("[data-piece=reel] .status")["y"], wide)
     finally:
         c.desktop()
     c.open(url)

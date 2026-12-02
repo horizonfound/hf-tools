@@ -141,8 +141,10 @@ def check_size(c, s):
              " th: t.getBoundingClientRect().height, vw: innerWidth, sw: document.documentElement.scrollWidth, shown: !h.hidden,"
              " lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)), line: %s}; })()" % LINE_W)
     case("at desktop width (1280) her line shows on one line above the grid", m["shown"] and m["lines"] == 1 and m["vw"] >= 1200, m)
-    case("...and the grid is exactly as wide as her line (within 1 px), about 550 px (520 to 600), not 420",
-         abs(m["w"] - m["line"]) <= 1 and 520 <= m["w"] <= 600, m)
+    # v36 section 19 (Nicole, Dec 1): the grid is at least 564 px wide (min-width: min(564px, 100%)); her line, shorter
+    # since the caption words went, no longer sets its width on its own
+    case("...and the grid is 564 px wide (v36 section 19: min-width 564, whatever her line measures), not 420",
+         abs(m["w"] - 564) <= 1 and m["w"] >= m["line"] - 1, m)
     case("...with a 3 px gap between posts, across and down", m["gap"] == "3px" and m["rowgap"] == "3px", m)
     room = c.js("(function(){ var h = document.getElementById('pickhint').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(), r = parseFloat(getComputedStyle(document.documentElement).fontSize); return [g.top - h.bottom, 0.9 * r]; })()")
     case("...and between her line and the grid the same room as before (.9rem: the box's margins add up, never collapse)", abs(room[0] - room[1]) <= 0.5, room)
@@ -151,7 +153,8 @@ def check_size(c, s):
     case("...and the page has no sideways scroll", m["sw"] <= m["vw"], m)
     # the line, not the number: a bigger font on her line makes the grid follow it
     big = c.js("(function(){ var h = document.getElementById('pickhint'); h.style.fontSize = '17px'; var r = {w: %s, line: %s}; h.style.fontSize = ''; return r; })()" % (GRID_W, LINE_W))
-    case("her line in a bigger font: the grid grows with it, still exactly as wide as the line", big["w"] > m["w"] + 40 and abs(big["w"] - big["line"]) <= 1, (big, m["w"]))
+    case("her line in a bigger font (still under 564 px): the grid stays 564 wide, never narrower than the line",
+         abs(big["w"] - 564) <= 1 and big["w"] >= big["line"] - 1, (big, m["w"]))
     # with no post to click her line is hidden: it takes no room, and the grid keeps its width
     hid = c.js("(function(){ var h = document.getElementById('pickhint'); h.hidden = true; var p = h.closest('.sec').querySelector('p:not(.pickhint)').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);"
                 " var r = {w: %s, h: h.getBoundingClientRect().height, vis: getComputedStyle(h).visibility, room: g.top - p.bottom, want: 1.3 * rem}; h.hidden = false; return r; })()" % GRID_W)

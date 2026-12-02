@@ -371,7 +371,63 @@ OLD_WAY = [
 ]
 
 
+def check_words_v36():
+    """v36 section 4 (Nicole, Dec 1: "We're no longer doing captions at all"): the instructions offer no caption,
+    hook or words anywhere, words.md is a stub that says so, the core sends every ask for words to post-kit.md's
+    step 4 and no row to words.md, and the pages say none of the old caption lines."""
+    print("\nNo captions anywhere (Nicole, Dec 1, v36)")
+    core = read(SM / "SKILL.md")
+    rows = table_rows(core)
+    part = read(SM / "parts" / "words.md")
+    flat = re.sub(r"\s+", " ", part)
+    case("words.md is a stub that says the words are retired and never written", "retired" in part.lower() and "no captions" in flat.lower()
+         and "Don't run `words.py`" in flat and "don't open `/words.html`" in flat and len(part) < 2500, len(part))
+    case("words.md names the three older lines so a pasted one is answered, not written", all(x in flat for x in ('"Ask me about the beach reel"', '"Write my words for the beach reel"', '"Polish my caption for the beach carousel"')))
+    hit = [r for r in rows if "`parts/words.md`" in r.split(" | ", 1)[1]]
+    case("no row of the core's table sends anyone to words.md", not hit, hit[:1])
+    cap = [r for r in rows if re.search(r"caption|hooks", r.split(" | ")[0])]
+    case("exactly one row of the core's table takes captions and hooks, and it says none are written since Dec 1 (post-kit.md step 4)",
+         len(cap) == 1 and "none are written since Dec 1" in cap[0] and "`parts/post-kit.md`, step 4" in cap[0] and "learn how I write" in cap[0], cap)
+    kitp = re.sub(r"\s+", " ", read(SM / "parts" / "post-kit.md"))
+    case("post-kit.md step 4: no words anywhere, in her words, and what to say when asked", "4. **No words, anywhere (Nicole, Dec 1, v36" in kitp
+         and "doesn't write captions any more" in kitp and "Don't run `words.py` or open a words page" in kitp and "never read back, never shown" in kitp)
+    case("post-kit.md: the kit has two steps per piece and no words step", "two steps each (make it, add it to your posting queue" in kitp
+         and "each have two numbered steps" in kitp and "**2 Add to my queue:**" in kitp and "**2 Your words:**" not in kitp and "**3 Add to my queue:**" not in kitp)
+    case("post-kit.md: Add to my queue asks nothing first, and the voice question is retired", "no caption question: there are no captions" in kitp
+         and "**The voice question is retired with the captions (v36).**" in kitp and "**The voice, asked once" not in kitp)
+    case("post-kit.md never promises a caption or offers one after a piece is made", "I'll write your" not in kitp and "Write my words" not in kitp and "Open my words" not in kitp)
+    post = re.sub(r"\s+", " ", read(SM / "parts" / "posting-queue.md"))
+    case("posting-queue.md: no words on the panel, none in a reminder, none from the chat", "**No words on the panel** (since v36)" in post
+         and "**No words anywhere (since v36, Nicole, Dec 1).**" in post and "No caption and no hook go in" in post and "caption or not" not in post
+         and "Write my caption" not in post and "words.md" not in post)
+    hello = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
+    case("hello.md: no captions anywhere, not on the home page and not on a post kit", "there are no captions anywhere" in hello and "Your words" not in hello)
+    case("rule 11 in the core no longer lists a caption, a hook or a story line as something written", "a caption, a hook or a story line is no longer written at all" in core)
+    # the pages themselves
+    pq = read(SCRIPTS / "posting_queue.py").replace("’", "'")
+    page_js = pq.split("const PW={", 1)[1].split("// ---------- posting-day reminders", 1)[0]     # the panel's own words and script
+    for old in ("'Copy caption'", "'Copy my hook'", "'Open my words'", "'Write my words'", "'No caption yet.'", "with your caption", "copy its caption", "Pick a hook on your words page"):
+        case(f"the posting page's script and words no longer say: {old}", old not in page_js and old not in pq.split("def page_html", 1)[1].split("class Handler", 1)[0])
+    case("the posting page's grid tiles, hint and reminder lines carry no caption",
+         "Click to change its photo · drag to move it" in pq and "Click on a post to change the photo it shows in your grid.</p>" in pq
+         and "Your phone will tell you when to post.'" in pq and "on3:' calendar.'" in pq and "I'll make a calendar file to add to your calendar.'" in pq)
+    case("the panel's answer carries no words (panel_for never reads words.py), and says whether the kit can be reached (the reminder row)",
+         'out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None, "reach": False}' in pq and 'out["reach"] = True' in pq
+         and "drawWords(el,x,P.words,!!P.reach)" in pq
+         and "out[\"words\"] = panel_words(" not in pq)
+    import kit
+    K = kit.KIT_WORDS
+    case("kit.py: the lede, the two steps, no caption question", K["lede"].startswith("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add")
+         and kit.QUEUE_STEP == 2 and "caption" not in K["ready_nocap"] and "reels_words_box(" not in read(SCRIPTS / "kit.py").split("def steps_col", 1)[1].split("reel_sub, car_sub", 1)[0]
+         and "function askNoCaption" not in read(SCRIPTS / "kit.py"))
+    import reminders as R
+    case("reminders.py: an event's notes carry no caption and no hook, and the words are never read for them",
+         R.notes({"kind": "reel", "cover": "x"}, {"caption": "SECRET", "hooks": ["H"], "picked": [0]}) == "When you post, tap Edit cover and choose the photo you picked for your grid."
+         and R.notes({"kind": "reel"}, {"caption": "SECRET"}) == "" and "words = words or (lambda x: {})" in read(SCRIPTS / "reminders.py"))
+
+
 def check_words():
+    """Retired in v36 (no captions); kept as code nothing calls. The checks of the words part as it was."""
     core = read(SM / "SKILL.md")
     rows = table_rows(core)
     part_path = SM / "parts" / "words.md"
@@ -531,8 +587,7 @@ def check_posting():
     # the page's own words, read from the page, so a change there is caught here
     said = {
         "the reel's cover line": r"reel_line:'([^']+)'", "the carousel's first-slide line": r"carousel_line:'([^']+)'",
-        "Copy caption": r"copy_caption:'([^']+)'", "Copy my hook": r"copy_hook:'([^']+)'", "Open my words": r"open_words:'([^']+)'",
-        "Write my words": r"write_words:'([^']+)'", "No caption yet.": r"no_caption:'([^']+)'", "the no-hook line": r"no_hook:'([^']+)'",
+        # (Copy caption, Copy my hook, Open my words, Write my words, "No caption yet." and the no-hook line: gone in v36, check_words_v36)
         "the can't-find-the-photos line": r"\bcant:'(I can't find[^']+)'",
         "Set a reminder to post": r"RW=\{set:'([^']+)'", "Remind me": r"yes:'([^']+)'", "I'll post it myself": r'no:"([^"]+)"',
         "Which calendar does your phone show?": r"which:'([^']+)'", "What time?": r"what:'([^']+)'",
@@ -580,10 +635,8 @@ def check_posting():
          "waiting to be opened in your calendar app. Nothing changes on your calendar until then." in flat
          and "waiting to be opened in your calendar app. Nothing changes on your calendar until then." in page
          and "Nothing is waiting to be opened." in flat and "Nothing is waiting to be opened." in rem)
-    case("ready to post normally comes from Add to my queue; the chat's ready does not check for a caption, so the assistant asks first",
-         "Add to my queue" in flat and "does not check for a caption" in flat and "don't mark it ready silently" in flat and "`parts/words.md`" in flat)
-    case("the panel's words come from the words page; changes go through parts/words.md",
-         "nothing is written or changed in the posting queue" in flat and "that is `parts/words.md`, every time" in flat)
+    case("ready to post normally comes from Add to my queue, which asks nothing first (v36: no caption question)",
+         "Add to my queue" in flat and "it asks nothing first" in flat and "never a word about a caption or a hook" in flat)
     case("two shoots with nearly the same name: both can be in the queue, never guess",
          "Both can be in the posting queue" in flat and "Never guess which of the two" in flat
          and "could mean more than one" in flat and "could mean more than one" in page and "def kit_sid" in page)
@@ -640,8 +693,8 @@ def check_whole_build():
     case("... and the marketplace's description is the same line, word for word", plug == market)
     kit_part = read(SM / "parts" / "post-kit.md")
     said = [m for m in re.findall(r'"([^"\n]+)"', kit_part) if banned.search(m)]
-    case("no line the Assistant says in parts/post-kit.md promises words that 'sound like you' (only the rule itself names the phrase)",
-         said == ["sound like you"], said)
+    case("no line the Assistant says in parts/post-kit.md promises words that 'sound like you' (v36: the rule's own mention went with the voice question)",
+         said == [], said)
     pages = [f.name for f in sorted(SCRIPTS.glob("*.py")) if re.search(r"captions? (?:that )?sounds? like you|captions in your voice|captions written the way you write", read(f))]
     case("no page script promises captions that sound like them", not pages, pages)
     # (Nov 14, the home base's review round) the folder picker's button is on the Make posts screen, not the home page
@@ -1192,7 +1245,7 @@ def check_photographer_picks():
          "**No question when a kit starts" in kitp and "Don't ask them to tell you about the shoot, and don't ask how they write." in kitp
          and "tell me about this shoot. Who they are, what the day was like" not in kitp and "**If they tell you about the shoot anyway, unasked, keep it word for word.**" in kitp
          and "kit.py told \"<kit>\" --text-file" in kitp)
-    case("post-kit.md: the voice question waits for the first caption they ask for, never a kit", "**The voice, asked once, the first time they ask you for a caption** (never when a kit is made" in kitp)
+    case("post-kit.md: the voice question is retired with the captions (v36), never asked at a kit", "**The voice question is retired with the captions (v36).**" in kitp and "never when a kit is made" not in kitp)
     case("post-kit.md says it in her words, and what to say when the kit opens promises no pick",
          "\"You're not supposed to do any of that. I choose, not you.\"" in kitp and "Nothing is picked yet" in kitp
          and "Never add a pick, a caption or an offer to choose for them to that" in kitp)
@@ -1329,16 +1382,11 @@ def check_queue_v25():
     kitp = " ".join(read(SM / "parts" / "post-kit.md").split())
     arr, where = " ".join(read(SM / "parts" / "arrange.md").split()), " ".join(read(SM / "parts" / "where-things-live.md").split())
     K = kit.KIT_WORDS
-    question = K["nocap_title"].format(piece="reel") + ". " + K["nocap_text"]
     for name, t in (("posting-queue.md", post), ("post-kit.md", kitp)):
-        case(f"{name}: a caption is optional, and the page's question is given in the page's own words, with its two buttons",
-             ('"' + question + '"') in t and f"**{K['nocap_add']}**" in t and f"**{K['nocap_write']}**" in t, question)
-        case(f"{name} no longer says Add to my queue needs a caption", "only works once the piece is made and has its caption" not in t
-             and "once it is made and has its caption" not in t and "write its caption first" not in t)
-    case("posting-queue.md: with no caption the assistant asks her question, never marks it ready silently, never presses them to write one",
-         "ask her question in her words" in post and "don't mark it ready silently" in post and "never press them to write one" in post)
-    case("post-kit.md: step 3 is locked only until the piece is made, in the page's own words", "Make your reel first..." in kitp
-         and '"Its caption can come later, or not at all."' in kitp and "Its caption can come later, or not at all." in K["ready_nocap"])
+        case(f"{name} no longer says Add to my queue needs a caption, or asks about one (v36: no captions)", "only works once the piece is made and has its caption" not in t
+             and "once it is made and has its caption" not in t and "write its caption first" not in t and K["nocap_title"].format(piece="reel") not in t)
+    case("post-kit.md: step 2 is locked only until the piece is made, in the page's own words", "Make your reel first..." in kitp
+         and '"' + K["ready"] + '"' in kitp and "Its caption can come later" not in kitp)
     case("the chat's ready can name which reel, and the command takes it", '`posting_queue.py ready "beach reel" --reel "White Backdrop"`' in post
          and 'sp.add_argument("--reel"' in pq and "def reel_piece_for(" in pq)
     case("posting-queue.md: a reel that isn't made is refused, a name that fits none lists the reels, and never pick one for them",
@@ -1351,12 +1399,11 @@ def check_queue_v25():
     case("posting-queue.md: the reel cover picker in her words", all(x in post for x in ('"From your reel, in the order it plays"', "**+ Use a different photo**",
                                                                                          '"Any other photo from the shoot"', "**Hide the other photos**"))
          and all(("'" + x + "'") in pq for x in ("From your reel, in the order it plays", "+ Use a different photo", "Any other photo from the shoot", "Hide the other photos")))
-    note = re.search(r'^NO_CAPTION = "([^"]+)"', rem, re.M)
-    case("posting-queue.md says what a reminder's notes hold for a post with no caption, as reminders.py writes it",
-         bool(note) and ('"' + note.group(1) + '"') in post and "still gets its reminder" in post, note and note.group(1))
-    case("posting-queue.md: the first reel keeps its place, nothing is renamed; each reel has its own caption (Nov 23)",
+    case("posting-queue.md says what a reminder's notes hold (v36: the cover line only, no caption), as reminders.py writes it",
+         "its notes hold only the cover to choose" in post and "No caption and no hook go in" in post and "NO_CAPTION" not in rem.split("def notes", 1)[1].split("def signature", 1)[0])
+    case("posting-queue.md: the first reel keeps its place, nothing is renamed; no reel has words (v36)",
          "nothing already in the queue is renamed or moved" in post and "one caption and one set of hooks for the shoot's reels" not in post
-         and "**Each reel has its own words (Nicole, Nov 23" in post)
+         and "**No words anywhere (since v36" in post)
     case("arrange.md points a second reel at its own place in the queue", '`posting_queue.py ready "<shoot> reel" --reel "<name>"`' in arr)
     case("where-things-live.md names what a reel's piece carries", "`version`" in where and "`reel_name`" in where and "`...-reel-v2`" in where
          and 'x["version"], x["reel_name"] = ' in pq)
@@ -1524,13 +1571,12 @@ def check_posted_and_path_v27():
     C = look.CRUMB_WORDS
     kitcrumb = C["post_kit"].format(shoot="Beach")
     path_kit = f"{C['home']} {C['sep']} {kitcrumb}"
-    path_words = f"{path_kit} {C['sep']} {words_page.WORDS['crumb_captions']}"
-    case("post-kit.md tells the path on the kit page and on the words page, in look.py's and words_page.py's own words",
-         f"**{path_kit}** on the kit page" in kitp and f"**{path_words}** on the words page" in kitp and "Press Home at the top of the page" in kitp)
+    case("post-kit.md tells the path on the kit page in look.py's own words (v36: no words page is named)",
+         f"**{path_kit}** on the kit page" in kitp and "on the words page" not in kitp and "Press Home at the top of the page" in kitp)
     case("post-kit.md says the kit's own crumb is not a link and Home is (as look.crumbs draws them)",
          "it is where they are, so it is not a link here" in kitp and "Home is a link to the home base" in kitp
          and "aria-current='page'" in read(SCRIPTS / "look.py") and look.HOME_PATH == "/home")
-    case("words.md tells the words page's path and how to get back", f"**{path_words}**" in wordsp and "Press Beach post kit at the top of the page" in wordsp)
+    # (v36: words.md is a stub; the words page's path is no longer told anywhere)
     case("the posting queue page still keeps Back to home, as the kit part says", "keeps its Back to home" in kitp and "Back to home</span>" in pq)
     case("the kit page's and the words page's bars are built by look.crumbs (else the parts' path is a story)",
          "trail if trail is not None else [(here, None)]" in read(SCRIPTS / "kit.py") and "look.crumbs(trail)" in read(SCRIPTS / "kit.py") and "look.crumbs(look.kit_trail(kit_name) + [(w[\"crumb_captions\"], None)])" in read(SCRIPTS / "words_page.py"))
@@ -1836,8 +1882,8 @@ def check_vault_search():
     case("from the sheets, never photo by photo (rule 6)", "Read the sheets, never photo by photo (rule 6)" in sec)
     case("what a description may say, and never a person's name unless the photographer said it",
          "**What a description may say.**" in sec and "**Never a person's name unless the photographer said it**" in sec and "never guess who someone is" in sec)
-    case("descriptions are for finding photos only, never a fact in a caption, a hook, a note or story words (rule 11)",
-         "**Descriptions are for finding photos only (rule 11).**" in sec and "as a fact in a caption, a hook, a note to a client or story words" in sec)
+    case("descriptions are for finding photos only, never a fact in a note or in what is said of the day (rule 11; v36: no captions to name)",
+         "**Descriptions are for finding photos only (rule 11).**" in sec and "as a fact in a note to a client or in anything you say about the day" in sec)
     case("the library: described in the post kit each photo came from; the total said first", "**\"Describe the photos in my library\"**" in sec
          and "described in the post kit each one came from" in sec and '`photo_words.py status "My vault"`' in sec and "Say the total first and ask before more than about 300" in sec)
     lib = read(SM / "scripts" / "library_page.py")
@@ -2022,13 +2068,18 @@ def check_create_tiles():
     home, ns, cd = read(SCRIPTS / "home.py"), read(SCRIPTS / "new_shoot.py"), read(SCRIPTS / "create_dialog.py")
     # (since Nicole's v35 the small line under + A new shoot is cut from her New post kit box's own line: the box adds
     # photos like Lightroom, so "Pick the folder" is no longer what the row does)
-    for line in ("Which shoot do you want to make it from?", "Add the finished photos and videos from your shoot. One, ten or all of them.", "Mix photos and clips from all your shoots",
-                 "Start with a shoot: pick the folder with your finished photos.", "Search your shoots"):
+    for line in ("Start something new, or pick a post kit.", "Add the finished photos and videos from your shoot. One, ten or all of them.", "Build a new post kit",
+                 "Create a single post", "When you just want to make one post, not a whole post kit", "Your most recent post kits",
+                 "Start with a shoot: pick the folder with your finished photos.", "Search your post kits"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
-    case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing)",
+    case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing; v36: Post kits first)",
          all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer", "Stories to the stories designer",
-                                  "four photo tiles: Reels, Carousels, Stories, Post kits", "it just opens the post kits screen"))
-         and "Captions to the words page" not in hello and '"t_kits": "Post kits"' in home and "t_captions" not in home)
+                                  "four photo tiles: Post kits, Reels, Carousels, Stories", "it just opens the post kits screen"))
+         and "Captions to the words page" not in hello and '"t_kits": "Post kits"' in home and "t_captions" not in home
+         and 'TILES = (("", "t_kits"), ("reel", "t_reel"), ("carousel", "t_carousel"), ("stories", "t_stories"))' in home)
+    case("hello.md says the window's six most recent, the search through all, and Back (v36 sections 16 and 18)",
+         "the six worked on last" in hello and "Search to find any of your N post kits." in hello and "Back works in the window" in hello
+         and "leaves no dead Back press behind" in hello and "const RECENT = 6;" in home and '"mk_more": "Search to find any of your {n} post kits."' in home)
     case("hello.md and photos-in.md say + A new shoot copies, never moves, and lands on the page they tapped",
          "copied and checked, never moved" in hello and "not on the post kit" in hello and "the folder they picked is only read" in photos)
     case("photos-in.md's by-hand line is a command new_shoot.py has", '`python3 <scripts>/new_shoot.py make "<folder>"`' in photos and 'add_parser("make"' in ns)
@@ -2120,7 +2171,7 @@ def check_chat_no_reminders():
 
 
 def check_reel_words():
-    """Nicole, Nov 23: "each reel gets its own caption". The instructions say so wherever a reel's words are
+    """Retired in v36 (no captions); kept as code nothing calls. Nicole, Nov 23: "each reel gets its own caption". The instructions say so wherever a reel's words are
     written, read or queued, name the command's --reel and carry-reel as words.py has them, never tell the chat
     to guess a reel, and no longer say a shoot's reels share one caption."""
     print("\nEach reel has its own words (Nicole, Nov 23)")
@@ -2292,8 +2343,8 @@ def check_home_v34():
     case("hello.md says the line under the heading as the page has it, and that the button under the tiles is gone",
          '"Turn your shoot into reels, carousels, and stories."' in hello and '"s3_p": "Turn your shoot into reels, carousels, and stories."' in home
          and "no button under the tiles" in hello and "s3_see" not in home and "s3_create" not in home)
-    case("hello.md says Captions is off the home page only: the post kit's own words page still has Your words",
-         "there is no Captions tile" in hello and "only the home page stopped offering them" in hello and "Your words" in hello)
+    case("hello.md says Captions is off the home page, and since v36 off everything",
+         "there is no Captions tile" in hello and "there are no captions anywhere" in hello and "Your words" not in hello)
     case("hello.md's chat hellos name the three tiles that make something, never Captions",
          hello.count("Click Reels (or Carousels or Stories) on the page") + hello.count("click Reels (or Carousels or Stories) on the page") == 3
          and "Click Reels, Carousels or Stories on the page" in hello and "Stories or Captions" not in hello)
@@ -2331,10 +2382,10 @@ def check_v34_review_fixes():
     # (Nicole's v35 replaces Just one video with Single posts: the row is "Single post", in her row's own line, in every
     # one of the three boxes; version 11's row and its words are kept in home.py behind BOX_V35)
     small = re.search(r'"mk_single_post_small": "([^"]+)"', home).group(1)
-    case("hello.md's description of the boxes has Single post (for a brand-new Assistant too) and the Single posts row, in the page's words",
-         "Single post**" in hello and small in hello and "took the place of v33's Just one video" in hello and "**Single posts**" in hello
-         and "a brand-new Assistant too" in hello and '"mk_singles": "Single posts"' in home and "$('mkOne').hidden = make !== 'reel'" in home
-         and "$('mkOne').hidden = make === 'captions'" in home and "BOX_V35 = True" in home)
+    case("hello.md's description of the window has Create a single post in the page's words, and no Single posts row (v36 section 16)",
+         "**Create a single post**" in hello and small in hello and '"mk_single_post": "Create a single post"' in home
+         and "Single posts are not rows in the window any more" in hello and "$('mkOne').hidden = make !== 'reel'" in home
+         and "$('mkOne').hidden = make === 'captions'" in home and "BOX_V35 = True" in home and "mkSinglesRow" not in home)
     case("photos-in.md says how to get the single post's page address after one_video.py make (it prints only the tail)",
          "talking_page.py open \"<the name it printed>\"" in photos and "reel_page.py open \"<the name it printed>\"" in photos
          and "which prints the page to show in the pane" not in photos and "Its page: " in read(SCRIPTS / "one_video.py"))
@@ -2413,7 +2464,7 @@ def check_v12_review_fixes():
 
 
 def main():
-    for fn in (check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_reel_words, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_words, check_posting, check_whole_build, check_talking,
+    for fn in (check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_words_v36, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:
