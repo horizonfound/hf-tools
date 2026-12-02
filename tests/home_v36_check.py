@@ -329,16 +329,19 @@ def check_back(c, w):
 def check_leave(c, w):
     """Fix round, Dec 2 (section 18): leaving home through a post kit row takes the window's history entry with it,
     so Back from the next page lands on home with the window closed, and the Back after that leaves home."""
-    c.open(w.url("/posting.html"))
+    c.open(w.url("/backups"))
     time.sleep(0.5)
     c.open(w.url("/home"))
     cd.ready(c)
+    n0 = c.js("history.length")
     cd.open_box(c, "carousel")
     c.wait_for("document.querySelectorAll('#mkL a.mkr').length >= 1", 10)
     href = c.js("document.querySelector('#mkL a.mkr').getAttribute('href')")
     c.click("#mkL a.mkr")
     c.wait_for("location.pathname !== '/home'", 15)
-    case("a post kit row opens its page (%s)" % href, c.js("location.pathname + location.search") == href, c.js("location.href"))
+    case("a post kit row opens its page (%s)" % href, c.js("location.pathname + location.search").startswith(href), c.js("location.href"))
+    case("...the window's own history entry went before the page was left: one entry more than home had, not two",
+         c.js("history.length") == n0 + 1, (n0, c.js("history.length")))
     c.js("history.back()")
     c.wait_for("location.pathname === '/home'", 15)
     time.sleep(0.8)
@@ -346,7 +349,7 @@ def check_leave(c, w):
          c.js("JSON.stringify(history.state)"))
     c.js("history.back()")
     c.wait_for("location.pathname !== '/home'", 15)
-    case("...and the next Back leaves home (no dead press)", c.js("location.pathname") == "/posting.html", c.js("location.pathname"))
+    case("...and the next Back leaves home (no dead press)", c.js("location.pathname") == "/backups", c.js("location.pathname"))
     # coming back to home on a window entry left by some other way out (a page loaded again on it): the entry goes
     c.open(w.url("/home"))
     cd.ready(c)

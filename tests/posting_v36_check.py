@@ -105,7 +105,7 @@ def add_no_photo_posts(s, pq, rid):
 def check_requests(s, pq, rem):
     reel, car = ready(s)
     rid, cid = reel["id"], car["id"]
-    s.rid = rid
+    s.rid, s.cid = rid, cid
     code, _, raw = s.http("GET", "/posting.html")
     page = raw.decode("utf-8")
     low = html.unescape(page).lower()
@@ -169,7 +169,7 @@ def check_browser(c, s):
              " return {w: g.getBoundingClientRect().width, line: lw, vw: innerWidth, sw: document.documentElement.scrollWidth, hint: h.textContent}; })()")
     case("at a desktop width the grid is 564 px wide (section 19), wider than her shorter line, and the page has no sideways scroll",
          abs(m["w"] - 564) <= 1 and m["line"] < 560 and m["sw"] <= m["vw"] and m["hint"] == HINT, m)
-    c.click("#grid .tile.mine[data-id=%s]" % json.dumps(s.rid))
+    c.click("#grid .tile.mine[data-id=%s]" % json.dumps(s.cid))     # the carousel (the reel's reminder is on: its button reads "Reminder: ...")
     c.wait_for("!!document.getElementById('pick') && !document.getElementById('pick').hidden", 10)
     c.wait_for("!!document.querySelector('#pick .rslot') && document.querySelector('#pick .rslot').textContent.trim().length > 0", 15)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
