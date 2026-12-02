@@ -31,30 +31,36 @@ Ours:
 JS = r"""
 (function(){
 'use strict';
+// v37 (Nicole's approved mock-up, Dec 2): Choose video, Just the cuts / Cuts and visuals, the visuals note, Edit my video,
+// the ready card. Hers kept: Edit my video asks once before switching videos; the status line; a long refusal stays.
 var T = window.Talk, W = T.W, $ = T.$;
-var chosen = null;       // the NAME of the video picked in the row
-var swapAsk = null;      // the name the "Edit ... instead?" question is about, while it shows
-var said = null;         // a refusal from Edit my video that stays in the status line
-var pressed = false;     // Edit my video pressed and not yet answered: the status line says Working on it…
-var troubled = null;     // the Assistant could not be reached, or the record not read, before anything was shown
-
+var chosen = null, swapAsk = null, said = null, pressed = false, troubled = null, placing = false, tried = {};
 function hasWords(){ return !!(T.REC.words && T.REC.words.length); }
-function wasCut(){ return Array.isArray(T.REC.claude_cut); }      // a list, even an empty one: the assistant has cut
 function names(){ return (T.ST.videos || []).map(function(v){ return v.name; }); }
 function keyOf(name){ var v = (T.ST.videos || []).filter(function(x){ return x.name === name; })[0]; return v ? v.key : null; }
 function toEdit(){ $('editStep').scrollIntoView({behavior: 'smooth', block: 'start'}); }
+function nothingToPlace(){ if (document.body.dataset.single === '1') return false;   // v37: a single post draws from the library
+  var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length), vids = (T.ST && T.ST.footage) || 0; return noPhotos && !vids; }
+function mode(){ var m = T.REC.photo_mode || ''; if (!m) m = nothingToPlace() ? 'me' : 'assistant'; if (m === 'assistant' && nothingToPlace()) m = 'me'; return m; }
+function hasShots(){ return !!(T.SH && T.SH.length); }
 
 function showVideos(){
   var st = T.ST, rec = T.REC, all = names(), box = $('vids');
   if (chosen == null || all.indexOf(chosen) < 0) chosen = all.indexOf(rec.video) >= 0 ? rec.video : (all[0] || null);
   if (swapAsk && (swapAsk !== chosen || swapAsk === rec.video || all.indexOf(swapAsk) < 0)) swapAsk = null;
+  // the card: the chosen video, or Choose your video
+  var vc = $('vc'); vc.classList.toggle('on', !!chosen);
+  $('vcB').textContent = chosen || W.vc_none;
+  $('vcS').textContent = chosen ? T.fill(W.vc_say, {dur: ''}) : W.vc_none_say;
+  $('addVideo').textContent = chosen ? W.vc_change : W.vc_choose;
+  // the others already in the folder, small, under it
   box.textContent = '';
-  if (!all.length) { var none = document.createElement('span'); none.className = 'say'; none.textContent = W.no_videos; box.appendChild(none); }
-  all.forEach(function(name){
+  var others = all.filter(function(n){ return n !== chosen; });
+  $('vidsWrap').hidden = !others.length;
+  others.forEach(function(name){
     var b = document.createElement('button');
-    b.type = 'button'; b.className = 'vid' + (name === chosen ? ' on' : ''); b.textContent = name;
-    b.setAttribute('aria-pressed', name === chosen ? 'true' : 'false');
-    b.addEventListener('click', function(){ chosen = name; said = null; showVideos(); });
+    b.type = 'button'; b.className = 'vid'; b.textContent = name;
+    b.addEventListener('click', function(){ chosen = name; said = null; showVideos(); showMode(); });
     box.appendChild(b);
   });
   var coming = $('coming'), late = st.coming || [];
@@ -64,15 +70,11 @@ function showVideos(){
   $('startBtn').disabled = !chosen || !!st.working;
   var s = $('status');
   s.classList.remove('bad');
-  if (swapAsk) T.rich(s, W.swap_ask, {'new': swapAsk, old: rec.video});       // never written over by a refresh
-  else if (pressed && !st.working) s.textContent = W.working;                   // the press, before the answer (v27)
-  // ours: while the Mac is asking its question the line is that, in bold, and under it our note about the box's
-  // "sent to Apple" sentence (her "a minute of video" would read oddly after it). Both filled in as text.
+  if (swapAsk) T.rich(s, W.swap_ask, {'new': swapAsk, old: rec.video});
+  else if (pressed && !st.working) s.textContent = W.working;
   else if ((st.working || rec.status === 'working') && rec.step === W.job_asking) T.rich(s, '{b}{step}{eb}{br}{note}', {step: rec.step, note: W.asking_note});
   else if (st.working || rec.status === 'working') T.rich(s, W.status_working, {step: rec.step || W.working});
   else if (said) { s.textContent = said; s.classList.add('bad'); }
-  // a job that stopped: its line, in red. (When this video had a script already, that script is still theirs to
-  // edit and the record stays ready; the line is shown all the same, until Edit my video is pressed again.)
   else if (rec.status === 'problem' || rec.problem) { s.textContent = rec.problem || W.didnt_work; s.classList.add('bad'); }
   else if (hasWords() && st.video_state === 'changed') { s.textContent = W.job_changed; s.classList.add('bad'); }
   else if (hasWords())
@@ -82,75 +84,113 @@ function showVideos(){
   else s.textContent = '';
 }
 
-function showWho(){
-  var m = T.REC.photo_mode || '', cutFirst = hasWords() && !wasCut();
-  // Her v33, section 3: "The Assistant places them" means photos AND videos. With Footage videos in the post kit
-  // the option and its line to copy say so (ours); with photos and no Footage video they are her lines, word for
-  // word. With neither (a single post: one video and nothing else) there is nothing to place, so it is not
-  // offered and its line to copy is never shown; it is back the moment a photo or a Footage video is in.
-  var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length), vids = (T.ST && T.ST.footage) || 0;
-  var nothing = noPhotos && !vids, kind = vids ? (noPhotos ? 'videos' : 'both') : '';
-  var fillv = function(t){ return T.fill(t, {things: W['things_' + kind], one: W['one_' + kind], short: T.DATA.short}); };
-  $('whoAsst').hidden = nothing;
-  if (nothing && m === 'assistant') m = '';
-  $('whoAsstSay').textContent = kind ? fillv(W.who_asst_say_v) : W.who_asst_say;
+function showMode(){
+  var m = mode(), none = nothingToPlace();
   $('whoMe').classList.toggle('on', m === 'me'); $('whoMe').setAttribute('aria-pressed', m === 'me' ? 'true' : 'false');
   $('whoAsst').classList.toggle('on', m === 'assistant'); $('whoAsst').setAttribute('aria-pressed', m === 'assistant' ? 'true' : 'false');
-  $('placeAsk').hidden = m !== 'assistant';
-  $('placeLine').textContent = kind ? fillv(cutFirst ? W.cut_place_line_v : W.place_line_v)
-                                    : T.fill(cutFirst ? W.cut_place_line : W.place_line, {short: T.DATA.short});
-  $('placeSay').textContent = kind ? fillv(hasWords() ? W.place_say_v : W.place_say_wait_v) : (hasWords() ? W.place_say : W.place_say_wait);
-  // the cut line: once there is a script the assistant has not cut; hidden when one line does both
-  $('askCut').hidden = !hasWords() || wasCut() || (m === 'assistant' && cutFirst);
-  // ours (her v33): the Assistant's first cut is on the script already; the chat's cut is a small, optional line
-  $('askFiner').hidden = !(hasWords() && T.REC.cut_by === 'rule');
+  $('whoAsst').disabled = none; $('whoAsstSay').textContent = none ? W.mode_vis_none : W.mode_vis_say;
+  $('vis').hidden = m !== 'assistant';
+  var note = $('visNote'); if (document.activeElement !== note && note.value !== (T.REC.visual_note || '')) note.value = T.REC.visual_note || '';
+  $('goSay').textContent = !chosen ? W.go_first : (m === 'assistant' ? W.go_vis : W.go_cuts);
+  // the ready card, once there is a script
+  var ready = hasWords() && !T.ST.working && T.REC.status !== 'problem' && T.ST.video_state !== 'changed';
+  $('ready').hidden = !ready;
+  if (ready) {
+    if (m === 'assistant') {
+      // v37: only says they are placed when they really are (Nicole: "it said ... placed, but it's not")
+      var n = (T.REC.visual_note || '').trim(), mark0 = (T.REC.video || '') + ':' + ((T.REC.words || []).length);
+      if (placing) { $('readyB').textContent = W.ready_placing; $('readyP').textContent = ''; $('goChat').hidden = true; }
+      else if (hasShots()) { $('readyB').textContent = W.ready_vis; $('readyP').textContent = n ? T.fill(W.ready_vis_note, {note: n}) : W.ready_vis_say; $('goChat').hidden = false; }
+      else if (nothingToPlace()) { $('readyB').textContent = W.ready_none; $('readyP').textContent = W.ready_none_say; $('goChat').hidden = true; }
+      else if (tried[mark0]) { $('readyB').textContent = W.ready_unplaced; $('readyP').textContent = n ? T.fill(W.ready_vis_note, {note: n}) : W.ready_vis_say; $('goChat').hidden = false; }
+      else { $('readyB').textContent = W.ready_placing; $('readyP').textContent = ''; $('goChat').hidden = true; }
+    } else {
+      $('readyB').textContent = W.ready_cuts; $('readyP').textContent = W.ready_cuts_say; $('goChat').hidden = true;
+    }
+  }
+  // Cuts and visuals: the page places them by itself, once, when the script is ready and nothing is placed yet
+  var mark = (T.REC.video || '') + ':' + ((T.REC.words || []).length);
+  if (ready && m === 'assistant' && !hasShots() && !placing && !tried[mark]) {
+    tried[mark] = true; placing = true; showMode();
+    T.post('/talking-autoplace', {kit: T.KIT}).then(function(){ placing = false; return T.poll(true); }, function(){ placing = false; showMode(); });
+  }
 }
 
-T.on('apply', function(){ troubled = null; if (T.ST.working) said = null; showVideos(); showWho(); });
+T.on('apply', function(){ troubled = null; if (T.ST.working) said = null; showVideos(); showMode(); });
 T.on('trouble', function(words){ if (!T.loaded) { troubled = words; showVideos(); } });
 
+// Choose video: the computer's own window; the video is linked into the Talking folder (never dragged)
 $('addVideo').addEventListener('click', function(){
-  T.post('/talking-open', {kit: T.KIT}).then(function(res){ T.toast((res.j && res.j.words) || W.didnt_work); },
-                                              function(){ T.toast(W.cant_reach); });
+  T.toast(W.choosing);
+  T.post('/talking-choose', {kit: T.KIT}).then(function(res){
+    var j = res.j || {};
+    if (j.ok && j.name) { chosen = j.name; said = null; return T.poll(true).then(function(){ chosen = j.name; showVideos(); showMode(); }); }
+    if (!j.cancelled) T.toast(j.words || W.didnt_work);
+  }, function(){ T.toast(W.cant_reach); });
+});
+
+function saveMode(m){ return T.save(function(){ return {photo_mode: m}; }, {quiet: true}); }
+$('whoMe').addEventListener('click', function(){ if (T.loaded) saveMode('me').then(showMode); });
+$('whoAsst').addEventListener('click', function(){ if (T.loaded && !nothingToPlace()) saveMode('assistant').then(showMode); });
+var noteT = null;
+$('visNote').addEventListener('input', function(){
+  clearTimeout(noteT); var v = this.value;
+  noteT = setTimeout(function(){ T.save(function(){ return {visual_note: v}; }, {quiet: true}); }, 700);
 });
 
 $('startBtn').addEventListener('click', function(){
   if (!chosen || T.ST.working || !T.loaded) return;
   var rec = T.REC, done = hasWords(), same = done && rec.video === chosen;
+  if (!T.REC.photo_mode) saveMode(mode());                 // the choice they see is the one kept
   if (same && rec.status === 'ready' && T.ST.video_state !== 'changed') { toEdit(); return; }
-  if (done && !same && swapAsk !== chosen) { swapAsk = chosen; said = null; showVideos(); return; }     // asked once, on the page
-  var key = keyOf(chosen);                    // looked up now, never kept across a refresh
+  if (done && !same && swapAsk !== chosen) { swapAsk = chosen; said = null; showVideos(); return; }
+  var key = keyOf(chosen);
   if (!key) return;
   swapAsk = null; said = null;
   $('startBtn').disabled = true;
-  pressed = true; $('status').classList.remove('bad'); $('status').textContent = W.working;     // at once, as her note asks
+  pressed = true; $('status').classList.remove('bad'); $('status').textContent = W.working;
   T.post('/talking-start', {kit: T.KIT, video: key}).then(function(res){
     var j = res.j || {};
     pressed = false;
     if (j.ok) {
-      if (!j.already && !j.back) $('status').textContent = W.job_ready_video;      // plain, as hers; the look that follows draws the step line
+      if (!j.already && !j.back) $('status').textContent = W.job_ready_video;
       return T.poll(true).then(function(){ if (j.already || j.back) toEdit(); });
     }
-    if (j.why === 'gone' || j.why === 'working') T.toast(j.words || W.didnt_work);     // her two short lines
+    if (j.why === 'gone' || j.why === 'working') T.toast(j.words || W.didnt_work);
     else said = j.words || W.didnt_work;
     showVideos();
     return T.poll(true);
   }, function(){ pressed = false; T.toast(W.cant_reach); showVideos(); });
 });
-
-$('whoMe').addEventListener('click', function(){
-  if (!T.loaded) return;                          // nothing can be chosen before the page has its state
-  var off;
-  T.save(function(){ off = T.REC.photo_mode === 'me'; return {photo_mode: off ? '' : 'me'}; }, {quiet: true})
-    .then(function(ok){ if (ok === true && !off) T.toast(W.who_me_toast); });      // her toast only once it is saved
-});
-$('whoAsst').addEventListener('click', function(){            // click again to close
-  if (!T.loaded) return;
-  T.save(function(){ return {photo_mode: T.REC.photo_mode === 'assistant' ? '' : 'assistant'}; }, {quiet: true});
-});
-$('copyPlace').addEventListener('click', function(){ T.copy($('placeLine').textContent); });
-$('copyCut').addEventListener('click', function(){ T.copy($('cutLine').textContent); });
-$('copyFiner').addEventListener('click', function(){ T.copy($('finerLine').textContent); });
 T.step1 = {show: showVideos, chosen: function(){ return chosen; }};
+// v37: a library photo dropped onto a sentence of the script goes with that sentence's kept words
+(function(){
+  var sc = $('script'); if (!sc) return;
+  function sentOf(t){ return t && t.closest ? t.closest('.sent') : null; }
+  sc.addEventListener('dragover', function(e){
+    if (!document.body.classList.contains('libdrag')) return;
+    var s = sentOf(e.target); if (!s) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+    sc.querySelectorAll('.sent.dropon').forEach(function(x){ if (x !== s) x.classList.remove('dropon'); });
+    s.classList.add('dropon');
+  });
+  sc.addEventListener('dragleave', function(e){ var s = sentOf(e.target); if (s && !s.contains(e.relatedTarget)) s.classList.remove('dropon'); });
+  sc.addEventListener('drop', function(e){
+    var id = e.dataTransfer.getData('text/x-lib'), s = sentOf(e.target);
+    sc.querySelectorAll('.sent.dropon').forEach(function(x){ x.classList.remove('dropon'); });
+    document.body.classList.remove('libdrag');
+    if (!id || !s) return;
+    e.preventDefault();
+    var se = (T.REC.sentences || [])[+s.getAttribute('data-k')]; if (!se) return;
+    var cs = T.cutSet(), a = -1, b = -1;
+    for (var i = se[0]; i <= se[1]; i++) if (!cs.has(i)) { if (a < 0) a = i; b = i; }
+    if (a < 0) { T.toast(W.drop_cut); return; }
+    T.toast(W.dropping);
+    T.post('/talking-drop', {kit: T.KIT, id: id, a: a, b: b}).then(function(res){
+      var j = res.j || {}; if (!j.ok) { T.toast(j.words || W.didnt_work); return; }
+      return T.poll(true);
+    }, function(){ T.toast(W.cant_reach); });
+  });
+})();
 })();
 """

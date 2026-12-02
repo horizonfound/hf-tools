@@ -390,7 +390,8 @@ def _main(work):
             if not (isinstance(p["start_f"], int) and isinstance(p["dur_f"], int) and p["start_f"] == at and p["dur_f"] >= 1):
                 bad.append(f"{vibe}: {p}")
             at += p["dur_f"]
-        if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"]) or not isinstance(facts["song_from_f"], int):
+        # v37 (section 11): the END lands on the song's last hit, not a beat: the last entry is left out
+        if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"][:-1]) or not isinstance(facts["song_from_f"], int):
             bad.append(f"{vibe}: early by {facts['cut_early_by']}")
         if any(not isinstance(b, int) or b < 1 for b in facts["beats"]):
             bad.append(f"{vibe}: beats {facts['beats']}")
@@ -499,8 +500,9 @@ def _main(work):
     cg, moved_g = capcut_grid(), capcut_grid(ON_CAPCUT_MARKS=False)
     cb = list(range(0, len(cg.T), 2))
     check("its beats are CapCut's own, to the thousandth of a second: not one moved, and the grid runs forward",
-          cg.beats_from == "capcut" and [round(cg.T[j] * 1000) for j in cb] == marks
-          and all(abs(cg.T[j] - marks[n] / 1000.0) < 1e-9 for n, j in enumerate(cb)) and all(a < b for a, b in zip(cg.T, cg.T[1:])),
+          # v37 (section 11): the grid carries on past CapCut's last mark to the song's real end; the marks themselves never move
+          cg.beats_from == "capcut" and [round(cg.T[j] * 1000) for j in cb][:len(marks)] == marks
+          and all(abs(cg.T[j] - marks[n] / 1000.0) < 1e-9 for n, j in enumerate(cb[:len(marks)])) and all(a < b for a, b in zip(cg.T, cg.T[1:])),
           str([round(cg.T[j], 4) for j in cb][:8]))
     check(f"... the marks with a hit within reach are marked as heard ({sum(cg.ON[j] for j in cb)} of {len(cb)}), the "
           f"silent ones as empty, and the hits are kept for the Real hits line",
@@ -525,7 +527,7 @@ def _main(work):
             continue
         seen.append(f"{timing.NAMES[vibe]} {m.group(1)} of 13")
         g2 = timing.song_grid(str(song), str(beat_file))[0]
-        if [round(g2.T[j] * 1000) for j in range(0, len(g2.T), 2)] != marks:
+        if [round(g2.T[j] * 1000) for j in range(0, len(g2.T), 2)][:len(marks)] != marks:
             bad.append(f"{vibe}: the beats moved off CapCut's marks")
     timing._GRIDS.clear()
     check("every vibe plans on it, all 14 photos, with her Real hits line (" + "; ".join(seen) + ")", not bad, "; ".join(bad[:2]))

@@ -1358,8 +1358,8 @@ def check_songs_v25():
              "Only a song in the shoot's own Music folder can go" in t and "a recording in the Photos folder stays" in t and "theirs to take out of that folder themselves" in t)
         case(f"{name}: the assistant has no command for it, never moves, renames or deletes a song itself, and points at the button",
              "You have no command for it" in t and "never move, rename or delete a song or a recording yourself" in t and "point at the button" in t)
-    case("the route exists: POST /reel-song-remove in reel_page.py's list and remove_song goes through this_computer.trash_many, the one door",
-         '"/reel-song-remove"' in rp and "def remove_song(body):" in rp and "this_computer.trash_many(paths, music_dir(kit))" in rp and "def trash_many(paths, inside):" in tc)
+    case("the route exists: POST /reel-song-remove in reel_page.py's list, and (v37) Remove only takes the song off the list: no Trash from remove_song",
+         '"/reel-song-remove"' in rp and "def remove_song(body):" in rp and "this_computer.trash_many(paths, music_dir(kit))" not in rp and "def trash_many(paths, inside):" in tc)
     case("her four page lines and her two server lines are in reel_page.WORDS, word for word",
          all(x in rp for x in ('"song_remove": "Remove this song"', '"song_sure": "Move it to the Trash?"', '"song_removing": "Removing…"',
                                '"song_trashed": "Moved to the Trash. To get it back, open the Trash in Finder and choose Put Back."',

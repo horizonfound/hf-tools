@@ -43,8 +43,8 @@ import chrome_drive  # noqa: E402
 import vault_reel_check as vr  # noqa: E402
 from vault_core_check import A, B, case, group  # noqa: E402
 
-HERS = (ROOT / "reference-private" / "nicole-handoff-v36-2026-12-01" / "The Assistant - handoff v36"
-        / "Changed files (practice copy)" / "skills" / "studio-manager" / "scripts" / "library_page.py")
+HERS = (ROOT / "reference-private" / "nicole-handoff-v37-2026-12-02" / "The Assistant - handoff v37"
+        / "Changed files" / "skills" / "studio-manager" / "scripts" / "library_page.py")    # v37: her newest
 PY = r"""
 import json, sys
 sys.path.insert(0, %r)

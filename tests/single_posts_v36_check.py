@@ -73,7 +73,7 @@ def check_browser(c, s):
     case("+ New single post opens the box: her title", b["open"] and b["title"] == "New single <em>post</em>", b.get("title"))
     case("her two steps in her order: 1 · What do you want to make? then 2 · Add your photos and videos", b["rows"].index("nkbMakeRow") < b["rows"].index("nkbTwo".replace("nkbTwo", "")) if False else
          (b["makeLab"] == "1 · What do you want to make?" and b["lab"] == "2 · Add your photos and videos" and b["rows"][0] == "nkbMakeRow"), (b["rows"], b["makeLab"], b["lab"]))
-    case("Drag in your own beside Choose from your library; no folder picker; Choose photos stays", b["dropB"] == "Drag in your own" and b["libWay"] and b["libB"] == "Choose from your library" and not b["folder"] and b["files"], (b["dropB"], b["libWay"], b["folder"]))
+    case("Your own photos and videos (v37: no dragging) beside Choose from your library; no folder picker; Choose photos stays", b["dropB"] == "Your own photos and videos" and b["libWay"] and b["libB"] == "Choose from your library" and not b["folder"] and b["files"], (b["dropB"], b["libWay"], b["folder"]))
     case("the button reads Make it, off until a kind and something to make it from", b["go"] == "Make it" and b["goOff"], (b["go"], b["goOff"]))
     case("all six kinds offered; nothing picked; no Back (no page asked for one); no switch to a post kit", b["four"] and b["two"] and len(b["kinds"]) == 6 and b["on"] == [] and not b["back"] and not b["switchOn"], (b["kinds"], b["on"], b["back"]))
     case("the box put its own entry in the history", b["hist"] is True)

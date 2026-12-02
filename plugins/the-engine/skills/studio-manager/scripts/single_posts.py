@@ -106,7 +106,7 @@ OUR_WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
-    "needs_photo_first": "{what} start from a photo. Drag one in or tap Choose photos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
+    "needs_photo_first": "{what} start from a photo. Tap Choose photos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
     "old_talk": "Talking reel",
     "old_clip": "B-roll reel",
     "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",

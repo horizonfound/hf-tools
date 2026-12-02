@@ -525,7 +525,9 @@ try:
           r.returncode == 0 and r.stdout.strip() == "Saved: 3 photo stretches, 5 photos. The page shows them in a few seconds."
           and REC.read_bytes() == before, r.stdout)
     r = run("place", SHORT, "--file", jfile({"shots": PL["shots"][:2]}))
-    check("... a different set still stops without --replace", r.returncode == 2 and r.stdout.strip() == "STOP: " + TR.THEIR_PHOTOS and REC.read_bytes() == before, r.stdout)
+    # v37 (Nicole, section 16): the assistant's own set, unchanged on the page, is replaced with no --replace
+    check("... a different set replaces the assistant's own unchanged set without --replace (v37)", r.returncode == 0 and r.stdout.startswith("Saved: 2 photo stretches") and REC.read_bytes() != before, r.stdout)
+    before = REC.read_bytes()
     r = run("place", SHORT, "--file", jfile({"shots": [{"a": 3, "b": 6, "ns": [999], "spot": "full"}]}))
     check("... and a file with a mistake in it, photos already there: 'already placed' is still said first",
           r.returncode == 2 and r.stdout.strip() == "STOP: " + TR.THEIR_PHOTOS and REC.read_bytes() == before, r.stdout)

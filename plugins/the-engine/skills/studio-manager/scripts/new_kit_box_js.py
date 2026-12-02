@@ -225,9 +225,12 @@ function build(){
   const drop = $('nkbDrop');
   ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => dropped(e.dataTransfer));
-  // a file let go anywhere else on the box is not opened by the browser in place of the page
-  ['dragover', 'drop'].forEach(t => pop.addEventListener(t, e => e.preventDefault()));
+  // v37 (Nicole, Dec 2): no dragging in. A file let go on the box opens Choose photos instead, and says why: a dragged file
+  // reaches the page only as its bytes, so it would have to be copied in; the computer's own window says where it lives.
+  function insteadChoose(e){ e.preventDefault(); drop.classList.remove('over'); $('nkbNote').textContent = W.drop_choose; choose('photos'); }
+  drop.addEventListener('drop', insteadChoose);
+  ['dragover'].forEach(t => pop.addEventListener(t, e => e.preventDefault()));
+  pop.addEventListener('drop', e => { if (!drop.contains(e.target)) insteadChoose(e); });
 }
 function goBack(){
   const cb = S && S.opts && S.opts.onBack;
@@ -551,7 +554,7 @@ def script():
     words.update({"tick": "Tick {name}", "untick": "Untick {name}"})      # hers (the mock-up's tile labels)
     # hers, from the approved Your library and single posts mock-up (v36 section 13), whole
     words.update({"single_title_new": "New single <em>post</em>", "step1": "1 · What do you want to make?",
-                  "step2": "2 · Add your photos and videos", "drag_own": "Drag in your own",
+                  "step2": "2 · Add your photos and videos", "drag_own": "Your own photos and videos",
                   "drag_own_small": "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again.",
                   "lib_way": "Choose from your library", "lib_way_small": "Your post opens with your whole library beside it. Search or look through every shoot and tap what you want.",
                   "from_lib": "Library", "from_yours": "Yours", "make_it": "Make it",

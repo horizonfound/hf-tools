@@ -476,14 +476,14 @@ def make(kit):
     f = plan_facts(kit)
     start_at = f.get("song_from")
     check("a test make with the short song finishes", code == 200 and job and job["state"] == "done", (code, j, job))
-    check("the reel starts after the glitch and the silence, never in them",
-          isinstance(start_at, (int, float)) and start_at >= lead - 0.02 - 1 / 30.0, (start_at, lead))
-    check("and on the first 1 of a bar after them, not somewhere later in the song", isinstance(start_at, (int, float)) and start_at <= lead + 3.5, (start_at, lead))
+    # v37 (Nicole, section 7): no automatic song start; the song plays from the top unless they trim it
+    check("v37: the reel starts the song at the top (no automatic start; Trim this song sets one)",
+          isinstance(start_at, (int, float)) and start_at < lead - 1.0, (start_at, lead))   # the first 1 of a bar near the top, never past the glitch
     ff = f.get("song_from_f")
     check("on a whole frame (CapCut's 30 a second)", isinstance(ff, int) and isinstance(start_at, (int, float)) and abs(ff / 30.0 - start_at) < 0.001, (ff, start_at))
     words = (job or {}).get("words") or []
-    check("her Plan line says where: \"starting the song N seconds in\"", words and words[0].startswith("Plan:")
-          and ("starting the song %.0f seconds in" % (start_at or 0)) in words[0], words[:1])
+    check("her Plan line says where: \"starting the song at the top\"", words and words[0].startswith("Plan:")
+          and "starting the song at the top" in words[0], words[:1])
     raw = json.dumps(job)
     check("the job says nothing of a path", str(work) not in raw and "/Users/" not in raw and "\\\\" not in raw, raw[:300])
     code, j = reel_page.start_make(body(kit, song_id(kit, "Plain")))
@@ -739,6 +739,21 @@ def remove(kit):
     check("the answer names no path", str(work) not in raw and "/Users/" not in raw and "\\\\" not in raw, raw[:300])
 
 
+def remove_v37(kit):
+    music = kit / "Music"
+    before = {f.name: sha(f) for f in music.iterdir() if f.is_file()}
+    listed = names(kit)
+    check("(there is a song to remove)", bool(listed), listed)
+    if not listed:
+        return
+    name = listed[0]
+    code, j = rm(kit, song_id(kit, name))
+    check("Remove answers ok with \"Taken off your list\"", code == 200 and j.get("ok") and "Taken off your list" in (j.get("words") or ""), (code, j))
+    check("the song is no longer on the list", name not in names(kit), names(kit))
+    check("every file in Music is still there, byte for byte", {f.name: sha(f) for f in music.iterdir() if f.is_file()} == before)
+    check("nothing went to the Trash", trashed() == [], trashed())
+
+
 def part(name, fn, *args):
     print(f"\n-- {name}", flush=True)
     try:
@@ -760,7 +775,9 @@ if A.only in (None, "replaced"):
 if A.only in (None, "make"):
     part("make: through Make my reel's own job", make, kit)
 if A.only in (None, "remove"):
-    part("remove: Remove this song, to the computer's own Trash", remove, kit)
+    # v37 (Nicole, section 8): Remove only takes the song off the list; the file stays in Music, nothing to the Trash.
+    # The old to-the-Trash checks (remove) are kept in this file, unrun.
+    part("remove: Remove this song takes it off the list (v37)", remove_v37, kit)
 
 failed = results.count(False)
 print(f"\n{len(results)} checks, {sum(results)} passed, {failed} failed." + (f"  Scratch folder, kept to look at: {work}" if failed else ""))

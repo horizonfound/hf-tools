@@ -523,18 +523,40 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     if not got["ok"]:
         return None, {"problem": got["stop"], "short_song": bool(got.get("short"))}
     holds, i0 = got["holds"], got["j0"]
+    build = got.get("build") or {}                       # v37: the build-up's fast flashes, before the drop
+    n_build = int(build.get("n") or 0)
+    left_out = 0
+    if got.get("kept") is not None:                     # v37: the song was too short for all of them; the last waited
+        left_out = got["left_out"]
+        items = [items[k] for k in got["kept"]]
     beats = grid.T
     idx = [i0]
     for h in holds:
         idx.append(idx[-1] + h)
     from_f = int(beats[i0] * FPS + 1e-6)                  # the song starts on the frame at or before the first beat
+    if n_build:                                           # v37: from the song's own start, the build-up flashes first
+        from_f = int(float(build.get("start") or 0.0) * FPS + 1e-6)
     song_from = from_f / FPS
     cut_f = [int((beats[i] - song_from) * FPS + 1e-6) for i in idx]
+    if n_build:
+        drop_f = cut_f[0]
+        fl = int(build.get("flashes") or n_build)        # her example: two frames a flash, from the very start
+        step = max(2, int(round(timing.BUILD_FLASH * FPS)))
+        fl = max(0, min(fl, drop_f // step))
+        marks = [k * step for k in range(fl)] + ([fl * step] if n_build > fl and fl * step < drop_f - 2 else [])
+        n_build = len(marks)
+        cut_f = marks + cut_f if n_build else cut_f
     cut_f[0] = 0
+    if song and song_length and len(cut_f) > 1:          # v37: the last photo plays to the end of the song (the reel used to
+        end_f = int((float(song_length) - song_from) * FPS + 1e-6)   # stop at the last beat it heard, a second or so early)
+        if end_f > cut_f[-1] and end_f - cut_f[-1] <= 3 * FPS:
+            cut_f[-1] = end_f
     out = []
     for x, a, b in zip(items, cut_f, cut_f[1:]):
         piece = {"path": x["path"], "w": x.get("w", 0), "h": x.get("h", 0), "start_f": a, "dur_f": b - a,
                  "start": round(a / FPS, 4), "dur": round((b - a) / FPS, 4), "fill": not fit}
+        if x.get("frame") and x.get("kind") != "clip":     # v37: where it sits in the frame
+            piece["frame"] = x["frame"]
         if x["kind"] == "clip":
             length = float(x["length"])
             src = float(x["src"])
@@ -554,9 +576,11 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
                 src = max(0.0, length - piece["dur"] - 0.05)
             piece.update(clip=True, src=round(src, 3), length=length)
         out.append(piece)
-    steps = [h // 2 for h in holds]                       # whole beats, every one
+    steps = [h // 2 if h % 2 == 0 else h / 2 for h in holds]   # beats; v37: a flash is half a beat (0.5)
+    if n_build:                                           # v37: the build-up flashes, in beats (a small part of one)
+        steps = [round((cut_f[1] - cut_f[0]) / FPS / grid.period, 2)] * n_build + steps
     words, shortest, longest = timing.describe(items, steps, grid.period, vibe)
-    early = [round((beats[i] - song_from) - f / FPS, 3) for i, f in zip(idx, cut_f)]
+    early = [round((beats[i] - song_from) - f / FPS, 3) for i, f in zip(idx, cut_f[n_build:])]
     clips = [k + 1 for k, x in enumerate(items) if x["kind"] == "clip"]
     photo_no = 0
     wide, wide_at, wide_clips = [], [], []                # photo numbers; places in the reel; clips (places)
@@ -575,9 +599,13 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
              "cut_early_by": early, "beats_from": grid.beats_from, "wide": wide, "wide_at": wide_at,
              "wide_clips": wide_clips, "clips": clips,
              "photo_count": photo_no,
-             "beats_line": timing.beats_line(items, holds), "hits_line": timing.hits_line(grid, i0, holds),
+             "beats_line": ((f"Build-up: {fl if n_build else 0} quick flashes, then {n_build - fl} held to the drop, then " if n_build else "")
+                            + timing.beats_line(items[n_build:], holds)), "hits_line": timing.hits_line(grid, i0, holds),
              "real_hits_line": timing.real_hits_line(grid, i0, holds),
-             "kind_note": timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None}
+             "kind_note": (f"I left out your last {'photo' if left_out == 1 else str(left_out) + ' photos'}: your song is "
+                           f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
+                          else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
+             "left_out": left_out}
     return out, facts
 
 
@@ -727,11 +755,17 @@ def cmd_make(a):
     _vault_use(a)
     clips = read_clips(a.clips) if a.clips else []
     by_n, picks, hints, order = read_picks(a, len(clips))
+    frames = {}
+    if getattr(a, "frames", None):                     # v37: where each photo sits in the tall frame (the reel page's Move)
+        try:
+            frames = json.loads(Path(a.frames).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            frames = {}
     photos = []
     for n in picks:
         x = by_n[n]
         w, h = (x["w"], x["h"]) if x.get("w") else capcut.photo_size(x["file"])
-        photos.append({"path": x["file"], "w": w, "h": h})
+        photos.append(dict({"path": x["file"], "w": w, "h": h}, **({"frame": frames[str(n)]} if isinstance(frames.get(str(n)), dict) else {})))
     if clips:                                          # the clips where they play, among the photos
         pieces_in = [dict(photos[k], kind="photo", mark=hints[k] or "") if kind == "photo" else dict(clips[k])
                      for kind, k in order]
@@ -788,7 +822,7 @@ def cmd_make(a):
     # it"): a photo by its number, a clip by its place in --clips (c1, c2...) and where it starts in its video;
     # never a path. The song's start and length go with them.
     status_pieces = [dict({"kind": "photo", "n": picks[k]} if kind == "photo" else {"kind": "clip", "c": k + 1, "src": p["src"]},
-                          start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)))
+                          start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)), **({"frame": p["frame"]} if p.get("frame") else {}))
                      for (kind, k), p in zip(order, pieces)]
     status_song = ({"from": facts["song_from"], "length": plan["song"]["length"]} if song else None)
     when = ""
@@ -934,6 +968,7 @@ def main():
     m.add_argument("--ignore-open", action="store_true")
     m.add_argument("--kit", help="the post kit this reel is for: its working files go in the kit's hidden .kit/reels")
     m.add_argument("--status", help="write what happened here as a small JSON, for the reel page")
+    m.add_argument("--frames", help="v37: a JSON file {photo number: {x, y, zoom}}: where each photo sits in the tall frame")
     m.add_argument("--work", help="a working folder of this run's own (the reel page's preview), in place of the kit's .kit/reels")
     s.add_argument("--kit", help="the post kit these photos are for: the sheet and photos.json go in its .kit/reels")
     s.add_argument("--before", help="the numbered list from last time (a kit's .kit/sheet.json): every photo on it keeps "
