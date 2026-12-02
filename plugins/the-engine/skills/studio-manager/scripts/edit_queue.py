@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""My editing queue: a to-do list led by due dates (Nicole's v35, section 8). On top
-the client shoots still to edit and deliver, one row each with its due date as a
-big block, soonest due always on top; below it "Not in your queue" (every
-backed-up shoot that is not in the queue), then Delivered and Archived (two
-sections that open and close). One page, in the home page's look (LOOK, one
-block); "show my queue" and "show the archive" both open it.
+"""My editing queue, in Dustin's version 10 look (back since Nicole's v36, Dec 1,
+section 15). On top the client shoots still to edit and deliver, one card each
+with its fanned photos, its due tag, Set a due date, Take out of my queue and
+Rename (the name shown here only; the folder keeps its name), soonest due
+always on top; then Find a shoot; "Uploaded shoots" (every backed-up shoot that
+is not in the queue), then Delivered and Archived (two sections that open and
+close). Her v35 to-do list is kept whole as page_html_v35 (at /queue-v35.html,
+for a test; nothing links to it). "show my queue" and "show the archive" both
+open the one page.
 
 It is the bridge between the backup and the reel: a backup's shoots are added
 when the photographer says so (some shoots are just for them), "I'm done with
@@ -22,8 +25,9 @@ Nothing here ever touches a photo.
     python3 edit_queue.py list                      what's waiting, soonest due first
     python3 edit_queue.py done "beach"              mark as delivered (a word from the name is enough)
     python3 edit_queue.py undo "beach"              back in the queue
-    python3 edit_queue.py unqueue "beach"           take it out of the queue: under Not in your queue, no date
+    python3 edit_queue.py unqueue "beach"           take it out of the queue: back in Uploaded shoots, no date
     python3 edit_queue.py undue "beach"             remove its due date (the date before is kept in the record)
+    python3 edit_queue.py rename "beach" --to "The Garcias"   the name the queue shows (the folder keeps its name)
     python3 edit_queue.py posts "beach" [--json]    Make posts from this shoot: finds its edited photos, makes its
                                                     post kit (photos left where they are) or says why not
     python3 edit_queue.py store "beach"             archive a delivered shoot (nothing is deleted)
@@ -46,7 +50,7 @@ A shoot's status is "waiting" (in the queue), "finished" (delivered: ticked off
 the queue) or "archived" (an uploaded shoot: backed up, not in the queue; the
 word in the record is older than the page's). A delivered shoot the photographer
 archived also carries "stored": true and "stored_at" (Nicole, v26): the page's
-Archived section. So, on the page: the queue = waiting; Not in your queue =
+Archived section. So, on the page: the queue = waiting; Uploaded shoots =
 "archived" (the page's "Uploaded shoots" until v35); Delivered = "finished"
 without "stored"; Archived = "finished" with "stored". Nothing is ever deleted
 from the list. "Remove the due date" (v35) keeps the date it took off as
@@ -172,6 +176,35 @@ def due_date(when, base=None, _quiet=False):
     sys.exit(f"STOP: I could not read '{when}' as a due date. Try 1w, 2w, 3w, this-week, or a date like 2026-11-07.")
 
 
+def shown_name(s):
+    """The name the queue shows for a shoot: the one they gave it on the queue page (Rename, Nicole's v36 section
+    7, kept as "shown"), else the shoot's own name. The shoot's own name comes from its backup and is never
+    changed here; a "shown" that is the same as it counts as none."""
+    shown = s.get("shown")
+    if isinstance(shown, str) and shown.strip() and shown != s.get("name"):
+        return shown
+    return s.get("name") or ""
+
+
+RENAME_MOST = 80     # letters a name in the queue may have (the page's box stops there too)
+
+
+def rename_shown(s, name):
+    """Give a shoot the name the queue shows (any list it is in). The name is tidied (one space between words);
+    typing the shoot's own name back clears the shown one. Returns True when the record changed. A name that is
+    empty or too long is refused with ValueError, nothing changed."""
+    name = " ".join(name.split()) if isinstance(name, str) else ""
+    if not name or len(name) > RENAME_MOST:
+        raise ValueError(f"a name of up to {RENAME_MOST} letters is needed")
+    if name == shown_name(s):
+        return False
+    if name == s.get("name"):
+        s.pop("shown", None)
+    else:
+        s["shown"] = name
+    return True
+
+
 def is_waiting(s):
     return s.get("status", "waiting") == "waiting"
 
@@ -203,7 +236,7 @@ def is_stored(s):
 
 
 def uploaded(q):
-    """The page's Not in your queue (Uploaded shoots until v35): backed up (or taken out of the queue), not in the
+    """The page's Uploaded shoots ("Not in your queue" on her v35 page): backed up (or taken out of the queue), not in the
     queue, not delivered."""
     return [s for s in archive(q) if s.get("status") != "finished"]
 
@@ -239,7 +272,7 @@ def back_in_queue(q, s, due=None):
 
 
 def take_out(s):
-    """Take out of my queue (Nicole, v26): not a client shoot after all. Under Not in your queue, no date."""
+    """Take out of my queue (Nicole, v26): not a client shoot after all. Back in Uploaded shoots, no date."""
     s["status"] = "archived"
     for k in ("due",) + _QUEUE_ONLY:
         s.pop(k, None)
@@ -274,7 +307,7 @@ def where_words(s):
     if is_waiting(s):
         return "in the editing queue"
     if s.get("status") != "finished":
-        return "under Not in your queue"
+        return "in Uploaded shoots"
     return "in Archived" if is_stored(s) else "in Delivered"
 
 
@@ -334,10 +367,11 @@ def reorder(q, ids):
 def find(q, text, include_finished=True):
     pool = q["shoots"] if include_finished else waiting(q)
     t = text.strip().lower()
-    exact = [s for s in pool if s["id"] == text or s["name"].lower() == t]
+    names = lambda s: {s["name"].lower(), shown_name(s).lower()}  # noqa: E731  the shoot's own name and the one the queue shows
+    exact = [s for s in pool if s["id"] == text or t in names(s)]
     if exact:
         return exact[0]
-    hits = [s for s in pool if t in s["name"].lower()]
+    hits = [s for s in pool if any(t in n for n in names(s))]
     if len(hits) > 1:
         live = [s for s in hits if is_waiting(s)]
         hits = live if len(live) == 1 else hits
@@ -345,7 +379,7 @@ def find(q, text, include_finished=True):
         return hits[0]
     if not hits:
         if not include_finished:        # not in the queue: say where it is, never that it does not exist
-            t2 = [s for s in q["shoots"] if s["id"] == text or t in s["name"].lower()]
+            t2 = [s for s in q["shoots"] if s["id"] == text or any(t in n for n in names(s))]
             if len(t2) == 1:
                 sys.exit(f"STOP: {t2[0]['name']} isn't in the editing queue: it is {where_words(t2[0])}. "
                          f"To put it back in the queue: edit_queue.py undo \"{text}\".")
@@ -834,6 +868,10 @@ WORDS = {
     "offline": "This is a saved copy. Ask the Assistant to “pull up my queue” to check things off and change dates.",
     "offline_save": "Open the queue through the Assistant to save changes",
     "offline_open": "Ask the Assistant to “show my shoots” to open folders from here",
+    # hers from v36 (Dec 1, sections 7 and 15): Rename, only the name shown in the queue
+    "rename": "Rename",
+    "renamed": "Renamed. Your folder keeps its name.",
+    "rename_label": "Name in your queue",
 }
 
 # Ours, every one a draft for Dustin and Nicole: where her pack has no line. Never a path in any of them.
@@ -1355,10 +1393,11 @@ if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() =>
 def state(q):
     def pub(s):
         d = {k: s.get(k) for k in ("id", "name", "shot", "due", "count", "thumbs", "finished_at", "status", "stored_at")}
+        d["name"] = shown_name(s)                   # the name they gave it in the queue, else the shoot's own
         d["has_folder"] = bool(s.get("studio") or s.get("folder"))
         d["count_words"] = count_words(s)
         return d
-    # "archive" is the page's Not in your queue (the key is older than the name); every shoot is in exactly one list
+    # "archive" is the page's Uploaded shoots (the key is older than the name); every shoot is in exactly one list
     return {"today": today().isoformat(), "waiting": [pub(s) for s in waiting(q)],
             "archive": [pub(s) for s in uploaded(q)],
             "delivered": [pub(s) for s in delivered(q)],
@@ -1421,7 +1460,7 @@ def make_posts_link():
     return base + "/make-posts" if base else None
 
 
-def home_link():
+def home_link_v35():
     """Her "← Home" link to the home page, when its server has run (home.py; the address is kept in posting-url.txt)."""
     base = posting_base()
     if base:
@@ -1434,7 +1473,8 @@ def page_words():
     return dict(WORDS, **OUR_WORDS)
 
 
-def page_html(q):
+def page_html_v35(q):
+    """Her v35 to-do list (Dec 1), kept whole: reachable at /queue-v35.html for a test, linked from nowhere."""
     e = html.escape
     as_json = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
     when = today().strftime("%A, %B ") + str(today().day)
@@ -1444,7 +1484,7 @@ def page_html(q):
                "<p class='added' id='added' aria-live='polite'></p></form>") if ADD_BY_NAME else "<p class='added' id='added' hidden></p>"
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(WORDS['title']))}</title><style>{look.head_css()}{LOOK}{CSS}</style></head><body>"
-            f"<div class='wrap'><div class='bar'>{brand.bar()}{home_link()}"
+            f"<div class='wrap'><div class='bar'>{brand.bar()}{home_link_v35()}"
             f"<span class='when'>{e(when)}</span></div>"
             f"<header class='head'><div><h1>{WORDS['h1']}</h1><p class='sub' id='sub'></p></div>"
             f"<button class='new' id='addbtn' type='button'>{e(WORDS['add'])}</button></header>"
@@ -1465,6 +1505,522 @@ def page_html(q):
             f"<script type='application/json' id='data'>{as_json(state(q))}</script>"
             f"<script type='application/json' id='words'>{as_json(page_words())}</script>"
             f"<script>const NOT_IN_MOST = {int(NOT_IN_MOST)}, ADD_SEARCH_FROM = {int(ADD_SEARCH_FROM)}, CONFETTI = {int(CONFETTI)};{SCRIPT}</script></body></html>")
+
+
+V10_CSS = r"""
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--cream);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+.bar{display:flex;align-items:center;gap:1rem;min-height:64px;border-bottom:1px solid var(--line)}
+.brand b{font:600 16px/1 var(--sans);letter-spacing:-.01em}.brand small{display:block;margin-top:4px;font:600 10px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--coral-2)}
+.bar .when{margin-left:auto;font:500 13px/1 var(--sans);color:var(--ink-2)}
+.bar .homelink{display:inline-flex;align-items:center;gap:.45em;margin-right:.25rem;font:600 13.5px/1 var(--sans);color:#fff;background:var(--ink);text-decoration:none;padding:10px 16px 10px 13px;border-radius:999px;white-space:nowrap;transition:background .2s}.bar .homelink:hover{background:var(--coral-2)}.bar .homelink .short{display:none}@media(max-width:560px){.bar .homelink .long{display:none}.bar .homelink .short{display:inline}}
+.head{padding:clamp(2rem,5vw,3.6rem) 0 1.2rem;display:grid;gap:.7rem}
+.eyebrow{font:600 11px/1.3 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--coral-2)}
+h1{margin:0;font:600 clamp(34px,5vw,58px)/1.03 var(--sans);letter-spacing:-.035em;text-wrap:balance}
+.lede{margin:0;color:var(--ink-2);font-size:clamp(16px,1.4vw,18px);max-width:38em}
+#next em{font-style:normal;font-weight:600;color:var(--ink)}
+.talk{margin-top:.6rem;display:flex;flex-wrap:wrap;gap:.3rem .7rem;align-items:baseline;background:var(--sun-l);border-radius:22px;padding:.65rem 1.1rem;font-size:14px;color:var(--ink-2);width:fit-content;max-width:100%}
+.talk i{font:400 16px/1.3 var(--sans);color:var(--ink)}
+.list{display:grid;gap:1rem;padding:1rem 0 2rem;margin:0;list-style:none}
+.card{position:relative;display:grid;grid-template-columns:auto 168px 1fr auto;gap:clamp(.8rem,2vw,1.4rem);align-items:center;background:var(--paper);border-radius:var(--r);padding:1rem 1.2rem 1rem .6rem;box-shadow:0 1px 0 var(--line);transition:transform .45s var(--ease),box-shadow .45s var(--ease),opacity .6s var(--ease),filter .6s var(--ease);user-select:none}
+.card:hover{box-shadow:var(--shadow);transform:translateY(-2px)}
+.card.dragging{opacity:.45;transform:scale(.98)}
+.card.over-top{box-shadow:inset 0 4px 0 var(--coral)}.card.over-bottom{box-shadow:inset 0 -4px 0 var(--coral)}
+.grip{cursor:grab;color:#B7BBC4;font-size:20px;line-height:1;padding:.6rem .2rem;letter-spacing:-2px}
+.grip:active{cursor:grabbing}
+.pics{position:relative;height:104px}
+.pics span{position:absolute;top:8px;width:84px;height:88px;border-radius:14px;overflow:hidden;background:var(--sand-l);border:3px solid var(--paper);box-shadow:0 10px 20px -12px rgba(31,36,48,.45);transition:transform .5s var(--ease)}
+.pics span:nth-child(1){left:0;transform:rotate(-5deg);z-index:1}
+.pics span:nth-child(2){left:42px;transform:rotate(2deg);z-index:2;top:0;width:90px;height:100px}
+.pics span:nth-child(3){left:86px;transform:rotate(6deg);z-index:1}
+.card:hover .pics span:nth-child(1){transform:rotate(-8deg) translateX(-6px)}.card:hover .pics span:nth-child(3){transform:rotate(9deg) translateX(6px)}
+.pics img{width:100%;height:100%;object-fit:cover;display:block}
+.pics .none{display:grid;place-items:center;font:400 15px/1.2 var(--sans);color:var(--ink-2);background:var(--sand-l);border-radius:14px;height:96px;width:150px}
+.info{display:grid;gap:.35rem;min-width:0}
+.name{font:600 clamp(19px,2vw,23px)/1.15 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:.35rem .7rem;align-items:center;font-size:13.5px;color:var(--ink-2)}
+.acard.justnow{outline:3px solid var(--coral);outline-offset:-3px;position:relative;z-index:1}
+.acard .pnote{grid-column:1/-1;margin:0;font-size:13.5px;color:var(--ink-2)}.acard .pnote:empty{display:none}
+.acard .pnote .choose{margin-left:.6rem;font:600 12.5px/1 var(--sans);padding:.45rem .8rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer}.acard .pnote .choose:hover{background:var(--ink);color:#fff}
+.meta .more{position:relative;display:inline-block}.meta .dots{border:0;background:none;cursor:pointer;font:700 16px/1 var(--sans);padding:0 .3rem;color:var(--ink-2)}.meta .dots:hover{color:var(--ink)}
+.meta .menu{position:absolute;left:0;top:26px;z-index:5;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);min-width:200px;display:none;padding:.3rem}.meta .menu.on{display:block}
+.meta .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:.55rem .7rem;border-radius:8px;cursor:pointer;font:500 13.5px/1.2 var(--sans);color:var(--ink)}.meta .menu button:hover{background:var(--sand-l)}
+.rnbox{display:inline-flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.rnbox input{font:600 16px/1.2 var(--sans);padding:.35rem .55rem;border:1px solid var(--line);border-radius:8px;min-width:12rem}
+.rnbox button{font:600 13px/1 var(--sans);padding:.45rem .7rem;border-radius:999px;border:1px solid var(--line);background:var(--paper);cursor:pointer}
+.rnbox .rnsave{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tag{display:inline-flex;align-items:center;gap:.35rem;padding:.32rem .7rem;border-radius:999px;font:600 12.5px/1 var(--sans);background:var(--sand-l);color:var(--ink)}
+.tag.soon{background:var(--sun-l)}.tag.near{background:var(--coral-l);color:var(--coral-2)}.tag.today{background:var(--coral);color:#fff}.tag.late{background:#C8442A;color:#fff}
+.n{font:600 30px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#C9CCD3;min-width:1.6em;text-align:right}
+.check{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;border:2px solid var(--line);background:var(--paper);cursor:pointer;transition:background .3s var(--ease),border-color .3s var(--ease),transform .3s var(--ease)}
+.check:hover{border-color:var(--ocean);transform:scale(1.06)}
+.check svg{width:22px;height:22px;stroke:#fff;stroke-width:3;fill:none;opacity:0;transition:opacity .2s}
+.card.flipped{display:block;background:#E8F5EE;box-shadow:0 0 0 2px rgba(47,125,86,.35),0 18px 40px -18px rgba(47,125,86,.5)}
+.dface{display:flex;align-items:center;gap:16px;padding:6px 4px 6px 10px}.dface .dcheck{width:46px;height:46px;border-radius:50%;background:#2f7d56;color:#fff;display:grid;place-items:center;font:700 22px/1 var(--sans);flex:none;box-shadow:0 8px 20px rgba(47,125,86,.35)}
+.dface .dwords{min-width:0}.dface b{display:block;font:600 24px/1.1 var(--sans);letter-spacing:-.02em;color:#2f7d56}.dface .w{display:block;color:var(--ink-2);font-size:14px;margin-top:2px;overflow-wrap:anywhere}.dface .dp{margin-left:auto;display:flex;flex:none;padding-left:14px}.dface .dp img{width:44px;height:56px;object-fit:cover;border-radius:7px;margin-left:-14px;box-shadow:0 4px 12px rgba(0,0,0,.18);border:2px solid #fff}
+.confetti{position:fixed;border-radius:2px;z-index:9999;pointer-events:none}
+.card.done{filter:grayscale(1);opacity:.55}.card.done .check{background:var(--ocean);border-color:var(--ocean)}.card.done .check svg{opacity:1}
+.card.done .name{text-decoration:line-through;text-decoration-color:var(--ink-2)}
+.card.leaving{opacity:0;transform:translateY(12px) scale(.97)}
+.right{display:flex;align-items:center;gap:.9rem}
+.ask{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.8rem 1rem;margin-top:.2rem;background:var(--sun-l);border-radius:16px;font-size:14px;animation:pop .45s var(--ease)}
+.ask b{font-weight:600;margin-right:.3rem}
+.addrow{margin-top:1rem}.addbtn{font:600 14px/1 var(--sans);padding:.65rem 1.1rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:.5rem}.addbtn:hover{background:var(--ink);color:#fff}.addbtn .plus{font-size:18px;line-height:1}
+.addform{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.9rem 1rem;background:var(--sun-l);border-radius:16px;animation:pop .45s var(--ease)}.addform[hidden]{display:none}
+.addform input[type=text]{flex:1 1 14em;font:500 15px/1.2 var(--sans);padding:.55rem .8rem;border:1.5px solid var(--sand);border-radius:10px;background:var(--paper)}.addform input[type=date]{font:500 14px/1.2 var(--sans);padding:.5rem .7rem;border:1.5px solid var(--sand);border-radius:10px;background:var(--paper)}
+.addform .go{font:600 13px/1 var(--sans);padding:.6rem 1rem;border-radius:999px;border:0;background:var(--coral);color:#fff;cursor:pointer}.addform .go:disabled{opacity:.45;cursor:default}.addform .cancel{font:600 13px/1 var(--sans);padding:.6rem .9rem;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+.addform .hint{flex-basis:100%;font-size:13px;color:var(--ink-2)}.added{margin:.5rem 0 0;font-size:14px;color:var(--ink-2);min-height:1em}
+.setdue{font:600 12.5px/1 var(--sans);padding:.32rem .7rem;border-radius:999px;border:1.5px solid var(--sand);background:transparent;color:var(--ink-2);cursor:pointer}.setdue:hover{border-color:var(--ink);color:var(--ink)}
+.ask button{font:600 13px/1 var(--sans);padding:.55rem .9rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;transition:background .2s,color .2s}
+.ask button:hover{background:var(--ink);color:#fff}
+.ask label{display:inline-flex;align-items:center;gap:.45rem;font:600 13px/1 var(--sans);color:var(--ink-2)}
+.ask button.keep{border-color:transparent;background:transparent;text-decoration:underline;text-underline-offset:3px}
+.ask input[type=date]{font:500 14px var(--sans);border:1.5px solid var(--ink);border-radius:999px;padding:.45rem .8rem;background:var(--paper);color:var(--ink)}
+.ask .when{display:inline-flex;gap:.5rem;align-items:center}.ask .when[hidden]{display:none}
+.ask .go{background:var(--coral);border-color:var(--coral);color:#fff}.ask .go:hover{background:var(--coral-2);border-color:var(--coral-2)}
+.ask .go:disabled{opacity:.4;cursor:default;background:var(--coral);color:#fff}
+@keyframes pop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.empty{background:var(--paper);border-radius:var(--r);padding:2.4rem;text-align:center;display:grid;gap:.4rem}
+.empty b{font:600 30px/1.1 var(--sans);letter-spacing:-.02em}.empty span{color:var(--ink-2)}
+.line{display:flex;align-items:center;gap:1rem;margin:1.6rem 0 0;color:var(--ink-2)}
+.line::before,.line::after{content:"";flex:1;height:1px;background:var(--line)}
+.line span{font:600 11px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase}
+.fold{margin-top:1rem}.fold>summary{list-style:none;cursor:pointer}.fold>summary::-webkit-details-marker{display:none}
+.fold>summary .line span::after{content:' \25BE';font-size:10px}.fold[open]>summary .line span::after{content:' \25B4'}
+.fold>summary:focus-visible{outline:2px solid var(--coral);outline-offset:4px;border-radius:8px}
+.foldsay{margin:.8rem 0 .4rem;font-size:14px;color:var(--ink-2)}.foldempty{list-style:none;padding:.8rem 0;color:var(--ink-2);font-size:14px}
+.fold .alist{padding-bottom:1rem}.fold .acts{flex-wrap:wrap;justify-content:flex-end;gap:.5rem 1rem;max-width:34rem}
+.acts .mk{font:600 12.5px/1 var(--sans);color:var(--coral-2);text-decoration:none;padding:.45rem .2rem;white-space:nowrap;background:none;border:0;cursor:pointer}.acts .mk:hover{text-decoration:underline;text-underline-offset:3px}
+.acts .store,.acts .unstore{font:500 12.5px var(--sans);background:none;border:0;color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:nowrap}
+.acts .store:hover,.acts .unstore:hover{color:var(--coral-2)}
+.meta .unq,.meta .ren{border:0;background:none;padding:0;font:500 12.5px/1 var(--sans);color:var(--ink-2);text-decoration:underline;text-underline-offset:3px;cursor:pointer}.meta .unq:hover,.meta .ren:hover{color:var(--coral-2)}
+.sure{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;margin-top:.4rem;padding:.5rem .7rem;border-radius:12px;background:var(--coral-l);font-size:13px}
+.sure b{font-weight:600}
+.sure .yes{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:.4rem .75rem;font:600 12.5px/1 var(--sans);cursor:pointer}
+.sure .no{background:transparent;border:0;font:600 12.5px/1 var(--sans);color:var(--ink-2);cursor:pointer;text-decoration:underline}
+.findall{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin:1.8rem 0 0}.findall .findsay{font-size:13px;color:var(--ink-2)}
+.arch-head{display:flex;flex-wrap:wrap;gap:.8rem 1rem;align-items:center;justify-content:space-between;padding:1.2rem 0 .2rem}
+.arch-head .count{font:500 14px/1.4 var(--sans);color:var(--ink-2)}
+.search{display:flex;align-items:center;gap:.5rem;background:var(--paper);border:1.5px solid var(--line);border-radius:999px;padding:.45rem .9rem;min-width:min(280px,100%);transition:border-color .2s}
+.search:focus-within{border-color:var(--coral)}
+.search input{border:0;outline:0;background:transparent;font:500 14px var(--sans);color:var(--ink);width:100%}
+.search svg{width:16px;height:16px;stroke:var(--ink-2);fill:none;stroke-width:2;flex:none}
+.month{font:400 17px/1 var(--sans);color:var(--ink-2);margin:1.4rem 0 .5rem;padding-left:.2rem}
+.alist{display:block;margin:0;padding:0 0 1.4rem;list-style:none}.wrap{padding-bottom:3rem}
+.acard{display:grid;grid-template-columns:78px 1fr auto;gap:1rem;align-items:center;background:var(--paper);padding:.6rem 1rem .6rem .8rem;border-bottom:1px solid var(--line);transition:background .25s}
+.acard:hover{background:#FFFDF8}
+.month + .acard{border-top-left-radius:16px;border-top-right-radius:16px}
+.acard:has(+ .month),.acard:last-child{border-bottom:0;border-bottom-left-radius:16px;border-bottom-right-radius:16px;margin-bottom:.2rem}
+.acard .pics{height:52px}
+.acard .pics span{width:40px;height:44px;top:5px;border-width:2px;border-radius:9px;box-shadow:0 6px 12px -8px rgba(31,36,48,.45)}
+.acard .pics span:nth-child(1){left:0}.acard .pics span:nth-child(2){left:20px;width:44px;height:50px;top:0}.acard .pics span:nth-child(3){left:38px}
+.acard:hover .pics span:nth-child(1){transform:rotate(-7deg) translateX(-3px)}.acard:hover .pics span:nth-child(3){transform:rotate(8deg) translateX(3px)}
+.acard .pics .none{height:46px;width:70px;font-size:11px;border-radius:9px}
+.acard .info{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15rem .9rem}
+.acard .name{font:600 15.5px/1.3 var(--sans);letter-spacing:-.01em}
+.acard .meta{font-size:13px;gap:.2rem .7rem}
+.acts{display:flex;align-items:center;gap:1rem}
+.open-folder{font:600 13px/1 var(--sans);color:var(--coral-2);background:transparent;border:1.5px solid var(--coral);border-radius:999px;padding:.5rem .85rem;cursor:pointer;white-space:nowrap;transition:background .2s,color .2s}
+.open-folder:hover{background:var(--coral);color:#fff}
+.requeue{font:500 12.5px var(--sans);background:none;border:0;color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:nowrap}
+.requeue:hover{color:var(--coral-2)}
+.requeue.addq{font:600 13px/1 var(--sans);color:var(--ink);background:transparent;border:1.5px solid var(--ink-2);border-radius:999px;padding:.5rem .85rem;text-decoration:none;transition:background .2s,color .2s,border-color .2s}
+.requeue.addq:hover{background:var(--ink);border-color:var(--ink);color:#fff}
+.tag.edited{background:var(--ocean-l);color:#2F6F6B;padding:.25rem .55rem;font-size:11.5px}
+.nomatch{color:var(--ink-2);padding:1rem 0 0;margin:0}
+.acard.fresh{animation:pop .6s var(--ease)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:.7rem 1.2rem;border-radius:999px;font:500 14px var(--sans);opacity:0;transition:opacity .3s,transform .3s;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.offline{background:var(--coral-l);color:var(--coral-2);border-radius:14px;padding:.7rem 1rem;font-size:14px;margin-top:.4rem}
+@media (max-width:720px){.card{grid-template-columns:auto 1fr auto;padding:.9rem}.card .pics{grid-column:2/3;height:96px}.card .info{grid-column:2/3}.right{grid-row:1/3;grid-column:3}.n{display:none}.ask{grid-column:1/-1}.acard{grid-template-columns:84px 1fr;column-gap:.7rem;row-gap:.45rem;padding:.7rem .8rem}.acard .pics{grid-column:1;grid-row:1/3;align-self:start}.acard .info{grid-column:2}.acard .acts{grid-column:2;flex-wrap:wrap;gap:.4rem .9rem}.fold .acts{justify-content:flex-start}.search{min-width:0;width:100%}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+"""
+
+V10_SCRIPT = r"""
+const LIVE = location.protocol.startsWith('http');
+let Q = JSON.parse(document.getElementById('data').textContent);
+const W = JSON.parse(document.getElementById('words').textContent);
+const $ = s => document.querySelector(s);
+const JUST = {};   // a card pressed Make posts from this shoot on: its line stays while the look runs
+function fill(t, o){return String(t).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null) ? o[k] : '')}
+const TODAY = new Date(Q.today + 'T12:00:00');
+function days(iso){return Math.round((new Date(iso + 'T12:00:00') - TODAY) / 864e5)}
+function nice(iso){const d = new Date(iso + 'T12:00:00');return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}
+function dueTag(iso){
+  if(!iso) return '<span class="tag">No due date</span>';
+  const n = days(iso);
+  if(n < 0) return `<span class="tag late">${-n} day${n==-1?'':'s'} late</span>`;
+  if(n == 0) return '<span class="tag today">Due today</span>';
+  if(n <= 3) return `<span class="tag near">Due in ${n} day${n==1?'':'s'}</span>`;
+  if(n <= 7) return `<span class="tag soon">Due in ${n} days</span>`;
+  return `<span class="tag">Due ${nice(iso)}</span>`;
+}
+function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(t){const el = $('#toast');el.textContent = t;el.classList.add('on');clearTimeout(el._t);el._t = setTimeout(() => el.classList.remove('on'), 2200)}
+async function send(body){
+  if(!LIVE){toast(W.offline_save);return false}
+  try{const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      // 409: the shoot is somewhere else than this page thought (changed in the chat, or in another window):
+      // nothing was changed, the answer is the newest lists, and the page shows them
+      if(r.status == 409){ Q = await r.json(); render(); toast(W.stale); return false }
+      if(!r.ok) throw 0; Q = await r.json(); return true}
+  catch(e){toast(W.not_saved);return false}
+}
+function render(order){
+  // order: ids to show while a moved shoot waits for its new due date (nothing is saved until a date is picked)
+  const w = order ? order.map(id => Q.waiting.find(s => s.id == id)) : Q.waiting, list = $('#list'), first = Q.waiting[0];
+  $('#count').innerHTML = w.length ? `${w.length} shoot${w.length==1?'':'s'} to edit` : 'All caught up';
+  $('#next').innerHTML = first ? `Next up: <em>${esc(first.name)}</em>, ${esc(dueWords(first.due))}.` : '';
+  list.innerHTML = w.length ? '' : '<li class="empty"><b>Nothing waiting.</b><span>Shoots land here when you add them after a backup.</span></li>';
+  w.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.className = 'card'; li.dataset.id = s.id; li.draggable = true;
+    const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt=""></span>`).join('') : '<div class="none">no previews</div>';
+    li.innerHTML = `<span class="grip" title="Drag to reorder">&#8942;&#8942;</span>
+      <div class="pics">${pics}</div>
+      <div class="info"><div class="name">${esc(s.name)}</div>
+        <div class="meta">${dueTag(s.due)}<button class="setdue" type="button">${s.due ? 'Change the date' : 'Set a due date'}</button><button class="unq" type="button">Take out of my queue</button><button class="ren" type="button">${esc(W.rename)}</button>${s.due ? `<span class="more"><button type="button" class="dots" aria-label="${esc(fill(W.more_for, {name:s.name}))}" aria-expanded="false" title="${esc(W.more)}">&#8943;</button><span class="menu"><button type="button" class="undue">${esc(W.undue)}</button></span></span>` : ''}${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+      <div class="right"><span class="n">${String(i + 1).padStart(2, '0')}</span>
+        <button class="check" title="Mark as delivered" aria-label="Mark ${esc(s.name)} as delivered"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`;
+    li.querySelector('.check').onclick = () => finish(li, s);
+    li.querySelector('.setdue').onclick = () => pickDue(li, s);
+    // Take out of my queue (Nicole, v26): not a client shoot after all; back to the uploaded shoots, no date
+    li.querySelector('.unq').onclick = async () => { if(await send({action:'unqueue', id:s.id})){ render(); toast(`${s.name} is back in your uploaded shoots`) } };
+    // Rename (Nicole, v36 section 7): only the name shown in the queue; the shoot's folder keeps its name
+    li.querySelector('.ren').onclick = () => {
+      const nm = li.querySelector('.name'); if (nm.querySelector('input')) return;
+      li.draggable = false;
+      nm.innerHTML = `<span class="rnbox"><input type="text" maxlength="80" aria-label="${esc(W.rename_label)}"><button class="rnsave" type="button">${esc(W.save)}</button><button class="rncancel" type="button">${esc(W.cancel)}</button></span>`;
+      const inp = nm.querySelector('input'); inp.value = s.name; inp.focus(); inp.select();
+      const close = () => { li.draggable = true; nm.textContent = s.name };
+      const save = async () => { const v = inp.value.trim(); if(!v){ inp.focus(); return } if(v == s.name){ close(); return }
+        if(await send({action:'rename', id:s.id, name:v})){ render(); toast(W.renamed) } };
+      nm.querySelector('.rnsave').onclick = save; nm.querySelector('.rncancel').onclick = close;
+      inp.onkeydown = e => { if(e.key == 'Enter'){ e.preventDefault(); save() } if(e.key == 'Escape'){ e.stopPropagation(); close() } };
+    };
+    // Remove the due date (version 12's, kept in a small menu on a dated shoot): still in the queue, below the
+    // dated ones; the date it had is kept in the record
+    wireMenu(li);
+    if(li.querySelector('.undue')) li.querySelector('.undue').onclick = async () => { if(await send({action:'undue', id:s.id})){ render(); toast(fill(W.toast_undated, {name:s.name})) } };
+    list.appendChild(li);
+  });
+  renderBelow();
+  // The first time the page opens, the shoots deal in like cards and their pictures fan in (Nicole, v28). Only
+  // drawn: nothing waits on it, a press lands on a card that is still arriving, and it is skipped when the
+  // computer is set to reduce motion. The stagger stops growing after the eighth card, so a long queue is all
+  // there within about a second and a half.
+  if(!render.dealt && !order){ render.dealt = true;
+    if(!calm()) [...list.querySelectorAll('.card')].forEach((c, i) => { const d = Math.min(i, DEAL_STEPS) * 90;
+      c.animate([{opacity:0, transform:'translateY(26px) scale(.97)'},{opacity:1, transform:'none'}],{duration:520, delay:120 + d, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'});
+      c.querySelectorAll('.pics span').forEach((p, j) => p.animate([{opacity:0, transform:`translateX(${-18 - j*10}px) rotate(${-6 + j*3}deg)`},{opacity:1}],{duration:480, delay:260 + d + j*60, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'})) }) }
+}
+const DEAL_STEPS = 8;
+function closeMenus(except){ document.querySelectorAll('.menu.on').forEach(m => { if(m !== except){ m.classList.remove('on'); const d = m.parentElement.querySelector('.dots'); if(d) d.setAttribute('aria-expanded', 'false') } }) }
+document.addEventListener('click', () => closeMenus());
+document.addEventListener('keydown', e => { if(e.key == 'Escape') closeMenus() });
+function wireMenu(root){
+  const dots = root.querySelector('.dots'), menu = root.querySelector('.menu'); if(!dots) return;
+  dots.onclick = e => { e.stopPropagation(); closeMenus(menu); const on = menu.classList.toggle('on'); dots.setAttribute('aria-expanded', on ? 'true' : 'false') };
+}
+function calm(){ return matchMedia('(prefers-reduced-motion: reduce)').matches }
+// an animation's end, or a little after it should have ended: a page that is not in front may never play it,
+// and nothing here may wait on one for ever
+function played(a, ms){ return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, ms + 500))]) }
+function renderBelow(){ renderArchive(); renderFolds(); searchAll() }
+let FILTER = '';
+function renderArchive(fresh){
+  const a = Q.archive, box = $('#alist');
+  $('#acount').textContent = (a.length ? `${a.length} shoot${a.length==1?'':'s'}, newest first. ` : '') + 'Every shoot you back up lands here. When one is a client gallery you need to edit and deliver, add it to your editing queue.';
+  const f = FILTER.trim().toLowerCase();
+  const shown = f ? a.filter(s => s.name.toLowerCase().includes(f)) : a;
+  let html = '', month = null;
+  shown.forEach(s => {
+    const m = s.shot ? new Date(s.shot + 'T12:00:00').toLocaleDateString('en-US', {month:'long', year:'numeric'}) : 'No date';
+    if(m != month){ html += `<li class="month">${esc(m)}</li>`; month = m }
+    const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt="" loading="lazy"></span>`).join('') : '<div class="none">no previews</div>';
+    html += `<li class="acard${fresh == s.id ? ' fresh' : ''}" data-id="${esc(s.id)}"><div class="pics">${pics}</div>
+      <div class="info"><div class="name">${esc(s.name)}</div>
+        <div class="meta">${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+      <div class="acts">${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+        <button class="requeue addq" data-id="${esc(s.id)}">Add to my editing queue</button></div></li>`;
+  });
+  box.innerHTML = html;
+  // (the "No shoot by that name." line is decided once every section has been searched: searchAll)
+  box.querySelectorAll('.open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
+  box.querySelectorAll('.requeue').forEach(b => b.onclick = async () => {
+    if(await send({action:'requeue', id:b.dataset.id})){render(); toast('Added to your editing queue. No due date yet.'); window.scrollTo({top:0, behavior:'smooth'})}});
+}
+// Delivered and Archived (Nicole, v26): the galleries they delivered, then the ones they put away. Nothing is deleted.
+function smallCard(s, acts){
+  const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt="" loading="lazy"></span>`).join('') : '<div class="none">no previews</div>';
+  return `<li class="acard" data-id="${esc(s.id)}"><div class="pics">${pics}</div>
+    <div class="info"><div class="name">${esc(s.name)}</div>
+      <div class="meta">${s.finished_at ? `<span class="tag edited">Delivered ${nice(s.finished_at.slice(0,10))}</span>` : ''}${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+    <div class="acts">${acts}</div><p class="pnote" aria-live="polite"></p></li>`;
+}
+function renderFolds(){
+  const f = FILTER.trim().toLowerCase(), hit = s => !f || s.name.toLowerCase().includes(f);
+  const d = (Q.delivered || []).filter(hit), st = (Q.stored || []).filter(hit);
+  if(f){ if(d.length) $('#delivered').open = true; if(st.length) $('#stored').open = true; }   // a match in there opens it
+  $('#dtitle').textContent = `Delivered (${d.length})`; $('#stitle').textContent = `Archived (${st.length})`;
+  // Make posts from this shoot: the Make posts screen on the Assistant's own page server, when its address is known
+  // always shown (Nicole, v26); a press asks this server where that screen is, which starts the page server if it is not up
+  const posts = `<button class="mk" type="button">${esc(W.posts)}</button>`;
+  $('#dlist').innerHTML = d.map(s => smallCard(s,
+    `${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+     ${posts}
+     <button class="requeue" data-id="${esc(s.id)}">Put back in my editing queue</button>
+     <button class="store" data-id="${esc(s.id)}">Archive</button>`)).join('') || '<li class="foldempty">Nothing delivered yet. Press the check mark on a shoot once its gallery is delivered.</li>';
+  $('#slist').innerHTML = st.map(s => smallCard(s,
+    `${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+     <button class="unstore" data-id="${esc(s.id)}">Bring it back</button>`)).join('') || '<li class="foldempty">Nothing archived.</li>';
+  document.querySelectorAll('#dlist .open-folder, #slist .open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
+  document.querySelectorAll('#dlist .mk').forEach(b => { const li = b.closest('.acard'), s = d.find(x => x.id == li.dataset.id); if(!s) return;
+    const note = li.querySelector('.pnote'); if(JUST[s.id]){ note.textContent = JUST[s.id] } b.onclick = () => makePosts(s, b, note) });
+  document.querySelectorAll('#dlist .requeue').forEach(b => b.onclick = async () => { if(await send({action:'requeue', id:b.dataset.id})){render(); toast(W.toast_requeued); window.scrollTo({top:0, behavior:'smooth'})} });
+  document.querySelectorAll('#dlist .store').forEach(b => b.onclick = () => {
+    const acts = b.closest('.acts'); if(acts.querySelector('.sure')) return;
+    const box = document.createElement('div'); box.className = 'sure';
+    box.innerHTML = `<b>Are you sure you want to archive this?</b><button class="yes" type="button">Yes, archive it</button><button class="no" type="button">Cancel</button>`;
+    acts.appendChild(box);
+    box.querySelector('.no').onclick = () => box.remove();
+    box.querySelector('.yes').onclick = async () => { if(await send({action:'store', id:b.dataset.id})){ render(); toast(W.toast_stored) } };
+  });
+  document.querySelectorAll('#slist .unstore').forEach(b => b.onclick = async () => { if(await send({action:'unstore', id:b.dataset.id})){ render(); $('#delivered').open = true; toast(W.toast_unstored) } });
+}
+// A link to one of the Assistant's other pages (Make posts, Back to home): this server is asked where it is, and
+// starts that page server if it is not running (after the computer was restarted, say). Never a dead link.
+async function goTo(route, fallback){
+  if(!LIVE){ if(fallback) location.href = fallback; else toast(W.posts_offline); return }
+  try{ const r = await fetch(route); const j = await r.json(); if(j.url){ location.href = j.url; return } }catch(e){}
+  if(fallback) location.href = fallback; else toast(W.cant_go);
+}
+// Make posts from this shoot (Nicole, v35): the Assistant looks for the shoot's edited photos, makes its post
+// kit and opens it. When it can't, it says why in plain words, with the way forward right there.
+async function makePosts(s, btn, note){
+  if(btn.disabled) return;
+  if(!LIVE){ note.textContent = W.posts_offline; return }
+  btn.disabled = true; note.textContent = JUST[s.id] = fill(W.posts_looking, {name:s.name});
+  let j = null;
+  try{ const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'posts', id:s.id})});
+       if(r.status == 409){ delete JUST[s.id]; Q = await r.json(); render(); toast(W.stale); return }
+       if(r.ok) j = await r.json() }catch(e){}
+  btn.disabled = false; delete JUST[s.id];
+  const p = j && j.posts;
+  if(!p){ note.textContent = W.posts_cant; return }
+  note.textContent = p.words;
+  if(p.url){ location.href = p.url; return }
+  if(p.choose){ const b = document.createElement('button'); b.type = 'button'; b.className = 'choose'; b.textContent = W.choose;
+    b.onclick = () => newKitBox(s); note.appendChild(b) }
+}
+// Choosing the photos by hand: the + New post kit box (new_kit_box.py's open_new_kit_box). The box lives on the
+// Assistant's page server, which is not this page's, so this goes to the post kits page with the box already
+// open (/make-posts#new: post_kits.py opens it by itself).
+async function newKitBox(s){
+  if(!LIVE){ toast(W.cant_go); return }
+  try{ const r = await fetch('/make-posts-url'); const j = await r.json();
+       if(j.url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/make-posts$/.test(j.url)){ location.href = j.url + '#new'; return } }catch(e){}
+  toast(W.cant_go);
+}
+async function openFolder(id){
+  if(!LIVE){toast(W.offline_open);return}
+  try{const r = await fetch('/open?id=' + encodeURIComponent(id)); const j = await r.json(); toast(j.words)}
+  catch(e){toast(W.cant_open)}
+}
+function dueWords(iso){if(!iso) return 'no due date';const n = days(iso);if(n<0) return `${-n} day${n==-1?'':'s'} late`;if(n==0) return 'due today';if(n==1) return 'due tomorrow';if(n<=7) return `due in ${n} days`;return 'due ' + nice(iso)}
+async function finish(li, s, after){
+  // after: only for ?try=delivered. Nothing is sent and nothing is saved; `after` runs once the card has left.
+  if(li.classList.contains('done') || li.classList.contains('flipped')) return;   // a second press while the first is on its way: one press, one toast
+  li.classList.add('done');
+  // the save comes first, always: a save that fails shows its line (send's toast) and nothing flips
+  if(!after && !(await send({action:'done', id:s.id}))){li.classList.remove('done');return}
+  toast(`${s.name}: delivered, moved to Delivered below`);
+  const leave = ms => setTimeout(() => {li.classList.add('leaving'); setTimeout(() => { if(after) after(); else if(li.isConnected){ render(); showDelivered(s.id) } }, 600)}, ms);
+  if(calm() || !li.isConnected){ leave(1400); return }
+  // Delivered (Nicole, v28): the card flips over to its delivered side, with a little celebration
+  li.draggable = false; li.style.pointerEvents = 'none';
+  await played(li.animate([{transform:'perspective(900px) rotateX(0)'},{transform:'perspective(900px) rotateX(90deg)'}],{duration:260,easing:'ease-in',fill:'forwards'}), 260);
+  if(!li.isConnected) return;                 // the page was drawn again meanwhile (a press somewhere else): it already shows the newest
+  li.classList.remove('done'); li.classList.add('flipped');
+  li.replaceChildren(deliveredFace(s));
+  await played(li.animate([{transform:'perspective(900px) rotateX(-90deg)'},{transform:'perspective(900px) rotateX(0)'}],{duration:420,easing:'cubic-bezier(.2,.9,.3,1.25)',fill:'forwards'}), 420);
+  if(li.isConnected) confetti(li.querySelector('.dcheck'));
+  leave(2000);
+}
+// After the check mark, Delivered opens and scrolls to the shoot, so Make posts from this shoot is right there (Nicole, v36 section 15)
+function showDelivered(id){
+  const d = $('#delivered'); if(!d) return; d.open = true;
+  const c = [...document.querySelectorAll('#dlist .acard')].find(x => x.dataset.id == id);
+  (c || d).scrollIntoView({behavior: calm() ? 'auto' : 'smooth', block: 'center'});
+  if(c){ c.classList.add('justnow'); setTimeout(() => c.classList.remove('justnow'), 2600) }
+}
+// The delivered side of a card. The shoot's name is put in as text, never as markup.
+function deliveredFace(s){
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e };
+  const face = el('div', 'dface'), words = el('div', 'dwords'), pics = el('div', 'dp');
+  words.append(el('b', '', 'Delivered.'), el('span', 'w', `${s.name}: gallery sent. Make posts from it whenever you're ready.`));
+  (s.thumbs || []).slice(0, 3).forEach(t => { const im = el('img'); im.alt = ''; im.src = t; pics.append(im) });
+  face.append(el('span', 'dcheck', '\u2713'), words, pics);
+  return face;
+}
+const CONFETTI = 34;
+function confetti(from){
+  if(!from) return;
+  const r = from.getBoundingClientRect(), cs = ['#F07F5A','#F2CF72','#5EB5A9','#2f7d56','#B9A8F5'];
+  for(let k = 0; k < CONFETTI; k++){ const c = document.createElement('i'), a = Math.random()*6.283, d = 70 + Math.random()*150, ms = 1000 + Math.random()*600;
+    c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = `left:${r.left + r.width/2}px;top:${r.top + r.height/2}px;width:${6+Math.random()*5}px;height:${4+Math.random()*4}px;background:${cs[k%cs.length]}`;
+    document.body.appendChild(c);
+    played(c.animate([{transform:'translate(-50%,-50%) rotate(0)',opacity:1},{transform:`translate(calc(-50% + ${Math.cos(a)*d}px),calc(-50% + ${Math.sin(a)*d + 50}px)) rotate(${Math.random()*540}deg)`,opacity:0}],{duration:ms,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'}), ms).then(() => c.remove()) }
+}
+// ?try=delivered (Nicole, v28): watch the Delivered flip on the first shoot without changing anything (for
+// showing people). Nothing is sent: the press here never reaches send(), so the record is exactly as it was;
+// the page only draws a pretend "after", then draws what is really there again and says so.
+function tryDelivered(){
+  const li = document.querySelector('#list .card'), s = Q.waiting[0];
+  if(!li || !s || li.dataset.id != s.id) return;
+  const real = Q;
+  finish(li, s, () => {
+    if(Q !== real) return;                    // a real press happened meanwhile: the page already shows what is saved
+    const pretend = JSON.parse(JSON.stringify(real));
+    pretend.waiting = pretend.waiting.filter(x => x.id != s.id);
+    pretend.delivered = [Object.assign({}, s, {status:'finished', finished_at:new Date().toISOString()})].concat(pretend.delivered || []);
+    Q = pretend; render();
+    setTimeout(() => { if(Q === pretend){ Q = real; render.dealt = false; render() } toast(W.preview) }, 1900);
+  });
+}
+// drag to reorder
+let dragId = null;
+document.addEventListener('dragstart', e => {const c = e.target.closest('.card');if(!c) return;dragId = c.dataset.id;c.classList.add('dragging');e.dataTransfer.effectAllowed = 'move'});
+document.addEventListener('dragend', e => {document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging','over-top','over-bottom'))});
+document.addEventListener('dragover', e => {const c = e.target.closest('.card');if(!c || c.dataset.id == dragId) return;e.preventDefault();
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  document.querySelectorAll('.card').forEach(x => x.classList.remove('over-top','over-bottom'));c.classList.add(top ? 'over-top' : 'over-bottom')});
+document.addEventListener('drop', async e => {
+  const c = e.target.closest('.card');if(!c || !dragId || c.dataset.id == dragId) return;e.preventDefault();
+  const ids = Q.waiting.map(s => s.id), from = ids.indexOf(dragId);
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  ids.splice(from, 1);
+  let to = ids.indexOf(c.dataset.id) + (top ? 0 : 1);
+  ids.splice(to, 0, dragId);
+  const moved = Q.waiting.find(s => s.id == dragId);
+  const old = Q.waiting.map(s => s.id), at = ids.indexOf(dragId);
+  // moved past a deadline that is now out of order? offer the moved shoot a new due date:
+  // up past a shoot due sooner (theirs may need to come earlier), or down past one due later (theirs may need to move out)
+  const wentUp = Q.waiting.filter(s => old.indexOf(s.id) < from && ids.indexOf(s.id) > at);
+  const wentDown = Q.waiting.filter(s => old.indexOf(s.id) > from && ids.indexOf(s.id) < at);
+  // the soonest due date is always on top, so a move across another shoot's date only sticks with a new date
+  const key = s => s.due || '9999';
+  const dir = wentUp.some(s => key(s) < key(moved)) ? 'up'
+    : wentDown.some(s => key(s) > key(moved)) ? 'down' : null;
+  const id = dragId; dragId = null;
+  if(dir){ render(ids); askDue(id, dir); return }   // shown where they dropped it; Keep slides it back
+  if(await send({action:'order', ids})) render();
+});
+function askDue(id, dir){
+  const s = Q.waiting.find(x => x.id == id);const li = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);if(!s || !li) return;
+  const box = document.createElement('div');box.className = 'ask';
+  box.innerHTML = `<b>Moved ${dir == 'down' ? 'down' : 'up'}. New due date?</b>
+    <button class="keep" data-v="keep">Keep ${s.due ? esc(nice(s.due)) : 'no due date'}</button>
+    <button class="pick">Pick a date</button>
+    <span class="when" hidden><input type="date" min="${Q.today}" value="${esc(s.due || '')}"><button class="go" disabled>Change date</button></span>`;
+  li.appendChild(box);
+  const when = box.querySelector('.when'), input = box.querySelector('input'), go = box.querySelector('.go');
+  box.querySelector('.keep').onclick = () => { render(); toast(`Kept the date, so ${s.name} goes back in due-date order`) };
+  box.querySelector('.pick').onclick = ev => {
+    ev.target.hidden = true; when.hidden = false; input.focus();
+    try{ input.showPicker() }catch(e){}   // opens the calendar where the browser allows it
+  };
+  input.oninput = () => { go.disabled = !input.value || input.value == s.due };
+  go.onclick = async () => { if(input.value && await send({action:'due', id, due:input.value})){render();toast('Due date changed to ' + nice(input.value))} };
+  li.scrollIntoView({block:'nearest', behavior:'smooth'});
+}
+function pickDue(li, s){
+  // "Set a due date" on a card (Dustin, Oct 31): the calendar opens right there; a date moves the shoot into date order.
+  if(li.querySelector('.ask')) return;
+  const box = document.createElement('div');box.className = 'ask';
+  box.innerHTML = `<b>${s.due ? 'New due date for ' + esc(s.name) + '?' : 'When is ' + esc(s.name) + ' due?'}</b>
+    <span class="when"><input type="date" min="${Q.today}" value="${esc(s.due || '')}"><button class="go" disabled>${s.due ? 'Change date' : 'Save'}</button></span>
+    <button class="keep">${s.due ? 'Keep ' + esc(nice(s.due)) : 'Not now'}</button>`;
+  li.appendChild(box);
+  const input = box.querySelector('input'), go = box.querySelector('.go');
+  input.focus(); try{ input.showPicker() }catch(e){}
+  input.oninput = () => { go.disabled = !input.value || input.value == s.due };
+  go.onclick = async () => { if(input.value && await send({action:'due', id:s.id, due:input.value})){render();toast(esc(s.name) + ' due ' + nice(input.value))} };
+  box.querySelector('.keep').onclick = () => box.remove();
+  li.scrollIntoView({block:'nearest', behavior:'smooth'});
+}
+// "Add a shoot" (Dustin, Oct 31): a name and an optional date, right under the heading. No photos behind it yet.
+$('#addbtn').onclick = () => { const f = $('#addform'); f.hidden = !f.hidden; if(!f.hidden){ $('#addname').focus() } };
+$('#addcancel').onclick = () => { $('#addform').hidden = true; $('#addname').value = ''; $('#adddue').value = '' };
+$('#addform').onsubmit = async e => {
+  e.preventDefault(); const name = $('#addname').value.trim(), due = $('#adddue').value;
+  if(!name){ $('#addname').focus(); return }
+  if(!LIVE){ $('#added').textContent = 'This is a saved copy. Ask the Assistant to pull up your queue, then add it there.'; return }
+  if(await send({action:'add', name, due})){ render(); $('#addname').value = ''; $('#adddue').value = '';
+    $('#added').textContent = name + (due ? ' added, due ' + nice(due) + '.' : ' added, no due date yet.'); toast(name + ' is in your queue'); $('#addname').focus() }
+  else $('#added').textContent = 'Could not add it. Tell the Assistant instead.';
+};
+$('#q').addEventListener('input', e => {FILTER = e.target.value; renderBelow()});
+// One search for every shoot (Nicole, v26): the queue, uploaded, delivered and archived
+function searchAll(){
+  const f = FILTER.trim().toLowerCase();
+  let n = 0;
+  document.querySelectorAll('#list .card').forEach(c => { const ok = !f || (c.querySelector('.name') || c).textContent.toLowerCase().includes(f); c.style.display = ok ? '' : 'none'; if(ok) n++; });
+  n += document.querySelectorAll('#alist .acard, #dlist .acard, #slist .acard').length;
+  $('#nomatch').hidden = !(f && !n);
+}
+if(!LIVE) $('#offline').hidden = false;
+render();
+if(new URLSearchParams(location.search).get('try') === 'delivered' && Q.waiting.length) setTimeout(tryDelivered, 1800);
+if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:'smooth'}), 200);
+// #delivered and #stored open that section and scroll to it ("show what I've delivered", "show my archived shoots")
+if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:'smooth'}) }, 200);
+{ const h = document.querySelector('.homelink'); if(h && LIVE) h.onclick = e => { e.preventDefault(); goTo('/home-url', h.getAttribute('href')) } }
+"""
+
+
+def home_link():
+    """A Home link to the Studio's home page, when its server has run (home.py; the address is kept in posting-url.txt)."""
+    base = posting_base()
+    if base:
+        return f"<a class='homelink' href='{html.escape(base)}/home'><span aria-hidden='true'>&larr;</span><span class='long'>Back to home</span><span class='short'>Home</span></a>"
+    return ""
+
+
+def page_html(q):
+    # Dustin's editing queue look (version 10, Nov 23) is back (Nicole, Dec 1, her v36 section 15); her v35 to-do list is page_html_v35
+    data = json.dumps(state(q)).replace("</", "<\\/")
+    words = json.dumps(page_words(), ensure_ascii=False).replace("</", "<\\/")
+    when = today().strftime("%A, %B ") + str(today().day)
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(brand.title('Your shoots'))}</title><style>{look.head_css()}{V10_CSS}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{home_link()}{brand.bar()}"
+            f"<span class='when'>{html.escape(when)}</span></div>"
+            "<header class='head'><span class='eyebrow'>Editing queue</span><h1 id='count'></h1><p class='lede' id='next'></p>"
+            "<span class='talk'>This is your editing queue: the client shoots you need to edit and deliver. The soonest due date is always on top, and shoots with no due date keep the order you put them in. Press Set a due date on any shoot, or drag one up or down. When a gallery is delivered, press the check mark. Not a client shoot? Take it out of your queue and it goes back to your uploaded shoots below.</span>"
+            "<div class='addrow'><button class='addbtn' id='addbtn' type='button'><span class='plus'>+</span> Add a shoot</button>"
+            "<form class='addform' id='addform' hidden><input type='text' id='addname' placeholder='Client or shoot name' maxlength='80' autocomplete='off'>"
+            "<input type='date' id='adddue' title='Due date (optional)'><button type='submit' class='go'>Add to the queue</button><button type='button' class='cancel' id='addcancel'>Cancel</button>"
+            "<span class='hint'>The date is optional. A shoot added here has no photos behind it yet, so its card shows no previews.</span></form><p class='added' id='added'></p></div>"
+            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “pull up my queue” to check things off and change dates.</p></header>"
+            "<ol class='list' id='list'></ol>"
+            "<div class='findall'><label class='search'><svg viewBox='0 0 24 24'><circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/></svg>"
+            "<input id='q' type='search' data-nomag placeholder='Find a shoot' autocomplete='off'></label>"
+            "<span class='findsay'>Looks through every shoot: your queue, uploaded, delivered and archived.</span></div>"
+            "<p class='nomatch' id='nomatch' hidden>No shoot by that name.</p>"
+            "<div class='line' id='archive'><span>Uploaded shoots</span></div>"
+            "<div class='arch-head'><span class='count' id='acount'></span></div>"
+            "<ul class='alist' id='alist'></ul>"
+            "<details class='fold' id='delivered'><summary><span class='line'><span id='dtitle'>Delivered</span></span></summary>"
+            "<p class='foldsay'>Galleries you've delivered, newest first. When you're done with one, archive it to keep this list tidy. Nothing is deleted.</p><ul class='alist' id='dlist'></ul></details>"
+            "<details class='fold' id='stored'><summary><span class='line'><span id='stitle'>Archived</span></span></summary>"
+            "<p class='foldsay'>Shoots you've archived. Bring one back any time.</p><ul class='alist' id='slist'></ul></details></div>"
+            "<div class='toast' id='toast'></div>"
+            f"<script type='application/json' id='data'>{data}</script>"
+            f"<script type='application/json' id='words'>{words}</script>"
+            f"<script>{V10_SCRIPT}</script></body></html>")
 
 
 def write_page(q):
@@ -1539,8 +2095,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if p == look.FONT_ROUTE:                # the page's font: the plugin's own DM Sans (look.py)
             return look.serve_font(self, urlsplit(self.path).query)
-        if p in ("/", "/queue.html"):
-            body = page_html(load()).encode()
+        if p in ("/", "/queue.html", "/queue-v35.html"):
+            # /queue-v35.html: her v35 to-do list, kept for a test; nothing links to it
+            body = (page_html_v35 if p == "/queue-v35.html" else page_html)(load()).encode()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -1619,6 +2176,14 @@ class Handler(SimpleHTTPRequestHandler):
                                             (s.get("due") if act == "undo" else None))
                     except Elsewhere:
                         return self.answer(state(q), HTTPStatus.CONFLICT)
+                elif act == "rename":
+                    # Rename (Nicole, v36 section 7): only the name the queue shows. The shoot's own name, from its
+                    # backup, and its folder on the drive are never changed; a page can only name a shoot by id
+                    sid = body.get("id")
+                    s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
+                    if s is None:
+                        raise ValueError("no such shoot")
+                    changed = rename_shown(s, body.get("name"))
                 elif act == "order":
                     reorder(q, [str(i) for i in body.get("ids", [])])
                 elif act == "add":
@@ -1677,7 +2242,7 @@ def show(q, all_=False):
         extra = f", {count_words(s)}" if count_words(s) else ""
         say(f"{i}. {s['name']}: {due_words(s.get('due'))}{extra}")
     if all_:
-        for title, rows in (("Not in your queue", uploaded(q)), ("Delivered", delivered(q)), ("Archived", stored(q))):
+        for title, rows in (("Uploaded shoots", uploaded(q)), ("Delivered", delivered(q)), ("Archived", stored(q))):
             say(f"{title} ({len(rows)}):")
             for s in rows:
                 say(f"   {s.get('shot') or 'no date'}  {s['name']}")
@@ -1696,6 +2261,7 @@ def main():
         x = sub.add_parser(c); x.add_argument("which")
     mp = sub.add_parser("posts"); mp.add_argument("which", nargs="?"); mp.add_argument("--id"); mp.add_argument("--json", action="store_true")
     d = sub.add_parser("due"); d.add_argument("which"); d.add_argument("when")
+    rn = sub.add_parser("rename", help="the name the queue shows for a shoot (its folder keeps its name)"); rn.add_argument("which"); rn.add_argument("--to", required=True)
     m = sub.add_parser("move"); m.add_argument("which"); m.add_argument("--to", type=int, required=True)
     sub.add_parser("options")
     r = sub.add_parser("reminders"); r.add_argument("--mark", action="store_true", help="only ones not yet sent today, and remember them")
@@ -1787,8 +2353,8 @@ def main():
         # over everything, so a repeat or a shoot that is somewhere else is named with where it is
         pool = {"unqueue": waiting(q), "undue": waiting(q), "store": delivered(q), "unstore": stored(q)}[a.cmd]
         t = a.which.strip().lower()
-        hits = [x for x in pool if x["id"] == a.which or t in x["name"].lower()]
-        exact = [x for x in hits if x["id"] == a.which or x["name"].lower() == t]
+        hits = [x for x in pool if x["id"] == a.which or t in x["name"].lower() or t in shown_name(x).lower()]
+        exact = [x for x in hits if x["id"] == a.which or t in (x["name"].lower(), shown_name(x).lower())]
         hits = exact[:1] or hits
         if len(hits) > 1:
             sys.exit("STOP: more than one shoot matches '" + a.which + "': " + "; ".join(x["name"] for x in hits) + ". Say which.")
@@ -1808,10 +2374,27 @@ def main():
         was = s.get("due_before")
         save(q)
         write_page(q)
-        say({"unqueue": f"{s['name']} is out of your queue. It's under Not in your queue.",
+        say({"unqueue": f"{shown_name(s)} is out of your queue. It's back in Uploaded shoots.",
              "undue": f"{s['name']}: no due date now" + (f" (it was {nice_day(was)})." if was else "."),
              "store": f"Archived: {s['name']}. Nothing is deleted; it can come back any time.",
              "unstore": f"Back in Delivered: {s['name']}."}[a.cmd])
+    elif a.cmd == "rename":
+        # the name the queue shows, in any list (Nicole, v36 section 7). Never the folder, never the backup's records.
+        s = find(q, a.which)
+        before = shown_name(s)
+        try:
+            changed = rename_shown(s, a.to)
+        except ValueError as e:
+            sys.exit(f"STOP: {e}.")
+        if not changed:
+            say(f"{before} is already called that in your queue.")
+            return
+        save(q)
+        write_page(q)
+        if s.get("shown"):
+            say(f"Renamed: {before} is {shown_name(s)} in your queue now. Your folder keeps its name.")
+        else:
+            say(f"{shown_name(s)} shows its own name again in your queue. Your folder keeps its name.")
     elif a.cmd == "due":
         s = find(q, a.which, include_finished=False)
         s["due"], how = due_date(a.when)
