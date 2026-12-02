@@ -23,7 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts"
-WORK = Path(tempfile.mkdtemp(prefix="hf-kitready-", dir="/private/tmp"))
+WORK = Path(tempfile.mkdtemp(prefix="hf-kitready-", dir="/private/tmp" if os.path.isdir("/private/tmp") else None))
 os.environ["STUDIO_HOME"] = str(WORK / "studio")
 os.environ["STUDIO_NO_WINDOWS_FOR_TESTS"] = "1"
 sys.path.insert(0, str(SCRIPTS))

@@ -227,7 +227,7 @@ def run_chooser(s):
          [(a, html.unescape(c), html.unescape(d)) for a, _b, c, d, _p in cards] == HER_KINDS, cards)
     case("...our one PC line is on the B-roll card only, and only on a computer that can't save a finished video (%s here)"
          % ("it can't" if no_video else "it can"),
-         [p for _a, _b, _c, _d, p in cards] == ["", "", "", pc_line if no_video else ""] and pg.count("id='kBrollPc'") == (1 if no_video else 0), cards[-1:])
+         [p for _a, _b, _c, _d, p in cards] == [pc_line if (no_video and a == "kBroll") else "" for a, _b, _c, _d, _p in cards] and pg.count("id='kBrollPc'") == (1 if no_video else 0), cards)
     cards = [c[:4] for c in cards]
     hrefs = {a: html.unescape(b) for a, b, _c, _d in cards}
     case("the three kinds open this shoot's reel page as that kind, by the folder name only",

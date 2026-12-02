@@ -47,6 +47,11 @@ OLD_ID = "kit:2026-10-18-queue-reel"
 NEW_ID = "kit:2026-10-18-queue-reel-v3"
 
 
+def tname(pid):
+    """A piece's thumbnail file name as posting_queue.thumb_file makes it on this computer (a PC has "_" for the colon)."""
+    return (pid.replace(":", "_") if os.name == "nt" else pid) + ".jpg"
+
+
 def check(name, ok, detail=""):
     (PASSED if ok else FAILED).append(name)
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else "   [%s]" % str(detail)[:900]), flush=True)
@@ -100,11 +105,11 @@ REC = {"v": 1, "rev": 3,
 def fresh_queue():
     kit = str(CONTENT / QUEUE)
     (STUDIO / "posting-thumbs").mkdir(parents=True, exist_ok=True)
-    thumb = STUDIO / "posting-thumbs" / (OLD_ID + ".jpg")
+    thumb = STUDIO / "posting-thumbs" / tname(OLD_ID)
     thumb.write_bytes(b"\xff\xd8 the old reel's tile \xff\xd9")
     queue([
         {"id": OLD_ID, "kit": kit, "shoot_name": "Queue", "kind": "reel", "status": "green", "slot": 1, "date": "2026-12-03",
-         "where": "Queue reel", "thumb": "posting-thumbs/" + OLD_ID + ".jpg", "remind_on": True, "remind_time": "09:00"},
+         "where": "Queue reel", "thumb": "posting-thumbs/" + tname(OLD_ID), "remind_on": True, "remind_time": "09:00"},
         {"id": "kit:2026-10-18-queue-reel-v2", "kit": kit, "shoot_name": "Queue", "kind": "reel", "status": "green", "slot": 2, "where": "Queue reel 2", "reel_name": "White Backdrop"},
         {"id": "kit:2026-10-18-other-reel", "kit": str(CONTENT / OTHER), "shoot_name": "Other", "kind": "reel", "status": "yellow", "where": "Other reel"},
         {"id": "kit:2026-10-18-queue-carousel", "kit": kit, "shoot_name": "Queue", "kind": "carousel", "status": "red"},
@@ -149,10 +154,10 @@ def e2e_world(name):
     write(old / "reel-pages" / (QUEUE + ".json"), {"saved": {"picks": order("1,2"), "mine": True, "song": None, "vibe": "beat"},
                                                  "made": [{"project": "Queue reel", "picks": "1,2", "vibe": "beat", "when": 1763000001.0}]})
     (studio / "posting-thumbs").mkdir()
-    (studio / "posting-thumbs" / (OLD_ID + ".jpg")).write_bytes(b"thumb")
+    (studio / "posting-thumbs" / tname(OLD_ID)).write_bytes(b"thumb")
     write(studio / "posting.json", {"interval": 3.0, "reminded": {}, "pieces": [
         {"id": OLD_ID, "kit": str(k), "shoot_name": "Queue", "kind": "reel", "status": "green", "date": "2026-12-05", "where": "Queue reel",
-         "thumb": "posting-thumbs/" + OLD_ID + ".jpg"}]})
+         "thumb": "posting-thumbs/" + tname(OLD_ID)}]})
     env = dict(os.environ, STUDIO_HOME=str(studio), ASSISTANT_TEST_TALKING_STORE=str(store), REMINDERS_BACKEND="none")
 
     def go(*args, stop=None):
@@ -230,12 +235,12 @@ def check_keys_and_thumbs(kit, PQ, bring_older):
           rem == {"due:%s:2026-12-03" % NEW_ID: True, "late:" + NEW_ID: True, "stale:" + NEW_ID: True, "late:kit:2026-10-18-other-reel": True}, rem)
     # a different picture already under the new name: never written over, the copy takes a name beside it
     fresh_queue()
-    clash = STUDIO / "posting-thumbs" / (NEW_ID + ".jpg")
+    clash = STUDIO / "posting-thumbs" / tname(NEW_ID)
     clash.write_bytes(b"another picture")
     bring_older.follow_queue(kit, placed)
     th = pieces()[NEW_ID]["thumb"]
     check("a different picture already under the new name stays as it was; the post's copy takes a name beside it",
-          clash.read_bytes() == b"another picture" and th not in ("posting-thumbs/" + NEW_ID + ".jpg", "posting-thumbs/" + OLD_ID + ".jpg")
+          clash.read_bytes() == b"another picture" and th not in ("posting-thumbs/" + tname(NEW_ID), "posting-thumbs/" + tname(OLD_ID))
           and (STUDIO / th).read_bytes() == b"\xff\xd8 the old reel's tile \xff\xd9", th)
     clash.unlink()
     for f in (STUDIO / "posting-thumbs").glob("*-moved*"):
@@ -244,7 +249,7 @@ def check_keys_and_thumbs(kit, PQ, bring_older):
     fresh_queue()
     clash.write_bytes(b"\xff\xd8 the old reel's tile \xff\xd9")
     bring_older.follow_queue(kit, placed)
-    check("the very same picture already under the new name: the post uses it", pieces()[NEW_ID]["thumb"] == "posting-thumbs/" + NEW_ID + ".jpg")
+    check("the very same picture already under the new name: the post uses it", pieces()[NEW_ID]["thumb"] == "posting-thumbs/" + tname(NEW_ID))
     clash.unlink()
     # a PC: the thumbnail's name has "_" for the colon (posting_queue.thumb_file); it is copied all the same
     was = PQ.this_computer.WINDOWS
@@ -323,9 +328,9 @@ def main():
           and ps[NEW_ID]["status"] == "green" and ps[NEW_ID]["slot"] == 1 and ps[NEW_ID]["date"] == "2026-12-03" and ps[NEW_ID]["remind_on"] is True
           and ps[NEW_ID]["where"] == "Queue reel", ps)
     check("...and says so in one line naming the post and the reel", len(lines) == 1 and "\"Queue reel\"" in lines[0] and "\"Fun Maternity\"" in lines[0], lines)
-    new_thumb = STUDIO / "posting-thumbs" / (NEW_ID + ".jpg")
+    new_thumb = STUDIO / "posting-thumbs" / tname(NEW_ID)
     check("its thumbnail is copied under the new name; the old file stays, byte for byte",
-          ps[NEW_ID]["thumb"] == "posting-thumbs/" + NEW_ID + ".jpg" and new_thumb.is_file() and thumb.is_file() and sha(new_thumb) == sha(thumb), ps[NEW_ID].get("thumb"))
+          ps[NEW_ID]["thumb"] == "posting-thumbs/" + tname(NEW_ID) and new_thumb.is_file() and thumb.is_file() and sha(new_thumb) == sha(thumb), ps[NEW_ID].get("thumb"))
     rem = read(STUDIO / "posting.json")["reminded"]
     check("a reminder key of the post follows it; another post's key is untouched", rem == {"today:" + NEW_ID + ":2026-12-03": True, "late:kit:2026-10-18-other-reel:2026-12-01": True}, rem)
     check("the v2 post (its id kept, nothing to follow), the other kit's post and the carousel are exactly as they were",
@@ -385,7 +390,7 @@ def main():
     code, out = run("follow-queue", "queue")
     ps = pieces()
     check("follow-queue \"queue\" (a few words of the kit's name): the post moves, with the thumbnail and the reminder key, and the command says so",
-          code == 0 and NEW_ID in ps and OLD_ID not in ps and "\"Fun Maternity\"" in out and ps[NEW_ID]["thumb"].endswith(NEW_ID + ".jpg"), (code, out[-300:]))
+          code == 0 and NEW_ID in ps and OLD_ID not in ps and "\"Fun Maternity\"" in out and ps[NEW_ID]["thumb"].endswith(tname(NEW_ID)), (code, out[-300:]))
     code, out = run("follow-queue", QUEUE)
     check("...run again: 'already follows', nothing changes", code == 0 and "already follows" in out and pieces() == ps, (code, out[-300:]))
     code, out = run("follow-queue", "Nowhere Land")
