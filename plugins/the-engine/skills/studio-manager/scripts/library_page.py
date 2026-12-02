@@ -26,9 +26,14 @@ folders (single_posts.scope).
 THE CONTRACT the other lanes code against (the plan, "The contract between the lanes"):
     section_html(kit_folder, piece, kind) -> str    the From your library section (its styles, its script), self
                                                      contained; saves through POST /single-library-add {kit, piece, ids}
-    link_into(kit_folder, ids, sub) -> [{name, linked, from_id}]    library files into the standing kit's Photos /
-                                                     Footage / Talking, as links where they can be, checked copies
-                                                     otherwise, never over a file; the plan is in the box's log first
+    link_into(kit_folder, ids, sub, piece=None) -> [{name, linked, from_id}]    library files into the standing kit's
+                                                     Photos / Footage / Talking, as links where they can be, checked
+                                                     copies otherwise, never over a file; the plan is in the box's log
+                                                     first. piece ("talk:<id>", "reel:<id>", "design:<id>") joins them to
+                                                     that single post, now and when a cut-off run is finished; with no
+                                                     piece they are nobody's (the caller joins them), never the open reel's
+    (section_html's script sends piece "reel:<the reel the page shows>"; POST /single-library-add refuses a page a
+     step behind with 409 {why: "newer"})
     is_standing(kit_folder) -> bool                  the one kit allowed an empty numbered list
 
 Routes (posting_queue.py hands them over; every POST behind arrange.guard, every GET only for this server's own page):
