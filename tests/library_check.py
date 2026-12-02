@@ -354,7 +354,21 @@ print(json.dumps({"tray": t["id"]}))
 
 # ---------- 6. in a browser ----------
 
+def read_done(s, wait=180):
+    """The library's own tag run, done (the pretend classifier still needs each photo's small copy first, and runs one
+    kit at a time on this computer, so it can take a while on a slow machine): True when /library-data says so."""
+    end = time.time() + wait
+    while time.time() < end:
+        code, j, _raw = s.get("/library-data")
+        r = (j or {}).get("reading") or {}
+        if code == 200 and r.get("total") and not r.get("running") and r.get("done") == r.get("total"):
+            return True
+        time.sleep(2)
+    return False
+
+
 def check_browser(c, s, d):
+    case("the library's own tag run finishes by itself (no chat): every photo read", read_done(s))
     c.open(s.url("/library"))
     c.wait_for("!!document.querySelector('#grid .t')", 30)
     case("the library page opens with its tiles", c.count("#grid .t") > 0)
@@ -365,21 +379,27 @@ def check_browser(c, s, d):
     c.click("#tPhotos")
     c.wait_for("document.getElementById('tPhotos').classList.contains('on')", 5)
     c.js("(() => { const q = document.getElementById('q'); q.value = 'laughing'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    c.wait_for("document.querySelectorAll('#grid .t').length === 1", 10)
-    case("search 'laughing' on Photos: the one photo tagged smiling (the smile rule on the page)", c.count("#grid .t") == 1)
+    _c, dd, _r = s.get("/library-data")
+    want = len([p for p in (dd or {}).get("photos", []) if "smiling" in p["text"] or "laugh" in p["text"]])
+    try:
+        c.wait_for("document.querySelectorAll('#grid .t').length === %d" % want, 15)
+    except chrome_drive.Timeout:
+        pass
+    case("search 'laughing' on Photos: every photo tagged smiling, and only those (the smile rule on the page)", want >= 1 and c.count("#grid .t") == want, (want, c.count("#grid .t")))
     c.js("(() => { const q = document.getElementById('q'); q.value = 'zzzz'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
     c.wait_for("document.querySelectorAll('#grid .t').length === 0", 10)
     case("nothing found once the photos are read: her plain line, not the still-reading one", "Nothing matches that yet." in c.text("#grid") and "still being read" not in c.text("#grid"), c.text("#grid"))
     c.js("(() => { const q = document.getElementById('q'); q.value = ''; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
     c.wait_for("document.querySelectorAll('#grid .t').length > 1", 10)
-    c.click("#select")
+    c.click("#selMode")
     c.wait_for("document.querySelectorAll('#grid .t .tick').length > 0", 5)
     tiles = c.count("#grid .t")
     c.click("#grid .t", nth=0)
     c.click("#grid .t", nth=1)
-    c.wait_for("!!document.getElementById('bar') && !document.getElementById('bar').hidden", 5)
-    case("Select several: two tapped, the bottom bar says 2 chosen", "2 chosen" in c.text("#bar"), c.text("#bar"))
-    c.click("#bar .solid")
+    c.wait_for("!document.getElementById('tray').hidden", 5)
+    case("Select several: two tapped, the bottom bar says 2 photos · Make a single post with these · Clear (hers)",
+         c.text("#trayT") == "2 photos" and c.text("#trayMake") == "Make a single post with these" and c.text("#trayClear") == "Clear", (c.text("#trayT"), c.text("#trayMake")))
+    c.click("#trayMake")
     c.wait_for("!document.getElementById('make').hidden", 5)
     case("Make a single post with these opens What do you want to make?", c.count("#kinds .kind") == 6, c.count("#kinds .kind"))
     c.click("#kinds .kind[data-kind='photos']")
@@ -390,6 +410,13 @@ def check_browser(c, s, d):
     c.open(s.url("/library"))
     c.wait_for("!!document.querySelector('#grid .t')", 30)
     case("back on the library: no photo is shown twice for the linked files", c.count("#grid .t") >= 1 and "Added in single posts" not in c.text("#grid"))
+    c.open(s.url("/content/My%20vault/Post%20kit.html"))
+    try:
+        c.wait_for("location.pathname === '/library'", 30)
+        went = True
+    except Exception:  # noqa: BLE001
+        went = False
+    case("the old My vault post kit page sends them on to Your library (section 13: that page goes away)", went, c.js("location.href"))
     return tiles
 
 

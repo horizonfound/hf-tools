@@ -711,6 +711,16 @@ def plan_rotations(night):
             entry.update(status="left", why="not the size the backup recorded, so it is left as it is")
             plan.append(entry)
             continue
+        try:
+            names = (root / r["file"]).stat().st_nlink
+        except OSError:
+            names = 1
+        if names > 1:
+            # v36: a library file can be a hard link in a single post (library_page.link_into); writing this one in
+            # place would change that post's file too, so a file with a second name is never turned
+            entry.update(status="left", why="the same file has a second name elsewhere (a single post), so it is left as it is")
+            plan.append(entry)
+            continue
         entry.update(status="planned", at=tm["at"], was=tm["matrix"].hex(), now=matrix_for(turn, tm["w"], tm["h"]).hex(),
                      size=size, card_sha256=rec.get("card_sha256") or rec["sha256"])
         plan.append(entry)

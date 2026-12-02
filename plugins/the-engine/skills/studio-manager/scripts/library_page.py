@@ -349,6 +349,7 @@ def data():
             name = OUR_WORDS["singles_group"] + (" %d" % (i + 1) if i else "")
             group = {"key": key, "name": name, "date": "", "iso": "9998", "own": True}
             rec = kit_mod.load_rec(kit)
+            from_lib = _from_library(kit)
             for x in rows:
                 f = arrange.photo_path(kit, rec, x)
                 try:
@@ -356,6 +357,8 @@ def data():
                         continue
                 except OSError:
                     continue
+                if f.name.casefold() in from_lib:
+                    continue                    # came from the library as a checked copy (no link there): shown once, where it is
                 w = words.get(str(x["n"])) or {}
                 text = " ".join(t for t in (photo_words.text_of(w), OUR_WORDS["single_posts"]) if t)
                 photos.append({"id": "s:%s:%d" % (kit.name, x["n"]), "key": key, "pk": kit.name, "n": x["n"],
@@ -370,6 +373,27 @@ def data():
         s.pop("iso", None)
     return {"ok": True, "vault": v.name, "shoots": shoots, "photos": photos, "clips": clips, "everyday": sorted(vault.EVERYDAY),
             "reading": reading(v)}
+
+
+def _from_library(kit):
+    """The names in the standing kit's Photos that came FROM the library (the box's own log: a move with "lib" ids into
+    this kit), folded for a case-blind drive. A link has a second name and is left out by that; a library file the
+    drive could not link was copied, and this is how it is still shown once. Empty when the log can't be read."""
+    try:
+        import new_kit_box as B
+        import new_shoot
+        h, _there = new_shoot.where_home()
+        out = set()
+        for run in B.read_log(h).get("runs") or []:
+            if run.get("kit") != Path(kit).name:
+                continue
+            for m in run.get("moves") or []:
+                if m.get("lib") and m.get("done") and m.get("into") in ("Photos", None):
+                    out.add(str(m.get("dst") or "").casefold())
+        out.discard("")
+        return out
+    except (Exception, SystemExit):  # noqa: BLE001
+        return set()
 
 
 ID_P = re.compile(r"p([0-9]{1,6})")

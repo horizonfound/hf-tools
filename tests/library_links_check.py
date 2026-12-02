@@ -122,7 +122,8 @@ def check_no_link_drive(s, d, kit):
     case("the post is as good as a linked one: Just photos, its two files, the library ids, a reel", len(posts) == 1 and sorted(posts[0]["photos"]) == sorted(added) and posts[0].get("from_library") == sorted([pa, pb]) and posts[0].get("reel"), posts)
     code, dd, _ = s.get("/library-data")
     sp = [p for p in dd["photos"] if p["key"].startswith("sp:")]
-    case("the library shows the copies as 'Added in single posts' (they are files of their own now, with one name)", len(sp) == 2, [p["id"] for p in sp])
+    case("the copies are NOT shown again under 'Added in single posts' (they came from the library; her rule: never shown twice), read from the box's own log",
+         len(sp) == 0 and all(p in [x["id"] for x in dd["photos"]] for p in (pa, pb)), [p["id"] for p in sp])
     return added
 
 
@@ -170,6 +171,22 @@ def check_audit():
     sound = (REEL_SCRIPTS / "sound.py").read_text(encoding="utf-8")
     j = sound.find('open(part, "r+b")')
     case("sound.py's in-place writes are on its own part file (a scratch name), not a song or a video of theirs", j > 0 and "part" in sound[j - 1200:j], sound[j - 200:j])
+    k = clips.find('status="planned"')
+    case("clips.py never turns a clip that has a second name (a hard link in a single post): st_nlink > 1 is left before anything is planned",
+         k > 0 and "st_nlink" in clips[max(0, k - 1500):k] and "second name" in clips[max(0, k - 1500):k])
+    # sips writes in place unless it is given --out: every sips call of ours has --out, asks a question (-g), or is
+    # clips.py's turn of one of the Assistant's own stills (a picture it made itself, in a backup's records)
+    sips_bad = {}
+    for folder in (SCRIPTS, REEL_SCRIPTS):
+        for f in sorted(folder.glob("*.py")):
+            for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("#", 1)[0]
+                if re.search(r'\[\s*"sips"', code) and "--out" not in code and '"-g"' not in code:
+                    sips_bad.setdefault(f.name, []).append(i)
+    known = {"clips.py", "kit.py"}       # kit.py adds "--out" a few lines on (cmd += [src, "--out", tmp])
+    kit_py = (SCRIPTS / "kit.py").read_text(encoding="utf-8")
+    case("every sips call writes to a new file (--out), asks a question (-g), or turns the Assistant's own still (clips.rotate)",
+         set(sips_bad) <= known and 'cmd += [str(src), "--out", str(tmp)]' in kit_py and "Turn one of the Assistant's own stills" in clips, sips_bad)
     appends = {}
     for folder in (SCRIPTS, REEL_SCRIPTS):
         for f in sorted(folder.glob("*.py")):

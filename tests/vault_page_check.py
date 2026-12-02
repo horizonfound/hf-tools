@@ -523,8 +523,8 @@ def check_browser_list(c, s):
         menus: [...document.querySelectorAll('#grid .kit .menu [data-a=arch]')].length, inGrid: !!v.closest('#grid'),
         sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
     case("My vault is first, a row of its own above the shoots", (not q["inGrid"]) and q["alone"] and q["shoots"] == 3, q)
-    case("it reads My vault / Every photo and video from all your shoots, in one place · 27 photos, with one button, Open my vault, and no Archive",
-         q["name"] == "My vault" and q["small"] == "Every photo and video from all your shoots, in one place · 27 photos" and q["buttons"] == ["Open my vault"] and q["menus"] == 3, q)
+    case("it reads Your library / Every photo and clip from every shoot, plus anything you add · 27 photos, with one button, Open my library, and no Archive (v36)",
+         q["name"] == "Your library" and q["small"] == "Every photo and clip from every shoot, plus anything you add · 27 photos" and q["buttons"] == ["Open my library"] and q["menus"] == 3, q)
     case("it is a cream row now, not the dark card", q["bg"] == "rgb(245, 243, 239)", q["bg"])
     case("the title on the screen: Your post kits", q["h1"].replace("\n", " ") == "Your post kits", q["h1"])
     c.js("(() => { const f = document.getElementById('find'); f.value = 'zzz no such shoot'; f.dispatchEvent(new Event('input')); })()")
@@ -536,9 +536,8 @@ def check_browser_list(c, s):
     c.js("(() => { const f = document.getElementById('find'); f.value = ''; f.dispatchEvent(new Event('input')); })()")
     case("still no vault on the disk: looking at the list made nothing", s.vault() is None)
     c.click("#vGo")
-    c.wait_for("location.pathname.indexOf('Post%20kit.html') > 0 && document.readyState === 'complete' && !!document.getElementById('inv')", 20)
-    case("Open my vault makes the vault and lands on its page", s.vault() is not None and len(s.vaults()) == 1 and c.js("decodeURIComponent(location.pathname)") == "/content/My vault/Post kit.html"
-         and c.js("document.querySelector('h1').innerText") == "My vault.", c.js("location.href"))
+    c.wait_for("location.pathname === '/library' && document.readyState === 'complete'", 20)
+    case("Open my library makes the vault (the library's store) and lands on Your library (v36)", s.vault() is not None and len(s.vaults()) == 1 and c.js("location.pathname") == "/library", c.js("location.href"))
     case("no error on the way", not c.errors, c.errors[:3])
 
 
@@ -589,7 +588,7 @@ def check_browser_vault(c, s):
     c.click(".crumbs a[href='/make-posts#kits']")
     c.wait_for("location.pathname === '/make-posts' && !document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
     q = c.js("({small: document.querySelector('#vSmall').textContent, n: document.querySelectorAll('#grid .kit').length})")
-    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and video from all your shoots, in one place · \d+ photos", q["small"]) and q["n"] == 3, q)
+    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and clip from every shoot, plus anything you add · \d+ photos", q["small"]) and q["n"] == 3, q)
     case("no error on any of these pages", not c.errors, c.errors[:3])
 
 
@@ -612,6 +611,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / "home").mkdir(exist_ok=True)
     s = World(work, a.port)
+    s.env["STUDIO_VAULT_EVERY_FOR_TESTS"] = "1"      # v36: the vault's own post kit page leads to the library; this test still drives the v29 page
     os.environ.update(STUDIO_HOME=str(s.studio), STUDIO_NO_WINDOWS_FOR_TESTS="1", HOME=str(work / "home"))
     try:
         s.fake(s.target, "Fake beach", 8)

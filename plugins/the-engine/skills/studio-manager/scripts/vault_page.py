@@ -103,6 +103,7 @@ SCRIPT = r"""
 (function(){
 const live = location.protocol.indexOf('http') === 0;
 const W = JSON.parse(document.getElementById('vault-words').textContent);
+if (live && W.to_library) { location.replace('/library'); return; }   // v36: My vault is Your library
 const went = document.getElementById('invWent');
 function say(t){ if (went) went.textContent = t || ''; }
 function post(path){
@@ -213,7 +214,13 @@ def ask_html():
 
 def page_words():
     keys = ("picking", "not_running", "didnt_work")
-    return json.dumps({k: OUR_WORDS[k] for k in keys}, ensure_ascii=True).replace("<", "\\u003c")
+    w = {k: OUR_WORDS[k] for k in keys}
+    # v36 section 13 (Nicole): "The 'My vault' post kit page ... and its 'Your reels' bar go away." The page is built by
+    # kit.py (another lane's file); its only script of ours is this one, so the page sends them on to Your library as it
+    # opens (the server-side way is asked of kit.py's lane). STUDIO_VAULT_EVERY_FOR_TESTS keeps the v29 page for the
+    # tests that still drive it.
+    w["to_library"] = not os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS")
+    return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 
 
 def page_address(vault_kit):
