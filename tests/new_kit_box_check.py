@@ -64,6 +64,22 @@ A, B = v28.A, v28.B
 BOX = SCRIPTS / "new_kit_box.py"
 
 
+
+def hers_v36():
+    """Her v36 pack (Dec 1), when it is beside the project: the practice copies of the scripts the words live in, and
+    her notes, as one text (data only, never run). Empty when it is not there."""
+    out = []
+    for r in (ROOT / "reference-private", ROOT.parent / "hf-tools" / "reference-private"):
+        for d in sorted(r.glob("nicole-handoff-v36-*/*/")):
+            for f in list((d / "Changed files (practice copy)" / "skills" / "studio-manager" / "scripts").glob("*.py")) + list(d.glob("*notes*.md")):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+            if out:
+                return "\n".join(out)
+    return ""
+
 def skip(line):
     print("SKIP  " + line, flush=True)
 
@@ -572,7 +588,7 @@ def check_chat(w, src):
     r2 = run("add", vault_kit.name, str(w.work / "For the vault" / "fashion 4.jpg"), str(src / "clip one.mov"))
     case("... added again: nothing a second time (safe twice)", r2.returncode == 0 and "already in your vault" in r2.stdout and names(vault_kit / "Photos") == [], r2.stdout[-300:])
     code, d = post(w, "/box-open", {"mode": "add", "kit": vault_kit.name})
-    case("... and the box opened on the vault from a page says so in the vault's words", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my vault", d)
+    case("... and the box opened on the vault from a page says so in the library's words (v36)", code == 200 and d.get("mode") == "vault" and d.get("go") == "Add to my library", d)
     r = run("job", "../../etc")
     case("... a tray id that is not one is refused", r.returncode == 2, r.stdout[-100:])
 
@@ -590,7 +606,9 @@ def check_instructions(w):
          and all(B.WORDS[k] in photos for k in ("drop", "choose_photos", "choose_folder", "kit_tip", "name_tiny", "kit_go", "bringing", "to_single"))
          and B.OUR_WORDS["need_photo"] in photos and B.OUR_WORDS["taken"].replace("{name}", "<name>") in photos)
     case("... and every command it names is one new_kit_box.py has", all(f'`python3 <scripts>/new_kit_box.py {c}' in photos and f'add_parser("{c}"' in code for c in ("add", "new", "single", "finish")))
-    case("photos-in.md has Single posts, in her words, and says it is one standing post kit", "**Single posts (Nicole's v35" in photos and B.WORDS["single_lede"] in photos
+    case("photos-in.md has Single posts, in her words (the v36 box: the two steps, the two ways), and says it is one standing post kit",
+         "**Single posts (Nicole's v35" in photos and "1 · What do you want to make?" in photos and "2 · Add your photos and videos" in photos
+         and "**Drag in your own**" in photos and "**Choose from your library**" in photos
          and all(B.WORDS["m_" + k] in photos for k in B.SINGLE_KINDS) and "ONE standing post kit" in photos and "`python3 <scripts>/single_posts.py list`" in photos
          and B.WORDS["to_kit"] in photos and "/single-posts" in photos)
     case("... and keeps the way to a single post made before v35", "**The single posts made before Dec 1" in photos and "one_video.py list" in photos)
@@ -745,8 +763,8 @@ def check_old_single(w, src):
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     case("... its rename changes the name in its own record and nothing else", code == 200 and d.get("ok") and rec(kit).get("name") == "Announcement video"
          and all(k.startswith(".kit/kit.") for k in changed) and kit.is_dir(), changed)
-    case("the row on the post kits page: her line with the count, up to three covers, the page", s["row"]["small"] == "When you just want to make one post, not a whole post kit · 6 posts"
-         and s["row"]["button"] == "+ Single post" and len(s["row"]["covers"]) == 3 and s["row"]["page"] == "/single-posts", s["row"])
+    case("the row on the post kits page: her line with the count, up to three covers, the page (v36: + New single post)", s["row"]["small"] == "When you just want to make one post, not a whole post kit · 6 posts"
+         and s["row"]["button"] == "+ New single post" and len(s["row"]["covers"]) == 3 and s["row"]["page"] == "/single-posts", s["row"])
 
 
 def check_talking(w, src):
@@ -795,6 +813,7 @@ def check_words(w):
     update = (pack.parent.parent / "UPDATE-v35.md").read_text(encoding="utf-8")
     plain = lambda t: re.sub(r"\s+", " ", t)      # noqa: E731
     hers_p, upd_p = plain(hers), plain(update)
+    v36_p = plain(hers_v36())                      # v36 (Dec 1): the Single posts page's new lines and the box's single mode are in her practice files
     ours = dict(new_kit_box.WORDS)
     ours.update({"sp_" + k: v for k, v in single_posts.WORDS.items()})
     # hers, put together by her page's script rather than written whole: checked by their parts
@@ -805,7 +824,7 @@ def check_words(w):
     missing = []
     for k, v in ours.items():
         look = built.get(k, v)
-        if plain(look) not in hers_p and plain(look) not in upd_p and plain(look.replace("<em>", "").replace("</em>", "")) not in upd_p:
+        if plain(look) not in hers_p and plain(look) not in upd_p and plain(look.replace("<em>", "").replace("</em>", "")) not in upd_p and plain(look) not in v36_p:
             missing.append(k)
     case("every one of her lines in the two boxes and on the Single posts page is hers, whole (her mock-up and her notes)", not missing, missing)
 

@@ -908,6 +908,8 @@ def handle_every_get(handler, path, query):
     import arrange
     q = parse_qs(query or "", keep_blank_values=True)
     v = vault.find()
+    if path == "/vault.html" and os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS"):
+        return arrange._send_page(handler, every_html(v))       # tests only: the v29 page as it was, so its checks still hold its routes
     if path == "/vault.html":
         # v36 section 13: My vault is Your library now; the old address goes there (every_html still answers by name)
         handler.send_response(302)

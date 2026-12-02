@@ -162,13 +162,13 @@ OUR_WORDS = {
     "add_picking": "Pick the folder in the window that just opened…",  # while the folder window is up
     "photo_of": "A photo from {shoot}",                                 # a photo tile's name for a screen reader
     "tray_h": "From your library",                                      # the section on a single post's own page
-    "tray_p": "Every shoot, plus anything you added. Tick what you want, then Add to my post. Your library's own file is used: nothing is copied.",
-    "tray_go": "Add to my post",
-    "tray_adding": "Adding…",
+    "tray_p": "Every shoot, plus anything you added. Tick what you want, then Add to my post. Your library's own file is used: nothing is copied.",   # under the section's heading: what it is and that a link, not a copy, goes in
+    "tray_go": "Add to my post",                                        # the section's one button (her Add to my post, kept as the button's name)
+    "tray_adding": "Adding…",                                           # on the button while the link is made
     "tray_added_photos": "In. It's at the end of your photos above.",   # the designer took them with no reload
     "tray_added": "In. Your post is opening again with it…",            # the reel page opens again in place
     "tray_clips": "Clips", "tray_photos": "Photos",                     # the section's name when a page has both
-    "tray_none": "Nothing in your library yet.",
+    "tray_none": "Nothing in your library yet.",                      # the section with an empty library
     "busy": "Something is being added right now. Try again in a moment.",   # the box's lock is held
     "for_talking": "Choose the video you'll talk in (and any photos to go with it), then press Make a single post with these.",   # /library?for=talking
     "back": "Back",                                                     # ← Back on the two windows
@@ -579,7 +579,7 @@ def add_to_post(kit_name, piece, ids):
             B._clear_tray(B.tray_dir(tray["id"]))
             return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}
         B._clear_tray(B.tray_dir(tray["id"]))
-    done = [m for m in run["moves"] if m.get("done")]
+    done = [m for m in run["moves"] if m.get("done") and not m.get("there")]       # "there": the same bytes were in already, nothing added
     nums = SP._numbers(kit, [m["dst"] for m in done if m["into"] == "Photos"])
     clip_ids = [i for m in done if m["into"] != "Photos" for i in (m.get("lib") or []) if i.startswith("c:")]
     words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)

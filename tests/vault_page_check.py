@@ -205,7 +205,8 @@ def check_list_page(s):
     case("the Step 3 of your workflow eyebrow is gone, from the page and from the words", "of your workflow" not in page and "Make posts <em>from a shoot" not in page)
     case("What's a post kit? stays, as a link that opens her two sentences (v35)", "What's a post kit?" in html_mod.unescape(body) and "One place for everything you'll post from a shoot." in html_mod.unescape(body)
          and "id='what' hidden" in body)
-    case("the vault's row sits between the search box and the shoots", re.search(r"id='find'.*id='vault'.*id='grid'", body, re.S) is not None)
+    # v36 (Dec 1): Your library and Single posts are two cards above the kits; the search and the count sit under them
+    case("the library's card sits above the search box and the shoots (v36)", re.search(r"id='vault'.*id='single'.*id='find'.*id='grid'", body, re.S) is not None)
     code, j, _ = s.http("GET", "/home-data")
     v = (j or {}).get("vault") or {}
     case("the list's data carries the vault's card: every post kit's photos counted (8 + 9 + 10), not made yet, three shoots' pictures by folder name",
@@ -236,15 +237,15 @@ def check_open_guard(s):
 
 def open_by_request(s):
     code, j = s.post("/vault-open")
-    case("the press makes the vault and answers its page's address (a path of this server, never a folder)",
-         code == 200 and j.get("ok") and j.get("made") is True and j.get("url") == s.vault_page(), j)
+    case("the press makes the vault and answers the library's address (v36: /library, a path of this server, never a folder)",
+         code == 200 and j.get("ok") and j.get("made") is True and j.get("url") == "/library", j)
 
 
 def check_made_once(s):
     group("the vault is made once")
     case("there is one vault, a real folder in Your Content with its mark", len(s.vaults()) == 1 and s.vault().name == "My vault")
     code, j = s.post("/vault-open")
-    case("a second press makes no second vault and answers the same page", code == 200 and j.get("ok") and j.get("made") is False and j.get("url") == s.vault_page() and len(s.vaults()) == 1, j)
+    case("a second press makes no second vault and answers the same page", code == 200 and j.get("ok") and j.get("made") is False and j.get("url") == "/library" and len(s.vaults()) == 1, j)
     case("its list holds every post kit's photos (27), and none was copied", len(s.rows()) == 27 and not list((s.vault() / "Photos").iterdir()))
     code, j, _ = s.http("GET", "/home-data")
     case("the card now counts the vault's own list (27), made", j["vault"]["photos"] == 27 and j["vault"]["made"] is True, j["vault"])

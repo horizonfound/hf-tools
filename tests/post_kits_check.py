@@ -49,6 +49,22 @@ TODAY = "2026-12-01"
 MAC = sys.platform == "darwin"
 
 
+
+def hers_v36():
+    """Her v36 pack (Dec 1), when it is beside the project: the practice copies of the scripts the words live in, and
+    her notes, as one text (data only, never run). Empty when it is not there."""
+    out = []
+    for r in (ROOT / "reference-private", ROOT.parent / "hf-tools" / "reference-private"):
+        for d in sorted(r.glob("nicole-handoff-v36-*/*/")):
+            for f in list((d / "Changed files (practice copy)" / "skills" / "studio-manager" / "scripts").glob("*.py")) + list(d.glob("*notes*.md")):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+            if out:
+                return "\n".join(out)
+    return ""
+
 def skip(line):
     print("SKIP  " + line, flush=True)
 
@@ -469,6 +485,7 @@ def check_words(pk):
         return shown
     hers = html_mod.unescape(mock.read_text(encoding="utf-8"))
     hers_flat = re.sub(r"\s+", " ", hers)
+    v36_flat = re.sub(r"\s+", " ", re.sub(r"</?em>", "", hers_v36()))
     notes = None
     for f in mock.parent.parent.glob("UPDATE-v35.md"):
         notes = re.sub(r"\s+", " ", f.read_text(encoding="utf-8"))
@@ -478,9 +495,9 @@ def check_words(pk):
             p = re.sub(r"\s+", " ", piece).strip(" ()")
             if p in ("photo", "photos", "reel", "reels", "carousel", "carousels", "story", "stories", "talking reel", "talking reels", "posts", "←"):
                 continue
-            if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes):
+            if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes) and p not in v36_flat:
                 missing.append((k, p))
-    case("every line of hers on the page is in her mock-up or her notes, word for word", not missing, missing[:4])
+    case("every line of hers on the page is in her mock-up, her notes or her v36 practice file, word for word", not missing, missing[:4])
     for word in ("3 reels", "2 carousels", "5 stories", "1 talking reel", "1 story"):
         if word not in hers_flat:
             missing.append(word)
