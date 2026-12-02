@@ -986,17 +986,20 @@ def smiles_again(kit):
                 hits.setdefault(str(home[0]), set()).add(str(home[1]))
     total = 0
     for hk, nums in hits.items():
-        def change(photos, nums=nums):
-            for k in nums:
+        added = []
+        def change(photos, nums=nums, added=added):
+            added[:] = []                       # counted inside the lock, from the record as it is: a photo that already
+            for k in nums:                      # says smiling is not counted, so a second run says "0 photos"
                 e = photos.get(k)
                 if e and isinstance(e.get("tags"), list) and e.get("tags_at") and SMILE_TAG not in e["tags"]:
                     e["tags"].insert(0, SMILE_TAG)
+                    added.append(k)
         try:
             update(hk, change)
         except (OSError, arrange.Busy):
             lines.append(f"{Path(hk).name}: busy or away; its photos are tried next time")
             continue
-        total += len(nums)
+        total += len(added)
     lines.append(f"Done: {total:,} photos tagged smiling.")
     return 0, lines
 
