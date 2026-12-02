@@ -336,6 +336,8 @@ def _entry(e):
         out["tags_at"] = e["tags_at"]
         if e.get("unread") is True:
             out["unread"] = True
+        if isinstance(e.get("smiles_at"), str) and e["smiles_at"]:
+            out["smiles_at"] = e["smiles_at"]       # v36: the Mac's smile check has looked at this photo
     if isinstance(e.get("words"), str) and e["words"].strip():
         out["words"] = e["words"]
         out["words_by"] = str(e.get("words_by") or "assistant")
@@ -472,7 +474,8 @@ def survey(kit):
     kit = Path(kit)
     rec = _kit().load_rec(kit)
     stores = {}
-    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": []}
+    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": [], "smile_only": set()}
+    smile_here = here()
     for row in arrange.sheet_rows(kit):
         home = _home(kit, row)
         if home is None:
@@ -497,7 +500,13 @@ def survey(kit):
             continue
         out["total"] += 1
         if e and e.get("key") == key and e.get("tags_at"):
-            out["done"] += 1
+            if not smile_here or e.get("smiles_at") or e.get("unread"):
+                out["done"] += 1
+            else:
+                # tagged before v36 (no smile check then): still to be read for smiles, by the library's own job,
+                # with no chat (her section 8; her own 296 vault photos were all tagged in version 12)
+                out["need"].append((row, src, key, hk, num))
+                out["smile_only"].add((str(hk), num))
         else:
             out["need"].append((row, src, key, hk, num))
         if e and e.get("words"):
@@ -648,6 +657,7 @@ def run_job(kit):
         except ValueError:
             pause = 0.0
         need = s["need"]
+        smile_only = s["smile_only"]
         for i in range(0, len(need), BATCH):
             batch = need[i:i + BATCH]
             look, results = [], {}
@@ -663,21 +673,30 @@ def run_job(kit):
                 except OSError:
                     copy = None
                 if copy is None:
-                    results[j] = None               # no picture of this photo can be made: looked at, nothing read
+                    # no picture of this photo can be made: looked at, nothing read; a photo tagged before v36 keeps
+                    # its tags (never written over with nothing) and is tried for smiles next time
+                    results[j] = "later" if (str(_hk), _num) in smile_only else None
                 else:
                     look.append((j, copy, src.name))
+            smiled = {}
             if look:
-                got = classify([(p, name) for _j, p, name in look])
+                fresh = [x for x in look if (str(batch[x[0]][3]), batch[x[0]][4]) not in smile_only]
+                got = classify([(p, name) for _j, p, name in fresh])
                 if got is None:                     # the classifier did not answer: record nothing for these
                     _job_write(kit, state="stopped", done=done, total=total)
                     return 1
                 # v36 section 8: the Mac's smile check beside the classifier; no answer from it only leaves the
-                # tag off (the classifier's tags are still recorded, as before v36)
+                # tag off (the classifier's tags are still recorded, as before v36, and the photo is looked at for
+                # smiles again next time: no smiles_at)
                 sm = smiles([(p, name) for _j, p, name in look])
                 if sm is not None:
-                    got = [with_smiles(t, n) for t, n in zip(got, sm)]
-                for (j, _p, _name), tags in zip(look, got):
-                    results[j] = tags
+                    smiled = {j: n for (j, _p, _name), n in zip(look, sm)}
+                for (j, _p, _name), tags in zip(fresh, got):
+                    results[j] = with_smiles(tags, smiled.get(j))
+                for j, _p, _name in look:
+                    if (str(batch[j][3]), batch[j][4]) in smile_only:
+                        # tagged before v36: only the smile check, its tags kept as they are; no answer: tried next time
+                        results[j] = ("smile", smiled[j]) if j in smiled else "later"
             by_home = {}
             for j, (row, _src, key, hk, num) in enumerate(batch):
                 if results.get(j, "later") == "later":
@@ -685,11 +704,21 @@ def run_job(kit):
                 by_home.setdefault(str(hk), (hk, []))[1].append((num, key, results[j]))
             at = now_iso()
             for hk, found in by_home.values():
-                def change(photos, found=found):
+                def change(photos, found=found, smiled_now=bool(smiled)):
                     for num, key, tags in found:
                         e = dict(photos.get(num) or {})
+                        if isinstance(tags, tuple):         # ("smile", n): the smile check only, on its own tags
+                            n = tags[1]
+                            if isinstance(n, int) and n > 0 and isinstance(e.get("tags"), list) and SMILE_TAG not in e["tags"]:
+                                e["tags"] = [SMILE_TAG] + e["tags"]
+                            e["smiles_at"] = at
+                            photos[num] = e
+                            continue
                         e.update(key=key, tags=tags or [], tags_by="mac", tags_at=at)
                         e.pop("unread", None)
+                        e.pop("smiles_at", None)
+                        if smiled_now:
+                            e["smiles_at"] = at
                         if tags is None:
                             e["unread"] = True
                         photos[num] = e
@@ -974,7 +1003,7 @@ def smiles_again(kit):
         if p.is_file():
             todo.append((home, p, src.name))
     lines = [f"{len(todo):,} photos to look at"]
-    hits = {}
+    hits, looked = {}, {}
     for i in range(0, len(todo), SMILE_BATCH):
         part = todo[i:i + SMILE_BATCH]
         got = smiles([(p, name) for _h, p, name in part])
@@ -982,18 +1011,27 @@ def smiles_again(kit):
             lines.append("This computer didn't answer; stopped part way. Run it again.")
             return 1, lines
         for (home, _p, _n), n in zip(part, got):
+            if isinstance(n, int) and n >= 0:
+                looked.setdefault(str(home[0]), set()).add(str(home[1]))
             if isinstance(n, int) and n > 0:
                 hits.setdefault(str(home[0]), set()).add(str(home[1]))
     total = 0
-    for hk, nums in hits.items():
+    at = now_iso()
+    for hk in sorted(set(hits) | set(looked)):
+        nums = hits.get(hk, set())
+        seen = looked.get(hk, set())
         added = []
-        def change(photos, nums=nums, added=added):
+        def change(photos, nums=nums, seen=seen, added=added):
             added[:] = []                       # counted inside the lock, from the record as it is: a photo that already
             for k in nums:                      # says smiling is not counted, so a second run says "0 photos"
                 e = photos.get(k)
                 if e and isinstance(e.get("tags"), list) and e.get("tags_at") and SMILE_TAG not in e["tags"]:
                     e["tags"].insert(0, SMILE_TAG)
                     added.append(k)
+            for k in seen:                      # looked at for smiles: the library's own job need not look again
+                e = photos.get(k)
+                if e and e.get("tags_at") and not e.get("smiles_at"):
+                    e["smiles_at"] = at
         try:
             update(hk, change)
         except (OSError, arrange.Busy):

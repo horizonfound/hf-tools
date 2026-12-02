@@ -372,6 +372,11 @@ def check_browser(c, s, d):
     c.open(s.url("/library"))
     c.wait_for("!!document.querySelector('#grid .t')", 30)
     case("the library page opens with its tiles", c.count("#grid .t") > 0)
+    size = c.js("(() => { const g = document.getElementById('grid'); const t = g.querySelector('.t'); const b = t.querySelector('b');"
+                " return [getComputedStyle(g).gridTemplateColumns.split(' ').length, Math.round(t.getBoundingClientRect().width),"
+                " getComputedStyle(b).webkitLineClamp, getComputedStyle(t.querySelector('small') || b).whiteSpace]; })()")
+    case("her small tiles (section 9 and 13, half the size): at 1100 px wide 10 or more across, each under 110 px, the name on two lines at most",
+         size and size[0] >= 10 and size[1] <= 110 and str(size[2]) == "2", size)
     case("the tabs carry her words with the counts", c.text("#tClips").startswith("Clips") and c.text("#tPhotos").startswith("Photos"), (c.text("#tClips"), c.text("#tPhotos")))
     c.js("(() => { const q = document.getElementById('q'); q.value = 'laugh'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
     c.wait_for("document.querySelectorAll('#grid .t').length === 1", 10)

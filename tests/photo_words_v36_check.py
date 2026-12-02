@@ -33,6 +33,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -170,6 +171,39 @@ print(pw.update(Path(%r), change))""" % str(s.kit(B)), env=s.quick)
         case("`photo_words.py smiles \"My vault\"`: Other farm's own file gets the smiling tags; the vault keeps no file of tags", code == 0 and "Done:" in out
              and wb.get(s.n(B, "beach-003.jpg"), {}).get("tags") == ["smiling", "sand"] and not (v / ".kit" / "photo-words.json").exists(), (out[-200:], wb.get(s.n(B, "beach-003.jpg"))))
         case("... with Other farm's version before kept", (s.kit(B) / ".kit" / "photo-words.prev.json").read_bytes() == raw_b3)
+
+        group("a kit tagged in version 12 (no smile check then): the job reads it for smiles by itself, no chat")
+        code, out = s.py("""
+import photo_words as pw
+from pathlib import Path
+def change(photos):
+    for e in photos.values():
+        if "smiling" in e.get("tags", []): e["tags"].remove("smiling")
+        e.pop("smiles_at", None)
+print(pw.update(Path(%r), change))""" % str(s.kit(B)), env=s.quick)
+        # the classifier would say something else now ("zz"): the job must NOT ask it again for these, only for smiles
+        v13 = {k: {"tags": ["zz"], "smiles": (v.get("smiles", 0) if isinstance(v, dict) else 0)} for k, v in LATER.items()}
+        v13_env = dict(s.quick, PHOTO_WORDS_PRETEND=s.file("v13-tags.json", v13))
+        code, out = s.py("import json, photo_words as pw; from pathlib import Path; x = pw.survey(Path(%r)); print(json.dumps([x['done'], x['total'], len(x['need']), len(x['smile_only'])]))" % str(s.kit(B)), env=v13_env)
+        case("tagged before v36 counts as still to be read (so the page says it is still reading, never a bare 'Nothing matches')",
+             out.splitlines()[-1:] == ["[0, 9, 9, 9]"], out[-300:])
+        code, out = s.py("import json, photo_words as pw; from pathlib import Path; print(pw.opened(Path(%r)))" % str(s.kit(B)), env=v13_env)
+        case("opening it (the library's own trigger) starts the job by itself", out.splitlines()[-1:] == ["True"], out[-300:])
+        end = time.time() + 120
+        while time.time() < end:
+            wb = s.words(B)
+            if all(e.get("smiles_at") for e in wb.values()) and len(wb) == 9:
+                break
+            time.sleep(1)
+        wb = s.words(B)
+        case("the job adds \"smiling\" where the Mac sees a smile now, keeps every tag as it was (the classifier not asked again), and notes the look",
+             wb.get(s.n(B, "beach-003.jpg"), {}).get("tags") == ["smiling", "sand"] and wb.get(s.n(B, "beach-002.jpg"), {}).get("tags") == ["smiling", "ring", "jewelry"]
+             and wb.get(s.n(B, "beach-001.jpg"), {}).get("tags") == ["outdoor", "beach"] and not any("zz" in (e.get("tags") or []) for e in wb.values())
+             and all(e.get("smiles_at") for e in wb.values()), {k: e.get("tags") for k, e in wb.items()})
+        code, out = s.py("import json, photo_words as pw; from pathlib import Path; x = pw.survey(Path(%r)); print(json.dumps([x['done'], x['total'], len(x['need'])]))" % str(s.kit(B)), env=v13_env)
+        raw_b4 = s.store(B).read_bytes()
+        code2, out2 = s.cmd("photo_words.py", "tag", B, env=v13_env)
+        case("then every photo is read, and a run again writes nothing", out.splitlines()[-1:] == ["[9, 9, 0]"] and s.store(B).read_bytes() == raw_b4, (out[-200:], out2[-200:]))
 
         group("her rule: a smile word also finds \"smiling\"")
         code, out = s.py("""

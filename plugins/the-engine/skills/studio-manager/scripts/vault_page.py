@@ -468,6 +468,7 @@ EVERY_OUR_WORDS = {
 }
 
 # Her style lines for this page (pages/vault-preview.html), in the look's own names, without her dead tray and
+# (v36 section 9 and 13, her practice copy: the tiles half the size, names on two lines at most, the shoot on one)
 # "Used" badge; ours after them (the add row, the line a press answers with, the fold of what was taken out).
 EVERY_CSS = r"""
 .tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:1rem 0 .6rem}
@@ -480,17 +481,17 @@ EVERY_CSS = r"""
 #chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{font:600 12.5px/1 var(--sans);padding:8px 12px;border-radius:999px;border:1.5px solid var(--line);background:none;color:var(--ink-2);cursor:pointer;max-width:100%;overflow-wrap:anywhere}
 .chip.on{border-color:var(--coral);color:var(--coral-2);background:var(--coral-l)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:.8rem 0 2rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:8px;padding:.8rem 0 2rem}
 .t{position:relative;border:0;padding:0;background:none;text-align:left;cursor:pointer;font:inherit;color:inherit;min-width:0}
-.t .im{position:relative;aspect-ratio:9/16;border-radius:12px;overflow:hidden;background:var(--sand-l)}
+.t .im{position:relative;aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--sand-l)}
 .t.ph .im{aspect-ratio:4/5}
 .t img{width:100%;height:100%;object-fit:cover;display:block}
-.t .len{position:absolute;right:6px;bottom:6px;font:600 11px/1 var(--sans);color:#fff;background:rgba(20,22,30,.6);padding:4px 6px;border-radius:6px}
+.t .len{position:absolute;right:4px;bottom:4px;font:600 9px/1 var(--sans);color:#fff;background:rgba(20,22,30,.6);padding:3px 4px;border-radius:4px}
 .t .len::before{content:'\25B6  ';font-size:9px}
 .t.vaway img{opacity:.45}
 .t .atl{position:absolute;left:6px;right:6px;bottom:6px;font:600 11px/1.25 var(--sans);color:#fff;background:rgba(20,22,30,.72);padding:3px 6px;border-radius:6px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.t b{display:block;margin-top:6px;font:500 13px/1.3 var(--sans);overflow-wrap:anywhere}
-.t small{display:block;color:var(--ink-2);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+.t b{display:block;margin-top:4px;font:500 11px/1.25 var(--sans);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.t small{display:block;color:var(--ink-2);font-size:10px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t:focus-visible .im{box-shadow:0 0 0 3px var(--coral)}
 h3.month{grid-column:1/-1;margin:.8rem 0 0;font:600 13px/1.3 var(--sans);color:var(--ink-2)}
 .grid .empty{grid-column:1/-1}
