@@ -59,6 +59,7 @@ TODAY = v28.TODAY
 A, B = v28.A, v28.B
 TITLES = {"reel": "Create a reel", "carousel": "Create a carousel", "stories": "Create your stories", "captions": "Write your captions"}
 ACCENT = {"reel": "reel", "carousel": "carousel", "stories": "stories", "captions": "captions"}
+SUB = "Start something new, or pick a post kit."   # v36 section 16 (Nicole, Dec 1): the line under the title
 
 
 def skip(line):
@@ -632,7 +633,7 @@ def check_empty(c, w):
         c.open(w.url("/home"))
         ready(c)
         c.click("#tiles .tl[data-make=reel]")
-        c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent.startsWith('Start')", 15)
+        c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent.startsWith('Start with a shoot')", 15)   # (v36: the other line starts with 'Start' too)
         s = box_state(c)
     case("no post kits yet: only + Build a new post kit (and, in Create a reel since v33, Just one video under it), and \"Start with a shoot: pick the folder with your finished photos.\"",
          s["sub"] == "Start with a shoot: pick the folder with your finished photos." and not s["lab"] and not s["rows"] and not s["find"]

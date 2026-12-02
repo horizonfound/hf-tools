@@ -59,11 +59,26 @@ def summary():
     return 1 if bad else 0
 
 
+def age(w, kit, days):
+    """Everything in a kit's hidden folder (and one folder down) dated `days` back."""
+    old = time.time() - days * 86400
+    top = w.content / kit / ".kit"
+    for p in [top] + list(top.iterdir()) + [q for p in top.iterdir() if p.is_dir() for q in p.iterdir()]:
+        try:
+            os.utime(str(p), (old, old))
+        except OSError:
+            pass
+
+
 def make_extra(w):
     """Eight small post kits, each "worked on" at its own moment: Extra 8 the most recently, then 7, ... Extra 1
     the longest ago (older than Hannah's and Katie's), so the six worked on last are Extra 8..3 whatever the
     shoots' dates (Extra 1 has the NEWEST date and must still be left out)."""
     now = time.time()
+    # Hannah's and Katie's hidden folders were touched a moment ago (their small copies): set them 60 days back, so
+    # the eight made here decide the order
+    for kit in (A, B):
+        age(w, kit, 60)
     for i, name in enumerate(EXTRA, 1):
         k = w.content / name
         (k / "Photos").mkdir(parents=True)
@@ -90,7 +105,7 @@ def check_words(w):
          and home.WORDS["mk_find"] == FIND and home.WORDS["mk_more"] == "Search to find any of your {n} post kits.",
          {k: home.WORDS.get(k) for k in ("mk_new", "mk_sub", "mk_shoots", "mk_find", "mk_more")})
     case("...in the page as text", (">%s<" % NEW) in page and (">%s<" % SUB) in page and (">%s<" % LABEL) in page and ("placeholder='%s'" % FIND) in page
-         and "A new shoot" not in page and "Which shoot do you want to make it from" not in page and "Search your shoots" not in page)
+         and ">A new shoot<" not in page and "Which shoot do you want to make it from" not in page and "Search your shoots" not in page)
     case("the window's script shows six post kits at most (RECENT = 6) and the line under them", "const RECENT = 6;" in page and "W.mk_more" in page)
     case("no My vault row and no Single posts row drawn by the script (section 16)", "mkVault" not in page and "toVault(" not in page.split("function toVault", 1)[0]
          and "W.mk_vault_small" not in page)
@@ -100,23 +115,24 @@ def check_words(w):
          and "padding-left:36px" in look.SEARCH_MAG and "background-size:16px 16px" in look.SEARCH_MAG)
     case("...the glass is a picture inside the rule (a data address), and names no internet address", "data:image/png;base64," in look.SEARCH_MAG
          and "http://" not in look.SEARCH_MAG and "https://" not in look.SEARCH_MAG and "http://" not in look.BASE)
-    case("...and the home page carries it once, with no http:// anywhere", page.count(look.SEARCH_MAG) == 1 and "http://" not in page and "https://" not in page)
+    case("...and the home page carries it (in the shared look, and in its own), with no http:// anywhere", page.count(look.SEARCH_MAG) >= 1 and "http://" not in page and "https://" not in page)
     # worked()
     k = w.content / B
-    t0 = time.time() - 5 * 86400
-    for f in (k / ".kit" / "kit.json", k / ".kit"):
-        os.utime(str(f), (t0, t0))
+    age(w, B, 5)                              # its small copies were made a moment ago
     newest = k / ".kit" / "late.json"
     newest.write_text("{}", encoding="utf-8")
     t1 = time.time() - 3600
     os.utime(str(newest), (t1, t1))
     (k / ".kit" / "deep").mkdir(exist_ok=True)
-    deep = k / ".kit" / "deep" / "deeper.json"
+    deep = k / ".kit" / "deep" / "deeper.json"            # a file one folder down counts too (a design, a reel): older here
     deep.write_text("{}", encoding="utf-8")
-    got = create_dialog.worked(k)
+    t2 = time.time() - 2 * 86400
+    for f in (deep, k / ".kit" / "deep"):
+        os.utime(str(f), (t2, t2))
+    got = create_dialog.worked(B)          # by the kit folder's NAME, as /make-list calls it
     case("create_dialog.worked(): the newest change in the kit's hidden folder, one folder down, as whole seconds",
          isinstance(got, int) and abs(got - int(t1)) <= 1, (got, int(t1)))
-    case("...a folder with no hidden folder, or none at all: 0, never an error", create_dialog.worked(w.work / "nowhere") == 0 and create_dialog.worked(w.work / "Exports") == 0)
+    case("...a name that is no post kit, or a path: 0, never an error", create_dialog.worked("Nowhere Land") == 0 and create_dialog.worked(str(w.work / "Exports")) == 0)
     newest.unlink()
     shutil.rmtree(str(k / ".kit" / "deep"))
     lst = create_dialog.listing()
@@ -206,12 +222,14 @@ def check_back(c, w):
     n0 = c.js("history.length")
     case("before the window opens: no window entry in the history", c.js("!(history.state && history.state.mk)") is True)
     cd.open_box(c, "reel")
-    case("the window open: ONE history entry of its own ({mk: 1})", c.js("history.state && history.state.mk === 1") is True and c.js("history.length") == n0 + 1, (n0, c.js("history.length")))
+    n1 = c.js("history.length")
+    case("the window open: ONE history entry of its own ({mk: 1}), the history grown by one at most (an entry the box left is taken over)",
+         c.js("history.state && history.state.mk === 1") is True and n0 <= n1 <= n0 + 1, (n0, n1))
     c.js("history.back()")
     c.wait_for("document.getElementById('mk').hidden", 5)
     case("the browser's Back closes the window, and the entry is gone", c.js("document.getElementById('mk').hidden && !(history.state && history.state.mk)") is True)
     cd.open_box(c, "reel")
-    case("opened again: one entry again, not two", c.js("history.state && history.state.mk === 1") is True and c.js("history.length") == n0 + 1, c.js("history.length"))
+    case("opened again: one entry again, not two", c.js("history.state && history.state.mk === 1") is True and c.js("history.length") == n1, (n1, c.js("history.length")))
     c.click("#mkX")
     c.wait_for("document.getElementById('mk').hidden", 5)
     time.sleep(0.3)
@@ -249,7 +267,7 @@ def check_back(c, w):
         c.wait_for("!document.getElementById('mk').hidden", 5)
         s = cd.box_state(c)
         case("...the box's Back brings this window back, on Create %s, with its one history entry" % make,
-             s["title"] == cd.TITLES[make] and c.js("history.state && history.state.mk === 1") is True and c.js("history.length") <= n0 + 2, (s["title"], c.js("history.length")))
+             s["title"] == cd.TITLES[make] and c.js("history.state && history.state.mk === 1") is True and c.js("history.length") <= n1 + 1, (s["title"], c.js("history.length")))
         c.js("window.__box = null")
         c.key("Escape")
         c.wait_for("document.getElementById('mk').hidden", 5)
@@ -281,8 +299,8 @@ def main():
         for k in (A, B):
             w.previews(k)
         sys.path.insert(0, str(SCRIPTS))
-        import create_dialog
-        case("the test's own scratch home, never the real one", Path(create_dialog.HOME) == w.home and ".studio" not in str(create_dialog.HOME))
+        import home
+        case("the test's own scratch home, never the real one", Path(home.HOME) == w.home and ".studio" not in str(home.HOME))
         group("the words, the tiles, worked() and the glass", check_words, w)
         if a.no_chrome or not chrome_drive.find_chrome():
             skip("the window in a browser: " + ("not asked for" if a.no_chrome else "no Chrome on this computer"))

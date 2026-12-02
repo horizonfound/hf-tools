@@ -141,6 +141,7 @@ def check_browser(c, s):
          abs(m["w"] - 564) <= 1 and m["line"] < 560 and m["sw"] <= m["vw"] and m["hint"] == HINT, m)
     c.click("#grid .tile.mine")
     c.wait_for("!!document.getElementById('pick') && !document.getElementById('pick').hidden", 10)
+    c.wait_for("!!document.querySelector('#pick .rslot') && document.querySelector('#pick .rslot').textContent.trim().length > 0", 15)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
     case("a post's panel: the row holds Set a reminder to post alone; no Copy caption, Copy my hook, Open my words", row == ["Set a reminder to post"]
          and c.count("#pick .pw button[data-c]") == 0 and c.count("#pick .pwl") == 0, row)

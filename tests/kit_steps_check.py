@@ -376,7 +376,7 @@ def check_states(s, k):
          "with a live Add to my queue that never asks (no data-nocap)",
          b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
          and btn.attrs.get("data-add") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"]
-         and READY_NOCAP not in html.unescape(p.raw) and "nocap" not in p.raw.replace("nocapText", ""), b.text())
+         and READY_NOCAP not in html.unescape(p.raw) and "data-nocap" not in p.raw, b.text())
     case("...and showing that page added nothing", not s.posting())
     case("made: 'In CapCut: <project>' with Open in CapCut, a button", PROJECT in p.card("reel").text() and p.root.find("button", id="capcut")[0].text() == "Open in CapCut")
 

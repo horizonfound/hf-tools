@@ -1389,7 +1389,7 @@ h1{margin:0;font:600 clamp(32px,4.6vw,54px)/1.03 var(--sans);letter-spacing:-.03
 .gridbox{width:fit-content;max-width:100%;display:flex;flex-direction:column;gap:.3rem}   /* (a column, with the section's own .3rem gap: the room between her line and the grid stays as it was) */
 /* v36 section 19 (Nicole, Dec 1: "bring it back to the large size"): the grid is at least its earlier width, 564px, or the
    whole column on a narrow window, so it no longer follows the length of the hint line above it (which got shorter when
-   the caption words came off it). Dustin: a size, not a line of words, should set it. */
+   its last words came off it in v36). Dustin: a size, not a line of words, should set it. */
 .gridbox{min-width:min(564px,100%)}
 .gridbox>.grid,.gridbox>.pick{width:0;min-width:100%}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:1rem 0 .4rem;background:var(--paper);padding:4px;border-radius:18px;box-shadow:0 1px 0 var(--line)}
@@ -1660,7 +1660,7 @@ function openPick(id,again){
   if(seq!==PSEQ||PICK!==id)return;      // closed, or another post's panel opened, while this was on its way
   drawPick(x,P&&P.ok?P:{choices:[],cover:null,words:null},fresh)})}
 function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
- drawWords(el,x,P.words);
+ drawWords(el,x,P.words,(P.choices||[]).length>0);
  const ps=el.querySelector('.ps'),warn=el.querySelector('.warn'),was=ps.querySelector('.strip'),at=was?was.scrollLeft:0;ps.textContent='';warn.textContent='';
  const newStrip=()=>{const st=mkel('div','strip');ps.appendChild(st);return st};
  if(!C.length){newStrip().appendChild(mkel('p','empty',PW.cant));return}
@@ -1695,7 +1695,7 @@ function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
  if(fresh&&on&&on.offsetParent){const st=on.parentNode;st.scrollLeft=Math.max(0,on.offsetLeft-st.offsetLeft-(st.clientWidth-on.offsetWidth)/2)}else if(first)first.scrollLeft=at}
 // v36 section 4 (Nicole, Dec 1: no captions): the row under a post's heading holds the reminder button alone. It no
 // longer reads the post's words at all (the server's "words" is null), so no caption, hook or words link is drawn.
-function drawWords(el,x,W){const w=el.querySelector('.pw');w.textContent='';if(!x.folder)return;
+function drawWords(el,x,W,reach){const w=el.querySelector('.pw');w.textContent='';if(!x.folder||!reach)return;   // a kit that can't be reached right now: no row, as before v36
  // the "Set a reminder to post" button sits in this place in the row (remindButton(x) returns it, or null)
  const slot=mkel('span','rslot');slot.dataset.remindSlot=x.id;const rb=remindButton(x);if(rb)slot.appendChild(rb);
  w.appendChild(slot);wireRemind(el,x)}
