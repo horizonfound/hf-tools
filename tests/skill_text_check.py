@@ -2398,8 +2398,8 @@ def check_v12_review_fixes():
     case("no part tells the Assistant the card has a Name them button to press (the ones that mention it say it is gone)",
          all("no " in ln.lower() or "gone" in ln.lower() or "any more" in ln.lower() or "before dec 1" in ln.lower() or "used to" in ln.lower()
              for ln in every.splitlines() if "**Name them**" in ln), [ln[:160] for ln in every.splitlines() if "**Name them**" in ln])
-    case("after-the-report.md: a backed-up shoot lands under \"Not in your queue\" (the section's name since Dec 1)",
-         'lands under "Not in your queue" on the queue page' in after and "lands in Uploaded shoots" not in after and "Not in your queue" in queue)
+    case("after-the-report.md: a backed-up shoot lands in Uploaded shoots (the section's name again since her v36, Dec 1)",
+         'lands in Uploaded shoots on the queue page' in after and 'lands under "Not in your queue"' not in after and "Uploaded shoots" in queue)
     case("the report gives no line to copy for naming folders any more, and nothing says it does",
          "the line the report gives to copy" not in skill and "When that line arrives" not in after and "No longer a button on the report (v35)" in after)
     sys.path.insert(0, str(SCRIPTS))

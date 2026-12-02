@@ -2,6 +2,11 @@
 """The editing queue as a to-do list led by due dates (Nicole's v35, section 8; her screenshot 10 and
 mock-ups/editing-queue.html).
 
+Since her v36 (Dec 1, section 15) the page a photographer opens is Dustin's version 10 look again
+(tests/edit_queue_v26_check.py, v28 and v36). Her v35 page is kept whole as page_html_v35, at /queue-v35.html
+(nothing links to it), and this test drives it there; the back end (Remove the due date, Make posts from this
+shoot, every route) is the one both pages share.
+
     python3 tests/guard.py 3000 python3 tests/edit_queue_v35_check.py [--port 9560] [--work <a folder to keep the run in>] [--no-chrome]
 
 What it does, on a pretend Assistant in a throwaway folder (a scratch STUDIO_HOME; a pretend drive with a pretend
@@ -215,7 +220,7 @@ def check_look(w):
         case("her colour --%s is %s" % (name, val), ours.get(name) == val, ours.get(name))
     case("Helvetica (Dustin, Dec 1), in the one block", ours.get("sans", "").startswith('"Helvetica Neue",Helvetica,Arial'))
     case("the look is ONE block: no colour name is set anywhere else in the page's styles", ":root" not in eq.CSS and eq.LOOK.count(":root{") == 1)
-    page = eq.page_html(eq.load())
+    page = eq.page_html_v35(eq.load())
     case("the page's styles: the shared head, then the one block, then the page's own", "<style>" + eq.look.head_css() + eq.LOOK + eq.CSS + "</style>" in page)
     case("nothing red: the late colour is carried and never used; no other red is written", "var(--late)" not in eq.CSS and not re.search(r"#C8442A|#B3402A|\bred\b", eq.CSS, re.I))
     case("no rounded pills left from the old look (square corners, as hers), but for the check circle and the confetti",
@@ -234,7 +239,7 @@ def check_words(eq, w):
     case("\"the Assistant\", never \"your assistant\" or \"Claude\", in any line", not [t for t in everything if re.search(r"your assistant|claude", t, re.I)])
     case("no long dash in any line", not [t for t in everything if "—" in t])
     case("no line carries a path or a folder's address", not [t for t in everything if re.search(r"/Volumes|/Users|[A-Za-z]:\\\\|~/", t)])
-    page = eq.page_html(eq.load())
+    page = eq.page_html_v35(eq.load())
     case("her heading and her one line are written into the page", "<h1>My editing <em>queue</em></h1>" in page
          and "<p class='how'>Soonest due date on top. Drag a shoot to move it. Check it off when the gallery is delivered.</p>" in page)
     case("the page never says \"One moment\" (the words of the page a server shows while it starts over: tests/pc_servers.py tells the two apart by them)", "One moment" not in page)
@@ -243,15 +248,15 @@ def check_words(eq, w):
     script = eq.SCRIPT
     loose = [t for t in re.findall(r"toast\((['\"`])(.+?)\1\)", script)]
     case("the page's script says nothing of its own: every toast is a line from the two tables", not loose, loose)
-    used = lambda k: ("W." + k) in script or ("WORDS['%s']" % k) in src or ('WORDS["%s"]' % k) in src or k.startswith("posts_")  # noqa: E731
+    used = lambda k: ("W." + k) in script or ("W." + k) in eq.V10_SCRIPT or ("WORDS['%s']" % k) in src or ('WORDS["%s"]' % k) in src or k.startswith("posts_")  # noqa: E731
     case("no line in the two tables is left over: each is said by the page, its script or Make posts", all(used(k) for k in eq.page_words()), [k for k in eq.page_words() if not used(k)])
-    case("the chat's command and the page say the same Take out line", "is out of your queue. It's under Not in your queue." in src.split("# ---------- commands ----------")[1])
+    case("the chat's Take out line names the page's section (Uploaded shoots, since v36)", "is out of your queue. It's back in Uploaded shoots." in src.split("# ---------- commands ----------")[1])
     parts = SCRIPTS.parent / "parts"
     part = (parts / "editing-queue.md").read_text(encoding="utf-8")
-    need = ("+ Add a shoot", "Soonest due date on top. Drag a shoot to move it. Check it off when the gallery is delivered.", "\"No date\"", "Was due Nov 28",
-            "**Set a due date** / **Change due date**", "**Take out of my queue**", "**Remove the due date**", "**check circle**", "Moved up. New due date?",
-            "✓ <shoot> is delivered. Nice work.", "**Make posts from this shoot**", "**Later**", "**Choose the photos myself**", "**Not in your queue (n)**",
-            "**+ Add to my queue**", "`edit_queue.py undue \"beach\"`", "`edit_queue.py posts \"garcia\"`", "Nothing on the page turns red")
+    # (the page is Dustin's version 10 look again since v36; the lines of her v35 page that live on are the back end's)
+    need = ("+ Add a shoot", "**Take out of my queue**", "**Remove the due date**", "Moved up. New due date?",
+            "**Make posts from this shoot**", "**Choose the photos myself**", "**Uploaded shoots**",
+            "`edit_queue.py undue \"beach\"`", "`edit_queue.py posts \"garcia\"`")
     case("the Assistant's instructions describe the page as it is and know the two new commands", all(x in part for x in need), [x for x in need if x not in part])
     case("each line Make posts from this shoot can say is in the instructions as the page says it",
          all(eq.OUR_WORDS[k].replace("{name}", "<shoot>").replace("{drive}", "<drive>") in part for k in ("posts_none", "posts_unplugged", "posts_there"))
@@ -505,7 +510,7 @@ def check_page(c, w):
     s.run("add-manual", "--name", "Hannah", "--shot", "2026-09-23")
     s.run("unqueue", "Hannah")
     c.init_script(DND)
-    c.open(s.url())
+    c.open(s.url_v35())
     c.wait_for("document.querySelectorAll('#list .card').length == 6", 10)
 
     # ---- the top
@@ -665,7 +670,7 @@ def check_page(c, w):
     c.wait_for("location.pathname.startsWith('/content/')", 30)
     case("Make posts from this shoot opens the shoot's own post kit", c.js("location.href") == "http://127.0.0.1:%d/content/%s/Post%%20kit.html" % (s.port0 + 15, quote(SHOOT_FOLDER, safe="")), c.js("location.href"))
     case("the post kit it opened is the one already made, byte for byte", (w.content() / SHOOT_FOLDER / ".kit" / "kit.json").read_bytes() == kit_rec)
-    c.open(s.url())
+    c.open(s.url_v35())
     c.wait_for("document.querySelectorAll('#list .card').length > 0", 10)
     case("back on the queue the shoot is under Delivered (the green row was only for that moment)", c.count("#list .card.done") == 0 and c.text("#dtitle") == "Delivered (2)")
     # no edited photos: the plain line and the way forward, right there
@@ -685,7 +690,7 @@ def check_page(c, w):
 
     # ---- a phone
     c.phone(390, 844)
-    c.open(s.url())
+    c.open(s.url_v35())
     c.wait_for("document.querySelectorAll('#list .card').length > 0", 10)
     case("at phone width nothing runs off the side", c.js("document.documentElement.scrollWidth <= window.innerWidth + 1"), c.js("document.documentElement.scrollWidth"))
     case("and the check circle stays on the row's first line, beside the name",
