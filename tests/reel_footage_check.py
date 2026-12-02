@@ -809,7 +809,7 @@ def check_editor(c, s):
     ok = wait(c, "document.getElementById('edVid').readyState >= 1 && document.querySelectorAll('#clist .ci').length === 2", 15)
     e = ed(c)
     case("the editor opens on the video this reel's own clips are on (her v36, section 9: the reel's clip first, not the first in the list), Sideways é.mov, its length under the Footage label and the three videos counted",
-         ok and e["vp"] == "Sideways é.mov 0:06 · 3 videos" and e["win"] == "Sideways é.mov · 0:06" and e["zoomText"] == W["ed_zoom"] and e["time"] == "0:00.0 / 0:06", e)
+         ok and e["vp"] == "Sideways é.mov 0:06 · 1 clip · 3 videos" and e["win"] == "Sideways é.mov · 0:06" and e["zoomText"] == W["ed_zoom"] and e["time"] == "0:00.0 / 0:06", (ok, e["vp"], e["win"], e["time"]))
     t = c.js("""({h3: Array.from(document.querySelectorAll('#btsBox h3.mh')).map(function(h){ return h.textContent; }),
                  say: document.getElementById('edSayTop').textContent, wait_hidden: document.getElementById('edWait').hidden,
                  wls: Array.from(document.querySelectorAll('#ed .wl')).map(function(x){ return x.textContent; }),
