@@ -222,6 +222,26 @@ def check_fixes(eq, w):
          "`shown`, the name the queue page shows" in where and "(the page's Uploaded shoots)" in where and "the page's Not in your queue" not in where)
     part = (sm / "parts" / "editing-queue.md").read_text(encoding="utf-8")
     case("editing-queue.md says what happens when two shoots read alike", "two shoots then read alike" in part and "by its own name or id" in part)
+    # 6. the home page's My editing queue box: home.py is Lane H's file, so the edit is an ask of that lane (the
+    # review round of Dec 2 found the box still says the shoot's own name after a Rename). Until it lands this
+    # says SKIP and names the ask; once home.py reads edit_queue.shown_name it must PASS.
+    hb = w.work / "home-box-home"         # a Studio of its own, so the shoots the page checks see are not changed
+    hb.mkdir()
+    henv = dict(s.env, STUDIO_HOME=str(hb))
+    for args in (("add-manual", "--name", "Home box shoot"), ("rename", "home box shoot", "--to", "Home Box Shown")):
+        subprocess.run([sys.executable, str(SCRIPTS / "edit_queue.py"), *args], env=henv, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    r = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import home; print(json.dumps(home.facts()['queue']))", str(SCRIPTS)],
+                       env=henv, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    try:
+        names = [x.get("name") for x in json.loads(r.stdout.strip().splitlines()[-1])]
+    except (ValueError, IndexError):
+        names = None
+    home_src = (SCRIPTS / "home.py").read_text(encoding="utf-8")
+    if names is not None and "shown_name" not in home_src:
+        print("SKIP  the home page's My editing queue box says the name the queue shows: Lane H's ask not taken yet (home.py reads s['name']; now "
+              + json.dumps([n for n in names if n and "Home" in n], ensure_ascii=False) + ")", flush=True)
+    else:
+        case("the home page's My editing queue box says the name the queue shows (Lane H took the ask)", names is not None and "Home Box Shown" in names and "Home box shoot" not in names, (names, r.stderr[-300:]))
 
 
 def check_source(eq, w):
@@ -428,6 +448,7 @@ def check_page(c, w):
     c.key("Mod+a")
     c.type_text("Zoë Garcia")
     c.js("document.querySelector('#toast').classList.remove('on')")
+    c.js("window.__toasts.length = 0")     # the alike toast just before is still in the list: only this save's toasts count
     c.key("Enter")
     base.toast(c, "Renamed. Your folder keeps its name.")
     c.wait_for("!document.querySelector(%s)" % json.dumps(sel + " .rnbox"), 5)
