@@ -460,8 +460,20 @@ def cut_off_and_stuck(work):
             s.stop()
             s = Server(w)
             s.start()
-            code, d2 = save(s, name, {"s3": "Katie"})
-            d = wait_job(s, q)
+            # (a slow PC may still be letting go of the job before: the page is told to wait, and a Save is pressed again;
+            #  and the job before's outcome stays up until this one is under way, so wait for this one's own end)
+            end = time.time() + 60
+            while True:
+                code, d2 = save(s, name, {"s3": "Katie"})
+                if d2.get("ok") is not False or time.time() > end:
+                    break
+                time.sleep(0.5)
+            end = time.time() + 120
+            while True:
+                d = wait_job(s, q)
+                if (d.get("job") or {}).get("state") == "done" or time.time() > end:
+                    break
+                time.sleep(0.5)
             check("and the next Save is taken and done", d2.get("ok") is True and (d.get("job") or {}).get("state") == "done"
                   and (w["drive"] / "CLIENT WORK" / "Katie_06-04-26").is_dir(), d.get("job"))
         finally:

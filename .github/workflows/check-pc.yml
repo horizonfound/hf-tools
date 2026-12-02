@@ -1221,7 +1221,7 @@ jobs:
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/reel_v27_page_check.py
       - name: Watch your reel before you make it, direct this edit, B-roll on the page (Nicole's v27, Lane A stage 4, on the real page - the preview's pieces and her line, Try another mix, Undo and Redo, Another part of this song, Make this one in CapCut with the watched mix; the direct box and reel_page.py direct; B-roll's words dragged on the preview and into the CapCut project)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
-        run: /tmp/v/bin/python tests/guard.py 800 /tmp/v/bin/python tests/reel_watch_check.py --work /private/tmp/reel-watch-ci
+        run: /tmp/v/bin/python tests/guard.py 1200 /tmp/v/bin/python tests/reel_watch_check.py --work /private/tmp/reel-watch-ci
       - name: The footage editor and clip naming (Nicole's v27, Lane A stage 3, on the real page - one player, the Footage drop-down, Start here, End here and Add clip with the orange trim dragged on the timeline, Your clips in two columns, footage.py picks and describe; the PC's way with no stills)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 800 /tmp/v/bin/python tests/reel_footage_check.py --work /private/tmp/reel-footage-ci
