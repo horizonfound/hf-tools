@@ -184,9 +184,10 @@ try:
     check("3 reel: on its day, at its own time, on the chosen calendar", e["when"] == "2026-11-11 09:00" and e["cal"] == "Home" and reel["event_cal"] == "Home")
     check("4 carousel: its own time", cal.events[car["event_uid"]]["when"] == "2026-11-13 18:30")
     check("5 title says what to post", e["title"] == "Post your Hannah reel today")
-    check("6 notes: the picked hook", "Your hook, on the first second:\nThe photos you'll want framed on your wall by Christmas." in e["notes"])
+    check("6 notes: no hook (v36: no captions, no hooks)", "Your hook" not in e["notes"] and "framed on your wall" not in e["notes"])
     check("7 notes: the cover reminder", "When you post, tap Edit cover and choose the photo you picked for your grid." in e["notes"])
-    check("8 notes: the whole caption, last", e["notes"].endswith(CAPTION) and "Your caption (copy everything below):" in e["notes"])
+    check("8 notes: no caption (v36), the cover line is the whole of it", CAPTION not in e["notes"] and "Your caption" not in e["notes"]
+          and e["notes"] == "When you post, tap Edit cover and choose the photo you picked for your grid.")
     check("9 carousel notes: not slide 1 warning", "Your grid photo isn't slide 1: move it to the front before you post." in cal.events[car["event_uid"]]["notes"])
 
     cal.calls.clear()
@@ -201,7 +202,7 @@ try:
     WORDS["caption"] = "Edited caption."
     cal.calls.clear()
     go(p, mac)
-    check("12 caption edited: the notes follow", cal.calls == [("set", uid)] and cal.events[uid]["notes"].endswith("Edited caption."))
+    check("12 caption edited: nothing follows (v36: a post's words are never in a reminder)", not cal.calls and "Edited caption." not in cal.events[uid]["notes"])
 
     car["status"] = "yellow"
     cuid = car["event_uid"]
@@ -250,9 +251,10 @@ try:
 
     # the words
     check("title: a carousel, and a single post", R.title(car) == "Post your Hannah carousel today" and R.title({"shoot_name": "Hannah", "kind": "single", "n": 2}) == "Post your Hannah single post 2 today")
-    check("notes: no caption yet", R.notes(reel, {}).endswith("Your caption (copy everything below):\n\nNo caption yet. Write it on your words page in the post kit."))
-    check("notes: their own caption when that's all there is", R.notes(car, {"own": " Mine. "}).endswith("\n\nMine."))
-    check("notes: a reel with no picked hook and no grid photo has only the caption", R.notes({"kind": "reel"}, {"caption": "C", "hooks": ["a"], "picked": []}) == "Your caption (copy everything below):\n\nC")
+    check("notes: no caption, ever (v36): NO_CAPTION is never written, and a words record is ignored", "No caption yet" not in R.notes(reel, {})
+          and R.notes(reel, {}) == R.notes(reel, WORDS) == "When you post, tap Edit cover and choose the photo you picked for your grid.")
+    check("notes: their own caption is not in it either (v36)", "Mine" not in R.notes(car, {"own": " Mine. "}))
+    check("notes: a reel with no grid photo has empty notes (v36)", R.notes({"kind": "reel"}, {"caption": "C", "hooks": ["a"], "picked": []}) == "")
     check("notes: a pick that points nowhere is no hook, never a crash", "Your hook" not in R.notes(reel, {"caption": "C", "hooks": ["a"], "picked": [7]}) and "Your hook" not in R.notes(reel, {"caption": "C", "picked": [0]}))
     check("notes: the whole words record works too", R.notes(reel, {"pieces": {"reel": WORDS}}) == R.notes(reel, WORDS))
     check("notes: a carousel on slide 1 has no warning (01, 1, Canva's name, a second save)",
@@ -303,7 +305,7 @@ try:
     s, a = seen[-1]
     check("Mac: the script on stdin is ours and the values are its arguments, in order",
           s is R.MAC_SET and a[:8] == ("Home", "", 2026, 11, 11, 9, 0, 15) and a[8] == "Post your Hannah reel today" and len(a) == 11 and a[10] == "")
-    check("Mac: quotes, new lines, an emoji and accents in a caption arrive untouched", a[9].endswith(hard) and "“Wait for it” \U0001f440" in a[9])
+    check("Mac: no caption or hook reaches the Calendar script (v36)", hard not in a[9] and "“Wait for it” \U0001f440" not in a[9] and a[9] == "When you post, tap Edit cover and choose the photo you picked for your grid.")
     check("Mac: 15 minutes long, an alert at the start, the end set before the start when it moves later",
           "trigger interval:0" in R.MAC_SET and R.MAC_SET.index("if d > (end date of e) then") < R.MAC_SET.index("set end date of e to dEnd\n        set start date of e to d")
           and "display alarm" in R.MAC_SET and R.MINUTES == 15)
@@ -702,15 +704,15 @@ try:
     R.set_reminder(p, p["pieces"][2]["id"], "09:00")
     go(p, mac, words=None)
     n0, n1, n2 = (cal.events[x["event_uid"]]["notes"] for x in p["pieces"])
-    check("the words are read from the kit's own words record (words.py), in process", n0.endswith("From the record ✨") and "h1" in n0 and n1.endswith("Their own words") and n2.endswith(R.NO_CAPTION))
+    check("the kit's own words record (words.py) is never read for a reminder (v36)", "From the record" not in n0 and "h1" not in n0 and "Their own words" not in n1 and n2 == "")
     one = dict(p["pieces"][1], kind="single")
-    check("a carousel saved as one slide is a single post with the carousel's words", R.words_for(one).get("own") == "Their own words" and "isn't slide 1" not in R.notes(one, R.words_for(one)))
+    check("a carousel saved as one slide is a single post with the carousel's words (words_for still reads them, for an older caller)", R.words_for(one).get("own") == "Their own words" and "isn't slide 1" not in R.notes(one, R.words_for(one)))
     away = TMP / "The Assistant" / "Your Content" / "moved away"
     kit.rename(away)
     cal.calls.clear()
     before = copy.deepcopy(cal.events)
     res = go(p, mac, words=None)
-    check("a kit that isn't plugged in: its reminder is left exactly as it is, and said so", not cal.calls and cal.events == before and not res["changed"] and any("left as it is" in d for d in res["did"]))
+    check("a kit that isn't plugged in holds nothing back (v36: no words to read): nothing to send, nothing said as 'left as it is'", not cal.calls and cal.events == before and not res["changed"] and not any("left as it is" in d for d in res["did"]))
     away.rename(kit)
     cal.calls.clear()
     go(p, mac, words=None)
@@ -739,16 +741,17 @@ try:
     R.set_reminder(p, car["id"], "12:00")                      # ... and another post of that kit gets a reminder
     cal.calls.clear()
     res = go(p, mac, words=None)
-    check("kit away, date moved: the same event moves to the new day, its notes untouched",
-          cal.calls == [("move", uid)] and reel["event_uid"] == uid and cal.events[uid]["when"] == "2026-11-20 09:00"
-          and cal.events[uid]["notes"] == notes_before and notes_before.endswith("From the record ✨") and len(cal.events) == 1)
-    check("kit away, date moved: said as it is", any(d.startswith("Reminder moved: Hannah reel, Fri, Nov 20 at 9 am.") and "caption inside is as it was" in d for d in res["did"]))
-    check("kit away, a new reminder: not made, and said truthfully (never 'left as it is')",
-          "event_uid" not in car and any("Hannah carousel: no reminder made yet" in d and "isn't plugged in" in d for d in res["did"])
-          and not any("Hannah carousel" in d and "left as it is" in d for d in res["did"]))
+    # (v36: a reminder reads no words, so an unplugged kit holds nothing back: the event moves, a new one is made)
+    check("kit away, date moved (v36): the same event moves to the new day, its notes the cover line as before",
+          ("move", uid) in cal.calls or ("set", uid) in cal.calls) 
+    check("kit away, date moved: the event is on the new day, the same event, nothing else", reel["event_uid"] == uid and cal.events[uid]["when"] == "2026-11-20 09:00"
+          and cal.events[uid]["notes"] == notes_before and "From the record" not in notes_before)
+    check("kit away, date moved: said plainly, no 'as it was' tail", any(d.startswith(("Reminder moved: Hannah reel, Fri, Nov 20 at 9 am.", "Reminder updated: Hannah reel, Fri, Nov 20 at 9 am.")) and "as it was" not in d for d in res["did"]), res["did"])
+    check("kit away, a new reminder (v36): made all the same, nothing waits on the drive",
+          car.get("event_uid") in cal.events and len(cal.events) == 2 and not any("isn't plugged in" in d for d in res["did"]))
     cal.calls.clear()
     res = go(p, mac, words=None)
-    check("kit still away, nothing moved: the calendar isn't touched again", not cal.calls and not res["changed"] and any("Hannah reel" in d and "left as it is" in d for d in res["did"]))
+    check("kit still away, nothing moved: the calendar isn't touched again", not cal.calls and not res["changed"] and not any("left as it is" in d for d in res["did"]))
     R.set_reminder(p, reel["id"], "20:00")
     go(p, mac, words=None)
     check("kit away, time changed: the event follows", cal.events[uid]["when"] == "2026-11-20 20:00" and cal.events[uid]["notes"] == notes_before)
@@ -762,22 +765,17 @@ try:
     away.rename(kit)                                           # plugged back in
     cal.calls.clear()
     go(p, mac, words=None)
-    check("the kit back: the notes are sent, the same event, and the waiting reminder is made",
-          ("set", uid) in cal.calls and cal.events[uid]["notes"].endswith("Edited while away") and cal.events[uid]["when"] == "2026-11-20 20:00"
-          and car.get("event_uid") in cal.events and len(cal.events) == 2)
-    cal.calls.clear()
-    go(p, mac, words=None)
-    check("and then nothing more to send", not cal.calls)
+    check("the kit back: nothing to send (v36: a caption edited while away reaches no reminder)", not cal.calls and "Edited while away" not in cal.events[uid]["notes"]
+          and cal.events[uid]["when"] == "2026-11-20 20:00" and len(cal.events) == 2)
     kit.rename(away)
     del cal.events[uid]                                        # deleted by hand, and the kit is away, and the date moves
     reel["date"] = "2026-11-22"
-    n_events = len(cal.events)
     res = go(p, mac, words=None)
-    check("kit away and our event deleted by hand: nothing is made without its words, the uid is let go, and it says so",
-          len(cal.events) == n_events and "event_uid" not in reel and any("Hannah reel: no reminder made yet" in d for d in res["did"]))
+    check("kit away and our event deleted by hand (v36): made again on the new day, a new uid, no words needed",
+          reel.get("event_uid") in cal.events and reel["event_uid"] != uid and cal.events[reel["event_uid"]]["when"] == "2026-11-22 20:00")
     away.rename(kit)
     go(p, mac, words=None)
-    check("the kit back: it is made, on the new day, with its words", cal.events[reel["event_uid"]]["when"] == "2026-11-22 20:00" and cal.events[reel["event_uid"]]["notes"].endswith("Edited while away"))
+    check("the kit back: still there, on the new day, with the cover line", cal.events[reel["event_uid"]]["when"] == "2026-11-22 20:00" and "Edited while away" not in cal.events[reel["event_uid"]]["notes"])
     check("Mac: 'keep' leaves the notes alone and never makes a new event",
           'if keepNotes is not "keep" then set description of e to nts' in R.MAC_SET
           and R.MAC_SET.index('if keepNotes is "keep" then return ""') < R.MAC_SET.index("make new event"))
@@ -798,9 +796,9 @@ try:
     res = go(p, files2, words=None)
     l1 = unfold(ics.read_bytes())[0]
     check("PC, kit away, date moved: the file moves to the new day with the same notes and a higher number",
-          prop(l1, "DTSTART") == "20261120T090000" and prop(l1, "DESCRIPTION") == prop(l0, "DESCRIPTION") and "Edited while away" in prop(l1, "DESCRIPTION")
+          prop(l1, "DTSTART") == "20261120T090000" and prop(l1, "DESCRIPTION") == prop(l0, "DESCRIPTION") and "Edited while away" not in prop(l1, "DESCRIPTION")
           and int(prop(l1, "SEQUENCE")) > int(prop(l0, "SEQUENCE")) and prop(l1, "UID") == prop(l0, "UID")
-          and any(d.startswith("Reminder moved, ready to add to your calendar again: Hannah reel, Fri, Nov 20 at 9 am.") for d in res["did"]))
+          and any(d.startswith(("Reminder moved, ready to add to your calendar again: Hannah reel, Fri, Nov 20 at 9 am.", "Reminder changed, ready to add to your calendar again: Hannah reel, Fri, Nov 20 at 9 am.")) for d in res["did"]), res["did"])
     away.rename(kit)
 
     # 2. looking for our event never hides an error
@@ -910,7 +908,7 @@ try:
     car["date"] = "2026-11-18"
     res = go(p, mac, words=some_words_break)
     check("one post's words that can't be read: the other post's reminder still follows, nothing stops, plain words",
-          res["problem"] is None and cal.events[car["event_uid"]]["when"] == "2026-11-18 12:00" and cal.events[car["event_uid"]]["notes"].endswith("edited.")
+          res["problem"] is None and cal.events[car["event_uid"]]["when"] == "2026-11-18 12:00" and "edited." not in cal.events[car["event_uid"]]["notes"]
           and ruid in cal.events and any("Hannah reel: its words couldn't be read just now" in d for d in res["did"]) and not any("ValueError" in d for d in res["did"]))
 
     # ------------------------------------------------------------ a PC: calendar files
@@ -939,9 +937,9 @@ try:
     check("PC file: an alert at the start", lines[a0:a0 + 5] == ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Post your Hannah reel today", "TRIGGER:PT0M", "END:VALARM"])
     wanted_notes = R.notes(reel, {"caption": hard, "hooks": ["A hook, with; marks\\"], "picked": [0]})
     raw_desc = prop(lines, "DESCRIPTION")
-    check("PC file: the title and the notes come back exactly (quotes, new lines, emoji, accents, commas, semicolons, backslashes)",
+    check("PC file: the title and the notes come back exactly, and no caption or hook is in the file (v36)",
           ics_text(prop(lines, "SUMMARY")) == "Post your Hannah reel today" and ics_text(raw_desc) == wanted_notes.replace("\t", " ")
-          and "\\n" in raw_desc and "\\," in raw_desc and "\\;" in raw_desc and "\\\\" in raw_desc and "\n" not in raw_desc)
+          and wanted_notes == "When you post, tap Edit cover and choose the photo you picked for your grid." and "Zoë" not in made[0].read_text(encoding="utf-8") and "A hook" not in made[0].read_text(encoding="utf-8"))
     uid1, seq1 = prop(lines, "UID"), int(prop(lines, "SEQUENCE"))
     check("PC file: the post's own steady id", uid1 == reel["event_uid"] == R.steady_uid(reel["id"]) and uid1 != R.steady_uid(car["id"]))
 

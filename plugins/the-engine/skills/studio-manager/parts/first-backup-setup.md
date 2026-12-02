@@ -108,4 +108,4 @@ And with two drives plugged in:
 
 **How they write to clients is never asked (Nicole and Dustin, Nov 23).** No note to a client is written with a backup, so there is nothing to set up. An answer saved before then stays in the Studio File, unused.
 
-**How often they post** is the post kit's own question: the rhythm buttons show the first time they press Add to my queue on a post kit or a words page. If they tell you in the chat instead ("I post three times a week"), save it with `posting_queue.py interval "<their words>"`.
+**How often they post** is the post kit's own question: the rhythm buttons show the first time they press Add to my queue on a post kit. If they tell you in the chat instead ("I post three times a week"), save it with `posting_queue.py interval "<their words>"`.

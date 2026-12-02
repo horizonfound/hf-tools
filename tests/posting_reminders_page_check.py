@@ -61,7 +61,7 @@ SOURCE = (SCRIPTS / "posting_queue.py").read_text(encoding="utf-8")
 
 # her words, as v21 has them (UPDATE-v21.md section 3, and the page in plugin-changes/posting_queue-since-v20.diff)
 SET = "Set a reminder to post"
-ASK = "Want a reminder on its posting day? Your phone will tell you when to post, with your caption ready to copy."
+ASK = "Want a reminder on its posting day? Your phone will tell you when to post."   # v36 (section 4): no caption said
 FINDING = "Finding your calendars…"
 WHICH = "Which calendar does your phone show? Your reminders go there."
 CANT = "I can’t reach your Calendar right now."
@@ -70,7 +70,7 @@ T_OFF = "No reminder for this one."
 TROUBLE = "I couldn’t update your calendar just now."
 SAID_NO = "Calendar took too long to answer."
 # ours, a PC only
-PC_ASK = "Want a reminder on its posting day? I’ll make a calendar file to add to your calendar, with your caption in it."
+PC_ASK = "Want a reminder on its posting day? I’ll make a calendar file to add to your calendar."   # v36: no caption said
 
 
 def skip(line):
@@ -250,9 +250,9 @@ def check_routes(s):
     ok = until(lambda: len(events(s, rid)) == 1) and settle(s)
     e = (events(s, rid) or [{}])[0]
     case("the calendar is chosen (one the list gave), and the page is told", code == 200 and j["remind"] == {"calendar": "Home", "time": "09:00"}, (code, j.get("remind")))
-    case("...and the post's event is made: its day, its time, the caption last in its notes, on that calendar",
+    case("...and the post's event is made: its day, its time, NO caption in its notes (v36 section 4), on that calendar",
          ok and e.get("cal") == "Home" and e.get("date") == "2026-11-11" and e.get("time") == "09:00" and e.get("title") == "Post your %s reel today" % SHORT
-         and str(e.get("notes")).endswith(CAPTION) and "Your caption (copy everything below):" in str(e.get("notes")), e)
+         and CAPTION not in str(e.get("notes")) and "caption" not in str(e.get("notes")).lower() and "MINI SESSIONS" not in str(e.get("notes")), e)
     case("...the post remembers which event is its own", until(lambda: bool(qpiece(s, rid).get("event_uid")) and qpiece(s, rid)["event_uid"] in book(s)), qpiece(s, rid))
     case("a calendar with a tag and an accent in its name can be chosen (and Home again)",
          press(s, {"action": "remind-calendar", "calendar": CALENDARS[2]})[0] == 200 and settle(s) and events(s, rid)[0]["cal"] == CALENDARS[2]
@@ -272,14 +272,15 @@ def check_routes(s):
     settle(s)
     case("the page opened with nothing changed: the calendar isn't touched", len(calls(s)) == n, calls(s)[n:])
 
-    # a caption edited on the words page: the notes follow when the page is opened
+    # v36: a caption written into an older record changes nothing on the calendar
     s.words("draft", "reel", {"caption": "Edited caption."})
     time.sleep(0.2)
-    case("a caption edited on the words page alone sends nothing yet", len(calls(s)) == n)
+    case("a caption written into an older record sends nothing", len(calls(s)) == n)
     uid = qpiece(s, rid).get("event_uid")
     s.http("GET", "/posting.html")
-    ok = until(lambda: str(events(s, rid)[0]["notes"]).endswith("Edited caption.")) and settle(s)
-    case("...opening the posting page brings the notes up to date, on the same event", ok and qpiece(s, rid).get("event_uid") == uid and len(events(s, rid)) == 1, events(s, rid))
+    settle(s)
+    case("...and opening the posting page leaves the event as it was: same event, no caption in its notes (v36)",
+         qpiece(s, rid).get("event_uid") == uid and len(events(s, rid)) == 1 and "Edited caption." not in str(events(s, rid)[0]["notes"]) and len(calls(s)) == n, events(s, rid))
     s.words("draft", "reel", {"caption": CAPTION})
 
     # a slow calendar never delays anything
@@ -448,9 +449,9 @@ def check_pc(s):
     code, j, took = press(s, {"action": "remind", "id": rid, "time": "09:00"})
     ok = until(lambda: len(ics_files(s)) == 1) and settle(s)
     text = ics_files(s)[0].read_text(encoding="utf-8") if ics_files(s) else ""
-    case("turning a reminder on needs no calendar chosen: the post's calendar file is written, with its alert and the caption",
+    case("turning a reminder on needs no calendar chosen: the post's calendar file is written, with its alert and no caption (v36)",
          code == 200 and ok and "BEGIN:VEVENT" in text and "BEGIN:VALARM" in text and "DTSTART" in text and "20261111T090000" in text
-         and "MINI SESSIONS are coming" in text.replace("\r\n ", "").replace("\n ", ""), text[:300])
+         and "MINI SESSIONS" not in text.replace("\r\n ", "").replace("\n ", "") and "caption" not in text.lower(), text[:300])
     r = reminding(s)
     case("...the page is told that file is waiting to be added (new), and that nothing was opened", r.get("waiting") == {rid: "new"} and r.get("handed") == [] and not calls(s, "open"), r)
     code, j, _ = press(s, {"action": "remind-open"})
@@ -664,7 +665,7 @@ def check_page_no_day(c, s):
     time.sleep(0.4)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
     case("no posting day yet, no reminder: there is no reminder button (nothing can say 'Reminder set:  at 9 am.')",
-         c.js(BTN) is None and SET not in row and "Copy caption" in row, row)
+         c.js(BTN) is None and SET not in row and "Copy caption" not in row, row)
     ppc.open_panel(c, rid)
     case("no posting day yet, its reminder on: the button gives the time with no hole where the day goes",
          btn_is(c, "🔔 Reminder: 9 am") is True, c.js(BTN))
@@ -722,7 +723,7 @@ def check_page(c, s):
 
     # the button, and the drop-down closed
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("the button row: Copy caption, Copy my hook, Set a reminder to post, Open my words →", row == ["Copy caption", "Copy my hook", SET, "Open my words →"], row)
+    case("the button row: Set a reminder to post alone (v36: no Copy caption, Copy my hook or Open my words)", row == [SET], row)
     case("the drop-down is closed until they press the button, and takes no room", c.js(LINE) is None and c.js("document.querySelector('#pick .pr').getBoundingClientRect().height") == 0
          and c.js("Array.from(%s.children).map(function(e){ return e.className; }).join(' ')" % ppc.PANEL) == "ph pw pr pn ps warn")
     c.click("#pick [data-r]")
@@ -774,7 +775,7 @@ def check_page(c, s):
 
     # reminder on
     c.click("#pick [data-r]")
-    on = "🔔 I'll remind you on %s at 9 am on your Home calendar, with your caption in it." % d1
+    on = "🔔 I'll remind you on %s at 9 am on your Home calendar." % d1   # v36: no caption said
     case("pressed again, reminder on: \"%s\" [Change time] [Turn off]" % on, line_is(c, on) is True and c.js(BUTTONS) == ["Change time", "Turn off", "×"]
          and c.js("document.querySelector('#pick .pr .prh b').textContent") == "%s at 9 am" % d1, (c.js(LINE), c.js(BUTTONS)))
     c.click("#pick .pr [data-m=time]")
@@ -790,7 +791,7 @@ def check_page(c, s):
     ppc.open_panel(c, cid)
     c.wait_for("%s === %s" % (BTN, json.dumps(SET)), 10)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("the carousel's row: Copy caption, Set a reminder to post, Open my words → (no hook)", row == ["Copy caption", SET, "Open my words →"], row)
+    case("the carousel's row: Set a reminder to post alone (v36)", row == [SET], row)
     c.click("#pick [data-r]"); line_is(c, ASK)
     c.click("#pick .pr [data-m=yes]")
     case("the next post: Remind me opens the times straight away, and the calendar question is not asked again (asked once only)",

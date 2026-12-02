@@ -83,29 +83,30 @@ WORDS = {
     "keep": "Keep a copy",
 }
 
-# Ours, every one a draft for Dustin and Nicole.
+# Ours, every one a draft for Dustin and Nicole. (v36 section 13, the Dec 2 review: My vault is Your library now,
+# and these lines reach the library page, so they say "your library".)
 OUR_WORDS = {
     "away_noname": "This one's on a drive that isn't plugged in. Plug it in to use it.",
     "cloud_getting_plain": "Getting it from iCloud…",                       # the computer gave no percent
     "cloud_many_photos": "Getting {n} photos from iCloud",
     "cloud_many_mixed": "Getting {n} photos and clips from iCloud",
     "cloud_pc": "This one's in the cloud, not on this PC yet. Open it once in File Explorer so it downloads, then use it.",
-    "changed": "This one has changed since you added it to your vault, so it isn't being used. Add it to your vault again to use it as it is now.",
-    "gone": "This one isn't where it was when you added it to your vault. If you moved it, add it again from where it is now.",
+    "changed": "This one has changed since you added it to your library, so it isn't being used. Add it to your library again to use it as it is now.",
+    "gone": "This one isn't where it was when you added it to your library. If you moved it, add it again from where it is now.",
     "on_drive": "On {drive}",                                               # the small label on a preview whose drive is away
     "in_cloud": "In iCloud",
-    "kept": "✓ A copy is kept in your vault now. The original wasn't moved.",
-    "kept_already": "A copy is already kept in your vault.",
-    "keep_say": "A full copy in your vault, so you still have it if the original goes.",
+    "kept": "✓ A copy is kept in your library now. The original wasn't moved.",
+    "kept_already": "A copy is already kept in your library.",
+    "keep_say": "A full copy in your library, so you still have it if the original goes.",
     "keep_cant": "A copy couldn't be made just now: {why}. Nothing was changed.",
     "mismatch": "The copy didn't match the original, so it isn't being used. The original wasn't touched. Tell the Assistant.",
-    "no_name": "There are too many files with that name in your vault already. Tell the Assistant.",
-    "busy": "Your vault is being changed right now. Try again in a moment.",
-    "not_pointed": "That one is already a file of your vault's own. Nothing to copy.",
-    "no_item": "That isn't in your vault.",
-    "added": "Added {what} to your vault. {they} where {are}: nothing was copied or moved.",
-    "already_some": " {n} {were} already in your vault.",
-    "already_all": "{those} already in your vault. Nothing was changed.",
+    "no_name": "There are too many files with that name in your library already. Tell the Assistant.",
+    "busy": "Your library is being changed right now. Try again in a moment.",
+    "not_pointed": "That one is already a file of your library's own. Nothing to copy.",
+    "no_item": "That isn't in your library.",
+    "added": "Added {what} to your library. {they} where {are}: nothing was copied or moved.",
+    "already_some": " {n} {were} already in your library.",
+    "already_all": "{those} already in your library. Nothing was changed.",
     "left": " {n} file{s} left out: not finished photos or videos.",
     "unread": " {n} file{s} could not be read and {were} left out.",
     "cloud_note": " {n} {are} in iCloud: {they} down when you use {them}.",
@@ -113,10 +114,10 @@ OUR_WORDS = {
     "working": "Adding {n} of {of}…",
     "starting": "Looking at what is in there…",
     "stopped": "Adding stopped before it finished. Nothing is lost and nothing was moved; add the same folder again to finish.",
-    "cant_read_points": ("I can't read your vault's record of the files it points to right now, so nothing was changed. "
+    "cant_read_points": ("I can't read your library's record of the files it points to right now, so nothing was changed. "
                          "Try again in a moment. If it keeps happening, tell the Assistant."),
-    "damaged_points": ("Your vault's record of the files it points to is damaged, and there is no earlier copy of it to fall "
-                       "back on, so nothing was changed: none of those photos was dropped from your vault. The damaged "
+    "damaged_points": ("Your library's record of the files it points to is damaged, and there is no earlier copy of it to fall "
+                       "back on, so nothing was changed: none of those photos was dropped from your library. The damaged "
                        "file is left where it is. Tell the Assistant."),
 }
 

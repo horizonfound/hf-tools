@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Posting-day reminders: on the day a post is due, their phone tells them, with the caption inside, ready to
-copy (Nicole's handoff v21, Nov 10, built our way; Dustin's decisions 3 and 9).
+"""Posting-day reminders: on the day a post is due, their phone tells them (Nicole's handoff v21, Nov 10, built
+our way; Dustin's decisions 3 and 9). Until v36 the caption rode inside, ready to copy; since v36 section 4
+(Nicole, Dec 1: "We're no longer doing captions at all") no caption and no hook go in, and no post's words are read.
 
 Each reminded post is ONE event on their calendar, on its posting day at the time they chose for that post,
 15 minutes long, with an alert at the start. Its title is "Post your <shoot> <kind> today"; its notes hold the
-reel's picked hook, the cover line, and the whole caption last, so it can be copied straight from the
-notification. Offered, never assumed; each post has its own time; nothing is made before a calendar is chosen.
+cover line (a reel's, or a carousel's "isn't slide 1" line) when there is one, nothing else. Offered, never
+assumed; each post has its own time; nothing is made before a calendar is chosen.
 
 This file never touches the posting queue's file or its lock. It is handed the queue (a dict, as
 posting_queue.load() gives), works out what the calendar should hold, talks to the calendar, and hands back
@@ -97,7 +98,7 @@ SKIP_CALENDARS = {"birthdays", "united states holidays", "us holidays", "holiday
                   "scheduled reminders"}
 HEX_NAME = re.compile(r"[0-9a-f]{24,}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 FILE_CALENDAR = "calendar file"    # what event_cal says on a PC, where no calendar is chosen
-NO_CAPTION = "No caption yet. Write it on your words page in the post kit."
+NO_CAPTION = "No caption yet. Write it on your words page in the post kit."   # retired in v36 (no captions); nothing writes it
 KIND_WORDS = {"reel": "reel", "carousel": "carousel", "single": "single post"}   # "single post" is ours: hers has no singles
 AWAY = "away-"                     # event_sig after a move made without the notes: never equal to a whole one,
                                    # so the notes are sent the first time the kit can be read again
@@ -259,31 +260,17 @@ def picked_hook(w):
     return _clean(hooks[i]).strip()
 
 
-def notes(piece, words_record):
-    """The event's notes, word for word as Nicole's: for a reel the picked hook and the cover line, for a
-    carousel the "isn't slide 1" line, then the whole caption last. words_record is the piece's part of the
-    kit's words record ({"caption", "own", "hooks", "picked"}), or the whole record ({"pieces": {...}})."""
-    w = words_record if isinstance(words_record, dict) else {}
-    if isinstance(w.get("pieces"), dict):
-        which, later = words_piece(piece) or "", words_reel(piece)
-        if which == "reel" and later:
-            # a later reel reads only its own words ("pieces.reels.<id>"); with none it has no caption yet
-            m = w["pieces"].get("reels")
-            w = m.get(later) if isinstance(m, dict) else {}
-        else:
-            w = w["pieces"].get(which) or {}
-        w = w if isinstance(w, dict) else {}
-    cap = _clean(w.get("caption") or w.get("own") or "").strip()
+def notes(piece, words_record=None):
+    """The event's notes, in Nicole's words: for a reel the cover line, for a carousel the "isn't slide 1" line.
+    Since v36 (section 4, Nicole, Dec 1: "We're no longer doing captions at all") no hook and no caption go in:
+    words_record is ignored (it is still taken, so an older caller passes), and a kit's words are never read for
+    a reminder. A post with neither line has empty notes."""
     lines = []
     if piece.get("kind") == "reel":
-        hook = picked_hook(w)
-        if hook:
-            lines += ["Your hook, on the first second:", hook, ""]
         if piece.get("cover"):
-            lines += ["When you post, tap Edit cover and choose the photo you picked for your grid.", ""]
+            lines += ["When you post, tap Edit cover and choose the photo you picked for your grid."]
     elif piece.get("kind") == "carousel" and piece.get("cover") and not first_slide(piece["cover"]):
-        lines += ["Your grid photo isn't slide 1: move it to the front before you post.", ""]
-    lines += ["Your caption (copy everything below):", "", cap or NO_CAPTION]
+        lines += ["Your grid photo isn't slide 1: move it to the front before you post."]
     return "\n".join(lines)
 
 
@@ -352,7 +339,9 @@ def wanted(p, need_calendar=True, words=None):
     why "words") has {"away": True, "why", cal, date, time, title} instead: its day and time can still be
     followed, its notes can't. A piece whose date is not a real day has {"skip": "date"}: leave it alone.
     One piece's trouble never stops another's."""
-    words = words or words_for
+    # v36: the notes carry no caption, so a post's words are never read for them (and an unplugged kit never
+    # holds a reminder's notes back); `words` is taken only for an older caller
+    words = words or (lambda x: {})
     cfg = p.get("remind") if isinstance(p.get("remind"), dict) else {}
     cal = cfg.get("calendar") if need_calendar else FILE_CALENDAR
     out = {}
@@ -718,7 +707,10 @@ class CalendarFiles:
         """Write the post's calendar file; its id. keep_notes: the same notes as last time (kept in state.json);
         None when there is no live file of ours to move."""
         st = self._state()
-        uid = steady_uid(piece_id)
+        # The event's id stays the one it was made under when that file is ours (fix round, Dec 2): a post whose id
+        # moved (bring_older.follow_queue, a brought reel's post) keeps its one event, so their calendar app sees a
+        # change to it and never a second event beside it. A new post (no uid, or one we never made) gets its steady id.
+        uid = uid if uid and isinstance(st.get(uid), dict) else steady_uid(piece_id)
         if keep_notes:
             was = st.get(uid)
             if not isinstance(was, dict) or was.get("cancelled") or not isinstance(was.get("notes"), str):
@@ -1052,7 +1044,7 @@ def _did_words(do, a, files, backend=None):
         return f"Reminder turned off: {a['name']}." + (" A calendar file is ready that takes it off your calendar." if cancel else "")
     when = when_words(a["date"], a["time"])
     if do == "move":
-        tail = f" ({WHY.get(a.get('why'), WHY['kit']).capitalize()}, so the caption inside is as it was.)"
+        tail = f" ({WHY.get(a.get('why'), WHY['kit']).capitalize()}, so what's inside is as it was.)"
         return (f"Reminder moved, ready to add to your calendar again: {a['name']}, {when}." if files
                 else f"Reminder moved: {a['name']}, {when}.") + tail
     if files:

@@ -157,6 +157,11 @@ def rp(s):
 class World(core.Run):
     def __init__(self, work, port):
         super().__init__(work, port)
+        # (v36 fix round) the vault's own reel, talking and designer pages lead to Your library since v36 (her
+        # section 13; posting_queue.vault_piece_to_library). This file, and the v36 tests built on its world, drive
+        # those pages (the v29 vault reel, Use it in a reel), so they are kept here; tests/v36_fix_check.py holds the
+        # redirect itself
+        self.env["STUDIO_VAULT_PIECES_FOR_TESTS"] = "1"
         self.store = self.work / "home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft"     # a pretend CapCut
 
     # every other post kit, hashed whole (hidden folders too)
@@ -260,13 +265,13 @@ def check_words(s):
         "My vault · Reel", "Make my reel", "From your vault: any clips and photos, from any of your shoots.", "Which reel do you want to create?",
         "The same four reels as every post kit. In your vault, each one can use clips and photos from any of your shoots.")), lines[:14])
     cards = re.findall(r"<a class='kind' id='(\w+)' href='([^']+)'><b>([^<]+)</b><span>([^<]+)</span></a>", page)
-    case("her four cards, in her order, each with her vault line", [(c[2], html_mod.unescape(c[3])) for c in cards] == [
-        ("Behind the scenes", "Video clips from your vault, mixed with your finished photos."),
+    case("her four cards, in her v36 order (Just photos, Behind the scenes, B-roll, Talking to camera), each with her vault line", [(c[2], html_mod.unescape(c[3])) for c in cards] == [
         ("Just photos", "Your finished photos from any shoot, cut on the beat."),
-        ("Talking to camera", "You talk about your work, and photos from your vault go with what you say."),
-        ("B-roll", "Only video clips from your vault, cut on the beat. No photos.")], cards)
+        ("Behind the scenes", "Video clips from your vault, mixed with your finished photos."),
+        ("B-roll", "Only video clips from your vault, cut on the beat. No photos."),
+        ("Talking to camera", "You talk about your work, and photos from your vault go with what you say.")], cards)
     case("each card is a plain link for the vault (the talking page for Talking to camera)", [html_mod.unescape(c[1]) for c in cards] == [
-        "/reel.html?kit=My%20vault&kind=bts", "/reel.html?kit=My%20vault&kind=photos", "/talking.html?kit=My%20vault", "/reel.html?kit=My%20vault&kind=broll"], cards)
+        "/reel.html?kit=My%20vault&kind=photos", "/reel.html?kit=My%20vault&kind=bts", "/reel.html?kit=My%20vault&kind=broll", "/talking.html?kit=My%20vault"], cards)
     case("no path on the vault's chooser", no_path(page))
     for kind in ("bts", "photos", "broll"):
         pv = s.get("/reel.html?kit=%s&kind=%s" % (VQ, kind))[2].decode("utf-8", "replace")
@@ -607,17 +612,18 @@ def check_page(c, s):
     case("(set up: a new B-roll reel in the vault for the page)", code == 200 and (j or {}).get("ok"), (code, j))
     c.open(s.url("/reel.html?kit=" + VQ))
     case("the chooser in a browser: My vault · Reel, Make my reel., her four cards", c.text(".eyebrow").strip().lower() == "my vault · reel" and c.text("#title").strip() == "Make my reel."
-         and c.js("Array.prototype.map.call(document.querySelectorAll('.kind b'), function(b){ return b.textContent; })") == ["Behind the scenes", "Just photos", "Talking to camera", "B-roll"], c.text("#title"))
+         and c.js("Array.prototype.map.call(document.querySelectorAll('.kind b'), function(b){ return b.textContent; })") == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera"], c.text("#title"))
     c.open(s.url("/reel.html?kit=" + VQ + "&kind=broll"))
     c.wait_for("window.Reel && Reel.state() && Reel.vaultPanel && Reel.vaultPanel().ready", 30)
     nums = c.js("Array.prototype.map.call(document.querySelectorAll('section.step'), function(s){ return s.hidden ? null : [s.id, s.querySelector('.num') ? s.querySelector('.num').textContent : '']; }).filter(Boolean)")
     case("B-roll in the vault: its steps numbered in order, 1 Your clips, 2 the song, 3 watch (no photos step)", nums == [["step0", "1"], ["step3", "2"], ["watch", "3"]]
          and c.text("#step0 h2").replace("1", "").strip() == "Your clips", nums)
     f = folds(c)
-    case("Added to my vault is open on top, with her line and + Add clips; each shoot is folded shut with its picture, name and count",
-         len(f) == 3 and f[0]["mine"] and f[0]["open"] and f[0]["words"] == "Added to my vault" and c.text("#vcRes .addhere").replace("\n", " ").strip() == "Clips you add to your vault show up here, open and ready. + Add clips"
-         and sorted(x["words"] for x in f[1:]) == ["Fake beach From its post kit · 2 clips", "Other farm From its post kit · 2 clips"] and not any(x["open"] or x["tiles"] for x in f[1:])
-         and c.count("#vcRes details.vfold summary img") == 2, f)
+    case("nothing added straight to the vault: no Added to my vault group (her v36, section 12), her small line with + Add clips at the bottom; each shoot is folded shut with its picture, name and count",
+         len(f) == 2 and not any(x["mine"] for x in f) and c.text("#vcRes .addhere.addlast").replace("\n", " ").strip() == "Have a clip that isn’t in a post kit? Add it to your vault. + Add clips"
+         and c.js("document.querySelector('#vcRes').lastElementChild.classList.contains('addlast')")
+         and sorted(x["words"] for x in f) == ["Fake beach From its post kit · 2 clips", "Other farm From its post kit · 2 clips"] and not any(x["open"] or x["tiles"] for x in f)
+         and c.count("#vcRes details.vfold summary img") == 2, (f, c.text("#vcRes .addhere.addlast")))
     got = c.wait_for("Array.prototype.every.call(document.querySelectorAll('#vcRes details.vfold summary img'), function(i){ return i.naturalWidth > 0; })", 40)
     case("each shoot's small picture really loads", bool(got))
     case("the shoot chips: Every shoot, then each shoot", c.js("Array.prototype.map.call(document.querySelectorAll('#vcShoots button'), function(b){ return b.textContent; })")[0] == "Every shoot"
@@ -630,7 +636,8 @@ def check_page(c, s):
     farm = next(x for x in f if x["words"].startswith("Other farm"))
     case("\"me laughing\": only the shoot with a match opens, with \"1 found\" and the one tile (+ Add, its length, its name)",
          beach["open"] and beach["hit"] == "1 found" and beach["tiles"] == [["Laughing on the way back from the water", "+ Add", "0:03"]], beach)
-    case("...the other shoot stays shut, with nothing found said on it; Added to my vault stays open", not farm["open"] and farm["hit"] == "" and not farm["tiles"] and f[0]["mine"] and f[0]["open"], f)
+    case("...the other shoot stays shut, with nothing found said on it; her small line stays at the bottom", not farm["open"] and farm["hit"] == "" and not farm["tiles"] and not any(x["mine"] for x in f)
+         and c.count("#vcRes .addhere.addlast") == 1, f)
     c.click("#vcRes details.vfold.nohit summary")
     time.sleep(0.3)
     case("a press on the shut shoot leaves it shut while the search has nothing in it", not next(x for x in folds(c) if x["words"].startswith("Other farm"))["open"])
@@ -890,12 +897,12 @@ def check_photo_page(c, s):
          and c.text(".vp-head .wl").strip().lower() == "your photos for this reel" and c.text("#vpCnt").strip() == "2 added" and c.js("document.querySelector('#vpEmpty').hidden") is True, c.text("#vpCnt"))
     c.js("document.querySelector('#allBox').open = true")
     f = pfolds(c)
-    case("Added to my vault is on top and open, with her line and + Add photos",
-         f[0]["mine"] and f[0]["open"] and f[0]["name"].startswith("Added to my vault") and f[0]["all"] == 0
-         and c.text("#all .vfold.mine .addhere").replace("\n", " ").strip() == "Photos you add to your vault show up here, open and ready. + Add photos", (f[0], c.text("#all .vfold.mine .addhere")))
-    case("under it each shoot is folded shut, with its small picture, its name and its count",
-         len(f) == 4 and sorted((x["name"], x["n"]) for x in f[1:]) == [("Hannah beach", "From its post kit · 8 photos"), ("Other farm", "From its post kit · 9 photos"), ("Third hill", "From its post kit · 8 photos")]
-         and all(x["img"] and not x["open"] and not x["seen"] and not x["mine"] for x in f[1:]), f)
+    case("nothing added straight to the vault: no Added to my vault group on top (her v36, section 12); her small line with + Add photos at the bottom, its heading hidden",
+         not f[0]["mine"] and f[-1]["mine"] and f[-1]["all"] == 0 and c.js("document.querySelector('#all .vfold.mine').classList.contains('addlast') && document.querySelector('#all .vfold.mine summary').hidden")
+         and c.text("#all .vfold.mine .addhere").replace("\n", " ").strip() == "Have photos that aren’t in a post kit? Add them to your vault. + Add photos", (f[-1], c.text("#all .vfold.mine .addhere")))
+    case("each shoot is folded shut, with its small picture, its name and its count",
+         len(f) == 4 and sorted((x["name"], x["n"]) for x in f[:3]) == [("Hannah beach", "From its post kit · 8 photos"), ("Other farm", "From its post kit · 9 photos"), ("Third hill", "From its post kit · 8 photos")]
+         and all(x["img"] and not x["open"] and not x["seen"] and not x["mine"] for x in f[:3]), f)
     got = c.wait_for("Array.prototype.every.call(document.querySelectorAll('#all details.vfold summary img'), function(i){ return i.naturalWidth > 0; })", 40)
     case("each shoot's small picture really loads (the vault's own small copy of one of its photos)", bool(got) and c.count("#all details.vfold summary img") == 3)
     case("every photo of every shoot is in its own shoot's fold (8, 9 and 8)", (pfold(c, "Hannah")["all"], pfold(c, "Other")["all"], pfold(c, "Third")["all"]) == (8, 9, 8))
@@ -904,11 +911,11 @@ def check_photo_page(c, s):
     case("the shoot chips: Every shoot, then each shoot", c.js("Array.prototype.map.call(document.querySelectorAll('#vpShoots button'), function(b){ return b.textContent; })")[0] == "Every shoot" and c.count("#vpShoots button") == 4)
     c.click("#all details.vfold:not(.mine) summary", nth=0)
     time.sleep(0.3)
-    first = pfolds(c)[1]
+    first = pfolds(c)[0]
     case("a tap on a shoot opens it and shows its photos", first["open"] and len(first["seen"]) == first["all"], first)
     c.click("#all details.vfold:not(.mine) summary", nth=0)
     time.sleep(0.3)
-    case("...and a tap again shuts it", not pfolds(c)[1]["open"])
+    case("...and a tap again shuts it", not pfolds(c)[0]["open"])
     # the search
     type_in(c, "#vpQ", "laugh")
     c.wait_for("document.querySelectorAll('#all .hit:not([hidden])').length === 2", 5)
@@ -919,7 +926,8 @@ def check_photo_page(c, s):
         c.js("document.querySelector('#vpFind').scrollIntoView()")
         time.sleep(1.0)
         print("SHOT  " + str(c.screenshot("vault-photos-search.png")), flush=True)
-    case("...the shoot with nothing found stays shut and says nothing; Added to my vault stays open", not th["open"] and th["nohit"] and th["hit"] == "" and pfolds(c)[0]["open"], th)
+    case("...the shoot with nothing found stays shut and says nothing; her small line stays at the bottom", not th["open"] and th["nohit"] and th["hit"] == ""
+         and c.js("document.querySelector('#all .vfold.mine.addlast .line1') && !document.querySelector('#all .vfold.mine.addlast .line1').hidden"), th)
     c.click("#all details.vfold.nohit summary")
     time.sleep(0.3)
     case("a press on the shut shoot leaves it shut while the search has nothing in it", not pfold(c, "Third")["open"])
@@ -930,7 +938,7 @@ def check_photo_page(c, s):
     type_in(c, "#vpQ", "zebra")
     time.sleep(0.3)
     case("nothing found: her line, and every shoot shut", c.js("document.querySelector('#vpNone').hidden") is False and c.text("#vpNone").strip() == "Nothing matches that yet. Try other words, or tell the Assistant what to look for."
-         and not any(x["open"] for x in pfolds(c)[1:]), pfolds(c))
+         and not any(x["open"] for x in pfolds(c) if not x["mine"]), pfolds(c))
     type_in(c, "#vpQ", "kiss")
     c.wait_for("document.querySelectorAll('#all .hit:not([hidden])').length === 1", 5)
     case("(her line goes when something is found)", c.js("document.querySelector('#vpNone').hidden") is True)
@@ -964,7 +972,7 @@ def check_photo_page(c, s):
     case("a shoot's chip opens that shoot with all its photos, \"9 found\", and leaves the others shut", pfold(c, "Other")["hit"] == "9 found" and len(pfold(c, "Other")["seen"]) == 9 and not pfold(c, "Hannah")["open"], pfolds(c))
     c.click("#vpShoots button", nth=0)
     time.sleep(0.3)
-    case("Every shoot: the search is off, every shoot folded shut again", not any(x["open"] or x["hit"] for x in pfolds(c)[1:]), pfolds(c))
+    case("Every shoot: the search is off, every shoot folded shut again", not any(x["open"] or x["hit"] for x in pfolds(c) if not x["mine"]), pfolds(c))
     # the note and the line to copy
     case("the line to copy: hers, the reel's name (the vault has two reels), and the note that is saved", c.text("#photoPaste").strip() == "Pick my reel photos from my vault, Moms, and follow my note"
          and c.js("document.querySelector('#photoAskIn').value") == "Moms laughing, from any shoot.", c.text("#photoPaste"))
@@ -986,8 +994,10 @@ def check_photo_page(c, s):
     # Since Nicole's v35 (section 2) + Add photos opens the one box that adds photos like Lightroom, here in the vault's
     # own words (new_kit_box.py; tests/new_kit_box_check.py holds the box itself).
     c.click("#vpAdd")
-    said = c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbGo').textContent === 'Add to my vault'", 10)
-    case("+ Add photos opens the box that adds to the vault (v35), with no path anywhere in it", bool(said) and c.text("#nkbT") == "Add to my vault" and no_path(c.text("#nkbPop")), c.text("#nkbT"))
+    said = c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbGo').textContent === 'Add to my library'", 10)
+    # (v36 section 13: My vault is Your library, and the box says so: new_kit_box.OUR_WORDS vault_title / vault_go)
+    case("+ Add photos opens the box that adds to the vault (v35), in Your library's words since v36, with no path anywhere in it",
+         bool(said) and c.text("#nkbT") == "Add to your library" and no_path(c.text("#nkbPop")), c.text("#nkbT"))
     c.click("#nkbX")
     c.wait_for("!document.getElementById('nkbPop').classList.contains('on')", 5)
     src = s.content / H / "Photos" / "beach-002.jpg"
@@ -1106,7 +1116,7 @@ def check_empty_opens(s):
     page = raw.decode("utf-8", "replace")
     cards = re.findall(r"<a class='kind' id='(\w+)' href='([^']+)'><b>([^<]+)</b>", page)
     case("the chooser opens for a vault with clips and no photo: her title and her four cards, not the \"isn't ready\" page",
-         code == 200 and OLD_NOT_READY not in html_mod.unescape(page) and [c[2] for c in cards] == ["Behind the scenes", "Just photos", "Talking to camera", "B-roll"]
+         code == 200 and OLD_NOT_READY not in html_mod.unescape(page) and [c[2] for c in cards] == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera"]
          and "Make my reel" in flat(page), (code, flat(page)[:6]))
     pv = s.get("/reel.html?kit=%s&kind=broll" % VQ)[2].decode("utf-8", "replace")
     case("the B-roll page opens with its own steps (clips, song, watch) and her panel", steps_of(pv) == STEPS["broll"] and "id='vcFind'" in pv and "id='ed'" in pv
@@ -1173,8 +1183,16 @@ def check_empty_broll(s, ids, sid):
         pieces = []
     mine = [p for p in pieces if p.get("kind") == "reel" and p.get("shoot_name") == "My vault" and p.get("reel_name") == "Clips only"]
     case("Add to my queue takes it: the vault's reel, ready to post", code == 200 and (j or {}).get("ok") and len(mine) == 1 and mine[0]["status"] == "green", (code, j, mine))
-    code, _, raw = s.get("/content/%s/Post%%20kit.html" % VQ)
-    case("the vault's own post kit page still opens, with no photo in it", code == 200 and "My vault" in raw.decode("utf-8", "replace"), code)
+    # (v36, the join: the vault's post kit page answers with Your library, a 303 to /library on the server side)
+    hc = http.client.HTTPConnection("127.0.0.1", s.port, timeout=60)
+    hc.request("GET", "/content/%s/Post%%20kit.html" % VQ, headers={"Host": "127.0.0.1:%d" % s.port})
+    r = hc.getresponse()
+    code, where = r.status, r.getheader("Location")
+    r.read()
+    hc.close()
+    case("the vault's own post kit page leads to Your library (303 to /library), with no photo in it needed", code == 303 and where == "/library", (code, where))
+    code, _, raw = s.get("/library")
+    case("...and Your library opens", code == 200 and "<title>" in raw.decode("utf-8", "replace"), code)
 
 
 def check_empty_others(s, ids, sid):
@@ -1192,9 +1210,16 @@ def check_empty_others(s, ids, sid):
     code, j = s.post("/reel-make", dict(base, test=True, picks=[{"n": 1, "h": ""}], footage=False))
     case("a photo number that is not on the (empty) list is refused, as ever", code == 400 and (j or {}).get("ok") is False, (code, j))
     case("nothing was written by any of those", sha(v / ".kit" / "reel-page.json") == before)
+    # her v36 (section 1): the card they press wins. The open reel is B-roll, so a photos or bts address starts a reel of that kind and lands on it
+    n_before = len(s.record().get("versions") or [])
     for kind in ("photos", "bts"):
         code, _, raw = s.get("/reel.html?kit=%s&kind=%s" % (VQ, kind))
-        case("the %s address still opens a page (the open reel is B-roll, so its own kind wins)" % kind, code == 200 and OLD_NOT_READY not in html_mod.unescape(raw.decode("utf-8", "replace")), code)
+        case("the %s address, with a B-roll reel open, starts a %s reel and sends the page there (303), never the \"isn't ready\" page" % (kind, kind),
+             code == 303 and OLD_NOT_READY not in html_mod.unescape(raw.decode("utf-8", "replace")) and (s.state() or {}).get("kind") == kind, (code, (s.state() or {}).get("kind")))
+    case("...two reels more, each of its kind", len(s.record().get("versions") or []) == n_before + 2
+         and [x.get("kind") for x in (s.state().get("versions") or [])[-2:]] == ["photos", "bts"], s.state().get("versions"))
+    code, j = s.post("/reel-version", {"kit": "My vault", "op": "switch", "id": next(x["id"] for x in s.record()["versions"] if x.get("name") == "Clips only")})
+    case("(set up: back to the B-roll reel, Clips only)", code == 200 and (j or {}).get("ok") and j.get("kind") == "broll", (code, j))
     g = s.get("/reel-vault-photos?kit=" + VQ)[1]
     case("what the photos step searches: nothing yet, and it answers", bool(g) and g.get("ok") is True and g.get("photos") == [] and g.get("shoots") == [], g)
     line = R.VAULT_OUR_WORDS.get("talk_no_photos", "(no such line)")
@@ -1259,7 +1284,7 @@ def check_empty_page(c, s, ids):
     W = dict(R.WATCH_WORDS, **R.ONSCREEN_WORDS)
     c.open(s.url("/reel.html?kit=" + VQ))
     case("the chooser in a browser, for a vault with clips and no photo: Make my reel., her four cards", c.text("#title").strip() == "Make my reel."
-         and c.js("Array.prototype.map.call(document.querySelectorAll('.kind b'), function(b){ return b.textContent; })") == ["Behind the scenes", "Just photos", "Talking to camera", "B-roll"], c.text("#title"))
+         and c.js("Array.prototype.map.call(document.querySelectorAll('.kind b'), function(b){ return b.textContent; })") == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera"], c.text("#title"))
     c.click("#" + c.js("Array.prototype.filter.call(document.querySelectorAll('a.kind'), function(a){ return a.querySelector('b').textContent === 'B-roll'; })[0].id"))
     got = True
     try:
@@ -1304,8 +1329,9 @@ def check_empty_page(c, s, ids):
     except Exception:  # noqa: BLE001
         got = False
     step1 = c.js("document.getElementById('step1').innerText")
-    case("Just photos in a vault with no photo: the page opens and its photos step says her line, with + Add photos",
-         got and "Photos you add to your vault show up here, open and ready." in step1 and c.text("#vpAdd").strip() == "+ Add photos", step1[-300:])
+    case("Just photos in a vault with no photo: the page opens and its photos step says her v36 line at the bottom, with + Add photos",
+         got and "Have photos that aren’t in a post kit? Add them to your vault." in step1 and c.text("#vpAdd").strip() == "+ Add photos"
+         and c.js("document.querySelector('#all .vfold.mine').classList.contains('addlast')"), step1[-300:])
     case("...Make my reel is off until there are photos, and no step is broken (song and watch are there)", c.js("document.getElementById('makeBtn').disabled") is True
          and c.js("!document.getElementById('step3').hidden && !document.getElementById('watch').hidden"), None)
     case("...and nothing on it says \"isn't ready\"", "isn't ready" not in c.js("document.body.innerText"))

@@ -198,14 +198,18 @@ def check_new_browser(c, w, hers):
     home_ready(c, True)
     g = c.js(HOME_STATE)
     case("a brand-new Assistant, in the page: her first hello in two lines (a heading and a line under it)", g["h"] == HELLO_BIG and g["p"] == HELLO_SMALL, (g["h"], g["p"]))
-    case("... four tiles: Reels, Carousels, Stories make something; the fourth is Post kits and makes nothing; no Captions; no button under them",
-         g["makes"] == ["reel", "carousel", "stories", ""] and [x.split(" ")[0] for x in g["words"][:3]] == ["Reels", "Carousels", "Stories"]
-         and g["words"][3].startswith("Post kits") and not any("Caption" in x for x in g["words"]) and g["btn"] == 0, (g["makes"], g["words"]))
-    want_tiles = ["/home-sample?name=" + quote(t[0]) for t in js["tiles"]]
+    # (v36, Dec 1: "post kits should be the first square": Post kits, Reels, Carousels, Stories)
+    case("... four tiles: Post kits first and makes nothing; Reels, Carousels, Stories make something; no Captions; no button under them",
+         g["makes"] == ["", "reel", "carousel", "stories"] and [x.split(" ")[0] for x in g["words"][1:]] == ["Reels", "Carousels", "Stories"]
+         and g["words"][0].startswith("Post kits") and not any("Caption" in x for x in g["words"]) and g["btn"] == 0, (g["makes"], g["words"]))
+    # her file lists the tiles in her v34 order (Reels, Carousels, Stories, Post kits); v36 draws Post kits first,
+    # and each photo goes on the tile it is named for (samples._in_page_order), so the page's order is hers, last first
+    page_tiles = js["tiles"][3:] + js["tiles"][:3]
+    want_tiles = ["/home-sample?name=" + quote(t[0]) for t in page_tiles]
     case("... her starter photos where she put them: 01 header on the hello, 02 to 05 on the four tiles in her order, and her line",
          g["hello"] == "/home-sample?name=" + quote(js["hello"][0]) and [i and i["src"] for i in g["imgs"]] == want_tiles and g["note"] == NOTE, (g["hello"], g["imgs"], g["note"]))
     ok = []
-    for i, t in zip(g["imgs"], js["tiles"]):
+    for i, t in zip(g["imgs"], page_tiles):
         f = fr[t[0]]
         ok.append(bool(i) and near(i["pos"], [f["x"], f["y"]]) and near(i["org"], [f["x"], f["y"]]) and near(i["t"], [f["z"]], 0.006))
     h = fr[js["hello"][0]]
@@ -218,8 +222,8 @@ def check_new_browser(c, w, hers):
     s = c.js("(() => { const v = e => !!e && !e.hidden && e.getBoundingClientRect().height > 0; return {title: document.getElementById('mkT').textContent, "
              "neu: v(document.getElementById('mkNew')), newText: (document.getElementById('mkNew') || {}).innerText || '', one: v(document.getElementById('mkOne')), "
              "oneText: (document.getElementById('mkOne') || {}).innerText || '', rows: document.querySelectorAll('#mkL a.mkr').length}; })()")
-    case("the Reels tile still opens Create a reel, with + A new shoot and, under it, Just one video; no shoot to list yet",
-         "reel" in s["title"] and s["neu"] and "A new shoot" in s["newText"] and s["one"] and "Just one video" in s["oneText"] and s["rows"] == 0, s)
+    case("the Reels tile still opens Create a reel, with + Build a new post kit (v36's name for + A new shoot) and, under it, Just one video; no shoot to list yet",
+         "reel" in s["title"] and s["neu"] and "Build a new post kit" in s["newText"] and s["one"] and "Just one video" in s["oneText"] and s["rows"] == 0, s)
     c.click("#mkX")
     c.wait_for("document.getElementById('mk').hidden", 10)
     c.click("#tiles .tl[data-make=carousel]")
@@ -570,8 +574,8 @@ def check_home_with_kits_browser(c, w, single):
     c.open(w.url("/home"))
     home_ready(c, False)
     g = c.js(HOME_STATE)
-    case("in the page, with post kits: four tiles still, Post kits fourth, every tile a photo of theirs, her starter photos and her line gone, an ordinary hello",
-         g["makes"] == ["reel", "carousel", "stories", ""] and g["words"][3].startswith("Post kits") and g["note"] == "" and g["hello"].startswith("/kit-photo")
+    case("in the page, with post kits: four tiles still, Post kits first (v36), every tile a photo of theirs, her starter photos and her line gone, an ordinary hello",
+         g["makes"] == ["", "reel", "carousel", "stories"] and g["words"][0].startswith("Post kits") and g["note"] == "" and g["hello"].startswith("/kit-photo")
          and all(i and i["src"].startswith("/kit-photo") and quote(single) not in i["src"] for i in g["imgs"]) and g["h"] != HELLO_BIG
          and not any("Caption" in x for x in g["words"]), g)
     c.click("#tiles .tl[data-make=reel]")

@@ -1916,14 +1916,14 @@ def words_status(kit):
 
 KIT_WORDS = {
     "eyebrow": "Post kit",
-    "lede": "Everything you need to post this shoot, in one place. Make your reel or carousel, write its words, then add "
-            "it to your posting queue. Nothing gets posted for you.",
+    "lede": "Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add "
+            "it to your posting queue. Nothing gets posted for you.",   # v36 section 4 (Nicole, Dec 1): no captions
     "open_kit": "Open the kit folder",
     "open_photos": "Open the Photos folder",
     "my_queue": "My posting queue",
     "reach": "I can't reach this shoot right now. Check that the photo drive is plugged in, then reload.",
     "reel": "Reels",                 # v27: the Reels card (four kinds of reel behind its door)
-    "reel_sub": "Create as many reels as you like from this shoot: behind the scenes, just photos, talking to camera, or B-roll. Each one is cut on the beat of your song and opens in CapCut, ready for your look.",
+    "reel_sub": "Create as many reels as you like from this shoot: just photos, behind the scenes, B-roll or talking to camera. Each one is cut on the beat of your song and opens in CapCut, ready for your look.",   # v36 section 6: her order of the kinds
     "reel_none": "The Assistant hasn't picked the reel photos yet. Click to pick them yourself.",
     "in_capcut": "In CapCut:",
     "open_capcut": "Open in CapCut",
@@ -1942,7 +1942,8 @@ KIT_WORDS = {
     "stories_open": "Open my stories",
     "stories_make": "Make my stories",
     "stories_none": "No stories yet.",
-    # v20: the three steps
+    # v20: the three steps; since v36 section 4 (Nicole, Dec 1: "We're no longer doing captions at all") two: Make it,
+    # then Add to my queue. The words step's lines below stay as her words for a page nothing draws (words_box).
     "step_make": "Make it",
     "step_words": "Your words: ",                  # + "caption & hooks" (a reel) or "caption" (a carousel)
     "caption": "caption",
@@ -1959,7 +1960,7 @@ KIT_WORDS = {
     "ready": "It's ready! Add it to your posting queue so you can see it in your feed and give it a date.",
     # v25: captions are optional ("Add to my queue works once the piece is made, caption or not"); without one
     # the button asks first, in a box on the page, never a browser pop-up
-    "ready_nocap": "Add it to your posting queue so you can see it in your feed and give it a date. Its caption can come later, or not at all.",
+    "ready_nocap": "Add it to your posting queue so you can see it in your feed and give it a date.",   # v36: no caption said
     "nocap_title": "You haven't written a caption for your {piece} yet",
     "nocap_text": "That's okay. Do you still want to add it to your posting queue, or write your caption first?",
     "nocap_add": "Add it to my queue",
@@ -1996,7 +1997,7 @@ PREVIEW_STYLE = ".strip img.dprev{width:auto;max-width:100%;height:120px;object-
 # v25, her style lines as she wrote them: one reel's preview on the Reel card (.onereel), each reel's place in the
 # queue (.qreels), and the question box (.nocap: the no-caption question and "Which reel goes in your queue?")
 REELS_STYLE = """.onereel{margin:.7rem 0 0}.onereel .rn{font:600 12.5px/1.2 var(--sans);margin:0 0 .35rem;color:var(--ink)}.onereel .status{margin-top:.35rem}
-/* the no-caption question (Nicole, Nov 12) */
+/* the question box (Nicole, Nov 12): which reel goes in your queue */
 .nocap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(31,36,48,.35)}
 .nocap[hidden]{display:none}
 .nocap .box{background:var(--paper);border-radius:20px;max-width:420px;width:100%;padding:1.5rem 1.4rem 1.2rem;box-shadow:0 20px 60px rgba(31,36,48,.25)}
@@ -2020,7 +2021,7 @@ OUR_KIT_WORDS = {
     # (review of v12: it could only be reached from inside the reel page). Not on the vault (its strip has its own),
     # a single post, or a kit whose photos were left in the folder they were exported to (Open the Photos folder
     # is the way there). Ours, drafts.
-    "add_photos": "+ Add photos",
+    "add_photos": "+ Add photos and videos",   # v36 section 6 (Nicole, Dec 1): videos go in too
     "add_photos_cant": "That didn't open just now. Reload the page and press it again.",
     # v35: Rename at the top of the kit. Only the name the Assistant shows changes (Nicole: "their own photo folder
     # is never renamed"); the words are ours, drafts.
@@ -2267,13 +2268,7 @@ if (askEl) {
   document.getElementById('nocapClose').addEventListener('click', closeAsk);
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !askEl.hidden) { e.preventDefault(); closeAsk(); } });
 }
-// No caption yet (Nicole, Nov 12): "you haven't written any captions yet. Is that okay? Do you still want to add
-// it to the queue, or do you want to do your captions?"
-function askNoCaption(piece, reel, from){
-  askBox(W.nocap_title.replace('{piece}', piece), W.nocap_text, [
-    {label: W.nocap_add, main: true, fn: function(){ add(piece, reel); }},
-    {label: W.nocap_write, fn: function(){ go('/words.html?kit=' + encodeURIComponent(KIT) + (reel ? '&reel=' + encodeURIComponent(reel) : '') + '&piece=' + encodeURIComponent(piece)); }}], from);
-}
+// (The Nov 12 question about a piece with no words is gone since v36 section 4: no words anywhere.)
 // Which reel goes in the queue, when the shoot has more than one (Nicole, Nov 12): a button for each reel that is
 // made and not in the queue yet (the button's own list, names as text); no question when only one is left
 function askWhichReel(a, then){
@@ -2284,15 +2279,13 @@ function askWhichReel(a, then){
   if (can.length === 1) { then(can[0].id, !!can[0].nocap); return; }
   askBox(W.which_title, W.which_text, can.map(function(r, i){ return {label: r.name, main: i === 0, fn: function(){ then(r.id, !!r.nocap); }}; }), a);
 }
-// A press on Add to my queue: which reel (a shoot with several), then the caption question (a piece with none),
-// then into the queue
+// A press on Add to my queue: which reel (a shoot with several), then into the queue
 function press(a){
   if (busy) return;
   const piece = a.dataset.add;
   if (!live) { say(piece, W.saved_copy); return; }
-  // the caption question looks at THAT reel's own caption (each reel has its own words): the reel's entry in the
-  // button's list says whether it has one; a shoot with one reel, and a carousel, by the button itself
-  const then = function(reel, nocap){ if (nocap === undefined ? a.dataset.nocap : nocap) askNoCaption(piece, reel, a); else add(piece, reel); };
+  // v36 section 4 (Nicole, Dec 1): nothing is asked about words; the piece goes straight in
+  const then = function(reel){ add(piece, reel); };
   if (a.dataset.multi) askWhichReel(a, then); else then();
 }
 function add(piece, reel){
@@ -2394,7 +2387,7 @@ document.querySelectorAll('img[data-again]').forEach(function(i){
   i.addEventListener('load', function(){ if (i.naturalWidth) i.classList.remove('wait'); });
   if (i.complete) { if (i.naturalWidth) i.classList.remove('wait'); else again(); }
 });
-// back to this page from the words page, the reel page or a designer: drawn again, so it shows what was just made
+// back to this page from the reel page or a designer: drawn again, so it shows what was just made
 window.addEventListener('pageshow', function(e){ if (e.persisted) location.reload(); });
 
 // The kit, made (Nicole, Nov 17): the first time a kit opens, its photos pile up, fan out and fly in an arc into
@@ -2497,7 +2490,7 @@ kitFan();
 ASK_BOX = ("<div class='nocap' id='nocap' hidden role='dialog' aria-modal='true' aria-labelledby='nocapTitle'><div class='box'>"
            f"<button class='x' id='nocapClose' type='button' aria-label='{html.escape(KIT_WORDS['close'])}'>&times;</button>"
            "<h3 id='nocapTitle'></h3>"
-           f"<p id='nocapText'>{html.escape(KIT_WORDS['nocap_text'])}</p>"
+           "<p id='nocapText'></p>"
            "<div class='row' id='nocapRow'></div></div></div>")
 
 
@@ -2539,6 +2532,11 @@ def _jpgs(folder):
 
 def _step(n, label):
     return f"<div class='stepk'><span class='stepno'>{n}</span>{html.escape(label)}</div>"
+
+
+# v36 section 4 (Nicole, Dec 1: "We're no longer doing captions at all"): each piece is 1 Make it, 2 Add to my queue.
+# The words step (words_box, reels_words_box below) is drawn nowhere; the functions stay as code nothing links to.
+QUEUE_STEP = 2
 
 
 def words_box(kit_name, piece, w):
@@ -2600,11 +2598,11 @@ def nice_day(iso):
 
 
 def queue_box(piece, made, has_caption, q):
-    """Step 3, hers: Add to my queue. Locked until the piece is made; its caption is optional (v25: without one
+    """Step 2 since v36 (step 3 before; the words step is gone), hers: Add to my queue. Locked until the piece is made; its caption is optional (v25: without one
     the button carries data-nocap, and the page asks first, in her box). q is words_page.queue_state's for this
     piece ({status, date, ...}). Nothing in it is an <a>."""
     K = KIT_WORDS
-    head = _step(3, K["step_queue"])
+    head = _step(QUEUE_STEP, K["step_queue"])
     open_ = f"<div class='w q{{cls}}' data-box='queue-{piece}'>"
     feed = f"<span class='qlink' role='link' tabindex='0' data-href='/posting.html'>{html.escape(K['feed'])} &rarr;</span>"
 
@@ -2642,7 +2640,7 @@ def reels_queue_box(reel_list, has_caption, queues):
     button's list says so itself ("nocap"), and the page asks the no-caption question about the reel they picked.
     (True or False, the older way, means every reel alike.)"""
     K = KIT_WORDS
-    head = _step(3, K["step_queue"])
+    head = _step(QUEUE_STEP, K["step_queue"])
 
     def has_cap(r):
         if isinstance(has_caption, dict):
@@ -2945,13 +2943,12 @@ def build_page(kit):
     sto_cta = KIT_WORDS["stories_open"] if stories or f["story_designs"] or sto_pv else KIT_WORDS["stories_make"]
 
     def steps_col(piece, made):
-        """Steps 2 and 3, hers: the words box, then the queue box (locked until made; v25: the caption is
-        optional). A shoot with several reels has her list of reels in the Reel card's queue box."""
-        w = steps["words"][piece]
+        """Step 2, hers since v36 (section 4: no captions): the queue box alone (locked until made), never a words
+        box and never the caption question (has_caption True: the button adds at once). A shoot with several
+        reels has her list of reels in the Reel card's queue box."""
         if piece == "reel" and several:
-            rw = steps.get("reel_words") or {}       # each reel's own words (Nicole, Nov 23)
-            return reels_words_box(kit.name, several, rw) + reels_queue_box(several, rw, steps.get("reels") or {})
-        return words_box(kit.name, piece, w) + queue_box(piece, made, bool(w.get("caption")), steps["queue"][piece])
+            return reels_queue_box(several, True, steps.get("reels") or {})
+        return queue_box(piece, made, True, steps["queue"][piece])
 
     reel_sub, car_sub, sto_sub = KIT_WORDS["reel_sub"], KIT_WORDS["carousel_sub"], KIT_WORDS["stories_sub"]
     if vp is not None:
@@ -3035,6 +3032,11 @@ def build_page(kit):
     try:
         import photo_words
         pw_html, pw_css, pw_tail = ("", "", "") if bare else photo_words.page_parts(kit, rec)
+        # v36 section 3 (Nicole, Dec 1): no "copy this into the chat" line on the kit page (the Mac's "laughing or a
+        # kiss" line and the PC's). "Getting your photos ready to search" stays. Hers hides #pwMore the same way; the
+        # element stays (the script beside it reads it) and can never show. A photo_words that no longer draws it
+        # changes nothing here.
+        pw_html = re.sub(r"(<div\b[^>]*\bid=(['\"])pwMore\2)", r"\1 style='display:none!important'", pw_html, count=1)
     except Exception:  # noqa: BLE001
         pw_html, pw_css, pw_tail = "", "", ""
     if bare:
@@ -3057,7 +3059,7 @@ def build_page(kit):
 
     import words_page
     page_words = {k: KIT_WORDS[k] for k in ("opening_capcut", "capcut_unreached", "how_often", "how_often_b", "adding", "cant_add", "not_saved",
-                                            "nocap_title", "nocap_text", "nocap_add", "nocap_write", "which_title", "which_text")}
+                                            "which_title", "which_text")}      # (v36: no nocap_* words reach the page)
     page_words.update({k: OUR_KIT_WORDS[k] for k in ("opening", "unreached")})
     page_words["saved_copy"] = OUR_KIT_WORDS["saved_copy"].format(name=name)
     page_words["rhythms"] = list(words_page.RHYTHMS)          # her five chips, the words page's own list
@@ -3180,24 +3182,8 @@ def show(kit):
         say(f"  {k.capitalize()}: {len(v)} made")
     if rec.get("reel"):
         say(f"  Reel: CapCut project \"{rec['reel']['project']}\"")
-    try:
-        st = words_status(kit)
-    except (Exception, SystemExit):  # noqa: BLE001
-        st = {}
-    def _stand(w):
-        return "caption written" if (w or {}).get("caption") else "told, not written" if (w or {}).get("answered") else "not yet"
-    try:
-        import words as words_mod
-        names, _ = words_mod.kit_reel_names(kit)
-        per_reel = words_mod.reels_status(kit, [v["id"] for v in names]) if names else {}
-    except (Exception, SystemExit):  # noqa: BLE001
-        names, per_reel = [], {}
-    if names:
-        # each reel has its own words (Nicole, Nov 23): said by name, so the chat never takes one reel's for another's
-        say("  Words: " + ", ".join(f"reel \"{v['name']}\" " + _stand(per_reel.get(v["id"])) for v in names)
-            + ", carousel " + _stand(st.get("carousel")))
-    else:
-        say("  Words: " + ", ".join(f"{k} " + _stand(st.get(k)) for k in ("reel", "carousel")))
+    # (v36 section 4, Nicole, Dec 1: no captions. The "Words:" line went from here in the fix round, Dec 2, so the
+    # chat is never invited to offer a caption or a hook.)
     say(f"  Page: {page_path(kit)}" if page_path(kit).exists() else "  Page: not yet")
 
 
@@ -3275,7 +3261,7 @@ def main():
             except (OSError, UnicodeDecodeError) as e:
                 say(f"STOP: I couldn't read {a.text_file} ({e.__class__.__name__}). Nothing kept.")
                 return 1
-        told(kit, said); say("Kept. It'll shape the captions."); return 0
+        told(kit, said); say("Kept."); return 0      # v36: no captions, so it shapes none
     if a.cmd == "sheet":
         return sheet(kit)
     if a.cmd == "picks":

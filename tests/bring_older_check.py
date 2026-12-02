@@ -487,8 +487,8 @@ try:
           code2 == 1 and "STOP" not in out2 and "couldn't make sense of this shoot's older records" in out2 and f"Post kit: \"{HANNAH}\"" in out2, (code2, out2[:900]))
     check("look: this kit's own reel record cut short is never taken for empty", "Reel \"Reel 1\": can't be brought: this shoot's own reel record here is there but can't be read" in sect(out, TORN), sect(out, TORN))
     check("look: an older id that is taken here: the queued post to check is named",
-          "Check: a post in the posting queue (\"Queue reel\") belongs to the reel \"Reel 1\" that is already here" in sect(out, QUEUE)
-          and "it was meant for \"Fun Maternity\"" in sect(out, QUEUE) and sect(out, QUEUE).count("Check:") == 1, sect(out, QUEUE))
+          "Check: a post in the posting queue (\"Queue reel\") belongs to the reel \"Reel 1\" that is already here, and stays with it" in sect(out, QUEUE)
+          and "on the older page for \"Fun Maternity\"" in sect(out, QUEUE) and sect(out, QUEUE).count("Check:") == 1, sect(out, QUEUE))
     check("look: two older talking reels on one video with two scripts: only the open one can come",
           "Talking reel \"Talking reel 1\": can't be brought" in sect(out, TWO) and "with a different script" in sect(out, TWO)
           and "Talking reel \"Short one\": can be brought" in sect(out, TWO), sect(out, TWO))

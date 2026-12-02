@@ -286,7 +286,7 @@ def check_job(s):
     code, _, raw = s.http("GET", s.kit_page(D))
     page = raw.decode("utf-8", "replace")
     case("the post kit's page carries the line's place, hidden, and the line to copy with the shoot's own name",
-         code == 200 and "id='pwGetting' role='status' hidden" in page and "Describe my photos for Zoë&#x27;s hill" in page and "id='pwMore' hidden" in page, page[page.find("id='pw'"):][:500])
+         code == 200 and "id='pwGetting' role='status' hidden" in page and "Describe my photos for Zoë&#x27;s hill" in page and re.search(r"id='pwMore'[^>]*\bhidden\b", page) is not None, page[page.find("id='pw'"):][:500])
     seen = wait_done(s, D)
     dones = [d for d, _, _ in seen]
     case("the job runs by itself once the page is opened, and the state says so", any(r for _, _, r in seen), seen[:8])
@@ -437,17 +437,12 @@ def check_browser(c, s):
             seen.add(int(mm.group(1)))
         time.sleep(0.2)
     case("the count goes up on the page while everything else is there to use (the three cards)", len(seen) >= 2 and q["cards"] == ["reel", "carousel", "stories"], sorted(seen))
-    c.wait_for("document.getElementById('pwGetting').hidden && !document.getElementById('pwMore').hidden", 20, tell="document.getElementById('pw').outerHTML")
-    q = c.js("""(() => { const m = document.getElementById('pwMore'), b = document.getElementById('pwCopy').getBoundingClientRect(), l = document.getElementById('pwLine').getBoundingClientRect();
-      return {getting: document.getElementById('pwGetting').textContent, said: m.querySelector('p').textContent, line: document.getElementById('pwLine').textContent,
-        copy: document.getElementById('pwCopy').textContent, beside: Math.abs(b.top - l.top) < 30 && b.left >= l.right - 1, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
-    case("when it is done her line is gone, and the quiet line shows with the words to copy and a Copy button right beside them",
-         q["getting"] == "" and q["said"] == "Want search to find more, like \"laughing\" or \"a kiss\"? Copy this into the chat:" and q["line"] == "Describe my photos for Long day"
-         and q["copy"] == "Copy" and q["beside"] and q["sw"] <= q["cw"], q)
-    c.click("#pwCopy")
-    c.wait_for("document.getElementById('pwWent').textContent !== ''", 10)
-    case("Copy says what happened right beside the button", c.js("document.getElementById('pwWent').textContent") in ("Copied. Paste it into the chat.", "Couldn't copy that. Select the line and copy it yourself."),
-         c.js("document.getElementById('pwWent').textContent"))
+    c.wait_for("document.getElementById('pwGetting').hidden", 20, tell="document.getElementById('pw').outerHTML")
+    time.sleep(1.0)
+    q = c.js("""(() => { const m = document.getElementById('pwMore');
+      return {getting: document.getElementById('pwGetting').textContent, more: m.hidden || m.getClientRects().length === 0, off: m.hasAttribute('data-off'), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
+    case("when it is done her line is gone, and the Describe offer stays off the post kit page (v36 section 3: no \"laughing or a kiss\" line)",
+         q["getting"] == "" and q["more"] and q["off"] and q["sw"] <= q["cw"], q)
     w = s.words(E)
     case("the store was filled while the page was open (26 photos), the description from before kept", len(w) == 26 and w["1"]["words"] == "A kiss under the oak tree" and "tags_at" in w["1"] and s.store(E).read_bytes() != raw, len(w))
     case("every photo byte for byte unchanged, none renamed", s.photos(E) == before)
@@ -460,9 +455,8 @@ def check_browser(c, s):
     q = c.js("({g: document.getElementById('pwGetting').hidden, m: document.getElementById('pwMore').hidden})")
     case("once every photo has a description, neither line shows", code == 0 and q == {"g": True, "m": True}, (q, out))
     c.open(base + "/content/" + quote(s.vault().name, safe="") + "/Post%20kit.html?fan=0")
-    c.wait_for("!!document.getElementById('pwLine')", 15)
-    c.wait_for("document.getElementById('pwGetting').hidden", 60)
-    case("on the vault's page the line to copy is \"Describe the photos in my vault\"", c.js("document.getElementById('pwLine').textContent") == "Describe the photos in my vault")
+    c.wait_for("location.pathname === '/library'", 30)
+    case("the vault's old post kit page leads to Your library (v36 section 13)", c.js("location.pathname") == "/library")
     case("no error on these pages", not c.errors, c.errors[:3])
 
 

@@ -630,10 +630,11 @@ def check_v27_page(case, work):
 
     # ---- B7c: the three story collages in design.py's own table ----
     st = design.STORY_STARTERS
-    case("v27 page: fourteen story layouts: her four v26 templates, her three collages, then her seven grids",
-         [x["id"] for x in st] == V26_IDS + [c[0] for c in HERS_COLLAGES] + GRID_IDS, [x["id"] for x in st])
-    case("v27 page: the collages' names are hers", [x["name"] for x in st[4:7]] == [c[1] for c in HERS_COLLAGES], [x["name"] for x in st[4:7]])
-    for mine, (tid, name, slides, bg, frames) in zip(st[4:7], HERS_COLLAGES):
+    sg = design.KINDS["stories"]["singles"]
+    case("v27 page (as v36 has it): four starter sets, and her three collages are the last three of the ten single stories (after One with a border and her six grids)",
+         [x["id"] for x in st] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and [x["id"] for x in sg] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"], [x["id"] for x in st] + [x["id"] for x in sg])
+    case("v27 page: the collages' names are hers", [x["name"] for x in sg[-3:]] == [c[1] for c in HERS_COLLAGES], [x["name"] for x in sg[-3:]])
+    for mine, (tid, name, slides, bg, frames) in zip(sg[-3:], HERS_COLLAGES):
         tp = mine["template"]
         fr = [b for b in tp["blocks"] if b.get("type") != "text"]
         case(f"v27 page: {name}: one story on her background, her {len(frames)} frames in her order, all empty, no words",
@@ -642,7 +643,7 @@ def check_v27_page(case, work):
              [(b["x"], b["y"], b["w"], b["h"]) for b in fr][:3])
         case(f"v27 page: {name}: every frame lies inside the story", all(0 <= b["x"] and 0 <= b["y"] and b["x"] + b["w"] <= SW and b["y"] + b["h"] <= SH for b in fr))
         case(f"v27 page: {name} is a layout a story may hold (checked like any design)", design.validate_state(tp, template=True, kind="stories")[0] == tp)
-    ov = [b for b in st[6]["template"]["blocks"]]
+    ov = [b for b in sg[-1]["template"]["blocks"]]          # Overlapping collage (v36: the last single story)
     case("v27 page: Overlapping collage: its frames really overlap (the kind of layout the designer takes since the carousel's collages)",
          any(a["x"] < c["x"] + c["w"] and c["x"] < a["x"] + a["w"] and a["y"] < c["y"] + c["h"] and c["y"] < a["y"] + a["h"] for a in ov for c in ov if a is not c))
     case("v27 page: the carousel's starters and single slides are as they were (eleven and eight, none of a story's)",
@@ -917,7 +918,10 @@ def check_v27_page(case, work):
     case("v27 page: her page's three collage rows are this file's table, number for number",
          all(hers_sg.get(i) == (n, s, b, [tuple(f) for f in fr]) for i, n, s, b, fr in HERS_COLLAGES), {i: hers_sg.get(i) for i, *_ in HERS_COLLAGES})
     order = re.findall(r"\{ id: '(sg-[a-z0-9]+)'", her)
-    case("v27 page: her page's fourteen story layouts, in her order, are exactly ours: her four, the three collages, her seven grids", order == [x["id"] for x in st], order)
+    offered = [x["id"] for x in st] + [x["id"] for x in design.KINDS["stories"]["singles"]]
+    out_v36 = set(design.STORY_SETS_GONE) | {"sg-queue", "sg-1"}       # v36 took these out of the window (her Dec 1 order); One photo is One photo per story
+    case("v27 page (as v36 has it): her v27 page's fourteen story layouts are each still offered, or one her v36 took out of the window (Gallery delivered, My editing queue, Seamless swipe, One photo)",
+         len(order) == 14 and all(i in offered or i in out_v36 for i in order) and {i for i in order if i not in out_v36} == {"sg-full", "sg-mosaic", "sg-mood", "sg-overlap", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12"}, order)
     her_open = re.findall(r"`([^`]*folder[^`]*)`", her[her.find("openSavedBtn').onclick"):her.find("openSavedBtn').onclick") + 900])
     case("v27 page: her Open folder answers are template strings for the kind's folder and the Save button's name, and ours say the same with the two filled in",
          her_open == ["Your ${sub} folder is open in Finder.", "There's no ${sub} folder yet. Press ${$('save').textContent} first and it's made for you."], her_open)
@@ -1061,10 +1065,10 @@ def check_v27_server(case, work, port, make_kit, Server, post, get_json, ask, ru
 
         # ---- B7c: the stories' starters carry the three collages ----
         code, ss = J(get_json(P, f"/design-state?kit={KQ}&kind=stories"))
-        case("v27 server: the stories page is given fourteen layouts: her four, the three collages, her seven grids",
-             code == 200 and [x["id"] for x in ss["starters"]] == V26_IDS + [c[0] for c in HERS_COLLAGES] + GRID_IDS, [x["id"] for x in ss.get("starters", [])])
+        case("v27 server (as v36 has it): the stories page is given the four starter sets and the ten single stories, the collages last among them",
+             code == 200 and [x["id"] for x in ss["starters"]] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and [x["id"] for x in ss["singles"]] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"], [x["id"] for x in ss.get("starters", [])])
         case("v27 server: the collages are given with her frames and nothing to fill from the queue", all("fill" not in x and [(b["x"], b["y"], b["w"], b["h"]) for b in x["template"]["blocks"]] == [tuple(f) for f in c[4]]
-                                                                                                        for x, c in zip(ss["starters"][4:7], HERS_COLLAGES)))
+                                                                                                        for x, c in zip(ss["singles"][-3:], HERS_COLLAGES)))
         SID = ss["design"]["id"]
         for x, c in zip(ss["starters"][4:7], HERS_COLLAGES):
             tpl = json.loads(json.dumps(x["template"]))
@@ -2180,16 +2184,16 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             ready()
             c.wait_for("!document.getElementById('gallery').hidden", 5)
             S = did()
-            names = Jx("Array.from(document.querySelectorAll('#gallery-starters .dz-cap b')).map(function(x){ return x.textContent; })")
-            subs = Jx("Array.from(document.querySelectorAll('#gallery-starters .dz-cap small')).map(function(x){ return x.textContent; })")
-            case("v27 browser: Add stories: her four templates, then Playful mosaic, Mood board and Overlapping collage, then her seven grids",
-                 names[4:7] == [c_[1] for c_ in HERS_COLLAGES] and len(names) == 14 and names[7:] == ["One photo", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve"], names)
-            case("v27 browser: ... each collage says one story and how many photos", subs[4:7] == ["1 story · 7 photos", "1 story · 6 photos", "1 story · 6 photos"], subs[4:7])
+            names = Jx("Array.from(document.querySelectorAll('#gallery-singles .dz-cap b')).map(function(x){ return x.textContent; })")
+            subs = Jx("Array.from(document.querySelectorAll('#gallery-singles .dz-cap small')).map(function(x){ return x.textContent; })")
+            case("v27 browser (as v36 has it): Add stories, Single stories: One with a border, her six grids, then Playful mosaic, Mood board and Overlapping collage",
+                 names == ["One with a border", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve", "Playful mosaic", "Mood board", "Overlapping collage"], names)
+            case("v27 browser (as v36 has it): ... the collages are small tall cards with no line under the name (her Dec 1 screenshot 04)", subs[-3:] == ["", "", ""], subs[-3:])
             words = Jx("{sub: document.querySelector('#ask-box label').childNodes[1].textContent.trim(), line: document.getElementById('ask-words').textContent, open: document.getElementById('open-carousel').textContent, "
                        "openShown: !document.getElementById('open-wrap').hidden}")
             case("v27 browser: the stories page keeps its own ask words and has Open folder from the start",
                  words == {"sub": "Optional. " + HERS["ask_sub_story"], "line": "Pick my story photos for Beach", "open": "Open folder", "openShown": True}, words)
-            add("starters", 5)              # Playful mosaic, with the fill tick on
+            add("singles", 8)               # Playful mosaic, with the fill tick on (v36: a single story, the eighth)
             s1 = st()
             case("v27 browser: Playful mosaic added with the tick on: one story, her seven frames, each with a photo of this shoot, none twice, on the set's own background",
                  s1["slides"] == 1 and [(b["x"], b["y"], b["w"], b["h"]) for b in frames(s1)] == [tuple(f) for f in HERS_COLLAGES[0][4]] and all(b["n"] for b in frames(s1))
@@ -2198,11 +2202,11 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             c.click("#new-design")
             c.wait_for("!document.getElementById('gallery').hidden", 5)
             c.js("var t = document.getElementById('gallery-fill'); if (t.checked) t.click();")
-            add("starters", 6)              # Mood board, tick off
+            add("singles", 9)               # Mood board, tick off
             s2 = st()
             case("v27 browser: Mood board added after it with the tick off: a second story with her six frames, all empty", s2["slides"] == 2 and len(frames(s2)) == 13
                  and [(b["x"] - SW, b["y"], b["w"], b["h"]) for b in frames(s2)[7:]] == [tuple(f) for f in HERS_COLLAGES[1][4]] and all(b["n"] is None for b in frames(s2)[7:]), s2["slides"])
-            add("starters", 7)              # Overlapping collage
+            add("singles", 10)              # Overlapping collage
             s3 = st()
             case("v27 browser: Overlapping collage after those: three stories, her six frames on the third", s3["slides"] == 3
                  and [(b["x"] - 2 * SW, b["y"], b["w"], b["h"]) for b in frames(s3)[13:]] == [tuple(f) for f in HERS_COLLAGES[2][4]], s3["slides"])
@@ -2244,14 +2248,14 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             c.wait_for("Designer.save.idle() && document.getElementById('d-status').textContent === 'Saved'", 12)
             c.click("#new-design")
             c.wait_for("!document.getElementById('gallery').hidden", 5)
-            c.js("window.__use = document.querySelector('#gallery-starters .dz-card:nth-child(7) .dz-use'); true")
+            c.js("window.__use = document.querySelector('#gallery-starters .dz-card:nth-child(3) .dz-use'); true")      # (v36: three starter sets are drawn there)
             c.wait_for("window.__held.length >= 2", 20, tell="window.__held.length")
             c.js("window.__held.splice(0).forEach(function(f){ f(); }); true")
             c.wait_for("window.__late === 2", 20, tell="window.__late")
-            late = Jx("{same: window.__use.isConnected && window.__use === document.querySelector('#gallery-starters .dz-card:nth-child(7) .dz-use'), open: !document.getElementById('gallery').hidden, "
+            late = Jx("{same: window.__use.isConnected && window.__use === document.querySelector('#gallery-starters .dz-card:nth-child(3) .dz-use'), open: !document.getElementById('gallery').hidden, "
                       "cards: document.querySelectorAll('#gallery-starters .dz-use').length}")
             case("v27 browser: answers that come in late (asked by an earlier opening, and after the set's own save) leave the Add stories window's buttons as they are, so a press on one is never lost",
-                 st() != before and late == {"same": True, "open": True, "cards": 14}, late)
+                 st() != before and late == {"same": True, "open": True, "cards": 3}, late)
             c.js("window.fetch = window.__fetch; window.__held.splice(0).forEach(function(f){ f(); }); true")
             c.click("#gallery-close")
             c.wait_for("document.getElementById('gallery').hidden", 5)

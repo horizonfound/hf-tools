@@ -56,7 +56,7 @@ KQ = quote(KIT)
 EMPTY_NAME = "Quiet morning"
 OPEN_WORDS = rpc.OPEN_WORDS
 REACH = "I can't reach this shoot right now. Check that the photo drive is plugged in, then reload."
-LEDE = ("Everything you need to post this shoot, in one place. Make your reel or carousel, write its words, then add it "
+LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it "   # her v36 (Dec 1)
         "to your posting queue. Nothing gets posted for you.")
 
 # every request a page makes to open a folder is answered inside the page (no folder is ever opened), and every copy
@@ -105,15 +105,22 @@ def kit_module(s):
 def check_words(s):
     k = kit_module(s)
     t = her_text()
-    case("kit page words: the line under the heading is hers", k.KIT_WORDS["lede"] == LEDE)
+    case("kit page words: the line under the heading is hers (v36, section 4)", k.KIT_WORDS["lede"] == LEDE)
     case("kit page words: her unreachable line is the same as the reel page's", k.KIT_WORDS["reach"] == REACH)
     if t is None:
         print("SKIP  her words against her own page: her handoff v20 is not on this computer", flush=True)
         return
     # (the design preview's two lines are hers from v24 on: checked just below, against her v24 page, when it is here)
+    import kit_steps_check as ksc
+    f36 = ksc.her_v36_kit()
+    if f36 is not None:     # her v36 practice copy of kit.py: the lede and the Reels line (Dec 1), a line split over two quoted pieces joined
+        t += "\n" + re.sub(r'"\s*\n\s*"', "", f36.read_text(encoding="utf-8")).replace("\\'", "'")
+    else:
+        t += "\n" + k.KIT_WORDS["lede"] + "\n" + k.KIT_WORDS["reel_sub"]
+        print("SKIP  her v36 practice copy of kit.py is not on this computer: its two lines are checked against our own", flush=True)
     missing = [key for key, v in k.KIT_WORDS.items() if not (key.startswith("preview_") and "design_preview" not in t)
                and any(frag.strip() and frag not in t for frag in re.split(r"\{\w+\}", v))]
-    case("every word in kit.KIT_WORDS is in her pages/post-kit.html, word for word", not missing, missing)
+    case("every word in kit.KIT_WORDS is in her pages/post-kit.html (or her v36 kit.py), word for word", not missing, missing)
     for frag in ("slides saved in the Carousel folder", "saved design", "no slides saved yet", "saved in the Stories folder", "'story' : 'stories'",
                  "no stories saved yet", "Create another reel", "Create my reels", "+${order.length - 7}", "slice(0, 7)", "slice(0, 6)"):
         case("her page has %r (our status lines and strips follow it)" % frag, frag in t)
@@ -226,12 +233,12 @@ def check_empty_kit(s):
          "Create my reels →" in plain(r) and "Design my carousel →" in plain(c) and "Make my stories →" in plain(t))
     case("nothing made: 'No slides yet.' and 'No stories yet.', each 'Not made yet'",
          "No slides yet." in plain(c) and "No stories yet." in plain(t) and status_of(c) == "Not made yet" and status_of(t) == "Not made yet")
-    case("nothing made: the Reel and Carousel cards have her three steps (Make it, Your words, Add to my queue); the Stories card has none",
-         steps(r) == ["1 Make it", "2 Your words: caption & hooks", "3 Add to my queue"] and steps(c) == ["1 Make it", "2 Your words: caption", "3 Add to my queue"]
+    case("nothing made: the Reel and Carousel cards have two steps since v36 (Make it, Add to my queue); the Stories card has none",
+         steps(r) == ["1 Make it", "2 Add to my queue"] and steps(c) == ["1 Make it", "2 Add to my queue"]
          and steps(t) == [] and "class='w" not in t, (steps(r), steps(c), steps(t)))
-    case("nothing made: 'Not written yet. Tell me about it ...' in both words boxes, and both queue steps locked",
-         "Not written yet. Tell me about it and I'll help with your caption and hooks." in plain(r) and "Not written yet. Tell me about it and I'll help with your caption." in plain(c)
-         and "Make your reel first. Then add it" in plain(r) and "Make your carousel first. Then add it" in plain(c)       # v25: the caption is not asked for
+    case("nothing made: no words box on either card (v36), and both queue steps locked",
+         "Not written yet" not in plain(r) + plain(c) and "data-box='words-" not in r + c
+         and "Make your reel first. Then add it" in plain(r) and "Make your carousel first. Then add it" in plain(c)
          and "write its caption" not in plain(r) + plain(c))
     case("nothing made: no Open in CapCut on a kit with no reel", "id='capcut'" not in text)
     also = text[text.index("<div class='also'>"):]
@@ -277,7 +284,7 @@ def check_page_fresh(s):
     case("...each named only by the kit and its number (/kit-photo)", all(x.startswith("/kit-photo?kit=%s&n=" % KQ) and "&size=s" in x for x in srcs))
     case("the Reels card: 'Not made yet', her CTA 'Create my reels →', her v27 line under the heading",
          status_of(r) == "Not made yet" and "Create my reels →" in plain(r)
-         and "Create as many reels as you like from this shoot: behind the scenes, just photos, talking to camera, or B-roll. Each one is cut on the beat of your song and opens in CapCut, ready for your look." in plain(r))
+         and "Create as many reels as you like from this shoot: just photos, behind the scenes, B-roll or talking to camera. Each one is cut on the beat of your song and opens in CapCut, ready for your look." in plain(r))
     c_href, c = card(text, "carousel")
     t_href, t = card(text, "stories")
     case("the Carousel card goes to the designer, the Stories card to the stories designer",

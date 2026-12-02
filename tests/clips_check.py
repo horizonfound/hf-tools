@@ -15,6 +15,7 @@ What must hold:
     python3 tests/clips_check.py            (pretend files in a scratch folder; never the real ~/.studio)
 """
 import hashlib
+import os
 import re
 import json
 import shutil
@@ -381,6 +382,48 @@ def turning(work):
     log5 = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))
     check("after the undo the log holds no turn, so a report rebuilt now says nothing about turning", not clips.turned(records) and log5["status"] == "done")
     check("the card is exactly as it was", card_hashes(card) == before)
+    second_name(records, moved, env)
+
+
+def second_name(records, moved, env):
+    """v36 (review, Dec 2): a clip with a second name (a hard link, as a single post's file from the library is) is
+    never written in place, on EVERY path: turning, --undo of a clip already turned, and finishing a run cut off with
+    the entry left "planned" or "written". Its status stays as it was and the other name's bytes and time are untouched."""
+    code, out = t.run("clips.py", "rotate", records, env=env)
+    log = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))
+    turned = [x for x in log["turns"] if x.get("status") == "checked" and x.get("turn")]
+    check("(the clips turned again for this part)", code == 0 and len(turned) == 3, out[-300:])
+    if len(turned) != 3:
+        return
+    from where import locate
+    root, _r = locate(records)
+    first = root / turned[0]["file"]
+    other = moved.parent.parent / "a single post's footage"
+    other.mkdir(exist_ok=True)
+    linked = other / first.name
+    os.link(first, linked)
+    was_sha, was_ns = sha(linked), os.stat(linked).st_mtime_ns
+    code, out = t.run("clips.py", "rotate", records, "--undo", env=env)
+    log = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))
+    mine = next(x for x in log["turns"] if x["original"] == turned[0]["original"])
+    check("--undo leaves a turned clip with a second name as it is: the other name's bytes and time untouched, still 'checked', said plainly",
+          code == 0 and sha(linked) == was_sha and os.stat(linked).st_mtime_ns == was_ns and mine["status"] == "checked" and mine.get("turn")
+          and "second name" in out, out[-500:])
+    for state in ("planned", "written"):
+        log = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))
+        for x in log["turns"]:
+            if x["original"] == turned[0]["original"]:
+                x["status"] = state                      # as a run cut off left it
+                x.pop("sha256", None)
+        log["status"] = "turning"
+        (records / "clip-rotations.json").write_text(json.dumps(log), encoding="utf-8")
+        was_ns = os.stat(linked).st_mtime_ns
+        code, out = t.run("clips.py", "rotate", records, env=env)
+        log = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))
+        mine = next(x for x in log["turns"] if x["original"] == turned[0]["original"])
+        check("a run finishing an entry left '%s' does not write a clip with a second name: its time untouched, the entry still '%s'" % (state, state),
+              os.stat(linked).st_mtime_ns == was_ns and sha(linked) == was_sha and mine["status"] == state and "second name" in out, out[-400:])
+    os.unlink(linked)
 
 
 def served(records, env):

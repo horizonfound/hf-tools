@@ -366,7 +366,7 @@ def check_all(work, port):
              set(shoots) == {kit_name, kit2_name, kit3_name} and shoots[kit_name]["photos"] == 14 and shoots[kit_name]["designs"] == 0
              and shoots[kit_name]["open"] is True and shoots[kit2_name]["designs"] == 0 and shoots[kit2_name]["open"] is False, st["shoots"])
         case("state: the look-alike folder beside Your Content is not a shoot", not any("Sneaky" in s["kit"] or "old" in s["kit"] for s in st["shoots"]), st["shoots"])
-        case("state: no brand colors, no templates, no fonts of their own yet", st["brand"] == {"colors": [], "max": 16} and st["templates"] == [] and st["fonts"]["yours"] == [], (st["brand"], st["templates"]))
+        case("state: no brand colors, no templates, no fonts of their own yet", st["brand"] == {"colors": [], "max": 16, "logos": [], "logos_max": 6} and st["templates"] == [] and st["fonts"]["yours"] == [], (st["brand"], st["templates"]))
         case("state: the limits are given (1 to 20 slides: one slide on its own is a single post; 80 blocks, 2,000 letters)", st["limits"]["slides"] == [1, 20] and st["limits"]["blocks"] == 80 and st["limits"]["text"] == 2000, st["limits"])
         code, st3 = get_json(P, f"/design-state?kit={KQ}&design=dnosuchdesign1")
         case("state: asking for a design that isn't there gives the newest, and says so", code == 200 and st3["design"]["id"] == DID and st3["fell_back"] is True, (code, st3 and st3.get("fell_back")))

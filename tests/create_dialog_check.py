@@ -59,6 +59,7 @@ TODAY = v28.TODAY
 A, B = v28.A, v28.B
 TITLES = {"reel": "Create a reel", "carousel": "Create a carousel", "stories": "Create your stories", "captions": "Write your captions"}
 ACCENT = {"reel": "reel", "carousel": "carousel", "stories": "stories", "captions": "captions"}
+SUB = "Start something new, or pick a post kit."   # v36 section 16 (Nicole, Dec 1): the line under the title
 
 
 def skip(line):
@@ -363,14 +364,14 @@ def closed(c):
 def check_browser(c, w, shot=None):
     c.open(w.url("/home"))
     ready(c)
-    case("her v34: no Captions tile on the home page (three tiles open this box: Reels, Carousels, Stories; Post kits is a plain link)",
-         c.js("[...document.querySelectorAll('#tiles .tl')].map(t => t.dataset.make || '')") == ["reel", "carousel", "stories", ""]
+    case("her v34: no Captions tile on the home page (three tiles open this box: Reels, Carousels, Stories; Post kits is a plain link, first since v36 section 16)",
+         c.js("[...document.querySelectorAll('#tiles .tl')].map(t => t.dataset.make || '')") == ["", "reel", "carousel", "stories"]
          and c.count("#tiles .tl[data-make=captions]") == 0)
     for make in ("reel", "carousel", "stories", "captions"):
         open_box(c, make)
         s = box_state(c)
-        case("the %s tile: \"%s\", the last word in her accent, and \"Which shoot do you want to make it from?\"" % (make, TITLES[make]),
-             s["title"] == TITLES[make] and s["em"] == ACCENT[make] and s["emColor"] == "rgb(217, 96, 58)" and s["sub"] == "Which shoot do you want to make it from?", s)
+        case("the %s tile: \"%s\", the last word in her accent, and \"%s\" (v36 section 16)" % (make, TITLES[make], SUB),
+             s["title"] == TITLES[make] and s["em"] == ACCENT[make] and s["emColor"] == "rgb(217, 96, 58)" and s["sub"] == SUB, s)
         c.key("Escape")
         c.wait_for("document.getElementById('mk').hidden", 5)
     open_box(c, "reel")
@@ -383,16 +384,21 @@ def check_browser(c, w, shot=None):
         print("screenshot: %s" % shot, flush=True)
     # since v33 (Nicole, Nov 30) Create a reel also has "Just one video" right under it (tests/one_video_check.py holds
     # that row); the other tiles' boxes have + A new shoot alone
-    case("+ A new shoot on top, \"Pick the folder with your finished photos\"", s["top"][:1] == ["+ A new shoot Pick the folder with your finished photos →"]
+    # v36 section 14: "+ Build a new post kit" on top (this run draws the v34 folder-window box, so its small line
+    # is the folder one; tests/home_v36_check.py holds the box's own words)
+    case("+ Build a new post kit on top (v36), \"Pick the folder with your finished photos\"", s["top"][:1] == ["+ Build a new post kit Pick the folder with your finished photos →"]
          and s["top"][1:] in ([], ["▶ Just one video Pick one video from anywhere on your computer. No shoot or folder needed. →"]), s["top"])
-    case("Your shoots: My vault first (\"Mix photos and clips from all your shoots\", a little mosaic), then the post kits newest first",
-         s["lab"] and s["labText"] == "Your shoots" and s["rows"][0]["b"] == "My vault" and s["rows"][0]["v"] and s["rows"][0]["imgs"] >= 1
-         and s["rows"][0]["small"] == "Mix photos and clips from all your shoots" and [r["b"] for r in s["rows"][1:3]] == ["Katie Austin Maternity", "Hannah"], s["rows"][:3])
+    # v36 section 16: My vault is no longer a row; the label is "Your most recent post kits"
+    case("Your most recent post kits: the post kits, no My vault row (v36 section 16)",
+         s["lab"] and s["labText"] == "Your most recent post kits" and sorted(r["b"] for r in s["rows"]) == ["Hannah", "Katie Austin Maternity"]
+         and not any(r["v"] or r["b"] == "My vault" for r in s["rows"]) and c.count("#mkVault") == 0, s["rows"][:3])
     import home_base
     count = {k["folder"]: k["photos"] for k in home_base.kits()}
-    case("... each a small photo, the name, the date and the number of photos", s["rows"][1]["small"] == "Nov 2, 2026 · %d photos" % count[B] and s["rows"][1]["imgs"] == 1
-         and s["rows"][2]["small"] == "Nov 1, 2026 · %d photos" % count[A], [r["small"] for r in s["rows"]])
-    case("... no search box with fewer than 7 shoots", not s["find"])
+    small = {r["b"]: (r["small"], r["imgs"]) for r in s["rows"]}
+    case("... each a small photo, the name, the date and the number of photos", small.get("Katie Austin Maternity") == ("Nov 2, 2026 · %d photos" % count[B], 1)
+         and small.get("Hannah") == ("Nov 1, 2026 · %d photos" % count[A], 1), small)
+    case("... the search box is there with any post kits at all (v36 section 16), \"Search your post kits\"", s["find"]
+         and c.js("document.getElementById('mkF').placeholder") == "Search your post kits")
     # close three ways
     c.click("#mkX")
     case("closed with x", c.wait_for("document.getElementById('mk').hidden", 5) is not False and closed(c))
@@ -448,35 +454,18 @@ def check_browser(c, w, shot=None):
     c.wait_for("document.getElementById('mk').hidden", 5)
     open_box(c, "reel")
     s = box_state(c)
-    case("... closed with Escape; the next tile opens on its list again, not the question", c.js("document.getElementById('mkAsk').hidden") and s["sub"] == "Which shoot do you want to make it from?"
-         and len(s["rows"]) >= 3 and s["top"], s)
+    case("... closed with Escape; the next tile opens on its list again, not the question", c.js("document.getElementById('mkAsk').hidden") and s["sub"] == SUB
+         and len(s["rows"]) >= 2 and s["top"], s)
     c.key("Escape")
-    # My vault from Captions: the same question, then the vault's own words page (a page the vault has)
-    c.open(w.url("/home"))
-    ready(c)
-    open_box(c, "captions")
-    c.click("#mkVault")
-    c.wait_for("!document.getElementById('mkAsk').hidden", 10)
-    a = ask_state(c)
-    case("My vault from Captions: the same question, naming My vault", a["shown"] and a["for"] == "My vault" and a["path"] == "/home", a)
-    c.click("#mkAC")
-    c.wait_for("location.pathname === '/words.html'", 20)
-    href = c.js("decodeURIComponent(location.href)")
-    c.wait_for("document.readyState === 'complete'", 10)
-    body = c.js("document.body.innerText")
-    import arrange
-    case("... Carousel lands on the vault's own words page, Carousel tab, and the page really opens",
-         href.endswith("/words.html?kit=My vault&piece=carousel") and arrange.CANT_FIND not in body and len(body) > 40, (href, body[:200]))
-    for make, path in (("reel", "/reel.html"), ("stories", "/content/")):
+    # v36 section 16: My vault is no longer a row in this window (it is Your library, reached through Create a single
+    # post in Lane L's box); the vault's own pages still answer (tests/vault_page_check.py)
+    for make in ("captions", "reel", "stories"):
         c.open(w.url("/home"))
         ready(c)
         open_box(c, make)
-        c.click("#mkVault")
-        c.wait_for("location.pathname.startsWith(%s)" % json.dumps(path), 20)
-        href = c.js("decodeURIComponent(location.href)")
-        case("My vault from %s: %s" % (make, "its own reel page" if make == "reel" else "its post kit page"),
-             ("/reel.html?kit=My vault" in href) if make == "reel" else href.endswith("/content/My vault/Post kit.html"), href)
-    case("... and no page errors on the pages it landed on", not c.page_errors(), c.page_errors()[:2])
+        case("no My vault row in Create %s (v36 section 16)" % make, c.count("#mkVault") == 0 and not any(r["b"] == "My vault" for r in box_state(c)["rows"]))
+        c.key("Escape")
+    case("... and no page errors", not c.page_errors(), c.page_errors()[:2])
 
 
 def check_search(c, w):
@@ -490,24 +479,32 @@ def check_search(c, w):
     c.open(w.url("/home"))
     ready(c)
     open_box(c, "carousel")
-    c.wait_for("document.querySelectorAll('#mkL .mkr').length >= 8", 10)
+    c.wait_for("document.querySelectorAll('#mkL .mkr').length >= 6 && !!document.getElementById('mkMore')", 10)
     s = box_state(c)
-    case("7 shoots or more: \"Search your shoots\" shows", s["find"] and c.js("document.getElementById('mkF').placeholder") == "Search your shoots", s["find"])
+    # v36 section 16: six post kits at most, the ones worked on last, and a line under them to search for the rest
+    case("7 post kits: six rows (the ones worked on last) and \"Search to find any of your 7 post kits.\" under them (v36 section 16)",
+         s["find"] and len(s["rows"]) == 6 and c.text("#mkMore") == "Search to find any of your 7 post kits." and s["lab"], (len(s["rows"]), c.text("#mkMore")))
     c.click("#mkF")
     c.type_text("katie")
     time.sleep(0.3)
     s = box_state(c)
-    case("... it finds by name, and leaves My vault out unless it matches", [r["b"] for r in s["rows"]] == ["Katie Austin Maternity"], [r["b"] for r in s["rows"]])
+    case("... it finds by name through every post kit, and the label and the line go while searching", [r["b"] for r in s["rows"]] == ["Katie Austin Maternity"]
+         and not s["lab"] and c.count("#mkMore") == 0, [r["b"] for r in s["rows"]])
     c.key("Meta+a")
     c.type_text("zzz")
     time.sleep(0.3)
     s = box_state(c)
     case("... nothing found says so, in her words", not s["rows"] and s["nothing"] == "Nothing matches \"zzz\".", s["nothing"])
     c.key("Meta+a")
+    c.type_text("extra 5")
+    time.sleep(0.3)
+    s = box_state(c)
+    case("... a post kit outside the six is found by the search", [r["b"] for r in s["rows"]] == ["Extra 5"], [r["b"] for r in s["rows"]])
+    c.key("Meta+a")
     c.type_text("vault")
     time.sleep(0.3)
     s = box_state(c)
-    case("... \"vault\" finds My vault", [r["b"] for r in s["rows"]] == ["My vault"], [r["b"] for r in s["rows"]])
+    case("... \"vault\" finds nothing: My vault is not a row here any more (v36)", not s["rows"] and s["nothing"] == "Nothing matches \"vault\".", [r["b"] for r in s["rows"]])
     c.key("Escape")
     for k in extra:                              # the test's own pretend kits, made a moment ago
         shutil.rmtree(str(k))
@@ -636,11 +633,11 @@ def check_empty(c, w):
         c.open(w.url("/home"))
         ready(c)
         c.click("#tiles .tl[data-make=reel]")
-        c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent.startsWith('Start')", 15)
+        c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent === 'Start something new.'", 15)   # (v36 fix round: the other line starts the same way, so the whole line)
         s = box_state(c)
-    case("no post kits yet: only + A new shoot (and, in Create a reel since v33, Just one video under it), and \"Start with a shoot: pick the folder with your finished photos.\"",
-         s["sub"] == "Start with a shoot: pick the folder with your finished photos." and not s["lab"] and not s["rows"] and not s["find"]
-         and len(s["top"]) == 2 and s["top"][0].startswith("+ A new shoot") and s["top"][1].startswith("▶ Just one video"), s)
+    case("no post kits yet: only + Build a new post kit (and, in Create a reel since v33, Just one video under it), and \"Start something new.\" (v36 fix round)",
+         s["sub"] == "Start something new." and not s["lab"] and not s["rows"] and not s["find"]
+         and len(s["top"]) == 2 and s["top"][0].startswith("+ Build a new post kit") and s["top"][1].startswith("▶ Just one video"), s)
 
 
 class v28_kits_away:
@@ -662,8 +659,9 @@ class v28_kits_away:
 def check_page(w):
     import home
     page = home.page_html()
-    case("the box is on the page, hidden, with her words drawn as text", "<div class='mk' id='mk' hidden>" in page and ">A new shoot<" in page
-         and ">Pick the folder with your finished photos<" in page and ">Which shoot do you want to make it from?<" in page and "aria-modal='true'" in page)
+    case("the box is on the page, hidden, with her words drawn as text (v36: Build a new post kit; Start something new, or pick a post kit.)",
+         "<div class='mk' id='mk' hidden>" in page and ">Build a new post kit<" in page
+         and ">Pick the folder with your finished photos<" in page and ">Start something new, or pick a post kit.<" in page and "aria-modal='true'" in page)
     case("... her four titles reach the page's script as words, never drawn as markup from a name",
          all(('"mk_%s": "%s"' % (k, t.replace(ACCENT[k], "<em>%s</em>" % ACCENT[k]))) in page.replace("<\\/", "</") for k, t in TITLES.items()))
     case("... no em dash, no serif, never Claude", "—" not in page and "serif" not in page.replace("sans-serif", "") and "claude" not in page.lower())

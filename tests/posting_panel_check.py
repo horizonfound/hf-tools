@@ -49,10 +49,10 @@ CAPTION = "MINI SESSIONS are coming to Laguna Beach on December 4th!!!\n\n" + NA
 OWN = "Their own caption, typed by hand."
 
 # her words, as v21 has them (UPDATE-v21.md section 2, UPDATE-v20.md section 5)
-HINT = "Click on a post to change the photo it shows in your grid, or to copy its caption."
+HINT = "Click on a post to change the photo it shows in your grid."   # v36 (section 4): no caption to copy
 SENTENCE = ("Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. "
             "Drag one to a different spot to change the order; the dates update to match.")
-TIP = "Click to change its photo or copy its caption · drag to move it"
+TIP = "Click to change its photo · drag to move it"   # v36: no caption
 REEL_LINE = "Pick the photo your reel shows in your grid. When you post it, tap Edit cover and choose the same photo so your feed matches."
 CAR_LINE = "Instagram shows a carousel’s first slide in your grid, so pick the slide you want people to see first."
 WARN = "This isn’t your first slide, so your real grid will show slide 1 instead. To match, move this one to the front in the carousel designer."
@@ -341,15 +341,15 @@ def check_routes(s):
     finally:
         shutil.move(str(aside), str(gone))
 
-    # the words, straight from the words record
-    w = panel(s, rid)[1]["words"]
-    case("the panel's words: the caption whole, and no hook while none is picked", w == {"piece": "reel", "reel": "v1", "caption": CAPTION.strip(), "hook": ""}, w)
+    # v36 (section 4, no captions anywhere): the panel never reads the post's words
+    w = panel(s, rid)[1]
+    case("v36: the panel's answer carries no words (\"words\" is null), whatever the older record holds", w["words"] is None and CAPTION.strip() not in json.dumps(w) and HOOKS[2] not in json.dumps(w), w.get("words"))
     s.save("reel", picked=[2, 0])
-    case("...the hook is the first one they picked", panel(s, rid)[1]["words"]["hook"] == HOOKS[2], panel(s, rid)[1]["words"])
-    wc = panel(s, cid)[1]["words"]
-    case("a carousel has its caption (their own typed one, when that is all there is) and never a hook", wc == {"piece": "carousel", "reel": None, "caption": OWN, "hook": ""}, wc)
+    case("...a hook picked in an older record changes nothing", panel(s, rid)[1]["words"] is None)
+    wc = panel(s, cid)[1]
+    case("a carousel's panel: no words either, their own typed caption never handed out", wc["words"] is None and OWN not in json.dumps(wc), wc.get("words"))
     s.save("carousel", own="")
-    case("no caption yet: the caption is empty", panel(s, cid)[1]["words"]["caption"] == "")
+    case("no caption at all: the same answer", panel(s, cid)[1]["words"] is None)
     s.save("carousel", own=OWN)
     return rid, cid, tid, lid
 
@@ -457,20 +457,17 @@ def check_page(c, s, ids):
          head == "Your %s reel" % SHORT and c.count("#pick .ph b *") == 0, head)
     case("the line under it, hers", c.text("#pick .ph p") == REEL_LINE, c.text("#pick .ph p"))
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return [e.tagName, e.textContent]; })")
-    case("the button row: Copy caption (dark), Copy my hook, Set a reminder to post, Open my words →", row == [["BUTTON", "Copy caption"], ["BUTTON", "Copy my hook"], ["SPAN", "Set a reminder to post"], ["A", "Open my words →"]]
-         and c.js("getComputedStyle(document.querySelector('#pick .pw [data-c=cap]')).backgroundColor") == c.js("getComputedStyle(document.querySelector('.homelink')).backgroundColor"), row)
+    case("v36: the row holds only Set a reminder to post (no Copy caption, no Copy my hook, no Open my words)", row == [["SPAN", "Set a reminder to post"]]
+         and c.count("#pick .pw button[data-c]") == 0 and c.count("#pick .pwl") == 0, row)
     case("v27: the grey Not posted switch sits beside Done in the heading (role=switch, off), and the rest of the panel is as it was",
          c.js("Array.from(document.querySelectorAll('#pick .ph .phr > *')).map(function(e){ return e.className.split(' ')[0] + ':' + e.textContent; })") == ["pswitch:Not posted", "x:Done"]
          and c.js("document.querySelector('#pick .pswitch').getAttribute('aria-checked')") == "false" and c.js("document.querySelector('#pick .pswitch').getAttribute('role')") == "switch",
          c.js("Array.from(document.querySelectorAll('#pick .ph .phr > *')).map(function(e){ return e.className + ':' + e.textContent; })"))
-    case("...it sits right under the heading and above the photos, with the reminder's place in it between the hook and the link",
+    case("...it sits right under the heading and above the photos, with the reminder's place alone in it",
          c.js("(function(){ var k = Array.from(%s.children).map(function(e){ return e.className; }); return k.join(' '); })()" % PANEL) == "ph pw pr pn ps warn"
-         and c.js("Array.from(document.querySelectorAll('#pick .pw > *')).map(function(e){ return e.className; }).join('|')") == "btn|btn o|rslot|pwl"
+         and c.js("Array.from(document.querySelectorAll('#pick .pw > *')).map(function(e){ return e.className; }).join('|')") == "rslot"
          and c.js("document.querySelector('#pick .rslot').dataset.remindSlot") == rid)
-    href = c.js("document.querySelector('#pick .pwl').getAttribute('href')")
-    # since Nov 23 each reel has its own words: a reel's post names its reel in the link (the shoot's first reel here)
-    case("Open my words leads to this post's own words page (its reel named) on this same server",
-         href == "/words.html?kit=%s&reel=v1&piece=reel" % quote(KIT, safe="~()*!.'"), href)
+    case("v36: no words page link anywhere in the panel or the page", c.js("document.documentElement.outerHTML.indexOf('/words.html')") == -1)
     # v25: the reel's own photos first under "From your reel, in the order it plays", numbered; the rest under
     # "Any other photo from the shoot", open already here because the photo in use is one of those
     strip = c.js("Array.from(document.querySelectorAll('#pick .ps .sub, #pick .ps .c, #pick .ps .more')).map(function(e){ return e.classList.contains('c') ? e.dataset.rel + (e.classList.contains('on') ? ' ON' : '') : e.className.split(' ').pop().toUpperCase() + ':' + e.textContent; })")
@@ -505,25 +502,14 @@ def check_page(c, s, ids):
     case("another post taken out of the line: the panel is still open, back under its own post's row",
          c.js(OPEN_ID) == rid and w["picking"] == [rid] and w["before"] == 5 and w["at"] == 6 and c.js(OPEN), w)
 
-    # copy
-    c.click("#pick .pw [data-c=cap]")
-    said = wait_toast(c, T_CAPTION)
-    copied = c.js("window.__copied")
-    case("Copy caption: the whole caption is copied the old way (the Claude app's pane refuses the new one), with her toast",
-         said is True and copied and copied[-1] == ["copy", CAPTION.strip()], (said, copied))
-    c.click("#pick .pw [data-c=hook]")
-    said = wait_toast(c, T_HOOK)
-    case("Copy my hook: the first hook they picked, with her toast", said is True and c.js("window.__copied")[-1] == ["copy", HOOKS[2]], (said, c.js("window.__copied")[-1]))
-    case("a caption with a tag, quotes and a script in it only ever reached the clipboard: nothing ran, nothing was drawn",
-         c.js("window.pwned === undefined") and c.count("#pick img[src='x']") == 0 and NASTY not in c.js("%s.innerHTML" % PANEL))
+    # v36: nothing to copy. The caption with a tag, quotes and a script in it (an older record's) is nowhere on the page
+    case("v36: a caption with a tag, quotes and a script in it never reaches the page at all: nothing ran, nothing was drawn, nothing copied",
+         c.js("window.pwned === undefined") and c.count("#pick img[src='x']") == 0 and NASTY not in c.js("%s.innerHTML" % PANEL)
+         and c.js("document.documentElement.outerHTML.indexOf('MINI SESSIONS')") == -1 and c.js("window.__copied") == [])
     s.save("reel", picked=[])
     c.click("#pick .x")
     open_panel(c, rid)
-    n = len(c.js("window.__copied"))
-    tip = c.js("document.querySelector('#pick .pw [data-c=hook]').title")
-    c.click("#pick .pw [data-c=hook]")
-    said = wait_toast(c, T_NO_HOOK)
-    case("Copy my hook with none picked: her line, and nothing is copied", said is True and len(c.js("window.__copied")) == n and tip == "Pick a hook on your words page first", (said, tip))
+    case("...and with no hook picked, the same panel: no Copy my hook to press", c.count("#pick .pw [data-c=hook]") == 0)
     s.save("reel", picked=[2, 0])
 
     # the carousel's panel
@@ -536,10 +522,8 @@ def check_page(c, s, ids):
          and c.count("#pick .sep") == 0, nums)
     case("on the first slide there is no warning", c.text("#pick .warn") == "" and c.js("getComputedStyle(document.querySelector('#pick .warn')).display") == "none")
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("a carousel's row has no hook button", row == ["Copy caption", "Set a reminder to post", "Open my words →"]
-         and c.js("document.querySelector('#pick .pwl').getAttribute('href')").endswith("&piece=carousel"), row)
-    c.click("#pick .pw [data-c=cap]")
-    case("Copy caption copies their own caption when that is all there is", wait_toast(c, T_CAPTION) is True and c.js("window.__copied")[-1] == ["copy", OWN])
+    case("a carousel's row: Set a reminder to post alone (v36)", row == ["Set a reminder to post"] and c.count("#pick .pwl") == 0, row)
+    case("their own typed caption (an older record's) is nowhere in the panel", OWN not in c.js("%s.innerHTML" % PANEL))
     c.click("#pick .c", nth=2)
     said = wait_toast(c, T_CAR)
     c.wait_for("document.querySelectorAll('#pick .c')[2].classList.contains('on')", 10)
@@ -553,8 +537,8 @@ def check_page(c, s, ids):
     c.click("#pick .x")
     open_panel(c, cid)
     row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return [e.tagName, e.textContent]; })")
-    case("no caption yet: the row reads 'No caption yet.' with Set a reminder to post and 'Write my words →', and there is nothing to copy",
-         row == [["SPAN", "No caption yet."], ["SPAN", "Set a reminder to post"], ["A", "Write my words →"]] and c.count("#pick .pw button[data-c]") == 0, row)
+    case("no caption at all: the row is the same, Set a reminder to post alone, no 'No caption yet.' and no 'Write my words' (v36)",
+         row == [["SPAN", "Set a reminder to post"]] and c.count("#pick .pw button[data-c]") == 0, row)
     s.save("carousel", own=OWN)
 
     # the post itself leaves the line: its panel closes

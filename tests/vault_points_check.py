@@ -148,8 +148,8 @@ def check_point(s):
     before = tree(src)
     sheet_before = s.rows()
     code, out = s.cmd("vault.py", "add", str(src))
-    case("vault.py add: exit 0 and its line: Added 3 photos and 1 video to your vault. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos.",
-         code == 0 and "Added 3 photos and 1 video to your vault. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos." in out, (code, out))
+    case("vault.py add: exit 0 and its line: Added 3 photos and 1 video to your library. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos.",
+         code == 0 and "Added 3 photos and 1 video to your library. They stay where they are: nothing was copied or moved. 2 files left out: not finished photos or videos." in out, (code, out))
     case("nothing was copied: the vault's Photos and Footage folders are what they were", s.own() == earlier_tree and not any((v / "Footage").iterdir()), sorted(s.own()))
     case("the originals are byte for byte what they were", tree(src) == before)
     pts = s.points()
@@ -168,8 +168,8 @@ def check_point(s):
     case("the vault's own record and its list are found by the command (show)", "It points to 4 files where they are." in s.cmd("vault.py", "show")[1])
     rec, sheet, vj = (v / ".kit" / "vault-points.json").read_bytes(), (v / ".kit" / "sheet.json").read_bytes(), (v / ".kit" / "vault.json").read_bytes()
     code, out = s.cmd("vault.py", "add", str(src))
-    case("the same folder again: Those are already in your vault. Nothing was changed. (and the 2 left out named)",
-         code == 0 and "Those are already in your vault. Nothing was changed." in out, (code, out))
+    case("the same folder again: Those are already in your library. Nothing was changed. (and the 2 left out named)",
+         code == 0 and "Those are already in your library. Nothing was changed." in out, (code, out))
     case("... and the record, the list and the numbers are byte for byte what they were",
          (v / ".kit" / "vault-points.json").read_bytes() == rec and (v / ".kit" / "sheet.json").read_bytes() == sheet and (v / ".kit" / "vault.json").read_bytes() == vj)
     # what is in already is not added a second time
@@ -533,6 +533,10 @@ def check_routes(s):
     V, P, arrange = mods()
     v = s.vault()
     n = s.n_pt("e.jpg")
+    # (v36 fix round) the vault's own reel page and designer are opened below for the script they carry; they lead to
+    # Your library since v36 (posting_queue.vault_piece_to_library, held by tests/v36_fix_check.py), so the tests'
+    # switch keeps them here
+    s.env = dict(s.env, STUDIO_VAULT_PIECES_FOR_TESTS="1")
     s.start()
     try:
         def post(path, body, origin=None):
@@ -579,9 +583,12 @@ def check_routes(s):
         case("POST /vault-keep, plugged in: kept, said so, and the page's data comes back with it marked kept",
              code == 200 and j.get("kept") is True and j.get("words") == P.OUR_WORDS["kept"]
              and next(p for p in j["data"]["photos"] if p["n"] == n).get("pt") == "kept" and "e.jpg" in s.own(), (code, {k: j[k] for k in j if k != "data"}))
-        for path, mark in (("/reel.html?kit=" + v.name.replace(" ", "%20") + "&kind=photos", "function vaultAway(opts)"), ("/vault.html", "id='vkeep'")):
+        # v36 (Dec 1): See everything in it is the library page (/library); /vault.html leads there
+        for path, mark in (("/reel.html?kit=" + v.name.replace(" ", "%20") + "&kind=photos", "function vaultAway(opts)"), ("/library", "id='vkeep'")):
             code, _j, raw = s.http("GET", path)
             case(f"{path.split('?')[0]} carries it ({mark})", code == 200 and mark in raw.decode("utf-8", "replace"), code)
+        code, _j, _raw = s.http("GET", "/vault.html")
+        case("/vault.html leads to the library page now (302)", code in (301, 302), code)
         code, _j, raw = s.http("GET", "/design.html?kit=" + v.name.replace(" ", "%20"))
         page = raw.decode("utf-8", "replace")
         case("the vault's carousel designer carries the same script and its styles", code == 200 and "function vaultAway(opts)" in page and ".vaway-say" in page, code)
@@ -592,8 +599,8 @@ def check_routes(s):
          code == 0 and "e.jpg | on Big Kahuna | a copy is kept in the vault" in out and not s.no_path(out), out[-400:])
     two = s.put(s.kahuna / "Loose", {"x.jpg": s.pic("x"), "y.jpg": s.pic("y")})
     code, out = s.cmd("vault.py", "point", str(two / "x.jpg"), str(two / "y.jpg"))
-    case("vault.py point <files>: Added 2 photos to your vault. They stay where they are: nothing was copied or moved.",
-         code == 0 and "Added 2 photos to your vault. They stay where they are: nothing was copied or moved." in out and "x.jpg" not in s.own(), (code, out))
+    case("vault.py point <files>: Added 2 photos to your library. They stay where they are: nothing was copied or moved.",
+         code == 0 and "Added 2 photos to your library. They stay where they are: nothing was copied or moved." in out and "x.jpg" not in s.own(), (code, out))
     own = s.own()
     more = s.put(s.work / "to copy", {"copied-now.jpg": s.pic("cn")})
     code, out = s.cmd("vault.py", "add", str(more), "--copy")
@@ -673,13 +680,17 @@ def check_browser(s):
     P.point(sorted(src.glob("*.jpg")), v)
     n1, n2 = s.n_pt("b1.jpg"), s.n_pt("b2.jpg")
     arrange.make_previews(v)
+    # (v36 fix round) the vault's own reel page and designer below are the v35 pages, which lead to Your library since
+    # v36 (posting_queue.vault_piece_to_library); the tests' switch keeps them for this check, as vault_page_check has
+    s.env = dict(s.env, STUDIO_VAULT_EVERY_FOR_TESTS="1", STUDIO_VAULT_PIECES_FOR_TESTS="1")
     s.start()
     url = lambda path: "http://127.0.0.1:%d%s" % (s.port, path)  # noqa: E731
     try:
         with chrome_drive.Chrome(work=str(s.work), size=(1280, 1000)) as c:
-            # --- See everything in it
-            c.open(url("/vault.html"))
-            c.wait_for("window.VaultPage && VaultPage.data()", 30)
+            # --- See everything in it is the library page since v36 (Dec 1); Keep a copy and her "On Big Kahuna" are there
+            c.open(url("/library"))
+            # (v36 fix round) the library opens on Clips, and this library has none: wait for its counts, then Photos
+            c.wait_for("/[0-9]/.test(document.getElementById('tPhotos').textContent)", 30)
             c.click("#tPhotos")
             tile = "#grid .t[data-n='%d']" % n1
             c.wait_for("!!document.querySelector(%s)" % json.dumps(tile), 10)
@@ -694,7 +705,10 @@ def check_browser(s):
                  c.text("#vnote").strip() == P.OUR_WORDS["kept"] and set(s.own()) - set(own) == {"b1.jpg"}, (c.text("#vnote"), sorted(set(s.own()) - set(own))))
             c.click("#vx")
             s.unplug()
-            c.js("VaultPage.reload()")
+            c.reload()
+            # (v36 fix round) the library opens on Clips, and this library has none: wait for its counts, then Photos
+            c.wait_for("/[0-9]/.test(document.getElementById('tPhotos').textContent)", 30)
+            c.click("#tPhotos")
             tile2 = "#grid .t[data-n='%d']" % n2
             c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(tile2), 15)
             case("unplugged: the other photo's preview is dimmed and wears the drive's name (On Big Kahuna); the one with a copy is not",

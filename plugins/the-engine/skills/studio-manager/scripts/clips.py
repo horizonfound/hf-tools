@@ -711,6 +711,16 @@ def plan_rotations(night):
             entry.update(status="left", why="not the size the backup recorded, so it is left as it is")
             plan.append(entry)
             continue
+        try:
+            names = (root / r["file"]).stat().st_nlink
+        except OSError:
+            names = 1
+        if names > 1:
+            # v36: a library file can be a hard link in a single post (library_page.link_into); writing this one in
+            # place would change that post's file too, so a file with a second name is never turned
+            entry.update(status="left", why=SECOND_NAME_WHY)
+            plan.append(entry)
+            continue
         entry.update(status="planned", at=tm["at"], was=tm["matrix"].hex(), now=matrix_for(turn, tm["w"], tm["h"]).hex(),
                      size=size, card_sha256=rec.get("card_sha256") or rec["sha256"])
         plan.append(entry)
@@ -739,6 +749,18 @@ def _hash_two(path, at, was, now, chunk=8 * 1024 * 1024):
                 asif.update(b)
             pos = end
     return real.hexdigest(), asif.hexdigest(), window
+
+
+SECOND_NAME_WHY = "the same file has a second name elsewhere (a single post), so it is left as it is"
+
+
+def _second_name(path):
+    """Does this file have a second name (a hard link, as a single post's file from the library is)? Writing it in
+    place would change that other name's file too."""
+    try:
+        return os.stat(path).st_nlink > 1
+    except OSError:
+        return False
 
 
 def _write_window(path, at, data):
@@ -797,6 +819,15 @@ def apply_rotations(night, dry_run=False, undo=False):
     for t in todo:
         path = root / t["file"]
         want, back = (bytes.fromhex(t["was"]), bytes.fromhex(t["now"])) if undo else (bytes.fromhex(t["now"]), bytes.fromhex(t["was"]))
+        if _second_name(path):
+            # v36: checked here for EVERY write, turning, undoing and finishing a cut-off run alike (a file can be
+            # given a second name after it was planned or turned). Its status is left as it was, so nothing in the
+            # records claims a change; the next run looks again.
+            t["held"] = SECOND_NAME_WHY
+            print(f"{Path(t['file']).name}: left as it is ({SECOND_NAME_WHY})")
+            _save_json(log_path, log)
+            continue
+        t.pop("held", None)
         try:
             found = _write_window(path, t["at"], want)
             if found != want:

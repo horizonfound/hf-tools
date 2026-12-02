@@ -52,9 +52,11 @@ Kept in ~/.studio/posting.json with a thumbnail per piece in ~/.studio/posting-t
 A piece is named "<shoot> reel" or "<shoot> carousel"; a word or two from that is enough to find it.
 
 A post's panel on the page (Nicole's v20 and v21): a click on an upcoming post in the grid opens it right under
-that post's row: the photo the post shows in the grid (a strip to pick from), Copy caption, Copy my hook, Open my
-words. All of it on this one server:
-    GET  /posting/panel?id=<piece>                    the photos to pick from and the post's words (panel_for)
+that post's row: the photo the post shows in the grid (a strip to pick from) and its reminder. (Copy caption, Copy
+my hook and Open my words were there until v36: Nicole, Dec 1, "We're no longer doing captions at all".) All of it
+on this one server:
+    GET  /posting/panel?id=<piece>                    the photos to pick from (panel_for; "words" is always null since v36;
+                                                      "reach" says the post's kit can be reached, which draws the reminder row)
     POST /posting {action: "cover", id, rel}          the pick: rel is "Photos/<file>" or "Carousel/<file>" of that
                                                       piece's own kit (cover_file); the piece keeps "cover" and a
                                                       new thumbnail (the earlier one is left where it is)
@@ -117,6 +119,19 @@ FEED_ORIGINS = ("https://www.instagram.com", "https://instagram.com")
 FEED_PICTURE_HOSTS = (".cdninstagram.com", ".fbcdn.net")   # where Instagram keeps the pictures themselves
 FEED_TILE_MAX = 2_500_000  # a full-size grid picture is 100 to 400 KB; anything bigger is not one
 KINDS = ("reel", "carousel", "single")
+
+def to_library(kit):
+    """Is this kit's page the old "My vault" post kit page, which leads to Your library since v36 (section 13)? Only the
+    vault's own mark counts (vault.is_vault). STUDIO_VAULT_EVERY_FOR_TESTS (tests only) keeps the v29 page for the
+    older tests that still drive its routes. Never raises: a kit whose record can't be read is not sent anywhere."""
+    if os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS"):
+        return False
+    try:
+        import vault
+        return vault.is_vault(kit)
+    except Exception:  # noqa: BLE001
+        return False
+
 KIT_OWN_FILES = ("Post kit.html", "Reel.txt")   # what /content serves from a kit (not an older kit's captions file:
                                             # no page shows it since Nov 10, and it may hold hashtags), and
 KIT_PIECE_FOLDERS = ("Singles", "Carousel", "Stories", "Covers")          # the folders it serves pictures from
@@ -1035,7 +1050,8 @@ def panel_choices(x, kit):
 
 
 def panel_words(x, kit):
-    """The post's words for its panel, straight from words.py: {piece, reel, caption, hook}. The caption is the
+    """Retired in v36 (section 4, no captions): nothing calls it; panel_for answers "words": None. Kept as code
+    nothing links to. Before: the post's words for its panel, straight from words.py: {piece, reel, caption, hook}. The caption is the
     drafted one, or their own when that is all there is; the hook is the first one they picked (a reel's). None
     for a piece that has no words record (reminders.words_piece decides whose words a piece reads). A reel's
     words are THAT reel's own (Nicole, Nov 23: each reel gets its own caption): which reel is read from the
@@ -1065,24 +1081,25 @@ def panel_for(pid):
     x = next((y for y in p.get("pieces", []) if isinstance(y, dict) and y.get("id") == pid), None)
     if x is None or x.get("status") != "green" or not panel_role(x):
         return None
-    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None}
+    # words: always None since v36 (no captions). reach: the post's kit can be reached right now (fix round, Dec 2):
+    # the row with "Set a reminder to post" is drawn on that, never on how many photos the strip has, so a kit with
+    # no numbered photos (a B-roll reel, a video-only single post) still offers its reminder, as it did before v36.
+    out = {"ok": True, "id": pid, "choices": [], "cover": None, "words": None, "reach": False}
     kit = piece_kit(x)
     if kit is None:
         return out
+    out["reach"] = True
     try:
         out["choices"], need = panel_choices(x, kit)
         if need and not arrange.cant_make(kit, arrange.sheet_rows(kit)):
             arrange.start_previews(kit)                # a photo in the strip has no small copy yet: made in the background
-    except (Exception, SystemExit) as e:  # noqa: BLE001  (the strip only: the words below are still theirs to copy)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (the strip only)
         say(f"posting panel: the photos of {kit.name!r} couldn't be listed ({e.__class__.__name__}: {str(e)[:160]})")
         out["choices"] = []
     rels = [c["rel"] for c in out["choices"]]
     cover = x.get("cover") if isinstance(x.get("cover"), str) else None
     out["cover"] = next((r for r in rels if cover and _nfc(r) == _nfc(cover)), rels[0] if rels else None)
-    try:
-        out["words"] = panel_words(x, kit)
-    except (Exception, SystemExit) as e:  # noqa: BLE001
-        say(f"posting panel: the words of {kit.name!r} couldn't be read ({e.__class__.__name__}: {str(e)[:160]})")
+    # (v36 section 4: the post's words are no longer read for the panel; "words" stays None)
     return out
 
 
@@ -1388,6 +1405,10 @@ h1{margin:0;font:600 clamp(32px,4.6vw,54px)/1.03 var(--sans);letter-spacing:-.03
    number: the box takes the line's own width (fit-content), and the grid and the panel take the box's width while
    adding nothing to it (width 0, min-width 100%). With the line hidden (no post to click) it keeps its width and no height. */
 .gridbox{width:fit-content;max-width:100%;display:flex;flex-direction:column;gap:.3rem}   /* (a column, with the section's own .3rem gap: the room between her line and the grid stays as it was) */
+/* v36 section 19 (Nicole, Dec 1: "bring it back to the large size"): the grid is at least its earlier width, 564px, or the
+   whole column on a narrow window, so it no longer follows the length of the hint line above it (which got shorter when
+   its last words came off it in v36). Dustin: a size, not a line of words, should set it. */
+.gridbox{min-width:min(564px,100%)}
 .gridbox>.grid,.gridbox>.pick{width:0;min-width:100%}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:1rem 0 .4rem;background:var(--paper);padding:4px;border-radius:18px;box-shadow:0 1px 0 var(--line)}
 .tile{position:relative;aspect-ratio:4/5;background:var(--sand-l);overflow:hidden;border-radius:6px;cursor:grab;user-select:none;transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
@@ -1542,7 +1563,7 @@ function render(S){LAST=S;
  {const h=$('#pickhint');if(h)h.hidden=!(live&&S.greens.some(x=>x.role))}   // her note, only when there is a post to click
  const nextId=S.greens[0]&&S.greens[0].id;   // first in line: the next post
  greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;
-  if(live&&x.role){t.title='Click to change its photo or copy its caption · drag to move it';t.tabIndex=0}
+  if(live&&x.role){t.title='Click to change its photo · drag to move it';t.tabIndex=0}   // v36: no captions
   t.innerHTML=(x.thumb?`<img src="${esc(x.thumb)}" alt="">`:'')+`<span class="k">${x.kind==='reel'?'&#9654;&#xFE0E; Reel':x.kind==='single'?'&#9634;&#xFE0E; Single post':'&#10697; Carousel'}</span><span class="d">${x.id===nextId?'Next up · ':''}${nice(x.date)}</span>`;g.appendChild(t)});
  // Posted, on the post itself (Nicole's v27): a post marked Posted shows here at once as an ordinary feed post, after the
  // upcoming ones: no date, no "posted on" label (that day is only the day they said so), a small mark for what it is.
@@ -1606,9 +1627,7 @@ const PW={reel_line:'Pick the photo your reel shows in your grid. When you post 
  any_other:'Any other photo from the shoot',photo_n:'Photo {n} in your reel',
  warn:'This isn’t your first slide, so your real grid will show slide 1 instead. To match, move this one to the front in the carousel designer.',
  changed_reel:'Changed. Pick this one as the cover when you post.',changed_carousel:'Changed. That’s its photo in your grid now.',
- copy_caption:'Copy caption',copy_hook:'Copy my hook',open_words:'Open my words',write_words:'Write my words',no_caption:'No caption yet.',
- no_hook:'Pick a hook on your words page first.',no_hook_tip:'Pick a hook on your words page first',
- copied:'Copied {what}. Paste it into Instagram.',your_caption:'your caption',your_hook:'your hook',
+ // (Copy caption, Copy my hook, Open my words, Write my words, "No caption yet." and the copied toast are gone since v36 section 4)
  // Posted, on the post itself (Nicole's v27): the switch, the posted post's line and tooltip, the two toasts
  not_posted:'Not posted',posted:'Posted',
  in_feed:'It’s in your feed. If it didn’t actually go out, switch it back to Not posted and it goes back in your queue.',
@@ -1617,12 +1636,7 @@ const PW={reel_line:'Pick the photo your reel shows in your grid. When you post 
  preview:'That was a preview. Nothing changed.'};   // ?try=posted (v28)
 const KINDW={reel:'reel',carousel:'carousel',single:'single post'};
 function mkel(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-function copyText(t,what){   // the old way first: the Claude app's pane refuses navigator.clipboard, and honors this from a click
- let ok=false;const a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';document.body.appendChild(a);
- try{a.select();a.setSelectionRange(0,t.length);ok=document.execCommand('copy')}catch(e){ok=false}a.remove();
- const said=()=>say(PW.copied.replace('{what}',what));
- if(ok){said();return}
- try{navigator.clipboard.writeText(t).then(said,()=>say('Could not copy that. Tell the Assistant instead.'))}catch(e){say('Could not copy that. Tell the Assistant instead.')}}
+// (copyText, the Copy caption / Copy my hook press, went with them in v36: nothing on this page copies any more)
 function closePick(){PICK=null;MORE=null;PSEQ++;PEL.hidden=true;PEL.textContent='';delete PEL.dataset.id;delete PEL.dataset.posted;document.querySelectorAll('.tile.picking').forEach(z=>z.classList.remove('picking'))}
 // Posted or not (Nicole's v27): a grey switch on the post itself, beside Done. Posted takes it out of the queue and into the
 // feed; back to Not posted puts it back in line, ready to post. Built as text (never her innerHTML), aria-checked said plainly.
@@ -1646,7 +1660,7 @@ function openPick(id,again){
   const phr=mkel('div','phr');phr.appendChild(postedSwitch(x));   // the switch, then Done (v27)
   const done=mkel('button','x',PW.done);done.type='button';done.onclick=closePick;phr.appendChild(done);ph.appendChild(phr);PEL.appendChild(ph);
   if(!posted){   // a posted post's panel is the header, her line, the switch and Done only: no photos, words or reminder
-  PEL.appendChild(mkel('div','pw'));      // the button row: Copy caption, Copy my hook, [stage 4's reminder button], Open my words
+  PEL.appendChild(mkel('div','pw'));      // the button row: the reminder button alone since v36 (no captions: no Copy caption / hook / words)
   PEL.appendChild(mkel('div','pr'));      // the reminder drop-down opens here (closed, it is empty and takes no room)
   PEL.appendChild(mkel('div','pn'));      // ours: one plain line when the calendar could not be updated (empty otherwise)
   const ps=mkel('div','ps'),strip=mkel('div','strip');strip.appendChild(mkel('p','empty',PW.finding));ps.appendChild(strip);PEL.appendChild(ps);
@@ -1659,7 +1673,7 @@ function openPick(id,again){
   if(seq!==PSEQ||PICK!==id)return;      // closed, or another post's panel opened, while this was on its way
   drawPick(x,P&&P.ok?P:{choices:[],cover:null,words:null},fresh)})}
 function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
- drawWords(el,x,P.words);
+ drawWords(el,x,P.words,!!P.reach);
  const ps=el.querySelector('.ps'),warn=el.querySelector('.warn'),was=ps.querySelector('.strip'),at=was?was.scrollLeft:0;ps.textContent='';warn.textContent='';
  const newStrip=()=>{const st=mkel('div','strip');ps.appendChild(st);return st};
  if(!C.length){newStrip().appendChild(mkel('p','empty',PW.cant));return}
@@ -1692,16 +1706,12 @@ function drawPick(x,P,fresh){const el=PEL,reel=x.role==='reel',C=P.choices||[];
  const one=C.find(c=>c.first);
  warn.textContent=(!reel&&one&&cur!==one.rel)?PW.warn:'';
  if(fresh&&on&&on.offsetParent){const st=on.parentNode;st.scrollLeft=Math.max(0,on.offsetLeft-st.offsetLeft-(st.clientWidth-on.offsetWidth)/2)}else if(first)first.scrollLeft=at}
-function drawWords(el,x,W){const w=el.querySelector('.pw');w.textContent='';if(!W||!x.folder)return;   // no words record for this post: no row
- const page='/words.html?kit='+encodeURIComponent(x.folder)+(W.reel?'&reel='+encodeURIComponent(W.reel):'')+'&piece='+encodeURIComponent(W.piece);
- const link=t=>{const a=mkel('a','pwl',t+' →');a.href=page;return a};
+// v36 section 4 (Nicole, Dec 1: no captions): the row under a post's heading holds the reminder button alone. It no
+// longer reads the post's words at all (the server's "words" is null), so no caption, hook or words link is drawn.
+function drawWords(el,x,W,reach){const w=el.querySelector('.pw');w.textContent='';if(!x.folder||!reach)return;   // a kit that can't be reached right now: no row, as before v36
  // the "Set a reminder to post" button sits in this place in the row (remindButton(x) returns it, or null)
  const slot=mkel('span','rslot');slot.dataset.remindSlot=x.id;const rb=remindButton(x);if(rb)slot.appendChild(rb);
- if(!W.caption){w.appendChild(mkel('span','pwn',PW.no_caption));w.appendChild(slot);w.appendChild(link(PW.write_words));wireRemind(el,x);return}
- const cap=mkel('button','btn',PW.copy_caption);cap.type='button';cap.dataset.c='cap';cap.onclick=()=>copyText(W.caption,PW.your_caption);w.appendChild(cap);
- if(x.kind==='reel'){const hb=mkel('button','btn o',PW.copy_hook);hb.type='button';hb.dataset.c='hook';if(!W.hook)hb.title=PW.no_hook_tip;
-  hb.onclick=()=>W.hook?copyText(W.hook,PW.your_hook):say(PW.no_hook);w.appendChild(hb)}
- w.appendChild(slot);w.appendChild(link(PW.open_words));wireRemind(el,x)}
+ w.appendChild(slot);wireRemind(el,x)}
 // ---------- posting-day reminders (Nicole's v21) ----------
 // A drop-down, closed until they press "Set a reminder to post" (she found it too big open all the time). One pale
 // yellow line: text, then buttons, a small × on the right. Every word a Mac shows is hers. The calendar itself is
@@ -1712,11 +1722,11 @@ const TIMES=[['09:00','9 am'],['12:00','Noon'],['18:00','6 pm'],['20:00','8 pm']
 let RMODE={};   // which post's reminder drop-down is open, and how: 'ask' | 'time' | 'cal' (kept outside the panel: it is redrawn often)
 let CALS=null;  // the calendar list being asked for: {st:'wait'|'ok'|'fail', names, problem, slow}
 const RW={set:'Set a reminder to post',on:'🔔 Reminder: ',close:'Close',
- ask:'Want a reminder on its posting day? Your phone will tell you when to post, with your caption ready to copy.',
+ ask:'Want a reminder on its posting day? Your phone will tell you when to post.',   // v36: no caption said
  yes:'Remind me',no:"I'll post it myself",what:'What time?',or:'or ',own:'Set',
  finding:'Finding your calendars…',cant:'I can’t reach your Calendar right now.',
  which:'Which calendar does your phone show?',which2:' Your reminders go there.',
- on1:"🔔 I'll remind you on ",on2:' on your ',on3:' calendar, with your caption in it.',change:'Change time',off:'Turn off',
+ on1:"🔔 I'll remind you on ",on2:' on your ',on3:' calendar.',change:'Change time',off:'Turn off',   // v36: no caption said
  set_toast:'Reminder set: {when}.',off_toast:'No reminder for this one.',
  // ours (hers has none of these): a slow or failing calendar, and trying again
  slow:' If your Mac asks whether this can use your Calendar, say yes.',again:'Try again',
@@ -1724,7 +1734,7 @@ const RW={set:'Set a reminder to post',on:'🔔 Reminder: ',close:'Close',
  // ours: a post with no posting day yet (no rhythm set). Its reminder is not on any calendar, so nothing may say it is
  wait1:'🔔 Your reminder at ',wait2:' is waiting until this post has a posting day.',
  // ours, a PC only: a reminder there is a calendar file they open in their calendar app
- pc_ask:'Want a reminder on its posting day? I’ll make a calendar file to add to your calendar, with your caption in it.',
+ pc_ask:'Want a reminder on its posting day? I’ll make a calendar file to add to your calendar.',   // v36: no caption said
  pc_new1:'🔔 Your reminder for ',pc_new2:' is ready. It isn’t on your calendar until you add it.',
  pc_again2:' has changed. Add it to your calendar again.',
  pc_handed1:'🔔 Reminder for ',pc_handed2:': opened in your calendar app. I can’t see your calendar, so check that it’s there and that it has an alert.',
@@ -1905,7 +1915,7 @@ def page_html(p):
             "<div class='tankbar' id='tankbar'><i></i></div><span class='rhythm' id='rhythm'></span>"
             "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p></header>"
             "<section class='sec'><h2>Your Instagram grid, with your new posts in it</h2><p>Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. Drag one to a different spot to change the order; the dates update to match.</p>"
-            "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid, or to copy its caption.</p>"
+            "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid.</p>"
             "<div class='grid' id='grid'></div><div class='pick' id='pick' hidden></div></div><p class='gridnote' id='gridnote'></p></section>"
             "<section class='sec'><h2>Ready to post</h2></section><ul class='list' id='greens'></ul>"
             "<section class='sec'><h2>Still finishing</h2><p>These are made but you're still working on them in CapCut or Canva. Press Ready when one is done.</p></section><ul class='list' id='yellows'></ul>"
@@ -2095,7 +2105,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.answer({"ok": False}, HTTPStatus.FORBIDDEN)
             return self.answer(remind_state())
         if path == "/posting.html":
-            remind_soon()          # a caption edited on the words page since: the reminder's notes follow (in the background)
+            remind_soon()          # anything changed since (a grid photo picked): the reminders follow (in the background)
             body = page_html(load()).encode()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2141,7 +2151,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if path in ("/design.html", "/design-state", "/design-font-file", "/design-preview", "/design-queue"):
+        if path in ("/design.html", "/reel.html", "/talking.html") and self.vault_piece_to_library():
+            return                          # (v36 fix round) the old My vault's own pages lead to Your library too
+        if path in ("/design.html", "/design-state", "/design-font-file", "/design-preview", "/design-queue",
+                    "/design-logo"):  # v36 D
             # the carousel designer: every one of its requests is design.py's to answer
             import design
             return design.handle_get(self, path, urlsplit(self.path).query)
@@ -2215,8 +2228,12 @@ class Handler(SimpleHTTPRequestHandler):
             # how far "Getting your photos ready to search" has got for a post kit (v29): photo_words.py's to answer
             import photo_words
             return photo_words.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/vault-add-status", "/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo"):
-            # what the vault's page follows while + Add a shoot copies, and See everything in it (vault_page.py)
+        if path in ("/library", "/library-data", "/library-picks"):   # v36 L
+            # Your library (Nicole's v36, section 13): library_page.py's to answer
+            import library_page
+            return library_page.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/vault-add-status", "/vault.html", "/vault-data", "/vault-clip", "/vault-out-photo"):   # v36 L
+            # what the vault's page follows while + Add a shoot copies; /vault.html leads to Your library (vault_page.py)
             import vault_page
             return vault_page.handle_get(self, path, urlsplit(self.path).query)
         if path in ("/open", "/open-home", "/open-drop", "/open-shoot", "/queue-url", "/report-url", "/pick-folder") \
@@ -2509,6 +2526,35 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def vault_piece_to_library(self):
+        """(v36 fix round) The designers, the reel page and the talking page of the old My vault post kit: since v36
+        (section 13) nothing is made in Your library, so those pages lead there, as the vault's post kit page does
+        (to_library; the tests' switch keeps them for the older tests). A piece made in the vault before Dec 1 is a
+        single post now and still opens there (single_posts.vault_page_is_a_post). True when answered.
+        STUDIO_VAULT_PIECES_FOR_TESTS (tests only) keeps these three pages for the older tests that drive the vault's
+        own reel page (its Use it in a reel door, its clips and photos folds), while the post kit page still leads on."""
+        if os.environ.get("STUDIO_VAULT_PIECES_FOR_TESTS"):
+            return False
+        try:
+            import arrange
+            import single_posts
+            query = urlsplit(self.path).query
+            name = (parse_qs(query).get("kit") or [""])[0]
+            kit = arrange.kit_by_name(name) if name else None
+            if kit is None or not to_library(kit):
+                return False
+            page = urlsplit(self.path).path[1:].split(".")[0]          # design | reel | talking
+            if single_posts.vault_page_is_a_post(kit, page, query):
+                return False                    # a piece of the old vault that is a single post now opens where it was
+        except Exception:  # noqa: BLE001
+            return False
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", "/library")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        return True
+
     def serve_kit_page(self, name):
         """The kit page, built from the kit's records and folders on every request (kit.build_page: Nicole's three
         cards), so it always shows what is made now. The kit is found only by its exact name in Your Content's own
@@ -2521,6 +2567,15 @@ class Handler(SimpleHTTPRequestHandler):
         import kit as kit_mod
         kit = arrange.kit_by_name(name)
         body, code = None, HTTPStatus.OK
+        if kit is not None and to_library(kit):
+            # v36 section 13 (Nicole, Dec 1): the "My vault" post kit page goes away; its address leads to Your library,
+            # answered here by the server (the page's own script did it until the join; kept there for a saved copy).
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/library")
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if kit is None:
             body, code = kit_mod.unreachable_html(), HTTPStatus.NOT_FOUND
         else:
@@ -2571,7 +2626,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         if path in ("/design", "/design-new", "/design-template", "/design-brand", "/design-font", "/design-slide", "/design-commit",
-                    "/design-preview", "/design-asked", "/design-photos"):
+                    "/design-preview", "/design-asked", "/design-photos",
+                    "/design-logo"):  # v36 D
             # the carousel designer: design.py checks each of these the way arrange.py does (below)
             import design
             return design.handle_post(self, path, urlsplit(self.path).query)
@@ -2613,7 +2669,12 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots
             return name_shoots.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open"):
+        if path in ("/library-make", "/single-library-add", "/single-empty"):   # v36 L
+            # Your library: Make a single post with these, From your library on a single post's own page (Nicole's v36,
+            # section 13). library_page.py checks each the way arrange.py does
+            import library_page
+            return library_page.handle_post(self, path, urlsplit(self.path).query)
+        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/box-library"):   # v36 L
             # + New post kit and Single posts (Nicole's v35). new_kit_box.py checks each the way arrange.py does
             import new_kit_box
             return new_kit_box.handle_post(self, path, urlsplit(self.path).query)

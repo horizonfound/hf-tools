@@ -53,7 +53,6 @@ HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 ARCHIVE = HOME / "kit-archive.json"
 ARCHIVE_PREV = HOME / "kit-archive.prev.json"
 RECENT_BACKUPS = 10
-RECENT_KITS = 20
 POST_CAP = 2000                 # a press on Archive is a few dozen bytes
 
 # ---------- the words ----------
@@ -137,17 +136,12 @@ WORDS = {
     "not_a_kit": "That shoot isn't in your content folder.",
 }
 
-# The Post kits tile lands on this screen since her v34, and her v32 rule is never to send people to the chat for
-# something the Assistant can do itself (review, Nov 30). So the screen's own button now does the whole job, the
-# way + A new shoot does in the Create box (the computer's folder window, the shoot made from that folder, its post
-# kit opened), and her step 2 ("Then paste this in the chat: make my posts") is not drawn: her three steps are two.
-# True puts her three steps and the old button (/pick-folder: into the drop box, then the chat) back exactly.
-# Theirs to confirm. Typing "make my posts" in the chat works as ever either way.
-PASTE_STEP = False
+# v36 section 6: the version 11 screen (make_posts_html_v34, JS_MAKE, PASTE_STEP) is gone; its words stay in WORDS
+# because they are hers and the fidelity test reads them.
 
 # Ours, where hers has none. Each is a draft for Dustin and Nicole.
 OUR_WORDS = {
-    # the screen's own button making the shoot itself (PASTE_STEP False): the name box when the folder's name is
+    # (the version 11 screen's lines, kept with the rest of its words) the name box when the folder's name is
     # taken (the line that says so is new_shoot.WORDS["taken"]), and the single posts under the post kits
     "m_name_label": "A name for this shoot",
     "m_name_go": "Use this name",
@@ -291,130 +285,6 @@ function watch(stamp, again){ if (!live) return; let last = stamp; setInterval(a
 
 # (The Your backups screen's own script, styles and words are backups_page.py's since her v35: one row per shoot.)
 
-JS_MAKE = r"""
-wireCopies();
-const RECENT = %(recent)d;
-let KITS = [], showAll = false, got = false;
-const card = k => {
-  const enc = encodeURIComponent(k.folder);
-  const th = [1, 2, 3].map(i => `<img src="/kit-thumb?kit=${enc}&i=${i}" alt="" loading="lazy" onerror="this.replaceWith(document.createElement('i'))">`).join('');
-  const meta = [k.date ? niceDay(k.date) : '', k.photos ? `${many(k.photos)} photo${k.photos === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-  return `<div class="shoot"><div class="ph">${th}</div><b>${esc(k.name)}</b><small>${esc(meta)}</small>
-    <div class="acts"><a class="btn solid" href="/content/${enc}/Post%%20kit.html">${esc(W.open_kit)}</a>
-    <button class="btn" data-arch="${esc(k.folder)}" data-to="${k.archived ? '0' : '1'}">${esc(k.archived ? W.bring_back : W.archive)}</button></div></div>`;
-};
-// My vault: always first, on a row of its own, never filtered by the search and never archived (Nicole, v29).
-// Its press is a POST: the vault is made by a press, never because this page was loaded.
-function drawVault(v){
-  const row = $('vaultRow');
-  if (!v) { row.innerHTML = ''; row.dataset.sig = ''; return; }
-  const sig = JSON.stringify(v);
-  if (row.dataset.sig === sig) return;              // the same card: left alone, so a press in progress is never lost
-  row.dataset.sig = sig;
-  const th = [0, 1, 2].map(i => v.thumbs[i] ? `<img src="/kit-thumb?kit=${encodeURIComponent(v.thumbs[i])}&i=${i + 1}" alt="" loading="lazy" onerror="this.replaceWith(document.createElement('i'))">` : '<i></i>').join('');
-  row.innerHTML = `<div class="shoot vk" id="vaultCard"><div class="ph">${th}</div><b>${esc(W.v_name)}</b><small>${esc(v.photos === 1 ? W.v_small_one : fill(W.v_small, {n: many(v.photos)}))}</small>
-    <div class="acts"><button class="btn solid" id="vaultOpen" type="button">${esc(W.open_kit)}</button></div></div>`;
-  $('vaultOpen').onclick = async () => {
-    const b = $('vaultOpen');
-    if (!live) { note(b, W.not_running); return; }
-    b.disabled = true; note(b, W.v_opening);
-    try {
-      const r = await fetch('/vault-open', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json());
-      if (r.ok && typeof r.url === 'string' && r.url.charAt(0) === '/' && r.url.charAt(1) !== '/') { location.href = r.url; return; }
-      note(b, r.words || W.v_cant);
-    } catch (e) { note(b, W.v_cant); }
-    b.disabled = false;
-  };
-}
-function render(){
-  const q = $('find').value.trim().toLowerCase();
-  const match = k => !q || String(k.name).toLowerCase().includes(q) || String(k.folder).toLowerCase().includes(q);
-  const allLive = KITS.filter(k => !k.archived), live_ = allLive.filter(match), arch = KITS.filter(k => k.archived && match(k));
-  const shown = (showAll || q) ? live_ : live_.slice(0, RECENT);
-  // the 20 most recent in one grid; older ones (Show older, or a search) under their month (Nicole, Nov 13)
-  const first = shown.slice(0, RECENT), rest = shown.slice(RECENT);
-  let html = first.length ? `<div class="cards">${first.map(card).join('')}</div>` : '';
-  let month = null, buf = [];
-  const flush = () => { if (buf.length) { html += `<h3 class="month">${esc(month)}</h3><div class="cards">${buf.map(card).join('')}</div>`; buf = []; } };
-  rest.forEach(k => { const m = (k.date && monthOf(k.date)) || W.no_date; if (m !== month) { flush(); month = m; } buf.push(k); });
-  flush();
-  $('recent').innerHTML = html || `<p class="empty">${esc(q ? fill(W.m_no_match, {q}) : W.m_none)}</p>`;
-  const older = live_.length - RECENT;
-  $('olderBox').innerHTML = (!q && older > 0) ? `<button class="btn more" id="older">${esc(showAll ? W.m_only : fill(W.m_older, {n: older, s: older === 1 ? '' : 's'}))}</button>` : '';
-  if ($('older')) $('older').onclick = () => { showAll = !showAll; render(); };
-  $('archBox').hidden = !arch.length;
-  $('archSum').textContent = fill(W.archived_n, {n: arch.length});
-  $('archived').innerHTML = arch.map(card).join('');
-  document.querySelectorAll('[data-arch]').forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try {
-      const r = await fetch('/kit-archive', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({shoot: b.dataset.arch, archived: b.dataset.to === '1'})}).then(r => r.json());
-      if (!r.ok) throw new Error(r.problem || '');
-      KITS.forEach(k => k.archived = r.archived.includes(k.folder)); render();
-    } catch (e) { b.disabled = false; note(b.closest('.acts') || b, e.message || W.didnt_work); }
-  });
-}
-async function load(){
-  let g;
-  try { g = await homeData(); } catch (e) { if (!got) $('recent').innerHTML = `<p class="empty">${esc(W.m_cant)}</p>`; return; }
-  drawVault(g.vault);
-  if (g.problem_kits) { if (!got) { $('recent').innerHTML = `<p class="empty">${esc(W.m_cant)}</p>`; $('olderBox').innerHTML = ''; } return g; }
-  got = true;
-  KITS = g.kits || []; render();
-  drawSingles(g.singles || []);
-  return g;
-}
-// The single posts (Just one video): a small card each, to its own post kit page. Names only, as text.
-function drawSingles(list){
-  $('singles').hidden = !list.length;
-  $('singleCards').innerHTML = list.map(s => {
-    const meta = [s.date ? niceDay(s.date) : '', s.as === 'talking' ? W.m_single_talk : W.m_single_clip].filter(Boolean).join(' · ');
-    return `<div class="shoot one"><b>${esc(s.name)}</b><small>${esc(meta)}</small>
-      <div class="acts"><a class="btn solid" href="/content/${encodeURIComponent(s.folder)}/Post%%20kit.html">${esc(W.m_single_open)}</a></div></div>`;
-  }).join('');
-}
-// The button makes the shoot itself (PASTE false): the computer's own folder window, then the copy, followed
-// here, then the new post kit opens. A name that is taken asks for another right under the button.
-let making = false;
-function mSay(t){ note($('mName'), t || ''); }
-function mNameBox(name){ const f = $('mName'); f.hidden = name == null; $('mNmGo').disabled = false; if (name != null) { $('mNm').value = name; $('mNm').focus(); $('mNm').select(); } }
-async function mFollow(){
-  making = true; $('pick').disabled = true;
-  for (;;) {
-    let j = null; try { j = await (await fetch('/make-new-status', {cache: 'no-store'})).json(); } catch (e) {}
-    if (j && j.state === 'done' && typeof j.kit === 'string') { mSay(j.words); location.href = '/content/' + encodeURIComponent(j.kit) + '/Post%%20kit.html'; return; }
-    if (j && j.state === 'taken') { making = false; $('pick').disabled = false; mSay(j.words || W.m_didnt); mNameBox(j.name || ''); return; }
-    if (j && (j.state === 'stopped' || j.state === 'none' || j.state === 'done')) { making = false; $('pick').disabled = false; mSay(j.words || W.m_didnt); return; }
-    if (j && j.words) mSay(j.words);
-    await new Promise(r => setTimeout(r, 700));
-  }
-}
-async function mNew(){
-  if (making) return;
-  clicked('posts');
-  if (!live) { mSay(W.not_running); return; }
-  $('pick').disabled = true; mNameBox(null); mSay(W.m_picking);
-  let d = null;
-  try { d = await (await fetch('/make-new', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})).json(); }
-  catch (e) { d = {ok: false, words: W.not_running}; }
-  if (d && d.state === 'working') { mSay(d.words); mFollow(); return; }
-  $('pick').disabled = false; mSay((d && d.words) || W.m_didnt);
-}
-async function mUseName(e){
-  e.preventDefault(); if (making) return;
-  $('mNmGo').disabled = true;
-  let d = null;
-  try { d = await (await fetch('/make-new-name', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: $('mNm').value})})).json(); }
-  catch (e2) { d = {ok: false, state: 'taken', words: W.not_running}; }
-  if (d && d.state === 'working') { mNameBox(null); mSay(d.words); mFollow(); return; }
-  mSay((d && d.words) || W.m_didnt);
-  if (d && d.state === 'taken') { $('mNmGo').disabled = false; $('mNm').focus(); } else mNameBox(null);
-}
-$('find').oninput = render;
-load().then(g => { if (location.hash === '#kits') $('kits').scrollIntoView(); watch(g && g.stamp, load); });
-if (%(paste)s) $('pick').onclick = () => { clicked('posts'); assistant('/pick-folder', $('pick'), W.m_picking); };
-else { $('pick').onclick = mNew; $('mName').addEventListener('submit', mUseName); }
-"""
 
 
 def words_js():
@@ -464,36 +334,6 @@ def make_posts_html():
     This address (/make-posts) is unchanged, so the home page's Post kits tile and every link still land on it."""
     import post_kits
     return post_kits.page_html()
-
-
-def make_posts_html_v34():
-    """The screen as it was through version 11 ("Turn your shoots into posts.", the explanation and the steps
-    first). Drawn nowhere now; kept until the v35 lanes are joined, then it and JS_MAKE can go."""
-    e = html.escape
-    body = (f"<header class='head'><h1>{W('m_h1')}</h1>"
-            f"<p class='lede wide'>{W('m_lede')}</p></header>"
-            f"<div class='whatkit'><p class='wk-h'>{e(W('m_what_h'))}</p><p>{e(W('m_what_p'))}</p></div>"
-            f"<p class='steps-title'>{e(W('m_steps'))}</p><div class='steps light'>"
-            f"<div class='st'><span class='num'>1</span><div><p>{W('m_s1')}</p>"
-            f"<button class='btn coral' id='pick'>{e(W('m_pick'))}</button>"
-            + ("" if PASTE_STEP else
-               f"<form class='mname' id='mName' hidden><label for='mNm'>{e(W('m_name_label'))}</label> "
-               f"<input id='mNm' type='text' maxlength='120' autocomplete='off'> "
-               f"<button class='btn' id='mNmGo' type='submit'>{e(W('m_name_go'))}</button></form>")
-            + f"<small class='block'>{e(W('m_s1_small'))}</small></div></div>"
-            + (f"<div class='st'><span class='num'>2</span><div><p>{W('m_s2')}</p>{_paste(W('m_say'))}<small>{e(W('m_s2_small'))}</small></div></div>"
-               if PASTE_STEP else "")
-            + f"<div class='st'><span class='num'>{3 if PASTE_STEP else 2}</span><div><p>{W('m_s3')}</p><small>{e(W('m_s3_small'))}</small></div></div></div>"
-            f"<section class='sec' id='kits'><h2>{e(W('m_h2'))}</h2><p class='say'>{e(W('m_say_list'))}</p>"
-            f"<div class='find'><input id='find' type='search' placeholder='{e(W('m_find'), quote=True)}' aria-label='{e(W('m_find'), quote=True)}'></div>"
-            f"<div class='cards' id='vaultRow'></div>"
-            f"<div id='recent'><p class='empty'>{e(W('loading'))}</p></div><div id='olderBox'></div>"
-            f"<details class='arch' id='archBox' hidden><summary id='archSum'>{e(W('archived_n').format(n=0))}</summary><div class='cards' id='archived'></div></details></section>"
-            # the single posts (v33, Just one video): they are not shoots, so they are not among the post kits above;
-            # listed here so this screen is a way back to one (review, Nov 30). Hidden while there is none.
-            f"<section class='sec' id='singles' hidden><h2>{e(W('m_singles_h'))}</h2><p class='say'>{e(W('m_singles_say'))}</p>"
-            f"<div class='cards' id='singleCards'></div></section>")
-    return _page("Make posts", body, JS_MAKE % {"recent": RECENT_KITS, "paste": "true" if PASTE_STEP else "false"})
 
 
 # ---------- what the screens read ----------

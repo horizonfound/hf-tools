@@ -77,6 +77,7 @@ STARTING_FOR = 20.0                     # seconds a job may take to get going be
 TURN_WAIT = 1800.0                      # seconds a job waits for another kit's job before it gives up
 ASK_ABOVE = 300                         # the instructions' line: ask before describing more photos than this
 PRETEND = "PHOTO_WORDS_PRETEND"
+MORE_ON_PAGE = False                    # v36 section 3: the "Describe my photos" offer is off the post kit page (chat only)
 PAUSE = "STUDIO_PHOTO_WORDS_PAUSE_FOR_TESTS"     # seconds between batches, so a test can watch the count go up
 GET_ROUTES = ("/photo-words-state",)
 ONE_PERSON, PEOPLE = "one person", "people"
@@ -129,6 +130,75 @@ function run(argv) {
   return JSON.stringify(all);
 }
 """
+
+
+# v36 section 8 (Nicole): "smiling" on a photo the Mac sees a smile in, so "laughing" finds it. One run for every
+# picture given, CoreImage's face finder with its smile check, the turn mark handed to it as TAGS_JS does.
+SMILE_JS = r"""
+ObjC.import('Foundation'); ObjC.import('CoreImage');
+function run(argv) {
+  var out = [];
+  var det = $.CIDetector.detectorOfTypeContextOptions($.CIDetectorTypeFace, $(), $.NSDictionary.dictionaryWithObjectForKey($.CIDetectorAccuracyHigh, $.CIDetectorAccuracy));
+  for (var a = 0; a < argv.length; a++) {
+    var s = 0;
+    try {
+      var ci = $.CIImage.imageWithContentsOfURL($.NSURL.fileURLWithPath(argv[a]));
+      var o = 1; var p = ci.properties; if (p && !p.isNil()) { var v = p.objectForKey('Orientation'); if (v && !v.isNil()) o = v.intValue; }
+      if (!(o >= 1 && o <= 8)) o = 1;
+      var fo = $.NSDictionary.dictionaryWithObjectsForKeys($([$.NSNumber.numberWithBool(true), $.NSNumber.numberWithInt(o)]), $([$.CIDetectorSmile, $.CIDetectorImageOrientation]));
+      var fs = det.featuresInImageOptions(ci, fo);
+      for (var k = 0; k < fs.count; k++) if (fs.objectAtIndex(k).hasSmile) s++;
+      out.push(s);
+    } catch (err) { out.push(-1); }
+  }
+  return JSON.stringify(out);
+}
+"""
+SMILE_TAG = "smiling"
+SMILE_BATCH = 24
+
+
+def smiles(items):
+    """How many smiling faces in each picture (-1: couldn't be read), or None when this computer did not answer (a
+    PC, the Mac's scripting saying no, a run that took too long). items: [(the small copy, the photo's own file
+    name)]. Under PHOTO_WORDS_PRETEND the table's entry may carry {"smiles": n}; anything else is 0, and "none" is
+    no answer, so no test asks the Mac's face finder by accident."""
+    items = [(str(p), str(name)) for p, name in items]
+    if not items:
+        return []
+    pretend = os.environ.get(PRETEND)
+    if pretend:
+        if pretend == "none":
+            return None
+        try:
+            table = json.loads(Path(pretend).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(table, dict):
+            return None
+        out = []
+        for _p, name in items:
+            got = table.get(name)
+            n = got.get("smiles", 0) if isinstance(got, dict) else 0
+            out.append(int(n) if isinstance(n, int) else 0)
+        return out
+    try:
+        r = this_computer.mac_javascript(SMILE_JS, [p for p, _ in items], timeout=30 + 4 * len(items))
+        if not r or r[0] != 0:
+            return None
+        got = json.loads(r[1])
+        if not isinstance(got, list) or len(got) != len(items):
+            return None
+        return [int(n) if isinstance(n, int) else -1 for n in got]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def with_smiles(tags, n):
+    """The tags with "smiling" first when n faces smile (n > 0); otherwise the tags as they are. None stays None."""
+    if tags is None or not isinstance(n, int) or n <= 0 or SMILE_TAG in tags:
+        return tags
+    return [SMILE_TAG] + list(tags)
 
 
 class Wrong(ValueError):
@@ -266,6 +336,8 @@ def _entry(e):
         out["tags_at"] = e["tags_at"]
         if e.get("unread") is True:
             out["unread"] = True
+        if isinstance(e.get("smiles_at"), str) and e["smiles_at"]:
+            out["smiles_at"] = e["smiles_at"]       # v36: the Mac's smile check has looked at this photo
     if isinstance(e.get("words"), str) and e["words"].strip():
         out["words"] = e["words"]
         out["words_by"] = str(e.get("words_by") or "assistant")
@@ -402,7 +474,8 @@ def survey(kit):
     kit = Path(kit)
     rec = _kit().load_rec(kit)
     stores = {}
-    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": []}
+    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": [], "smile_only": set()}
+    smile_here = here()
     for row in arrange.sheet_rows(kit):
         home = _home(kit, row)
         if home is None:
@@ -427,7 +500,13 @@ def survey(kit):
             continue
         out["total"] += 1
         if e and e.get("key") == key and e.get("tags_at"):
-            out["done"] += 1
+            if not smile_here or e.get("smiles_at") or e.get("unread"):
+                out["done"] += 1
+            else:
+                # tagged before v36 (no smile check then): still to be read for smiles, by the library's own job,
+                # with no chat (her section 8; her own 296 vault photos were all tagged in version 12)
+                out["need"].append((row, src, key, hk, num))
+                out["smile_only"].add((str(hk), num))
         else:
             out["need"].append((row, src, key, hk, num))
         if e and e.get("words"):
@@ -578,6 +657,7 @@ def run_job(kit):
         except ValueError:
             pause = 0.0
         need = s["need"]
+        smile_only = s["smile_only"]
         for i in range(0, len(need), BATCH):
             batch = need[i:i + BATCH]
             look, results = [], {}
@@ -593,16 +673,30 @@ def run_job(kit):
                 except OSError:
                     copy = None
                 if copy is None:
-                    results[j] = None               # no picture of this photo can be made: looked at, nothing read
+                    # no picture of this photo can be made: looked at, nothing read; a photo tagged before v36 keeps
+                    # its tags (never written over with nothing) and is tried for smiles next time
+                    results[j] = "later" if (str(_hk), _num) in smile_only else None
                 else:
                     look.append((j, copy, src.name))
+            smiled = {}
             if look:
-                got = classify([(p, name) for _j, p, name in look])
+                fresh = [x for x in look if (str(batch[x[0]][3]), batch[x[0]][4]) not in smile_only]
+                got = classify([(p, name) for _j, p, name in fresh])
                 if got is None:                     # the classifier did not answer: record nothing for these
                     _job_write(kit, state="stopped", done=done, total=total)
                     return 1
-                for (j, _p, _name), tags in zip(look, got):
-                    results[j] = tags
+                # v36 section 8: the Mac's smile check beside the classifier; no answer from it only leaves the
+                # tag off (the classifier's tags are still recorded, as before v36, and the photo is looked at for
+                # smiles again next time: no smiles_at)
+                sm = smiles([(p, name) for _j, p, name in look])
+                if sm is not None:
+                    smiled = {j: n for (j, _p, _name), n in zip(look, sm)}
+                for (j, _p, _name), tags in zip(fresh, got):
+                    results[j] = with_smiles(tags, smiled.get(j))
+                for j, _p, _name in look:
+                    if (str(batch[j][3]), batch[j][4]) in smile_only:
+                        # tagged before v36: only the smile check, its tags kept as they are; no answer: tried next time
+                        results[j] = ("smile", smiled[j]) if j in smiled else "later"
             by_home = {}
             for j, (row, _src, key, hk, num) in enumerate(batch):
                 if results.get(j, "later") == "later":
@@ -610,11 +704,21 @@ def run_job(kit):
                 by_home.setdefault(str(hk), (hk, []))[1].append((num, key, results[j]))
             at = now_iso()
             for hk, found in by_home.values():
-                def change(photos, found=found):
+                def change(photos, found=found, smiled_now=bool(smiled)):
                     for num, key, tags in found:
                         e = dict(photos.get(num) or {})
+                        if isinstance(tags, tuple):         # ("smile", n): the smile check only, on its own tags
+                            n = tags[1]
+                            if isinstance(n, int) and n > 0 and isinstance(e.get("tags"), list) and SMILE_TAG not in e["tags"]:
+                                e["tags"] = [SMILE_TAG] + e["tags"]
+                            e["smiles_at"] = at
+                            photos[num] = e
+                            continue
                         e.update(key=key, tags=tags or [], tags_by="mac", tags_at=at)
                         e.pop("unread", None)
+                        e.pop("smiles_at", None)
+                        if smiled_now:
+                            e["smiles_at"] = at
                         if tags is None:
                             e["unread"] = True
                         photos[num] = e
@@ -668,7 +772,7 @@ SCRIPT = r"""
     }
     getting.hidden = true; getting.textContent = '';
     var ready = s && s.total > 0 && s.described < s.total && (!s.can || s.done >= s.total);
-    more.hidden = !ready;
+    more.hidden = !ready || more.hasAttribute('data-off');
   }
   function ask(){
     fetch('/photo-words-state?kit=' + encodeURIComponent(kit), {cache: 'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(s){
@@ -702,8 +806,12 @@ def page_parts(kit, rec):
     line = OUR_WORDS["line_vault"] if vault else OUR_WORDS["line"].format(shoot=name)
     more = OUR_WORDS["more"] if here() else this_computer.NO_TAGS_PC
     words = {"getting": WORDS["getting"], "copied": OUR_WORDS["copied"], "not_copied": OUR_WORDS["not_copied"]}
+    # v36 section 3 (Nicole): no "Describe my photos" offer on the post kit page. The box stays in the markup, hidden
+    # for good (MORE_ON_PAGE False), so the script and the chat's own describe command are untouched; the "getting"
+    # line still shows while the tags are made.
+    hid = "" if MORE_ON_PAGE else " data-off='1'"
     markup = ("<div class='pw' id='pw'><p class='getting' id='pwGetting' role='status' hidden></p>"
-              f"<div class='more' id='pwMore' hidden><p>{html_mod.escape(more)}</p>"
+              f"<div class='more' id='pwMore' hidden{hid}><p>{html_mod.escape(more)}</p>"
               f"<div class='copyrow'><code id='pwLine'>{html_mod.escape(line)}</code>"
               f"<button class='go small' type='button' id='pwCopy'>{html_mod.escape(OUR_WORDS['copy'])}</button>"
               "<span class='went' id='pwWent' role='status'></span></div></div></div>")
@@ -875,6 +983,68 @@ def describe(kit, file):
                + ". No photo was touched or renamed. Search finds them now."]
 
 
+def smiles_again(kit):
+    """Add "smiling" to this kit's photos that were tagged before v36 and that the Mac sees a smile in. Reads the
+    kit's list, makes the small copies it needs, asks in batches, writes each home kit's record through update()
+    (the version before kept). (exit code, lines to say). Stops in plain words when the Mac does not answer."""
+    arrange = _arrange()
+    rec = _kit().load_rec(kit)
+    todo = []
+    for row in arrange.sheet_rows(kit):
+        home = _home(kit, row)
+        src = arrange.photo_path(kit, rec, row)
+        if home is None or src is None:
+            continue
+        try:
+            arrange.make_one(kit, row, arrange.SIZES["s"], src, rec)
+            p = arrange.preview_file(kit, row, arrange.SIZES["s"], src)
+        except OSError:
+            continue
+        if p.is_file():
+            todo.append((home, p, src.name))
+    lines = [f"{len(todo):,} photos to look at"]
+    hits, looked = {}, {}
+    for i in range(0, len(todo), SMILE_BATCH):
+        part = todo[i:i + SMILE_BATCH]
+        got = smiles([(p, name) for _h, p, name in part])
+        if got is None:
+            lines.append("This computer didn't answer; stopped part way. Run it again.")
+            return 1, lines
+        for (home, _p, _n), n in zip(part, got):
+            if isinstance(n, int) and n >= 0:
+                looked.setdefault(str(home[0]), set()).add(str(home[1]))
+            if isinstance(n, int) and n > 0:
+                hits.setdefault(str(home[0]), set()).add(str(home[1]))
+    total = 0
+    at = now_iso()
+    for hk in sorted(set(hits) | set(looked)):
+        nums = hits.get(hk, set())
+        seen = looked.get(hk, set())
+        added = []
+        def change(photos, nums=nums, seen=seen, added=added):
+            added[:] = []                       # counted inside the lock, from the record as it is: a photo that already
+            for k in nums:                      # says smiling is not counted, so a second run says "0 photos"
+                e = photos.get(k)
+                if e and isinstance(e.get("tags"), list) and e.get("tags_at") and SMILE_TAG not in e["tags"]:
+                    e["tags"].insert(0, SMILE_TAG)
+                    added.append(k)
+            for k in seen:                      # looked at for smiles: the library's own job need not look again
+                e = photos.get(k)
+                if e and e.get("tags_at") and not e.get("smiles_at"):
+                    e["smiles_at"] = at
+        try:
+            update(hk, change)
+        except (OSError, arrange.Busy):
+            lines.append(f"{Path(hk).name}: busy or away; its photos are tried next time")
+            continue
+        total += len(added)
+    lines.append(f"Done: {total:,} photos tagged smiling.")
+    return 0, lines
+
+
+NOTHING_YET = "Nothing to describe: there is no library yet (no Assistant folder, or Your library hasn't been opened)."
+
+
 def status_lines(kit):
     """What `status` says: how many photos have no description, here and (for the vault) in each post kit."""
     kit = Path(kit)
@@ -919,7 +1089,7 @@ def main():
     this_computer.utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "sheets", "state", "tag"):
+    for name in ("status", "sheets", "state", "tag", "smiles"):
         sub.add_parser(name).add_argument("words")
     de = sub.add_parser("describe")
     de.add_argument("words")
@@ -939,6 +1109,20 @@ def main():
     except Exception:  # noqa: BLE001
         pass
     kit_mod = _kit()
+    if a.cmd == "status" and " ".join(str(a.words).split()).casefold() in ("my vault", "your library", "my library", "library"):
+        # (v36 fix round) the first-thing step asks this in every conversation: before the Assistant folder or the
+        # library exists (a brand-new photographer, or one who never opened Your library) there is nothing to
+        # describe, which is a plain answer, never a stop
+        try:
+            import posts
+            import vault
+            v = vault.find() if posts.home() is not None else None
+        except (Exception, SystemExit):  # noqa: BLE001
+            v = None
+        if v is None:
+            say(NOTHING_YET)
+            return 0
+        a.words = v.name
     kit = kit_mod.find_kit(a.words)
     if a.cmd == "state":
         say(json.dumps(state(kit)))
@@ -956,6 +1140,16 @@ def main():
         for line in status_lines(kit):
             say(line)
         return 0
+    if a.cmd == "smiles":
+        # v36 section 8: photos tagged before the smile check existed get "smiling" where the Mac sees one; only
+        # each home kit's photo-words.json changes (the version before kept, through update()). Safe twice.
+        if not here():
+            say("NOTE: " + this_computer.NO_TAGS_PC.split(" To have them described")[0])
+            return 3
+        code, lines = smiles_again(kit)
+        for line in lines:
+            say(line)
+        return code
     if a.cmd == "sheets":
         code = kit_mod.sheet(kit)                       # the numbered contact sheets, 48 photos to a sheet
         if code != 0:

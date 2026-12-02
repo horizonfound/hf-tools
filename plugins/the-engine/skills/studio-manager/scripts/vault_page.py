@@ -70,9 +70,9 @@ OUR_WORDS = {
     "picking": "Pick the folder in the window that just opened…",
     "no_folder": "No folder chosen.",
     "no_window": "The folder window didn't open. Tell the Assistant which folder to add, and it'll add it for you.",
-    "adding": "Your vault is being added to right now. Try again when that's done.",
-    "pick_prompt": "Pick the folder to add to your vault. Nothing is copied or moved: your vault points to the files where they are.",
-    "no_vault": "Your vault isn't there right now. Is the drive plugged in?",
+    "adding": "Your library is being added to right now. Try again when that's done.",
+    "pick_prompt": "Pick the folder to add to your library. Nothing is copied or moved: your library points to the files where they are.",
+    "no_vault": "Your library isn't there right now. Is the drive plugged in?",
     "cant_start": "Adding couldn't start. Tell the Assistant, and it'll sort it out.",
     "clips_opened": "Put your videos in the folder that just opened. They show up in your vault's reel page, where you make clips from them.",
     "clips_behind": " It's behind this window: click {app} in {bar} to see it.",
@@ -103,6 +103,7 @@ SCRIPT = r"""
 (function(){
 const live = location.protocol.indexOf('http') === 0;
 const W = JSON.parse(document.getElementById('vault-words').textContent);
+if (live && W.to_library) { location.replace('/library'); return; }   // v36: My vault is Your library
 const went = document.getElementById('invWent');
 function say(t){ if (went) went.textContent = t || ''; }
 function post(path){
@@ -213,7 +214,13 @@ def ask_html():
 
 def page_words():
     keys = ("picking", "not_running", "didnt_work")
-    return json.dumps({k: OUR_WORDS[k] for k in keys}, ensure_ascii=True).replace("<", "\\u003c")
+    w = {k: OUR_WORDS[k] for k in keys}
+    # v36 section 13 (Nicole): "The 'My vault' post kit page ... and its 'Your reels' bar go away." Since the join the
+    # server answers the page's address with a redirect to Your library (posting_queue.to_library); this line in the
+    # page's script stays for a saved copy of the page opened some other way. STUDIO_VAULT_EVERY_FOR_TESTS keeps the
+    # v29 page for the tests that still drive it.
+    w["to_library"] = not os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS")
+    return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 
 
 def page_address(vault_kit):
@@ -342,6 +349,15 @@ def handle_post(handler, path, query):
 
         if path == "/vault-open":
             try:
+                import posts
+                if posts.home() is None:
+                    # (v36 fix round) a brand-new Assistant: Open my library makes the Assistant folder first, as
+                    # + New post kit does, so the card is never a door to nowhere
+                    import new_shoot
+                    try:
+                        new_shoot.ensure_home()
+                    except new_shoot.Trouble as t:
+                        return _send(handler, {"ok": False, "words": str(t)})
                 v, made = vault.ensure()
                 try:
                     vault.relist(v, quick=True)
@@ -351,7 +367,7 @@ def handle_post(handler, path, query):
                 return _send(handler, {"ok": False, "words": str(t)})
             if made:
                 _log(f"made the vault ({v.name})")
-            return _send(handler, {"ok": True, "url": page_address(v), "made": made})
+            return _send(handler, {"ok": True, "url": "/library", "made": made})   # v36 section 13: My vault is Your library now (library_page)
 
         v = vault.find()
         if v is None:
@@ -450,7 +466,7 @@ EVERY_OUR_WORDS = {
     "add_photos": "Add a folder of photos and videos",
     "add_videos": "Open my vault's video folder",
     "add_say": "Your vault points to the files where they are: nothing is copied or moved. A full copy is made only when you use one, or with Keep a copy.",
-    "kept_note": "A full copy of this one is kept in your vault.",
+    "kept_note": "A full copy of this one is kept in your library.",
     "keeping": "Making a copy and checking it…",
     "getting_clip": "Getting this clip ready to play…",
     "cant_play": "This clip can't be played here right now. It is still in its shoot.",
@@ -461,6 +477,7 @@ EVERY_OUR_WORDS = {
 }
 
 # Her style lines for this page (pages/vault-preview.html), in the look's own names, without her dead tray and
+# (v36 section 9 and 13, her practice copy: the tiles half the size, names on two lines at most, the shoot on one)
 # "Used" badge; ours after them (the add row, the line a press answers with, the fold of what was taken out).
 EVERY_CSS = r"""
 .tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:1rem 0 .6rem}
@@ -473,17 +490,17 @@ EVERY_CSS = r"""
 #chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{font:600 12.5px/1 var(--sans);padding:8px 12px;border-radius:999px;border:1.5px solid var(--line);background:none;color:var(--ink-2);cursor:pointer;max-width:100%;overflow-wrap:anywhere}
 .chip.on{border-color:var(--coral);color:var(--coral-2);background:var(--coral-l)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:.8rem 0 2rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:8px;padding:.8rem 0 2rem}
 .t{position:relative;border:0;padding:0;background:none;text-align:left;cursor:pointer;font:inherit;color:inherit;min-width:0}
-.t .im{position:relative;aspect-ratio:9/16;border-radius:12px;overflow:hidden;background:var(--sand-l)}
+.t .im{position:relative;aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--sand-l)}
 .t.ph .im{aspect-ratio:4/5}
 .t img{width:100%;height:100%;object-fit:cover;display:block}
-.t .len{position:absolute;right:6px;bottom:6px;font:600 11px/1 var(--sans);color:#fff;background:rgba(20,22,30,.6);padding:4px 6px;border-radius:6px}
+.t .len{position:absolute;right:4px;bottom:4px;font:600 9px/1 var(--sans);color:#fff;background:rgba(20,22,30,.6);padding:3px 4px;border-radius:4px}
 .t .len::before{content:'\25B6  ';font-size:9px}
 .t.vaway img{opacity:.45}
 .t .atl{position:absolute;left:6px;right:6px;bottom:6px;font:600 11px/1.25 var(--sans);color:#fff;background:rgba(20,22,30,.72);padding:3px 6px;border-radius:6px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.t b{display:block;margin-top:6px;font:500 13px/1.3 var(--sans);overflow-wrap:anywhere}
-.t small{display:block;color:var(--ink-2);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+.t b{display:block;margin-top:4px;font:500 11px/1.25 var(--sans);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.t small{display:block;color:var(--ink-2);font-size:10px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t:focus-visible .im{box-shadow:0 0 0 3px var(--coral)}
 h3.month{grid-column:1/-1;margin:.8rem 0 0;font:600 13px/1.3 var(--sans);color:var(--ink-2)}
 .grid .empty{grid-column:1/-1}
@@ -535,7 +552,8 @@ function words(){
 function shootOf(kit){ for (var i = 0; i < DATA.shoots.length; i++) if (DATA.shoots[i].kit === kit) return DATA.shoots[i]; return {kit: kit, name: kit, date: ''}; }
 function shown(){
   var ws = words(), list = kind === 'clips' ? DATA.clips : DATA.photos;
-  return list.filter(function(it){ return (only === null || it.kit === only) && ws.every(function(w){ return it.text.indexOf(w) > -1; }); });
+  // v36 section 8: a smile word (laugh, smile, happy, grin, joy) also finds a photo tagged "smiling" (vault.SMILE_WORDS)
+  return list.filter(function(it){ return (only === null || it.kit === only) && ws.every(function(w){ return it.text.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && it.text.indexOf('smiling') > -1); }); });
 }
 function mmss(len){ var s = Math.max(1, Math.round(len)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function stillUrl(c){ return '/reel-vault-still?' + q() + '&from=' + encodeURIComponent(c.kit) + '&id=' + encodeURIComponent(c.cid); }
@@ -907,8 +925,15 @@ def handle_every_get(handler, path, query):
     import arrange
     q = parse_qs(query or "", keep_blank_values=True)
     v = vault.find()
+    if path == "/vault.html" and os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS"):
+        return arrange._send_page(handler, every_html(v))       # tests only: the v29 page as it was, so its checks still hold its routes
     if path == "/vault.html":
-        return arrange._send_page(handler, every_html(v))
+        # v36 section 13: My vault is Your library now; the old address goes there (every_html still answers by name)
+        handler.send_response(302)
+        handler.send_header("Location", "/library")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return None
     if v is None:
         if path == "/vault-out-photo":
             return handler.send_error(404)

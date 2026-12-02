@@ -275,7 +275,7 @@ def check_vault(w, kit):
     r = box(w, "add", vk.name, src)
     # (since the lanes were joined: My vault POINTS at what is chosen, vault.point; only a file DRAGGED in is copied)
     case("adding to My vault a photo it already has from a shoot's post kit: not taken a second time, and said so",
-         r.returncode == 0 and names(vk / "Photos") == before and "already in your vault" in r.stdout and "1 already there" in r.stdout, (r.stdout[-300:], names(vk / "Photos")))
+         r.returncode == 0 and names(vk / "Photos") == before and "already in your library" in r.stdout and "1 already there" in r.stdout, (r.stdout[-300:], names(vk / "Photos")))
     fresh = photos(w, "For the vault new", 1, "v")[0]
     r = box(w, "add", vk.name, fresh)
     try:
@@ -283,7 +283,7 @@ def check_vault(w, kit):
     except OSError:
         pts = ""
     case("... a photo no shoot has is POINTED at where it is: on the vault's record, said plainly, and not copied into the vault's Photos",
-         r.returncode == 0 and "v1.jpg" not in names(vk / "Photos") and "v1.jpg" in pts and "Added 1 photo to your vault" in r.stdout and "nothing was copied or moved" in r.stdout
+         r.returncode == 0 and "v1.jpg" not in names(vk / "Photos") and "v1.jpg" in pts and "Added 1 photo to your library" in r.stdout and "nothing was copied or moved" in r.stdout
          and fresh.is_file(), r.stdout[-200:])
     # a file DRAGGED into the box has no place of its own to point at (a page is only given its bytes): that one is
     # still copied into the vault's own Photos, checked, and our staged scratch copy is cleared
@@ -354,7 +354,9 @@ def check_standing_pages(w, src):
     q = quote(kit.name)
     # ---- 7: the reel page
     code, d = post(w, "/single-open", {"id": P["photos"]["id"]})
-    c0, page = w.http("GET", "/reel.html?kit=" + q + "&kind=photos")
+    # (v36 fix round) a single post's page is its own address, &reel=<its reel> (single_posts.page_for); the bare kind
+    # address settles there with a 303 (reel_page._standing_page)
+    c0, page = w.http("GET", (d or {}).get("url") or ("/reel.html?kit=" + q + "&kind=photos"))
     case("in the standing kit the reel page does not show the Your reels bar", c0 == 200 and b"id='reels' style='display:none'" in page, c0)
     c1, other = w.http("GET", "/reel.html?kit=" + quote(nb.A) + "&kind=photos")
     case("... every other post kit's reel page shows it as ever", c1 == 200 and b"<div class='reels' id='reels'>" in other, c1)

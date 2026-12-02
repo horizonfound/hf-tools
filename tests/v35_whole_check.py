@@ -388,7 +388,7 @@ def walk(work, port, chrome=False):
         check("My vault is there (Open my vault)", code == 200 and (d or {}).get("ok") is True and vault_kit is not None, str(d)[:200])
         code, d = w.post("/box-open", {"mode": "add", "kit": vault_kit.name if vault_kit else ""})
         tray = (d or {}).get("tray") or ""
-        check("the box opened on the vault says so in the vault's words", code == 200 and (d or {}).get("mode") == "vault" and (d or {}).get("go") == "Add to my vault", str(d)[:200])
+        check("the box opened on the vault says so in the library's words (v36)", code == 200 and (d or {}).get("mode") == "vault" and (d or {}).get("go") == "Add to my library", str(d)[:200])
         code, d = w.post("/box-choose", {"tray": tray, "what": "photos"})
         items = (d or {}).get("items") or []
         code, d = w.post("/box-make", {"tray": tray, "ticked": [i["id"] for i in items]})
@@ -428,7 +428,13 @@ def chrome_checks(w, work, rec1):
         c.wait_for("!document.querySelector('#nkbPop.on')", 10)
         c.click("#spBtn")
         c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
-        check("+ Single post opens it as her Single post box", "No shoot or folder needed." in c.js("document.getElementById('nkbPop').innerText"))
+        # (v36) her New single post box: 1 · What do you want to make? and 2 · Add your photos and videos
+        try:
+            c.wait_for("document.getElementById('nkbPop').innerText.toLowerCase().indexOf('what do you want to make?') >= 0", 10)
+        except Exception:  # noqa: BLE001  (said by the check below)
+            pass
+        _sp = c.js("document.getElementById('nkbPop').innerText")
+        check("+ New single post opens it as her New single post box (v36)", "what do you want to make?" in _sp.lower() and "choose from your library" in _sp.lower(), _sp[:400])   # innerText follows the box's capitals (text-transform)
         c.key("Escape")
         c.js("document.querySelector('#single b').click()")
         c.wait_for("location.pathname === '/single-posts'", 10)

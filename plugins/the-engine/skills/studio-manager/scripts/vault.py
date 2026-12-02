@@ -1427,10 +1427,14 @@ def search_words(query, clips=False):
     return out
 
 
+SMILE_WORDS = ("laugh", "smil", "happy", "grin", "joy")    # v36 section 8 (Nicole): these also find "smiling"
+
+
 def found(words, text):
-    """Is every word in this item's text? (words: from search_words.)"""
+    """Is every word in this item's text? (words: from search_words.) A smile word also finds "smiling" (the tag
+    photo_words puts on a photo the Mac sees a smile in; the same rule is in the pages' own scripts)."""
     t = fold(text)
-    return all(w in t for w in words)
+    return all(w in t or (w.startswith(SMILE_WORDS) and "smiling" in t) for w in words)
 
 
 def _clips_of(kit_dir):

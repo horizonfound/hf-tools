@@ -93,6 +93,8 @@ The same eye applies to reels: "how to choose the right photos and how to pick t
 
 ## Hooks and text
 
+**Retired since Dec 1 (Nicole's v36: "We're no longer doing captions at all"). The Assistant writes no captions and no hooks; this section is kept for the thinking only. Never write one from it.**
+
 **Since Nov 10 (Dustin and Nicole): how a hook and a caption are written is in the Assistant's `parts/words.md`, with Nicole's rules printed by `words.py` every time. Where this section or the next differs from those, they win.** What follows is the thinking behind them.
 
 The hook is the one bit of writing that matters most, because it's what "grabs someone so that they can see your photos."
@@ -106,6 +108,8 @@ Photos first means text is rare. "You don't need text on photos. A carousel cove
 The Assistant writes ten hooks for a reel, from what the photographer said about the post (who it is reaching, what it is for) and their Brand Homebase, never from what it sees in the photos. The photographer picks on the reel's words page; others they pick can go on the same cut as trial reels. One video, posted several ways. And if they want no text, or a placeholder they fill in themselves in CapCut, that's a normal request.
 
 ## Captions
+
+**Retired since Dec 1 (Nicole's v36: "We're no longer doing captions at all"). The Assistant writes no captions and no hooks; this section is kept for the thinking only. Never write one from it.**
 
 A caption is written when they ask for one, never unasked. (Oct 17: "If they want a caption, they can ask for a caption." Nov 10: a post isn't finished until it has its caption, so the post kit gives each reel and carousel a words step; pressing it is the asking.) Their voice comes from their Brand Homebase; until they have one, from a few captions they've posted (`parts/post-kit.md`, "The voice").
 

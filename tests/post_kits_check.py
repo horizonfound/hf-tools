@@ -49,6 +49,22 @@ TODAY = "2026-12-01"
 MAC = sys.platform == "darwin"
 
 
+
+def hers_v36():
+    """Her v36 pack (Dec 1), when it is beside the project: the practice copies of the scripts the words live in, and
+    her notes, as one text (data only, never run). Empty when it is not there."""
+    out = []
+    for r in (ROOT / "reference-private", ROOT.parent / "hf-tools" / "reference-private"):
+        for d in sorted(r.glob("nicole-handoff-v36-*/*/")):
+            for f in list((d / "Changed files (practice copy)" / "skills" / "studio-manager" / "scripts").glob("*.py")) + list(d.glob("*notes*.md")):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+            if out:
+                return "\n".join(out)
+    return ""
+
 def skip(line):
     print("SKIP  " + line, flush=True)
 
@@ -469,6 +485,7 @@ def check_words(pk):
         return shown
     hers = html_mod.unescape(mock.read_text(encoding="utf-8"))
     hers_flat = re.sub(r"\s+", " ", hers)
+    v36_flat = re.sub(r"\s+", " ", re.sub(r"</?em>", "", hers_v36()))
     notes = None
     for f in mock.parent.parent.glob("UPDATE-v35.md"):
         notes = re.sub(r"\s+", " ", f.read_text(encoding="utf-8"))
@@ -478,9 +495,9 @@ def check_words(pk):
             p = re.sub(r"\s+", " ", piece).strip(" ()")
             if p in ("photo", "photos", "reel", "reels", "carousel", "carousels", "story", "stories", "talking reel", "talking reels", "posts", "←"):
                 continue
-            if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes):
+            if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes) and p not in v36_flat:
                 missing.append((k, p))
-    case("every line of hers on the page is in her mock-up or her notes, word for word", not missing, missing[:4])
+    case("every line of hers on the page is in her mock-up, her notes or her v36 practice file, word for word", not missing, missing[:4])
     for word in ("3 reels", "2 carousels", "5 stories", "1 talking reel", "1 story"):
         if word not in hers_flat:
             missing.append(word)
@@ -607,19 +624,19 @@ def check_page(c, w):
     case("the search box and the count, hers", c.js("document.getElementById('find').placeholder") == "Find a post kit" and c.text("#count") == "9 post kits, newest first", c.text("#count"))
     # the two rows
     c.wait_for("document.querySelectorAll('#vIms img').length > 0 || !!document.querySelector('#vIms .plus')", 10)
-    case("My vault, then Single posts, as two rows before the kits", c.js("(() => { const v = document.getElementById('vault').getBoundingClientRect(), s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return v.bottom <= s.top && s.bottom <= g.top; })()")
-         and c.text("#vault b") == "My vault" and c.text("#single b") == "Single posts")
+    case("Your library, then Single posts, as two cards before the kits (v36)", c.js("(() => { const v = document.getElementById('vault').getBoundingClientRect(), s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return v.bottom <= s.top && s.bottom <= g.top; })()")
+         and c.text("#vault b") == "Your library" and c.text("#single b") == "Single posts")
     case("the rows are cream, not black, and match", c.js("getComputedStyle(document.getElementById('vault')).backgroundColor") == "rgb(245, 243, 239)"
          and c.js("getComputedStyle(document.getElementById('single')).backgroundColor") == "rgb(245, 243, 239)"
          and c.js("document.getElementById('vault').getBoundingClientRect().height") == c.js("document.getElementById('single').getBoundingClientRect().height"),
          (c.js("document.getElementById('vault').getBoundingClientRect().height"), c.js("document.getElementById('single').getBoundingClientRect().height")))
-    case("the vault's line is hers, with its count", re.match(r"Every photo and video from all your shoots, in one place · \d+ photos?$", c.text("#vSmall")), c.text("#vSmall"))
-    case("the two buttons are the same size and line up: Open my vault, + Single post",
-         c.text("#vGo") == "Open my vault" and c.text("#spBtn") == "+ Single post"
+    case("the library's line is hers (v36), with its count", re.match(r"Every photo and clip from every shoot, plus anything you add · \d+ photos?$", c.text("#vSmall")), c.text("#vSmall"))
+    case("the two buttons are the same size and line up: Open my library, + New single post (v36)",
+         c.text("#vGo") == "Open my library" and c.text("#spBtn") == "+ New single post"
          and c.js("(() => { const a = document.getElementById('vGo').getBoundingClientRect(), b = document.getElementById('spBtn').getBoundingClientRect(); return Math.abs(a.width - b.width) < 0.6 && Math.abs(a.height - b.height) < 0.6 && Math.abs(a.left - b.left) < 0.6; })()"))
     case("the vault row shows up to three small previews", 1 <= c.count("#vIms img") <= 3 and c.count("#vIms .plus") == 0, c.count("#vIms img"))
     case("Single posts with nothing in it: its line with no count, and ONE small + spot, never three empty squares",
-         c.text("#spSmall") == "When you just want to make one post, not a whole post kit" and c.js("document.getElementById('spIms').children.length") == 1 and c.count("#spIms .plus") == 1)
+         c.text("#spSmall") == "One reel, carousel or stories without a whole post kit" and c.js("document.getElementById('spIms').children.length") == 1 and c.count("#spIms .plus") == 1)
     # the grid
     case("the post kits are five across", c.js("(() => { const t = document.querySelector('#grid .kit').getBoundingClientRect().top; return Array.from(document.querySelectorAll('#grid .kit')).filter(k => Math.abs(k.getBoundingClientRect().top - t) < 2).length; })()") == 5)
     case("newest first, by the name each kit is shown under", texts(c, "#grid .kit .nm b")[:4] == ["Assistant photos", "Aurora Family Christmas Card", "Hannah", "Katie Austin Maternity"], texts(c, "#grid .kit .nm b")[:4])
@@ -739,8 +756,8 @@ def check_page(c, w):
     c.wait_for("!document.querySelector('#nkbPop.on')", 10)
     c.click("#spBtn")
     c.wait_for("!!document.querySelector('#nkbPop.on')", 10)
-    case("... and + Single post opens it as her Single post box (\"No shoot or folder needed.\")",
-         "Single post" in c.js("document.getElementById('nkbPop').innerText") and "No shoot or folder needed." in c.js("document.getElementById('nkbPop').innerText"), c.js("document.getElementById('nkbPop').innerText")[:200])
+    case("... and + New single post opens it as her New single post box (v36: 1 · What do you want to make?)",
+         "New single post" in c.js("document.getElementById('nkbPop').innerText") and "What do you want to make?" in c.js("document.getElementById('nkbPop').innerText").replace("WHAT", "What").replace("DO YOU WANT TO MAKE", "do you want to make"), c.js("document.getElementById('nkbPop').innerText")[:200])
     c.key("Escape")
     c.wait_for("!document.querySelector('#nkbPop.on')", 10)
     # single posts there are: the count, the previews' fall-back, a video's play mark, the row opens their page
@@ -753,7 +770,7 @@ def check_page(c, w):
     except Exception:
         plus = False
     case("Single posts with some: '· 3 posts' on its line; a preview that can't be had leaves the + spot, never an empty square",
-         sp[0] == "When you just want to make one post, not a whole post kit · 3 posts" and sp[1] == 1 and plus, (sp, plus))
+         sp[0] == "One reel, carousel or stories without a whole post kit · 3 posts" and sp[1] == 1 and plus, (sp, plus))
     vid = c.js("SINGLES = {count: 2, pics: [null, null]}; drawRows(); [document.querySelectorAll('#spIms .vid').length, document.querySelectorAll('#spIms .plus').length]")
     case("... a single post that is a video (no photo to show) gets a play mark, not the + spot", vid == [2, 0], vid)
     c.js("document.querySelector('#single b').click()")
@@ -800,10 +817,10 @@ def check_page(c, w):
     c.wait_for("document.querySelectorAll('#grid .kit').length > 0", 15)
     c.click("#vGo")
     try:
-        c.wait_for("location.pathname.indexOf('/content/') === 0", 15)
+        c.wait_for("location.pathname === '/library'", 15)
     except chrome_drive.Timeout:
         pass
-    case("Open my vault opens My vault", "My%20vault" in c.js("location.pathname"), c.js("location.pathname"))
+    case("Open my library opens Your library (v36)", c.js("location.pathname") == "/library", c.js("location.pathname"))
 
 
 def check_empty(c, w):
@@ -813,7 +830,9 @@ def check_empty(c, w):
          and c.text("#first p").startswith("When your editing is done, start here.") and texts(c, "#first .step i") == ["1", "2"] and c.text("#firstBtn") == "+ Make my first post kit"
          and texts(c, "#first .step b") == ["Add your finished photos and videos.", "Name it and press Make my post kit."])
     case("... and the search, the count, the grid and See archived are not", all(c.js("document.querySelector(%s).offsetParent === null" % json.dumps(s)) for s in (".tools", "#grid", ".archived")))
-    case("... no My vault row with nothing in it; the Single posts row is there with its + spot", c.js("document.getElementById('vault').hidden") and c.count("#spIms .plus") == 1)
+    # (v36 fix round: her section 13 puts both cards above the shoots, so Your library is there for someone brand new too)
+    case("... the Your library card is there with nothing in it (its + spot), and the Single posts row with its + spot",
+         not c.js("document.getElementById('vault').hidden") and c.count("#vIms .plus") == 1 and c.count("#spIms .plus") == 1)
     c.js("window.__box = []; window.open_new_kit_box = function(o){ window.__box.push(o); };")
     c.click("#firstBtn")
     time.sleep(0.3)

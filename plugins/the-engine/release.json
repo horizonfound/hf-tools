@@ -1,14 +1,14 @@
 {
-  "number": 12,
-  "date": "Dec 1, 2026",
+  "number": 13,
+  "date": "Dec 2, 2026",
   "new": [
-    "Your post kits come first on their page: five across, with Rename and Archive on each card.",
-    "+ New post kit: drag photos and videos in, choose any number of them, or a folder and untick what you don't want.",
-    "Single posts: one video or a few photos, with no shoot or post kit to set up.",
-    "My vault points at your files where they are and copies one only when you use it. Plug in a drive when it asks.",
-    "Your backups is a list of your shoots by month, and the report is the one page after a backup.",
-    "Photos keep the camera's own file names. Rename them from the report if you want to.",
-    "The backup report keeps its look, with Nicole's fixes.",
-    "My editing queue is a to-do list led by due dates, with Make posts from this shoot when a gallery is delivered."
+    "Your library: every photo and clip from every post kit in one place, with search (\"laughing\" finds smiles).",
+    "Single posts are made from your library: pick photos or a clip, or drag in your own.",
+    "My vault is now Your library, and it is no longer a post kit of its own.",
+    "Your logo: add it once in the designer and put it on any slide or story.",
+    "The Add stories window is laid out like the carousel's, with starter templates and single stories.",
+    "My editing queue is back to its earlier look, with Rename for a shoot's name in your queue.",
+    "No captions or hooks are written any more. The post kit is Make it, then Add to my queue.",
+    "The home page puts Post kits first, and the reel card you press always opens that kind of reel."
   ]
 }
