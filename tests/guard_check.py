@@ -54,6 +54,9 @@ GUARD = Path(os.environ.get("GUARD_UNDER_TEST") or ROOT / "tests" / "guard.py")
 RUN = [None]         # this run's own folder: its programs and pid files live here and nowhere else
 PY = sys.executable
 PC = os.name == "nt"
+# GitHub's workflow sets GUARD_STOP_LEFTOVERS for every job (Dec 1); check 9 holds that the guard itself leaves a
+# finished command's programs running, so the guards this test starts never see the switch
+os.environ.pop("GUARD_STOP_LEFTOVERS", None)
 
 RESULTS = {"PASS": 0, "FAIL": 0, "SKIP": 0}
 

@@ -659,6 +659,18 @@ class Chrome:
         self.stop()
 
     def start(self):
+        try:
+            return self._start_once()
+        except ChromeGone as e:
+            # Chrome killed as it started (exit -9 on GitHub's Mac, Dec 1, with nothing of ours sending it): one more
+            # try with a fresh profile before giving up, since every test would otherwise fall with it
+            if "stopped as it started" not in str(e):
+                raise
+            sys.stderr.write("chrome_drive: %s; trying once more\n" % e)
+            time.sleep(3)
+            return self._start_once()
+
+    def _start_once(self):
         t0 = time.time()
         path = self.path or find_chrome()
         if not path or not os.path.isfile(path):

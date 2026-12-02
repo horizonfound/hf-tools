@@ -746,8 +746,13 @@ def check_page(c, w):
     # single posts there are: the count, the previews' fall-back, a video's play mark, the row opens their page
     c.js("SINGLES = {count: 3, pics: ['/kit-cover?kit=Nobody&i=1']}; drawRows()")
     c.wait_for("!!document.querySelector('#spIms .plus')", 8)
+    try:     # the line is written after the pictures; a slow machine (GitHub's Mac, Dec 1) needs a moment more
+        c.wait_for("document.getElementById('spSmall').textContent.indexOf('· 3 posts') >= 0", 8)
+    except Exception:
+        pass
     case("Single posts with some: '· 3 posts' on its line; a preview that can't be had leaves the + spot, never an empty square",
-         c.text("#spSmall") == "When you just want to make one post, not a whole post kit · 3 posts" and c.js("document.getElementById('spIms').children.length") == 1)
+         c.text("#spSmall") == "When you just want to make one post, not a whole post kit · 3 posts" and c.js("document.getElementById('spIms').children.length") == 1,
+         (c.text("#spSmall"), c.js("document.getElementById('spIms').children.length")))
     c.js("SINGLES = {count: 2, pics: [null, null]}; drawRows()")
     case("... a single post that is a video (no photo to show) gets a play mark, not the + spot", c.count("#spIms .vid") == 2 and c.count("#spIms .plus") == 0)
     c.js("document.querySelector('#single b').click()")

@@ -766,7 +766,8 @@ def browser(work, port=None):
                   and len([p for p in w["place"].iterdir() if p.is_dir() and not p.name.startswith(".")]) == 2)
             c.click(".tg-open")
             c.click(".tg-yes")
-            c.wait_for("document.querySelectorAll('article.shoot').length === 1 && document.querySelector('.tg-state') && document.querySelector('.tg-state').textContent.indexOf('Done') >= 0", 90)
+            # the join runs as a script of its own and the page reloads itself after; GitHub's Mac on a slow day took over 90 s (Dec 1)
+            c.wait_for("document.querySelectorAll('article.shoot').length === 1 && document.querySelector('.tg-state') && document.querySelector('.tg-state').textContent.indexOf('Done') >= 0", 300)
             check("Yes, put them together: 'Done. They're in one folder now.', and the page shows one shoot",
                   c.text(".tg-state") == HERS["one_done"] and c.js("!document.querySelector('.tg-open')"), c.text(".tg-state"))
             folders = sorted(p.name for p in w["place"].iterdir() if p.is_dir() and not p.name.startswith("."))
