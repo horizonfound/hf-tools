@@ -1182,8 +1182,12 @@ def finish_run(h, log, run, progress=None):
         # added from a single post's own page (the standing Single posts kit): the files join THAT single post.
         # Noted before the list is made again, so a page that sees the new list already sees whose they are.
         import single_posts
-        single_posts.added(kit, run)
+        single_posts.added(kit, run, join_reel=False)
     numbered = _number(kit, mode)
+    if mode == "add" and n_in and kit_mod.load_rec(kit).get("singles") is True:
+        # and only now, with the list made again, the reel's order: a photo new to the kit has its number at last
+        import single_posts
+        single_posts.join_reel_of(kit, run)
     if mode in ("vault", "single") or (mode == "add" and kit_mod.load_rec(kit).get("singles") is True):
         # the library's own reading for search starts as things come in (v36 section 8): the vault's photos, and a
         # single post's own, which the library lists too. Never waits on it.

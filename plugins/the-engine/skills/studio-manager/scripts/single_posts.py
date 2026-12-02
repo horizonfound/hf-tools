@@ -609,29 +609,61 @@ def piece_now(kit, asked=None):
     return None
 
 
-def added(kit, run):
+def _run_piece(kit, run):
+    """Whose files a run of the box on the standing kit holds, as "<what>:<id>": the piece noted when it started
+    (run["ask"]["piece"]). A library link run (library_page.link_into, ask "library") with no piece noted is nobody's:
+    its caller joins it, and a run of it finished later (cut off, or a file that could not be reached) never guesses.
+    Any other run with no piece noted: the reel that is open now, as before."""
+    ask = run.get("ask") or {}
+    if ask.get("piece"):
+        return str(ask["piece"])
+    if ask.get("library"):
+        return ""                               # never the reel that happens to be open when the run is finished
+    return piece_now(kit) or ""
+
+
+def added(kit, run, join_reel=True):
     """Photos and videos added from a single post's own page (the box, mode "add", on the standing kit) join the
     single post whose page it was, so that page shows them: the piece noted when the box opened (run["ask"]["piece"],
-    piece_now), else the reel that is open now. Nothing else changes; run twice it adds nothing twice. A piece that
-    is no single post's: nothing to note."""
+    piece_now), else the reel that is open now (never for a library link run with no piece: _run_piece). Nothing
+    else changes; run twice it adds nothing twice. A piece that is no single post's: nothing to note.
+    join_reel=False notes the post's own lists only; the box then calls join_reel once the kit's list is made again,
+    so a photo new to the kit has its number and goes at the end of the reel's order."""
     kit = Path(kit)
     with _locked(kit) as got:
         if got is False:
             raise Trouble(OUR_WORDS["unread"])
         d = load_posts(kit)
-        piece = (run.get("ask") or {}).get("piece") or piece_now(kit) or ""
-        what, _, ref = str(piece).partition(":")
+        what, _, ref = _run_piece(kit, run).partition(":")
         post = next((p for p in d["posts"] if what in PIECE and ref and p.get(what) == ref), None)
         if post is None:
             return False
         changed = _join(post, run)
         if changed:
             save_posts(kit, d)
-        clips = [dict(c, dst=m["dst"]) for m in run["moves"] if m.get("done") and m["into"] == "Footage" for c in (m.get("clips") or [])]
-        lib_photos = [m["dst"] for m in run["moves"] if m.get("done") and m["into"] == "Photos" and m.get("from") == "library"]
-        if (clips or lib_photos) and what == "reel":
-            _clips_join_reel(kit, ref, clips, {str(v) for v in post.get("videos") or []}, lib_photos if post["kind"] != "broll" else [])
-        return changed
+    if join_reel:
+        join_reel_of(kit, run)
+    return changed
+
+
+def join_reel_of(kit, run):
+    """The second half of added(): the clips chosen become clips of the post's reel, and the library's photos go at
+    the end of its order. Run after the kit's numbered list is made again (a photo new to the kit has no number
+    before), so the reel's order really gets it. Safe twice. Never raises."""
+    kit = Path(kit)
+    try:
+        what, _, ref = _run_piece(kit, run).partition(":")
+        if what != "reel" or not ref:
+            return
+        post = next((p for p in load_posts(kit)["posts"] if p.get("reel") == ref and not p.get("home")), None)
+        if post is None:
+            return
+    except Trouble:
+        return
+    clips = [dict(c, dst=m["dst"]) for m in run["moves"] if m.get("done") and m["into"] == "Footage" for c in (m.get("clips") or [])]
+    lib_photos = [m["dst"] for m in run["moves"] if m.get("done") and m["into"] == "Photos" and m.get("from") == "library"]
+    if clips or lib_photos:
+        _clips_join_reel(kit, ref, clips, {str(v) for v in post.get("videos") or []}, lib_photos if post["kind"] != "broll" else [])
 
 
 def _clips_join_reel(kit, reel_id, clips, own, photos=()):
@@ -1203,6 +1235,39 @@ def _vault_pieces(v):
     return out, whole[0]
 
 
+BRING_LOG_PREV = "brought-to-singles.prev.json"
+
+
+def _read_bring_log(log_path):
+    """The migration's own log, read as the box reads its log: not there, {}; there and unreadable just now, a stop
+    in plain words with nothing written; damaged (half written), kept aside under a dated name (never over a file)
+    and the version before carries on."""
+    import json as _j
+    try:
+        raw = log_path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise Trouble(OUR_WORDS["unread"])
+    try:
+        d = _j.loads(raw.decode("utf-8"))
+        if isinstance(d, dict):
+            return d
+    except (ValueError, UnicodeDecodeError):
+        pass
+    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+    cand, i = f"brought-to-singles.damaged-{stamp}.json", 2
+    while (log_path.parent / cand).exists():
+        cand, i = f"brought-to-singles.damaged-{stamp} ({i}).json", i + 1
+    try:
+        with open(log_path.parent / cand, "xb") as f:
+            f.write(raw)
+    except OSError:
+        raise Trouble(OUR_WORDS["unread"])
+    prev = _json(log_path.with_name(BRING_LOG_PREV))
+    return dict(prev) if isinstance(prev, dict) else {}
+
+
 def bring_vault(dry_run=False):
     """`single_posts.py bring-vault`: the old My vault post kit's reels, carousels and stories become single posts
     (listed on the Single posts page; their records stay in the vault's folder). Plan first, log first, nothing
@@ -1213,14 +1278,12 @@ def bring_vault(dry_run=False):
         return {"found": 0, "brought": 0, "already": 0, "vault": None}
     pieces, whole = _vault_pieces(v)
     log_path = v / ".kit" / BRING_LOG
-    log = _json(log_path) if log_path.is_file() else {}
-    if not isinstance(log, dict):
-        log = {}
+    log = _read_bring_log(log_path)
     plan = [{"what": w, "ref": r, "kind": k, "name": n, "id": "vault:%s:%s" % (w, r)} for w, r, k, n in pieces]
     if dry_run:
         return {"found": len(plan), "brought": 0, "already": 0, "vault": v.name, "plan": plan, "whole": whole}
     if log:
-        _write_whole(log_path.with_name("brought-to-singles.prev.json"), log)    # the version before, kept
+        _write_whole(log_path.with_name(BRING_LOG_PREV), log)    # the version before, kept
     log.update(plan=plan, planned=_now(), vault=v.name)
     log.setdefault("brought", [])
     _write_whole(log_path, log)                     # the plan first
@@ -1265,8 +1328,8 @@ def bring_vault_if_needed():
         v = vault.find()
         if v is None:
             return False
-        log = _json(v / ".kit" / BRING_LOG)
-        if isinstance(log, dict) and log.get("done"):
+        log = _read_bring_log(v / ".kit" / BRING_LOG)
+        if log.get("done"):
             return False
         return bring_vault()["brought"] > 0
     except (Exception, SystemExit) as e:  # noqa: BLE001

@@ -224,16 +224,32 @@ def section_html(kit_folder, piece, kind):
     the section belongs) and saves through POST /single-library-add {kit, piece, ids}."""
     where = "design" if kind in ("carousel", "stories") else "reel"
     piece = "clips" if piece == "clips" else "photos"
+    reel = ""
+    if where == "reel":
+        try:                                    # the reel this page shows, so Add goes into IT and no other window's
+            import arrange
+            import reel_page
+            import reels
+            kit = arrange.kit_by_name(kit_folder) if isinstance(kit_folder, str) else Path(kit_folder)
+            if kit is not None:
+                reel = str(reels.current(reel_page.load(kit), reel_page.REEL_FIRST) or "")
+        except (Exception, SystemExit):  # noqa: BLE001  (then it sends "reel": the open one, as before)
+            reel = ""
     return (f"<div class='libtray-mount' data-piece='{piece}'></div>"
-            + single_tray_part(where, kind, kit_folder, piece))
+            + single_tray_part(where, kind, kit_folder, piece, reel=reel))
 
 
-def link_into(kit_folder, ids, sub):
+def link_into(kit_folder, ids, sub, piece=None):
     """Library files into the standing Single posts kit's `sub` folder ("Photos", "Footage" or "Talking"): a hard
     link where the drive makes one (the same file, a second name), a checked copy otherwise, never over a file that
     is there. The plan goes into the box's own log (box-adds.json) before a byte moves, so a run cut off is finished
     by the next box run, and the same ids twice add nothing twice. Returns [{name, linked, from_id}] for what is in
-    now (a file that could not be reached is left out, and the log says so). Lane R calls it for the talking video."""
+    now (a file that could not be reached is left out, and the log says so). Lane R calls it for the talking video.
+
+    Whose files they are is written in the run before the plan: `piece` ("talk:<id>", "reel:<id>", "design:<id>",
+    a single post's piece) joins them to that post, now and when a cut-off run is finished later; with no piece the
+    run is marked a library link ("library") and NOBODY's, so finishing it never puts the files on whichever post is
+    open at that moment (the caller joins them)."""
     import arrange
     import kit as kit_mod
     import new_kit_box as B
@@ -244,6 +260,8 @@ def link_into(kit_folder, ids, sub):
     kit = arrange.kit_by_name(kit_folder) if isinstance(kit_folder, str) else Path(kit_folder)
     if kit is None or not SP.is_standing_kit(kit):
         raise B.Trouble(B.OUR_WORDS["no_kit"])
+    if piece is not None and SP.post_of_piece(kit, piece) is None:
+        raise B.Trouble(SP.OUR_WORDS["gone"])          # a piece that is no single post's: nothing is linked for it
     items, _left = resolve(ids)
     if not items:
         return []
@@ -258,13 +276,17 @@ def link_into(kit_folder, ids, sub):
         h, _there = new_shoot.where_home()
         log = B.read_log(h)
         run = {"id": tray["id"], "mode": "add", "started": _now(), "status": "copying", "moves": [], "kit": kit.name,
-               "name": SP.WORDS["h1_plain"], "ask": {"make": None, "kind": None, "piece": None, "into": sub, "library": True}}
+               "name": SP.WORDS["h1_plain"], "ask": {"make": None, "kind": None, "piece": piece, "into": sub, "library": True}}
         log["runs"].append(run)
         B._plan_moves(run, tray["items"], kit, {"photo": sub, "video": sub})
         B.write_log(h, log)                     # the plan first, before a byte is moved
         copied, there, bad, gone = B.copy_run(h, log, run, lambda **k: None)
+        if piece is not None and (copied or there):
+            SP.added(kit, run, join_reel=False)
         if sub == "Photos" and (copied or there):
             B._number(kit, "add")
+        if piece is not None and (copied or there):
+            SP.join_reel_of(kit, run)
         run["status"] = "problems" if bad else ("waiting" if gone else "done")
         run["finished"] = _now()
         B.write_log(h, log)
@@ -575,10 +597,22 @@ def add_to_post(kit_name, piece, ids):
     kit = arrange.kit_by_name(kit_name)
     if kit is None or not SP.is_standing_kit(kit):
         return 404, {"ok": False, "words": OUR_WORDS["didnt"]}
+    shown = None
+    if isinstance(piece, str) and piece.startswith("reel:"):
+        # the reel the page shows ("reel:<id>", written into its section when it was drawn): only when it is still
+        # the open one, as the reel page's own saves are; a window a step behind is told so and given the newest
+        shown = piece[len("reel:"):]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", shown):
+            return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
+        piece = "reel"
     piece_now = SP.piece_now(kit, None if piece == "reel" else piece)
+    if shown is not None and piece_now != "reel:" + shown:
+        import reel_page
+        return 409, {"ok": False, "why": "newer", "words": reel_page.OUR_WORDS["newer"]}
     post = SP.post_of_piece(kit, piece_now)
     if post is None:
         return 404, {"ok": False, "words": SP.OUR_WORDS["gone"]}
+    before = {SP._fold(str(n)) for n in (post.get("photos") or []) + (post.get("videos") or [])}
     items, left = resolve(ids)
     kept, line = fit(post["kind"], items)
     if not kept:
@@ -603,7 +637,14 @@ def add_to_post(kit_name, piece, ids):
             B._clear_tray(B.tray_dir(tray["id"]))
             return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}
         B._clear_tray(B.tray_dir(tray["id"]))
-    done = [m for m in run["moves"] if m.get("done") and not m.get("there")]       # "there": the same bytes were in already, nothing added
+    # what joined THIS post: a file new to its lists, whether the kit already had it (given to another single post)
+    # or it came in now; one this post already had is not counted again
+    try:
+        mine = next((p for p in SP.load_posts(kit)["posts"] if p["id"] == post["id"]), post)
+    except SP.Trouble:
+        mine = post
+    now = {SP._fold(str(n)) for n in (mine.get("photos") or []) + (mine.get("videos") or [])}
+    done = [m for m in run["moves"] if m.get("done") and SP._fold(str(m["dst"])) in now - before]
     nums = SP._numbers(kit, [m["dst"] for m in done if m["into"] == "Photos"])
     clip_ids = [i for m in done if m["into"] != "Photos" for i in (m.get("lib") or []) if i.startswith("c:")]
     words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
@@ -1237,7 +1278,7 @@ function draw(p){
 }
 function count(p){ p.n.textContent = p.chosen.length ? fill(W.chosen, {n: p.chosen.length}) : ''; p.go.disabled = !p.chosen.length; }
 function piece(){
-  if (C.where !== 'design') return 'reel';
+  if (C.where !== 'design') return C.reel ? 'reel:' + C.reel : 'reel';
   var d = window.Designer; return d && d.design ? 'design:' + d.design.id : '';
 }
 function again(){
@@ -1250,6 +1291,7 @@ function add(p){
   p.go.disabled = true; p.say.textContent = W.tray_adding;
   fetch('/single-library-add', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kit: C.kit, piece: pc, ids: p.chosen.slice()})})
     .then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.why === 'newer') { p.say.textContent = j.words || W.didnt; setTimeout(again, 1500); return; }   // another reel is open now: this page is a step behind
       if (!j || !j.ok) { p.say.textContent = (j && j.words) || W.didnt; count(p); return; }
       p.chosen = []; draw(p);
       var added = (j.added || []).length;
@@ -1282,14 +1324,14 @@ fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }
 """
 
 
-def single_tray_part(where, kind, kit_name, piece="photos", both=False):
+def single_tray_part(where, kind, kit_name, piece="photos", both=False, reel=""):
     """What a single post's own page adds for "From your library": where "design" (the designers) or "reel" (the
     reel page), the post's kind, the Single posts kit's folder name, which piece ("photos" or "clips"). Styles and
     one inline script (the designer lets no script be loaded by address). The styles are the same for every
     section on a page; a page with two sections gets them twice, harmlessly."""
     w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
     w.update(OUR_WORDS)
-    conf = json.dumps({"where": where, "kind": kind, "kit": kit_name, "piece": piece, "both": both, "words": w},
+    conf = json.dumps({"where": where, "kind": kind, "kit": kit_name, "piece": piece, "both": both, "reel": reel, "words": w},
                       ensure_ascii=True).replace("<", "\\u003c")
     return ("<style>" + TRAY_CSS + "</style><script>window.LIB_TRAY_CONF=" + conf + ";"
             + TRAY_JS.replace("</script", "<\\/script") + "</script>")
