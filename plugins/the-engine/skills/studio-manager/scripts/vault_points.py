@@ -18,9 +18,9 @@ Adding a photo or a video to the vault writes ONE line in the vault's own record
     vault-points.prev.json           the version before, kept at every write
 
 A pointed photo is a row of the vault's numbered list like any other (vault.py relist), with "pt": its id; its
-number is kept under "pt:<id>" and never moves. Its small copies and its search words are the vault's own, made
+number is kept under "pt:<id>" and never moves. Its 520 tile and its search words are the vault's own, made
 while the file can be reached (arrange.py's previews, photo_words.py), so it can still be seen and found with its
-drive unplugged.
+drive unplugged; since version 14 (Dec 2) its 1600 copy is made only when it is first opened big (arrange.up_front).
 
 The full file is copied ONLY when it is used (a reel made, slides or stories saved: `use`), or when they press
 Keep a copy (`keep`): a checked copy (posts.copy_checked: hashed while written, never over a file, read back),
@@ -755,7 +755,7 @@ def point(paths, vault_kit=None, progress=None, left=None):
         _warm(vault_kit, [pts[i] for i in res["ids"] if i in pts and pts[i]["what"] == "video"])
         try:
             import arrange
-            arrange.start_previews(vault_kit)       # the small copies, the vault's own, made while the files can be reached
+            arrange.start_previews(vault_kit)       # the 520 tiles, the vault's own, made while the files can be reached
         except (Exception, SystemExit):  # noqa: BLE001
             pass
     return res

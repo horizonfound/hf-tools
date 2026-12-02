@@ -1821,7 +1821,14 @@ def check_vault_core():
         case(f"where-things-live names vault.json's `{key}`, and vault.py still writes it", f"`{key}`" in where and f'"{key}"' in src)
     case("it says the vault is found by its mark, is made only by a command, and copies no photo",
          '"vault": true' in where and "never by its name" in where and "`vault.py ensure`" in where and "no photo is copied to be in it" in where)
-    case("it says the vault only reads other post kits", "the vault only reads other post kits and never writes anything into one" in where)
+    case("it says the vault only reads other post kits (version 14: but for that kit's own small copies and search words)",
+         "the vault only reads other post kits; the only things written into one for it are that kit's own small copies and search words" in where)
+    case("it says how the vault's small copies are kept since version 14 (a kit's own copies; a tile up front and the 1600 when opened big; earlier copies left)",
+         "its tile (520) and its big view (1600) are that post kit's own" in where and "its 1600 copy is made the first time someone opens it big" in where
+         and "are left where they are" in where and "def copy_home" in read(SM / "scripts" / "arrange.py"))
+    case("it names the library's folder for big copies made when opened, and their 2 GB limit, as arrange.py has them",
+         "`.kit/opened/`" in where and "`arrange.LIBRARY_BIG_MOST`" in where and "Those big copies are kept within 2 GB in all" in where
+         and "LIBRARY_BIG_MOST = 2 * 1024 ** 3" in read(SM / "scripts" / "arrange.py") and '/ ".kit" / "opened"' in read(SM / "scripts" / "arrange.py"))
     for cmd in ("show", "ensure", "relist", "members"):
         case(f"`vault.py {cmd}` is a command vault.py has", f"`vault.py {cmd}" in where and f'add_parser("{cmd}")' in src)
     arr = re.sub(r"\s+", " ", read(SM / "parts" / "arrange.md"))

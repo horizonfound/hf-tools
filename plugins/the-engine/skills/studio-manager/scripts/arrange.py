@@ -398,16 +398,167 @@ def _key(src):
     return f"{_name6(src.name)}-{st.st_size}-{st.st_mtime_ns}"
 
 
+# ---------- where a photo's small copies live (version 14: Dustin and Nicole, Dec 2) ----------
+#
+# Every post kit keeps its own two copies of each photo (520 and 1600) in its own .kit/previews, made up front, as
+# always. Your library (the vault: a list of REFERENCES to every post kit's photos) used to make its own two copies
+# of every photo too, so a shoot's photos were kept twice. Now:
+#   * a library photo that comes from a post kit uses THAT kit's own copies, filed under its own number there; a
+#     copy that kit has not made yet is made in that kit by this same maker (make_one), never a second one in the
+#     library (copy_home is the one place that decides);
+#   * a library photo with no post kit of its own (one it points at, or one copied into it by an earlier version)
+#     gets only its 520 tile up front; its 1600 copy is made the first time someone opens it big (/kit-photo
+#     size=l, through big_copy), into the library's own folder for those, .kit/opened (opened_dir) (up_front);
+#   * those big copies (and ONLY those: never a post kit's copy, never a tile, never a photo) are kept within
+#     LIBRARY_BIG_MOST in all (Nicole, Dec 2: "keep a 2 GB limit on the library's big copies only"): when a new one
+#     takes them past it, the ones opened longest ago are cleared (keep_opened_within); opening one again makes
+#     it again;
+#   * copies the library made of a post kit's photo before version 14 are left where they are (never deleted,
+#     never moved), and are only read when the kit's own copy is not there; so is a 1600 the library made of a
+#     photo of its own before version 14 (in .kit/previews, never counted or cleared).
+
+LIBRARY_BIG_MOST = 2 * 1024 ** 3        # the library's big copies made when opened, in all (Nicole, Dec 2)
+LIBRARY_BIG_MOST_FOR_TESTS = "STUDIO_LIBRARY_BIG_MOST_FOR_TESTS"   # tests only: a smaller limit, in bytes
+OPENED_NOTE_EVERY = 60                  # "opened" is noted on the copy's own time, at most once a minute per copy
+OPENED_KEEP_FRESH = 2 * OPENED_NOTE_EVERY   # a copy opened this recently is never cleared (another program may be sending it)
+_OPENED_COPY = re.compile(r"[0-9]{4,6}-1600-[0-9a-f]{6}-[0-9]+-[0-9]+\.jpg")   # the only names ever cleared
+_OPENED = threading.Lock()              # clearing, and a copy being taken up to be sent (this process)
+_SERVING = {}                           # an opened copy's path -> how many requests are sending it right now
+
+_THEIR = {}                             # a post kit's folder -> (its sheet.json's time and size, {number: row})
+
+
+def _their_row(home, n, name):
+    """That post kit's own row for its photo number n, when it is still the photo called `name`; else None."""
+    f = home / ".kit" / "sheet.json"
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _THEIR.get(str(home))
+    if not hit or hit[0] != stamp:
+        if len(_THEIR) > 500:
+            _THEIR.clear()
+        hit = (stamp, {x["n"]: x for x in sheet_rows(home)})
+        _THEIR[str(home)] = hit
+    x = hit[1].get(n)
+    return x if x is not None and photo_name(x) == name else None
+
+
+def copy_home(kit, row):
+    """(the kit whose .kit/previews hold this photo's copies, the row they are filed under there). Every kit's own
+    photo: (kit, row), as always. A row of the library's list that names the post kit it came from ("kit" and
+    "src", vault.py): that post kit and its own row for the photo, one level only, a real kit beside the library
+    (vault._member_photos: never a link, never the library itself). Only read."""
+    member, n = row.get("kit"), row.get("src")
+    if not (isinstance(member, str) and member) or type(n) is not int or n < 1:
+        return Path(kit), row
+    if "/" in member or "\\" in member or "\x00" in member or member.startswith("."):
+        return Path(kit), row
+    home = Path(kit).parent / member
+    try:
+        import vault
+        if vault._member_photos(home) is None:
+            return Path(kit), row
+    except (Exception, SystemExit):  # noqa: BLE001
+        return Path(kit), row
+    theirs = _their_row(home, n, photo_name(row))
+    if theirs is None:              # not on its list as that photo right now: filed under its number all the same
+        theirs = {"n": n, "file": row["file"], "w": row.get("w") or 0, "h": row.get("h") or 0}
+    return home, theirs
+
+
+def up_front(kit, row):
+    """The copies made before anyone asks for them. Both, for every post kit's photo: its pages (the reel page, the
+    watch step, both designers) draw on the 1600 copy, and a wait there would be felt. Only the 520 tile for a
+    library photo with no post kit of its own (row "kit" ""): its 1600 copy is made when it is opened big."""
+    return (SIZES["s"],) if row.get("kit") == "" else (SIZES["l"], SIZES["s"])
+
+
+def own_name(kit, row, size, src):
+    """The name this kit's own copy of the photo has (or had, before version 14, in the library), in this kit's
+    own folder. The mark a page is given (photo_mark) is made from it, so it is what it always was."""
+    return f"{row['n']:04d}-{size}-{_key(src)}.jpg"
+
+
+def opened_dir(kit):
+    """The library's own folder for the 1600 copies it makes only when a photo is opened big (up_front). Nothing
+    else is ever written in it but those copies, and only those copies are ever cleared from it."""
+    return Path(kit) / ".kit" / "opened"
+
+
 def preview_file(kit, row, size, src):
     """The copy of this photo as it is now. Its name carries the photo's size and time, so a re-exported
-    photo gets a new copy and none is ever written over."""
-    return previews_dir(kit) / f"{row['n']:04d}-{size}-{_key(src)}.jpg"
+    photo gets a new copy and none is ever written over. In the kit copy_home names; a library photo's 1600 copy
+    made when it is opened big in opened_dir (one made before version 14, in .kit/previews, is read where it is)."""
+    home, theirs = copy_home(kit, row)
+    name = own_name(home, theirs, size, src)
+    if size == SIZES["l"] and size not in up_front(home, theirs):
+        older = previews_dir(home) / name
+        return older if older.is_file() else opened_dir(home) / name
+    return previews_dir(home) / name
 
 
 def failed_mark(kit, row, size, src):
     """An empty file that says "no copy could be made of this photo as it is now", so the page can say so and the
     copies are not tried again on every page load. A re-exported photo has a new name here, so it is tried again."""
-    return previews_dir(kit) / f"{row['n']:04d}-{size}-{_key(src)}.failed"
+    home, theirs = copy_home(kit, row)
+    return previews_dir(home) / f"{theirs['n']:04d}-{size}-{_key(src)}.failed"
+
+
+def _listed(p, listings):
+    """Is this file in its folder's listing? Each folder is listed once per call (listings: {folder: names})."""
+    d = str(p.parent)
+    if listings is None:
+        return p.is_file()
+    if d not in listings:
+        try:
+            listings[d] = set(os.listdir(p.parent))
+        except OSError:
+            listings[d] = set()
+    return p.name in listings[d]
+
+
+def _names(d, listings):
+    if listings is not None and str(d) in listings:
+        return listings[str(d)]
+    try:
+        got = set(os.listdir(d))
+    except OSError:
+        got = set()
+    if listings is not None:
+        listings[str(d)] = got
+    return got
+
+
+def earlier_copy(kit, row, size, listings=None):
+    """When the photo itself can't be reached: the newest copy already made for it, or None. Its own kit's first
+    (copy_home); for a library row, then a copy the library made of it before version 14 (left where it was)."""
+    home, theirs = copy_home(kit, row)
+    places = [(previews_dir(home), theirs)]
+    if size == SIZES["l"] and size not in up_front(home, theirs):
+        places.append((opened_dir(home), theirs))       # made when it was opened big (version 14)
+    if home != Path(kit):
+        places.append((previews_dir(kit), row))
+    for d, r in places:
+        best = _older_copy(_names(d, listings), r, size)
+        if best:
+            return d / best
+    return None
+
+
+def photo_mark(kit, row, src, listings=None):
+    """The 8-letter mark a page is given with each photo: it changes when the photo is exported again under the same
+    name. Made from this kit's own copy name, exactly as before version 14 (so a library photo's mark did not move
+    when its copies became its post kit's)."""
+    small = SIZES["s"]
+    if src is not None:
+        name = own_name(kit, row, small, src)
+    else:
+        older = earlier_copy(kit, row, small, listings)
+        name = f"{row['n']:04d}-" + older.name.split("-", 1)[1] if older is not None else ""
+    return hashlib.sha1(name.encode("utf-8")).hexdigest()[:8] if name else ""
 
 
 def _older_copy(names, row, size):
@@ -429,18 +580,18 @@ def copy_to_serve(kit, rec, row, size):
     """The file /kit-photo sends, or None: the copy that matches the photo now; if the photo can't be
     reached, the newest copy already made for it."""
     src = photo_path(kit, rec, row)
-    d = previews_dir(kit)
     if src is not None:
         try:
             p = preview_file(kit, row, size, src)
-            return p if p.is_file() else None
+            if p.is_file():
+                return p
+            if copy_home(kit, row)[0] != Path(kit):
+                q = previews_dir(kit) / own_name(kit, row, size, src)     # the library's own, made before version 14
+                return q if q.is_file() else None
+            return None
         except OSError:
             pass
-    try:
-        older = _older_copy(os.listdir(d), row, size)
-    except OSError:
-        return None
-    return d / older if older else None
+    return earlier_copy(kit, row, size)
 
 
 def _is_jpeg(p):
@@ -588,6 +739,11 @@ def make_one(kit, row, size, src=None, rec=None, retry=False):
     larger than the photo's own (sips would blow a small photo up; on a PC pictures.make_jpeg never does, so
     nothing is measured there). Returns "made", "there" or None; on a PC also "later" (_jpeg_copy), which gets
     no mark."""
+    home, theirs = copy_home(kit, row)
+    if home != Path(kit):
+        # a library photo from a post kit: that kit's own copy, made in that kit by this same maker (never a second
+        # one in the library)
+        return make_one(home, theirs, size, src=src, retry=retry)
     if src is None:
         src = photo_path(kit, rec or kit_mod.load_rec(kit), row)
     if src is None:
@@ -626,6 +782,20 @@ def make_one(kit, row, size, src=None, rec=None, retry=False):
                 mark.touch()
             except OSError:
                 pass
+        if got == "made" and dst.parent == opened_dir(kit):
+            keep_opened_within(kit, keep=dst)       # the library's big copies within LIBRARY_BIG_MOST
+        return got
+    if SIZES["l"] not in up_front(kit, row):
+        # a library photo with no post kit of its own: its tile is made from the photo itself (never from a 1600
+        # copy, which may be cleared: keep_opened_within), and its 1600 copy waits until someone opens it big
+        # (up_front). The photo failing here marks it, as the 1600 copy's would.
+        got = _jpeg_copy(src, dst, edge, size)
+        if got is None:
+            try:
+                make_folder(mark.parent)
+                mark.touch()
+            except OSError:
+                pass
         return got
     big = preview_file(kit, row, SIZES["l"], src)
     if not big.is_file():
@@ -658,7 +828,7 @@ def make_previews(kit, workers=4, retry=False):
             try:
                 # the two copies a page shows. The designer's two larger ones are made only when a finished slide
                 # asks for one (big_copy), so a photo without them is still a photo that is there.
-                have = src is not None and all(preview_file(kit, row, s, src).is_file() for s in (SIZES["s"], SIZES["l"]))
+                have = src is not None and all(preview_file(kit, row, s, src).is_file() for s in up_front(kit, row))
             except OSError:
                 have = False
             if src is None:
@@ -674,8 +844,11 @@ def make_previews(kit, workers=4, retry=False):
         src = photo_path(kit, rec, row)
         if src is None:
             return "missing"
-        a = make_one(kit, row, SIZES["l"], src, retry=retry)
-        b = make_one(kit, row, SIZES["s"], src, retry=retry) if a in ("made", "there") else None
+        if SIZES["l"] in up_front(kit, row):
+            a = make_one(kit, row, SIZES["l"], src, retry=retry)
+            b = make_one(kit, row, SIZES["s"], src, retry=retry) if a in ("made", "there") else None
+        else:                   # a library photo with no post kit of its own: the tile only (up_front)
+            a = b = make_one(kit, row, SIZES["s"], src, retry=retry)
         if "later" in (a, b):
             return "later"      # a PC only: no mark, and no "why" (the photo itself opens)
         if not a or not b:
@@ -766,6 +939,101 @@ def start_previews(kit):
             return True
         except OSError:
             return False
+
+
+def _big_most():
+    try:
+        v = int(os.environ.get(LIBRARY_BIG_MOST_FOR_TESTS) or 0)
+    except ValueError:
+        v = 0
+    return v if v > 0 else LIBRARY_BIG_MOST
+
+
+def keep_opened_within(kit, keep=None):
+    """The library's big copies made when opened (opened_dir) within LIBRARY_BIG_MOST in all: past it, the ones
+    opened longest ago (each copy's own time, which taking_up_opened moves on when it is sent) are cleared until
+    they fit. Only files in that one folder, found by their own names there (_OPENED_COPY), never through a link,
+    never `keep` (the one just made), never one being sent right now (_SERVING) or opened in the last
+    OPENED_KEEP_FRESH seconds (another program may be sending it); anything else in the folder is left alone. One
+    process at a time (a lock file beside the folder; this process: _OPENED); another clearing at that moment
+    does it instead. Returns how many were cleared. A cleared one is simply made again when it is next opened."""
+    d = opened_dir(kit)
+    cleared = 0
+    try:
+        if os.path.islink(d) or os.path.islink(d.parent) or not d.is_dir():
+            return 0
+        with _OPENED, open(d.parent / "opened.lock", "a", encoding="utf-8") as lock:
+            if this_computer.try_lock(lock) is False:
+                return 0                # another program of the Assistant's is clearing this folder right now
+            try:
+                found, total = [], 0
+                with os.scandir(d) as it:
+                    for e in it:
+                        if not _OPENED_COPY.fullmatch(e.name) or e.is_symlink() or not e.is_file(follow_symlinks=False):
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                        total += st.st_size
+                        found.append((st.st_mtime, e.name, st.st_size))
+                most, now = _big_most(), time.time()
+                for t, name, size in sorted(found):
+                    if total <= most:
+                        break
+                    p = d / name
+                    if (keep is not None and name == Path(keep).name) or _SERVING.get(str(p)) or now - t < OPENED_KEEP_FRESH:
+                        continue
+                    try:
+                        st = os.lstat(p)
+                        import stat as _stat
+                        if not _stat.S_ISREG(st.st_mode):
+                            continue
+                        os.unlink(p)        # the library's own copy, made from the photo; the photo is never touched
+                    except OSError:
+                        continue
+                    total -= size
+                    cleared += 1
+            finally:
+                this_computer.unlock(lock)
+    except OSError:
+        return cleared
+    if cleared:
+        log(f"the library's big copies: {cleared} opened longest ago cleared to stay within {_big_most()} bytes")
+    return cleared
+
+
+def taking_up_opened(kit, f):
+    """A copy about to be sent: one in the library's opened_dir is held (never cleared while it is sent) and noted
+    as opened now (its own time, at most once every OPENED_NOTE_EVERY seconds). False when it was cleared a moment
+    ago (then it is made again). Every other copy: True, nothing done. Let go with done_with_opened."""
+    if f is None or f.parent != opened_dir(kit):
+        return True
+    with _OPENED:
+        try:
+            st = os.lstat(f)
+        except OSError:
+            return False
+        import stat as _stat
+        if not _stat.S_ISREG(st.st_mode):
+            return False
+        _SERVING[str(f)] = _SERVING.get(str(f), 0) + 1
+        now = time.time()
+        if now - st.st_mtime >= OPENED_NOTE_EVERY and st.st_nlink == 1:
+            try:
+                # our own copy, a file of its own (never one with a second name, so never a photo's time): "opened now"
+                os.utime(f, (now, now))
+            except OSError:
+                pass
+    return True
+
+
+def done_with_opened(kit, f):
+    if f is None or f.parent != opened_dir(kit):
+        return
+    with _OPENED:
+        left = _SERVING.get(str(f), 0) - 1
+        if left > 0:
+            _SERVING[str(f)] = left
+        else:
+            _SERVING.pop(str(f), None)
 
 
 _BIG = threading.Lock()                 # one large copy at a time: sips on a 45-megapixel photo is heavy
@@ -976,10 +1244,7 @@ def sync(kit, piece):
 def page_photos(kit, rec, rows):
     """The photos a page draws from, in the list's order: {n, way, w, h, v, missing, have} for each, and how many
     have their small copy made. No path and no file name is in it. (The pickers' state, and the reel page's.)"""
-    try:
-        names = set(os.listdir(previews_dir(kit)))
-    except OSError:
-        names = set()
+    listings = {}                       # each folder of copies listed once (a library row's are in its post kit's)
     photos, made = [], 0
     small = SIZES["s"]
     for row in rows:
@@ -987,17 +1252,17 @@ def page_photos(kit, rec, rows):
         have, v, unreadable = False, "", False
         if src is not None:
             try:
-                fname = preview_file(kit, row, small, src).name
-                have = fname in names
-                v = hashlib.sha1(fname.encode("utf-8")).hexdigest()[:8]
+                have = _listed(preview_file(kit, row, small, src), listings)
+                if not have and copy_home(kit, row)[0] != Path(kit):
+                    have = _listed(previews_dir(kit) / own_name(kit, row, small, src), listings)   # the library's own, before version 14
+                v = photo_mark(kit, row, src)
                 # can't be shown: a .failed mark, or (a PC only) an add-on this computer is still missing
-                unreadable = not have and (failed_mark(kit, row, SIZES["l"], src).name in names or needs_addon(src))
+                unreadable = not have and (_listed(failed_mark(kit, row, SIZES["l"], src), listings) or needs_addon(src))
             except OSError:
                 src = None
         if src is None:
-            older = _older_copy(names, row, small)
-            have = bool(older)
-            v = hashlib.sha1(older.encode("utf-8")).hexdigest()[:8] if older else ""
+            have = earlier_copy(kit, row, small, listings) is not None
+            v = photo_mark(kit, row, None, listings)
         made += 1 if have else 0
         # "missing" is what the page calls a photo it can't show the real thing of: it can't be reached right
         # now, or it is there and can't be read
@@ -1242,14 +1507,24 @@ def _get_photo(handler, q):
     if row is None:
         return handler.send_error(404)
     f = copy_to_serve(kit, kit_mod.load_rec(kit), row, size)
-    if f is None and size > SIZES["l"]:
-        f = big_copy(kit, kit_mod.load_rec(kit), row, size)
+    held = None
+    for _again in range(2):
+        if f is None and (size > SIZES["l"] or size not in up_front(kit, row)):
+            # the designer's larger copies, and (version 14) a library photo's 1600 copy when it is opened big: made
+            # now, one at a time, and kept (the library's within LIBRARY_BIG_MOST)
+            f = big_copy(kit, kit_mod.load_rec(kit), row, size)
+        if f is None or taking_up_opened(kit, f):
+            break
+        f = None                        # a library big copy cleared just now: made again, once
     if f is None:
         return handler.send_error(404)
+    held = f
     try:
         data = f.read_bytes()
     except OSError:
         return handler.send_error(404)
+    finally:
+        done_with_opened(kit, held)
     if data[:2] != b"\xff\xd8":
         return handler.send_error(404)
     try:

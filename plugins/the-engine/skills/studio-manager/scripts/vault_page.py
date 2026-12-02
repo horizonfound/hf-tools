@@ -888,21 +888,33 @@ def clip_for_page(vault_kit, ident):
 
 
 def out_photo_file(vault_kit, n_text):
-    """The small copy of a photo that was taken out of the vault: the vault's own copy of it, by its vault number
-    (made while it was in). None when there is none, or the number is not one that was taken out."""
+    """The small copy of a photo that was taken out of the vault. None when there is none, or the number is not one
+    that was taken out. Since version 14 a photo from a post kit has its copies in THAT kit only (arrange.copy_home),
+    filed under its number there; the vault's own copy by its vault number (made while it was in, before version 14,
+    or of a photo of its own) is looked for after it."""
     if not re.fullmatch(r"[0-9]{1,6}", n_text or ""):
         return None
     n = int(n_text)
     if not any(o["what"] == "photo" and o["id"] == n for o in vault.out_list(vault_kit)):
         return None
-    d = Path(vault_kit) / ".kit" / "previews"
-    try:
-        import arrange
-        front = f"{n:04d}-{arrange.SIZES['s']}-"
-        hits = sorted((f for f in os.listdir(d) if f.startswith(front) and f.endswith(".jpg")), key=lambda f: (d / f).stat().st_mtime)
-    except OSError:
-        return None
-    return d / hits[-1] if hits else None
+    import arrange
+    places = []
+    key = vault._photo_key_of(vault_kit, n) or ""
+    member, sep, src = key.rpartition("#")
+    if sep and not vault._is_own(key) and re.fullmatch(r"[0-9]{1,6}", src):
+        home, _row = arrange.copy_home(vault_kit, {"kit": member, "src": int(src), "file": ""})
+        if home != Path(vault_kit):
+            places.append((home / ".kit" / "previews", int(src)))
+    places.append((Path(vault_kit) / ".kit" / "previews", n))
+    for d, num in places:
+        front = f"{num:04d}-{arrange.SIZES['s']}-"
+        try:
+            hits = sorted((f for f in os.listdir(d) if f.startswith(front) and f.endswith(".jpg")), key=lambda f: (d / f).stat().st_mtime)
+        except OSError:
+            continue
+        if hits:
+            return d / hits[-1]
+    return None
 
 
 def _bring_up_to_date(v):

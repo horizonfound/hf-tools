@@ -138,13 +138,39 @@ class Run:
         self.before = {d.name: tree(d) for d in self.members()}
 
     def untouched(self, what):
+        """Every other post kit byte for byte as it was, but for NEW files in its own .kit/previews: since version 14
+        (Dec 2) the vault shows a shoot's photo from that kit's own small copies, and one the kit has not made yet is
+        made there by the kit's own maker (arrange.copy_home). Nothing there may change or go; nothing else may at all."""
         now = {d.name: tree(d) for d in self.members()}
-        diff = sorted(k for k in set(now) | set(self.before) if now.get(k) != self.before.get(k))
         inner = []
-        for k in diff:
+        for k in sorted(set(now) | set(self.before)):
             a, b = self.before.get(k) or {}, now.get(k) or {}
-            inner += [k + ": " + f for f in sorted(set(a) | set(b)) if a.get(f) != b.get(f)][:6]
-        case("every other post kit is byte for byte unchanged after " + what, not diff, inner)
+            inner += [k + ": " + f for f in sorted(set(a) | set(b))
+                      if a.get(f) != b.get(f) and not (f not in a and f.startswith(".kit/previews/"))
+                      and not f.startswith(".kit/previews/.")][:6]
+        case("every other post kit is byte for byte unchanged after " + what + " (but for its own new small copies)", not inner, inner)
+
+    def only_own_copies(self, what):
+        """Version 14 (Dustin and Nicole, Dec 2): the library uses each post kit's OWN small copies of its photos, and
+        a copy a kit has not made yet is made in that kit, by the kit's own maker. So after the library's copies
+        the only change allowed in another post kit is NEW files in its own .kit/previews; nothing there or anywhere
+        else in it is changed or removed. Then the kits are noted again, so later checks are byte for byte."""
+        now = {d.name: tree(d) for d in self.members()}
+        bad = []
+        for k in sorted(set(now) | set(self.before)):
+            a, b = self.before.get(k) or {}, now.get(k) or {}
+            for f in sorted(set(a) | set(b)):
+                if a.get(f) == b.get(f):
+                    continue
+                if f not in a and f.startswith(".kit/previews/"):
+                    continue                # a copy the kit's own maker made, in its own folder
+                if f.startswith(".kit/previews/."):
+                    continue                # that maker's own scratch file, there for a moment while a copy is made
+                if f.startswith(".kit/photo-words"):
+                    continue                # the kit's own search words, written for it by the library's tag run
+                bad.append(k + ": " + f)
+        case("every other post kit is unchanged after " + what + " but for new small copies in its own .kit/previews", not bad, bad[:6])
+        self.note()
 
     # ---- the page server
     def start(self):
@@ -435,8 +461,17 @@ def check_server(s, nums):
     q = "kit=" + quote("My vault")
     s.note()
     made = arrange.make_previews(v)
-    case("the vault makes its own small copies, in its own hidden folder", made["failed"] == 0 and made["missing"] == 0 and (v / ".kit" / "previews").is_dir(), made)
-    s.untouched("making the vault's small copies")
+    try:
+        own = [f for f in os.listdir(v / ".kit" / "previews") if f.endswith(".jpg")]
+    except OSError:
+        own = []
+    # version 14: a photo from a post kit has its copies in that kit, never in the vault; a photo of the vault's own
+    # gets its 520 tile only (its 1600 copy waits until it is opened big)
+    mine = {x["n"] for x in arrange.sheet_rows(v) if x.get("kit") == ""}
+    stray = [f for f in own if int(f.split("-", 1)[0]) not in mine or not f.split("-")[1] == "520"]
+    case("the vault's small copies: every one made; none of a shoot's photo kept in the vault, and only the tile of its own",
+         made["failed"] == 0 and made["missing"] == 0 and mine and not stray, (made, sorted(mine), stray[:4]))
+    s.only_own_copies("making the vault's small copies")
     s.start()
     try:
         rec = kit_mod.load_rec(v)

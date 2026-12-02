@@ -2068,23 +2068,15 @@ def photo_marks(kit, state, rows=None, rec=None):
     rows = rows if rows is not None else arrange.sheet_rows(kit)
     rec = rec if rec is not None else kit_mod.load_rec(kit)
     by = {x["n"]: x for x in rows}
-    try:
-        names = set(os.listdir(arrange.previews_dir(kit)))
-    except OSError:
-        names = set()
-    small, out = arrange.SIZES["s"], {}
+    listings, out = {}, {}
     for n in used:
-        row, name = by.get(n), ""
+        row, mark = by.get(n), ""
         if row is not None:
-            src = arrange.photo_path(kit, rec, row)
-            if src is not None:
-                try:
-                    name = arrange.preview_file(kit, row, small, src).name
-                except OSError:
-                    src = None
-            if src is None:
-                name = arrange._older_copy(names, row, small) or ""
-        out[str(n)] = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8] if name else ""
+            try:
+                mark = arrange.photo_mark(kit, row, arrange.photo_path(kit, rec, row), listings)
+            except OSError:
+                mark = arrange.photo_mark(kit, row, None, listings)
+        out[str(n)] = mark          # the same mark the page is given (arrange.page_photos), as it always was
     return out
 
 

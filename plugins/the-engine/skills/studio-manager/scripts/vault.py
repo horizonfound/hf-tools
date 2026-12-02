@@ -9,7 +9,9 @@ mark, never by its name (a shoot already called "My vault" leaves the vault as "
 Its numbered list (.kit/sheet.json) is REFERENCES. Each row is the usual n, file, w, h, way, plus:
     kit   the folder name of the post kit the photo is in ("" for a photo in the vault's own Photos folder)
     src   that post kit's own number for the photo (for the vault's own photos: the same as n)
-No photo is copied to be in the vault. THE VAULT ONLY READS OTHER POST KITS: nothing here writes into one.
+No photo is copied to be in the vault. THE VAULT ONLY READS OTHER POST KITS: nothing here writes into one. (Since
+version 14 a vault photo from a post kit has no small copy of its own: it is shown from that kit's own copies, and a copy
+the kit has not made yet is made in that kit by arrange.py, the kit's own maker; arrange.copy_home decides.)
 
 SINCE v35 (Nicole, Dec 1: "that's the way Lightroom is") ADDING TO THE VAULT POINTS AT FILES WHERE THEY ARE and
 copies nothing (vault_points.py: the record, where a file is right now, the full copy made only when it is used

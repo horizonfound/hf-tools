@@ -47,6 +47,7 @@ ALLOWED = {
     "clips.py": "a backup's own verified copy of a video clip gets its 36-byte turn (never a post kit's file)",
     "sound.py": "its own scratch WAV part, under a hidden name, before it is given a name",
     "transcribe.py": "its own alive mark, touched while a job runs",
+    "arrange.py": "version 14: the library's own 1600 copy made when a photo is opened big (.kit/opened), noted as opened (its time only), never a photo and never a file with a second name",
 }
 
 
@@ -168,6 +169,11 @@ def check_audit():
     around = clips[max(0, i - 2500):i]
     case("clips.py's in-place write is the clip turn on a backup's verified copy (its log and the card's hash are kept), never a post kit's file",
          i > 0 and "clip-rotations" in clips and ("backup" in around.lower() or "records" in around.lower()), around[-300:])
+    arr = (SCRIPTS / "arrange.py").read_text(encoding="utf-8")
+    m = arr.find("os.utime(f, (now, now))")
+    body = arr[arr.rfind("def taking_up_opened", 0, max(m, 0)):m] if m > 0 else ""
+    case("arrange.py's one time change is the library's own big copy in its opened folder, a file of its own, never a photo's",
+         arr.count("os.utime(") == 1 and "f.parent != opened_dir(kit)" in body and "st.st_nlink == 1" in body and "S_ISREG" in body, body[-300:])
     sound = (REEL_SCRIPTS / "sound.py").read_text(encoding="utf-8")
     j = sound.find('open(part, "r+b")')
     case("sound.py's in-place writes are on its own part file (a scratch name), not a song or a video of theirs", j > 0 and "part" in sound[j - 1200:j], sound[j - 200:j])

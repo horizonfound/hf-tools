@@ -160,6 +160,7 @@ OUR_WORDS = {
     "one_clip": "1 clip", "many_clips": "{n} clips", "one_photo": "1 photo", "many_photos": "{n} photos",   # the counts in her bar
     "and": " and ",                                                     # between the two counts
     "getting_clip": "Getting this clip ready to play…",                 # a shoot's video needs its small copy first
+    "getting_photo": "Getting this photo ready…",                       # version 14: a photo with no post kit of its own has its big copy made the first time it is opened big (the pickers' own line, arrange_page)
     "cant_play": "This clip can't be played here right now. It is still in its shoot.",   # it never came
     "add_shoot": "Add an older shoot (a folder)",                       # + Add to my library, the first way
     "add_files": "Add photos or clips",                                 # + Add to my library, the second way (the box)
@@ -983,8 +984,14 @@ function openView(it){
       }).catch(function(){ if (viewing === mine) $('vnote').textContent = W.cant_play; });
     })();
   } else {
-    var big = el('img'); big.alt = it.words || ''; big.src = photoUrl(it, 'l');
-    big.onerror = function(){ big.onerror = null; big.src = photoUrl(it, 's'); };
+    // version 14: a photo with no post kit of its own has its big copy made the first time it is opened, so a
+    // slower answer says so under it (not for one that arrives at once, and never over a line already there)
+    var big = el('img'), mine = it; big.alt = it.words || '';
+    var waitLine = setTimeout(function(){ if (viewing === mine && !$('vnote').textContent) $('vnote').textContent = W.getting_photo; }, 400);
+    var settled = function(){ clearTimeout(waitLine); if (viewing === mine && $('vnote').textContent === W.getting_photo) $('vnote').textContent = ''; };
+    big.onload = settled;
+    big.onerror = function(){ settled(); big.onerror = null; big.src = photoUrl(it, 's'); };
+    big.src = photoUrl(it, 'l');
     m.appendChild(big);
   }
   $('view').hidden = false; $('vx').focus();
