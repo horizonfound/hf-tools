@@ -744,17 +744,18 @@ def check_page(c, w):
     c.key("Escape")
     c.wait_for("!document.querySelector('#nkbPop.on')", 10)
     # single posts there are: the count, the previews' fall-back, a video's play mark, the row opens their page
-    c.js("SINGLES = {count: 3, pics: ['/kit-cover?kit=Nobody&i=1']}; drawRows()")
-    c.wait_for("!!document.querySelector('#spIms .plus')", 8)
-    try:     # the line is written after the pictures; a slow machine (GitHub's Mac, Dec 1) needs a moment more
-        c.wait_for("document.getElementById('spSmall').textContent.indexOf('· 3 posts') >= 0", 8)
+    # set, draw and read in ONE call: the page's own poll redraws from the real list (no single posts) and on GitHub's
+    # slow Mac (Dec 1) it landed between the draw and the read, so the line had lost its count
+    sp = c.js("SINGLES = {count: 3, pics: ['/kit-cover?kit=Nobody&i=1']}; drawRows(); [document.getElementById('spSmall').textContent, document.getElementById('spIms').children.length]")
+    try:
+        c.wait_for("!!document.querySelector('#spIms .plus')", 8)      # the + spot comes when the picture fails to load
+        plus = True
     except Exception:
-        pass
+        plus = False
     case("Single posts with some: '· 3 posts' on its line; a preview that can't be had leaves the + spot, never an empty square",
-         c.text("#spSmall") == "When you just want to make one post, not a whole post kit · 3 posts" and c.js("document.getElementById('spIms').children.length") == 1,
-         (c.text("#spSmall"), c.js("document.getElementById('spIms').children.length")))
-    c.js("SINGLES = {count: 2, pics: [null, null]}; drawRows()")
-    case("... a single post that is a video (no photo to show) gets a play mark, not the + spot", c.count("#spIms .vid") == 2 and c.count("#spIms .plus") == 0)
+         sp[0] == "When you just want to make one post, not a whole post kit · 3 posts" and sp[1] == 1 and plus, (sp, plus))
+    vid = c.js("SINGLES = {count: 2, pics: [null, null]}; drawRows(); [document.querySelectorAll('#spIms .vid').length, document.querySelectorAll('#spIms .plus').length]")
+    case("... a single post that is a video (no photo to show) gets a play mark, not the + spot", vid == [2, 0], vid)
     c.js("document.querySelector('#single b').click()")
     c.wait_for("location.pathname === '/single-posts'", 10)
     case("... a press on the row opens the Single posts page (her screenshot 04), with its way back to the post kits",

@@ -468,10 +468,14 @@ def check_page(c, w, wr):
     case("Pause pauses, and the button then says Play", c.text("#pp") == "Play")
     c.click("#pp")
     case("and Play plays", c.text("#pp") == "Pause")
+    # the stories are playing here, so on a slow machine one can move on by itself between two taps (GitHub's
+    # Mac, Dec 1): each tap is judged against where the story was just before it
+    at = c.js("window.__wrapped.at()")
     c.click("#tapR")
-    case("a tap on the right side goes on", c.js("window.__wrapped.at()") == 2)
+    case("a tap on the right side goes on", c.js("window.__wrapped.at()") == at + 1, (at, c.js("window.__wrapped.at()")))
+    at = c.js("window.__wrapped.at()")
     c.click("#tapL")
-    case("a tap on the left side goes back", c.js("window.__wrapped.at()") == 1)
+    case("a tap on the left side goes back", c.js("window.__wrapped.at()") == at - 1, (at, c.js("window.__wrapped.at()")))
     c.click("#again")
     case("Start over starts over", c.js("window.__wrapped.at()") == 0)
     case("the folder button is not there before anything is saved", c.js("document.getElementById('openF').hidden") is True)

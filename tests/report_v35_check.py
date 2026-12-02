@@ -375,7 +375,8 @@ def routes(work):
               got and got.get("state") == "done" and got.get("line") == "✓ Saved. 4 files renamed." and got.get("ok") is True, got)
         check("... on the drive: Name_0001 to 0004 in that shoot's folder, the folder's name as it was",
               [x for x in listing(w["place"]) if x.startswith("Beach_06-04-26/")] == [f"Beach_06-04-26/The-Smiths_{n:04d}.JPG" for n in range(1, 5)], listing(w["place"]))
-        again = (st / "report.html").read_text(encoding="utf-8")
+        # the rebuild is a process of its own and lands a moment after the status says done (GitHub's slow Mac, Dec 1)
+        again = wait(lambda: (lambda t: t if "<code>The-Smiths_0001.JPG</code>" in t else None)((st / "report.html").read_text(encoding="utf-8")), 60) or (st / "report.html").read_text(encoding="utf-8")
         check("... and the report, rebuilt, shows the new example", "<code>The-Smiths_0001.JPG</code>" in again)
         r.jpost(base, "/rename-files", {"shoot": "s1", "name": "The Smiths"})
         got = wait(lambda: (r.jget(base, "/rename-status").get("files:s1") or {}).get("line") == first_look.OUR_V35["files_same"] and r.jget(base, "/rename-status")["files:s1"])
