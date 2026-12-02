@@ -67,7 +67,6 @@ Dec 2, 2026. Your v36 is built into the Assistant on a branch called `v13`, as v
 - **Grouping older shoots added to the library** by their own folder name and date (yours puts them in one group too).
 - **A chat command for a logo** (the page is the one way).
 - **One shared lock for the posting queue and the editing queue across the chat and the pages.** Two changes landing at the very same moment can still lose one. That has been true since October.
-- **The newest check, `tests/v36_fix_check.py`, is not in any GitHub job yet.**
 
 ## Nobody has tried
 
