@@ -413,6 +413,8 @@ def check_browser(c, w, shot=None):
         c.open(w.url("/home"))
         ready(c)
         open_box(c, make)
+        # the list comes from /make-list after the box opens; on GitHub's slow Mac (Dec 1) the row was not there yet
+        c.wait_for("!!document.querySelector('#mkL .mkr[data-kit=%s]')" % json.dumps(B), 20)
         c.click("#mkL .mkr[data-kit=%s]" % json.dumps(B))
         if make == "captions":
             c.wait_for("!document.getElementById('mkAsk').hidden", 10)

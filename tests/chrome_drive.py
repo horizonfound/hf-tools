@@ -667,8 +667,26 @@ class Chrome:
             if "stopped as it started" not in str(e):
                 raise
             sys.stderr.write("chrome_drive: %s; trying once more\n" % e)
+            self._say_chrome_log()
             time.sleep(3)
-            return self._start_once()
+            try:
+                return self._start_once()
+            except ChromeGone:
+                self._say_chrome_log()
+                raise
+
+    def _say_chrome_log(self, most=40):
+        """The last lines of Chrome's own log on the error output, so a machine where Chrome dies as it starts
+        (GitHub's Mac, Dec 1: exit -9, twice running) says why in the test's log."""
+        try:
+            name = self._logfile.name
+            with open(name, "rb") as f:
+                lines = f.read().decode("utf-8", "replace").splitlines()[-most:]
+            sys.stderr.write("chrome_drive: Chrome's own log (%s), last %d lines:\n" % (name, len(lines)))
+            for ln in lines:
+                sys.stderr.write("  | " + ln[:300] + "\n")
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write("chrome_drive: Chrome's own log could not be read (%s)\n" % e)
 
     def _start_once(self):
         t0 = time.time()

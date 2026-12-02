@@ -279,17 +279,17 @@ def the_routes(work):
         code, d = save(s, name, {"s1": "  The   Aurora Family ", "s3": "Katie", "s2": "   "})
         check("the save is taken and answered at once", code == 200 and d == {"ok": True, "state": "working"}, d)
         code, d2 = save(s, name, {"s2": "Hannah"})
-        d = wait_job(s, q)
+        d = wait_job(s, q, 300)       # GitHub's Windows machine once took over 120 s here (Dec 1)
         job = d.get("job") or {}
-        check("it finishes, two of two (the empty box is left alone)", job.get("state") == "done" and job.get("done") == 2 and job.get("total") == 2, job)
+        check("it finishes, two of two (the empty box is left alone)", job.get("state") == "done" and job.get("done") == 2 and job.get("total") == 2, (job, d))
         check("a second press while it works is told to wait, or is taken once the first is done; never two at once",
               d2.get("words") == "A rename or a join is already at work. Give it a moment." or d2.get("ok") is True, d2)
         if d2.get("ok"):
             d = wait_job(s, q)
             t.run("rename_shoot.py", st, "--shoot", "s2", "--name", "Shoot 2", env=w["env"])
             code, d = s.json("GET", "/name-shoots-data" + q)
-        folders = [x["folder"] for x in d["shoots"]]
-        check("the folders have their names, spaces tidied, the date kept", folders == ["The Aurora Family_06-04-26", "Shoot 2_06-04-26", "Katie_06-04-26"], folders)
+        folders = [x["folder"] for x in d.get("shoots") or []]
+        check("the folders have their names, spaces tidied, the date kept", folders == ["The Aurora Family_06-04-26", "Shoot 2_06-04-26", "Katie_06-04-26"], (folders, d))
         got = sorted(os.listdir(w["drive"] / "CLIENT WORK" / "The Aurora Family_06-04-26"))
         check("and the photos keep the names they had (v35: naming a shoot names its folder)",
               got == [f"Shoot_{n:04d}_IMG_{4470 + n}.JPG" for n in range(1, 6)], got)

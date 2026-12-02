@@ -701,11 +701,17 @@ def check_browser(c, s):
     case("a press on Home opens the home page on this server", c.js("location.pathname") == "/home", c.js("location.href"))
     c.open(url)
     c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
-    try:
-        c.wait_for("Array.from(document.querySelectorAll('[data-piece=reel] .strip img')).every(function(i){return i.complete && i.naturalWidth > 0})", 60)
-        loaded = True
-    except chrome_drive.Timeout:
-        loaded = False
+    loaded = False
+    for attempt in range(2):     # a copy made under load can miss its first ask (GitHub's slow Mac, Dec 1): one reload, then judge
+        try:
+            c.wait_for("Array.from(document.querySelectorAll('[data-piece=reel] .strip img')).every(function(i){return i.complete && i.naturalWidth > 0})", 60)
+            loaded = True
+            break
+        except chrome_drive.Timeout:
+            if attempt == 0:
+                print("  (a reel picture did not load within 60 s; reloading the page once)", flush=True)
+                c.js("location.reload()")
+                c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 20)
     case("in a browser: the reel photos load (their small copies made in the background when missing)", loaded and c.count("[data-piece=reel] .strip img") == 7,
          c.js("Array.from(document.querySelectorAll('[data-piece=reel] .strip img')).map(function(i){return i.naturalWidth})"))
     case("in a browser: the carousel and stories pictures load", c.js("Array.from(document.querySelectorAll('[data-piece=carousel] .strip img, [data-piece=stories] .strip img')).every(function(i){return i.complete && i.naturalWidth > 0})") is True)
