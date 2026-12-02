@@ -125,7 +125,18 @@ def check_shoots(s):
                 bad.append((row["n"], size))
     case("every library photo's 520 and 1600 are its own post kit's, filed under its number there", not bad and ok == 2 * len(s.rows()), bad[:6])
     case("Fake beach's copies (not made yet) were made in Fake beach, by its own maker", len(copies(s.content / A / ".kit" / "previews")) >= 16)
-    case("Other farm's copies (made before) are used as they are: nothing new in its folder", copies(s.content / B / ".kit" / "previews") == b_before)
+    # A maker started in the background while the world was set up (the same kit's copies may have two makers at
+    # once since version 14) can still be finishing a copy that is already there: its scratch file (a dot name)
+    # stays only until it finds the copy made, then goes. That is waited for (up to 3 s); anything else, or a
+    # scratch file still there after that, is a change.
+    for _ in range(7):
+        b_now = copies(s.content / B / ".kit" / "previews")
+        if not any(f.startswith(".") for f in b_now):
+            break
+        time.sleep(0.5)
+    real_before = {f: v for f, v in b_before.items() if not f.startswith(".")}
+    case("Other farm's copies (made before) are used as they are: nothing new in its folder", b_now == real_before,
+         [(f, b_before.get(f), b_now.get(f)) for f in sorted(set(b_now) | set(b_before)) if b_before.get(f) != b_now.get(f)][:6])
     s.only_own_copies("the library's copies")
 
 
