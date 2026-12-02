@@ -222,13 +222,18 @@ def setup(where=None, home_path=None):
     return h
 
 
+def _home_word():
+    """(v36 fix round) "Assistant" for "The Assistant", so a line reads "the Assistant folder", never "the The"."""
+    return HOME_NAME[4:] if HOME_NAME.startswith("The ") else HOME_NAME
+
+
 def need_home():
     h = home()
     if not h:
-        say(f"STOP: the {HOME_NAME} folder isn't set up yet. Run setup first (needs setup).")
+        say(f"STOP: the {_home_word()} folder isn't set up yet. Run setup first (needs setup).")
         sys.exit(2)
     if not h.is_dir():
-        say(f"STOP: the {HOME_NAME} folder should be at {h} but it isn't there. Is the drive plugged in?")
+        say(f"STOP: the {_home_word()} folder should be at {h} but it isn't there. Is the drive plugged in?")
         sys.exit(2)
     for sub in (h / DROP_NAME, h / CONTENT_NAME, h / ".studio"):
         sub.mkdir(parents=True, exist_ok=True)

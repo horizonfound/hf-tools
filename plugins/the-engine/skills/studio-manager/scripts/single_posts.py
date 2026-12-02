@@ -566,9 +566,23 @@ def post_of_piece(kit, piece):
     if what not in PIECE or not ref:
         return None
     try:
-        return next((p for p in load_posts(kit)["posts"] if p.get(what) == ref and not p.get("home")), None)
+        return own_post(load_posts(kit)["posts"], what, ref)
     except Trouble:
         return None
+
+
+def own_posts(posts):
+    """(v36 fix round) The standing kit's own single posts: never one brought over from the old My vault post kit
+    (bring_vault, "home"). Its reel and talking reel ids are numbered v1, v2... in the vault's kit, the very ids the
+    standing kit's own reels have, so a brought post must never answer for a piece of the standing kit."""
+    return [p for p in posts if isinstance(p, dict) and not p.get("home")]
+
+
+def own_post(posts, what, ref):
+    """The standing kit's own single post whose piece is `what` ("reel" | "talk" | "design") `ref`, or None."""
+    if what not in ("reel", "talk", "design") or not ref:
+        return None
+    return next((p for p in own_posts(posts) if p.get(what) == ref), None)
 
 
 def _join(post, run):
@@ -635,7 +649,7 @@ def added(kit, run, join_reel=True):
             raise Trouble(OUR_WORDS["unread"])
         d = load_posts(kit)
         what, _, ref = _run_piece(kit, run).partition(":")
-        post = next((p for p in d["posts"] if what in PIECE and ref and p.get(what) == ref), None)
+        post = own_post(d["posts"], what, ref)
         if post is None:
             return False
         changed = _join(post, run)
@@ -655,7 +669,7 @@ def join_reel_of(kit, run):
         what, _, ref = _run_piece(kit, run).partition(":")
         if what != "reel" or not ref:
             return
-        post = next((p for p in load_posts(kit)["posts"] if p.get("reel") == ref and not p.get("home")), None)
+        post = own_post(load_posts(kit)["posts"], "reel", ref)
         if post is None:
             return
     except Trouble:
@@ -865,7 +879,7 @@ def scope(kit, what, ref):
         kit = Path(kit)
         if not is_standing_kit(kit):
             return None
-        post = next((p for p in load_posts(kit)["posts"] if p.get(what) == ref and ref), None)
+        post = own_post(load_posts(kit)["posts"], what, ref)
         if post is None:
             return None
         return {"photos": set(_numbers(kit, post.get("photos") or [])), "videos": {str(v) for v in post.get("videos") or []}}
@@ -1195,6 +1209,10 @@ def _vault_pieces(v):
         import bring_older
         import reel_page
         import reels
+        if not reel_page.readable(v):
+            # (v36 fix round) load() hands back an empty record for one that is there and can't be read: that is
+            # never "no reels"
+            raise OSError("the vault's reel record can't be read")
         rec = reel_page.load(v)
         names = {x["id"]: x["name"] for x in reels.listed(rec, reel_page.REEL_FIRST)}
         for vid, d in reels.each(rec, reel_page.REEL_LIVE, reel_page.REEL_FIRST):
@@ -1210,14 +1228,26 @@ def _vault_pieces(v):
         say(f"bring-vault: the vault's reels couldn't be read ({e.__class__.__name__})")
     try:
         import talking_rec as TR
+        unreadable = (TR.Unreadable, TR.Busy)
+    except (Exception, SystemExit):  # noqa: BLE001
+        TR, unreadable = None, ()
+    try:
+        if TR is None:
+            raise LookupError("no talking reels here")
         info = TR.reel_info(v)
         for x in info.get("versions") or []:
             try:
                 has = bool(TR.load(v, x["id"]).get("video"))
-            except (Exception, SystemExit):  # noqa: BLE001
+            except (Exception, SystemExit) as e:  # noqa: BLE001
                 has = False
+                if unreadable and isinstance(e, unreadable):
+                    whole[0] = False            # (v36 fix round) there and unreadable is never "no video"
             if has:
                 out.append(("talk", str(x["id"]), "talking", str(x.get("name") or WORDS["what_talking"])))
+    except unreadable as e:
+        # (v36 fix round) a talking record that is there and can't be read now is not "no talking reels"
+        whole[0] = False
+        say(f"bring-vault: the vault's talking reels couldn't be read ({e.__class__.__name__})")
     except (Exception, SystemExit):  # noqa: BLE001  (a vault with no talking record)
         pass
     try:
@@ -1233,6 +1263,37 @@ def _vault_pieces(v):
     if os.environ.get("STUDIO_BRING_VAULT_UNREAD_FOR_TESTS"):
         whole[0] = False                            # tests only: as if a part could not be read just now
     return out, whole[0]
+
+
+def vault_page_is_a_post(v, page, query):
+    """(v36 fix round) Is the old My vault kit's page at this address one of its pieces that is (or is about to be)
+    a single post? `page` "design" | "reel" | "talking"; `query` the address's own query. The designers name their
+    design (&design=); the reel and talking pages show the reel that is open (or the &reel= named). True for a
+    piece brought over (bring_vault) or still to be brought (_vault_pieces, not blank); False for anything else:
+    a new design, a blank reel, a talking reel with no video, which is never made in Your library (section 13).
+    True when anything can't be read (the page shows as before; never a wrong redirect)."""
+    from urllib.parse import parse_qs
+    q = parse_qs(query or "")
+    try:
+        if page == "design":
+            what, ref = "design", (q.get("design") or [""])[0]
+        elif page == "reel":
+            import reel_page
+            import reels
+            what = "reel"
+            ref = (q.get("reel") or [""])[0] or str(reels.current(reel_page.load(v), reel_page.REEL_FIRST))
+        else:
+            import talking_rec as TR
+            what, ref = "talk", str(TR.reel_info(v)["current"])
+        if not ref:
+            return False
+        for kit in standing_kits():
+            if any(p.get("from_vault") and p.get(what) == ref for p in load_posts(kit)["posts"]):
+                return True
+        pieces, _whole = _vault_pieces(v)
+        return any(w == what and r == ref for w, r, _k, _n in pieces)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return True
 
 
 BRING_LOG_PREV = "brought-to-singles.prev.json"

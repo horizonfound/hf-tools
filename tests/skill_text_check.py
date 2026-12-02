@@ -2071,7 +2071,7 @@ def check_create_tiles():
     # photos like Lightroom, so "Pick the folder" is no longer what the row does)
     for line in ("Start something new, or pick a post kit.", "Add the finished photos and videos from your shoot. One, ten or all of them.", "Build a new post kit",
                  "Create a single post", "When you just want to make one post, not a whole post kit", "Your most recent post kits",
-                 "Start with a shoot: pick the folder with your finished photos.", "Search your post kits"):
+                 "Start something new.", "Search your post kits"):
         case(f"hello.md says her line, and the home page has it: {line}", line in hello and line in home)
     case("hello.md says where each tile lands (her v34: no Captions tile; Post kits opens the post kits screen and asks nothing; v36: Post kits first)",
          all(t in hello for t in ("Reels to the reel page", "Carousels to the carousel designer", "Stories to the stories designer",

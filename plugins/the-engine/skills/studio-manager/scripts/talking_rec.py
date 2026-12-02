@@ -2433,10 +2433,25 @@ def save_cut(kit, given, replace=False, reel=None):
     return out["n"], out["secs"]
 
 
+def post_scope(kit, reel=None):
+    """(v36 fix round) In the standing Single posts kit, a talking reel is ONE single post, and only that post's own
+    photos and Footage videos are its to place (single_posts.scope, as its page shows them): {"photos": set of
+    numbers, "videos": set of file names}. None anywhere else (a shoot's post kit: all of it), or when the reel is
+    no single post's. `reel` is the chat's --reel words (None: the talking reel being worked on)."""
+    try:
+        import single_posts
+        if not single_posts.is_standing_kit(Path(kit)):
+            return None
+        return single_posts.scope(Path(kit), "talk", which_reel(kit, reel))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
 def save_place(kit, given, replace=False, reel=None):
     """The assistant's photo stretches. Returns (stretches, photos). Stop when they can't be saved."""
     eng = _engine()
     out = {}
+    scope = post_scope(kit, reel)
 
     def fn(rec):
         n = len(eng._words(rec))
@@ -2444,7 +2459,7 @@ def save_place(kit, given, replace=False, reel=None):
             raise Stop(NO_SCRIPT)
         had = eng.shots(rec)
         try:
-            shots = _stretches(kit, given, rec, n, eng)
+            shots = _stretches(kit, given, rec, n, eng, scope)
         except Stop:
             if had and not replace:
                 raise Stop(THEIR_PHOTOS)                   # as before: photos already there is said first
@@ -2528,7 +2543,7 @@ def _footage_for(x, s0, e0, vids):
     return hit["name"], round(float(frm), 3), hit["length"]
 
 
-def _stretches(kit, given, rec, n, eng):
+def _stretches(kit, given, rec, n, eng, scope=None):
     """The photo and video stretches in a file the assistant wrote, checked one by one. Stop names the first that
     is wrong. A stretch is photos ("ns") or, since v33, ONE video of the shoot's Footage folder ("v": its key, and
     "from": where it starts), with the checks photos have: kept words only, no two sharing a word, and a video
@@ -2537,10 +2552,15 @@ def _stretches(kit, given, rec, n, eng):
         raise Stop('the file should be {"shots": [{"a": first word, "b": last word, "ns": [photo numbers], "spot": "pip"}, ...]} '
                    '(a video instead of photos: "v": its key, "from": the second it starts at)')
     on_sheet = {x["n"] for x in arrange.sheet_rows(Path(kit))}
+    if scope is not None:
+        on_sheet &= set(scope["photos"])        # (v36 fix round) a single post: only its own photos are its to place
     wants_video = any(isinstance(x, dict) and x.get("v") for x in given.get("shots") or [])
     if not on_sheet and not wants_video:
-        raise Stop("this shoot has no numbered photo list yet (kit.py sheet makes it)")
+        raise Stop("this shoot has no numbered photo list yet (kit.py sheet makes it)" if scope is None
+                   else "this single post has no photos of its own, so place its Footage videos only (\"v\")")
     vids = footage_list(kit) if wants_video else []
+    if scope is not None:
+        vids = [v for v in vids if v["name"] in scope["videos"]]
     lengths = {}
     keep = eng.kept(rec)
     rows = []
@@ -2624,6 +2644,11 @@ NO_PHOTOS_HERE = ("This post has no photos (a single post is one video and nothi
                   "sheet: do NOT run kit.py sheet. Place Footage videos only (\"v\"), never \"ns\".")
 
 
+POST_PHOTOS_HERE = ("This is one single post of the Single posts kit: place ONLY its own photos, by these numbers "
+                    "(the page's own; do NOT run kit.py sheet on this kit, and never place another post's photos). "
+                    "Number and file, in its Photos folder:")
+
+
 def no_photos(kit):
     """Has this post kit no photo at all? By its Photos folder (the list may not be made yet). A folder that
     can't be read counts as having photos: the sheet command then says what is wrong itself."""
@@ -2649,7 +2674,19 @@ def cmd_photos(kit, reel=None):
         line = " ".join(f"{i}:{words[i]['w']}" for i in range(s0, e0 + 1) if keep[i])
         if line:
             say(f"[{k}] {line}")
-    if no_photos(kit):
+    scope = post_scope(kit, reel)
+    if scope is not None:
+        # (v36 fix round) a talking single post: only its own photos and videos, never the whole Single posts kit's
+        # (other single posts' files), and never the sheet command (kit.py sheet is not run on that kit)
+        mine = sorted(scope["photos"])
+        if mine:
+            names = {x["n"]: Path(x["file"]).name for x in arrange.sheet_rows(Path(kit))}
+            say("\n" + POST_PHOTOS_HERE)
+            for n in mine:
+                say(f"  {n}  {names.get(n, '?')}")
+        else:
+            say("\n" + NO_PHOTOS_HERE)
+    elif no_photos(kit):
         # a single post (her v33: one video and no photos), or any post kit with no photo in it: there is no sheet
         # to draw (kit.py sheet stops on an empty Photos folder), so no sheet command is printed
         say("\n" + NO_PHOTOS_HERE)
@@ -2658,6 +2695,8 @@ def cmd_photos(kit, reel=None):
         say("See them on the reel maker's contact sheet (the numbers match the page):")
         say("  " + sheet_line(kit))
     vids = footage_list(kit)
+    if scope is not None:
+        vids = [v for v in vids if v["name"] in scope["videos"]]
     say("\n" + VIDEO_RULES)
     if vids:
         say("\nTheir Footage videos (key, seconds, name):")

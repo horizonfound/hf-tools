@@ -995,6 +995,8 @@ OUR_WORDS = {
     # the chat's pick-from-library command, when the pick can't be placed in the post. Drafts for Nicole.
     "lib_not_single": "That only works on a single post of the Single posts kit.",
     "lib_nothing": "None of those could be added to this post.",
+    # (v36 fix round) a carousel or stories single post takes photos only; said when the pick named only clips
+    "lib_design_photos": "A carousel or stories takes photos. The clips wait in your library.",
     # (v36 fix round) the reel record is on the disk and can't be read just now: nothing is started or written over
     # it (a reel started on an empty record would have written over every reel the shoot has). A draft for Nicole.
     "record_unreadable": "This shoot's reels couldn't be read just now. Nothing was changed. Try again in a moment.",
@@ -4683,7 +4685,7 @@ def _post_reels(kit):
     """{reel id: post} for the single posts of the standing kit (v35). {} when they can't be read."""
     try:
         import single_posts
-        return {p["reel"]: p for p in single_posts.load_posts(kit)["posts"] if isinstance(p, dict) and p.get("reel")}
+        return {p["reel"]: p for p in single_posts.own_posts(single_posts.load_posts(kit)["posts"]) if p.get("reel")}
     except (Exception, SystemExit):  # noqa: BLE001
         return {}
 
@@ -6075,7 +6077,7 @@ def single_post_name(kit_name, what="reel"):
             ref = TR.reel_info(kit)["current"]
         else:
             ref = reels.current(load(kit), REEL_FIRST)
-        post = next((p for p in single_posts.load_posts(kit)["posts"] if p.get(what) == ref and ref), None)
+        post = single_posts.own_post(single_posts.load_posts(kit)["posts"], what, ref)
         name = str(post.get("name") or "").strip() if post else ""
         return name or None
     except (Exception, SystemExit):  # noqa: BLE001
@@ -9267,6 +9269,9 @@ def cmd_from_library(kit, a):
         if post is None:
             say("NONE" + (": " + why if why else ""))
             return 0
+        if post.get("design"):
+            say("POST %s | %s | %s | design %s" % (post["id"], post.get("name") or "", post.get("kind") or "", post["design"]))
+            return 0
         say("POST %s | %s | %s | reel %s" % (post["id"], post.get("name") or "", post.get("kind") or "",
                                              reels.name_of(load(kit), which, REEL_FIRST)))
         return 0
@@ -9289,6 +9294,8 @@ def cmd_from_library(kit, a):
             raise _LibraryTrouble(str(e) or e.__class__.__name__)
         return [g for g in got if isinstance(g, dict) and plain_file_name(g.get("name"))]
     try:
+        if post.get("design"):
+            return _from_library_design(kit, a, post, ids, link_into)
         return _from_library(kit, a, which, post, ids, link_into)
     except _LibraryTrouble as t:
         say("STOP: " + (str(t) or OUR_WORDS["lib_nothing"]) + " Nothing more was changed.")
@@ -9317,12 +9324,16 @@ def library_post(kit, a):
     note the post kept is what tells them apart); with no words, the single post that is open. Only read."""
     try:
         import single_posts
-        posts = [p for p in single_posts.load_posts(kit)["posts"] if isinstance(p, dict) and p.get("reel")]
+        mine = single_posts.own_posts(single_posts.load_posts(kit)["posts"])
     except (Exception, SystemExit):  # noqa: BLE001
         return None, None, OUR_WORDS["lib_not_single"]
     rec = load(kit)
     live = {vid for vid, _d in reels.each(rec, REEL_LIVE, REEL_FIRST)}
-    posts = [p for p in posts if p["reel"] in live]
+    posts = [p for p in mine if p.get("reel") and p["reel"] in live]
+    # (v36 fix round) a carousel or stories single post too: its designer's Let the Assistant choose gives the same
+    # line ("Pick from my library: <their words>", or "... for <the post's name>"), saved with the design ("ask")
+    dnotes = _design_notes(kit)
+    posts += [p for p in mine if p.get("design") and p.get("kind") in ("carousel", "stories") and p["design"] in dnotes]
 
     def listing(ps):
         return " ".join("%s (%s, id %s)" % (p.get("name") or "?", p.get("kind") or "?", p["id"]) for p in ps)
@@ -9330,11 +9341,11 @@ def library_post(kit, a):
         got = [p for p in posts if p["id"] == a.post_id]
         if not got:
             return None, None, "No single post has the id %s. The single posts: %s" % (a.post_id, listing(posts) or "none")
-        return got[0]["reel"], got[0], ""
+        return got[0].get("reel"), got[0], ""
     if getattr(a, "post", None):
         got = [p for p in posts if _norm_words(p.get("name")) == _norm_words(a.post)]
         if len(got) == 1:
-            return got[0]["reel"], got[0], ""
+            return got[0].get("reel"), got[0], ""
         if not got:
             return None, None, "No single post is called %s. The single posts: %s" % (a.post, listing(posts) or "none")
         return None, None, ("More than one single post is called %s: %s. Name it by its id with --post-id."
@@ -9346,19 +9357,93 @@ def library_post(kit, a):
         for vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
             sv = d.get("saved") if isinstance(d, dict) and isinstance(d.get("saved"), dict) else {}
             notes[vid] = _norm_words(sv.get("photo_ask"))
-        got = [p for p in posts if notes.get(p["reel"]) == words]
+        got = [p for p in posts if (notes.get(p["reel"]) if p.get("reel") else _norm_words(dnotes.get(p["design"]))) == words]
         if len(got) > 1:
-            got = [p for p in got if p["reel"] == cur] or got
+            got = [p for p in got if p.get("reel") == cur] or got
         if len(got) == 1:
-            return got[0]["reel"], got[0], ""
+            return got[0].get("reel"), got[0], ""
         if not got:
             return None, None, "No single post saved those words under Let the Assistant choose."
         return None, None, ("More than one single post saved those words: %s. Name it by its id with --post-id."
                             % listing(got))
-    got = [p for p in posts if p["reel"] == cur]
+    got = [p for p in posts if p.get("reel") == cur]
     if got:
         return cur, got[0], ""
     return None, None, OUR_WORDS["lib_not_single"]
+
+
+def _design_notes(kit):
+    """(v36 fix round) {design id: the note saved with it under Let the Assistant choose} for every carousel and set
+    of stories of the standing kit. Only read; {} when they can't be read."""
+    out = {}
+    try:
+        import design
+        for k in (design.CAROUSEL, design.STORIES):
+            for d in design.list_designs(kit, k):
+                out[d["id"]] = str(d.get("ask") or "")
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return out
+
+
+def _from_library_design(kit, a, post, ids, link_into):
+    """(v36 fix round) "Pick from my library" for a carousel or stories single post (her v36, section 13, "needed for
+    the beta": the designers' Let the Assistant choose looks through the whole library). The library's photos go
+    into the Single posts kit as links (link_into, never over a file), join THIS post (single_posts.added), are
+    numbered by the one writer (kit.py sheet, every number given stays), and go into the post's design in the order
+    given (design.fill, the one writer of a design's pick: into its empty frames, or one slide or story each on an
+    empty design; the version before is kept). Clips are not for slides: they wait in the library. Safe twice."""
+    import design
+    import single_posts
+    kind = design.STORIES if post.get("kind") == "stories" else design.CAROUSEL
+    did = post["design"]
+    photo_ids = [x for x in ids if not x.startswith("c:")]
+    if not photo_ids:
+        say("STOP: " + OUR_WORDS["lib_design_photos"])
+        return 1
+    moves, placed = [], []
+    for got in link_into(kit.name, photo_ids, "Photos") or []:
+        if isinstance(got, dict) and got.get("name"):
+            moves.append({"done": True, "into": "Photos", "dst": got["name"], "from": "library",
+                          "lib": list(got.get("from_ids") or [got.get("from_id") or ""])})
+            placed.append(got["name"])
+    if not moves:
+        say("STOP: " + OUR_WORDS["lib_nothing"])
+        return 1
+    listed = {Path(x["file"]).name for x in arrange.sheet_rows(kit)}
+    if any(n not in listed for n in placed):
+        kit_mod.sheet(kit, quick=True)            # the one writer of the numbered list; every number given stays
+    try:
+        single_posts.added(kit, {"id": post["id"], "ask": {"piece": "design:" + did}, "moves": moves}, join_reel=False)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"STOP: the files are in the Single posts kit but couldn't join the post ({e.__class__.__name__}). Tell Dustin.")
+        return 1
+    by_name = {Path(x["file"]).name: x["n"] for x in arrange.sheet_rows(kit)}
+    nums = [by_name[n] for n in placed if n in by_name]
+    if not nums:
+        say("STOP: the photos are in the post but couldn't be numbered. Nothing was laid out.")
+        return 1
+    state, words, _d = design.fill(kit, nums, did, False, kind)
+    if state == "problem":
+        say("STOP: the photos are in the post, but " + words)
+        return 1
+    say("Added to the single post %s: %d photo%s (numbered %s), for \"%s\". %s" % (
+        post.get("name") or did, len(nums), "" if len(nums) == 1 else "s", ", ".join(str(n) for n in nums),
+        a.for_words or "", words))
+    say("The page shows them in a moment, in the post's own " + ("stories." if kind == design.STORIES else "slides."))
+    return 0
+
+
+def _clip_keys(kit, which):
+    """(v36 fix round) The clips of reel `which` as (video, start, end). Only read; an empty set when unreadable."""
+    try:
+        for vid, d in reels.each(load(kit), REEL_LIVE, REEL_FIRST):
+            if vid == which:
+                return {(m.get("video"), m.get("start"), m.get("end")) for m in (d.get("moments") or [])
+                        if isinstance(m, dict)}
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return set()
 
 
 def _from_library(kit, a, which, post, ids, link_into):
@@ -9377,14 +9462,18 @@ def _from_library(kit, a, which, post, ids, link_into):
         for got in link_into(kit.name, clip_ids, "Footage") or []:
             if not isinstance(got, dict) or not got.get("name"):
                 continue
-            fid = str(got.get("from_id") or "")
-            _c, _sep, rest = fid.partition(":")
-            folder, _sep2, cid = rest.rpartition(":")
-            m, _why = shoot_clip(folder, cid)
-            clip = ([{"dst": got["name"], "start": m["start"], "end": m["end"], "label": m.get("label") or "",
-                      "named": bool(m.get("named")) or (bool(m.get("label")) and not str(m.get("label")).startswith(PICK_AT))}]
-                    if m else [])
-            moves.append({"done": True, "into": "Footage", "dst": got["name"], "from": "library", "lib": [fid], "clips": clip})
+            # (v36 fix round) every clip the file carries: two clips cut from one video are one file, one move
+            fids = [str(x) for x in (got.get("from_ids") or []) if isinstance(x, str) and x.startswith("c:")]
+            fids = fids or [str(got.get("from_id") or "")]
+            clip = []
+            for fid in fids:
+                _c, _sep, rest = fid.partition(":")
+                folder, _sep2, cid = rest.rpartition(":")
+                m, _why = shoot_clip(folder, cid)
+                if m:
+                    clip.append({"dst": got["name"], "start": m["start"], "end": m["end"], "label": m.get("label") or "",
+                                 "named": bool(m.get("named")) or (bool(m.get("label")) and not str(m.get("label")).startswith(PICK_AT))})
+            moves.append({"done": True, "into": "Footage", "dst": got["name"], "from": "library", "lib": fids, "clips": clip})
             clips += clip
     if not moves:
         say("STOP: " + OUR_WORDS["lib_nothing"])
@@ -9392,6 +9481,7 @@ def _from_library(kit, a, which, post, ids, link_into):
     listed = {Path(x["file"]).name for x in arrange.sheet_rows(kit)}
     if any(n not in listed for n in placed_photos):
         kit_mod.sheet(kit, quick=True)            # the one writer of the numbered list; every number given stays
+    before = _clip_keys(kit, which)
     try:
         single_posts.added(kit, {"id": post["id"], "ask": {"piece": "reel:" + which}, "moves": moves})
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -9412,6 +9502,10 @@ def _from_library(kit, a, which, post, ids, link_into):
                 rec["rev"] = int(rec.get("rev") or 0) + 1
                 _stamp_names(rec, rows, stamp)
                 save(kit, rec)
+    # (v36 fix round) what the reel gained, whoever added it: single_posts.added joins the clips to the open reel
+    # first (join_reel_of), so counting only library_clip_moments' own said "0 clips"
+    want = {("Footage/" + str(c["dst"]), round(float(c["start"]), 2), round(float(c["end"]), 2)) for c in clips}
+    added = sorted(k for k in (_clip_keys(kit, which) - before) if k in want)
     nums = []
     if placed_photos:
         by_name = {Path(x["file"]).name: x["n"] for x in arrange.sheet_rows(kit)}
@@ -9487,6 +9581,17 @@ def main():
         return cmd_job(kit, a.id)
     import fresh
     fresh.announce()
+    if a.cmd == "from-library" and a.which:
+        # (v36 fix round) before their first single post there is no Single posts kit: no post saved their words,
+        # and that is the plain NONE the instructions read (the library page's own line), never a stop
+        try:
+            import single_posts
+            none_yet = not single_posts.standing_kits()
+        except (Exception, SystemExit):  # noqa: BLE001
+            none_yet = True
+        if none_yet:
+            say("NONE: no single post yet (there is no Single posts kit). The words are the library page's own line.")
+            return 0
     kit = kit_mod.find_kit(a.words)
     try:
         if a.cmd == "open":

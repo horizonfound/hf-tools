@@ -50,7 +50,17 @@ DESIGN_ASK_JS = r"""
 
   function shoot(){ return (D.S && D.S.name) || 'this shoot'; }
   function ask(){ return (D.design && typeof D.design.ask === 'string') ? D.design.ask : ''; }
-  function line(){ return AW.line + AW.forShoot(shoot()) + (ask().trim() ? AW.withNote : ''); }
+  // (v36 fix round) a single post's designer: the library's own line, as the reel page of a single post has it
+  var LIBN = words.getAttribute('data-lib-note'), LIBP = words.getAttribute('data-lib-plain');
+  function postName(){ return (D.S && D.S.post_name) || ''; }
+  function line(){
+    if (LIBN && LIBP) {
+      var n = ask().trim();
+      if (n) return LIBN.replace('{note}', n.replace(/\s+/g, ' '));
+      return LIBP.replace('{name}', postName() || shoot());
+    }
+    return AW.line + AW.forShoot(shoot()) + (ask().trim() ? AW.withNote : '');
+  }
   function show(){ words.textContent = line(); }
 
   // the note rides on every save of the set or the design

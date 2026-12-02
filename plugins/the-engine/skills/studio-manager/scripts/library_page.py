@@ -26,7 +26,7 @@ folders (single_posts.scope).
 THE CONTRACT the other lanes code against (the plan, "The contract between the lanes"):
     section_html(kit_folder, piece, kind) -> str    the From your library section (its styles, its script), self
                                                      contained; saves through POST /single-library-add {kit, piece, ids}
-    link_into(kit_folder, ids, sub, piece=None) -> [{name, linked, from_id}]    library files into the standing kit's
+    link_into(kit_folder, ids, sub, piece=None) -> [{name, linked, from_id, from_ids}] library files into the standing kit's
                                                      Photos / Footage / Talking, as links where they can be, checked
                                                      copies otherwise, never over a file; the plan is in the box's log
                                                      first. piece ("talk:<id>", "reel:<id>", "design:<id>") joins them to
@@ -143,7 +143,7 @@ OUR_WORDS = {
     "loading": "Loading your library…",                                 # before the first answer
     "cant_reach": "I can't reach your library right now.",             # the data route failed
     "none_yet": "Your library is empty so far. Every post kit you make joins it by itself, and + Add to my library brings in older shoots.",   # no shoot has a photo or clip
-    "no_vault": "Your library isn't set up yet. Open it from Your post kits and it's made for you.",   # no vault folder yet
+    "no_vault": "Your library isn't set up yet. Press Open my library on Your post kits and it's made for you.",   # no vault folder yet (fix round: the card is always there now, and the line links to it)
     "no_vault_go": "Your post kits",                                    # where that line points
     "added_group": "Added to your library",                             # the group for what was added to the library itself (hers said "Added to my vault")
     "singles_group": "Added in single posts",                           # the group for photos dragged into single posts
@@ -311,7 +311,10 @@ def link_into(kit_folder, ids, sub, piece=None):
                 continue
             it = by_item.get(m.get("item")) or {}
             lib = list(m.get("lib") or it.get("lib") or [])
-            out.append({"name": m["dst"], "linked": bool(m.get("linked")), "from_id": lib[0] if lib else ""})
+            # (v36 fix round) every library id the move carries: two clips cut from one video are one file and one
+            # move, and each clip must reach the caller (from_id stays the first, as before)
+            out.append({"name": m["dst"], "linked": bool(m.get("linked")), "from_id": lib[0] if lib else "",
+                        "from_ids": [str(x) for x in lib if x]})
     return out
 
 
@@ -513,7 +516,12 @@ def resolve(ids):
                 if home is None:
                     left += 1
                     continue
-                f = (Path(home) / str(mom["video"])).resolve()
+                # (v36 fix round) a clip's video is named in its reel record with or without "Footage/" in front
+                # (both are written: the footage editor's clips have the bare name); it is in the kit's Footage
+                # either way, as reel_page.shoot_clip and vault._clips_of read it. Before, a bare name was looked
+                # for beside the kit's folders and the clip was "gone"
+                rel = re.sub(r"^Footage/", "", str(mom["video"]).replace("\\", "/"))
+                f = (Path(home) / "Footage" / rel).resolve()
                 if not new_shoot._inside(f.parent, Path(home).resolve()) or not f.is_file() or f.suffix.lower() not in VIDEO_EXTS:
                     left += 1
                     continue
@@ -913,7 +921,12 @@ function setSelecting(on){
 function load(then){
   return fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
     if (!j || !j.ok) throw new Error('no');
-    if (j.none) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', W.no_vault)); D = null; return; }
+    if (j.none) {
+      // (v36 fix round) the line points at Your post kits, where Open my library makes the library: a real link
+      $('grid').textContent = ''; var p = el('p', 'empty', W.no_vault + ' ');
+      var a = document.createElement('a'); a.href = '/make-posts'; a.textContent = W.no_vault_go; p.appendChild(a);
+      $('grid').appendChild(p); D = null; return;
+    }
     D = j; render(); if (then) then();
   }).catch(function(){ if (!D) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', live ? W.cant_reach : W.not_running)); } });
 }
@@ -1445,7 +1458,10 @@ def handle_post(handler, path, query):
 
 # ---------------------------------------------------------------- commands
 
-def cmd_find(query, photos=True, clips=True):
+ALL_MOST = 300          # (v36 fix round) `find --all` lists at most this many of each, newest shoots first as the page
+
+
+def cmd_find(query, photos=True, clips=True, every=False):
     d = data()
     if d.get("none"):
         say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
@@ -1456,14 +1472,27 @@ def cmd_find(query, photos=True, clips=True):
     r = d.get("reading") or {}
     if r.get("can") and (r.get("running") or r.get("done", 0) < r.get("total", 0)):
         say("Still reading the library's photos for search: %d of %d. A word may find more in a few minutes." % (r.get("done", 0), r.get("total", 0)))
+    if every:
+        # (v36 fix round) a pick with no words to search by ("Pick from my library for this single post"): the whole
+        # library, one line each (text only: what it is, never a picture), so the shortlist can be made from it
+        if photos:
+            say(f"Photos in the library: {len(d['photos'])}" + (f" (the first {ALL_MOST} listed)" if len(d["photos"]) > ALL_MOST else ""))
+            for p in d["photos"][:ALL_MOST]:
+                say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}")
+        if clips:
+            say(f"Clips in the library: {len(d['clips'])}" + (f" (the first {ALL_MOST} listed)" if len(d["clips"]) > ALL_MOST else ""))
+            for c in d["clips"][:ALL_MOST]:
+                say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s")
+        say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
+        return 0
     if photos:
         got = [p for p in d["photos"] if vault.found(pw, p["text"])] if pw else []
-        say(f"Photos matching \"{' '.join(pw)}\": {len(got)}" if pw else "Photos: no word to search by.")
+        say(f"Photos matching \"{' '.join(pw)}\": {len(got)}" if pw else "Photos: no word to search by. (find --all lists the whole library.)")
         for p in got:
             say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}")
     if clips:
         got = [c for c in d["clips"] if vault.found(cw, c["text"])] if cw else []
-        say(f"Clips matching \"{' '.join(cw)}\": {len(got)}" if cw else "Clips: no word to search by.")
+        say(f"Clips matching \"{' '.join(cw)}\": {len(got)}" if cw else "Clips: no word to search by. (find --all lists the whole library.)")
         for c in got:
             say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s")
     say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
@@ -1512,7 +1541,8 @@ def main():
     ap = argparse.ArgumentParser(description="Your library: find, and mark what the Assistant picked")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("find")
-    f.add_argument("words")
+    f.add_argument("words", nargs="?", default="")
+    f.add_argument("--all", dest="every", action="store_true", help="list the whole library (a pick with no words)")
     g = f.add_mutually_exclusive_group()
     g.add_argument("--photos", action="store_true")
     g.add_argument("--clips", action="store_true")
@@ -1523,7 +1553,7 @@ def main():
     sub.add_parser("status")
     a = ap.parse_args()
     if a.cmd == "find":
-        return cmd_find(a.words, photos=not a.clips, clips=not a.photos)
+        return cmd_find(a.words, photos=not a.clips, clips=not a.photos, every=a.every)
     if a.cmd == "status":
         return cmd_status()
     return cmd_pick(a.words, a.ids, a.clear)

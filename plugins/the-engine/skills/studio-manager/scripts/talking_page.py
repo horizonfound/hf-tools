@@ -448,6 +448,14 @@ OUR_WORDS["place_say_wait_v"] = (
 OUR_WORDS["place_line_v"] = ("Place the {things} in my talking reel for {short}",
                              "her place_line, for photos and videos; parts/talking-reel.md takes it as it takes hers")
 OUR_WORDS["cut_place_line_v"] = ("Cut my talking reel and place the {things} for {short}", "her cut_place_line, the same way")
+# (v36 fix round) A talking single post (the standing Single posts kit): its page is titled with the post's own name,
+# as a single post's reel page is (before: "Single posts talking reel." for every talking post), its step says "the
+# Talking folder" (there is no shoot), and its lines to copy name the post, so the chat can tell two talking posts
+# apart (parts/talking-reel.md: kit "Single posts", --reel "<the post's name>"). Drafts for Nicole.
+OUR_WORDS["single_short"] = ("Single posts, {post}", "the {short} of her lines to copy, on a talking single post")
+OUR_WORDS["s1_say_single"] = (
+    "Press {b}Add my video{eb} and the Talking folder opens.{br}Drag your video in, pick it here, then press {b}Edit my video{eb}.",
+    "her s1_say on a talking single post: it has no shoot, so not \"this shoot's Talking folder\"")
 # (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
 # that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
@@ -1147,6 +1155,14 @@ def page_html(kit_name):
     short = reel_page.short_name(kit_name)
     kq = quote(kit_name, safe="")
     single = reel_page._standing(kit_name)            # the standing Single posts kit (v35): this talking reel is one single post
+    post = reel_page.single_post_name(kit_name, "talk") if single else None
+    title = w["title"].replace("{short}", short)
+    doc_title = w["doc_title"].replace("{short}", short)
+    if single:
+        w = dict(w, s1_say=w["s1_say_single"])
+        if post:
+            title = doc_title = post                    # (v36 fix round) the post's own name, as its reel page has
+            short = w["single_short"].replace("{post}", post)
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
@@ -1160,7 +1176,7 @@ def page_html(kit_name):
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>" + e(w["doc_title"].replace("{short}", short)) + "</title>"
+        "<title>" + e(doc_title) + "</title>"
         "<style>" + look.head_css() + talking_css.css() + "</style></head>"
         "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + ">"
         "<div class='wrap'>"
@@ -1172,7 +1188,7 @@ def page_html(kit_name):
                       or look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
         + brand.bar() + "</div>"
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
-        "<h1 id='title'>" + e(w["title"].replace("{short}", short)) + "<em>.</em></h1>"
+        "<h1 id='title'>" + e(title) + "<em>.</em></h1>"
         "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
         + _step1(w, short) + _step2(w) + _step3(w) +
         "<div class='result' id='result'></div></div>"

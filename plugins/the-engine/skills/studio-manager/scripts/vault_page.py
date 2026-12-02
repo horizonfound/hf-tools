@@ -349,6 +349,15 @@ def handle_post(handler, path, query):
 
         if path == "/vault-open":
             try:
+                import posts
+                if posts.home() is None:
+                    # (v36 fix round) a brand-new Assistant: Open my library makes the Assistant folder first, as
+                    # + New post kit does, so the card is never a door to nowhere
+                    import new_shoot
+                    try:
+                        new_shoot.ensure_home()
+                    except new_shoot.Trouble as t:
+                        return _send(handler, {"ok": False, "words": str(t)})
                 v, made = vault.ensure()
                 try:
                     vault.relist(v, quick=True)

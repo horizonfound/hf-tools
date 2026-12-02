@@ -142,7 +142,7 @@ MARKUP = r"""
         <div class="nkb-mklab" id="nkbReelLab"></div>
         <div class="nkb-makes four">
           <button type="button" data-m="photos"></button><button type="button" data-m="bts"></button>
-          <button type="button" data-m="talking"></button><button type="button" data-m="broll"></button>
+          <button type="button" data-m="broll"></button><button type="button" data-m="talking"></button>
         </div>
         <div class="nkb-mklab" id="nkbOrLab"></div>
         <div class="nkb-makes two"><button type="button" data-m="carousel"></button><button type="button" data-m="stories"></button></div>

@@ -350,6 +350,17 @@ ADD_PHOTOS_TITLE = "Opens this shoot's Photos folder in {app}"
 # On a single post's own design the press opens the box that adds photos (v35), never a folder, so the button's
 # tooltip says that (review of v12: it still named Finder). Ours, a draft.
 ADD_PHOTOS_TITLE_SINGLE = "Opens a box where you choose more photos for this post"
+# (v36 fix round) Let the Assistant choose on a single post's own designer looks through the WHOLE library (Nicole's
+# v36, section 13, "needed for the beta"), as the reel page's does: the line to copy is the library's own. Drafts for
+# Nicole, but the first line with a note, which is hers (the library page's and the reel page's line).
+OUR_WORDS = {
+    # under "Tell the Assistant what you want", on a single post's carousel or stories (hers says "from this shoot")
+    "ask_sub_single": "Optional. The Assistant looks through your whole library, fills this post's slides with a good mix in an order that flows, and follows your note.",
+    "ask_sub_single_story": "Optional. The Assistant looks through your whole library, fills this post's stories with a good mix, and follows your note.",
+    # the line to copy: with a note, hers whole; with none, the post's own name, so the chat can tell which post
+    "ask_line_lib_note": "Pick from my library: {note}",
+    "ask_line_lib_plain": "Pick from my library for {name}",
+}
 ADD_PHOTOS_OPENING = "Opening your Photos folder in {app}..."
 ADD_PHOTOS_OPEN = "Your Photos folder is open in {app}. Drag your finished photos in, and they show up here at the end."
 ADD_PHOTOS_CANT = "Could not open the folder. Is the photo drive plugged in?"
@@ -498,11 +509,16 @@ def page_html(kit_name, kind="carousel", vault=False):
         "<p class='hint' id='add-photos-line' role='status' hidden data-opening='" + html.escape(ADD_PHOTOS_OPENING.format(app=this_computer.FILES_APP), quote=True)
         + "' data-open='" + html.escape(ADD_PHOTOS_OPEN.format(app=this_computer.FILES_APP), quote=True) + "' data-cant='" + html.escape(ADD_PHOTOS_CANT, quote=True) + "'></p>"
         "<div class='ask-box' id='ask-box' hidden>"
-        "<label for='ask-note'><b>" + html.escape(ASK_HEAD) + "</b> " + html.escape(ASK_SUB if story else ASK_SUB_CAROUSEL)
+        "<label for='ask-note'><b>" + html.escape(ASK_HEAD) + "</b> "
+        + html.escape((OUR_WORDS["ask_sub_single_story"] if story else OUR_WORDS["ask_sub_single"]) if single
+                      else (ASK_SUB if story else ASK_SUB_CAROUSEL))
         + "<span class='ask-ex'>" + html.escape(ASK_EXAMPLE) + "</span></label>"
         "<textarea id='ask-note' rows='2' maxlength='" + str(ASK_MAX) + "' placeholder='" + html.escape(ASK_PLACE if story else ASK_PLACE_CAROUSEL, quote=True) + "'></textarea>"
         "<p>" + html.escape(ASK_THEN if story else ASK_THEN_CAROUSEL) + "</p>"
-        "<div class='ask-line'><span id='ask-words'>" + html.escape(ASK_LINE if story else ASK_LINE_CAROUSEL) + "</span>"
+        "<div class='ask-line'><span id='ask-words'"
+        + ((" data-lib-note='" + html.escape(OUR_WORDS["ask_line_lib_note"], quote=True) + "' data-lib-plain='"
+            + html.escape(OUR_WORDS["ask_line_lib_plain"], quote=True) + "'") if single else "")
+        + ">" + html.escape(ASK_LINE if story else ASK_LINE_CAROUSEL) + "</span>"
         "<button class='tb' type='button' id='ask-copy'>" + html.escape(ASK_COPY) + "</button></div>"
         "<p class='gline' id='ask-said' role='status'></p>"
         "</div>"

@@ -1042,6 +1042,9 @@ def smiles_again(kit):
     return 0, lines
 
 
+NOTHING_YET = "Nothing to describe: there is no library yet (no Assistant folder, or Your library hasn't been opened)."
+
+
 def status_lines(kit):
     """What `status` says: how many photos have no description, here and (for the vault) in each post kit."""
     kit = Path(kit)
@@ -1106,6 +1109,20 @@ def main():
     except Exception:  # noqa: BLE001
         pass
     kit_mod = _kit()
+    if a.cmd == "status" and " ".join(str(a.words).split()).casefold() in ("my vault", "your library", "my library", "library"):
+        # (v36 fix round) the first-thing step asks this in every conversation: before the Assistant folder or the
+        # library exists (a brand-new photographer, or one who never opened Your library) there is nothing to
+        # describe, which is a plain answer, never a stop
+        try:
+            import posts
+            import vault
+            v = vault.find() if posts.home() is not None else None
+        except (Exception, SystemExit):  # noqa: BLE001
+            v = None
+        if v is None:
+            say(NOTHING_YET)
+            return 0
+        a.words = v.name
     kit = kit_mod.find_kit(a.words)
     if a.cmd == "state":
         say(json.dumps(state(kit)))

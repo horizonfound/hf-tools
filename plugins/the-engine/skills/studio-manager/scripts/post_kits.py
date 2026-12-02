@@ -316,7 +316,7 @@ function rowPics(id, pics){
 }
 function drawRows(){
   const v = VAULT;
-  $('vault').hidden = !v || (!KITS.length && !v.photos);
+  $('vault').hidden = !v;          // (v36 fix round) always there, even before the first post kit (her section 13)
   if (v) { $('vSmall').textContent = v.photos === 1 ? W.v_small_one : fill(W.v_small, {n: many(v.photos)}); rowPics('vIms', v.pics); }
   const s = SINGLES;
   $('spSmall').textContent = W.sp_small + (s.count ? ' · ' + (s.count === 1 ? W.sp_one : fill(W.sp_n, {n: many(s.count)})) : '');
@@ -558,7 +558,9 @@ def vault_row():
     import vault_page
     h = posts.home()
     if not h or not (h / posts.CONTENT_NAME).is_dir():
-        return None
+        # (v36 fix round) a brand-new Assistant: the card is still there (her section 13: both cards above the
+        # shoots), with nothing in it; its press makes the library (and the Assistant folder, as + New post kit does)
+        return {"photos": 0, "made": False, "pics": []}
     f = vault_page.card_facts()
     return {"photos": f["photos"], "made": f["made"], "pics": [cover_url(x, 1) for x in f["thumbs"][:ROW_PREVIEWS]]}
 

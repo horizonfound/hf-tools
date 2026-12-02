@@ -2723,6 +2723,21 @@ def _design_list(kit, designs, open_id=None, kind=CAROUSEL):
              "rev": d["rev"], "open": d["id"] == open_id, "set": done.get(d["id"], (None, None))[1]} for d in designs]
 
 
+def not_a_shoot(rec):
+    """(v36 fix round) Kits the shoot menu leaves out (section 13): Your library (the old My vault kit: nothing is
+    made in it since Dec 1; the older tests' switch keeps it) and the standing Single posts kit (each single post
+    is its own piece there, opened from the Single posts page)."""
+    if not isinstance(rec, dict):
+        return False
+    if rec.get("vault") is True and not os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS"):
+        return True
+    try:
+        import single_posts
+        return bool(single_posts.is_standing(rec))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
 def shoots_for_page(open_kit=None):
     """Every shoot that has a post kit, for the shoot menu: its folder name (which is how a page names it),
     the name they gave it, how many photos, how many designs."""
@@ -2742,6 +2757,8 @@ def shoots_for_page(open_kit=None):
             continue
         if kit_mod.is_single(rec):
             continue                    # a single post (v33: one video, no photos) is not a shoot to lay out
+        if not_a_shoot(rec):
+            continue
         out.append({"kit": k.name, "name": posts.shown_name(rec, k.name), "photos": len(arrange.sheet_rows(k)),
                     "designs": count_worked_on(k), "story_designs": count_worked_on(k, STORIES),
                     "open": open_kit is not None and k.name == open_kit.name})
@@ -2877,6 +2894,12 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
         except (Exception, SystemExit):  # noqa: BLE001
             own = None
         out["single_post"] = True       # the page: + Add photos opens the box for THIS single post; no other design to go to
+        try:
+            # (v36 fix round) the post's own name, for the line Let the Assistant choose gives with no note
+            mine = single_posts.own_post(single_posts.load_posts(kit)["posts"], "design", d["id"])
+            out["post_name"] = str((mine or {}).get("name") or "")
+        except (Exception, SystemExit):  # noqa: BLE001
+            out["post_name"] = ""
         if own is not None:
             out["photos"] = [x for x in out["photos"] if x.get("n") in own["photos"]]
             out["designs"] = [x for x in out["designs"] if x.get("id") == d["id"]]      # one single post, one design

@@ -2151,6 +2151,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path in ("/design.html", "/reel.html", "/talking.html") and self.vault_piece_to_library():
+            return                          # (v36 fix round) the old My vault's own pages lead to Your library too
         if path in ("/design.html", "/design-state", "/design-font-file", "/design-preview", "/design-queue",
                     "/design-logo"):  # v36 D
             # the carousel designer: every one of its requests is design.py's to answer
@@ -2523,6 +2525,31 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def vault_piece_to_library(self):
+        """(v36 fix round) The designers, the reel page and the talking page of the old My vault post kit: since v36
+        (section 13) nothing is made in Your library, so those pages lead there, as the vault's post kit page does
+        (to_library; the tests' switch keeps them for the older tests). A piece made in the vault before Dec 1 is a
+        single post now and still opens there (single_posts.vault_page_is_a_post). True when answered."""
+        try:
+            import arrange
+            import single_posts
+            query = urlsplit(self.path).query
+            name = (parse_qs(query).get("kit") or [""])[0]
+            kit = arrange.kit_by_name(name) if name else None
+            if kit is None or not to_library(kit):
+                return False
+            page = urlsplit(self.path).path[1:].split(".")[0]          # design | reel | talking
+            if single_posts.vault_page_is_a_post(kit, page, query):
+                return False                    # a piece of the old vault that is a single post now opens where it was
+        except Exception:  # noqa: BLE001
+            return False
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", "/library")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        return True
 
     def serve_kit_page(self, name):
         """The kit page, built from the kit's records and folders on every request (kit.build_page: Nicole's three

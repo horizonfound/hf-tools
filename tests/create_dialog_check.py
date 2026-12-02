@@ -635,8 +635,8 @@ def check_empty(c, w):
         c.click("#tiles .tl[data-make=reel]")
         c.wait_for("!document.getElementById('mk').hidden && document.getElementById('mkS').textContent.startsWith('Start with a shoot')", 15)   # (v36: the other line starts with 'Start' too)
         s = box_state(c)
-    case("no post kits yet: only + Build a new post kit (and, in Create a reel since v33, Just one video under it), and \"Start with a shoot: pick the folder with your finished photos.\"",
-         s["sub"] == "Start with a shoot: pick the folder with your finished photos." and not s["lab"] and not s["rows"] and not s["find"]
+    case("no post kits yet: only + Build a new post kit (and, in Create a reel since v33, Just one video under it), and \"Start something new.\" (v36 fix round)",
+         s["sub"] == "Start something new." and not s["lab"] and not s["rows"] and not s["find"]
          and len(s["top"]) == 2 and s["top"][0].startswith("+ Build a new post kit") and s["top"][1].startswith("▶ Just one video"), s)
 
 
