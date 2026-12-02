@@ -1286,9 +1286,9 @@ def v26_checks(kit):
     queue's names. Records only: an accent and an emoji in every name, no path in anything a page is given."""
     st = design.state_for_page(kit, kind="stories")
     A = st["design"]["id"]
-    check("v26: the page is given her four story templates first (then, since v27, her three collages and her seven grids: fourteen), each a layout a story may hold, My editing queue marked to be filled",
-          [t["id"] for t in st["starters"]][:4] == ["sg-delivered", "sg-queue", "sg-full", "sg-seamless"] and len(st["starters"]) == 14
-          and st["starters"][1].get("fill") == "queue" and no_path(st)[0], [t["id"] for t in st["starters"]])
+    check("v26 (as v36 has it): the page is given the four starter sets and the ten single stories, each a layout a story may hold, nothing marked to be filled from the queue",
+          [t["id"] for t in st["starters"]] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and [t["id"] for t in st["singles"]] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"]
+          and not any(t.get("fill") for t in st["starters"] + st["singles"]) and no_path(st)[0], [t["id"] for t in st["starters"]])
     first = design.design_path(kit, A, "stories").read_bytes()
     code, out = design.new_design(kit, state={"slides": 1, "bg": "#ffffff", "blocks": []}, token=token("n"), kind="stories")
     B = out.get("design", {}).get("id")
@@ -1398,9 +1398,9 @@ def v27_checks(kit):
     check("v27: Copy pressed on the carousel: only a time is noted with the design, and the chat's commands take it",
           code == 200 and {k: v for k, v in da.items() if k != "asked"} == json.loads(kept.decode("utf-8")) and design._ask_design(kit, kind="carousel")[0]["id"] == A, (code, out))
     sst = design.state_for_page(kit, kind="stories")
-    check("v27: the stories page is given fourteen layouts, her three collages between her four templates and her seven grids, each a layout a story may hold",
-          [t["id"] for t in sst["starters"]][4:7] == ["sg-mosaic", "sg-mood", "sg-overlap"] and len(sst["starters"]) == 14
-          and all(design.validate_state(t["template"], template=True, kind="stories")[0] == t["template"] for t in sst["starters"][4:7]) and no_path(sst)[0], [t["id"] for t in sst["starters"]])
+    check("v27 (as v36 has it): the stories page is given her three collages as the last three single stories, each a layout a story may hold",
+          [t["id"] for t in sst["singles"]][-3:] == ["sg-mosaic", "sg-mood", "sg-overlap"] and len(sst["starters"]) == 4
+          and all(design.validate_state(t["template"], template=True, kind="stories")[0] == t["template"] for t in sst["singles"][-3:]) and no_path(sst)[0], [t["id"] for t in sst["singles"]])
     app = tc.FILES_APP
     check("v27: Open folder's answers name this computer's file manager (File Explorer on a PC), never Finder on a PC",
           posting_queue.OPEN_WORDS["Carousel"].format(app=app) == f"Your Carousel folder is open in {app}." and (not WINDOWS or "Finder" not in posting_queue.OPEN_WORDS["Carousel"].format(app=app)))

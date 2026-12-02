@@ -152,7 +152,13 @@ label.hint{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-s
    is a little shorter: the slides' row stays one row with five brand colors saved. Its tooltip and its name for a
    screen reader still say what it is.) */
 @media(min-width:1024px) and (max-width:1179px){#g-view>.lbl{display:none}#view-size{width:44px}}
+/* (v36: Your logo sits beside Brand colors in the slides' row, so from 1024 to 1179 its word is left out too (its + carries
+   the name in its tooltip and for a screen reader), its small pictures are a little smaller, and every group of that row
+   has a little less room at its sides: the row stays one row with four brand colors saved) */
+@media(min-width:1024px) and (max-width:1179px){#g-logo>.lbl{display:none}#g-logo .lg-sw img{height:16px}#g-logo .lg-sw{min-width:20px;max-width:44px}#tools-main .group{padding:3px 4px}#brand-row .hint,#logo-row .hint{white-space:nowrap}}
 @media(max-width:1179px){.d-tools{gap:3px}.group{padding:3px 5px}.group .dz-name{width:180px}.group .tb.dz-strong{max-width:180px}.group .tx-words{width:180px}.group .fp-btn{min-width:140px;max-width:170px}.group input[type=range]{width:68px}#view-size{width:64px}.tb{padding:4px 6px}.sw{width:20px;height:20px}#g-brand .bc-row{gap:4px}#g-brand .bc-sw{width:20px;height:20px}}
+/* (v36: the 44 px slider meant for 1024 to 1179 was written before the 64 px rule above and never applied; it is said again here, after it) */
+@media(min-width:1024px) and (max-width:1179px){#view-size{width:44px}}
 
 .stage{position:sticky;top:0;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px 18px 16px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;box-shadow:0 -6px 0 0 var(--bg),var(--shadow),0 12px 20px -16px rgba(31,36,48,.45)}
 .stripwrap{position:relative;display:inline-block;vertical-align:top}

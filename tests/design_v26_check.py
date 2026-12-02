@@ -281,30 +281,30 @@ def check_v26_page(case, work):
          all("<button class='tb' id='undo' type='button' disabled>Undo</button><button class='tb' id='redo' type='button' disabled>Redo</button>" in p for p in (story, car)))
     # ---- her templates, in design.py's own table ----
     st = design.STORY_STARTERS
-    case("v26 page: her four templates first, then (since v27) her three collages, then her seven grids", [x["id"] for x in st][:4] == [t[0] for t in HERS_TEMPLATES]
-         and [x["id"] for x in st][-7:] == ["sg-1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12"] and len(st) == 14
-         and [x["name"] for x in st][:4] == [t[1] for t in HERS_TEMPLATES] and [x["name"] for x in st][-7:] == GRID_NAMES, [x["id"] for x in st])
-    for mine, (tid, name, slides, bg, frames, texts) in zip(st, HERS_TEMPLATES):
+    raw = {x["id"]: x for x in design._story_templates()}          # (v36: every set the Assistant knows, offered or not)
+    case("v26 page (as v36 has it): the starter sets are The full story, Collage story, Editorial borders, Sneak peek; Gallery delivered, Seamless swipe and My editing queue are no longer offered, and her grids are single stories",
+         [x["id"] for x in st] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and not any(x["id"] in ("sg-delivered", "sg-seamless", "sg-queue") for x in st)
+         and [x["name"] for x in design.KINDS["stories"]["singles"]][1:7] == GRID_NAMES[1:], [x["id"] for x in st])
+    case("v26 page (v36): Gallery delivered and Seamless swipe are still layouts a set made from them holds (they open as any set does)", "sg-delivered" in raw and "sg-seamless" in raw and "sg-queue" not in raw)
+    for (tid, name, slides, bg, frames, texts) in HERS_TEMPLATES:
+        if tid == "sg-queue":
+            continue                        # gone with v36; its fill code stays, unused (below)
+        mine = raw[tid]
         tp = mine["template"]
         fr = [b for b in tp["blocks"] if b.get("type") != "text"]
         tx = [b for b in tp["blocks"] if b.get("type") == "text"]
         case(f"v26 page: {name}: {slides} stor{'ies' if slides != 1 else 'y'} on her background, her {len(frames)} frames in her order, all empty",
              tp["slides"] == slides and tp["bg"] == bg and [(_r(b["x"]), _r(b["y"]), _r(b["w"]), _r(b["h"])) for b in fr] == [tuple(_r(v) for v in f) for f in frames]
              and all(b["n"] is None for b in fr) and [b["slot"] for b in fr] == list(range(1, len(fr) + 1)), [(b["x"], b["y"], b["w"], b["h"]) for b in fr][:3])
-        want = [dict(ST_DEFAULT, **dict(more, text=words, x=x, y=y, w=w)) for x, y, w, words, more in texts]
+        # (v36: her sets carry no placeholder words any more; the words on a story are the photographer's alone)
         got = [{k: b[k] for k in list(ST_DEFAULT) + ["text", "x", "y", "w"]} for b in tx]
-        case(f"v26 page: {name}: her {len(texts)} text boxes, with her placeholder words, sizes and looks", got == want, got[:2])
+        case(f"v26 page (as v36 has it): {name}: no placeholder words come with it (her {len(texts)} text boxes of v26 are gone)", got == [], got[:2])
         case(f"v26 page: {name}: every text box is ordinary text of a story (a font name, a size, a look), after the frames",
              all(b["type"] == "text" and design.font_ok(b["font"]) and b["h"] >= 1 for b in tx) and tp["blocks"] == fr + tx)
-    q = next((x for x in st if x["id"] == "sg-queue"), None)
-    if not case("v26 page: My editing queue is the second layout, and says it is filled from the queue", q is not None and q is st[1] and q.get("fill") == "queue" and isinstance(q.get("list"), int), q and q.get("fill")):
-        return
-    case("v26 page: My editing queue holds no photo, is one story, and names the text box its list goes in",
-         not [b for b in q["template"]["blocks"] if b.get("type") != "text"] and q["template"]["slides"] == 1
-         and [b["text"] for b in q["template"]["blocks"] if b["id"] == q["list"]] == [HERS["queue_place"]], q.get("list"))
-    case("v26 page: no other layout asks to be filled from anywhere", all("fill" not in x and "list" not in x for x in st if x is not q))
-    st = st[:4] + st[-7:]           # the collages are v27's (tests/design_v27_check.py); the rest of this part is about her four and her grids
-    seam = next(x for x in st if x["id"] == "sg-seamless")["template"]["blocks"][0]
+    case("v26 page (v36): My editing queue is no longer a layout; no layout asks to be filled from anywhere; the queue's names code stays, unused",
+         all("fill" not in x and "list" not in x for x in st + design.KINDS["stories"]["singles"]) and callable(design.queue_names))
+    st = [raw[t[0]] for t in HERS_TEMPLATES if t[0] != "sg-queue"] + [x for x in design.KINDS["stories"]["singles"] if x["id"] in ("sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12")]
+    seam = raw["sg-seamless"]["template"]["blocks"][0]
     case("v26 page: Seamless swipe: one photo across the first three stories", seam["x"] == 0 and seam["w"] == 3 * W and seam["h"] == H)
     case("v26 page: every one of them is a layout a story may hold (checked like any design)", all(design.validate_state(x["template"], template=True, kind="stories")[0] == x["template"] for x in st))
     case("v26 page: the carousel's starters and single slides are as they were (eleven and eight, none of a story's)",
@@ -376,9 +376,9 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
         if not case("v26 server: the first visit to the stories answers", code == 200 and st and st.get("ok") is True, (code, st and st.get("words"))):
             return
         A, STAMP = st["design"]["id"], st["stamp"]
-        case("v26 server: the page is given her four templates first, then her seven grids last (the three collages between them are v27's)",
-             [x["id"] for x in st["starters"]][:4] == [t[0] for t in HERS_TEMPLATES] and len(st["starters"]) == 14 and [x["id"] for x in st["starters"]][-7:] == ["sg-1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12"])
-        case("v26 server: My editing queue says it is filled from the queue, and which text box", st["starters"][1].get("fill") == "queue" and isinstance(st["starters"][1].get("list"), int))
+        case("v26 server (as v36 has it): the page is given the four starter sets and the ten single stories",
+             [x["id"] for x in st["starters"]] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and [x["id"] for x in st["singles"]] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"], [x["id"] for x in st["starters"]])
+        case("v26 server (v36): nothing given to the page asks to be filled from the queue", not any(x.get("fill") for x in st["starters"] + st["singles"]))
         case("v26 server: the set comes with its note for the assistant, empty to start with", st["design"].get("ask") == "")
         code, cst = J(get_json(P, f"/design-state?kit={KQ}"))
         case("v26 server: a carousel's design has its own (empty) note since v27, and its starters are the carousel's", cst["design"].get("ask") == "" and not any(x["id"].startswith("sg-") for x in cst["starters"]))
@@ -525,11 +525,13 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
         code, _, raw = ask(P, "GET", "/design-queue")
         case("v26 server: ... and answers again once it can", code == 200 and json.loads(raw)["count"] == 4)
         queue_file(studio, [f"Shoot {i}" for i in range(1, 15)])
-        qstate = json.loads(json.dumps(st["starters"][1]["template"]))
-        next(b for b in qstate["blocks"] if b["id"] == st["starters"][1]["list"])["text"] = "\n".join(f"{i}   Shoot {i}" for i in range(1, 13)) + "\n+ 2 more"
+        # (v36: My editing queue is no longer a layout; a list typed into any story's text box is ordinary text all the same)
+        qstate = json.loads(json.dumps(next(x for x in st["starters"] if x["id"] == "sg-full")["template"]))
+        qstate["blocks"] = qstate["blocks"] + [dict(ST_DEFAULT, id=901, type="text", text="Your words here", x=90, y=200, w=900, h=120),
+                                               dict(ST_DEFAULT, id=902, type="text", text="\n".join(f"{i}   Shoot {i}" for i in range(1, 13)) + "\n+ 2 more", x=90, y=400, w=900, h=900)]
         code, out = J(post(P, "/design-template", {"kit": kit_name, "kind": "stories", "token": "v26queuetpl001", "name": "My queue look", "state": qstate}))
-        case("v26 server: a filled-in My editing queue is ordinary text: Save as template takes it, words and all",
-             code == 200 and out.get("ok") and [b["text"] for b in out["template"]["template"]["blocks"]][1].endswith("+ 2 more"), (code, out and out.get("words")))
+        case("v26 server: a list of shoots typed into a story is ordinary text: Save as template takes it, words and all",
+             code == 200 and out.get("ok") and [b["text"] for b in out["template"]["template"]["blocks"] if b.get("type") == "text"][1].endswith("+ 2 more"), (code, out and out.get("words")))
 
         # ---------- the chat's side: story-note and story-fill ----------
         code, outn = run(env, "design.py", "story-note", kit_name, "--design", A)
@@ -584,7 +586,7 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
         code, o = run(env, "design.py", "story-fill", kit_name, "--photos", "2,4,6", "--design", C)
         case("v26 server: story-fill twice on a set that had no frames: the second run is SAME (not a refusal), and the set is byte for byte as the first left it",
              code == 0 and "SAME:" in o and (sdesigns / f"{C}.json").read_bytes() == cbytes, (code, o[-300:]))
-        seam = json.loads(json.dumps(next(x for x in st["starters"] if x["id"] == "sg-seamless")["template"]))
+        seam = json.loads(json.dumps(next(x for x in design._story_templates() if x["id"] == "sg-seamless")["template"]))     # (v36: no longer offered in the window; still a layout)
         code, out = J(post(P, "/design-new", {"kit": kit_name, "kind": "stories", "token": "v26newset00004", "stamp": STAMP, "state": seam}))
         SM = out and out.get("design", {}).get("id")
         case("v26 server: (a set made from Seamless swipe: five empty frames)", code == 200 and SM and len([b for b in out["design"]["state"]["blocks"] if b.get("type") != "text"]) == 5, (code, out and out.get("words")))
@@ -755,6 +757,18 @@ def check_v26_browser(case, work, port, make_kit, Server, post, get_json, run):
                 if wait:
                     c.wait_for("document.getElementById('gallery').hidden", 8)
 
+            def add_layout(tid, fill=True):
+                # (v36: Gallery delivered and Seamless swipe are no longer in the window; a set made from them still holds
+                # its layout, so here it is added the way the window's Add does, through the page's own plan)
+                import design as _design
+                tpl = next(x for x in _design._story_templates() if x["id"] == tid)["template"]
+                if gallery_open():
+                    c.click("#gallery-close")
+                    c.wait_for("document.getElementById('gallery').hidden", 5)
+                c.js("(function(T){ var P = window.DesignPlan, M = window.DesignModel, D = window.Designer; "
+                     "var r = P.addStories(D.st, M.tidy(P.fromTemplate(T, false)), {fill: %s, photos: D.S.photos, carousel: D.S.carousel, at: null}); "
+                     "if (r.why) throw new Error(r.why); D.setState(r.st, {sel: null, adjust: false}); })(%s)" % ("true" if fill else "false", json.dumps(tpl)))
+
             def fonts_in(seconds=25):
                 """The words' fonts have arrived (or given up) and every text box is as tall as its lines: only then is
                 a layout with words in it what it will stay."""
@@ -785,20 +799,18 @@ def check_v26_browser(case, work, port, make_kit, Server, post, get_json, run):
             case("v26 browser: her intro ends by saying how to hide the bands", words["lede"].endswith(HERS["lede_end"]), words["lede"][-80:])
             names = Jx("Array.from(document.querySelectorAll('#gallery-starters .dz-cap b')).map(function(x){ return x.textContent; })")
             subs = Jx("Array.from(document.querySelectorAll('#gallery-starters .dz-cap small')).map(function(x){ return x.textContent; })")
-            case("v26 browser: the Add stories window: her four templates first, in her order, then her seven grids last (her three v27 collages between: tests/design_v27_check.py)",
-                 names[:4] == ["Gallery delivered", "My editing queue", "The full story", "Seamless swipe"] and names[-7:] == GRID_NAMES and len(names) == 14, names)
-            case("v26 browser: ... each says how many stories and photos it has", subs[:4] == ["4 stories · 7 photos", "1 story · 0 photos", "10 stories · 18 photos", "6 stories · 5 photos"], subs[:4])
-            # ---- Gallery delivered ----
-            add("starters", 1)
+            case("v26 browser (as v36 has it): the Add stories window's Starter templates: The full story, Collage story, Sneak peek (Gallery delivered, My editing queue and Seamless swipe are gone from it)",
+                 names == ["The full story", "Collage story", "Sneak peek"], names)
+            case("v26 browser: ... each says how many stories and photos it has", subs == ["10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], subs)
+            # ---- Gallery delivered (v36: still a layout; added through the page's own plan, as the window's Add does) ----
+            add_layout("sg-delivered")
             fonts_in()
             s1 = st()
             f1, t1 = frames(s1), texts(s1)
             case("v26 browser: Gallery delivered added to an empty set: four stories, her seven frames, each with a photo of this shoot (none twice)",
                  s1["slides"] == 4 and [(b["x"], b["y"], b["w"], b["h"]) for b in f1] == [tuple(f) for f in HERS_TEMPLATES[0][4]] and all(b["n"] for b in f1) and len({b["n"] for b in f1}) == 7, s1["slides"])
-            case("v26 browser: ... her five lines of placeholder words, each on its own story",
-                 [b["text"] for b in t1] == [t[3] for t in HERS_TEMPLATES[0][5]] and [int((b["x"] + b["w"] / 2) // W) for b in t1] == [0, 0, 1, 2, 3], [b["text"] for b in t1])
-            case("v26 browser: ... the words are ordinary story text: they can be picked and changed like any text box",
-                 all(b["font"] == "Figtree" and b["look"] == "box" for b in t1) and c.count("#strip .blk.words") + c.count("#strip .blk") >= 12)
+            case("v26 browser (as v36 has it): ... no placeholder words come with it (her five lines of v26 are gone); every frame is drawn on the strip",
+                 t1 == [] and c.count("#strip .blk") >= 7, [b["text"] for b in t1])
             case("v26 browser: the set saves itself as always", settled())
             # ---- the x on each story's label ----
             lab = Jx("Array.from(document.querySelectorAll('#labels .lab')).map(function(s){ var x = s.querySelector('.labx'); return [s.querySelector('.slab').textContent, !!x && !x.hidden, x && x.title, x && x.getAttribute('aria-label')]; })")       # (v27: the label is a grip in a .lab with + and x)
@@ -967,45 +979,27 @@ def check_v26_browser(case, work, port, make_kit, Server, post, get_json, run):
             c.key("Enter")
             c.wait_for("Designer.save.idle() && document.getElementById('d-status').textContent === 'Saved'", 10)
             case("v26 browser: a set is renamed in its box, like a carousel's design", disk(A)["name"] == "Sneak peek set" and disk(A)["state"] == sF, disk(A)["name"])
-            # ---- My editing queue ----
-            add("starters", 2)
-            fonts_in()
-            sQ = st()
-            new = [b for b in sQ["blocks"] if b["x"] >= 4 * W]
-            rows = new[1]["text"].split("\n") if len(new) == 3 else []
-            case("v26 browser: My editing queue added: one more story, no photo on it, three text boxes; the stories before it untouched",
-                 sQ["slides"] == 5 and len(new) == 3 and all(b.get("type") == "text" for b in new) and [b for b in sQ["blocks"] if b["x"] < 4 * W] == sF["blocks"], sQ["slides"])
-            case("v26 browser: ... her title and her closing line, as written", len(new) == 3 and new[0]["text"] == HERS["queue_title"] and new[2]["text"] == HERS["queue_closing"])
-            case("v26 browser: ... the list is the editing queue in its order, as the shoots are named: twelve, then \"+ 2 more\"",
-                 rows == ["1   <img src=x onerror=window.__pwn=1>"] + [f"{i}   Shoot {i}" for i in range(2, 13)] + ["+ 2 more"], rows)
-            case("v26 browser: ... a shoot's name is on the page as text only (nothing in it ran)", c.js("window.__pwn === undefined") and "<img src=x" in c.js("document.getElementById('strip').textContent"))
-            case("v26 browser: ... centered, plain, in her sizes, and the list's box is as tall as its lines", len(new) == 3 and [(b["size"], b["look"], b["al"]) for b in new] == [(60, "plain", "center"), (40, "plain", "center"), (34, "plain", "center")]
-                 and new[2]["italic"] is True and new[1]["h"] >= 13 * 40 * 1.7 - 1, [(b["size"], b["h"]) for b in new])
-            case("v26 browser: ... saved like any change", settled())
-            good = (studio / "queue.json").read_bytes()
-            (studio / "queue.json").write_text("{broken", encoding="utf-8")
-            add("starters", 2, wait=False)
-            c.wait_for("document.getElementById('gallery-line').textContent !== ''", 8)
-            case("v26 browser: when the editing queue can't be read: her line, in the window, which stays open; nothing is added",
-                 c.text("#gallery-line") == HERS["queue_cant"] and gallery_open() and st() == sQ, c.text("#gallery-line"))
-            queue_file(studio, [])
-            add("starters", 2)
-            fonts_in()
-            sE = st()
-            case("v26 browser: with nothing in the editing queue the list says her line", sE["slides"] == 6 and [b["text"] for b in sE["blocks"] if b["x"] >= 5 * W][1] == HERS["queue_empty"])
-            (studio / "queue.json").write_bytes(good)
-            # ---- Seamless swipe, The full story ----
-            add("starters", 4)
+            # ---- My editing queue (v36: no longer in the window; the fill it needed is unreachable from the page) ----
+            if not gallery_open():
+                c.click("#new-design")
+                c.wait_for("!document.getElementById('gallery').hidden", 5)
+            every = Jx("Array.from(document.querySelectorAll('#gallery .dz-cap b')).map(function(x){ return x.textContent; })")
+            case("v26 browser (v36): My editing queue is offered nowhere in the window, and the page's fill code for it is still there, unused",
+                 "My editing queue" not in every and c.js("typeof DesignPlan.fillQueue === 'function'"), every)
+            c.click("#gallery-close")
+            c.wait_for("document.getElementById('gallery').hidden", 5)
+            # ---- Seamless swipe (through the plan, as above), The full story (the window's first starter set) ----
+            add_layout("sg-seamless")
             sS = st()
-            wide = [b for b in sS["blocks"] if b["x"] >= 6 * W and b.get("type") != "text"]
+            wide = [b for b in sS["blocks"] if b["x"] >= 4 * W and b.get("type") != "text"]
             case("v26 browser: Seamless swipe added: six more stories, and one photo lies across the first three of them",
-                 sS["slides"] == 12 and len(wide) == 5 and wide[0]["x"] == 6 * W and wide[0]["w"] == 3 * W and wide[0]["h"] == H and wide[0]["n"], (sS["slides"], wide[:1]))
-            add("starters", 3)
+                 sS["slides"] == 10 and len(wide) == 5 and wide[0]["x"] == 4 * W and wide[0]["w"] == 3 * W and wide[0]["h"] == H and wide[0]["n"], (sS["slides"], wide[:1]))
+            add("starters", 1)
             fonts_in()
             sL = st()
-            case("v26 browser: The full story added: ten more stories, eighteen frames and her two lines of placeholder words",
-                 sL["slides"] == 22 and len([b for b in sL["blocks"] if b["x"] >= 12 * W and b.get("type") != "text"]) == 18
-                 and [b["text"] for b in sL["blocks"] if b["x"] >= 12 * W and b.get("type") == "text"] == ["Your words here", "Your words here"], sL["slides"])
+            case("v26 browser: The full story added: ten more stories, eighteen frames, and (v36) no placeholder words",
+                 sL["slides"] == 20 and len([b for b in sL["blocks"] if b["x"] >= 10 * W and b.get("type") != "text"]) == 18
+                 and [b["text"] for b in sL["blocks"] if b["x"] >= 10 * W and b.get("type") == "text"] == [], sL["slides"])
             case("v26 browser: one Undo takes a whole template back; Redo puts it back", (c.click("#undo"), st() == sS)[1] and (c.click("#redo"), st() == sL)[1])
             case("v26 browser: settled", settled())
             # ---- the stories stay in view while the photos scroll ----

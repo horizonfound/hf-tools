@@ -250,8 +250,8 @@ def check_v22_page(case, work):
         case(f"v22: single slide \"{name}\": one slide on {bg}, her {len(fr)} frames exactly, empty, no words", ok, t and (t["template"]["bg"], frames_of(t["template"])))
     for sid, name in REMOVED:
         case(f"v22: \"{name}\" is no longer a starter template (hers)", sid not in by and name not in [t["name"] for t in st])
-    case("v22: stories have no single slides of their own (their layouts are that), and their seven layouts are as they were (after her four v26 templates and her three v27 collages)",
-         design.KINDS["stories"]["singles"] == [] and len(design.STORY_STARTERS) == 14 and [x["id"] for x in design.STORY_STARTERS[-7:]] == ["sg-1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12"] and design.KINDS["carousel"]["singles"] is sg)
+    case("v22 (as v36 has it): stories have single stories of their own now (her six grids among them), four starter sets, and the carousel's single slides are the carousel's",
+         [x["id"] for x in design.KINDS["stories"]["singles"]] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"] and [x["id"] for x in design.STORY_STARTERS] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and design.KINDS["carousel"]["singles"] is sg)
     got = her_numbers()
     if got is None:
         print("SKIP  v22: her page is not beside the project, so this file's tables were not checked against it", flush=True)
@@ -332,7 +332,7 @@ def check_v22_server(case, work, port, make_kit, Server, post, get_json, ask):
         case("v22 server: none of the five she removed is among them", not ({t["name"] for t in S["starters"] + S["singles"]} & {n for _, n in REMOVED if n not in ("Side by side",)} - set())
              and not ({t["id"] for t in S["starters"]} & {i for i, _ in REMOVED}))
         code, SS = get_json(P, f"/design-state?kit={KQ}&kind=stories")
-        case("v22 server: stories are given no single slides, and their seven layouts as before (after her four v26 templates and her three v27 collages)", code == 200 and SS.get("singles") == [] and len(SS["starters"]) == 14, SS.get("singles"))
+        case("v22 server (as v36 has it): stories are given their ten single stories and four starter sets", code == 200 and len(SS.get("singles", [])) == 10 and len(SS["starters"]) == 4, (len(SS.get("singles", [])), len(SS["starters"])))
         # ---- a design made from a starter she removed ----
         code, out = post(P, "/design-new", {"kit": kit_name, "token": "v22filmstrip001", "stamp": S["stamp"], "state": FILM, "name": "From Film strip"})
         did = out and out.get("design", {}).get("id")
@@ -1041,8 +1041,8 @@ def check_v22_browser(case, work, port, make_kit, Server, post, get_json):
                                  "secs: Array.from(document.querySelectorAll('#gallery .dz-sec')).map(function(x){ return x.textContent; }), singles: !!document.getElementById('gallery-singles'), "
                                  "use: Array.from(new Set(Array.from(document.querySelectorAll('#gallery .dz-use')).map(function(x){ return x.textContent; }))), "
                                  "n: document.querySelectorAll('#gallery-starters .dz-card').length})"))
-            case("v22 browser: the stories designer has no \"+ Add slides\" and no single slides: its window is \"Add stories\" with its three sections and its layouts (her four v26 templates, her three v27 collages, then her seven grids)",
-                 g == {"add": False, "h": "Add stories", "secs": ["Start with", "Your templates", "Layouts"], "singles": False, "use": ["Add"], "n": 14}, g)
+            case("v22 browser (as v36 has it): the stories designer has no \"+ Add slides\"; its window is \"Add stories\" laid out like the carousel's: four sections, Single stories among them, three starter sets drawn under Starter templates",
+                 g == {"add": False, "h": "Add stories", "secs": ["Start with", "Single stories", "Your templates", "Starter templates"], "singles": True, "use": ["Add"], "n": 3}, g)
             case("v22 browser: nothing went wrong on the stories page", not c2.page_errors(), c2.page_errors())
     finally:
         srv.stop()

@@ -206,8 +206,8 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                          m0["tray"]["top"] + m0["tray"]["h"] <= m0["savebar"]["top"] and m0["thumbs"]["top"] < m0["savebar"]["top"], (m0["tray"], m0["savebar"]))
                     tops[size] = m0["strip"]["top"]
                 order = J(c, "Array.prototype.map.call(document.querySelectorAll('#tools-main > .group'), function(g){ return g.id; })")
-                case(f"{tag}: the slides' row runs Slides, Background, Brand colors, + Add text, Size, Snap into line, Undo",
-                     order == ["g-slides", "g-bg", "g-brand", "g-text", "g-view", "g-snap", "g-undo"], order)
+                case(f"{tag}: the slides' row runs Slides, Background, Brand colors, Your logo (v36), + Add text, Size, Snap into line, Undo",
+                     order == ["g-slides", "g-bg", "g-brand", "g-logo", "g-text", "g-view", "g-snap", "g-undo"], order)
                 order1 = J(c, "Array.prototype.map.call(document.querySelectorAll('#tools-designs > .group'), function(g){ return g.id; })")
                 case(f"{tag}: the design's row runs Shoot, Design (name, status, My designs, Duplicate design), + Add slides, + New design and Save as template; Fill empty frames is not in it",
                      order1 == ["g-shoot", "g-design", "g-new"] and J(c, "Array.prototype.map.call(document.querySelectorAll('#g-new > button'), function(b){ return b.id; })") == ["add-slides", "new-design", "save-template"]
@@ -268,7 +268,8 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                 m0 = measure(c)
                 c.screenshot(f"layout-{tag}-none.png")
                 case(f"{tag}: no sideways scroll of the page", m0["scrollW"] <= w, m0["scrollW"])
-                case(f"{tag}: the strip starts no lower than it did (under {620 if w < 500 else 420} px with nothing selected)", m0["strip"]["top"] <= (620 if w < 500 else 420), m0["strip"]["top"])
+                # (v36: Your logo is one more group; at phone width it is one more row of tools, so the strip starts about 60 px lower there)
+                case(f"{tag}: the strip starts no lower than it did (under {685 if w < 500 else 420} px with nothing selected)", m0["strip"]["top"] <= (685 if w < 500 else 420), m0["strip"]["top"])
                 c.js("Designer.select(1)")
                 m1 = measure(c)
                 c.screenshot(f"layout-{tag}-photo.png")
@@ -417,8 +418,11 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                     post(P, "/design-brand", {"add": col})
                 open_page(c, D)
                 mk = measure(c)
-                case(f"{k} saved brand colors at 1024 px: the slides' row is still one row, Undo in it, and the strip where it was with none (four made Undo a row of its own, the strip 38 px lower)",
-                     mk["rows2"] == 1 and mk["undo"]["top"] == base["undo"]["top"] and mk["strip"]["top"] == base["strip"]["top"], (mk["rows2"], mk["undo"], mk["strip"]["top"], base["strip"]["top"]))
+                # (v36: Your logo sits in the slides' row too, so from 1024 to 1179 the Brand colors group has less room: four or
+                # five saved colors wrap under the first inside the group, as its own rule says; Undo stays in the row, and the
+                # strip moves down by those swatch lines only, never by a row of tools)
+                case(f"{k} saved brand colors at 1024 px: the slides' row is still one row, Undo in it, and the strip at most two swatch lines lower than with none (four made Undo a row of its own, the strip 38 px lower)",
+                     mk["rows2"] == 1 and mk["undo"]["top"] == base["undo"]["top"] and base["strip"]["top"] <= mk["strip"]["top"] <= base["strip"]["top"] + 48, (mk["rows2"], mk["undo"], mk["strip"]["top"], base["strip"]["top"]))
                 c.js("Designer.select(null)")
                 c.click("#slides-minus")
                 hit = J(c, "(function(){ var u = document.getElementById('undo').getBoundingClientRect(); var e = document.elementFromPoint(u.left + u.width / 2, u.top + u.height / 2); return [e ? e.id : null, document.getElementById('slides-line').textContent.slice(0, 7)]; })()")

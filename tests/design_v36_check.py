@@ -229,8 +229,9 @@ def part_rules(port):
             code, out = design.change_logo(add=data_url(png_bytes(50 + i, 40)), w=50 + i, h=40)
             ids.append(out["logos"][-1]["id"])
         case("six logos fit, each with a name of its own", code == 200 and len(set(ids)) == 6 and len(design.load_logos()) == 6)
-        prev = json.loads((studio / "brand.prev.json").read_text())
-        case("the version before is kept beside it (brand.prev.json holds the five before the sixth)", [x["id"] for x in prev["logos"]] == ids[:5])
+        prevf = studio / "brand.prev.json"
+        prev = json.loads(prevf.read_text()) if prevf.is_file() else {}
+        case("the version before is kept beside it (brand.prev.json holds the five before the sixth)", [x["id"] for x in prev.get("logos", [])] == ids[:5], prev.get("logos"))
         code, out = design.change_logo(add=data_url(raw), w=400, h=300)
         case("a seventh is refused with her line, nothing written", code == 409 and out["words"] == design.LOGO_FULL and len(list(design.LOGOS.iterdir())) == 6, (code, out))
         code, out = design.change_logo(remove=ids[2])
@@ -238,18 +239,18 @@ def part_rules(port):
         case("x: the logo is off the list, its file stays, its entry is under logos_removed with the day",
              code == 200 and [x["id"] for x in out["logos"]] == [i for i in ids if i != ids[2]] and (design.LOGOS / (ids[2] + ".png")).is_file()
              and [x["id"] for x in d["logos_removed"]] == [ids[2]] and "removed" in d["logos_removed"][0], (code, out, d.get("logos_removed")))
-        was = design.BRAND.read_bytes()
+        was = (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns)
         code, out = design.change_logo(remove=ids[2])
-        case("x again on the same logo: nothing is written", code == 200 and design.BRAND.read_bytes() == was)
+        case("x again on the same logo: nothing is written", code == 200 and (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns) == was)
         code, out = design.change_logo(back=ids[2])
         d = json.loads(design.BRAND.read_text())
         case("Put it back: it is listed again (last), logos_removed no longer holds it, and nothing says \"removed\" on it",
              code == 200 and [x["id"] for x in out["logos"]][-1] == ids[2] and d["logos_removed"] == [] and "removed" not in d["logos"][-1], (code, d))
-        was = design.BRAND.read_bytes()
+        was = (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns)
         code, out = design.change_logo(back=ids[2])
-        case("Put it back again: nothing is written", code == 200 and design.BRAND.read_bytes() == was)
+        case("Put it back again: nothing is written", code == 200 and (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns) == was)
         code, out = design.change_logo(remove="lg000000000000")
-        case("x on a logo that was never there: nothing is written", code == 200 and design.BRAND.read_bytes() == was)
+        case("x on a logo that was never there: nothing is written", code == 200 and (design.BRAND.read_bytes(), os.stat(design.BRAND).st_mtime_ns) == was)
         code, out = design.change_logo(remove="../etc/passwd")
         case("a remove with no proper id is refused", code == 400)
         code, out = design.change_logo()
@@ -606,6 +607,7 @@ def part_page(a):
             c.wait_for("!document.getElementById('save-slides').disabled", 20)
             c.click("#save-slides")
             new = wait(lambda: sorted(set(os.listdir(carousel)) - had) if carousel.is_dir() and set(os.listdir(carousel)) - had else None, 90)
+            c.wait_for("document.getElementById('save-line').textContent.indexOf('Saved') === 0", 60)     # the file lands a moment before the line says so
             line = c.text("#save-line")
             case("Save slides saves the one slide with the logo on it", bool(new) and len(new) == 1 and line.startswith("Saved"), (new, line))
             if Image is None:

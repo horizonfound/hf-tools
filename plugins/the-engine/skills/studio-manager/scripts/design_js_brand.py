@@ -256,7 +256,7 @@ DESIGN_BRAND_JS = r"""
   // the logo on the strip: drawn whole inside its box, never cropped, its see-through parts kept
   D.blockTypes.logo = {
     minW: 20, minH: 20,
-    make: function(){ var n = el('div', 'blk logo'), im = el('img'); im.alt = ''; im.draggable = false; n.appendChild(im); return n; },
+    make: function(){ var n = el('div', 'blk logo'), im = el('img'); im.alt = ''; n.appendChild(im); return n; },     // (.blk img: no pointer events, no browser drag, in the page's styles)
     draw: function(node, b){
       var im = node.querySelector('img'), u = '/design-logo?id=' + encodeURIComponent(b.logo);
       if (im.getAttribute('src') !== u) im.setAttribute('src', u);

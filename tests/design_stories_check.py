@@ -51,14 +51,14 @@ HERS = {
     "topBand": "Instagram\\'s name and buttons", "bottomBand": "Instagram\\'s reply bar",
     "gallery": "Add stories", "subEmpty": "Pick how your first story starts. You can add more any time.",
     "subMore": "Pick what to add. It goes after your last story, and nothing you made is replaced.",
-    "secs": ["Start with", "Your templates", "Layouts"], "use": "Add",
+    "secs": ["Start with", "Single stories", "Your templates", "Starter templates"], "use": "Add",      # (v36: laid out like the carousel's)
     "blank": "Blank story", "blankSub": "An empty white story", "onePer": "One photo per story",
     "reply": "Send message", "ago": "2h", "back": "Back to the post kit", "nav": ["Carousel", "Stories"],
 }
 FONTS = [("Figtree", "Classic"), ("Archivo Narrow", "Modern"), ("Yellowtail", "Neon"), ("Courier Prime", "Typewriter"),
          ("Anton", "Strong"), ("DM Serif Display", "Editor"), ("Bebas Neue", "Poster"), ("Playfair Display", "Elegant"),
          ("Fredoka", "Bubble"), ("Caveat", "Handwritten"), ("Lora", "Literature")]
-GRIDS = [("One photo", 1, 1), ("Two up", 1, 2), ("Three strips", 1, 3), ("Four", 2, 2), ("Six", 2, 3), ("Nine", 3, 3), ("Twelve", 3, 4)]
+GRIDS = [("Two up", 1, 2), ("Three strips", 1, 3), ("Four", 2, 2), ("Six", 2, 3), ("Nine", 3, 3), ("Twelve", 3, 4)]      # (v36: "One photo" is gone; One photo per story does that)
 # decision 20: her "slide" words in stories mode, said as "story" (the screen must not name a slide that isn't there)
 STORY_CHANGED = {"Center on slide": "Center on story", "One fewer slide": "One fewer story", "One more slide": "One more story",
                  "How big the slides look": "How big the stories look"}
@@ -197,8 +197,8 @@ def check_stories_page(case, work):
     for k in ("add", "remove", "removeTitle", "look", "plain", "box", "neon", "boxColor", "topBand", "bottomBand", "gallery", "subEmpty", "subMore",
               "use", "blank", "blankSub", "onePer", "reply", "ago", "fill"):
         case(f"page scripts: her words: {HERS[k][:70]}", ("'" + HERS[k] + "'") in allsrc or HERS[k] in allsrc or (k in ("remove", "removeTitle") and HERS[k] in storied), HERS[k])
-    case("page scripts: her three section names in Add stories: Start with, Your templates, Layouts",
-         "secFresh: 'Start with'" in allsrc and "secMine: 'Your templates'" in allsrc and "secStarters: 'Layouts'" in allsrc)
+    case("page scripts: her four section names in Add stories (v36): Start with, Single stories, Your templates, Starter templates",
+         "secFresh: 'Start with'" in allsrc and "secMine: 'Your templates'" in allsrc and "secStarters: 'Starter templates'" in allsrc and "secSingles: 'Single stories'" in allsrc)
     case("page scripts: the preview's top bar and reply bar (♡ and ➤, her marks)", "'♡'" in allsrc and "'➤'" in allsrc and "'×'" in allsrc)
     case("page scripts: never her own handle anywhere", "nicolelhill" not in allsrc + story)
     # ---- the carousel page is as it was ----
@@ -219,15 +219,16 @@ def check_stories_page(case, work):
          and [g["name"] for g in ff["groups"][1:]] == ["Serif", "Sans", "Script"] and [g["name"] for g in design.fonts_for_page()["groups"]] == ["Serif", "Sans", "Script"]
          and ff["default"] == "Figtree" and design.fonts_for_page()["default"] == "Playfair Display")
     # (her four templates of v26 and her three collages of v27 come first; design_v26_check.py and design_v27_check.py hold those. Her seven grids follow them.)
-    st = design.STORY_STARTERS[-7:]
-    ok = [x["name"] for x in st] == [g[0] for g in GRIDS] and len(design.STORY_STARTERS) == 14
+    # (v36: her grids are Single stories now, one story each, in the window's second section; the starter sets are four)
+    st = [x for x in design.KINDS["stories"]["singles"] if x["id"] in ("sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12")]
+    ok = [x["name"] for x in st] == [g[0] for g in GRIDS] and len(design.STORY_STARTERS) == 4
     for x, (_, cols, rows) in zip(st, GRIDS):
         fr = x["template"]["blocks"]
         right = max(b["x"] + b["w"] for b in fr)
         bottom = max(b["y"] + b["h"] for b in fr)
         gaps = sorted({round(b2["x"] - (b1["x"] + b1["w"]), 6) for b1 in fr for b2 in fr if b2["y"] == b1["y"] and b2["x"] > b1["x"] and abs(b2["x"] - (b1["x"] + b1["w"]) - 12) < 1})
         ok = ok and len(fr) == cols * rows and x["template"]["slides"] == 1 and x["template"]["bg"] == "#ffffff" and right == SW and bottom == SH and all(b["n"] is None for b in fr) and (cols == 1 or gaps == [12])
-    case("her seven layouts: One photo, Two up, Three strips, Four, Six, Nine, Twelve; edge to edge, 12 px apart, white, empty frames", ok, [(x["name"], len(x["template"]["blocks"])) for x in st])
+    case("her six grids (v36): Two up, Three strips, Four, Six, Nine, Twelve; edge to edge, 12 px apart, white, empty frames", ok, [(x["name"], len(x["template"]["blocks"])) for x in st])
     # ---- the rule scripts by themselves ----
     js = work / "stories-rules.js"
     js.write_text("var MODEL_SRC = " + json.dumps(src["DESIGN_MODEL_JS"]) + ";\nvar PLAN_SRC = " + json.dumps(src["DESIGN_PLAN_JS"]) + ";\nvar TYPE_SRC = "
@@ -327,7 +328,8 @@ def check_stories_server(case, work, port, make_kit, Server, post, get_json, ask
              d["state"] == {"slides": 1, "bg": "#ffffff", "blocks": []} and d["name"] == "Fake beach stories" and (sdesigns / f"{DID}.json").is_file(), d)
         case("state: the stories design is kept apart from the carousel's (no carousel design was made by it)", not cdesigns.exists() or not list(cdesigns.glob("*.json")))
         case("state: a story's limits (1080 by 1920, 1 to 40, the bands at 250 and 340)", st["limits"]["h"] == SH and st["limits"]["slides"] == [1, 40] and st["limits"]["safe"] == [250, 340], st["limits"])
-        case("state: her seven layouts are the last seven starters (her four v26 templates and her three v27 collages come before them)", [x["name"] for x in st["starters"]][-7:] == [g[0] for g in GRIDS] and len(st["starters"]) == 14)
+        case("state: the starter sets are her four of v36 (The full story, Collage story, Editorial borders, Sneak peek), and her grids are among the ten single stories",
+             [x["id"] for x in st["starters"]] == ["sg-full", "sg-collage-set", "sg-borders", "sg-peek"] and [x["id"] for x in st["singles"]] == ["sg-border1", "sg-2", "sg-3", "sg-4", "sg-6", "sg-9", "sg-12", "sg-mosaic", "sg-mood", "sg-overlap"], [x["id"] for x in st["starters"]])
         case("state: a new text box starts the way hers does (Figtree, bold, 72, 1.3, black on a white box)",
              st["text"] == {"font": "Figtree", "size": 72, "weight": 700, "color": "#111111", "look": "box", "boxColor": "#ffffff", "lh": 1.3, "text": "Your words here"}, st["text"])
         case("state: the preview's name is \"yourname\" while their handle isn't known (decision 18), never hers", st["handle"] == "yourname" and "nicolelhill" not in json.dumps(st))
@@ -603,10 +605,11 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
                   "subs: Array.from(document.querySelectorAll('#gallery .dz-cap small')).map(function(x){ return x.textContent; })}")
             case("the window: her title, her line for a first story, her three sections, every card's button says Add",
                  g["h"] == HERS["gallery"] and g["sub"] == HERS["subEmpty"] and [x.title() for x in g["secs"]] == [x.title() for x in HERS["secs"]] and set(g["use"]) == {"Add"}, g)
-            case("the window: Blank story, One photo per story, her four templates (v26), her three collages (v27), then her seven layouts, with her words under them",
-                 g["names"] == ["Blank story", "One photo per story", "Gallery delivered", "My editing queue", "The full story", "Seamless swipe", "Playful mosaic", "Mood board", "Overlapping collage"] + [x[0] for x in GRIDS]
-                 and g["subs"][0] == HERS["blankSub"] and g["subs"][1] == "5 stories"
-                 and g["subs"][9:] == ["1 story · 1 photo", "1 story · 2 photos", "1 story · 3 photos", "1 story · 4 photos", "1 story · 6 photos", "1 story · 9 photos", "1 story · 12 photos"], g)
+            case("the window (v36, her final order): Start with Blank story, One photo per story, Editorial borders; her ten single stories; then The full story, Collage story, Sneak peek, with her words under them",
+                 g["names"] == ["Blank story", "One photo per story", "Editorial borders"] + ["One with a border", "Two up", "Three strips", "Four", "Six", "Nine", "Twelve", "Playful mosaic", "Mood board", "Overlapping collage"] + ["The full story", "Collage story", "Sneak peek"]
+                 and g["subs"][0] == HERS["blankSub"] and g["subs"][1] == "5 stories" and g["subs"][2] == "5 stories · 5 photos"
+                 and g["subs"][3:13] == ["1 story · 1 photo", "1 story · 2 photos", "1 story · 3 photos", "1 story · 4 photos", "1 story · 6 photos", "1 story · 9 photos", "1 story · 12 photos", "1 story · 7 photos", "1 story · 6 photos", "1 story · 6 photos"]
+                 and g["subs"][13:] == ["10 stories · 18 photos", "5 stories · 21 photos", "4 stories · 8 photos"], g)
             words = J("{title: document.title, eyebrow: document.querySelector('.eyebrow').firstChild.textContent, save: document.getElementById('save-slides').textContent, "
                       "prev: document.getElementById('preview-btn').textContent, count: document.querySelector('#g-slides .lbl').textContent, "
                       "add: document.getElementById('new-design').textContent, nameShown: !document.getElementById('d-name-box').hidden, "
@@ -621,7 +624,7 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
             c.click("#new-design")
             c.wait_for("!document.getElementById('gallery').hidden", 5)
             case("+ Add stories again: her line says it goes after the last story and nothing is replaced", c.text("#gallery-sub") == HERS["subMore"], c.text("#gallery-sub"))
-            add("starters", 7 + 3)           # her four v26 templates and her three v27 collages come before the grids
+            add("singles", 3)                # Three strips (v36: a single story, in the window's second section)
             s2 = st()
             new = s2["blocks"][5:]
             case("Three strips added: a sixth story, the first five exactly as they were", s2["slides"] == 6 and s2["blocks"][:5] == s1["blocks"], s2["slides"])
@@ -629,7 +632,7 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
                  len(new) == 3 and all(5 * SW <= b["x"] < 6 * SW for b in new) and sorted(b["y"] for b in new) == [0, 644, 1288] and all(b["n"] not in (1, 2, 3, 4, 5) and b["n"] for b in new), new)
             c.click("#new-design")
             c.wait_for("!document.getElementById('gallery').hidden", 5)
-            add("starters", 7 + 6)
+            add("singles", 6)                # Nine
             s3 = st()
             case("Nine added: a seventh story, nothing before it changed", s3["slides"] == 7 and s3["blocks"][:8] == s2["blocks"] and len(s3["blocks"]) == 17, s3["slides"])
             case("the saved design follows the page", settled())
@@ -639,7 +642,7 @@ def check_stories_browser(case, work, port, make_kit, Server, post, get_json):
             case("...and the one before", st() == s1)
             c.click("#new-design")
             c.wait_for("!document.getElementById('gallery').hidden", 5)
-            add("starters", 7 + 3)
+            add("singles", 3)
             s2b = st()
             case("settled after the undo and a new add", settled() and s2b["slides"] == 6)
             # ---- Remove this story ----
