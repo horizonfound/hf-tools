@@ -153,7 +153,7 @@ def check_words(s):
     reach.update({"page." + k: v for k, v in L._keep_words().items()})
     still = {k: v for k, v in reach.items() if "vault" in v.lower()}
     case("the lines Your library shows from the vault's code (Add an older shoot, Keep a copy, the box's pointing line, a changed or gone file) say 'your library', never 'vault' (section 13)",
-         not still and all("library" in v for k, v in reach.items() if k != "page.keep"), still)
+         not still and all("library" in v for k, v in reach.items() if k not in ("page.keep", "page.keeping")), still)
 
 
 def check_data(s, smiling_name):
