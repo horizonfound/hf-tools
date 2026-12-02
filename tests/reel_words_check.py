@@ -344,9 +344,10 @@ def check_chat(work, port):
     code, out = chat(s, "carry", KIT, "reel", "carousel", "--reel", SECOND)
     case("carry reel carousel --reel: the carousel gets that reel's answers", code == 0 and pieces(s)["carousel"]["answers"]["about"] == "The second reel's story", out)
     code, out = s.cmd("kit.py", "show", KIT)
-    case("the chat's own look at the kit says where each reel's words stand, by name",
-         code == 0 and 'reel "Reel 1" caption written' in out and ('reel "%s" caption written' % SECOND) in out
-         and ('reel "%s" told, not written' % THIRD) in out, out[-500:])
+    # v36 (Nicole, Dec 1: no captions; Lane H's fix round, Dec 2): the chat's own look at the kit no longer has a
+    # "Words:" line, so it never invites a caption or a hook; the words record itself is untouched
+    case("the chat's own look at the kit (kit.py show) says nothing of words, captions or hooks since v36",
+         code == 0 and "Words:" not in out and "caption" not in out.lower() and "hook" not in out.lower(), out[-500:])
 
 
 def _file(s, given):

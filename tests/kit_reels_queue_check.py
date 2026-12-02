@@ -615,8 +615,9 @@ def check_reminders(s):
     ev = (rpc.events(s, v2) or [{}])[0]
     case("a reminder on the second reel's post: one event, on that reel's own day, for that piece only",
          ok and ev.get("date") == reel_pieces(s)[v2]["date"] and ev.get("time") == "09:00" and not rpc.events(s, base), ev)
-    case("with no caption, the reminder's notes say so: 'No caption yet. Write it on your words page in the post kit.'",
-         ok and NO_CAPTION_NOTE in ev.get("notes", ""), ev.get("notes"))
+    # v36 (Nicole, Dec 1: no captions): a reminder's notes never name a caption, written or not
+    case("v36: the reminder's notes say nothing of a caption (never 'No caption yet.')",
+         ok and NO_CAPTION_NOTE not in ev.get("notes", "") and "caption" not in ev.get("notes", "").lower(), ev.get("notes"))
     rpc.press(s, {"action": "remind", "id": base, "time": "18:00"})
     ok = rpc.until(lambda: len(rpc.events(s, base)) == 1) and rpc.settle(s)
     case("...and the first reel's has its own event at its own time", ok and rpc.events(s, base)[0]["time"] == "18:00"
@@ -626,11 +627,9 @@ def check_reminders(s):
     f.write_text(json.dumps({"caption": "A caption written later.", "hooks": HOOKS}, ensure_ascii=False), encoding="utf-8")
     code, out = s.cmd("words.py", "draft", KIT, "reel", "--reel", SECOND, "--file", str(f))
     rpc.press(s, {"action": "remind-sync"})
-    ok = code == 0 and rpc.until(lambda: "A caption written later." in (rpc.events(s, v2) or [{}])[0].get("notes", ""), 20) and rpc.settle(s)
-    case("a caption written later for that reel reaches its reminder's notes", ok, (out[-200:], (rpc.events(s, v2) or [{}])[0].get("notes")))
-    case("...and never the other reel's: the first reel's reminder still says it has no caption",
-         NO_CAPTION_NOTE in rpc.events(s, base)[0].get("notes", "") and "A caption written later." not in rpc.events(s, base)[0].get("notes", ""),
-         rpc.events(s, base)[0].get("notes"))
+    ok = code == 0 and not rpc.until(lambda: "A caption written later." in (rpc.events(s, v2) or [{}])[0].get("notes", ""), 6) and rpc.settle(s)
+    case("v36: a caption written later in the older words record never reaches a reminder's notes, of either reel",
+         ok and all("A caption written later." not in e.get("notes", "") for e in rpc.book(s)), (out[-200:], [e.get("notes") for e in rpc.book(s)]))
     rpc.press(s, {"action": "unready", "id": v2})
     ok = rpc.until(lambda: not rpc.events(s, v2)) and rpc.settle(s)
     case("that reel taken out of line: its event goes, the other reel's stays", ok and len(rpc.events(s, base)) == 1, rpc.book(s))
