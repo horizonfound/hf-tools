@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPTS = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts"
 REEL = ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "scripts"
+COPY_NAME = re.compile(r"\.kit/previews/[0-9]{4,6}-(?:520|1600)-[0-9a-f]{6}-[0-9]+-[0-9]+\.jpg")   # a small copy, by its own name (arrange.own_name)
 
 A, B, C = "2026-11-01 Fake beach", "2026-11-01 Other farm", "2026-11-01 Third hill"
 FAILED = []
@@ -138,13 +139,47 @@ class Run:
         self.before = {d.name: tree(d) for d in self.members()}
 
     def untouched(self, what):
-        now = {d.name: tree(d) for d in self.members()}
-        diff = sorted(k for k in set(now) | set(self.before) if now.get(k) != self.before.get(k))
-        inner = []
-        for k in diff:
-            a, b = self.before.get(k) or {}, now.get(k) or {}
-            inner += [k + ": " + f for f in sorted(set(a) | set(b)) if a.get(f) != b.get(f)][:6]
-        case("every other post kit is byte for byte unchanged after " + what, not diff, inner)
+        """Every other post kit byte for byte as it was, but for NEW files in its own .kit/previews: since version 14
+        (Dec 2) the vault shows a shoot's photo from that kit's own small copies, and one the kit has not made yet is
+        made there by the kit's own maker (arrange.copy_home). Nothing there may change or go; nothing else may at all."""
+        inner = self._changed_beyond_copies(words_too=False)[:6]
+        case("every other post kit is byte for byte unchanged after " + what + " (but for its own new small copies)", not inner, inner)
+
+    def _changed_beyond_copies(self, words_too):
+        """What changed in another post kit beyond NEW small copies in its own .kit/previews (named exactly as a copy
+        is: <number>-520|1600-<mark>-<size>-<time>.jpg; never a .failed mark, never any other name). A maker's own
+        scratch file (a dot name there) is only there for a moment while a copy is made: it is waited for (up to 3
+        s), and one still there after that is reported, as anything else is. words_too: the kit's own search words
+        (written for it by the library's tag run) are allowed too."""
+        for _ in range(7):
+            now = {d.name: tree(d) for d in self.members()}
+            bad, scratch = [], False
+            for k in sorted(set(now) | set(self.before)):
+                a, b = self.before.get(k) or {}, now.get(k) or {}
+                for f in sorted(set(a) | set(b)):
+                    if a.get(f) == b.get(f):
+                        continue
+                    if f not in a and COPY_NAME.fullmatch(f):
+                        continue                # a copy the kit's own maker made, in its own folder
+                    if f not in a and f == ".kit/previews/":
+                        continue                # that folder itself, made by the kit's own maker for its first copy
+                    if words_too and f.startswith(".kit/photo-words"):
+                        continue
+                    scratch = scratch or f.startswith(".kit/previews/.")
+                    bad.append(k + ": " + f)
+            if not scratch:
+                return bad
+            time.sleep(0.5)
+        return bad
+
+    def only_own_copies(self, what):
+        """Version 14 (Dustin and Nicole, Dec 2): the library uses each post kit's OWN small copies of its photos, and
+        a copy a kit has not made yet is made in that kit, by the kit's own maker. So after the library's copies
+        the only change allowed in another post kit is NEW files in its own .kit/previews; nothing there or anywhere
+        else in it is changed or removed. Then the kits are noted again, so later checks are byte for byte."""
+        bad = self._changed_beyond_copies(words_too=True)
+        case("every other post kit is unchanged after " + what + " but for new small copies in its own .kit/previews", not bad, bad[:6])
+        self.note()
 
     # ---- the page server
     def start(self):
@@ -435,8 +470,17 @@ def check_server(s, nums):
     q = "kit=" + quote("My vault")
     s.note()
     made = arrange.make_previews(v)
-    case("the vault makes its own small copies, in its own hidden folder", made["failed"] == 0 and made["missing"] == 0 and (v / ".kit" / "previews").is_dir(), made)
-    s.untouched("making the vault's small copies")
+    try:
+        own = [f for f in os.listdir(v / ".kit" / "previews") if f.endswith(".jpg")]
+    except OSError:
+        own = []
+    # version 14: a photo from a post kit has its copies in that kit, never in the vault; a photo of the vault's own
+    # gets its 520 tile only (its 1600 copy waits until it is opened big)
+    mine = {x["n"] for x in arrange.sheet_rows(v) if x.get("kit") == ""}
+    stray = [f for f in own if int(f.split("-", 1)[0]) not in mine or not f.split("-")[1] == "520"]
+    case("the vault's small copies: every one made; none of a shoot's photo kept in the vault, and only the tile of its own",
+         made["failed"] == 0 and made["missing"] == 0 and mine and not stray, (made, sorted(mine), stray[:4]))
+    s.only_own_copies("making the vault's small copies")
     s.start()
     try:
         rec = kit_mod.load_rec(v)

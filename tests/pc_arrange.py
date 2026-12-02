@@ -23,11 +23,11 @@ nothing else is touched, no port is used, nothing is deleted outside that folder
   7. a record saved (write_whole) while another handle has it open for reading;
   8. a kit too deep in folders for Windows' 260 characters (long paths off): plain words, nothing made or marked.
      Skipped where long paths are on, and on a Mac (no such limit).
-  9. a new copy something holds (the virus checker) for longer than this_computer.replace waits: on a PC it is
+  9. a new copy something holds (the virus checker) for longer than this_computer.rename_new waits: on a PC it is
      "later" (no mark, tried again a moment on, made then or left for the next run), at either of the two places
      a copy is put in place (pictures.make_jpeg's own step and arrange's last one); a Mac raises it, as before.
      Run on the PC way of making pictures only (a PC, or a Mac with ASSISTANT_NO_SIPS=1, where the PC's side of
-     arrange is switched on for these calls alone); the refusal itself is pretended (this_computer.replace).
+     arrange is switched on for these calls alone); the refusal itself is pretended (this_computer.rename_new, which places a copy since version 14).
  10. a background run's output on a PC: Windows hands the run the server's handle with no "add at the end" of
      its own, so a run that writes through it writes over lines the server added meanwhile. Shown with such a
      handle (made the same way on a Mac), and shown put right by arrange._own_output.
@@ -330,16 +330,19 @@ def deep_checks(kit):
 
 # ---------------------------------------------------------------- 9 and 11: a copy something holds ("later"), a full drive
 def held_checks():
-    real_replace, real_win, real_deep = this_computer.replace, this_computer.WINDOWS, arrange._too_deep
+    real_replace, real_win, real_deep = this_computer.rename_new, this_computer.WINDOWS, arrange._too_deep
+    real_plain = this_computer.replace      # pictures.make_jpeg's own step still places its picture with replace
     real_waits, real_free = getattr(arrange, "LATER_WAITS", None), this_computer.free_bytes
     held = {"name": None, "left": 0}
 
-    def holding(src, dst, tries=25):
-        """this_computer.replace, with one name refused the way a PC refuses a file another program holds."""
-        if held["name"] and held["name"](Path(dst).name) and held["left"] > 0:
-            held["left"] -= 1
-            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
-        return real_replace(src, dst, tries)
+    def holder(real):
+        def holding(src, dst, tries=25):
+            """this_computer.rename_new (or replace), with one name refused the way a PC refuses a file another program holds."""
+            if held["name"] and held["name"](Path(dst).name) and held["left"] > 0:
+                held["left"] -= 1
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+            return real(src, dst, tries)
+        return holding
 
     def hold(test, times):
         held["name"], held["left"] = test, times
@@ -351,7 +354,8 @@ def held_checks():
         except Exception as e:  # noqa: BLE001
             return {"raised": repr(e)[:200], "made": -1, "failed": -1, "there": -1}
 
-    this_computer.replace = holding
+    this_computer.rename_new = holder(real_replace)
+    this_computer.replace = holder(real_plain)
     this_computer.WINDOWS = True            # on a PC already; on a Mac, the PC's side of arrange for these calls alone
     arrange._too_deep = lambda *a, **k: False   # this test's own folders may be deeper than 260 on a Mac
     arrange.LATER_WAITS = (0.2, 0.4)        # the pauses, made short for the test
@@ -444,7 +448,8 @@ def held_checks():
             check("a Mac: a refusal at the last step is raised, as before (never hidden)", raised)
     finally:
         hold(None, 0)
-        this_computer.replace, this_computer.WINDOWS, arrange._too_deep = real_replace, real_win, real_deep
+        this_computer.rename_new, this_computer.WINDOWS, arrange._too_deep = real_replace, real_win, real_deep
+        this_computer.replace = real_plain
         arrange.LATER_WAITS, this_computer.free_bytes = real_waits, real_free
 
 

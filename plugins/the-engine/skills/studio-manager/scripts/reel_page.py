@@ -5294,6 +5294,7 @@ details.all summary{cursor:pointer;font-weight:600;font-size:15px}
 .undo-note button{background:none;border:0;color:#FFB59B;font:600 14px var(--sans);text-decoration:underline;cursor:pointer;padding:0}
 .lb{position:fixed;inset:0;background:rgba(20,22,30,.92);display:none;place-items:center;z-index:50;cursor:zoom-out;padding:16px}
 .lb.on{display:grid}.lb img{max-width:92vw;max-height:92vh;border-radius:12px}
+.lbsay{color:#fff;font-size:14px;margin-top:10px;text-align:center}.lbsay:empty{display:none}
 @media(max-width:560px){#reel{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}.opt{min-width:0;max-width:none}}
 """
 
@@ -6223,7 +6224,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "</div>"
         "<div class='make'><div class='in'><div class='sum' id='sum'></div>"
         "<button class='btn main' id='makeBtn' type='button'>" + e(w["make"]) + "</button></div></div>"
-        "<div class='lb' id='lb'><img id='lbimg' alt=''></div>"
+        "<div class='lb' id='lb'><img id='lbimg' alt=''><span class='lbsay' id='lbsay' aria-live='polite'></span></div>"
         "<script type='application/json' id='reelData'>" + _json_for_script(data) + "</script>"
         "<script src='/box.js'></script>"       # the one box that adds photos anywhere (v35): + Add photos opens it
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
@@ -7250,8 +7251,19 @@ ORDER_JS = r"""
   };
 
   // ---- the big view (hers: tap anywhere to close; Escape too) ----
-  var lb = $('lb'), lbimg = $('lbimg');
-  function openBig(n){ var p = byN[n]; if (!p || !p.have) return; lbimg.src = R.photoUrl(p, 'l'); lbimg.alt = R.fill(W.photo_alt, {n: n}); lb.classList.add('on'); }
+  var lb = $('lb'), lbimg = $('lbimg'), lbsay = $('lbsay'), lbWait = null;
+  // version 14: a library photo with no post kit of its own has its big copy made the first time it is opened big,
+  // so the big view may wait a moment: the pickers' own line shows after 0.4 s, and goes when the photo is shown;
+  // if the big copy can't be had, the small one is shown instead of nothing.
+  function openBig(n){
+    var p = byN[n]; if (!p || !p.have) return;
+    var big = R.photoUrl(p, 'l');
+    clearTimeout(lbWait); lbsay.textContent = '';
+    lbimg.onload = function(){ clearTimeout(lbWait); lbsay.textContent = ''; };
+    lbimg.onerror = function(){ clearTimeout(lbWait); lbsay.textContent = ''; lbimg.onerror = null; lbimg.src = R.photoUrl(p, 's'); };
+    lbimg.alt = R.fill(W.photo_alt, {n: n}); lbimg.src = big; lb.classList.add('on');
+    lbWait = setTimeout(function(){ if (lb.classList.contains('on') && lbimg.getAttribute('src') === big && !lbimg.complete) lbsay.textContent = W.getting_ready; }, 400);
+  }
   lb.onclick = function(){ lb.classList.remove('on'); };
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && lb.classList.contains('on')) lb.classList.remove('on'); });
 
