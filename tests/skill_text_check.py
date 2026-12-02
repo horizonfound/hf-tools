@@ -1813,6 +1813,8 @@ def check_vault_search():
          and "I read 60 more of your library's photos for search while we talked." in core and "describe up to 60 of them this conversation" in core)
     case("smiles (v36 section 8): the part names the tag and the five words, as the code has them", '**"smiling"**' in sec and "laughing, smile, happy, grin or joy" in sec
          and 'SMILE_TAG = "smiling"' in src and 'SMILE_WORDS = ("laugh", "smil", "happy", "grin", "joy")' in vsrc and '`python3 <scripts>/photo_words.py smiles "My vault"`' in sec and '"smiles"' in src)
+    case("smiles for photos tagged before v36 come by themselves (the job, no chat), the command only when asked (review, Dec 2)",
+         "are looked at for smiles by the same job, by itself" in sec and '"smile_only"' in src and "smiles_at" in src)
     for cmd in ("status", "sheets", "describe"):
         case(f"the part names `photo_words.py {cmd}`, a command the script has", f"python3 <scripts>/photo_words.py {cmd} " in sec and (f'"{cmd}"' in src))
     case("the limits the part names are the script's: 140 letters, 2,000 photos a file, about 300 before asking, 48 to a sheet",
