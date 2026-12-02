@@ -718,6 +718,13 @@ VAULT_OUR_WORDS = {
 
 # Nicole's v36 (Dec 1, sections 9 and 12): the chooser after "Use it in a reel" (&use=<shoot's folder>:<clip id>),
 # and the two lines that take the place of an empty "Added to my vault" group (her practice copy's words, whole).
+# Nicole's v36 (section 13, "Or tell the Assistant what to find"): the line to copy on a single post's page, and her
+# library example for the note box. Hers, whole (her notes; the library page's own ask_ph, first half).
+LIB_WORDS = {
+    "lib_pick_for": "Pick from my library: {note}",
+    "lib_photo_ask_ex": "For example: “My 10 best photos of moms laughing, from any shoot.”",
+}
+
 USE_WORDS = {
     "use_say": "Pick the kind of reel. Behind the scenes and B-roll open with your clip already in, and everything else in your vault there to add.",
     "vc_empty_say": "Have a clip that isn’t in a post kit? Add it to your vault.",
@@ -980,15 +987,18 @@ OUR_WORDS = {
     # "Let the Assistant choose" on a single post's page (v36 section 13, "needed"): the Assistant looks through the
     # whole library, so the line to copy is the library's own ("Pick from my library: <their words>"), with the
     # post's name when there is no note. Drafts for Nicole.
-    # (the post's name is always in it, so the chat can tell this line from the library page's own "Pick from my
-    # library: <words>", whose pick lands on the library page, not on a post)
-    "lib_pick_for": "Pick from my library for my single post {name}: {note}",
-    "lib_pick_plain": "Pick from my library for my single post {name}",
+    # (v36 fix round: with a note the line is hers whole, LIB_WORDS["lib_pick_for"]; the chat tells it from the
+    # library page's own line by the note this post saved, `reel_page.py from-library --which`. With no note there
+    # are no words to tell it by, so the line says it is for the post that is open.)
+    "lib_pick_plain": "Pick from my library for this single post",
     "lib_claude_words": "The Assistant looks through your whole library, picks the strongest photos for this post and orders them so each one flows into the next.",
     # the chat's pick-from-library command, when the pick can't be placed in the post. Drafts for Nicole.
     "lib_not_single": "That only works on a single post of the Single posts kit.",
     "lib_no_library": "Your library isn't ready on this computer yet, so nothing was added.",
     "lib_nothing": "None of those could be added to this post.",
+    # (v36 fix round) the reel record is on the disk and can't be read just now: nothing is started or written over
+    # it (a reel started on an empty record would have written over every reel the shoot has). A draft for Nicole.
+    "record_unreadable": "This shoot's reels couldn't be read just now. Nothing was changed. Try again in a moment.",
     "reels_most": reels.TOO_MANY,
     # decision 23: her server keeps the first 40 without a word
     "too_many": f"A reel holds up to {MAX_PICKS} photos. Take one out first.",
@@ -1139,6 +1149,27 @@ def load(kit):
     return {"v": 1}
 
 
+class RecordUnreadable(Exception):
+    """The reel page's record is on the disk and can't be read or understood just now (v36 fix round, "can't read
+    it is never empty", as the vault (v29) and the talking record already go): nothing may be written over it."""
+
+
+def readable(kit):
+    """Is the record there and readable, or simply not there yet? False when the file is there and can't be read
+    or isn't a record (load() would hand back an empty one). Only read."""
+    p = record_path(kit)
+    try:
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        return isinstance(json.loads(raw.decode("utf-8")), dict)
+    except (ValueError, UnicodeDecodeError):
+        return False
+
+
 def _write_bytes_whole(path, data):
     """Bytes written whole or not at all (a scratch name, then a rename), as arrange.write_whole does."""
     arrange.make_folder(path.parent)
@@ -1160,9 +1191,27 @@ def save(kit, rec):
     p = record_path(kit)
     try:
         before = p.read_bytes()
-    except OSError:
+    except FileNotFoundError:
         before = None
+    except OSError:
+        # (v36 fix round) the record is there and can't be read: no version before could be kept, so nothing is
+        # written over it (before: written over, and the reels in it were gone)
+        raise RecordUnreadable(str(p.name))
     if before is not None:
+        try:
+            good = isinstance(json.loads(before.decode("utf-8")), dict)
+        except (ValueError, UnicodeDecodeError):
+            good = False
+        if not good:
+            # a record that isn't one: kept aside under a name of its own (never over a file) before anything else,
+            # so a second save can't push it out of the version before
+            arrange.make_folder(p.parent)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            for i in range(1, 1000):
+                aside = p.with_name("reel-page.damaged-%s%s.json" % (stamp, "" if i == 1 else "-%d" % i))
+                if not aside.exists():
+                    _write_bytes_whole(aside, before)
+                    break
         _write_bytes_whole(prev_path(kit), before)
     arrange.write_whole(p, rec)
 
@@ -1512,6 +1561,10 @@ def version_from_page(body):
     if kind is not None and (kind not in KINDS or ask.get("op") != "new"):
         return _bad()
     with arrange.locked(lock_path(kit)):
+        if not readable(kit):
+            # (v36 fix round) the record is there and can't be read just now: a reel started on an empty one would
+            # be written over every reel this shoot has. Nothing is written.
+            return _bad(OUR_WORDS["record_unreadable"], 409)
         rec, rows, stamp = sync(kit)
         if not stamp:
             return _bad(kit_ready.words(kit), 404)
@@ -4591,24 +4644,112 @@ def _get_page(handler, q):
     open_kind = st.get("kind")
     if asked not in USE_KINDS:
         use = ""                           # Just photos opens as it always does (her section 12)
+    if standing:
+        return _standing_page(handler, q, kit, st, asked, open_kind)
+    if use:
+        # (v36 fix round) the clip is looked for BEFORE a reel is started: a clip that can't be found starts nothing
+        # and the page says why (before: an empty reel was started and only the log said so)
+        why = use_clip_words(kit, use)
+        if why:
+            return arrange._send_page(handler, arrange_page.plain_page(why))
     if use or (open_kind and open_kind != asked):
-        if standing and not use:
-            # every reel of the standing kit is one single post (v35): never a reel of nobody's
-            import arrange_page
-            return arrange._send_page(handler, arrange_page.plain_page(
-                OUR_WORDS["single_other_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked].lower())))
+        if not _may_write(handler):        # (v36 fix round) a GET that writes: this page's own links, or typed in
+            return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
         ok = open_kind_reel(kit, asked, use)
         if not ok:
-            import arrange_page
             return arrange._send_page(handler, arrange_page.plain_page(
-                OUR_WORDS["cant_open_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked].lower())))
-        handler.send_response(303)          # the page is asked for again, by its own address, with the reel now open
-        handler.send_header("Location", kind_address(kit.name, asked))
-        handler.send_header("Content-Length", "0")
-        handler.end_headers()
-        return
+                OUR_WORDS["cant_open_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked])))
+        return _see_other(handler, kind_address(kit.name, asked))   # the page by its own address, the reel now open
     arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, in_vault,
                                           away=not in_vault and photos_away(kit)))
+
+
+def _see_other(handler, where):
+    handler.send_response(303)
+    handler.send_header("Location", where)
+    handler.send_header("Content-Length", "0")
+    handler.end_headers()
+
+
+def _may_write(handler):
+    """(v36 fix round) A GET that changes a record (opens or starts a reel, links a video) is honoured only for this
+    page's own links (Sec-Fetch-Site: same-origin) or an address typed in or opened by the app ("none"). Another
+    website ("cross-site") or another server on this computer ("same-site": another port of 127.0.0.1) is refused.
+    A browser too old to say (no header) is let through, as every page of the Assistant has always been."""
+    site = (handler.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    return site in ("", "same-origin", "none")
+
+
+def _post_reels(kit):
+    """{reel id: post} for the single posts of the standing kit (v35). {} when they can't be read."""
+    try:
+        import single_posts
+        return {p["reel"]: p for p in single_posts.load_posts(kit)["posts"] if isinstance(p, dict) and p.get("reel")}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
+
+
+def post_address(kit_name, kind, reel_id):
+    """The address of one single post's reel page (v36 fix round): its kind and its reel, so Back, a reload or a
+    tab left open comes back to THAT post, whichever post was opened since."""
+    return kind_address(kit_name, kind) + "&reel=" + quote(reel_id, safe="")
+
+
+def _standing_page(handler, q, kit, st, asked, open_kind):
+    """The reel page of the standing Single posts kit (v35): every reel is one single post, so no card starts a reel
+    here. `&reel=<id>` (the address every post's page settles on) names the post: it is opened again if another
+    was opened since (Back, a tab left open), exactly as the Single posts page opens one. With no reel named, a
+    card pressed on this kit's own chooser (`&card=1`) for another kind than the open post's says so in one line;
+    any other address settles on the open post's own address. (v36 fix round: before, Back to a post of another
+    kind said "start a new single post".)"""
+    import arrange_page
+    want = _one(q, "reel")
+    posts = _post_reels(kit)
+    rec = load(kit)
+    kinds = kinds_of(rec)
+    cur = reels.current(rec, REEL_FIRST)
+    if want:
+        if want not in posts or want not in kinds:
+            try:
+                import single_posts
+                gone = single_posts.OUR_WORDS["gone"]
+            except (Exception, SystemExit, KeyError):  # noqa: BLE001
+                gone = CANT_FIND
+            return arrange._send_page(handler, arrange_page.plain_page(gone))
+        if want != cur:
+            if not _may_write(handler):
+                return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
+            code, out = version_from_page({"op": "switch", "id": want, "kit": kit.name})
+            if code != 200:
+                return arrange._send_page(handler, arrange_page.plain_page(str((out or {}).get("words") or CANT_FIND)))
+        its = kinds.get(want) or asked
+        if its != asked:
+            return _see_other(handler, post_address(kit.name, its, want))
+        return arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, False,
+                                                     away=photos_away(kit)))
+    if open_kind and open_kind != asked and _one(q, "card"):
+        return arrange._send_page(handler, arrange_page.plain_page(
+            OUR_WORDS["single_other_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked])))
+    if cur in posts:
+        return _see_other(handler, post_address(kit.name, open_kind or asked, cur))
+    return arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], open_kind or asked, False,
+                                                 away=photos_away(kit)))
+
+
+def use_clip_words(kit, use):
+    """(v36 fix round) The clip of Use it in a reel ("<shoot's folder>:<clip id>"), looked for before anything is
+    started: "" when it is there and its shoot is in the vault, else the plain words why. Only read."""
+    folder, sep, cid = str(use).rpartition(":")
+    if not sep or not folder or not cid:
+        return NOT_UNDERSTOOD
+    try:
+        members = {name for name, _home in vault_members(kit)}
+    except (Exception, SystemExit):  # noqa: BLE001
+        members = set()
+    if members and folder not in members:         # (none at all: Your Content can't be read now; shoot_clip says)
+        return VAULT_OUR_WORDS["vault_not_in"]
+    m, why = shoot_clip(folder, cid)
+    return "" if m is not None else str(why)
 
 
 def reel_of_kind(rec, kind):
@@ -4624,6 +4765,11 @@ def reel_of_kind(rec, kind):
     return None
 
 
+_USE_DONE = {}                    # (kit, kind, use) -> (when, the reel it started): a double click starts ONE reel
+_USE_LOCK = threading.Lock()
+USE_AGAIN_SECS = 10.0             # (v36 fix round) the same Use it in a reel again within this many seconds is the same press
+
+
 def open_kind_reel(kit, kind, use=""):
     """Nicole's v36 (sections 1, 9 and 12): open a reel of this kind for the card she pressed. With `use` (a vault
     clip, "<shoot's folder>:<clip id>", from Use it in a reel): a NEW reel of that kind with the clip already under
@@ -4631,28 +4777,49 @@ def open_kind_reel(kit, kind, use=""):
     (the open one first, else the first in the list), else a new one. The record is only ever written through
     version_from_page (under its lock, the version before kept, the counter moved on). True when the page may be
     asked for again; False, with a line in the log, when nothing could be opened (then the page says so, never
-    another kind). A reel is never turned into another kind here: `kind` goes only to a new reel."""
+    another kind). A reel is never turned into another kind here: `kind` goes only to a new reel.
+    (v36 fix round) A record on the disk that can't be read starts nothing (it would have been written over with
+    every reel in it), and the same Use it in a reel twice within USE_AGAIN_SECS (a double click, two loads of the
+    address) is one press: one reel, one clip."""
     if kind not in KINDS:
         return False
+    if not readable(kit):
+        arrange.log(f"reel page: the reel record can't be read, so no {kind} reel was opened")
+        return False
+    if not use:
+        return _open_kind_reel(kit, kind, "")[0]
+    with _USE_LOCK:
+        key = (str(kit), kind, use)
+        seen = _USE_DONE.get(key)
+        if seen and time.time() - seen[0] < USE_AGAIN_SECS and reels.current(load(kit), REEL_FIRST) == seen[1]:
+            return True
+        ok, rid = _open_kind_reel(kit, kind, use)
+        if ok and rid:
+            _USE_DONE[key] = (time.time(), rid)
+        return ok
+
+
+def _open_kind_reel(kit, kind, use):
     try:
         if not use:
             have = reel_of_kind(load(kit), kind)
             if have is not None:
                 code, _ = version_from_page({"op": "switch", "id": have, "kit": kit.name})
-                return code == 200
-        code, _ = version_from_page({"op": "new", "kind": kind, "kit": kit.name})
+                return code == 200, have
+        code, out = version_from_page({"op": "new", "kind": kind, "kit": kit.name})
         if code != 200:
-            return False
+            return False, None
+        rid = (out or {}).get("current")
         if use and kind in USE_KINDS:
             folder, sep, cid = use.rpartition(":")
             if sep and cid and folder:
                 code, out = add_from(kit, [(folder, cid)])
-                if code != 200:          # the reel is there, empty: the page says what the add said
+                if code != 200:          # looked for before the reel was started (use_clip_words): rare, and logged
                     arrange.log("use it in a reel: the clip wasn't added (%s)" % str((out or {}).get("words"))[:120])
-        return True
+        return True, rid
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"reel page: couldn't open a {kind} reel ({e.__class__.__name__}: {str(e)[:120]})")
-        return False
+        return False, None
 
 
 _RELIST = {}                      # kit -> when its Photos folder was last compared with the numbered list
@@ -5793,6 +5960,7 @@ def talk_card(w, kit_name, use=""):
             + e(w["kind_talk_b"]) + "</b><span>" + e(w["kind_talk_s"]) + "</span></a>")
 
 
+SEVERAL_SENTENCE = "You can make several: each one keeps its own name under Your reels."   # the end of her three ledes
 SINGLE_NEEDS_PHOTOS = ("bts", "photos")       # the kinds a single post with no photo can't be
 
 
@@ -5812,6 +5980,8 @@ def chooser_section(w, kit_name, single=False, use=""):
         pc = ("<span class='pcnote' id='kBrollPc'>" + e(OUR_WORDS["broll_card_pc"]) + "</span>"
               if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
         href = kind_address(kit_name, kind) + ("&use=" + quote(use, safe="") if use and kind in USE_KINDS else "")
+        if _standing(kit_name):
+            href += "&card=1"          # (v36 fix round) a card pressed here, told from Back to a post's own address
         return ("<a class='kind' id='" + kid + "' href='" + e(href, quote=True) + "'><b>"
                 + e(w["kind_%s_b" % kind]) + "</b><span>" + e(w["kind_%s_s" % kind]) + "</span>" + pc + "</a>")
     cards = {"photos": lambda: card("kPhotos", "photos"), "bts": lambda: card("kBts", "bts"),
@@ -5987,12 +6157,20 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         w.update({k: pc_words(v) for k, v in VAULT_PICK_OUR_WORDS.items()})
         w.update(USE_WORDS)                        # her v36: the lines in place of an empty Added to my vault
     single = _standing(kit_name)       # the standing Single posts kit (v35): this reel is one single post
+    post_name = (single_post_name(kit_name) or "") if single else ""
     if single:                         # v36 section 13: "Let the Assistant choose" looks through the whole library
         w["claude_words"] = OUR_WORDS["lib_claude_words"]
         w["claude_words_bts"] = OUR_WORDS["lib_claude_words"]
+        w.update(LIB_WORDS)
+        w["photo_ask_ex"] = LIB_WORDS["lib_photo_ask_ex"]       # her library example, not a shoot's (fix round)
+        # (fix round) a single post has no Your reels bar, so her lede's last sentence about several reels is left off
+        for k in ("lede_bts", "lede_photos", "lede_broll"):
+            w[k] = w[k].replace(" " + SEVERAL_SENTENCE, "")
     title = w["title_vault"] if vault else w["title_" + kind].replace("{short}", short)
+    if post_name:                      # (fix round) the title is the post, not "Single posts reel"
+        title = post_name
     data = {"words": dict(w, **OUR_WORDS), "kind": kind, "max": MAX_PICKS, "dragOut": DRAG_OUT, "undoSteps": UNDO_STEPS,
-            "single": bool(single), "postName": (single_post_name(kit_name) or "") if single else "",
+            "single": bool(single), "postName": post_name,
             "saveAfter": SAVE_AFTER_MS, "followEvery": FOLLOW_MS, "defaultVibe": default_vibe(),
             "songEvery": SONG_EVERY_MS, "jobEvery": JOB_EVERY_MS, "footEvery": FOOT_EVERY_MS, "feels": list(FEELS),
             "styles": list(STYLES), "styleMax": STYLE_MAX, "useSeconds": USE_SECONDS, "step": MOMENT_STEP,
@@ -6806,8 +6984,8 @@ ORDER_JS = r"""
   var photoAsk = '';
   function photoLine(){
     var nm = R.reels ? R.reels.name() : '';
-    if (R.data.single) {                 // v36 section 13: a single post's pick comes from the whole library
-      $('photoPaste').textContent = R.fill(photoAsk ? W.lib_pick_for : W.lib_pick_plain, {name: R.data.postName || nm, note: photoAsk});
+    if (R.data.single) {                 // v36 section 13: a single post's pick comes from the whole library (her line)
+      $('photoPaste').textContent = photoAsk ? R.fill(W.lib_pick_for, {note: photoAsk}) : W.lib_pick_plain;
       return;
     }
     $('photoPaste').textContent = R.fill(W.photo_for, {short: short}) + (nm ? R.fill(W.photo_reel, {name: nm}) : '') + (photoAsk ? W.photo_note : '');
@@ -7435,7 +7613,12 @@ FOOTAGE_JS = r"""
   };
 
   // ---- the line to copy, the notes and the feel (hers) ----
-  function pasteLine(){ $('pasteWords').textContent = fill(W.paste_for, {short: short}) + (ask || feel ? W.paste_notes : ''); }
+  function pasteLine(){
+    // (v36 fix round) on a single post the line names its reel (", <name>"; reel names never repeat in a kit), so the
+    // footage look is of THIS post's videos, not every single post's
+    var nm = (R.data.single && R.reels) ? R.reels.name() : '';
+    $('pasteWords').textContent = fill(W.paste_for, {short: short}) + (nm ? fill(W.direct_reel, {name: nm}) : '') + (ask || feel ? W.paste_notes : '');
+  }
   $('askIn').oninput = function(){ ask = $('askIn').value.trim(); pasteLine(); R.save(); };
   var feelOwnOpen = false;           // "Something else": their own word for how it should feel
   function showFeel(){
@@ -7590,7 +7773,9 @@ FOOTAGE_JS = r"""
       // her v36 (section 9): the player opens on this reel's own clip's video, not the first in the list. Hers looked
       // only among the videos whose small copy was ready, so a fresh reel from Use it in a reel opened on another video
       // while the clip's was still being got ready; ours waits on the clip's video (the branch below loads it once ready)
-      var mineV = vids.filter(function(v){ try { return clipsOf(v).length > 0; } catch (e) { return false; } });
+      // (v36 fix round) only while its small copy is ready or still coming: one that can never be made (failed, no
+      // room, a PC's, a drive away) falls back to the first ready video, as before
+      var mineV = vids.filter(function(v){ try { return clipsOf(v).length > 0 && ['ready', 'making', 'waiting', 'ask'].indexOf(v.preview) >= 0; } catch (e) { return false; } });
       if (mineV[0]) { if (mineV[0].preview === 'ready') { edLoad(mineV[0]); return; } ED.v = mineV[0]; edWaiting(); }
       else if (ready[0]) { edLoad(ready[0]); return; }
       else { ED.v = vids[0] || null; edWaiting(); }
@@ -9065,8 +9250,8 @@ def library_clip_moments(rec, clips):
 def cmd_from_library(kit, a):
     """"Pick from my library: <their words>" on a single post's reel page (Nicole's v36, section 13: "Let the Assistant
     choose" in a single post looks through the whole library). After `library_page.py find` and the look at the
-    shortlist: `reel_page.py from-library "Single posts" [--post "<the post's name>"] --for "<their words>"
-    --ids p12 p15 "c:<shoot's folder>:<clip id>"`. Each library item goes into the Single posts kit as a link to the
+    shortlist: `reel_page.py from-library "Single posts" --for "<their words>" [--post-id <id>]
+    --ids p12 p15 "c:<shoot's folder>:<clip id>"` (which post: library_post; `--which` only says). Each library item goes into the Single posts kit as a link to the
     library's own file (Lane L's library_page.link_into: a checked copy only where a link can't be made, never over a
     file), the kit's list is made again (kit.py sheet, the one writer, so every number stays), the files join THIS
     single post (single_posts.added), a clip becomes a clip of this reel, and the photos become the Assistant's
@@ -9074,17 +9259,16 @@ def cmd_from_library(kit, a):
     if not _standing(kit.name):
         say("STOP: " + OUR_WORDS["lib_not_single"])
         return 1
-    which, why = which_reel(kit, a.post)
-    if which is None:
-        say("STOP: " + why)
-        return 1
-    import single_posts
-    try:
-        post = next((p for p in single_posts.load_posts(kit)["posts"] if p.get("reel") == which), None)
-    except (Exception, SystemExit):  # noqa: BLE001
-        post = None
+    which, post, why = library_post(kit, a)
+    if a.which:
+        if post is None:
+            say("NONE" + (": " + why if why else ""))
+            return 0
+        say("POST %s | %s | %s | reel %s" % (post["id"], post.get("name") or "", post.get("kind") or "",
+                                             reels.name_of(load(kit), which, REEL_FIRST)))
+        return 0
     if post is None:
-        say("STOP: " + OUR_WORDS["lib_not_single"])
+        say("STOP: " + why)
         return 1
     ids = [x for x in (a.ids or []) if isinstance(x, str) and x.strip()]
     if not ids:
@@ -9092,10 +9276,94 @@ def cmd_from_library(kit, a):
         return 1
     try:
         import library_page
-        link_into = library_page.link_into
+        link_into0 = library_page.link_into
     except (ImportError, AttributeError):
         say("STOP: " + OUR_WORDS["lib_no_library"])
         return 2
+
+    def link_into(kit_name, some, sub):
+        # (v36 fix round) the library's own troubles (its lock busy, not the standing kit) come back as a STOP line,
+        # never a traceback; and every name it hands back must be a plain file name in that folder
+        try:
+            got = link_into0(kit_name, some, sub) or []
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            raise _LibraryTrouble(str(e) or e.__class__.__name__)
+        return [g for g in got if isinstance(g, dict) and plain_file_name(g.get("name"))]
+    try:
+        return _from_library(kit, a, which, post, ids, link_into)
+    except _LibraryTrouble as t:
+        say("STOP: " + (str(t) or OUR_WORDS["lib_nothing"]) + " Nothing more was changed.")
+        return 1
+
+
+class _LibraryTrouble(Exception):
+    pass
+
+
+def plain_file_name(name):
+    """(v36 fix round) A name another part hands back for a file in a kit's folder: a plain file name, never a path."""
+    return (isinstance(name, str) and name.strip() == name and name not in ("", ".", "..")
+            and "/" not in name and "\\" not in name and "\x00" not in name)
+
+
+def _norm_words(t):
+    return " ".join(str(t or "").split()).casefold()
+
+
+def library_post(kit, a):
+    """Which single post a "Pick from my library" is for (v36 fix round). (reel id, post, "") or (None, None, words).
+    By --post-id (the post's own id) first; then by --post (its name, refused when two posts answer to it: names
+    may repeat); then by their words: the post whose reel saved that very note under "Let the Assistant choose"
+    (her line is "Pick from my library: <their words>", the same words the library page's own line has, so the
+    note the post kept is what tells them apart); with no words, the single post that is open. Only read."""
+    try:
+        import single_posts
+        posts = [p for p in single_posts.load_posts(kit)["posts"] if isinstance(p, dict) and p.get("reel")]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None, None, OUR_WORDS["lib_not_single"]
+    rec = load(kit)
+    live = {vid for vid, _d in reels.each(rec, REEL_LIVE, REEL_FIRST)}
+    posts = [p for p in posts if p["reel"] in live]
+
+    def listing(ps):
+        return " ".join("%s (%s, id %s)" % (p.get("name") or "?", p.get("kind") or "?", p["id"]) for p in ps)
+    if getattr(a, "post_id", None):
+        got = [p for p in posts if p["id"] == a.post_id]
+        if not got:
+            return None, None, "No single post has the id %s. The single posts: %s" % (a.post_id, listing(posts) or "none")
+        return got[0]["reel"], got[0], ""
+    if getattr(a, "post", None):
+        got = [p for p in posts if _norm_words(p.get("name")) == _norm_words(a.post)]
+        if len(got) == 1:
+            return got[0]["reel"], got[0], ""
+        if not got:
+            return None, None, "No single post is called %s. The single posts: %s" % (a.post, listing(posts) or "none")
+        return None, None, ("More than one single post is called %s: %s. Name it by its id with --post-id."
+                            % (a.post, listing(got)))
+    cur = reels.current(rec, REEL_FIRST)
+    words = _norm_words(getattr(a, "for_words", ""))
+    if words:
+        notes = {}
+        for vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
+            sv = d.get("saved") if isinstance(d, dict) and isinstance(d.get("saved"), dict) else {}
+            notes[vid] = _norm_words(sv.get("photo_ask"))
+        got = [p for p in posts if notes.get(p["reel"]) == words]
+        if len(got) > 1:
+            got = [p for p in got if p["reel"] == cur] or got
+        if len(got) == 1:
+            return got[0]["reel"], got[0], ""
+        if not got:
+            return None, None, "No single post saved those words under Let the Assistant choose."
+        return None, None, ("More than one single post saved those words: %s. Name it by its id with --post-id."
+                            % listing(got))
+    got = [p for p in posts if p["reel"] == cur]
+    if got:
+        return cur, got[0], ""
+    return None, None, OUR_WORDS["lib_not_single"]
+
+
+def _from_library(kit, a, which, post, ids, link_into):
+    import single_posts
     kind = post.get("kind")
     photo_ids = [x for x in ids if not x.startswith("c:")] if kind != "broll" else []
     clip_ids = [x for x in ids if x.startswith("c:")] if kind != "photos" else []
@@ -9204,7 +9472,9 @@ def main():
     dr.add_argument("--order", help="the photos in play order, like 7+,2,11-,4 (+ Longer, - Quicker)")
     fl = sub.add_parser("from-library", help="Pick from my library: library items into a single post's reel, as the Assistant's pick (v36)")
     fl.add_argument("words")
-    fl.add_argument("--post", help="the single post's name (without it: the one whose reel is open on the page)")
+    fl.add_argument("--post", help="the single post's name (refused when two posts share it: use --post-id)")
+    fl.add_argument("--post-id", dest="post_id", help="the single post's own id (single_posts.py list, or --which)")
+    fl.add_argument("--which", action="store_true", help="only say which single post saved these words (--for): POST ... or NONE; changes nothing")
     fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
@@ -9235,6 +9505,9 @@ def main():
         return cmd_show(kit, a.reel)
     except arrange.Busy:
         say("STOP: this shoot's reel page is being written by something else right now. Nothing was changed. Try again in a moment.")
+        return 2
+    except RecordUnreadable:
+        say("STOP: " + OUR_WORDS["record_unreadable"])
         return 2
 
 

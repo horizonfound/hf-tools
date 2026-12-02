@@ -84,6 +84,10 @@ def section_html(kit_folder, piece, kind):
 
 def link_into(kit_folder, ids, sub):
     import arrange
+    if os.environ.get("LIB_STANDIN_RAISE"):          # the fix round: the library's own trouble (its lock busy)
+        raise RuntimeError("The library is busy just now.")
+    if os.environ.get("LIB_STANDIN_BADNAME"):        # the fix round: a name that is a path
+        return [{"name": os.environ["LIB_STANDIN_BADNAME"], "linked": True, "from_id": i} for i in ids]
     kit = arrange.kit_by_name(kit_folder)
     out, files = [], _map()
     d = kit / sub
@@ -157,9 +161,29 @@ class World(vrc.World):
         self.env["PYTHONPATH"] = str(standin)
         self.env["LIB_STANDIN_MAP"] = str(self.work / "lib-map.json")
 
-    def page(self, kit, kind=None, more=""):
-        code, _j, raw = self.get("/reel.html?kit=" + quote(kit, safe="") + ("&kind=" + kind if kind else "") + more)
+    def page(self, kit, kind=None, more="", follow=True, headers=None):
+        """The reel page; a 303 is followed (a single post's page settles on its own address, &reel=<id>)."""
+        path = "/reel.html?kit=" + quote(kit, safe="") + ("&kind=" + kind if kind else "") + more
+        for _ in range(4):
+            code, loc = self.where(path, headers)
+            if code != 303 or not follow:
+                break
+            self.last_loc = loc
+            path = loc
+        code, _j, raw = self.get(path, headers)
         return code, raw.decode("utf-8", "replace")
+
+    def where(self, path, headers=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        h = {"Host": "127.0.0.1:%d" % self.port}
+        h.update(headers or {})
+        c.request("GET", path, headers=h)
+        r = c.getresponse()
+        r.read()
+        loc = r.getheader("Location")
+        c.close()
+        return r.status, loc
 
     def location(self, kit, kind, more=""):
         import http.client
@@ -313,9 +337,14 @@ def check_use(s, mods):
     st2 = s.rstate("My vault")
     case("...and again, with that photos reel open: the page itself (200), no new reel: the clip in the address is ignored for Just photos",
          code == 200 and len(st2["versions"]) == len(st["versions"]) and st2["current"] == st["current"], (code, len(st2["versions"]) - len(st["versions"])))
-    code, loc = s.location("My vault", "bts", "&use=" + quote("Nowhere:m1-aaaaaa", safe=""))
-    st2 = s.rstate("My vault")
-    case("a clip of a shoot that isn't there: the reel opens, empty, and the page still says bts", code == 303 and {v["id"]: v["kind"] for v in st2["versions"]}[st2["current"]] == "bts")
+    n2 = len(st2["versions"])
+    code, pg = s.page("My vault", "bts", "&use=" + quote("Nowhere:m1-aaaaaa", safe=""), follow=False)
+    st3 = s.rstate("My vault")
+    case("(fix round) a clip of a shoot that isn't there: a plain page saying so, and NO reel started", code == 200 and reel_page.VAULT_OUR_WORDS["vault_not_in"] in html_mod.unescape(pg)
+         and len(st3["versions"]) == n2 and st3["current"] == st2["current"], (code, len(st3["versions"]) - n2))
+    code, pg = s.page("My vault", "bts", "&use=" + quote(A + ":m9-zzzzzz", safe=""), follow=False)
+    st3 = s.rstate("My vault")
+    case("(fix round) a clip that isn't in its shoot: the plain page, no reel started", code == 200 and "id='chooser'" not in pg and len(st3["versions"]) == n2, (code, len(st3["versions"]) - n2))
     return v_bts
 
 
@@ -360,10 +389,14 @@ def check_single(s, mods):
     case("a plain post kit's page has no From your library section", code == 200 and MARK not in pg2, code)
     st = s.rstate(kit.name)
     n0 = len(st["versions"])
-    code, pg = s.page(kit.name, "broll")
+    code, pg = s.page(kit.name, "broll", "&card=1")
     st = s.rstate(kit.name)
-    case("a card for another kind than the post's: a plain page saying so, no reel of nobody's",
-         code == 200 and reel_page.OUR_WORDS["single_other_kind"].format(kind="b-roll") in pg and len(st["versions"]) == n0 and st["current"] == post1["reel"], (code, len(st["versions"])))
+    case("a card for another kind than the post's (pressed on the kit's chooser): a plain page saying so, no reel of nobody's",
+         code == 200 and reel_page.OUR_WORDS["single_other_kind"].format(kind="B-roll") in html_mod.unescape(pg) and len(st["versions"]) == n0 and st["current"] == post1["reel"], (code, len(st["versions"])))
+    code, loc = s.where("/reel.html?kit=" + quote(kit.name, safe="") + "&kind=broll")
+    st = s.rstate(kit.name)
+    case("(fix round) an address of another kind with no post named (Back, an old tab): it settles on the open post's own address, nothing started",
+         code == 303 and loc == reel_page.post_address(kit.name, "photos", post1["reel"]) and len(st["versions"]) == n0, (code, loc))
     kit2, url2, pid2 = make_post(s, mods, "bts", photos=("three.jpg",), videos=("own.mov",))
     post2 = next(p for p in SP.load_posts(kit2)["posts"] if p["id"] == pid2)
     case("a second single post (behind the scenes) in the same standing kit", kit2 == kit and post2.get("reel") and post2["reel"] != post1["reel"], post2)
@@ -387,7 +420,7 @@ def check_from_library(s, mods, kit, post2):
     Path(s.env["LIB_STANDIN_MAP"]).write_text(json.dumps({"p1": str(lib_photo), "c:" + A + ":m1-aaaaaa": str(lib_clip)}), encoding="utf-8")
 
     def run(*args):
-        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post", post2["name"], "--for", "moms laughing"] + (["--ids", *args] if args else []),
+        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post-id", post2["id"], "--for", "moms laughing"] + (["--ids", *args] if args else []),
                            capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=300)
         return r.returncode, (r.stdout + r.stderr).strip()
     code, out = run("p1", "c:" + A + ":m1-aaaaaa")
@@ -419,7 +452,7 @@ def check_from_library(s, mods, kit, post2):
          and s.rec_of(A) == before_a and not ((s.content / A / "Photos" / lib_photo.name).exists() and inode(s.content / A / "Photos" / lib_photo.name) == inode(lib_photo)), (r.stdout + r.stderr)[-200:])
     env = dict(s.env)
     env.pop("PYTHONPATH", None)
-    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post", post2["name"], "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post-id", post2["id"], "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
     case("with no library_page on this computer: said plainly, nothing changed", r.returncode != 0 and reel_page.OUR_WORDS["lib_no_library"] in r.stdout + r.stderr and s.rec_of(kit.name) == before, (r.stdout + r.stderr)[-200:])
 
 
@@ -448,9 +481,22 @@ def check_talking(s, mods):
     r = c.getresponse()
     r.read()
     c.close()
+    case("(fix round) pressed again while the open talking reel is already on that very video: nothing new started",
+         r.status == 303 and len(TR.reel_info(vault)["versions"]) == len(info0["versions"]) and TR.load(vault).get("video") == "IMG_1234.MOV", TR.reel_info(vault))
+    # the open talking reel on ANOTHER video: then Use it in a reel starts a new talking reel on the clip's video
+    (vault / "Talking" / "other take.mov").write_bytes(TINY)
+    TR.version_op(vault, {"op": "new"})
+    TR.use_video(vault, "other take.mov")
+    info0 = TR.reel_info(vault)
+    c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=120)
+    c.request("GET", "/talking.html?kit=" + VQ + "&use=" + quote(use, safe=""), headers={"Host": "127.0.0.1:%d" % s.port})
+    r = c.getresponse()
+    r.read()
+    c.close()
     info1 = TR.reel_info(vault)
     names = sorted(n for n in os.listdir(vault / "Talking") if not n.startswith("."))
-    case("pressed again with a talking reel already on a video: a new talking reel on it, no second file", r.status == 303 and len(info1["versions"]) == len(info0["versions"]) + 1 and names == ["IMG_1234.MOV"], (names, info1))
+    case("pressed with the open talking reel on another video: a new talking reel on the clip's video, no second file",
+         r.status == 303 and len(info1["versions"]) == len(info0["versions"]) + 1 and names == ["IMG_1234.MOV", "other take.mov"] and TR.load(vault).get("video") == "IMG_1234.MOV", (names, info1))
     c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=120)
     c.request("GET", "/talking.html?kit=" + VQ + "&use=" + quote("Nowhere:m1-aaaaaa", safe=""), headers={"Host": "127.0.0.1:%d" % s.port})
     r = c.getresponse()
@@ -470,6 +516,210 @@ def check_talking(s, mods):
     st = s.get("/talking-state?kit=" + SQ)[1]
     vids = [v.get("name") for v in (st or {}).get("videos") or []]
     case("the page lists the linked video as this post's", "Talk take.mov" in vids, vids)
+
+
+# ---------- 8. the fix round (two reviews of Lane R) ----------
+
+def _set_note(mods, kit, rid, words):
+    """A note saved under Let the Assistant choose on reel `rid`, as the page's autosave keeps it (saved.photo_ask)."""
+    reel_page, _SP, _kit, _TR = mods
+    import arrange
+    import reels
+    with arrange.locked(reel_page.lock_path(kit)):
+        rec = reel_page.load(kit)
+        with reels.turned(rec, rid, reel_page.REEL_LIVE, reel_page.REEL_FIRST):
+            rec.setdefault("saved", {})["photo_ask"] = words
+        reel_page.save(kit, rec)
+
+
+def check_fixes(s, mods, kit, post1, post2):
+    import subprocess
+    import threading
+    reel_page, SP, kit_mod, TR = mods
+
+    def fl(*args, env=None):
+        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name] + list(args),
+                           capture_output=True, text=True, encoding="utf-8", env=env or s.env, timeout=300)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    # -- must 1: two single posts with the same name; the post is told by its id or by the note it saved --
+    group("(fix) from-library never lands on another post that shares the name")
+    kitA, _u, pidA = make_post(s, mods, "photos", photos=("five.jpg",))
+    kitB, _u, pidB = make_post(s, mods, "photos", photos=("six.jpg",))
+    pA = next(p for p in SP.load_posts(kit)["posts"] if p["id"] == pidA)
+    SP.rename_post(pidB, pA["name"])
+    pB = next(p for p in SP.load_posts(kit)["posts"] if p["id"] == pidB)
+    case("two single posts now share a name (rename_post never refuses a taken one)", pB["name"] == pA["name"] and pB["reel"] != pA["reel"], (pA["name"], pB["name"]))
+    SP.open_post(pidB)
+    beforeA, beforeB = reel_page.state(kit, pA["reel"])["claude"], reel_page.state(kit, pB["reel"])["claude"]
+    rec0 = s.rec_of(kit.name)
+    code, out = fl("--post", pA["name"], "--for", "", "--ids", "p1")
+    case("--post with a name two posts share: a STOP naming both by id, nothing changed",
+         code != 0 and "More than one single post" in out and pidA in out and pidB in out and s.rec_of(kit.name) == rec0, out[-300:])
+    _set_note(mods, kit, pB["reel"], "moms laughing, from any shoot")
+    SP.open_post(pidA)                      # the OTHER post is open now
+    code, out = fl("--which", "--for", "moms  laughing, from any shoot")
+    case("--which: the post that saved those very words (spacing aside), whichever post is open", code == 0 and out.startswith("POST " + pidB + " |"), out)
+    code, out = fl("--which", "--for", "something nobody wrote")
+    case("--which with words no post saved: NONE (the library page's own line)", code == 0 and out.startswith("NONE"), out)
+    rec0 = s.rec_of(kit.name)
+    code, out = fl("--which", "--for", "")
+    case("--which with no words: the open single post", code == 0 and out.startswith("POST " + pidA + " |") and s.rec_of(kit.name) == rec0, out)
+    code, out = fl("--for", "moms laughing, from any shoot", "--ids", "p1")
+    stA, stB = reel_page.state(kit, pA["reel"]), reel_page.state(kit, pB["reel"])
+    case("from-library by their words lands on the post that saved them (not the open one, not the one with its name first)",
+         code == 0 and stA["claude"] == beforeA and stB["claude"] != beforeB and len(stB["claude"]) == 1, (out[-200:], stA["claude"], stB["claude"]))
+    code, out = fl("--post-id", pidA, "--for", "x", "--ids", "p1")
+    case("--post-id lands on that post", code == 0 and len(reel_page.state(kit, pA["reel"])["claude"]) == 1, out[-200:])
+    code, out = fl("--post-id", "nope", "--for", "x", "--ids", "p1")
+    case("--post-id that is no post's: a STOP", code != 0 and "No single post has the id" in out, out[-200:])
+    # -- note: the names link_into hands back, and its own troubles --
+    env = dict(s.env, LIB_STANDIN_RAISE="1")
+    rec0 = s.rec_of(kit.name)
+    code, out = fl("--post-id", pidA, "--for", "x", "--ids", "p1", env=env)
+    case("link_into's own trouble: a STOP line, no traceback, nothing changed", code != 0 and out.startswith("STOP:") and "Traceback" not in out and s.rec_of(kit.name) == rec0, out[-300:])
+    for bad in ("../evil.jpg", "sub/evil.jpg", ".."):
+        env = dict(s.env, LIB_STANDIN_BADNAME=bad)
+        code, out = fl("--post-id", pidA, "--for", "x", "--ids", "p1", env=env)
+        case("a name from link_into that is a path (%s) is never written onto the post" % bad, code != 0 and s.rec_of(kit.name) == rec0
+             and bad not in json.dumps(SP.load_posts(kit)), out[-200:])
+    case("plain_file_name: a file name with dots in it is fine", reel_page.plain_file_name("Wow... beach.jpg") and not reel_page.plain_file_name("a/b.jpg"))
+
+    # -- should: Back on a single post's address comes back to THAT post --
+    group("(fix) a single post's address names its post: Back and old tabs come back to it")
+    SP.open_post(post2["id"])               # the bts post
+    code, loc = s.where("/reel.html?kit=" + quote(kit.name, safe="") + "&kind=bts")
+    case("a post's page settles on its own address (&reel=)", code == 303 and loc == reel_page.post_address(kit.name, "bts", post2["reel"]), (code, loc))
+    SP.open_post(post1["id"])               # another post, of another kind, opened since
+    n0 = len(s.rstate(kit.name)["versions"])
+    code, pg = s.page(kit.name, "bts", "&reel=" + quote(post2["reel"], safe=""), follow=False)
+    st = s.rstate(kit.name)
+    case("Back to the bts post's address: its page (200), that post open again, no reel started, no 'start a new single post'",
+         code == 200 and st["current"] == post2["reel"] and len(st["versions"]) == n0 and "id='step0'" in pg and ("<h1 id='title'>" + html_mod.escape(post2["name"])) in pg, (code, st["current"], post2["reel"], len(st["versions"]), n0))
+    code, loc = s.where("/reel.html?kit=" + quote(kit.name, safe="") + "&kind=photos&reel=" + quote(post2["reel"], safe=""))
+    case("a post's address with the wrong kind: settles on the post's own kind", code == 303 and loc == reel_page.post_address(kit.name, "bts", post2["reel"]), (code, loc))
+    code, pg = s.page(kit.name, "bts", "&reel=nope", follow=False)
+    case("a reel that is no single post's: a plain page, nothing switched", code == 200 and "id='step0'" not in pg and s.rstate(kit.name)["current"] == post2["reel"])
+    SP.open_post(post1["id"])
+    code, pg = s.page(kit.name, "bts", "&reel=" + quote(post2["reel"], safe=""), follow=False, headers={"Sec-Fetch-Site": "same-site"})
+    case("the same address from another server on this computer (same-site): refused, nothing switched", code == 200 and s.rstate(kit.name)["current"] == post1["reel"])
+
+    # -- should: the lines and the footage look name THIS post --
+    group("(fix) the footage look on a single post goes through that post's videos only")
+    import arrange
+    vids = [v["name"] for v in reel_page.list_videos(kit)]
+    if len(vids) < 2:
+        skip("the standing kit has fewer than two videos")
+    else:
+        r = subprocess.run([sys.executable, str(SCRIPTS / "footage.py"), "scan", kit.name, "--reel", reel_page.reels.name_of(reel_page.load(kit), post2["reel"], reel_page.REEL_FIRST)],
+                           capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=600)
+        out = r.stdout + r.stderr
+        own = sorted(SP.scope(kit, "reel", post2["reel"])["videos"])
+        others = [v for v in vids if v not in own]
+        case("footage.py scan --reel <the post's reel>: only its own videos are looked through",
+             all(v in out for v in own) and not any(("Video: " + v) in out or ("\n" + v + " ") in out or ("'" + v + "'") in out for v in others) and others, (own, others, out[-600:]))
+
+    # -- must 2: a record that can't be read is never written over --
+    group("(fix) a reel record that can't be read is never written over")
+    vault = s.vault()
+    recp, prevp = vault / ".kit" / "reel-page.json", vault / ".kit" / "reel-page.prev.json"
+    b_rec, b_prev = recp.read_bytes(), (prevp.read_bytes() if prevp.exists() else None)
+    use = A + ":m1-aaaaaa"
+    os.chmod(recp, 0)
+    try:
+        code, pg = s.page("My vault", "bts", "&use=" + quote(use, safe=""), follow=False)
+        code2, pg2 = s.page("My vault", "broll", follow=False)
+    finally:
+        os.chmod(recp, 0o644)
+    case("Use it in a reel with the record unreadable: a plain page, nothing started", code == 200 and "id='step0'" not in pg, code)
+    case("... and a kind's address answers without starting anything (checked by the bytes below)", code2 == 200, code2)
+    case("the record and its version before are byte for byte what they were", recp.read_bytes() == b_rec and (prevp.read_bytes() if prevp.exists() else None) == b_prev)
+    code, j = s.ver("My vault", op="new", kind="bts")
+    case("with the record readable again, + Start a new reel works", code == 200, j)
+    b_rec = recp.read_bytes()
+    os.chmod(recp, 0)
+    try:
+        code, j = s.ver("My vault", op="new", kind="bts")
+        raised = False
+        try:
+            rec = reel_page.load(vault)
+            reel_page.save(vault, rec)
+        except reel_page.RecordUnreadable:
+            raised = True
+    finally:
+        os.chmod(recp, 0o644)
+    case("POST /reel-version with the record unreadable: refused in plain words", code == 409 and j.get("words") == reel_page.OUR_WORDS["record_unreadable"], (code, j))
+    case("save() refuses to write over a record it can't read", raised and recp.read_bytes() == b_rec)
+    recp.write_bytes(b"{ not a record")
+    try:
+        code, j = s.ver("My vault", op="new", kind="bts")
+        case("a record that isn't one (damaged): + Start a new reel refused, the file left as it was", code == 409 and recp.read_bytes() == b"{ not a record", (code, j))
+        reel_page.save(vault, {"v": 1, "x": 1})
+        reel_page.save(vault, {"v": 1, "x": 2})
+        aside = sorted(p.name for p in (vault / ".kit").iterdir() if p.name.startswith("reel-page.damaged-"))
+        case("save() over a damaged record keeps it aside under a name of its own, which a second save never pushes out",
+             len(aside) == 1 and (vault / ".kit" / aside[0]).read_bytes() == b"{ not a record", aside)
+    finally:
+        recp.write_bytes(b_rec)
+
+    # -- should: Use it in a reel twice at once is one press --
+    group("(fix) Use it in a reel pressed twice is one press")
+    n0 = len(s.rstate("My vault")["versions"])
+    got = []
+    ts = [threading.Thread(target=lambda: got.append(s.where("/reel.html?kit=" + VQ + "&kind=broll&use=" + quote(use, safe="")))) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    st = s.rstate("My vault")
+    case("three loads of the same use= address at once: ONE new reel, with the clip once", len(st["versions"]) == n0 + 1
+         and sum(1 for m in st["moments"] if m.get("by") == "you") == 1 and all(c == 303 for c, _l in got), (len(st["versions"]) - n0, got))
+    code, loc = s.where("/reel.html?kit=" + VQ + "&kind=broll&use=" + quote(use, safe=""))
+    case("... and once more right after: still that one reel", code == 303 and len(s.rstate("My vault")["versions"]) == n0 + 1)
+    before = s.rec_of("My vault")
+    code, pg = s.page("My vault", "bts", "&use=" + quote(use, safe=""), follow=False, headers={"Sec-Fetch-Site": "same-site"})
+    case("a use= address from another server on this computer (same-site): refused, nothing written", code == 200 and s.rec_of("My vault") == before, code)
+    code, loc = s.where("/reel.html?kit=" + VQ + "&kind=bts&use=" + quote(use, safe=""), headers={"Sec-Fetch-Site": "same-origin"})
+    case("the page's own link (same-origin) is honoured", code == 303)
+
+    group("(fix) the talking video from a vault clip: one press at a time, the record read first")
+    talking = vault / "Talking"
+    TR.version_op(vault, {"op": "new"})
+    TR.use_video(vault, "other take.mov")
+    for n in sorted(os.listdir(talking)):
+        if n.startswith("IMG_1234"):
+            os.unlink(str(talking / n))            # (a scratch vault: start from no link)
+    info0 = TR.reel_info(vault)
+    got = []
+
+    def one():
+        got.append(s.get("/talking.html?kit=" + VQ + "&use=" + quote(use, safe=""))[0])
+    ts = [threading.Thread(target=one) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    names = sorted(n for n in os.listdir(talking) if not n.startswith("."))
+    info1 = TR.reel_info(vault)
+    case("three presses at once: every one answers 303, ONE link, ONE new talking reel", got == [303, 303, 303] and names.count("IMG_1234.MOV") == 1
+         and not any(n.startswith("IMG_1234 ") for n in names) and len(info1["versions"]) == len(info0["versions"]) + 1, (got, names, len(info1["versions"]) - len(info0["versions"])))
+    trp = vault / ".kit" / "talking.json"
+    if trp.exists():
+        os.unlink(str(talking / "IMG_1234.MOV"))
+        TR.version_op(vault, {"op": "new"})
+        os.chmod(trp, 0)
+        try:
+            code, _j, raw = s.get("/talking.html?kit=" + VQ + "&use=" + quote(use, safe=""))
+        finally:
+            os.chmod(trp, 0o644)
+        case("the talking record unreadable: its own words (not 'same drive'), and NOTHING linked", code == 200 and TR.TROUBLE in html_mod.unescape(raw.decode("utf-8", "replace"))
+             and not (talking / "IMG_1234.MOV").exists(), code)
+    else:
+        skip("the vault's talking record is not where this test looks")
+    code, _j, raw = s.get("/talking.html?kit=" + VQ + "&use=" + quote(use, safe=""), headers={"Sec-Fetch-Site": "same-site"})
+    case("the talking use= from another server on this computer (same-site): refused, nothing linked", code == 200 and not (talking / "IMG_1234.MOV").exists())
+
+    group("(fix) small words")
+    case("the kind in single_other_kind and cant_open_kind is the card's own name", "{kind}" in reel_page.OUR_WORDS["single_other_kind"]
+         and "a B-roll reel" in reel_page.OUR_WORDS["single_other_kind"].format(kind=reel_page.KIND_WORDS["kind_broll_b"]))
+    src = (SCRIPTS / "reel_page.py").read_text(encoding="utf-8")
+    case("the editor waits on the reel's own clip's video only while its small copy is ready or coming", "['ready', 'making', 'waiting', 'ask'].indexOf(v.preview) >= 0" in src)
 
 
 # ---------- 7. the page in a hidden Chrome ----------
@@ -502,10 +752,13 @@ def check_page(c, s, mods, v_bts, kit, post1):
     c.open(s.url(where))
     c.wait_for("window.Reel && window.Reel.state() && document.getElementById('photoPaste').textContent.length > 0", 40)
     line = c.text("#photoPaste")
-    case("the line to copy on a single post's page is the library's, with the post's name", line.startswith("Pick from my library for my single post ") and post1["name"] in line, line)
+    case("(fix round) the line to copy on a single post's page with no note: ours, for the open post", line == reel_page.OUR_WORDS["lib_pick_plain"], line)
     c.set_value("#photoAskIn", "moms laughing, from any shoot")
     c.js("document.getElementById('photoAskIn').dispatchEvent(new Event('input', {bubbles: true}))")
-    case("with a note: \"Pick from my library for my single post <name>: <their words>\"", c.text("#photoPaste") == "Pick from my library for my single post " + post1["name"] + ": moms laughing, from any shoot", c.text("#photoPaste"))
+    case("(fix round) with a note: her line, whole: \"Pick from my library: <their words>\"", c.text("#photoPaste") == "Pick from my library: moms laughing, from any shoot", c.text("#photoPaste"))
+    case("(fix round) the page's title is the post", c.text("#title").startswith(post1["name"]), c.text("#title"))
+    case("(fix round) her library example in the note box, not a shoot's", reel_page.LIB_WORDS["lib_photo_ask_ex"] in c.text("label[for=photoAskIn]"), c.text("label[for=photoAskIn]"))
+    case("(fix round) no sentence about several reels in the lede (no Your reels bar here)", "You can make several" not in c.text(".lede"), c.text(".lede"))
     case("the chooser's cards in her order on the page itself", c.js("Array.from(document.querySelectorAll('#chooser .kind')).map(function(a){ return a.id; })") in ([], HER_ORDER))
     c.open(s.url("/reel.html?kit=" + quote(A, safe="")))
     c.wait_for("document.querySelectorAll('#chooser .kind').length === 4", 20)
@@ -553,6 +806,7 @@ def main():
         check_from_library(s, mods, kit, post2)
         group("the talking video from the library")
         check_talking(s, mods)
+        check_fixes(s, mods, kit, post1, post2)
         if a.no_chrome:
             skip("the page in a browser: --no-chrome")
         elif not chrome_drive.find_chrome():
