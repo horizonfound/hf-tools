@@ -579,9 +579,12 @@ def check_routes(s):
         case("POST /vault-keep, plugged in: kept, said so, and the page's data comes back with it marked kept",
              code == 200 and j.get("kept") is True and j.get("words") == P.OUR_WORDS["kept"]
              and next(p for p in j["data"]["photos"] if p["n"] == n).get("pt") == "kept" and "e.jpg" in s.own(), (code, {k: j[k] for k in j if k != "data"}))
-        for path, mark in (("/reel.html?kit=" + v.name.replace(" ", "%20") + "&kind=photos", "function vaultAway(opts)"), ("/vault.html", "id='vkeep'")):
+        # v36 (Dec 1): See everything in it is the library page (/library); /vault.html leads there
+        for path, mark in (("/reel.html?kit=" + v.name.replace(" ", "%20") + "&kind=photos", "function vaultAway(opts)"), ("/library", "id='vkeep'")):
             code, _j, raw = s.http("GET", path)
             case(f"{path.split('?')[0]} carries it ({mark})", code == 200 and mark in raw.decode("utf-8", "replace"), code)
+        code, _j, _raw = s.http("GET", "/vault.html")
+        case("/vault.html leads to the library page now (302)", code in (301, 302), code)
         code, _j, raw = s.http("GET", "/design.html?kit=" + v.name.replace(" ", "%20"))
         page = raw.decode("utf-8", "replace")
         case("the vault's carousel designer carries the same script and its styles", code == 200 and "function vaultAway(opts)" in page and ".vaway-say" in page, code)
@@ -677,9 +680,9 @@ def check_browser(s):
     url = lambda path: "http://127.0.0.1:%d%s" % (s.port, path)  # noqa: E731
     try:
         with chrome_drive.Chrome(work=str(s.work), size=(1280, 1000)) as c:
-            # --- See everything in it
-            c.open(url("/vault.html"))
-            c.wait_for("window.VaultPage && VaultPage.data()", 30)
+            # --- See everything in it is the library page since v36 (Dec 1); Keep a copy and her "On Big Kahuna" are there
+            c.open(url("/library"))
+            c.wait_for("!!document.querySelector('#grid .t')", 30)
             c.click("#tPhotos")
             tile = "#grid .t[data-n='%d']" % n1
             c.wait_for("!!document.querySelector(%s)" % json.dumps(tile), 10)
@@ -694,7 +697,9 @@ def check_browser(s):
                  c.text("#vnote").strip() == P.OUR_WORDS["kept"] and set(s.own()) - set(own) == {"b1.jpg"}, (c.text("#vnote"), sorted(set(s.own()) - set(own))))
             c.click("#vx")
             s.unplug()
-            c.js("VaultPage.reload()")
+            c.reload()
+            c.wait_for("!!document.querySelector('#grid .t')", 30)
+            c.click("#tPhotos")
             tile2 = "#grid .t[data-n='%d']" % n2
             c.wait_for("!!document.querySelector(%s + '.vaway')" % json.dumps(tile2), 15)
             case("unplugged: the other photo's preview is dimmed and wears the drive's name (On Big Kahuna); the one with a copy is not",

@@ -324,8 +324,11 @@ def data():
     photos = []
     for p in cat["photos"]:
         one = {"id": "p%d" % p["n"], "key": p["kit"], "pk": v.name, "n": p["n"], "words": p.get("words") or "", "text": vault.fold(p["text"])}
+        if p.get("pt"):
+            one["pt"] = p["pt"]                     # v35: a photo the library points at: "points", or "kept" (a full copy is kept)
         if p.get("at"):
             one["away"] = True
+            one["at"] = p["at"]                     # {"s": state, "w": her line, "l": the small label}; never a path
         photos.append(one)
     clips = [{"id": "c:" + vault.clip_out_key(c["kit"], c["id"]), "key": c["kit"], "cid": c["id"], "label": c["label"],
               "named": bool(c["named"]), "start": c["start"], "end": c["end"], "len": round(float(c["end"]) - float(c["start"]), 1),
@@ -680,6 +683,9 @@ CSS = r"""
 /* every picture a box of a fixed shape (padding, not aspect-ratio), so a tile can never be squashed to a strip */
 .t .im{aspect-ratio:auto;height:0;padding-top:177.78%}
 .t.ph .im{padding-top:125%}
+.t.vaway img{opacity:.45}
+.t .atl{position:absolute;left:6px;right:6px;bottom:6px;font:600 11px/1.25 var(--sans);color:#fff;background:rgba(20,22,30,.72);padding:3px 6px;border-radius:6px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vacts{display:flex;gap:8px;flex-wrap:wrap}
 .t .im img{position:absolute;left:0;top:0;width:100%;height:100%}
 .inpost .pc{aspect-ratio:auto;height:96px}
 .inpost .pc.ph{aspect-ratio:auto;height:68px}
@@ -760,7 +766,7 @@ function tile(it){
   var im = el('div', 'im'); im.appendChild(picture(picUrl(it), it.id));
   if (selecting) im.appendChild(el('span', 'tick', sel ? '✓' : ''));
   if (clip) { im.appendChild(el('span', 'len', mmss(it.len))); b.appendChild(im); b.appendChild(el('b', '', it.label)); b.appendChild(el('small', '', s.name)); }
-  else { if (it.away) b.classList.add('vaway'); b.appendChild(im); b.appendChild(el('small', '', s.name)); b.setAttribute('aria-label', it.words || fill(W.photo_of, {shoot: s.name})); }
+  else { if (it.away) { b.classList.add('vaway'); if (it.at && it.at.l) im.appendChild(el('span', 'atl', it.at.l)); } b.dataset.n = it.n; b.appendChild(im); b.appendChild(el('small', '', s.name)); b.setAttribute('aria-label', it.words || fill(W.photo_of, {shoot: s.name})); }
   b.setAttribute('aria-pressed', selecting ? String(sel) : 'false');
   b.addEventListener('click', function(){
     if (!selecting) { openView(it); return; }
@@ -842,7 +848,9 @@ function openView(it){
   $('vlabel').textContent = clip ? it.label : s.name;
   $('vmeta').textContent = [s.date && clip ? s.name : '', s.date, clip ? fill(W.seconds, {n: Math.max(1, Math.round(it.len))}) : ''].filter(Boolean).join(' · ');
   $('vdesc').textContent = clip ? '' : (it.words || '');
-  $('vmake').disabled = !!it.away; if (it.away) $('vnote').textContent = W.away;
+  $('vmake').disabled = !!it.away; if (it.away) $('vnote').textContent = (it.at && it.at.w) || W.away;
+  else if (it.pt === 'kept') $('vnote').textContent = W.kept_note;
+  $('vkeep').hidden = !(!clip && it.pt === 'points' && !it.away); $('vkeep').disabled = false; $('vkeep').title = W.keep_say;
   if (clip) {
     m.appendChild(picture(stillUrl(it), 'v' + it.id));
     var asked = 0, mine = it;
@@ -927,6 +935,16 @@ $('makeIt').addEventListener('click', function(){
     }).catch(function(){ $('mkSay').textContent = W.didnt; $('makeIt').disabled = false; });
 });
 $('vmake').addEventListener('click', function(){ if (!viewing) return; var id = viewing.id; shutView(); startMake([id]); });
+$('vkeep').addEventListener('click', function(){
+  if (!viewing || isClip(viewing)) return;
+  var mine = viewing; $('vkeep').disabled = true; $('vnote').textContent = W.keeping;
+  fetch('/vault-keep', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n: mine.n})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (viewing !== mine) return;
+      $('vnote').textContent = (j && j.words) || W.didnt;
+      if (j && j.kept) { $('vkeep').hidden = true; load(); } else $('vkeep').disabled = false;
+    }).catch(function(){ if (viewing === mine) { $('vnote').textContent = W.didnt; $('vkeep').disabled = false; } });
+});
 $('trayMake').addEventListener('click', function(){ if (picked.length) startMake(picked); });
 $('trayClear').addEventListener('click', function(){ picked = []; $('pickedSay').hidden = true; tray(); render(); });
 function closeTop(){ if (!$('make').hidden) closeMake(); else if (!$('view').hidden) closeView(); }
@@ -984,9 +1002,18 @@ window.addEventListener('focus', checkPicks);
 """
 
 
+def _keep_words():
+    """Keep a copy and its lines (v35, vault_points.py's words, so the library says what See everything in it said)."""
+    import vault_page
+    import vault_points
+    return {"keep": vault_points.WORDS["keep"], "keep_say": vault_points.OUR_WORDS["keep_say"],
+            "kept_note": vault_page.EVERY_OUR_WORDS["kept_note"], "keeping": vault_page.EVERY_OUR_WORDS["keeping"]}
+
+
 def _words_json():
     w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
     w.update(OUR_WORDS)
+    w.update(_keep_words())
     w["pc"] = bool(this_computer.WINDOWS)
     w["talking_pc"] = this_computer.NO_TALKING_PC
     return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
@@ -1030,7 +1057,8 @@ def page_html():
         f"<button class='vx' type='button' id='vx' aria-label='{e(H['close'], quote=True)}'>&times;</button>"
         "<div class='vmedia' id='vmedia'></div>"
         "<div class='vinfo'><b id='vlabel'></b><small id='vmeta'></small><p class='desc' id='vdesc'></p>"
-        f"<div class='vacts'><button class='btn solid' type='button' id='vmake'>{e(H['make_one'])}</button></div>"
+        f"<div class='vacts'><button class='btn solid' type='button' id='vmake'>{e(H['make_one'])}</button>"
+        f"<button class='btn' type='button' id='vkeep' hidden>{e(_keep_words()['keep'])}</button></div>"
         f"<p class='msg'>{e(H['make_one_p'])}</p><p class='msg' id='vnote'></p></div></div></div>"
         # What do you want to make?
         "<div class='view' id='make' hidden><div class='vbox mbox hasback' role='dialog' aria-modal='true' aria-labelledby='mkT'>"
