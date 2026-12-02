@@ -133,12 +133,12 @@ WORDS = {
     "close": "Close",
     "seconds": "{n} seconds",
     # section 8 and 13 ("Also needed"): the library's own progress line, and never a bare "Nothing matches that yet."
-    "getting": "Getting your library ready to search: {done} of {total}.",
-    "still_reading": "Your photos are still being read for things like laughing. Try again in a few minutes.",
 }
 
 # Ours, every one a draft for Dustin and Nicole (the reason beside each).
 OUR_WORDS = {
+    "getting": "Getting your library ready to search: {done} of {total}.",   # photos still being tagged for search (hers has no such line; moved here at the join, Dec 2)
+    "still_reading": "Your photos are still being read for things like laughing. Try again in a few minutes.",   # a photo search with nothing found while tagging is still going (ours; moved at the join)
     "tab_title": "Your library",                                        # the browser tab
     "loading": "Loading your library…",                                 # before the first answer
     "cant_reach": "I can't reach your library right now.",             # the data route failed

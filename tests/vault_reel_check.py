@@ -989,8 +989,10 @@ def check_photo_page(c, s):
     # Since Nicole's v35 (section 2) + Add photos opens the one box that adds photos like Lightroom, here in the vault's
     # own words (new_kit_box.py; tests/new_kit_box_check.py holds the box itself).
     c.click("#vpAdd")
-    said = c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbGo').textContent === 'Add to my vault'", 10)
-    case("+ Add photos opens the box that adds to the vault (v35), with no path anywhere in it", bool(said) and c.text("#nkbT") == "Add to my vault" and no_path(c.text("#nkbPop")), c.text("#nkbT"))
+    said = c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbGo').textContent === 'Add to my library'", 10)
+    # (v36 section 13: My vault is Your library, and the box says so: new_kit_box.OUR_WORDS vault_title / vault_go)
+    case("+ Add photos opens the box that adds to the vault (v35), in Your library's words since v36, with no path anywhere in it",
+         bool(said) and c.text("#nkbT") == "Add to your library" and no_path(c.text("#nkbPop")), c.text("#nkbT"))
     c.click("#nkbX")
     c.wait_for("!document.getElementById('nkbPop').classList.contains('on')", 5)
     src = s.content / H / "Photos" / "beach-002.jpg"
@@ -1176,8 +1178,16 @@ def check_empty_broll(s, ids, sid):
         pieces = []
     mine = [p for p in pieces if p.get("kind") == "reel" and p.get("shoot_name") == "My vault" and p.get("reel_name") == "Clips only"]
     case("Add to my queue takes it: the vault's reel, ready to post", code == 200 and (j or {}).get("ok") and len(mine) == 1 and mine[0]["status"] == "green", (code, j, mine))
-    code, _, raw = s.get("/content/%s/Post%%20kit.html" % VQ)
-    case("the vault's own post kit page still opens, with no photo in it", code == 200 and "My vault" in raw.decode("utf-8", "replace"), code)
+    # (v36, the join: the vault's post kit page answers with Your library, a 303 to /library on the server side)
+    hc = http.client.HTTPConnection("127.0.0.1", s.port, timeout=60)
+    hc.request("GET", "/content/%s/Post%%20kit.html" % VQ, headers={"Host": "127.0.0.1:%d" % s.port})
+    r = hc.getresponse()
+    code, where = r.status, r.getheader("Location")
+    r.read()
+    hc.close()
+    case("the vault's own post kit page leads to Your library (303 to /library), with no photo in it needed", code == 303 and where == "/library", (code, where))
+    code, _, raw = s.get("/library")
+    case("...and Your library opens", code == 200 and "<title>" in raw.decode("utf-8", "replace"), code)
 
 
 def check_empty_others(s, ids, sid):

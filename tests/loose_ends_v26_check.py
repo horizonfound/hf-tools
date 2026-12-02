@@ -12,7 +12,7 @@ No browser, no server, no add-on: it runs on Apple's own Python and on a PC. Wha
     never written (her v25, section 10: her newest shoot did not show until its page was made); a folder
     made by hand with no kit record is not listed, and one odd record does not hide the others
   * the instructions: the parts no longer describe the old home page, the old reel line or one stories design
-    a shoot; a caption is optional before the queue, said where the words are written too; the slash commands
+    a shoot; no captions anywhere since v36 (the words part a stub, the queue asks nothing about words); the slash commands
     send the hello through parts/hello.md; where-things-live names every record v25 and v26 added
   * "when the photos are much alike, keep the opener and the holds short" is in the choosing rules and the
     reel skill (instructions only, as her engine has no change for it)
@@ -200,18 +200,21 @@ def check_parts():
     case("the hello part describes the home base: the four cards, posts first and not numbered, and the two screens",
          "**1 Back up a card**" not in h and "Your workflow" not in h.replace('says "Your workflow"', "") and
          all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "**Make posts from a shoot**", "**My posting queue**",
-                              # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles)
-                              "four photo tiles: Reels, Carousels, Stories, Post kits", "**Post kits**", "never listed on the home page",
+                              # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles;
+                              #  her v36, Dec 1: Post kits first)
+                              "four photo tiles: Post kits, Reels, Carousels, Stories", "**Post kits**", "never listed on the home page",
                               "Your backups", "Your post kits", "/backups", "/make-posts")))
     a = texts["arrange.md"]
     case("the stories part speaks of sets of stories", "set of stories" in a or "sets of stories" in a)
     case("\"make my posts\" only brings the photos in and opens the post kit, in both parts that start a kit",
          "only brings the photos in and opens the post kit" in texts["photos-in.md"] and "only brings the photos in and opens the post kit" in texts["post-kit.md"])
     w = texts["words.md"]
-    case("where the words are written, it also says a caption is optional before the queue (ask, don't block)",
-         "A caption is optional" in w and "Add to my queue works once the piece is made, caption or not" in w and "never tell them a reel or a carousel can't go in their posting queue" in w)
-    case("...and the two other parts that speak of the queue say the same",
-         "caption or not" in texts["post-kit.md"] and "caption or not" in texts["posting-queue.md"])
+    # v26 made a caption optional before the queue; v36 (Nicole, Dec 1) took captions out altogether, so the words part
+    # is a stub that says so and the two parts that speak of the queue say Add to my queue asks nothing about words
+    case("the words part says there are no captions any more (v36), and points nowhere else to write them",
+         "There are no captions, hooks, hashtags" in w and "Don't run `words.py`" in w)
+    case("...and the two other parts that speak of the queue add a made piece with no caption question",
+         "no caption question" in texts["posting-queue.md"] and "Add to my queue" in texts["post-kit.md"] and "no words step" in texts["post-kit.md"])
     bodies = [read(f).split("---")[-1].strip() for f in sorted((PLUGIN / "commands").glob("*.md"))]
     case("both slash commands send the hello through parts/hello.md and home.py hello --mark, in the same words",
          len(bodies) == 2 and bodies[0] == bodies[1] and "parts/hello.md" in bodies[0] and "home.py hello --mark" in bodies[0]

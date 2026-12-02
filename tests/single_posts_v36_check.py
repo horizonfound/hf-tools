@@ -95,7 +95,7 @@ def check_browser(c, s):
     c.click("#nkbLibWay")
     # the empty carousel is made and its designer opens (design._waits_for_library); the same for stories
     c.wait_for("location.pathname === '/design.html'", 60)
-    href = c.js("location.href")
+    href = c.js("(performance.getEntriesByType('navigation')[0] || {}).name || location.href")   # the address the box opened (the designer tidies library=1 away once it starts)
     case("Choose from your library on a carousel: a new empty carousel post, its designer", "library=1" in href and "kind=stories" not in href, href)
     c.wait_for("window.Designer && Designer.st && Designer.S", 40)
     case("... the carousel designer is open on no photo, with From your library under the tray",
@@ -108,7 +108,7 @@ def check_browser(c, s):
         c.click("#nkbMakes button[data-m='%s']" % kind)
         c.click("#nkbLibWay")
         c.wait_for("location.pathname === '/design.html'", 60)
-        href = c.js("location.href")
+        href = c.js("(performance.getEntriesByType('navigation')[0] || {}).name || location.href")   # the address the box opened (the designer tidies library=1 away once it starts)
         c.wait_for("window.Designer && Designer.st && Designer.S", 40)
         case("Choose from your library on stories: a new empty stories post, the stories designer, From your library under the tray",
              "library=1" in href and "kind=stories" in href and c.count(".libtray-mount") == 1 and c.count("#thumbs .th") == 0, href)
@@ -125,6 +125,14 @@ def check_browser(c, s):
     c.wait_for("location.pathname === '/reel.html'", 60)
     url = c.js("location.href")
     case("Choose from your library on a reel kind: a new empty Behind the scenes post, its reel page with library=1", "kind=bts" in url and "library=1" in url and ("kit=Single%20posts" in url or "kit=Single+posts" in url), url)
+    # (the join, Dec 2) the reel page settles a post on its own address (&reel=<id>); library=1 must come along, or the
+    # library tray never opens on arrival
+    try:
+        tray = bool(c.wait_for("!!document.querySelector('.libtray-mount')", 30))
+    except Exception:  # noqa: BLE001
+        tray = False
+    case("... the settled address keeps library=1 and names the post's reel, and the page carries the library tray",
+         "reel=" in url and "library=1" in url and tray, (url, tray))
     kit = standing(s)
     posts = posts_of(kit) if kit else []
     case("... in single-posts.json, with no files and a reel of its own", kit is not None and len(posts) == len(before) + 1 and posts[-1]["kind"] == "bts" and posts[-1]["photos"] == [] and posts[-1].get("reel"), posts[-1:] if posts else None)

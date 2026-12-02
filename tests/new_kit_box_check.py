@@ -851,8 +851,8 @@ def check_browser(c, w, src):
     c.wait_for("!document.getElementById('mk').hidden && document.querySelectorAll('#mkL a.mkr').length > 0", 10)    # the list is in: nothing moves under the pointer
     time.sleep(0.3)
     row = c.js("(() => ({neu: document.getElementById('mkNew').innerText, one: document.getElementById('mkOne').innerText, oneOn: !document.getElementById('mkOne').hidden}))()")
-    case("the home page's Create a reel box: + A new shoot, and a single post under it in her words", "A new shoot" in row["neu"] and "One, ten or all of them" in row["neu"]
-         and "Single post" in row["one"] and "not a whole post kit" in row["one"] and row["oneOn"], row)
+    case("the home page's Create a reel box: + Build a new post kit (v36's name for + A new shoot), and a single post under it in her words", "Build a new post kit" in row["neu"] and "One, ten or all of them" in row["neu"]
+         and "single post" in row["one"] and "not a whole post kit" in row["one"] and row["oneOn"], row)
     c.click("#mkNew")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on')", 10)
     c.wait_for("document.getElementById('mk').hidden", 5)

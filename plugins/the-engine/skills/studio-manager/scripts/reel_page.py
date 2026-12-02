@@ -4694,6 +4694,13 @@ def post_address(kit_name, kind, reel_id):
     return kind_address(kit_name, kind) + "&reel=" + quote(reel_id, safe="")
 
 
+def _keep_library(q):
+    """(the v36 join) "&library=1" when the address asked for the library to open on arrival: Choose from your library
+    in the single post box sends the post's page with it, and the settle on the post's own address must keep it, or
+    the library tray never opens (found at the join's rehearsal)."""
+    return "&library=1" if _one(q, "library") == "1" else ""
+
+
 def _standing_page(handler, q, kit, st, asked, open_kind):
     """The reel page of the standing Single posts kit (v35): every reel is one single post, so no card starts a reel
     here. `&reel=<id>` (the address every post's page settles on) names the post: it is opened again if another
@@ -4723,14 +4730,14 @@ def _standing_page(handler, q, kit, st, asked, open_kind):
                 return arrange._send_page(handler, arrange_page.plain_page(str((out or {}).get("words") or CANT_FIND)))
         its = kinds.get(want) or asked
         if its != asked:
-            return _see_other(handler, post_address(kit.name, its, want))
+            return _see_other(handler, post_address(kit.name, its, want) + _keep_library(q))
         return arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, False,
                                                      away=photos_away(kit)))
     if open_kind and open_kind != asked and _one(q, "card"):
         return arrange._send_page(handler, arrange_page.plain_page(
             OUR_WORDS["single_other_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked])))
     if cur in posts:
-        return _see_other(handler, post_address(kit.name, open_kind or asked, cur))
+        return _see_other(handler, post_address(kit.name, open_kind or asked, cur) + _keep_library(q))
     return arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], open_kind or asked, False,
                                                  away=photos_away(kit)))
 

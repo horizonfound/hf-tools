@@ -618,7 +618,7 @@ def run_queue_page(c, s):
     went = c.text("#went2")
     piece = pq.kit_reel_pieces(pq.load(), s.kit(kit)).get("v1") or {}
     case("a chip pressed: the rhythm is set and the reel goes straight in, once: her line with the shoot's reel and its day, and Open my posting queue",
-         went.startswith("It's in your posting queue: Queue on the page reel, going out ") and went.endswith(". Write its caption in your post kit whenever you're ready. Open my posting queue")
+         went.startswith("It's in your posting queue: Queue on the page reel, going out ") and went.endswith(". Open my posting queue") and "caption" not in went   # v36 section 4: q_in has no caption sentence
          and piece.get("status") == "green" and bool(piece.get("date")) and c.js("document.querySelector('#went2 a').getAttribute('href')") == "/posting.html", (went, piece.get("status")))
     case("...asked once and added once (one piece, no second ask)", c.js("document.querySelectorAll('#qAsk2 [data-iv]').length") == 0 and len(pq.kit_reel_pieces(pq.load(), s.kit(kit))) == 1)
     c.click("#toQueue2")
