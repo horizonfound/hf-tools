@@ -670,18 +670,31 @@ def _clips_join_reel(kit, reel_id, clips, own, photos=()):
 
 def _home_kit(kit, post):
     """The kit a single post's piece lives in: the standing kit, or for a piece brought over from the old My vault
-    post kit (bring_vault) that kit, which stays as the library's store."""
+    post kit (bring_vault) that kit, which stays as the library's store. A brought piece's kit is found by the vault's
+    own mark (vault.find), never by the folder name noted when it was brought, so a vault folder renamed by hand is
+    still found. None when a post's home cannot be found: it is NEVER the standing kit then (reel ids are v1, v2... in
+    both kits, so the standing kit's would name another single post's reel)."""
     home = post.get("home")
     if not home:
         return Path(kit)
+    if post.get("from_vault"):
+        try:
+            import vault
+            return vault.find()
+        except (Exception, SystemExit):  # noqa: BLE001  (a vault that can't be looked for can't be opened)
+            return None
     import arrange
-    k = arrange.kit_by_name(str(home))
-    return k if k is not None else Path(kit)
+    return arrange.kit_by_name(str(home))
 
 
-def page_for(kit, post):
-    """The page a single post opens on: the reel page as its kind, the talking page, or the designer on its design."""
-    q = quote(Path(_home_kit(kit, post)).name, safe="")
+def page_for(kit, post, home=None):
+    """The page a single post opens on: the reel page as its kind, the talking page, or the designer on its design.
+    Raises Trouble when the post's home kit cannot be found (never falls back to the standing kit)."""
+    if home is None:
+        home = _home_kit(kit, post)
+    if home is None:
+        raise Trouble(OUR_WORDS["cant_open"])
+    q = quote(Path(home).name, safe="")
     kind = post["kind"]
     if kind in REEL_KINDS:
         return f"/reel.html?kit={q}&kind={kind}"
@@ -704,8 +717,10 @@ def open_post(pid):
             return False, str(t)
         if post is None:
             continue
+        home = _home_kit(kit, post)
+        if home is None:
+            return False, OUR_WORDS["cant_open"]          # a brought post whose vault can't be found: never another post's reel
         try:
-            home = _home_kit(kit, post)
             if post["kind"] in REEL_KINDS and post.get("reel"):
                 import reel_page
                 code, out = reel_page.version_from_page({"kit": home.name, "op": "switch", "id": post["reel"]})
@@ -718,7 +733,7 @@ def open_post(pid):
                     return False, str(out.get("words") or OUR_WORDS["cant_open"])
         except (Exception, SystemExit):  # noqa: BLE001
             return False, OUR_WORDS["cant_open"]
-        return True, page_for(kit, post)
+        return True, page_for(kit, post, home)
     return False, OUR_WORDS["gone"]
 
 
@@ -751,10 +766,13 @@ def rename_post(pid, name):
             post = next((p for p in d["posts"] if p["id"] == pid), None)
             if post is None:
                 continue
+            home = _home_kit(kit, post)
+            if home is None:
+                return False, OUR_WORDS["cant_open"], ""   # nothing renamed: never another post's reel
             if post.get("name") != name:
                 post["name"] = name
                 save_posts(kit, d)
-            _rename_piece(_home_kit(kit, post), post, name)
+            _rename_piece(home, post, name)
             return True, OUR_WORDS["renamed"].format(name=name), name
     return False, OUR_WORDS["gone"], ""
 

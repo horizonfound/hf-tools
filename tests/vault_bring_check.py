@@ -11,7 +11,9 @@ single_posts.py bring-vault), our way: plan first, log first, nothing moved or c
     in the standing Single posts kit with "home" the vault's folder and a deterministic id, and no file of the vault
     moved or changed; the version before of single-posts.json kept;
   * run again: nothing added, nothing changed; bring_vault_if_needed does nothing once done;
-  * the Single posts page lists them ("Made in your old vault"), and each opens on the vault's own page.
+  * the Single posts page lists them ("Made in your old vault"), and each opens on the vault's own page;
+  * the vault's folder renamed by hand: a brought post still opens and renames the vault's own reel (found by its mark),
+    never the standing kit's reel of the same id; the vault gone: open and rename refuse and write nothing.
 
 Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only. A Mac
 (the pretend photos are drawn with sips); elsewhere SKIP, exit 0.
@@ -171,6 +173,34 @@ def main():
     pid = next(p["id"] for p in posts if p["kind"] == "photos")
     ok, url = SP.open_post(pid)
     case("open_post on a brought post gives the vault's page (its reel made the open one there)", ok is True and "kit=My%20vault" in str(url), url)
+
+    group("a brought post when the vault's folder is renamed by hand, or is gone (review, Dec 2)")
+    import reel_page
+    import reels
+    own_url = SP.make_empty("photos")               # the standing kit's own photo reel post: its reel is v1 too
+    own = next(p for p in posts_of(kit) if not p.get("home") and p["kind"] == "photos")
+    def standing_reels():
+        return [(x["id"], x["name"]) for x in reels.listed(reel_page.load(kit), reel_page.REEL_FIRST)]
+    before_own = standing_reels()
+    case("the standing kit's own photo post has reel " + str(own.get("reel")) + ", the same id as the brought reel's", own.get("reel") == "v1" and "kit=Single" in own_url, (own, own_url))
+    moved = v.parent / "My old vault"
+    os.rename(v, moved)                              # renamed by hand in Finder
+    ok, url = SP.open_post(pid)
+    case("open_post on the brought post finds the vault by its mark, under its new name, never the standing kit",
+         ok is True and "kit=My%20old%20vault" in str(url) and "Single" not in str(url), url)
+    ok, words, _n = SP.rename_post(pid, "Renamed migrated")
+    vault_reels = [(x["id"], x["name"]) for x in reels.listed(reel_page.load(moved), reel_page.REEL_FIRST)]
+    case("rename_post renames the vault's own reel, and the standing kit's reels are as they were", ok is True and ("v1", "Renamed migrated") in vault_reels
+         and standing_reels() == before_own, (vault_reels, standing_reels(), before_own))
+    away = run / "moved away"
+    os.rename(moved, away)                           # the vault gone from Your Content (its drive unplugged, or moved)
+    rec_before = sha(kit / ".kit" / "single-posts.json")
+    ok, words = SP.open_post(pid)
+    case("with the vault gone, open_post refuses in plain words and opens nothing else", ok is False and words == SP.OUR_WORDS["cant_open"], (ok, words))
+    ok, words, _n = SP.rename_post(pid, "Another name")
+    case("... and rename_post refuses, writing nothing: the standing kit's reels and the posts record as they were",
+         ok is False and standing_reels() == before_own and sha(kit / ".kit" / "single-posts.json") == rec_before, (ok, words, standing_reels()))
+    os.rename(away, moved)
 
     print()
     n_fail = len(core.FAILED)
