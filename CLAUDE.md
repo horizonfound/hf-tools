@@ -1345,3 +1345,15 @@ Her pack of Dec 1 (`reference-private/nicole-handoff-v36-2026-12-01/`, data only
 **Theirs to confirm, the main ones.** Descriptions without the chat (built: up to 60 per conversation; Dustin Nov 23 vs Nicole Dec 1); whether the talking reel's on-screen captions count; hard links or copies; a video in Clips right away; taking a post off Single posts; deleting the old vault's dark pages; a brought reel's post moving only with its own CapCut project; retiring the caption code; every draft line. The rest are in the note.
 
 **Earlier notes in this file that this build changes:** the v29 My vault (now Your library); the v35 single posts and vault paragraphs; the v20 and v21 words page and every caption note since; the v35 editing queue page; the v30 and v34 tiles (Post kits first).
+
+## Version 14 (Dec 2): Your library keeps no second copy
+
+Nicole, Dec 2 (Slack): Your library was making its own small copies of every shoot's photos, doubling the preview space. Her Claude agreed to the plan and added a limit. Built on branch `v14`; two reviewers (files on a drive, pages), a fix round, a sweep on both Pythons.
+
+- **A library photo that comes from a post kit uses that kit's own 520 and 1600 copies** (`arrange.copy_home` decides where a library photo's copies live; one level, never through a link). A copy that kit has not made yet is made there.
+- **A photo with no post kit of its own** (pointed in, or copied in earlier) gets only its 520 tile up front; its 1600 is made the first time it is opened big, in the library's `.kit/opened/`. **Those are kept within 2 GB** (`arrange.LIBRARY_BIG_MOST`, Nicole's number): the copies opened longest ago are cleared first, only files of that exact kind in that one folder, never a link, never one being sent or opened in the last two minutes, never a post kit's copy, a tile or a photo (`keep_opened_within`).
+- **Post kits are unchanged.** Copies the library made before version 14 are left where they are and only read.
+- **From the review:** a copy is placed with `this_computer.rename_new`, never over one already there (a post kit's copies can now have two makers); the reel page's big view says "Getting this photo ready..." and falls back to the tile; a library row whose number is another photo in its post kit now is filed in the library's own place.
+- **Tests:** `tests/library_copies_check.py` (new, in `mac-two`, `--chrome` in `mac-page-vault`); `vault_core_check`, `pc_arrange`, `library_links_check`, `skill_text_check` updated.
+- **Not built, theirs to decide:** the standing Single posts kit still keeps its own copies of a library photo used in a single post (about 0.5 MB a photo); the designer's 2400 and 4320 copies of a pointed photo are not counted in the 2 GB; a command to set aside copies already stored twice by version 13.
+- **NOT TRIED:** nobody's hand or eye; no real drive, iCloud file or Nicole's real library; Windows and GitHub only after the push.

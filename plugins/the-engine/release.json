@@ -1,7 +1,8 @@
 {
-  "number": 13,
+  "number": 14,
   "date": "Dec 2, 2026",
   "new": [
+    "Your library takes far less space: it shows each shoot's own small copies instead of keeping a second set, and a larger copy of an older photo is made only when you open it (kept within 2 GB).",
     "Your library: every photo and clip from every post kit in one place, with search (\"laughing\" finds smiles).",
     "Single posts are made from your library: pick photos or a clip, or drag in your own.",
     "My vault is now Your library, and it is no longer a post kit of its own.",
