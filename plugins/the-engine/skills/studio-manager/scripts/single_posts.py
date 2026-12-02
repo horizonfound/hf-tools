@@ -521,10 +521,10 @@ def finish(kit, run):
 
 def _designer_opens_empty():
     """Does the carousel and stories designer open the standing Single posts kit on an empty list (her v36 section 13;
-    design._waits_for_library, Lane D's)? A stand-in until the join: False with a design.py that has no such hook."""
+    design._waits_for_library, Lane D's, joined in v36)? False only when the designer can't be loaded at all."""
     try:
         import design
-        return callable(getattr(design, "_waits_for_library", None))
+        return callable(design._waits_for_library)
     except Exception:  # noqa: BLE001  (a designer that cannot be loaded cannot open anything)
         return False
 
@@ -1321,8 +1321,10 @@ def bring_vault(dry_run=False):
 
 
 def bring_vault_if_needed():
-    """What the post kits page runs on each load: the migration once, when a My vault kit is there and has not been
-    looked at yet (its log says nothing of "done"). Never raises; True when something was brought."""
+    """What the post kits page runs on each load: the migration when a My vault kit is there and has not been looked
+    at yet (its log says nothing of "done"), and again whenever the vault holds a reel, talking reel or design the log
+    has not brought yet (one made on the vault after a first run, through an old door such as Use it in a reel: Lane
+    R's ask at the join). Only reads unless there is something new. Never raises; True when something was brought."""
     try:
         import vault
         v = vault.find()
@@ -1330,7 +1332,10 @@ def bring_vault_if_needed():
             return False
         log = _read_bring_log(v / ".kit" / BRING_LOG)
         if log.get("done"):
-            return False
+            pieces, _whole = _vault_pieces(v)
+            seen = set(log.get("brought") or [])
+            if all(("vault:%s:%s" % (w, r)) in seen for w, r, _k, _n in pieces):
+                return False
         return bring_vault()["brought"] > 0
     except (Exception, SystemExit) as e:  # noqa: BLE001
         say(f"bring-vault: couldn't run ({e.__class__.__name__}: {str(e)[:120]})")

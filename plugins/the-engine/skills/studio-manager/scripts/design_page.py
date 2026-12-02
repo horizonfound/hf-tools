@@ -382,7 +382,7 @@ def _shell(title, body_attrs, inner, scripts="", crumbs=""):
     back = arrange_page.BACK_HOME.replace("<a class='homelink'", "<a class='homelink' hidden", 1) if crumbs else arrange_page.BACK_HOME
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + getattr(look, "SEARCH_MAG", "") + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
+            "<title>" + html.escape(title) + "</title><style>" + look.font_css() + look.SEARCH_MAG + arrange_page.CSS + CRUMBS_CSS + DESIGN_CSS + PART_CSS + "</style></head>"
             "<body class='designer'" + body_attrs + ">"
             "<div class='wrap'><div class='bar'>" + back + crumbs + brand.bar()
             + inner + scripts + "</body></html>")
@@ -424,9 +424,6 @@ def _library_part(kit_name, kind):
     the tray with no reload (Designer.takePhotos). Whatever goes wrong, the page is as it was without it."""
     try:
         import library_page
-    except ImportError:
-        return ""
-    try:
         return library_page.section_html(kit_name, "photos", "stories" if kind == "stories" else "carousel") or ""
     except (Exception, SystemExit):  # noqa: BLE001
         return ""

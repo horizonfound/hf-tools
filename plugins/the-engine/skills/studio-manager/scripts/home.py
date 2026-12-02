@@ -282,13 +282,13 @@ def gather():
         import edit_queue
         q = edit_queue.load()
         for n, s in edit_queue.heads_up(q):
-            g["notes"].append(("late" if n < 0 else "soon", f"{s['name']}: {edit_queue.due_words(s.get('due'))}"))
+            g["notes"].append(("late" if n < 0 else "soon", f"{edit_queue.shown_name(s)}: {edit_queue.due_words(s.get('due'))}"))
         g["waiting"] = len(edit_queue.waiting(q))
         for s in edit_queue.waiting(q)[:4]:
-            g["due"].append({"name": s["name"], "due": edit_queue.due_words(s.get("due")), "late": bool(s.get("due")) and s["due"] < date.today().isoformat()})
+            g["due"].append({"name": edit_queue.shown_name(s), "due": edit_queue.due_words(s.get("due")), "late": bool(s.get("due")) and s["due"] < date.today().isoformat()})
         shoots = sorted(q["shoots"], key=lambda s: (s.get("shot") or "", s.get("added", "")), reverse=True)
         for s in shoots[:6]:
-            g["recent"].append({"id": s["id"], "name": s["name"], "shot": s.get("shot"), "count": s.get("count"),
+            g["recent"].append({"id": s["id"], "name": edit_queue.shown_name(s), "shot": s.get("shot"), "count": s.get("count"),
                                 "thumbs": [t for t in (s.get("thumbs") or [])[:3] if (HOME / t).exists()], "status": s.get("status"),
                                 "report": bool(s.get("studio"))})
         # the newest backup, so its report is one click away from Home (Dustin, Nov 5)
@@ -797,7 +797,7 @@ def facts(force_year=False, start=False):
                 due_in = (date.fromisoformat(due) - day).days if due else None
             except ValueError:
                 due, due_in = None, None
-            f["queue"].append({"name": str(s.get("name") or ""), "due": due, "due_in": due_in})
+            f["queue"].append({"name": str(edit_queue.shown_name(s) or ""), "due": due, "due_in": due_in})
     except (Exception, SystemExit):     # an unreadable queue.json ends edit_queue.load with SystemExit: the page still comes
         pass
     # 3 and the hello: the kits, the year's numbers, the recap (one read of the records for all of them)
@@ -1470,7 +1470,7 @@ const MK = (function(){
   // v36 section 18: the box is opened with onBack, so its "← Back" (and the mouse's Back) brings this window back
   // where it was; this window's own history entry stays for the box to take over (closeQuiet, not close).
   // v36 section 13, third round: from Create a reel the box offers only the four reel kinds (only: 'reel'); from
-  // Create a carousel / your stories only that one (kind). Lane L's box reads both; until it does it shows all six.
+  // Create a carousel / your stories only that one (kind). The box (new_kit_box_js) reads both.
   function boxFor(mode){
     const mk = make, back = from; closeQuiet(); window.MK_HOLD = true;
     // × on the box (onClose) with this window still closed: its history entry goes too, so no dead Back press is

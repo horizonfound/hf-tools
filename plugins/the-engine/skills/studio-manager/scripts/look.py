@@ -170,7 +170,15 @@ def kit_page_path(kit_name):
 
 def kit_trail(kit_name):
     """The first step after Home on every page of a kit: 'Hannah post kit', linked to the kit page. A page adds its
-    own steps after it: kit_trail(kit) + [('Reels', '/reel.html?kit=...'), ('B-roll', None)]."""
+    own steps after it: kit_trail(kit) + [('Reels', '/reel.html?kit=...'), ('B-roll', None)].
+    v36 (section 13b, Lane D's ask at the join): the standing Single posts kit is "Single posts", linked to the Single
+    posts page, never "Single posts post kit"."""
+    try:
+        import single_posts     # at the moment of asking, so the look itself still imports nothing of the post kit
+        if isinstance(kit_name, str) and single_posts.is_standing_name(kit_name):
+            return [(single_posts.WORDS["h1_plain"], "/single-posts")]
+    except Exception:  # noqa: BLE001  (a path at the top never stops a page)
+        pass
     return [(CRUMB_WORDS["post_kit"].format(shoot=kit_shown(kit_name)), kit_page_path(kit_name))]
 
 

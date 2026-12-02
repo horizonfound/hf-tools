@@ -295,7 +295,9 @@ def link_into(kit_folder, ids, sub, piece=None):
         copied, there, bad, gone = B.copy_run(h, log, run, lambda **k: None)
         if piece is not None and (copied or there):
             SP.added(kit, run, join_reel=False)
-        if sub == "Photos" and (copied or there):
+        if sub == "Photos" and (copied or there) and (copied or _unlisted(kit, run)):
+            # (the join's rehearsal) only when a photo is new to the kit's list: run twice, nothing is numbered again
+            # (numbering again made a new list stamp, so the post's reel record changed with nothing added)
             B._number(kit, "add")
         if piece is not None and (copied or there):
             SP.join_reel_of(kit, run)
@@ -311,6 +313,16 @@ def link_into(kit_folder, ids, sub, piece=None):
             lib = list(m.get("lib") or it.get("lib") or [])
             out.append({"name": m["dst"], "linked": bool(m.get("linked")), "from_id": lib[0] if lib else ""})
     return out
+
+
+def _unlisted(kit, run):
+    """Is a photo this run placed (or found already there) missing from the kit's numbered list? Only read."""
+    try:
+        import arrange
+        listed = {Path(x["file"]).name.casefold() for x in arrange.sheet_rows(kit)}
+    except (Exception, SystemExit):  # noqa: BLE001  (can't tell: number, as before)
+        return True
+    return any(m.get("done") and str(m.get("dst") or "").casefold() not in listed for m in run.get("moves") or [])
 
 
 # ---------------------------------------------------------------- what is in the library

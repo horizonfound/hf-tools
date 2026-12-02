@@ -2777,15 +2777,11 @@ def story_handle():
 
 
 def _standing(kit):
-    """The standing Single posts kit (v35): the ONE kit allowed an empty numbered list (Lane L's library_page.is_standing;
-    until the join, single_posts' own mark). Never raises."""
+    """The standing Single posts kit (v35): the ONE kit allowed an empty numbered list (library_page.is_standing).
+    Never raises."""
     try:
-        try:
-            import library_page
-            return bool(library_page.is_standing(Path(kit).name))
-        except ImportError:
-            import single_posts
-            return bool(single_posts.is_standing_name(Path(kit).name))
+        import library_page
+        return bool(library_page.is_standing(Path(kit).name))
     except (Exception, SystemExit):  # noqa: BLE001
         return False
 

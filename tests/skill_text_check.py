@@ -713,7 +713,8 @@ def check_whole_build():
     case("on a PC, 'what can't you do' names posting-day reminders: a calendar file added by hand, again after any change, check the alert",
          "Posting-day reminders" in lst and "calendar file" in lst and "again after any change" in lst and "alert" in lst)
     case("the PC part points at the reminder section and never names a reminders command itself",
-         "On a PC: a calendar file they add themselves" in pc and "`parts/posting-queue.md`" in pc and "`parts/words.md`" in pc)
+         "On a PC: a calendar file they add themselves" in pc and "`parts/posting-queue.md`" in pc
+         and "The words page (`parts/words.md`) and" not in pc)       # v36: no captions, so no words page on a PC either
     guide = re.sub(r"\s+", " ", read(ROOT / "docs" / "SETUP-GUIDE-PC.md")) if (ROOT / "docs" / "SETUP-GUIDE-PC.md").is_file() else None
     if guide is not None:        # the guide is not part of the installed plugin; checked where the project is
         case("the PC setup guide's 'Not on a PC yet' list names reminders too",

@@ -13,8 +13,8 @@ The parts with a hidden Chrome run under the guard, one at a time on the whole M
 
 Everything is on pretend post kits it makes itself (tests/fake_kit.py, under /private/tmp; a scratch STUDIO_HOME;
 never the real ~/.studio, no drive, never ports 8790 to 8792 or 8799; STUDIO_NO_WINDOWS_FOR_TESTS, so no window is
-ever shown). Lane L's library_page is a STAND-IN written by this test (section_html, is_standing), so the contract is
-tried without Lane L's file. Pillow, where it is (python3), reads the saved slides; Apple's Python runs everything but
+ever shown). Lane L's library_page is the real one since the join (the lanes' stand-in is gone): its section_html and
+is_standing are what the designer is held to. Pillow, where it is (python3), reads the saved slides; Apple's Python runs everything but
 the pixel comparison.
 
 Part `rules`:
@@ -35,7 +35,8 @@ yet; a logo added from a file made on the page; a click puts it centered a third
 Undo; x and Put it back; Fill leaves it; a template leaves it; Save slides draws it where the screen showed it (the
 pixels of the saved slide against the screen, as the save part measures words); a logo that can't be read stops a save
 in plain words. The Add stories window in her order. A single post's tray counts its own photos; the standing kit's
-empty design opens, with From your library under the tray (the stand-in), and takes the photos with no reload.
+empty design opens, with From your library under the tray (library_page.section_html), and takes the photos with
+no reload.
 
 Part `vault` (three pretend shoots and the vault, as tests/vault_reel_check.py makes them): no "Added to my vault" while
 nothing was added straight to the vault; the group once something is.
@@ -124,38 +125,7 @@ def data_url(raw):
     return "data:image/png;base64," + base64.b64encode(raw).decode()
 
 
-# ---------- Lane L's stand-in: the contract only (library_page.section_html, is_standing) ----------
-
-STAND_IN = '''#!/usr/bin/env python3
-"""A STAND-IN for Lane L's library_page, written by tests/design_v36_check.py: the contract's two functions only."""
-import json
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-
-def is_standing(kit_folder):
-    import single_posts
-    return single_posts.is_standing_name(kit_folder)
-
-
-def section_html(kit_folder, piece, kind):
-    return ("<section id='from-library' data-piece='" + piece + "' data-kind='" + kind + "'><h2>From your library</h2>"
-            "<p class='hint'>STAND-IN " + json.dumps(kit_folder) + "</p></section>")
-'''
-
-
-def stand_in_dir(work):
-    d = Path(work) / "stand-in"
-    d.mkdir(exist_ok=True)
-    (d / "library_page.py").write_text(STAND_IN, encoding="utf-8")
-    return d
-
-
-def with_path(env, d):
-    env = dict(env)
-    env["PYTHONPATH"] = str(d) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    return env
+LIB_MARK = "class='libtray-mount' data-piece='photos'"     # library_page.section_html's mount, for photos
 
 
 # ====================== part `rules` ======================
@@ -358,21 +328,18 @@ def part_rules(port):
         case("Collage story: full, mosaic, mood board, overlapping collage, full (5 stories, 1 + 7 + 6 + 6 + 1 frames)", collage["slides"] == 5 and len(collage["blocks"]) == 21)
         case("the carousel's own lists are untouched", design.KINDS["carousel"]["singles"] is design.SINGLES and design.KINDS["carousel"]["starters"] is design.STARTERS)
 
-        group("the glass, by name (Lane H's look.SEARCH_MAG)")
-        had = hasattr(look, "SEARCH_MAG")
+        group("the glass (look.SEARCH_MAG, Lane H's, used by name since the join)")
         page = design_page.page_html("A kit")
-        case("without look.SEARCH_MAG the page is as it was (nothing of its own)", had or "SEARCH_MAG" not in page)
+        case("the designer's page carries look.SEARCH_MAG, once, in its styles", bool(look.SEARCH_MAG) and page.count(look.SEARCH_MAG) == 1 and page.index(look.SEARCH_MAG) < page.index("</head>"))
+        real = look.SEARCH_MAG
         look.SEARCH_MAG = "/*STAND-IN-GLASS*/input[type=search]{padding-left:28px}"
         try:
             page2 = design_page.page_html("A kit")
-            case("with look.SEARCH_MAG the designer's page carries it, once, in its styles", page2.count("STAND-IN-GLASS") == 1 and page2.index("STAND-IN-GLASS") < page2.index("</head>"))
+            case("the page reads it at the moment it is built (a changed rule shows)", page2.count("STAND-IN-GLASS") == 1)
         finally:
-            if had:
-                pass
-            else:
-                del look.SEARCH_MAG
+            look.SEARCH_MAG = real
         src = (SCRIPTS / "design_page.py").read_text(encoding="utf-8")
-        case("design_page reaches it by name only (getattr), so the join can't break it", 'getattr(look, "SEARCH_MAG", "")' in src)
+        case("design_page reaches it by name, with no stand-in left (no getattr)", "look.SEARCH_MAG" in src and 'getattr(look, "SEARCH_MAG"' not in src)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -388,15 +355,12 @@ def part_rules_server(port):
     work = Path(tempfile.mkdtemp(prefix="hf-v36d-routes-", dir=TMP))
     run = core.Run(work, port)
     run.env["STUDIO_FIRST_DESIGN_FOR_TESTS"] = "plain"
-    sd = stand_in_dir(work)
-    run.env = with_path(run.env, sd)
     try:
         run.fake(run.target, "Fake beach", 10)
         os.environ["STUDIO_HOME"] = str(run.studio)
         os.environ["STUDIO_NO_WINDOWS_FOR_TESTS"] = "1"
         os.environ["STUDIO_FIRST_DESIGN_FOR_TESTS"] = "plain"
         sys.path.insert(0, str(SCRIPTS))
-        sys.path.insert(0, str(sd))
         import arrange
         import design
         import design_page
@@ -404,7 +368,7 @@ def part_rules_server(port):
         import single_posts
         import vault_core_check as vc
         kit = arrange.kit_by_name("2026-11-01 Fake beach")
-        case("(the stand-in for Lane L's library_page is the one imported)", "stand-in" in __import__("library_page").__file__)
+        case("library_page is the Assistant's own (no stand-in on the path)", Path(__import__("library_page").__file__).resolve().parent == SCRIPTS.resolve())
         run.start()
         base = "http://127.0.0.1:%d" % run.port
         import http.client
@@ -463,7 +427,7 @@ def part_rules_server(port):
         case("...nor a kit with an empty list that is not the standing one", design._waits_for_library(empty) is False)
         standing = single_posts.standing_kit()
         case("the standing kit is made with an empty list and the mark", standing.is_dir() and single_posts.is_standing_kit(standing) and arrange.sheet_rows(standing) == [] and bool(arrange.sheet_stamp(standing)))
-        case("the standing kit with no photo waits for the library (through the stand-in's is_standing)", design._waits_for_library(standing) is True)
+        case("the standing kit with no photo waits for the library (through library_page.is_standing)", design._waits_for_library(standing) is True)
         es = design._empty_state(standing)
         case("its empty state: no photos, total 0, the stamp, the kit page", es and es["ok"] and es["photos"] == [] and es["total"] == 0 and es["stamp"] == arrange.sheet_stamp(standing) and es["kit_page"] is True, es)
         case("state_for_page on it, with no design yet: None (a design is only ever a single post's)", design.state_for_page(standing) is None)
@@ -479,12 +443,12 @@ def part_rules_server(port):
         case("...and over the wire", code == 200 and out["ok"] and out["total"] == 0, (code, out and out.get("words")))
         code, _, page = ask("GET", "/design.html?kit=" + quote(standing.name) + "&design=" + did)
         page = page.decode("utf-8", "replace")
-        case("its page opens (no \"getting your photos ready\" wait, no plain page), with From your library under the tray (the stand-in's section, whole)",
-             code == 200 and "id='strip'" in page and "<section id='from-library' data-piece='photos' data-kind='carousel'>" in page and page.index("id='thumbs'") < page.index("from-library") < page.index("id='savebar'"), code)
+        case("its page opens (no \"getting your photos ready\" wait, no plain page), with From your library under the tray (library_page.section_html, for a carousel)",
+             code == 200 and "id='strip'" in page and LIB_MARK in page and '"kind": "carousel"' in page and page.index("id='thumbs'") < page.index(LIB_MARK) < page.index("id='savebar'"), code)
         code, _, page2 = ask("GET", "/design.html?kit=" + quote(standing.name) + "&design=" + did + "&kind=stories")
-        case("the stories designer gets the section for stories", b"data-kind='stories'" in page2 and b"from-library" in page2)
+        case("the stories designer gets the section for stories", b'"kind": "stories"' in page2 and LIB_MARK.encode() in page2)
         code, _, plain = ask("GET", "/design.html?kit=" + quote(kit.name))
-        case("a plain shoot's designer has no such section", code == 200 and b"from-library" not in plain)
+        case("a plain shoot's designer has no such section", code == 200 and b"libtray-mount" not in plain)
         code, out, _ = ask("POST", "/design", {"kit": standing.name, "design": did, "page": "p" + "0" * 12, "base": 0, "stamp": st["stamp"], "state": {"slides": 2, "bg": "#eeeeee", "blocks": []}, "name": "Empty post"})
         case("a save of the empty design is taken", code == 200 and out["ok"], (code, out))
         code, out, _ = ask("POST", "/design-photos", {"kit": standing.name})
@@ -672,8 +636,6 @@ def part_page(a):
     work = Path(tempfile.mkdtemp(prefix="hf-v36d-page-", dir=TMP))
     run = core.Run(work, a.port)
     run.env["STUDIO_FIRST_DESIGN_FOR_TESTS"] = "plain"
-    sd = stand_in_dir(work)
-    run.env = with_path(run.env, sd)
     try:
         group("(making the pretend kit)")
         run.fake(run.target, "Fake beach", 10)
@@ -681,7 +643,6 @@ def part_page(a):
         os.environ["STUDIO_NO_WINDOWS_FOR_TESTS"] = "1"
         os.environ["STUDIO_FIRST_DESIGN_FOR_TESTS"] = "plain"
         sys.path.insert(0, str(SCRIPTS))
-        sys.path.insert(0, str(sd))
         import arrange
         import design
         import kit as kit_mod
@@ -811,7 +772,7 @@ def part_page(a):
             c.open(base + "/design.html?kit=" + quote(standing.name) + "&design=" + did)
             c.wait_for("window.Designer && Designer.st && Designer.S && Designer.save.idle()", 40)
             case("the tray says All 2 photos and shows two tiles (the single post's own, not the kit's four)", c.text("#trayname") == "All 2 photos" and c.count("#thumbs .th") == 2, (c.text("#trayname"), c.count("#thumbs .th")))
-            case("From your library (the stand-in) sits under the tray", c.count("#from-library") == 1 and c.js("document.getElementById('from-library').compareDocumentPosition(document.getElementById('tray')) & 2") == 2)
+            case("From your library sits under the tray", c.count(".libtray-mount") == 1 and c.js("document.querySelector('.libtray-mount').compareDocumentPosition(document.getElementById('tray')) & 2") == 2)
             did2 = single_posts._start_design(standing, "Nothing yet", "carousel", [], "single-none01")
             posts = single_posts.load_posts(standing)
             posts["posts"].append({"id": "none01", "name": "Nothing yet", "made": "2026-12-02T00:00:00", "kind": "carousel", "photos": [], "videos": [], "design": did2})

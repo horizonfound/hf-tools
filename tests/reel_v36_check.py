@@ -18,20 +18,21 @@ What it holds:
   the group     with nothing added straight to the vault no "Added to my vault" group is drawn, only her small line
                 with + Add clips (and + Add photos on the photos step)
   single posts  the path at the top says the post (Home › Single posts › <its name>), never "Single posts post kit";
-                the From your library section (the stand-in for Lane L's library_page) in the footage step of a
+                the From your library section (Lane L's library_page.section_html) in the footage step of a
                 bts or B-roll post and the photos step of a bts or Just photos post, on no other kit; the `bare` line
                 (the standing kit with no photo shows all four cards); a card for another kind than the post's
                 starts no reel of nobody's; "Let the Assistant choose" says "Pick from my library: …"
-  the chat      reel_page.py from-library: a library photo and clip into a single post (the stand-in's link_into:
-                the very same file under a second name), the list made again with every number kept, the files on
+  the chat      reel_page.py from-library: a library photo and clip into a single post (library_page.link_into,
+                the real one since the join: the very same file under a second name), the list made again with every number kept, the files on
                 the post, the clip a clip of its reel, the photos the Assistant's pick; twice adds nothing twice
   talking       a vault clip of the photographer talking as the talking video (/talking.html?use=): the shoot's
                 video pointed at (a hard link, never a copy) in the vault's Talking folder, the open talking reel on
                 it; a talking single post whose video is a link in the Single posts kit's Talking folder opens on it,
                 with the post's name on the path
 
-Lane L's library_page.py is written at the same time; a STAND-IN with the contract's three pieces (section_html,
-link_into, is_standing) lives in the test's scratch folder and is put on the page server's path. Nothing here touches
+Lane L's library_page.py is the real one since the join (the lanes' stand-in is gone); the library's own troubles
+(its lock busy, a name that is a path) are played by a small wrapper that replaces link_into in one command's own
+process only (LIB_FAULT). Nothing here touches
 the real ~/.studio, a real kit, CapCut, Calendar, Finder or a visible window. Python 3.9, standard library only.
 """
 import argparse
@@ -56,71 +57,6 @@ from vault_core_check import A, B, case, group  # noqa: E402
 import vault_reel_check as vrc  # noqa: E402
 from words_page_check import TINY  # noqa: E402
 
-STANDIN = '''"""A STAND-IN for Lane L's library_page.py, for this test only (never installed): section_html, link_into,
-is_standing. Ids map to files through LIB_STANDIN_MAP (a JSON file {id: path})."""
-import json
-import os
-from pathlib import Path
-
-MARK = "FROM-YOUR-LIBRARY-STANDIN"
-
-
-def _map():
-    try:
-        return json.loads(Path(os.environ["LIB_STANDIN_MAP"]).read_text(encoding="utf-8"))
-    except (KeyError, OSError, ValueError):
-        return {}
-
-
-def is_standing(kit_folder):
-    import single_posts
-    return single_posts.is_standing_name(kit_folder)
-
-
-def section_html(kit_folder, piece, kind):
-    return ("<div class='fromlib' id='fromlib-" + piece + "' data-piece='" + piece + "' data-kind='" + kind + "'>"
-            + MARK + " " + piece + "</div>")
-
-
-def link_into(kit_folder, ids, sub):
-    import arrange
-    if os.environ.get("LIB_STANDIN_RAISE"):          # the fix round: the library's own trouble (its lock busy)
-        raise RuntimeError("The library is busy just now.")
-    if os.environ.get("LIB_STANDIN_BADNAME"):        # the fix round: a name that is a path
-        return [{"name": os.environ["LIB_STANDIN_BADNAME"], "linked": True, "from_id": i} for i in ids]
-    kit = arrange.kit_by_name(kit_folder)
-    out, files = [], _map()
-    d = kit / sub
-    d.mkdir(exist_ok=True)
-    for i in ids:
-        src = files.get(i)
-        if not src or not Path(src).is_file():
-            continue
-        src = Path(src)
-        want, same = src.stat(), None
-        for n in os.listdir(d):
-            if n.startswith("."):
-                continue
-            st = (d / n).stat()
-            if (st.st_ino, st.st_dev) == (want.st_ino, want.st_dev):
-                same = n
-                break
-        if same:
-            out.append({"name": same, "linked": True, "from_id": i})
-            continue
-        name, k = src.name, 2
-        while (d / name).exists():
-            name = "%s %d%s" % (src.stem, k, src.suffix)
-            k += 1
-        try:
-            os.link(str(src), str(d / name))
-            out.append({"name": name, "linked": True, "from_id": i})
-        except OSError:
-            (d / name).write_bytes(src.read_bytes())
-            out.append({"name": name, "linked": False, "from_id": i})
-    return out
-'''
-MARK = "FROM-YOUR-LIBRARY-STANDIN"
 SINGLE = "Single posts"
 SQ = quote(SINGLE, safe="")
 VQ = "My%20vault"
@@ -128,6 +64,62 @@ HER_ORDER = ["kPhotos", "kBts", "kBroll", "kTalk"]
 USE_SAY = "Pick the kind of reel. Behind the scenes and B-roll open with your clip already in, and everything else in your vault there to add."
 EMPTY_CLIPS = "Have a clip that isn’t in a post kit? Add it to your vault."
 EMPTY_PHOTOS = "Have photos that aren’t in a post kit? Add them to your vault."
+
+
+def lib_sec(piece):
+    """The mark of library_page.section_html's From your library section for this piece, in a page."""
+    return "class='libtray-mount' data-piece='%s'" % piece
+
+
+LIB_FAULT = r"""
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+import library_page
+mode = os.environ["LIB_FAULT"]
+def fault(kit_folder, ids, sub, piece=None):
+    if mode == "raise":
+        raise RuntimeError("The library is busy just now.")
+    return [{"name": mode, "linked": True, "from_id": i} for i in ids]
+library_page.link_into = fault
+import reel_page
+sys.argv = ["reel_page.py"] + sys.argv[1:]
+sys.exit(reel_page.main())
+"""
+
+
+def rec_diff(a, b):
+    """Where two reel records (bytes) differ, as short lines; for a failure's detail only."""
+    out = []
+
+    def walk(x, y, path):
+        if type(x) is not type(y):
+            out.append("%s: %r -> %r" % (path, str(x)[:80], str(y)[:80]))
+        elif isinstance(x, dict):
+            for k in sorted(set(x) | set(y)):
+                if x.get(k) != y.get(k):
+                    walk(x.get(k), y.get(k), path + "/" + str(k))
+        elif isinstance(x, list) and len(x) == len(y):
+            for i, (p, q) in enumerate(zip(x, y)):
+                if p != q:
+                    walk(p, q, "%s[%d]" % (path, i))
+        elif x != y:
+            out.append("%s: %r -> %r" % (path, str(x)[:80], str(y)[:80]))
+    try:
+        walk(json.loads(a), json.loads(b), "")
+    except ValueError:
+        out.append("not JSON")
+    return out[:8]
+
+
+def lib_photo_id(lib_photo):
+    """The library's id (p<n>, the vault's number) of a shoot's photo, from the vault's own list. Only read."""
+    import vault
+    v = vault.find()
+    for r in vault._rows(v / ".kit" / "sheet.json"):
+        f = vault.row_file(v, r)
+        if f is not None and Path(f).resolve() == Path(lib_photo).resolve():
+            return "p%d" % r["n"]
+    return None
 
 
 def skip(line):
@@ -156,10 +148,8 @@ def inode(p):
 
 
 class World(vrc.World):
-    def __init__(self, work, port, standin):
+    def __init__(self, work, port):
         super().__init__(work, port)
-        self.env["PYTHONPATH"] = str(standin)
-        self.env["LIB_STANDIN_MAP"] = str(self.work / "lib-map.json")
 
     def page(self, kit, kind=None, more="", follow=True, headers=None):
         """The reel page; a 303 is followed (a single post's page settles on its own address, &reel=<id>)."""
@@ -207,11 +197,10 @@ class World(vrc.World):
 
 def modules(s):
     """reel_page, single_posts, kit, talking_rec in this process on the scratch home."""
-    for k in ("STUDIO_HOME", "STUDIO_NO_WINDOWS_FOR_TESTS", "HOME", "ASSISTANT_TEST_OPEN", "ASSISTANT_TEST_CAPCUT", "LIB_STANDIN_MAP"):
+    for k in ("STUDIO_HOME", "STUDIO_NO_WINDOWS_FOR_TESTS", "HOME", "ASSISTANT_TEST_OPEN", "ASSISTANT_TEST_CAPCUT"):
         os.environ[k] = s.env[k]
-    for p in (str(SCRIPTS), s.env["PYTHONPATH"]):
-        if p not in sys.path:
-            sys.path.insert(0, p)
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
     import kit as kit_mod
     import reel_page
     import single_posts
@@ -381,12 +370,12 @@ def check_single(s, mods):
     case("a single post's page opens on its own kind", code == 200 and " reel</title>" in pg, code)
     case("the path at the top says the post: Home › Single posts › " + post1["name"], "|Single posts|" in crumbs and post1["name"] in crumbs and "post kit" not in crumbs, crumbs)
     case("Single posts on the path links to its page", "href='/single-posts'" in pg)
-    case("From your library (the stand-in) is in the photos step of a Just photos post", MARK + " photos" in pg and pg.find("id='step1'") < pg.find(MARK + " photos") < pg.find("</section>", pg.find("id='step1'")))
-    case("... and not in its footage step", MARK + " clips" not in pg)
+    case("From your library is in the photos step of a Just photos post", lib_sec("photos") in pg and pg.find("id='step1'") < pg.find(lib_sec("photos")) < pg.find("</section>", pg.find("id='step1'")))
+    case("... and not in its footage step", lib_sec("clips") not in pg)
     case("\"Let the Assistant choose\" says the library looks through the whole library", reel_page.OUR_WORDS["lib_claude_words"] in pg)
     s.location(A, "photos")
     code, pg2 = s.page(A, "photos")
-    case("a plain post kit's page has no From your library section", code == 200 and MARK not in pg2, code)
+    case("a plain post kit's page has no From your library section", code == 200 and "libtray-mount" not in pg2, code)
     st = s.rstate(kit.name)
     n0 = len(st["versions"])
     code, pg = s.page(kit.name, "broll", "&card=1")
@@ -401,12 +390,12 @@ def check_single(s, mods):
     post2 = next(p for p in SP.load_posts(kit2)["posts"] if p["id"] == pid2)
     case("a second single post (behind the scenes) in the same standing kit", kit2 == kit and post2.get("reel") and post2["reel"] != post1["reel"], post2)
     code, pg = s.page(kit.name, "bts")
-    case("its page: From your library in the footage step (clips) and the photos step (photos)", code == 200 and MARK + " clips" in pg and MARK + " photos" in pg
-         and pg.find("id='step0'") < pg.find(MARK + " clips") < pg.find("</section>", pg.find("id='step0'")))
+    case("its page: From your library in the footage step (clips) and the photos step (photos)", code == 200 and lib_sec("clips") in pg and lib_sec("photos") in pg
+         and pg.find("id='step0'") < pg.find(lib_sec("clips")) < pg.find("</section>", pg.find("id='step0'")))
     case("its path says its own name", post2["name"] in crumbs_of(pg) and post1["name"] not in crumbs_of(pg), crumbs_of(pg))
     kit3, url3, pid3 = make_post(s, mods, "broll", videos=("roll.mov",))
     code, pg = s.page(kit.name, "broll")
-    case("a B-roll post: From your library in the footage step only", code == 200 and MARK + " clips" in pg and MARK + " photos" not in pg)
+    case("a B-roll post: From your library in the footage step only", code == 200 and lib_sec("clips") in pg and lib_sec("photos") not in pg)
     return kit, post1, post2
 
 
@@ -416,14 +405,19 @@ def check_from_library(s, mods, kit, post2):
     import subprocess
     reel_page, SP, kit_mod, _TR = mods
     lib_photo = s.content / B / "Photos" / sorted(p.name for p in (s.content / B / "Photos").iterdir() if p.suffix == ".jpg")[0]
-    lib_clip = s.content / A / "Footage" / "IMG_1234.MOV"
-    Path(s.env["LIB_STANDIN_MAP"]).write_text(json.dumps({"p1": str(lib_photo), "c:" + A + ":m1-aaaaaa": str(lib_clip)}), encoding="utf-8")
+    # (the join) B's clip: A's IMG_1234.MOV has the very bytes of SAME.MOV, which the single posts already hold as
+    # own.mov and roll.mov, and the real box then (rightly) names the file that is there rather than adding a twin
+    lib_clip = s.content / B / "Footage" / "IMG_1234.MOV"
+    cid = "c:" + B + ":m1-cccccc"
+    pid = lib_photo_id(lib_photo)
+    case("the library knows the shoot's photo by a number of its own (the vault's list)", bool(pid), pid)
+    pid = pid or "p1"
 
     def run(*args):
         r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post-id", post2["id"], "--for", "moms laughing"] + (["--ids", *args] if args else []),
                            capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=300)
         return r.returncode, (r.stdout + r.stderr).strip()
-    code, out = run("p1", "c:" + A + ":m1-aaaaaa")
+    code, out = run(pid, cid)
     case("from-library runs", code == 0, out[-400:])
     photo_name, clip_name = lib_photo.name, lib_clip.name
     case("the library's photo is in the Single posts kit's Photos as the very same file (a link)", (kit / "Photos" / photo_name).is_file() and inode(kit / "Photos" / photo_name) == inode(lib_photo))
@@ -436,24 +430,21 @@ def check_from_library(s, mods, kit, post2):
     case("the files joined the post", photo_name in post.get("photos", []) and clip_name in post.get("videos", []), post)
     st = reel_page.state(kit, post2["reel"])          # the post's own reel (another post's may be the open one)
     case("the clip is a clip of the post's reel, with the shoot's start, end and name",
-         any(m.get("by") == "you" and m.get("start") == 1.0 and m.get("end") == 4.0 and m.get("label") == "Laughing on the way back from the water" for m in st["moments"]), st["moments"])
+         any(m.get("by") == "you" and m.get("start") == 2.0 and m.get("end") == 5.0 and m.get("label") == "Walking in with the camera" for m in st["moments"]), st["moments"])
     case("the photo is the Assistant's pick for the post", [x["n"] for x in st["claude"]] == [by.get(photo_name)], st["claude"])
     n_moments = len(st["moments"])
     before = s.rec_of(kit.name)
-    code, out = run("p1", "c:" + A + ":m1-aaaaaa")
+    code, out = run(pid, cid)
     st = reel_page.state(kit, post2["reel"])
     case("run twice: nothing added twice (no second file, no second clip, the record byte for byte)",
-         code == 0 and len(st["moments"]) == n_moments and not (kit / "Footage" / "IMG_1234 2.MOV").exists() and s.rec_of(kit.name) == before, out[-300:])
+         code == 0 and len(st["moments"]) == n_moments and not (kit / "Footage" / "IMG_1234 2.MOV").exists() and s.rec_of(kit.name) == before,
+         (out[-300:], rec_diff(before, s.rec_of(kit.name))))
     code, out = run()
     case("with no ids: a STOP and nothing changed", code != 0 and "STOP" in out and s.rec_of(kit.name) == before)
     before_a = s.rec_of(A)
-    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", A, "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=120)
+    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", A, "--for", "x", "--ids", pid], capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=120)
     case("on a plain post kit: refused in plain words, its record and Photos untouched", r.returncode != 0 and reel_page.OUR_WORDS["lib_not_single"] in r.stdout + r.stderr
          and s.rec_of(A) == before_a and not ((s.content / A / "Photos" / lib_photo.name).exists() and inode(s.content / A / "Photos" / lib_photo.name) == inode(lib_photo)), (r.stdout + r.stderr)[-200:])
-    env = dict(s.env)
-    env.pop("PYTHONPATH", None)
-    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post-id", post2["id"], "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
-    case("with no library_page on this computer: said plainly, nothing changed", r.returncode != 0 and reel_page.OUR_WORDS["lib_no_library"] in r.stdout + r.stderr and s.rec_of(kit.name) == before, (r.stdout + r.stderr)[-200:])
 
 
 # ---------- 6. the talking video from the library ----------
@@ -538,7 +529,9 @@ def check_fixes(s, mods, kit, post1, post2):
     reel_page, SP, kit_mod, TR = mods
 
     def fl(*args, env=None):
-        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name] + list(args),
+        # env with LIB_FAULT: the command runs through the wrapper that plays the library's own trouble
+        cmd = ([sys.executable, "-c", LIB_FAULT, str(SCRIPTS)] if env and env.get("LIB_FAULT") else [sys.executable, str(SCRIPTS / "reel_page.py")])
+        r = subprocess.run(cmd + ["from-library", kit.name] + list(args),
                            capture_output=True, text=True, encoding="utf-8", env=env or s.env, timeout=300)
         return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -574,12 +567,12 @@ def check_fixes(s, mods, kit, post1, post2):
     code, out = fl("--post-id", "nope", "--for", "x", "--ids", "p1")
     case("--post-id that is no post's: a STOP", code != 0 and "No single post has the id" in out, out[-200:])
     # -- note: the names link_into hands back, and its own troubles --
-    env = dict(s.env, LIB_STANDIN_RAISE="1")
+    env = dict(s.env, LIB_FAULT="raise")
     rec0 = s.rec_of(kit.name)
     code, out = fl("--post-id", pidA, "--for", "x", "--ids", "p1", env=env)
     case("link_into's own trouble: a STOP line, no traceback, nothing changed", code != 0 and out.startswith("STOP:") and "Traceback" not in out and s.rec_of(kit.name) == rec0, out[-300:])
     for bad in ("../evil.jpg", "sub/evil.jpg", ".."):
-        env = dict(s.env, LIB_STANDIN_BADNAME=bad)
+        env = dict(s.env, LIB_FAULT=bad)
         code, out = fl("--post-id", pidA, "--for", "x", "--ids", "p1", env=env)
         case("a name from link_into that is a path (%s) is never written onto the post" % bad, code != 0 and s.rec_of(kit.name) == rec0
              and bad not in json.dumps(SP.load_posts(kit)), out[-200:])
@@ -785,10 +778,7 @@ def main():
         return 2
     run = work / time.strftime("run-%H%M%S")
     (run / "home").mkdir(parents=True)
-    standin = run / "standin"
-    standin.mkdir()
-    (standin / "library_page.py").write_text(STANDIN, encoding="utf-8")
-    s = World(run, a.port, standin)
+    s = World(run, a.port)
     try:
         group("(making two shoots with footage and named clips, a third without, and the vault)")
         vrc.make_world(s, run)
@@ -803,7 +793,7 @@ def main():
         v_bts = check_use(s, mods)
         group("single posts: the path, From your library, the bare line, the line to copy")
         kit, post1, post2 = check_single(s, mods)
-        group("the chat: from-library (with the stand-in's link_into)")
+        group("the chat: from-library (library_page.link_into)")
         check_from_library(s, mods, kit, post2)
         group("the talking video from the library")
         check_talking(s, mods)

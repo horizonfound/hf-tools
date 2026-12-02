@@ -304,7 +304,7 @@ def check_words():
             t27 = html.unescape(v27).replace("\\'", "'")
             # four lines hers builds from pieces (`${k} new photo${k === 1 ? '' : 's'} in.`): their pieces are looked for
             pieced = {"new_photo": [" new photo", " in."], "new_photos": [" new photo", "s", " in."], "vids_one": [" video", " added"], "vids_n": [" video", "s", " added"],
-                      "q_in": ["It's in your posting queue: ", ". Write its caption in your post kit whenever you're ready."], "q_going": [", going out "],
+                      "q_in": ["It's in your posting queue: "], "q_going": [", going out "],
                       "q_already": ["It's already in your posting queue", "."], "q_set": [", set for "], "q_label": [" · "], "q_label_one": [" reel"]}
             bad = [(k, frag) for k in sorted(V27_KEYS) for frag in (pieced.get(k) or re.split(r"\{\w+\}", rp.WORDS[k])) if len(frag.strip()) >= 1 and frag not in t27]
             case("every word of hers from v27 in reel_page.WORDS (%d keys) is in her v27 reel-maker.html, word for word" % len(V27_KEYS), not bad, bad[:5])
@@ -410,7 +410,7 @@ def check_v27_both_ways():
               "DIRECT_WORDS": rp.DIRECT_WORDS, "WATCH_WORDS": rp.WATCH_WORDS, "ONSCREEN_WORDS": rp.ONSCREEN_WORDS, "EDITOR_WORDS": rp.EDITOR_WORDS,
               "VIDEO_WORDS": rp.VIDEO_WORDS}
     pieced = {"new_photo": [" new photo", " in."], "new_photos": [" new photo", "s", " in."], "vids_one": [" video", " added"], "vids_n": [" video", "s", " added"],
-              "q_in": ["It's in your posting queue: ", ". Write its caption in your post kit whenever you're ready."], "q_going": [", going out "],
+              "q_in": ["It's in your posting queue: "], "q_going": [", going out "],
               "q_already": ["It's already in your posting queue", "."], "q_set": [", set for "], "q_label": [" · "], "q_label_one": [" reel"],
               "pv_words_b": [": ", " seconds"], "pv_words_tail": [", photos about ", " s each."], "pv_was": [" (", ": ", " s)"],
               "pv_marks_quick": [" of your ", " photos are set to Quicker"], "pv_marks_long": [" to Longer"], "pv_mix_n": ["Mix "],

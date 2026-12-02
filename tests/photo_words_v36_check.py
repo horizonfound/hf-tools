@@ -30,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -242,7 +243,7 @@ print(pw.__dict__.get("MORE_ON_PAGE"), a, "data-off" not in m2 and "id='pwMore' 
         code, _, raw_page = s.http("GET", s.kit_page(A))
         page = raw_page.decode("utf-8", "replace")
         case("the post kit page as served: the offer hidden with data-off, the line to copy still in the page for the chat's own way",
-             code == 200 and "id='pwMore' hidden data-off='1'" in page and "Describe my photos for Fake beach" in page, page[page.find("id='pw'"):][:300])
+             code == 200 and re.search(r"id='pwMore'[^>]*\bhidden data-off='1'", page) is not None and "Describe my photos for Fake beach" in page, page[page.find("id='pw'"):][:300])
     finally:
         s.stop()
         if not a.work:

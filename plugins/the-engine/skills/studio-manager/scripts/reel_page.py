@@ -562,7 +562,7 @@ WORDS = {
     "q_adding": "Adding it…",
     "q_how": "How often do you want to post?",
     "q_how_b": " I'll give each post a date.",
-    "q_in": "It's in your posting queue: {label}{going}. Write its caption in your post kit whenever you're ready.",
+    "q_in": "It's in your posting queue: {label}{going}.",
     "q_going": ", going out {day}",
     "q_already": "It's already in your posting queue{set}.",
     "q_set": ", set for {day}",
@@ -994,7 +994,6 @@ OUR_WORDS = {
     "lib_claude_words": "The Assistant looks through your whole library, picks the strongest photos for this post and orders them so each one flows into the next.",
     # the chat's pick-from-library command, when the pick can't be placed in the post. Drafts for Nicole.
     "lib_not_single": "That only works on a single post of the Single posts kit.",
-    "lib_no_library": "Your library isn't ready on this computer yet, so nothing was added.",
     "lib_nothing": "None of those could be added to this post.",
     # (v36 fix round) the reel record is on the disk and can't be read just now: nothing is started or written over
     # it (a reel started on an empty record would have written over every reel the shoot has). A draft for Nicole.
@@ -6243,14 +6242,11 @@ def _single_library(kit_name, piece, kind):
     """A single post's reel page (Nicole's v36, section 13, second round): "From your library" in its footage step
     (piece "clips") and its photos step (piece "photos"), every shoot a fold, to tick and add to this post
     (library_page.section_html, Lane L's; its own script saves through POST /single-library-add and the page opens
-    again in place). Whatever goes wrong, and on a computer where the library isn't there yet, the page is as it
-    was."""
+    again in place). Whatever goes wrong, the page is as it was without it."""
     try:
         import library_page
         out = library_page.section_html(kit_name, piece, kind)
         return out if isinstance(out, str) else ""
-    except (ImportError, AttributeError):
-        return ""
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"reel page: the library section couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
         return ""
@@ -9274,12 +9270,8 @@ def cmd_from_library(kit, a):
     if not ids:
         say("STOP: --ids names at least one library item (p12, or c:<shoot's folder>:<clip id>). Nothing was changed.")
         return 1
-    try:
-        import library_page
-        link_into0 = library_page.link_into
-    except (ImportError, AttributeError):
-        say("STOP: " + OUR_WORDS["lib_no_library"])
-        return 2
+    import library_page
+    link_into0 = library_page.link_into
 
     def link_into(kit_name, some, sub):
         # (v36 fix round) the library's own troubles (its lock busy, not the standing kit) come back as a STOP line,

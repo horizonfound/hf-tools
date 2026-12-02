@@ -169,7 +169,7 @@ When they ask what doesn't work on a PC (or "is there anything I'm missing?"), s
 > - Looking through your videos for moments, and naming the clips you make. The reel page lists your videos and plays the usual kind (from most cameras, and from an iPhone set to Most Compatible), and you can make your own clips on its timeline with Start here and End here. I just can't look through them, pick moments for you, or see your clips to name them yet.
 > - iPhone videos in High Efficiency. They can't play on the reel page on a PC yet. For your next shoot, set the iPhone to Most Compatible (Settings, Camera, Formats).
 > - iPhone photos (HEIC). Export them as JPEGs first, and I can use those.
-> - Posting-day reminders don't reach your calendar by themselves. I make a calendar file with your caption in it, and you add it to your calendar yourself, and again after any change. Check that it has an alert.
+> - Posting-day reminders don't reach your calendar by themselves. I make a calendar file for it, and you add it to your calendar yourself, and again after any change. Check that it has an alert.
 > - Talking reels. Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here.
 > - Saving a B-roll reel as a finished video. Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
 > - Photo tags for search. On a PC, search finds your photos by shoot name and by anything the Assistant has described. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet, so ask me to describe a shoot's photos and search will find them.
@@ -184,7 +184,7 @@ A Mac tags every photo in a post kit by itself (its own Vision), so search finds
 
 ## The words page and posting-day reminders
 
-The words page (`parts/words.md`) and the posting queue's panel for a post work on a PC as on a Mac. Posting-day reminders do not: a PC has no Calendar app the Assistant can talk to, so a reminder is a calendar file they open and accept themselves, and again after every change. Before you say anything about a reminder on a PC, read "On a PC: a calendar file they add themselves" in `parts/posting-queue.md`: the page's words there, the command that opens the waiting files, and the limits to say plainly (the alert may be dropped; the Assistant can't see their calendar, so never say "your reminder is set"). None of it has been tried on a real PC yet.
+The posting queue's panel for a post works on a PC as on a Mac. Posting-day reminders do not: a PC has no Calendar app the Assistant can talk to, so a reminder is a calendar file they open and accept themselves, and again after every change. Before you say anything about a reminder on a PC, read "On a PC: a calendar file they add themselves" in `parts/posting-queue.md`: the page's words there, the command that opens the waiting files, and the limits to say plainly (the alert may be dropped; the Assistant can't see their calendar, so never say "your reminder is set"). None of it has been tried on a real PC yet.
 
 ## Everything else
 

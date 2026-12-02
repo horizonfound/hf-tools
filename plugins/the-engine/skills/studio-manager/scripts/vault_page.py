@@ -215,10 +215,10 @@ def ask_html():
 def page_words():
     keys = ("picking", "not_running", "didnt_work")
     w = {k: OUR_WORDS[k] for k in keys}
-    # v36 section 13 (Nicole): "The 'My vault' post kit page ... and its 'Your reels' bar go away." The page is built by
-    # kit.py (another lane's file); its only script of ours is this one, so the page sends them on to Your library as it
-    # opens (the server-side way is asked of kit.py's lane). STUDIO_VAULT_EVERY_FOR_TESTS keeps the v29 page for the
-    # tests that still drive it.
+    # v36 section 13 (Nicole): "The 'My vault' post kit page ... and its 'Your reels' bar go away." Since the join the
+    # server answers the page's address with a redirect to Your library (posting_queue.to_library); this line in the
+    # page's script stays for a saved copy of the page opened some other way. STUDIO_VAULT_EVERY_FOR_TESTS keeps the
+    # v29 page for the tests that still drive it.
     w["to_library"] = not os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS")
     return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 

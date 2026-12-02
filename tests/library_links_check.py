@@ -118,7 +118,7 @@ def check_no_link_drive(s, d, kit):
     case("the log says each move came from the library, was NOT linked, and its sha256 is the real hash",
          run is not None and all(m.get("from") == "library" and not m.get("linked") and m.get("sha256") == sha(source_of(s, d, pid)) for m, pid in zip(run["moves"], (pa, pb))),
          run and [(m.get("linked"), m.get("sha256", "")[:12]) for m in run["moves"]])
-    posts = posts_of(kit)
+    posts = [x for x in posts_of(kit) if x.get("kind") != "stories"]     # (since the join the empty stories post that made the kit is a real post too)
     case("the post is as good as a linked one: Just photos, its two files, the library ids, a reel", len(posts) == 1 and sorted(posts[0]["photos"]) == sorted(added) and posts[0].get("from_library") == sorted([pa, pb]) and posts[0].get("reel"), posts)
     code, dd, _ = s.get("/library-data")
     sp = [p for p in dd["photos"] if p["key"].startswith("sp:")]

@@ -552,7 +552,8 @@ def run_queue(s):
              all(v in text for v in HER_Q.values()) and all(rp.WORDS[k] == v for k, v in HER_Q.items())
              and "It's in your posting queue: " in text and ", going out " in text and ". Write its caption in your post kit whenever you're ready." in text
              and "It's already in your posting queue" in text and ", set for " in text
-             and rp.WORDS["q_in"] == "It's in your posting queue: {label}{going}. Write its caption in your post kit whenever you're ready." and rp.WORDS["q_going"] == ", going out {day}"
+             and rp.WORDS["q_in"] == "It's in your posting queue: {label}{going}." and   # v36 section 4: no caption sentence
+             rp.WORDS["q_going"] == ", going out {day}"
              and rp.WORDS["q_already"] == "It's already in your posting queue{set}." and rp.WORDS["q_set"] == ", set for {day}")
         case("her five chips are the words page's (one copy), and hers", tuple(rp._rhythms()) == RHYTHMS and all("'%s'" % r in hers for r in RHYTHMS))
         case("her bar under Your reels and the button in the box after a make, as her page has them",

@@ -577,7 +577,8 @@ def data():
     out = {"ok": True, "kits": [], "vault": None, "singles": {"count": 0, "pics": []}, "stamp": ""}
     try:
         # v36 section 13: the old vault's reels, talking reels and designs are single posts now (single_posts.bring_vault);
-        # once, from the first look at this page after the update, planned and logged first, nothing moved
+        # from the first look at this page after the update, and again whenever the vault has a piece not brought yet
+        # (the join); planned and logged first, nothing moved
         import single_posts
         single_posts.bring_vault_if_needed()
     except (Exception, SystemExit):  # noqa: BLE001

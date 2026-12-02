@@ -38,7 +38,6 @@ from vault_core_check import case, group  # noqa: E402
 from library_check import skip, standing, posts_of  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
-DESIGNER_OPENS_EMPTY = callable(getattr(__import__("design"), "_waits_for_library", None))
 
 BOX = ("(() => { const $ = id => document.getElementById(id), vis = el => !!el && el.getClientRects().length > 0;"
        " const pop = document.getElementById('nkbPop'); if (!pop) return {open: false};"
@@ -94,21 +93,33 @@ def check_browser(c, s):
     b = c.js(BOX)
     case("a kind pressed is marked pressed; Make it still off with nothing to make it from", b["on"] == ["carousel"] and b["goOff"], b)
     c.click("#nkbLibWay")
-    if DESIGNER_OPENS_EMPTY:
-        # after the join (design._waits_for_library, Lane D's): the empty carousel is made and its designer opens
-        c.wait_for("location.pathname === '/design.html'", 60)
-        case("Choose from your library on a carousel: a new empty carousel post, its designer", "library=1" in c.js("location.href"), c.js("location.href"))
-        before = posts_of(standing(s))
+    # the empty carousel is made and its designer opens (design._waits_for_library); the same for stories
+    c.wait_for("location.pathname === '/design.html'", 60)
+    href = c.js("location.href")
+    case("Choose from your library on a carousel: a new empty carousel post, its designer", "library=1" in href and "kind=stories" not in href, href)
+    c.wait_for("window.Designer && Designer.st && Designer.S", 40)
+    case("... the carousel designer is open on no photo, with From your library under the tray",
+         c.count(".libtray-mount") == 1 and c.count("#thumbs .th") == 0, (c.count(".libtray-mount"), c.count("#thumbs .th")))
+    for kind in ("stories",):
         c.open(s.url("/single-posts"))
         c.wait_for("!!document.getElementById('new') && !!window.open_new_kit_box", 30)
         c.click("#new")
         c.wait_for("document.getElementById('nkbPop').classList.contains('on') && !document.getElementById('nkbPickFiles').disabled", 20)
-    else:
-        c.wait_for("(t => t.length > 0 && t !== 'Getting ready…')(document.getElementById('nkbSay').textContent)", 30)
-        said = c.js("document.getElementById('nkbSay').textContent")
-        case("a carousel with no photo at all cannot open its designer in this lane (design.py has no _waits_for_library yet): our plain line, the box stays, nothing made",
-             said == "Carousels start from a photo. Drag one in or tap Choose photos first." and c.js("location.pathname") == "/single-posts"
-             and len(posts_of(standing(s)) if standing(s) else []) == len(before), said)
+        c.click("#nkbMakes button[data-m='%s']" % kind)
+        c.click("#nkbLibWay")
+        c.wait_for("location.pathname === '/design.html'", 60)
+        href = c.js("location.href")
+        c.wait_for("window.Designer && Designer.st && Designer.S", 40)
+        case("Choose from your library on stories: a new empty stories post, the stories designer, From your library under the tray",
+             "library=1" in href and "kind=stories" in href and c.count(".libtray-mount") == 1 and c.count("#thumbs .th") == 0, href)
+    posts = posts_of(standing(s))
+    case("... both in single-posts.json with no photos and a design of their own", len(posts) == len(before) + 2
+         and [p["kind"] for p in posts[-2:]] == ["carousel", "stories"] and all(p["photos"] == [] and p.get("design") for p in posts[-2:]), posts[-2:])
+    before = posts
+    c.open(s.url("/single-posts"))
+    c.wait_for("!!document.getElementById('new') && !!window.open_new_kit_box", 30)
+    c.click("#new")
+    c.wait_for("document.getElementById('nkbPop').classList.contains('on') && !document.getElementById('nkbPickFiles').disabled", 20)
     c.click("#nkbMakes button[data-m='bts']")
     c.click("#nkbLibWay")
     c.wait_for("location.pathname === '/reel.html'", 60)
@@ -181,8 +192,8 @@ def check_home(c, s):
     c.click("#mkOne")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on')", 10)
     b = c.js(BOX)
-    case("home: Create a reel › Single post opens the box with the reel kinds offered (and, until home.py passes only: 'reel', the two others too)",
-         b["open"] and b["four"] and set(b["kinds"]) >= {"photos", "bts", "talking", "broll"}, b["kinds"])
+    case("home: Create a reel › Single post opens the box with the four reel kinds only (home.py passes only: 'reel'), nothing picked",
+         b["open"] and b["four"] and not b["two"] and sorted(b["kinds"]) == sorted(["photos", "bts", "talking", "broll"]) and b["on"] == [], (b["kinds"], b["on"]))
 
 
 def main():

@@ -119,6 +119,19 @@ FEED_ORIGINS = ("https://www.instagram.com", "https://instagram.com")
 FEED_PICTURE_HOSTS = (".cdninstagram.com", ".fbcdn.net")   # where Instagram keeps the pictures themselves
 FEED_TILE_MAX = 2_500_000  # a full-size grid picture is 100 to 400 KB; anything bigger is not one
 KINDS = ("reel", "carousel", "single")
+
+def to_library(kit):
+    """Is this kit's page the old "My vault" post kit page, which leads to Your library since v36 (section 13)? Only the
+    vault's own mark counts (vault.is_vault). STUDIO_VAULT_EVERY_FOR_TESTS (tests only) keeps the v29 page for the
+    older tests that still drive its routes. Never raises: a kit whose record can't be read is not sent anywhere."""
+    if os.environ.get("STUDIO_VAULT_EVERY_FOR_TESTS"):
+        return False
+    try:
+        import vault
+        return vault.is_vault(kit)
+    except Exception:  # noqa: BLE001
+        return False
+
 KIT_OWN_FILES = ("Post kit.html", "Reel.txt")   # what /content serves from a kit (not an older kit's captions file:
                                             # no page shows it since Nov 10, and it may hold hashtags), and
 KIT_PIECE_FOLDERS = ("Singles", "Carousel", "Stories", "Covers")          # the folders it serves pictures from
@@ -2523,6 +2536,15 @@ class Handler(SimpleHTTPRequestHandler):
         import kit as kit_mod
         kit = arrange.kit_by_name(name)
         body, code = None, HTTPStatus.OK
+        if kit is not None and to_library(kit):
+            # v36 section 13 (Nicole, Dec 1): the "My vault" post kit page goes away; its address leads to Your library,
+            # answered here by the server (the page's own script did it until the join; kept there for a saved copy).
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/library")
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if kit is None:
             body, code = kit_mod.unreachable_html(), HTTPStatus.NOT_FOUND
         else:
