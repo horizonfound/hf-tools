@@ -347,6 +347,11 @@ OUR_WORDS = {
                   "her talking page says its folder is open whether or not it opened; this is her reel maker's line"),
     "behind": (reel_page.OUR_WORDS["behind"],
                "the folder can open behind the Claude app; every folder button of the Assistant says so"),
+    # Nicole's v36 (section 12): Use it in a reel › Talking to camera on a vault clip. The video is pointed at, never
+    # copied, so a video on another drive than the vault can't be used this way (the vault's own + Add is the way).
+    "use_cant_link": ("That clip's video couldn't be set as your talking video just now. It has to be on the same drive as your "
+                      "vault; otherwise add it to your vault's Talking folder with Add my video.",
+                      "ours: her practice copy had no way for a vault clip to become the talking video"),
     "cant_reach": ("I couldn't reach the Assistant just now. Try again in a moment.",
                    "hers shows the browser's own error words when her server is not there"),
     "not_understood": (arrange.NOT_UNDERSTOOD, "a request her page could never send is refused in plain words"),
@@ -716,7 +721,71 @@ def _get_page(handler, q):
             arrange.start_previews(kit)          # the photos' small copies, made in the background, as the pickers do
     except (Exception, SystemExit) as e:  # noqa: BLE001  (the photos' small copies only; the page still opens)
         arrange.log(f"talking page: the small copies couldn't be started ({e.__class__.__name__})")
+    use = _one(q, "use")
+    if use and reel_page.is_vault_kit(kit):
+        # Nicole's v36 (section 12): a vault clip of the photographer talking, from Use it in a reel › Talking to
+        # camera, as the talking video: pointed at (a second name for the shoot's own file), never copied
+        ok, words = use_vault_clip(kit, use)
+        if not ok:
+            return arrange._send_page(handler, arrange_page.plain_page(words))
+        handler.send_response(303)          # the page by its own address, on that video
+        handler.send_header("Location", "/talking.html?kit=" + quote(kit.name))
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return
     arrange._send_page(handler, page_html(kit.name))
+
+
+def use_vault_clip(kit, use):
+    """A shoot's video, by one of its clips ("<shoot's folder>:<clip id>"), as the vault's talking video (Nicole's
+    v36, section 12: "a clip of the photographer talking to the camera should be usable as the talking video ...
+    point to it, don't copy it"). The whole video (a talking reel is cut from its script, not from the clip's
+    start and end) gets a second name in the vault's Talking folder, a hard link on the same drive (reel_page
+    .hard_link: never over a file, nothing copied); a video already there under that name IS the same file, or the
+    link gets the next free name. Then the open talking reel takes it when it has no video yet, else a new talking
+    reel is started on it (the card she presses wins, as on the reel page). (True, "") or (False, words)."""
+    folder, sep, cid = str(use).rpartition(":")
+    if not sep or not folder or not cid:
+        return False, NOT_UNDERSTOOD
+    m, where = reel_page.shoot_clip(folder, cid)
+    if m is None:
+        return False, where
+    talking = kit / TR.TALKING
+    try:
+        talking.mkdir(exist_ok=True)
+    except OSError:
+        return False, OUR_WORDS["use_cant_link"][0]
+    src = Path(where)
+    name = None
+    try:
+        want = src.stat()
+        for n in sorted(os.listdir(talking)):
+            if n.startswith("."):
+                continue
+            st = (talking / n).stat()
+            if (st.st_ino, st.st_dev) == (want.st_ino, want.st_dev):
+                name = n                         # already there: the very same file under this name
+                break
+    except OSError:
+        return False, OUR_WORDS["use_cant_link"][0]
+    if name is None:
+        base, i = src.name, 2
+        name = base
+        while (talking / name).exists():
+            name = "%s %d%s" % (src.stem, i, src.suffix)
+            i += 1
+        if reel_page.hard_link(src, talking / name) is None:
+            return False, OUR_WORDS["use_cant_link"][0]
+    try:
+        if TR.load(kit).get("video"):
+            code, out = TR.version_op(kit, {"op": "new"})
+            if code != 200:
+                return False, str((out or {}).get("words") or OUR_WORDS["use_cant_link"][0])
+        TR.use_video(kit, name)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"talking page: the vault clip's video couldn't be used ({e.__class__.__name__}: {str(e)[:120]})")
+        return False, OUR_WORDS["use_cant_link"][0]
+    return True, ""
 
 
 def _get_state(handler, q):
@@ -1060,7 +1129,8 @@ def page_html(kit_name):
         # (look.crumbs: every link a path of this server, the kit by its folder name, never a path on the disk)
         "<div class='bar'><a class='homelink' id='back' style='display:none' href='/content/" + kq + "/Post%20kit.html'><span aria-hidden='true'>&larr;</span> "
         + e(w["back_kit"]) + "</a>"
-        + look.crumbs(look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
+        + look.crumbs(reel_page.single_trail(kit_name, "talking", what="talk")
+                      or look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
         + brand.bar() + "</div>"
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(w["title"].replace("{short}", short)) + "<em>.</em></h1>"

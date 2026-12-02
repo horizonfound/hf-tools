@@ -716,6 +716,14 @@ VAULT_OUR_WORDS = {
     "talk_no_photos": "Your vault has no photos yet, and a talking reel puts your photos with what you say. Add a shoot to your vault first. A B-roll reel works with video clips alone.",
 }
 
+# Nicole's v36 (Dec 1, sections 9 and 12): the chooser after "Use it in a reel" (&use=<shoot's folder>:<clip id>),
+# and the two lines that take the place of an empty "Added to my vault" group (her practice copy's words, whole).
+USE_WORDS = {
+    "use_say": "Pick the kind of reel. Behind the scenes and B-roll open with your clip already in, and everything else in your vault there to add.",
+    "vc_empty_say": "Have a clip that isn’t in a post kit? Add it to your vault.",
+    "vp_empty_say": "Have photos that aren’t in a post kit? Add them to your vault.",
+}
+
 # Several reels from one shoot (her v25, Nov 12): the "Your reels" bar under the title. Hers, word for word
 # (pages/reel-maker.html and server.py ver_op, handoff v25); tests/reels_check.py compares them with her page.
 REELS_WORDS = {
@@ -958,6 +966,27 @@ OUR_WORDS = {
     # several reels (v25): hers lets two reels share a name; the chat tells them apart by name, so ours does not.
     # And nothing can ever be removed, so there is an end to how many a shoot keeps (hers has none).
     "reels_taken": reels.NAME_TAKEN,
+    # Nicole's v36 (Dec 1, sections 1 and 9): the card she presses always wins. When a reel of that kind can't be
+    # opened or started just now (the record can't be read, or the shoot has 99 reels), the page says so in plain
+    # words, never another kind's page (her practice copy fell through to the open reel's kind). A draft for Nicole.
+    "cant_open_kind": "I couldn't open a {kind} reel for this shoot just now. Go back and press the card again, or tell the Assistant.",
+    # the standing Single posts kit (v35): every reel there is one single post, so a card for another kind than the
+    # post's can't start a reel of nobody's; the Single posts page is where a new one is made. A draft for Nicole.
+    "single_other_kind": "Each single post is one reel of its own. To make a {kind} reel, start a new single post.",
+    # the path at the top of a single post's page (v36 section 13b, "the reel page's path says 'Single posts post
+    # kit' for a single post"): Home › Single posts › <the post's name>. Drafts for Nicole.
+    "crumb_single_posts": "Single posts",
+    "crumb_single_post": "Single post",          # a reel of the standing kit that is no single post's (shouldn't happen)
+    # "Let the Assistant choose" on a single post's page (v36 section 13, "needed"): the Assistant looks through the
+    # whole library, so the line to copy is the library's own ("Pick from my library: <their words>"), with the
+    # post's name when there is no note. Drafts for Nicole.
+    "lib_pick_for": "Pick from my library: {note}",
+    "lib_pick_plain": "Pick from my library for my single post {name}",
+    "lib_claude_words": "The Assistant looks through your whole library, picks the strongest photos for this post and orders them so each one flows into the next.",
+    # the chat's pick-from-library command, when the pick can't be placed in the post. Drafts for Nicole.
+    "lib_not_single": "That only works on a single post of the Single posts kit.",
+    "lib_no_library": "Your library isn't ready on this computer yet, so nothing was added.",
+    "lib_nothing": "None of those could be added to this post.",
     "reels_most": reels.TOO_MANY,
     # decision 23: her server keeps the first 40 without a word
     "too_many": f"A reel holds up to {MAX_PICKS} photos. Take one out first.",
@@ -4543,13 +4572,85 @@ def _get_page(handler, q):
     # to work with, so their cards are not on its chooser and their addresses lead back to it (review, Nov 30:
     # both opened whole pages about "your finished photos" with no line saying this post has none). With a
     # photo in its list it is a post kit like any other.
-    bare = (not rows) and is_single_kit(kit)
+    standing = _standing(kit.name)
+    # (v36, her section 13 third round: the standing Single posts kit is never "bare": a post started from "Choose
+    # from your library" opens empty, with "From your library" in its steps)
+    bare = (not rows) and is_single_kit(kit) and not standing
     if bare and (st.get("kind") or asked) in SINGLE_NEEDS_PHOTOS:
         asked = ""
+    # Nicole's v36 (sections 9 and 12): "Use it in a reel" from the vault carries the clip (&use=<shoot's folder>:<clip
+    # id>); only the vault's own reel page takes it (a single post gets its library clips through Lane L's box)
+    use = (_one(q, "use") or "") if in_vault else ""
     if asked not in KINDS:
-        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare))
-    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], st.get("kind") or asked, in_vault,
+        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use))
+    # Nicole's v36 (sections 1 and 9): the card she presses always wins. The open reel's kind no longer wins over
+    # the address: a reel of the asked kind is opened (the shoot's, when it has one) or started, and only then is the
+    # page drawn, as that kind. Nothing is written when the open reel already is that kind (or has no kind yet).
+    open_kind = st.get("kind")
+    if asked not in USE_KINDS:
+        use = ""                           # Just photos opens as it always does (her section 12)
+    if use or (open_kind and open_kind != asked):
+        if standing and not use:
+            # every reel of the standing kit is one single post (v35): never a reel of nobody's
+            import arrange_page
+            return arrange._send_page(handler, arrange_page.plain_page(
+                OUR_WORDS["single_other_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked].lower())))
+        ok = open_kind_reel(kit, asked, use)
+        if not ok:
+            import arrange_page
+            return arrange._send_page(handler, arrange_page.plain_page(
+                OUR_WORDS["cant_open_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked].lower())))
+        handler.send_response(303)          # the page is asked for again, by its own address, with the reel now open
+        handler.send_header("Location", kind_address(kit.name, asked))
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return
+    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, in_vault,
                                           away=not in_vault and photos_away(kit)))
+
+
+def reel_of_kind(rec, kind):
+    """The id of the shoot's reel of this kind to open: the open one when it is that kind, else the first of that
+    kind in the list's order; None when the shoot has none."""
+    cur = reels.current(rec, REEL_FIRST)
+    kinds = kinds_of(rec)
+    if kinds.get(cur) == kind:
+        return cur
+    for v in reels.listed(rec, REEL_FIRST):
+        if kinds.get(v["id"]) == kind:
+            return v["id"]
+    return None
+
+
+def open_kind_reel(kit, kind, use=""):
+    """Nicole's v36 (sections 1, 9 and 12): open a reel of this kind for the card she pressed. With `use` (a vault
+    clip, "<shoot's folder>:<clip id>", from Use it in a reel): a NEW reel of that kind with the clip already under
+    Your clips (add_from, the same add as the page's + Add). Otherwise the shoot's reel of that kind when it has one
+    (the open one first, else the first in the list), else a new one. The record is only ever written through
+    version_from_page (under its lock, the version before kept, the counter moved on). True when the page may be
+    asked for again; False, with a line in the log, when nothing could be opened (then the page says so, never
+    another kind). A reel is never turned into another kind here: `kind` goes only to a new reel."""
+    if kind not in KINDS:
+        return False
+    try:
+        if not use:
+            have = reel_of_kind(load(kit), kind)
+            if have is not None:
+                code, _ = version_from_page({"op": "switch", "id": have, "kit": kit.name})
+                return code == 200
+        code, _ = version_from_page({"op": "new", "kind": kind, "kit": kit.name})
+        if code != 200:
+            return False
+        if use and kind in USE_KINDS:
+            folder, sep, cid = use.rpartition(":")
+            if sep and cid and folder:
+                code, out = add_from(kit, [(folder, cid)])
+                if code != 200:          # the reel is there, empty: the page says what the add said
+                    arrange.log("use it in a reel: the clip wasn't added (%s)" % str((out or {}).get("words"))[:120])
+        return True
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"reel page: couldn't open a {kind} reel ({e.__class__.__name__}: {str(e)[:120]})")
+        return False
 
 
 _RELIST = {}                      # kit -> when its Photos folder was last compared with the numbered list
@@ -5678,41 +5779,54 @@ def kind_address(kit_name, kind=None):
     return "/reel.html?kit=" + quote(kit_name) + ("&kind=" + kind if kind in KINDS else "")
 
 
-def talk_card(w, kit_name):
+def talk_card(w, kit_name, use=""):
     """The chooser's Talking to camera card (her v27 reel-maker.html: <a class="kind" id="kTalk">; her v23 had it as
     step 1's third card): a plain link to the talking reel's page for the same shoot, written here on the server
     so it works before any script runs. It is a link and nothing more: it saves nothing and leaves this page's
     record as it was. A PC gets the same card: the talking page opens there and says in its own words what a PC
     can't do yet (this_computer.NO_TALKING_PC)."""
     e = html.escape
-    return ("<a class='kind' id='kTalk' href='" + e("/talking.html?kit=" + quote(kit_name), quote=True) + "'><b>"
+    href = "/talking.html?kit=" + quote(kit_name) + ("&use=" + quote(use, safe="") if use else "")   # v36 section 12: a vault clip as the talking video
+    return ("<a class='kind' id='kTalk' href='" + e(href, quote=True) + "'><b>"
             + e(w["kind_talk_b"]) + "</b><span>" + e(w["kind_talk_s"]) + "</span></a>")
 
 
 SINGLE_NEEDS_PHOTOS = ("bts", "photos")       # the kinds a single post with no photo can't be
 
 
-def chooser_section(w, kit_name, single=False):
+USE_KINDS = ("bts", "broll")                  # the kinds a clip from Use it in a reel goes into (her v36, section 12)
+CARD_ORDER = ("photos", "bts", "broll", "talk")   # her v36 (section 2): Just photos, Behind the scenes, B-roll, Talking to camera
+
+
+def chooser_section(w, kit_name, single=False, use=""):
     """Her chooser (v27, #chooser): the four kinds, each a plain link written on the server (hers decided the
-    links and the title in its script after the page loaded)."""
+    links and the title in its script after the page loaded), in her v36 order (section 2): Just photos, Behind the
+    scenes, B-roll, Talking to camera, on every chooser. `use` (her v36, sections 9 and 12: a vault clip from Use it
+    in a reel, "<shoot's folder>:<clip id>"): all four cards show, Behind the scenes and B-roll carry the clip in
+    their address and her line says so; Just photos and Talking to camera open as they always do."""
     e = html.escape
 
     def card(kid, kind):
         pc = ("<span class='pcnote' id='kBrollPc'>" + e(OUR_WORDS["broll_card_pc"]) + "</span>"
               if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
-        return ("<a class='kind' id='" + kid + "' href='" + e(kind_address(kit_name, kind), quote=True) + "'><b>"
+        href = kind_address(kit_name, kind) + ("&use=" + quote(use, safe="") if use and kind in USE_KINDS else "")
+        return ("<a class='kind' id='" + kid + "' href='" + e(href, quote=True) + "'><b>"
                 + e(w["kind_%s_b" % kind]) + "</b><span>" + e(w["kind_%s_s" % kind]) + "</span>" + pc + "</a>")
+    cards = {"photos": lambda: card("kPhotos", "photos"), "bts": lambda: card("kBts", "bts"),
+             "broll": lambda: card("kBroll", "broll"), "talk": lambda: talk_card(w, kit_name, use)}
     if single:
-        # `single` (ours): a single post with no photo. Only the two kinds one video can be, and a line saying why.
+        # `single` (ours): a single post with no photo. Only the two kinds one video can be, in her order, and a
+        # line saying why.
         return ("<section class='step chooser' id='chooser'>"
                 "<h2>" + e(w["chooser_h2"]) + "</h2>"
                 "<p class='say' id='singleSay'>" + e(OUR_WORDS["single_chooser"]) + "</p>"
-                "<div class='kinds'>" + talk_card(w, kit_name) + card("kBroll", "broll") + "</div>"
+                "<div class='kinds'>" + "".join(cards[k]() for k in CARD_ORDER if k in ("broll", "talk")) + "</div>"
                 "</section>")
+    say = USE_WORDS["use_say"] if use else w["chooser_say"]
     return ("<section class='step chooser' id='chooser'>"
             "<h2>" + e(w["chooser_h2"]) + "</h2>"
-            "<p class='say'>" + e(w["chooser_say"]) + "</p>"
-            "<div class='kinds'>" + card("kBts", "bts") + card("kPhotos", "photos") + talk_card(w, kit_name) + card("kBroll", "broll") + "</div>"
+            "<p class='say'" + (" id='useSay'" if use else "") + ">" + e(say) + "</p>"
+            "<div class='kinds'>" + "".join(cards[k]() for k in CARD_ORDER) + "</div>"
             "</section>")
 
 
@@ -5750,8 +5864,10 @@ def _head(w, title, lede_html, back_href, back_words, kit_name, css, all_reels=N
     e = html.escape
     links = ("<a class='homelink' id='allReels' hidden style='display:none!important' href='" + e(kind_address(kit_name), quote=True) + "'>"
              + e(all_reels) + "</a>" if all_reels else "")
-    trail = look.kit_trail(kit_name) + ([(w["crumb_reels"], kind_address(kit_name)), (w["kind_" + kind + "_b"], None)] if kind
-                                        else [(w["crumb_reels"], None)])
+    trail = single_trail(kit_name, kind)
+    if trail is None:
+        trail = look.kit_trail(kit_name) + ([(w["crumb_reels"], kind_address(kit_name)), (w["kind_" + kind + "_b"], None)] if kind
+                                            else [(w["crumb_reels"], None)])
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -5765,12 +5881,52 @@ def _head(w, title, lede_html, back_href, back_words, kit_name, css, all_reels=N
         "<p class='lede'>" + lede_html + "</p>")
 
 
+def single_post_name(kit_name, what="reel"):
+    """The name of the single post whose piece is open in the standing Single posts kit (v35): `what` "reel" (the
+    reel page) or "talk" (the talking page). None for any other kit, a piece that is no single post's, or anything
+    that can't be read. Only read."""
+    try:
+        if not _standing(kit_name):
+            return None
+        import single_posts
+        kit = arrange.kit_by_name(kit_name)
+        if kit is None:
+            return None
+        if what == "talk":
+            import talking_rec as TR
+            ref = TR.reel_info(kit)["current"]
+        else:
+            ref = reels.current(load(kit), REEL_FIRST)
+        post = next((p for p in single_posts.load_posts(kit)["posts"] if p.get(what) == ref and ref), None)
+        name = str(post.get("name") or "").strip() if post else ""
+        return name or None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def single_trail(kit_name, kind=None, what="reel"):
+    """Nicole's v36 (section 13b): the path at the top of a single post's page says the post, not "Single posts post
+    kit": Home › Single posts › <the post's name>. The chooser of the standing kit: Home › Single posts › Reels.
+    None for any other kit (then the page builds its usual path)."""
+    if not _standing(kit_name):
+        return None
+    try:
+        import single_posts
+        posts_word = single_posts.WORDS.get("h1_plain") or OUR_WORDS["crumb_single_posts"]
+    except (Exception, SystemExit):  # noqa: BLE001
+        posts_word = OUR_WORDS["crumb_single_posts"]
+    first = (posts_word, "/single-posts")
+    if not kind:
+        return [first, (KIND_WORDS["crumb_reels"], None)]
+    return [first, (single_post_name(kit_name, what) or OUR_WORDS["crumb_single_post"], None)]
+
+
 def _back(kit_name, kit_page, w):
     back_href = ("/content/" + quote(kit_name) + "/Post%20kit.html") if kit_page else "/home"
     return back_href, (w["back_kit"] if kit_page else OUR_WORDS["back_home"])
 
 
-def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
+def chooser_html(kit_name, short, kit_page=False, vault=False, single=False, use=""):
     """Which reel do you want to create? (her v27): the page with no kind in its address. Her title and lede are
     written here on the server; no script runs and nothing is saved by looking at it. `vault` (her v29): the
     vault's own eyebrow, title, lede and card lines (VAULT_KIND_WORDS); a plain post kit's page is as it was."""
@@ -5782,7 +5938,7 @@ def chooser_html(kit_name, short, kit_page=False, vault=False, single=False):
     title = w["title_vault"] if vault else w["title_chooser"].replace("{short}", short)
     back_href, back_words = _back(kit_name, kit_page, w)
     return (_head(w, title, e(w["lede_vault"] if vault else w["chooser_lede"]), back_href, back_words, kit_name, look.head_css() + STYLE + V27_CSS)
-            + "</header>" + chooser_section(w, kit_name, single=single) + "</div></body></html>")
+            + "</header>" + chooser_section(w, kit_name, single=single, use=use) + "</div></body></html>")
 
 
 def photos_away(kit):
@@ -5827,8 +5983,14 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         w.update(VAULT_OUR_WORDS)
         w.update(VAULT_PICK_WORDS)                 # her photos step (stage 10)
         w.update({k: pc_words(v) for k, v in VAULT_PICK_OUR_WORDS.items()})
+        w.update(USE_WORDS)                        # her v36: the lines in place of an empty Added to my vault
+    single = _standing(kit_name)       # the standing Single posts kit (v35): this reel is one single post
+    if single:                         # v36 section 13: "Let the Assistant choose" looks through the whole library
+        w["claude_words"] = OUR_WORDS["lib_claude_words"]
+        w["claude_words_bts"] = OUR_WORDS["lib_claude_words"]
     title = w["title_vault"] if vault else w["title_" + kind].replace("{short}", short)
     data = {"words": dict(w, **OUR_WORDS), "kind": kind, "max": MAX_PICKS, "dragOut": DRAG_OUT, "undoSteps": UNDO_STEPS,
+            "single": bool(single), "postName": (single_post_name(kit_name) or "") if single else "",
             "saveAfter": SAVE_AFTER_MS, "followEvery": FOLLOW_MS, "defaultVibe": default_vibe(),
             "songEvery": SONG_EVERY_MS, "jobEvery": JOB_EVERY_MS, "footEvery": FOOT_EVERY_MS, "feels": list(FEELS),
             "styles": list(STYLES), "styleMax": STYLE_MAX, "useSeconds": USE_SECONDS, "step": MOMENT_STEP,
@@ -5853,6 +6015,11 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
                       "<span class='cnt' id='vcCnt'></span><span class='say sm' id='momentsSay'></span></div>")
         foot_js = vault_footage_js()
         steps = vault_photos_step(steps, w)        # her photos step: the heading over the order, the search, the folds
+    if single:                         # v36 section 13 (second round): From your library in the footage and photos steps
+        if kind in ("bts", "broll"):
+            steps = _into_step(steps, "step0", _single_library(kit_name, "clips", kind))
+        if kind in ("bts", "photos"):
+            steps = _into_step(steps, "step1", _single_library(kit_name, "photos", kind))
     back_href, back_words = _back(kit_name, kit_page, w)
     css = look.head_css() + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS \
         + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "")
@@ -5876,6 +6043,37 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
         + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
         "</body></html>")
+
+
+def _into_step(steps, step_id, extra):
+    """`steps` with `extra` put at the end of the step `step_id` (just before that section's own </section>).
+    Nothing added when extra is empty; the steps as they were when the step isn't there."""
+    if not extra:
+        return steps
+    at = steps.find("id='" + step_id + "'")
+    if at < 0:
+        return steps
+    end = steps.find("</section>", at)
+    if end < 0:
+        return steps
+    return steps[:end] + extra + steps[end:]
+
+
+def _single_library(kit_name, piece, kind):
+    """A single post's reel page (Nicole's v36, section 13, second round): "From your library" in its footage step
+    (piece "clips") and its photos step (piece "photos"), every shoot a fold, to tick and add to this post
+    (library_page.section_html, Lane L's; its own script saves through POST /single-library-add and the page opens
+    again in place). Whatever goes wrong, and on a computer where the library isn't there yet, the page is as it
+    was."""
+    try:
+        import library_page
+        out = library_page.section_html(kit_name, piece, kind)
+        return out if isinstance(out, str) else ""
+    except (ImportError, AttributeError):
+        return ""
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"reel page: the library section couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
+        return ""
 
 
 def _once(text, old, new):
@@ -6038,6 +6236,11 @@ VAULT_PHOTOS_JS = r"""
     tiles.forEach(function(t){ var k = home[+t.dataset.n]; byN[+t.dataset.n] = t; (k !== undefined && grids[k] ? grids[k] : rest).appendChild(t); });
     all.innerHTML = '';
     all.appendChild(frag);
+    if (!grids[''].firstChild) {              // her v36 (section 12): nothing added straight to the vault: a small line at the bottom
+      mine.classList.add('addlast'); all.appendChild(mine);
+      mine.querySelector('summary').hidden = true;
+      mine.querySelector('.line1').textContent = W.vp_empty_say;
+    }
     if (rest.firstChild) { all.appendChild(rest); if (++restTries <= 5) setTimeout(load, 800); } else restTries = 0;
     all.classList.remove('vpwait'); all.classList.add('vp');
     $('vpWait').hidden = true;
@@ -6152,6 +6355,9 @@ VAULT_CSS = r"""
 .vfold.mine{border-color:var(--coral-l);background:#FFF9F6}
 .vfold.nohit{opacity:.6}
 .vfold .addhere{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:0 .8rem .8rem;color:var(--ink-2);font-size:13.5px}
+.addhere.addlast{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.8rem 0 0;color:var(--ink-2);font-size:13.5px}
+.vfold.addlast{border:0!important;background:none!important;box-shadow:none!important}
+.vfold.addlast .addhere{padding:.4rem 0 0}
 .vres{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;padding:0 .8rem .8rem}
 .vc{position:relative;border:0;padding:0;background:none;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .vc .im{display:block;position:relative;aspect-ratio:9/16;border-radius:12px;overflow:hidden;background:var(--sand-l)}
@@ -6254,8 +6460,9 @@ VAULT_JS = r"""
     var own = hit.filter(function(c){ return c.kit === ''; });
     var chips = '<button type="button" data-s="-1" class="' + (only === null ? 'on' : '') + '">' + esc(W.vc_every) + '</button>' +
       CAT.shoots.map(function(s, i){ return '<button type="button" data-s="' + i + '" class="' + (only === s.kit ? 'on' : '') + '">' + esc(s.name) + '</button>'; }).join('');
-    var h = '<details class="vfold mine" open data-g=""><summary>' + esc(W.vc_added) + ' <small>' + (own.length ? esc(nClips(own.length, W.vc_one_clip, W.vc_n_clips)) : '') + '</small></summary>' +
-      (own.length ? tiles(own, '') : '<div class="addhere"><span>' + esc(W.vc_added_say) + '</span> <button class="btn small" id="vcAddClips" type="button">' + esc(W.vc_add_clips) + '</button></div>') + '</details>';
+    // her v36 (section 12): with nothing added straight to the vault there is no group; a small line at the bottom
+    var h = own.length ? '<details class="vfold mine" open data-g=""><summary>' + esc(W.vc_added) + ' <small>' + esc(nClips(own.length, W.vc_one_clip, W.vc_n_clips)) + '</small></summary>' + tiles(own, '') + '</details>' : '';
+    var addRow = own.length ? '' : '<div class="addhere addlast"><span>' + esc(W.vc_empty_say) + '</span> <button class="btn small" id="vcAddClips" type="button">' + esc(W.vc_add_clips) + '</button></div>';
     CAT.shoots.forEach(function(s, i){
       var inS = hit.filter(function(c){ return c.kit === s.kit; }), none = searching && !inS.length;
       var isOpen = !none && (searching || !!open[s.kit]);
@@ -6264,6 +6471,7 @@ VAULT_JS = r"""
         (searching && inS.length ? '<span class="hit">' + esc(fill(W.vc_found, {n: inS.length})) + '</span>' : '') + '</summary>' + (isOpen ? tiles(inS, s.name) : '') + '</details>';
     });
     if (searching && !hit.length) h += '<p class="say">' + esc(W.vc_nothing) + '</p>';
+    h += addRow;
     var n = moments().length;
     if ($('vcCnt')) $('vcCnt').textContent = n ? fill(W.vc_n_added, {n: n}) : '';
     if (chips + h === last) return;
@@ -6596,6 +6804,10 @@ ORDER_JS = r"""
   var photoAsk = '';
   function photoLine(){
     var nm = R.reels ? R.reels.name() : '';
+    if (R.data.single) {                 // v36 section 13: a single post's pick comes from the whole library
+      $('photoPaste').textContent = photoAsk ? R.fill(W.lib_pick_for, {note: photoAsk}) : R.fill(W.lib_pick_plain, {name: R.data.postName || nm});
+      return;
+    }
     $('photoPaste').textContent = R.fill(W.photo_for, {short: short}) + (nm ? R.fill(W.photo_reel, {name: nm}) : '') + (photoAsk ? W.photo_note : '');
   }
   R.photoLine = photoLine;
@@ -7373,8 +7585,13 @@ FOOTAGE_JS = r"""
       if (v) edLoad(v);
     }; });
     if (!ED.v || !vids.some(function(v){ return v.key === ED.v.key; })) {
-      if (ready[0]) { edLoad(ready[0]); return; }
-      ED.v = vids[0] || null; edWaiting();
+      // her v36 (section 9): the player opens on this reel's own clip's video, not the first in the list. Hers looked
+      // only among the videos whose small copy was ready, so a fresh reel from Use it in a reel opened on another video
+      // while the clip's was still being got ready; ours waits on the clip's video (the branch below loads it once ready)
+      var mineV = vids.filter(function(v){ try { return clipsOf(v).length > 0; } catch (e) { return false; } });
+      if (mineV[0]) { if (mineV[0].preview === 'ready') { edLoad(mineV[0]); return; } ED.v = mineV[0]; edWaiting(); }
+      else if (ready[0]) { edLoad(ready[0]); return; }
+      else { ED.v = vids[0] || null; edWaiting(); }
     } else {
       var fresh = vids.filter(function(v){ return v.key === ED.v.key; })[0];
       if (fresh && fresh.preview === 'ready' && ED.v.preview !== 'ready') { edLoad(fresh); return; }
@@ -8777,6 +8994,178 @@ def cmd_direct(kit, a):
     return 0
 
 
+def hard_link(src, dst):
+    """A second name for the very same file (os.link), on the same volume only and never over a file; None when it
+    can't be made (another volume, a drive with no links, a name already there). Nothing is ever copied here."""
+    try:
+        src, dst = Path(src), Path(dst)
+        if not src.is_file() or src.is_symlink() or dst.exists() or dst.is_symlink():
+            return None
+        if src.stat().st_dev != dst.parent.stat().st_dev:
+            return None
+        os.link(str(src), str(dst))
+        return dst.name
+    except OSError:
+        return None
+
+
+def shoot_clip(folder, cid):
+    """A clip as its own shoot's reel record keeps it (the moment, and its video's file in that shoot's Footage), by
+    the shoot's folder name and the clip's id. (moment, video path) or (None, words). Only read."""
+    if not isinstance(folder, str) or not folder or not isinstance(cid, str) or not MOMENT_ID.fullmatch(cid):
+        return None, NOT_UNDERSTOOD
+    shoot = arrange.kit_by_name(folder)
+    if shoot is None:
+        return None, VAULT_OUR_WORDS["vault_not_in"]
+    rec = load(shoot)
+    for _vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
+        if not isinstance(d, dict):
+            continue
+        for m in moments_of(d):
+            if m["id"] == cid and _from_of(m) is None:
+                name = Path(re.sub(r"^Footage/", "", str(m.get("video") or ""))).name
+                vp = shoot / FOOTAGE / name
+                if not name or not vp.is_file():
+                    return None, VAULT_OUR_WORDS["vc_video_gone"]
+                return m, vp
+    return None, WORDS["moment_gone"]
+
+
+def library_clip_moments(rec, clips):
+    """Clips from the library onto a single post's reel (her v36, section 13): each becomes a clip of this reel on the
+    video as it is in the kit's Footage, with the shoot's start, end and name, theirs ("by": "you"). A clip already
+    there (same video, start and end) is not added twice. `clips`: [{dst, start, end, label, named}]. The ids
+    added."""
+    ms = rec.get("moments") if isinstance(rec.get("moments"), list) else []
+    rec["moments"] = ms
+    have = {m.get("id") for m in ms if isinstance(m, dict)}
+    out = []
+    for c in clips or ():
+        video = "Footage/" + str(c["dst"])
+        start, end = round(float(c["start"]), 2), round(float(c["end"]), 2)
+        if any(isinstance(m, dict) and m.get("video") == video and m.get("start") == start and m.get("end") == end for m in ms):
+            continue
+        mid = ""
+        while not mid or mid in have:
+            mid = "u1-" + os.urandom(3).hex()
+        have.add(mid)
+        label = " ".join(str(c.get("label") or "").split())[:200]
+        named = bool(c.get("named")) and bool(label)
+        m = {"id": mid, "video": video, "start": start, "end": end, "photo": None,
+             "label": label if named else WORDS["your_pick_at"].replace("{t}", mmss(start)), "keep": True, "by": "you", "set": True}
+        if named:
+            m["named"] = True
+        ms.insert(sum(1 for x in ms if x.get("by") == "you"), m)
+        out.append(mid)
+    return out
+
+
+def cmd_from_library(kit, a):
+    """"Pick from my library: <their words>" on a single post's reel page (Nicole's v36, section 13: "Let the Assistant
+    choose" in a single post looks through the whole library). After `library_page.py find` and the look at the
+    shortlist: `reel_page.py from-library "Single posts" [--reel "<the post's name>"] --for "<their words>"
+    --ids p12 p15 "c:<shoot's folder>:<clip id>"`. Each library item goes into the Single posts kit as a link to the
+    library's own file (Lane L's library_page.link_into: a checked copy only where a link can't be made, never over a
+    file), the kit's list is made again (kit.py sheet, the one writer, so every number stays), the files join THIS
+    single post (single_posts.added), a clip becomes a clip of this reel, and the photos become the Assistant's
+    pick for it, in the order given (kit.py picks, the one writer of picks). Run twice it adds nothing twice."""
+    if not _standing(kit.name):
+        say("STOP: " + OUR_WORDS["lib_not_single"])
+        return 1
+    which, why = which_reel(kit, a.reel)
+    if which is None:
+        say("STOP: " + why)
+        return 1
+    import single_posts
+    try:
+        post = next((p for p in single_posts.load_posts(kit)["posts"] if p.get("reel") == which), None)
+    except (Exception, SystemExit):  # noqa: BLE001
+        post = None
+    if post is None:
+        say("STOP: " + OUR_WORDS["lib_not_single"])
+        return 1
+    ids = [x for x in (a.ids or []) if isinstance(x, str) and x.strip()]
+    if not ids:
+        say("STOP: --ids names at least one library item (p12, or c:<shoot's folder>:<clip id>). Nothing was changed.")
+        return 1
+    try:
+        import library_page
+        link_into = library_page.link_into
+    except (ImportError, AttributeError):
+        say("STOP: " + OUR_WORDS["lib_no_library"])
+        return 2
+    kind = post.get("kind")
+    photo_ids = [x for x in ids if not x.startswith("c:")] if kind != "broll" else []
+    clip_ids = [x for x in ids if x.startswith("c:")] if kind != "photos" else []
+    moves, clips = [], []
+    placed_photos = []
+    if photo_ids:
+        for got in link_into(kit.name, photo_ids, "Photos") or []:
+            if isinstance(got, dict) and got.get("name"):
+                moves.append({"done": True, "into": "Photos", "dst": got["name"], "from": "library", "lib": [got.get("from_id") or ""]})
+                placed_photos.append(got["name"])
+    if clip_ids:
+        for got in link_into(kit.name, clip_ids, "Footage") or []:
+            if not isinstance(got, dict) or not got.get("name"):
+                continue
+            fid = str(got.get("from_id") or "")
+            _c, _sep, rest = fid.partition(":")
+            folder, _sep2, cid = rest.rpartition(":")
+            m, _why = shoot_clip(folder, cid)
+            clip = ([{"dst": got["name"], "start": m["start"], "end": m["end"], "label": m.get("label") or "",
+                      "named": bool(m.get("named")) or (bool(m.get("label")) and not str(m.get("label")).startswith(PICK_AT))}]
+                    if m else [])
+            moves.append({"done": True, "into": "Footage", "dst": got["name"], "from": "library", "lib": [fid], "clips": clip})
+            clips += clip
+    if not moves:
+        say("STOP: " + OUR_WORDS["lib_nothing"])
+        return 1
+    listed = {Path(x["file"]).name for x in arrange.sheet_rows(kit)}
+    if any(n not in listed for n in placed_photos):
+        kit_mod.sheet(kit, quick=True)            # the one writer of the numbered list; every number given stays
+    try:
+        single_posts.added(kit, {"id": post["id"], "ask": {"piece": "reel:" + which}, "moves": moves})
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"STOP: the files are in the Single posts kit but couldn't join the post ({e.__class__.__name__}). Tell Dustin.")
+        return 1
+    added = []
+    if clips:
+        with arrange.locked(lock_path(kit)):
+            rec, rows, stamp = sync(kit)
+            if not stamp:
+                say("STOP: couldn't read this kit's numbered list. The clips were not added to the reel.")
+                return 1
+            with reels.turned(rec, which, REEL_LIVE, REEL_FIRST):
+                added = library_clip_moments(rec, clips)
+                if added:
+                    rec["moments_at"] = time.time()
+            if added:
+                rec["rev"] = int(rec.get("rev") or 0) + 1
+                _stamp_names(rec, rows, stamp)
+                save(kit, rec)
+    nums = []
+    if placed_photos:
+        by_name = {Path(x["file"]).name: x["n"] for x in arrange.sheet_rows(kit)}
+        nums = [by_name[n] for n in placed_photos if n in by_name]
+        if nums:
+            st = state(kit, which)
+            have = ",".join(str(x["n"]) + x["h"] for x in (st or {}).get("claude") or [])
+            want = ",".join(str(n) for n in nums)
+            if want != have:
+                cmd = [sys.executable, str(HERE / "kit.py"), "picks", kit.name, "--reel", want]
+                if which != reels.FIRST_ID:
+                    cmd += ["--for-reel", reels.name_of(load(kit), which, REEL_FIRST)]
+                r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+                if r.returncode != 0:
+                    say("STOP: the photos are in the post but the order could not be saved: " + ((r.stdout + r.stderr).strip().splitlines() or ["?"])[-1])
+                    return 1
+    say("Added to the single post %s: %d photo%s (numbered %s) and %d clip%s, for \"%s\"." % (
+        post.get("name") or which, len(nums), "" if len(nums) == 1 else "s", ", ".join(str(n) for n in nums) or "none",
+        len(added), "" if len(added) == 1 else "s", a.for_words or ""))
+    say("The page shows them in a moment: the photos as the Assistant's pick, the clips under Your clips for this reel.")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -8811,6 +9200,11 @@ def main():
     dr.add_argument("--style", help="first (Moment first), reveal (The reveal), backforth (Back and forth) or bookends")
     dr.add_argument("--clips", nargs="*", help="the clips' ids, in the order they play (reel_page.py show lists them)")
     dr.add_argument("--order", help="the photos in play order, like 7+,2,11-,4 (+ Longer, - Quicker)")
+    fl = sub.add_parser("from-library", help="Pick from my library: library items into a single post's reel, as the Assistant's pick (v36)")
+    fl.add_argument("words")
+    fl.add_argument("--reel", help="the single post's name (without it: the one open on the page)")
+    fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
+    fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
     j.add_argument("kit")
     j.add_argument("--id", required=True)
@@ -8834,6 +9228,8 @@ def main():
             return cmd_note(kit, a.reel)
         if a.cmd == "direct":
             return cmd_direct(kit, a)
+        if a.cmd == "from-library":
+            return cmd_from_library(kit, a)
         return cmd_show(kit, a.reel)
     except arrange.Busy:
         say("STOP: this shoot's reel page is being written by something else right now. Nothing was changed. Try again in a moment.")
