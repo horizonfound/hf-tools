@@ -756,7 +756,11 @@ def browser(work, port=None):
                   [x for x in listing(second) if x.endswith(".JPG")] == [x for x in listing(w["place"]) if x.endswith(".JPG")], listing(second))
             check("... nothing was copied onto the drive that was not picked", not [x for x in listing(lacie)])
 
-            # two folders or one
+            # two folders or one. The second copy's rebuild of the report is a process of its own and can land after
+            # the page says made; the page reloads itself when the report changes, and on GitHub's slow Mac (Dec 1)
+            # that reload fell between the two presses, so Yes pressed nothing. So: wait until the report has been
+            # still for 5 s before opening it, and if the press started no join, open again and press once more.
+            wait(lambda: time.time() - (st / "report.html").stat().st_mtime > 5, 120, 0.5)
             c.open(base + "/report.html")
             c.wait_for("document.querySelectorAll('article.shoot').length === 2", 20)
             c.click(".tg-open")
@@ -765,10 +769,19 @@ def browser(work, port=None):
             c.click(".tg-no")
             check("Cancel: nothing happens, the button is back", c.js("document.querySelector('.tg-ask').hidden && !document.querySelector('.tg-open').hidden")
                   and len([p for p in w["place"].iterdir() if p.is_dir() and not p.name.startswith(".")]) == 2)
-            c.click(".tg-open")
-            c.click(".tg-yes")
+            for attempt in range(2):
+                c.click(".tg-open")
+                c.click(".tg-yes")
+                if wait(lambda: (r.jget(base, "/join-status") or {}).get("state", "none") != "none", 15, 0.5):
+                    break
+                print("  (the Yes press started no join: the page reloaded under it; opening it again and pressing once more)", flush=True)
+                c.open(base + "/report.html")
+                c.wait_for("document.querySelectorAll('article.shoot').length === 2 && !document.querySelector('.tg-open').hidden", 20)
             # the join runs as a script of its own and the page reloads itself after; GitHub's Mac on a slow day took over 90 s (Dec 1)
-            c.wait_for("document.querySelectorAll('article.shoot').length === 1 && document.querySelector('.tg-state') && document.querySelector('.tg-state').textContent.indexOf('Done') >= 0", 300)
+            try:
+                c.wait_for("document.querySelectorAll('article.shoot').length === 1 && document.querySelector('.tg-state') && document.querySelector('.tg-state').textContent.indexOf('Done') >= 0", 300)
+            except chrome_drive.Timeout as e:
+                raise chrome_drive.Timeout("%s; the page's line: %r; join-status: %r" % (e, c.js("(document.querySelector('.tg-state') || {}).textContent"), r.jget(base, "/join-status")))
             check("Yes, put them together: 'Done. They're in one folder now.', and the page shows one shoot",
                   c.text(".tg-state") == HERS["one_done"] and c.js("!document.querySelector('.tg-open')"), c.text(".tg-state"))
             folders = sorted(p.name for p in w["place"].iterdir() if p.is_dir() and not p.name.startswith("."))
