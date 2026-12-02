@@ -617,7 +617,8 @@ def check_fixes(s, mods, kit, post1, post2):
         own = sorted(SP.scope(kit, "reel", post2["reel"])["videos"])
         others = [v for v in vids if v not in own]
         case("footage.py scan --reel <the post's reel>: only its own videos are looked through",
-             all(v in out for v in own) and not any(("Video: " + v) in out or ("\n" + v + " ") in out or ("'" + v + "'") in out for v in others) and others, (own, others, out[-600:]))
+             others and all(re.search(r"\n\d+\. " + re.escape(v) + r"  \(key ", out) for v in own)
+             and not any(re.search(r"\n\d+\. " + re.escape(v) + r"  \(key ", out) for v in others), (own, others, out[-600:]))
 
     # -- must 2: a record that can't be read is never written over --
     group("(fix) a reel record that can't be read is never written over")
