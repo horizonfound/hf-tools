@@ -980,7 +980,9 @@ OUR_WORDS = {
     # "Let the Assistant choose" on a single post's page (v36 section 13, "needed"): the Assistant looks through the
     # whole library, so the line to copy is the library's own ("Pick from my library: <their words>"), with the
     # post's name when there is no note. Drafts for Nicole.
-    "lib_pick_for": "Pick from my library: {note}",
+    # (the post's name is always in it, so the chat can tell this line from the library page's own "Pick from my
+    # library: <words>", whose pick lands on the library page, not on a post)
+    "lib_pick_for": "Pick from my library for my single post {name}: {note}",
     "lib_pick_plain": "Pick from my library for my single post {name}",
     "lib_claude_words": "The Assistant looks through your whole library, picks the strongest photos for this post and orders them so each one flows into the next.",
     # the chat's pick-from-library command, when the pick can't be placed in the post. Drafts for Nicole.
@@ -6805,7 +6807,7 @@ ORDER_JS = r"""
   function photoLine(){
     var nm = R.reels ? R.reels.name() : '';
     if (R.data.single) {                 // v36 section 13: a single post's pick comes from the whole library
-      $('photoPaste').textContent = photoAsk ? R.fill(W.lib_pick_for, {note: photoAsk}) : R.fill(W.lib_pick_plain, {name: R.data.postName || nm});
+      $('photoPaste').textContent = R.fill(photoAsk ? W.lib_pick_for : W.lib_pick_plain, {name: R.data.postName || nm, note: photoAsk});
       return;
     }
     $('photoPaste').textContent = R.fill(W.photo_for, {short: short}) + (nm ? R.fill(W.photo_reel, {name: nm}) : '') + (photoAsk ? W.photo_note : '');
@@ -9063,7 +9065,7 @@ def library_clip_moments(rec, clips):
 def cmd_from_library(kit, a):
     """"Pick from my library: <their words>" on a single post's reel page (Nicole's v36, section 13: "Let the Assistant
     choose" in a single post looks through the whole library). After `library_page.py find` and the look at the
-    shortlist: `reel_page.py from-library "Single posts" [--reel "<the post's name>"] --for "<their words>"
+    shortlist: `reel_page.py from-library "Single posts" [--post "<the post's name>"] --for "<their words>"
     --ids p12 p15 "c:<shoot's folder>:<clip id>"`. Each library item goes into the Single posts kit as a link to the
     library's own file (Lane L's library_page.link_into: a checked copy only where a link can't be made, never over a
     file), the kit's list is made again (kit.py sheet, the one writer, so every number stays), the files join THIS
@@ -9072,7 +9074,7 @@ def cmd_from_library(kit, a):
     if not _standing(kit.name):
         say("STOP: " + OUR_WORDS["lib_not_single"])
         return 1
-    which, why = which_reel(kit, a.reel)
+    which, why = which_reel(kit, a.post)
     if which is None:
         say("STOP: " + why)
         return 1
@@ -9202,7 +9204,7 @@ def main():
     dr.add_argument("--order", help="the photos in play order, like 7+,2,11-,4 (+ Longer, - Quicker)")
     fl = sub.add_parser("from-library", help="Pick from my library: library items into a single post's reel, as the Assistant's pick (v36)")
     fl.add_argument("words")
-    fl.add_argument("--reel", help="the single post's name (without it: the one open on the page)")
+    fl.add_argument("--post", help="the single post's name (without it: the one whose reel is open on the page)")
     fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")

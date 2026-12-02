@@ -303,9 +303,16 @@ def check_use(s, mods):
     kinds = {v["id"]: v["kind"] for v in st["versions"]}
     case("B-roll with the clip: another NEW reel, the bts one untouched", code == 303 and len(st["versions"]) == n0 + 2 and kinds.get(st["current"]) == "broll" and kinds.get(v_bts) == "bts", kinds)
     case("... with the clip in it too", any(m.get("by") == "you" for m in st["moments"]))
+    n1 = len(st["versions"])
+    had_photos = any(v["kind"] == "photos" for v in st["versions"])
     code, loc = s.location("My vault", "photos", "&use=" + quote(use, safe=""))
     st = s.rstate("My vault")
-    case("Just photos with use= in its address: opened as always (the shoot's photos reel, or a new one), no clip", code == 303 and not any(m.get("by") == "you" for m in st["moments"]), (code, [m.get("label") for m in st["moments"]]))
+    case("Just photos with use= in its address: opened as always (the shoot's photos reel, or a new one), no clip", code == 303 and not any(m.get("by") == "you" for m in st["moments"])
+         and len(st["versions"]) == n1 + (0 if had_photos else 1), (code, [m.get("label") for m in st["moments"]], len(st["versions"]) - n1))
+    code, loc = s.location("My vault", "photos", "&use=" + quote(use, safe=""))
+    st2 = s.rstate("My vault")
+    case("...and again, with that photos reel open: the page itself (200), no new reel: the clip in the address is ignored for Just photos",
+         code == 200 and len(st2["versions"]) == len(st["versions"]) and st2["current"] == st["current"], (code, len(st2["versions"]) - len(st["versions"])))
     code, loc = s.location("My vault", "bts", "&use=" + quote("Nowhere:m1-aaaaaa", safe=""))
     st2 = s.rstate("My vault")
     case("a clip of a shoot that isn't there: the reel opens, empty, and the page still says bts", code == 303 and {v["id"]: v["kind"] for v in st2["versions"]}[st2["current"]] == "bts")
@@ -380,7 +387,7 @@ def check_from_library(s, mods, kit, post2):
     Path(s.env["LIB_STANDIN_MAP"]).write_text(json.dumps({"p1": str(lib_photo), "c:" + A + ":m1-aaaaaa": str(lib_clip)}), encoding="utf-8")
 
     def run(*args):
-        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--reel", post2["name"], "--for", "moms laughing"] + (["--ids", *args] if args else []),
+        r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post", post2["name"], "--for", "moms laughing"] + (["--ids", *args] if args else []),
                            capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=300)
         return r.returncode, (r.stdout + r.stderr).strip()
     code, out = run("p1", "c:" + A + ":m1-aaaaaa")
@@ -406,11 +413,13 @@ def check_from_library(s, mods, kit, post2):
          code == 0 and len(st["moments"]) == n_moments and not (kit / "Footage" / "IMG_1234 2.MOV").exists() and s.rec_of(kit.name) == before, out[-300:])
     code, out = run()
     case("with no ids: a STOP and nothing changed", code != 0 and "STOP" in out and s.rec_of(kit.name) == before)
+    before_a = s.rec_of(A)
     r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", A, "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=120)
-    case("on a plain post kit: refused in plain words", r.returncode != 0 and reel_page.OUR_WORDS["lib_not_single"] in r.stdout + r.stderr)
+    case("on a plain post kit: refused in plain words, its record and Photos untouched", r.returncode != 0 and reel_page.OUR_WORDS["lib_not_single"] in r.stdout + r.stderr
+         and s.rec_of(A) == before_a and not ((s.content / A / "Photos" / lib_photo.name).exists() and inode(s.content / A / "Photos" / lib_photo.name) == inode(lib_photo)), (r.stdout + r.stderr)[-200:])
     env = dict(s.env)
     env.pop("PYTHONPATH", None)
-    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--reel", post2["name"], "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+    r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "from-library", kit.name, "--post", post2["name"], "--for", "x", "--ids", "p1"], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
     case("with no library_page on this computer: said plainly, nothing changed", r.returncode != 0 and reel_page.OUR_WORDS["lib_no_library"] in r.stdout + r.stderr and s.rec_of(kit.name) == before, (r.stdout + r.stderr)[-200:])
 
 
@@ -496,7 +505,7 @@ def check_page(c, s, mods, v_bts, kit, post1):
     case("the line to copy on a single post's page is the library's, with the post's name", line.startswith("Pick from my library for my single post ") and post1["name"] in line, line)
     c.set_value("#photoAskIn", "moms laughing, from any shoot")
     c.js("document.getElementById('photoAskIn').dispatchEvent(new Event('input', {bubbles: true}))")
-    case("with a note: \"Pick from my library: <their words>\"", c.text("#photoPaste") == "Pick from my library: moms laughing, from any shoot", c.text("#photoPaste"))
+    case("with a note: \"Pick from my library for my single post <name>: <their words>\"", c.text("#photoPaste") == "Pick from my library for my single post " + post1["name"] + ": moms laughing, from any shoot", c.text("#photoPaste"))
     case("the chooser's cards in her order on the page itself", c.js("Array.from(document.querySelectorAll('#chooser .kind')).map(function(a){ return a.id; })") in ([], HER_ORDER))
     c.open(s.url("/reel.html?kit=" + quote(A, safe="")))
     c.wait_for("document.querySelectorAll('#chooser .kind').length === 4", 20)
