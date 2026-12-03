@@ -2909,6 +2909,7 @@ class Handler(SimpleHTTPRequestHandler):
                         unpost(p, x, by="page")
                     else:
                         set_status(p, x, {"ready": "green", "unready": "yellow", "posted": "posted", "skip": "skipped"}[act], by="page")
+                    follow = act in ("ready", "unposted")  # ours (v38 fix): back in line on a new day (its calendar day gone by): the calendar follows
                 elif act == "cover":
                     # the photo this post shows in the grid (Nicole's v20). A reel's pick is the cover to choose when
                     # posting; a carousel's only matches the real grid when it is the first slide (the page says so).
@@ -3213,6 +3214,8 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
             say(f"{piece_name(x)}: posted. " + tank_words(p))
         else:
             say(f"{piece_name(x)}: {'back to in progress' if a.cmd == 'unready' else 'skipped'}.")
+        if a.cmd == "ready":  # ours (v38 fix): back in line on a new day (its calendar day gone by): the calendar's post follows
+            after.append(lambda: follow_calendar(p))  # ours (v38 fix): the queue's lock let go
         after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "unposted":
@@ -3222,6 +3225,7 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
         unpost(p, x)
         save(p); write_page(p)
         say(f"{piece_name(x)}: back in your queue, ready to post" + (f", down for {nice_day(x['date'])}" if x.get("date") else "") + ". " + tank_words(p))
+        after.append(lambda: follow_calendar(p))  # ours (v38 fix): back in line on a new day: the calendar's post follows, the queue's lock let go
         after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "move":

@@ -1325,18 +1325,24 @@ def day_for_piece(x):
 
 
 def follow_queue(p):
-    """The grid's drag changed the queue's dates: the calendar posts of those reels follow (posting_queue's "order")."""
+    """The grid's drag changed the queue's dates: the calendar posts of those reels follow (posting_queue's "order").
+    ours (v38 fix): the queue is read again under its own lock, taken inside the calendar's (home_lock, then
+    queue_lock: the one order), and that fresh copy is followed, never `p`: a follow that runs late (behind another
+    change of the queue) never puts the calendar back a step. `p` is kept for the callers."""
     try:
+        import posting_queue as pq  # ours (v38 fix)
         with arrange.locked(home_lock()):
-            cal = load_cal()
-            changed = False
-            for c in cal["posts"]:
-                x = _linked_piece(p, c)
-                if x is not None and x.get("status") == "green" and x.get("date") and x["date"] != c["date"]:
-                    c["date"] = x["date"]
-                    changed = True
-            if changed:
-                save_cal(cal)
+            with pq.queue_lock():  # ours (v38 fix): the calendar's lock first, the queue's inside it
+                p = pq.load()  # ours (v38 fix): the queue as it is now, not as the caller had it
+                cal = load_cal()
+                changed = False
+                for c in cal["posts"]:
+                    x = _linked_piece(p, c)
+                    if x is not None and x.get("status") == "green" and x.get("date") and x["date"] != c["date"]:
+                        c["date"] = x["date"]
+                        changed = True
+                if changed:
+                    save_cal(cal)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"ideas: the calendar couldn't follow the queue ({e.__class__.__name__})")
 
@@ -1680,6 +1686,53 @@ def _reel_untouched(kit, vid, fp):  # ours (v38 fix)
         return False  # ours (v38 fix)
 
 
+def _talk_print(kit, vid):  # ours (v38 fix)
+    """ours (v38 fix) A fingerprint of THAT talking reel's own fields (its video, cuts, photo mode, the idea's photos, what
+    was made of it), never the record's counter or anything record-wide, so another talking reel's save leaves it as it
+    was. None when it can't be read."""
+    try:  # ours (v38 fix)
+        import hashlib  # ours (v38 fix)
+        import reels  # ours (v38 fix)
+        import talking_rec as TR  # ours (v38 fix)
+        d = reels.data_of(TR._slim(kit), vid, TR.TALK_LIVE, TR.TALK_FIRST)  # ours (v38 fix): that reel's own fields
+        own = {k: v for k, v in d.items() if k not in TR.WORD_FIELDS}  # ours (v38 fix): never the video's words
+        blob = json.dumps(own, sort_keys=True, ensure_ascii=False, default=str)  # ours (v38 fix)
+        return hashlib.sha1(blob.encode("utf-8")).hexdigest()  # ours (v38 fix)
+    except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
+        return None  # ours (v38 fix)
+
+
+def _note_talk_print(kit, idea_id, left):  # ours (v38 fix)
+    """ours (v38 fix) After each of this try's own saves of its talking reel: that reel's fingerprint as it is now, noted
+    with the claim, so the next try can tell the talking reel was touched by nothing else since."""
+    vid = left.get("talk")  # ours (v38 fix)
+    fp = _talk_print(kit, vid) if isinstance(vid, str) and vid else None  # ours (v38 fix)
+    if fp is not None:  # ours (v38 fix)
+        left["talk_print"] = fp  # ours (v38 fix)
+        _drafting_note(kit, idea_id, "talk_print", fp)  # ours (v38 fix)
+
+
+def _talk_untouched(kit, vid, fp):  # ours (v38 fix)
+    """ours (v38 fix) May an earlier try's talking reel be used again? As _reel_untouched for a photo reel: only while its
+    own fingerprint is the one noted with the claim, and it has no video, no cut, no "me" photo mode (they place the
+    photos themselves) and nothing made from it. Anything that can't be read: no."""
+    if not isinstance(fp, str) or not fp:  # ours (v38 fix): a claim from before this check, or never noted
+        return False  # ours (v38 fix)
+    try:  # ours (v38 fix)
+        import reels  # ours (v38 fix)
+        import talking_rec as TR  # ours (v38 fix)
+        if _talk_print(kit, vid) != fp:  # ours (v38 fix)
+            return False  # ours (v38 fix)
+        d = reels.data_of(TR._slim(kit), vid, TR.TALK_LIVE, TR.TALK_FIRST)  # ours (v38 fix)
+        if d.get("video") or d.get("cut") or d.get("photo_mode") == "me":  # ours (v38 fix)
+            return False  # ours (v38 fix)
+        if any(isinstance(m, dict) and m for m in (d.get("made") if isinstance(d.get("made"), list) else [])):  # ours (v38 fix)
+            return False  # ours (v38 fix)
+        return True  # ours (v38 fix)
+    except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
+        return False  # ours (v38 fix)
+
+
 def _release_claim(kit, idea_id, left):
     """ours (v38 fix): a draft that didn't finish lets go of its idea at once; what it had already made is kept on the
     idea with no time, so the next try uses it."""
@@ -1777,6 +1830,8 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         left = {k: d0[k] for k in ("reel", "talk") if isinstance(d0.get(k), str) and d0[k]}
         if isinstance(d0.get("reel_print"), str) and d0["reel_print"]:  # ours (v38 fix): that reel's fingerprint when that try last touched it
             left["reel_print"] = d0["reel_print"]  # ours (v38 fix)
+        if isinstance(d0.get("talk_print"), str) and d0["talk_print"]:  # ours (v38 fix): that talking reel's fingerprint
+            left["talk_print"] = d0["talk_print"]  # ours (v38 fix)
         x["drafting"] = dict(left, at=now(), by=by)
         save_ideas(kit, rec)
         idea = x
@@ -1813,6 +1868,7 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
     draft = {"at": now(), "by": by}
     note = ""
     reused = False  # ours (v38 fix): an earlier try's reel or talking reel used again
+    no_video = True  # ours (v38 fix): a talking reel's draft says "they film it first" only while it has no video
     if kind in ("talk", "voice"):
         # her round 7b: a talking idea is its own talking reel on the TALKING page, its video first, set to Cuts and
         # visuals with the idea's photos as the ones to lay over what they say (talking_rec auto_place reads them).
@@ -1824,11 +1880,14 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
         if left.get("talk"):
             # ours (v38 fix): the talking reel an earlier try made for this idea, used again
             old = next((v for v in info["versions"] if v["id"] == left["talk"]), None)
-            if old is not None:
+            if old is not None and _talk_untouched(kit, old["id"], left.get("talk_print")):  # ours (v38 fix)
                 code, out = TR.version_op(kit, {"op": "switch", "id": old["id"]})
                 if code == 200:
                     vid, name = old["id"], old["name"]
                     reused = True  # ours (v38 fix): the words must not call it a new talking reel
+                    _note_talk_print(kit, idea_id, left)  # ours (v38 fix)
+            elif old is not None:  # ours (v38 fix): touched since: a new talking reel, and that one is kept
+                note = f" (A talking reel made for this idea before, \"{old['name']}\", is kept as it was.)"  # ours (v38 fix)
         if vid is None:
             names = {v["name"].casefold() for v in info["versions"]}
             base = reels.clean_name(re.sub(r"^you could (film|record) this\s*[:\-–—]?\s*", "", idea["title"], flags=re.I)) or "Idea"
@@ -1852,6 +1911,7 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             vid = out["current"]
             left["talk"] = vid
             _drafting_note(kit, idea_id, "talk", vid)
+            _note_talk_print(kit, idea_id, left)  # ours (v38 fix)
 
         def fn(rec):
             rec["photo_mode"] = "assistant"
@@ -1860,7 +1920,9 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             rec["idea_title"] = idea["title"]
             if kind == "voice":
                 rec["voiceover"] = True          # the whole voice covered, full screen (talking_rec auto_place)
-        TR.change(kit, fn)
+        got = TR.change(kit, fn)  # ours (v38 fix): what it is now, to tell whether it has its video yet
+        _note_talk_print(kit, idea_id, left)  # ours (v38 fix): this try's own save of its choices
+        no_video = not (got or {}).get("video")  # ours (v38 fix)
         draft["talk"] = vid
         draft["name"] = name
         draft["photos"] = nums
@@ -1905,7 +1967,7 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             # but only while nothing has touched it since (_reel_untouched); otherwise a new reel, and that one is kept
             vs, _ = reel_page.reel_names(kit)
             old = next((v for v in vs if v["id"] == left["reel"]), None)
-            if old is not None and _reel_untouched(kit, old["id"], left.get("reel_print")):
+            if old is not None and _reel_untouched(kit, old["id"], left.get("reel_print")):  # ours (v38 fix)
                 code, out = reel_page.version_from_page({"op": "switch", "id": old["id"], "kit": kit.name})
                 if code == 200 and out.get("ok"):
                     vid, name = old["id"], old["name"]
@@ -1961,10 +2023,11 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
         save_ideas(kit, rec)
         idea = x
     new_word = "the talking reel an earlier try started for it" if reused else "a new talking reel"  # ours (v38 fix)
-    what = (new_word + " for the voiceover, \"" + draft["name"] + "\", its whole voice to be covered by the clips and these photos (they record it first)") if draft.get("talk") and kind == "voice" else \
-           (new_word + ", \"" + draft["name"] + "\", set to Cuts and visuals with these photos (they film it first)") if draft.get("talk") else \
-           (("the reel an earlier try started for it, \"" if reused else "a new reel, \"") + draft["name"] + "\"") if draft.get("reel") else \
-           "a new carousel design" if draft.get("design") else "a new set of stories"
+    first = no_video if draft.get("talk") else False  # ours (v38 fix): "they film it first" only while it has no video
+    what = ((new_word + " for the voiceover, \"" + draft["name"] + "\", its whole voice to be covered by the clips and these photos" + (" (they record it first)" if first else "")) if draft.get("talk") and kind == "voice" else  # ours (v38 fix)
+           (new_word + ", \"" + draft["name"] + "\", set to Cuts and visuals with these photos" + (" (they film it first)" if first else "")) if draft.get("talk") else  # ours (v38 fix)
+           (("the reel an earlier try started for it, \"" if reused else "a new reel, \"") + draft["name"] + "\"") if draft.get("reel") else  # ours (v38 fix)
+           "a new carousel design" if draft.get("design") else "a new set of stories")  # ours (v38 fix): in brackets, so each line can carry its mark
     return True, (f"DRAFT: \"{idea['title']}\": {what}" + (f", {len(nums)} photos in order" if not draft.get("talk") else f", {len(nums)} photos") + "."
                   + (f" ({aside[0].upper() + aside[1:]}; the calendar post now opens the new draft.)" if aside else "") + note)
 
