@@ -211,9 +211,10 @@ def reel_rows(t):
 
 
 def previews(t):
-    """[(the reel's name, how many photos its strip draws, its +N, its status line)] for each .onereel of the Reel card."""
+    """[(the reel's name, how many photos its strip draws, its +N, its status line)] for each .onereel of the Reel card.
+    (v38, Nicole Dec 2: each preview opens THAT reel, and is titled 'Open this reel'; a preview without it is not found.)"""
     out = []
-    for m in re.finditer(r"<div class='onereel' data-reel='(v\d+)'><div class='rn'>(.*?)</div>(.*?)(?=<div class='onereel'|<div class='status'><button|<p class='went'>)", t, re.S):
+    for m in re.finditer(r"<div class='onereel' data-reel='(v\d+)' title='Open this reel'><div class='rn'>(.*?)</div>(.*?)(?=<div class='onereel'|<div class='status'><button|<p class='went'>)", t, re.S):
         body = m.group(3)
         more = re.search(r"<span class='more'>(\+\d+)</span>", body)
         st = re.search(r"<div class='status'>(.*?)</div>", body, re.S)
@@ -349,7 +350,7 @@ def check_reels(s):
     two_reels(s, second_made=False)
     code, t = look(s)
     pv = previews(t)
-    case("the Reel card shows a preview of each reel by name", [(v, n) for v, n, *_ in pv] == [("v1", "Reel 1"), ("v2", SECOND)], pv)
+    case("the Reel card shows a preview of each reel by name, each titled 'Open this reel' (v38)", [(v, n) for v, n, *_ in pv] == [("v1", "Reel 1"), ("v2", SECOND)], pv)
     case("...the first: its 4 photos and 'In CapCut: <its project>'; the second: its 2 photos and 'Not made yet'",
          len(pv) == 2 and pv[0][2:5] == (4, "", "In CapCut: " + P1) and pv[1][2:5] == (2, "", "Not made yet"), pv)
     case("a reel's name with a tag in it is only ever letters", "<b>Backdrop" not in t and "White &lt;b&gt;Backdrop" in t)

@@ -79,6 +79,7 @@ server does nothing with the word. No new route, no new command.
 """
 import argparse
 import base64
+import contextlib
 import errno
 import hashlib
 import html
@@ -144,6 +145,7 @@ POSTED_DAYS = 30         # with the real grid never read, a post marked Posted s
 THUMB_FOLDERS = {"posting-thumbs": 1, "feed": 1, "queue-thumbs": 2, "home-thumbs": 1}
 PICTURE_SUFFIXES = (".jpg", ".jpeg", ".png")
 _POSTING_LOCK = threading.Lock()   # the page server answers two presses at once: one reads, changes and saves the queue at a time
+QUEUE_LOCK_WAIT = 30.0             # (v38 fix) how long a writer waits for another program's turn with posting.json
 _CAPCUT_LOCK = threading.Lock()    # one "Open in CapCut" at a time, so what capcut.py notes about a press is that press's own
 _CLICK_LOCK = threading.Lock()     # one home-page click recorded at a time (each reads, adds to and saves home.py's record)
 
@@ -173,6 +175,49 @@ def load():
         except ValueError:
             sys.exit(f"STOP: {PFILE} could not be read. Nothing changed.")
     return {"pieces": [], "interval": None, "reminded": {}}
+
+
+class QueueBusy(OSError):
+    """(v38 fix) another program of the Assistant's kept posting.json for longer than QUEUE_LOCK_WAIT."""
+
+
+@contextlib.contextmanager
+def queue_lock():
+    """(v38 fix, ours) One writer of posting.json at a time: in this program (_POSTING_LOCK, as before) AND across
+    programs (a lock the computer holds on posting.lock beside it, let go by itself if the holder dies:
+    this_computer.try_lock), so the chat's ideas.py and the page server never save over each other's change. Where
+    the computer has no such lock, the work goes on under _POSTING_LOCK alone, as before. Not entered twice."""
+    with _POSTING_LOCK:
+        f = None
+        try:
+            HOME.mkdir(parents=True, exist_ok=True)
+            f = open(HOME / "posting.lock", "a", encoding="utf-8")      # never written to: only held
+        except OSError:
+            f = None
+        end = time.time() + QUEUE_LOCK_WAIT
+        while f is not None:
+            try:
+                got = this_computer.try_lock(f)
+            except ImportError:                # ours (v38 fix): no lock of that kind here: as a computer with none
+                got = None
+            if got:
+                break
+            if got is None:
+                f.close()
+                f = None
+                break
+            if time.time() > end:
+                f.close()
+                raise QueueBusy("posting.lock was held too long")
+            time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if f is not None:
+                try:
+                    this_computer.unlock(f)
+                finally:
+                    f.close()
 
 
 def write_whole(path, text):
@@ -688,21 +733,22 @@ def refresh_kit_carousel(kit_dir):
         dst = thumb_file(pid)
         if kit_mod.fit(slides[0], dst, (360, 450)):
             thumb = dst.relative_to(HOME).as_posix()
-    p = load()                                        # read afresh, change one piece, save: nothing in between
-    x = next((y for y in p["pieces"] if y.get("id") == pid and same_kit(y, kit_dir)), None)
-    if x is None:
-        return False
-    if not (keep and x.get("cover") == cover):
-        if x.get("cover") == cover:
-            x.pop("cover", None)                      # the slide they picked is gone
-        if x.get("cover") is None:
-            x["thumb"] = thumb or x.get("thumb")
-    x["kind"] = carousel_kind(shown)                  # one laid-out slide is a single post (decision 12)
-    status = "yellow" if slides else "red"
-    if x["status"] in ("red", "yellow") and status != x["status"]:
-        set_status(p, x, status, by="kit", where="the Carousel folder" if slides else None)
-    save(p)
-    write_page(p)
+    with queue_lock():                                # (v38 fix) one writer of posting.json at a time, across programs too
+        p = load()                                    # read afresh, change one piece, save: nothing in between
+        x = next((y for y in p["pieces"] if y.get("id") == pid and same_kit(y, kit_dir)), None)
+        if x is None:
+            return False
+        if not (keep and x.get("cover") == cover):
+            if x.get("cover") == cover:
+                x.pop("cover", None)                  # the slide they picked is gone
+            if x.get("cover") is None:
+                x["thumb"] = thumb or x.get("thumb")
+        x["kind"] = carousel_kind(shown)              # one laid-out slide is a single post (decision 12)
+        status = "yellow" if slides else "red"
+        if x["status"] in ("red", "yellow") and status != x["status"]:
+            set_status(p, x, status, by="kit", where="the Carousel folder" if slides else None)
+        save(p)
+        write_page(p)
     return True
 
 
@@ -721,9 +767,14 @@ def schedule(p, reflow=False):
     piece. reflow=True (the order or the rhythm changed) gives everyone a fresh date from the front."""
     per_week = p.get("interval")
     g = greens(p)
+    # (v38 fix) a day set on the posting calendar (date_by "calendar") is kept, through a reflow too, and is left out
+    # of where the undated pieces start from. Every other piece is scheduled exactly as before.
+    def by_cal(x):
+        return x.get("date_by") == "calendar" and bool(x.get("date"))
     if not per_week or not g:
         for x in g:
-            x.pop("date", None)
+            if not by_cal(x):
+                x.pop("date", None)
         return
     gap = 7.0 / per_week
     # (a posted_at that is not a day written YYYY-MM-DD... is left out, never crashed on: one odd record never blanks the page)
@@ -734,17 +785,76 @@ def schedule(p, reflow=False):
         start = max(start, date.fromisoformat(last_posted) + timedelta(days=max(1, round(gap))))
     if reflow:
         for x in g:
-            x.pop("date", None)
+            if not by_cal(x):
+                x.pop("date", None)
     anchor, k = start, 0
-    dated = [x for x in g if x.get("date")]
+    dated = [x for x in g if x.get("date") and not by_cal(x)]
     if dated:
         anchor = max(date.fromisoformat(x["date"]) for x in dated)
         k = 1
+    held = {x["date"] for x in g if by_cal(x)}          # ours (v38 fix): the days the calendar holds
+    last = None                                         # ours (v38 fix)
     for x in g:
         if x.get("date"):
             continue
-        x["date"] = (anchor + timedelta(days=round(k * gap))).isoformat()
+        d = anchor + timedelta(days=round(k * gap))
+        if held:                                        # ours (v38 fix): never a day a calendar-dated post holds
+            if last is not None and d <= last:          # ours (v38 fix): nor the day the one before was just given
+                d = last + timedelta(days=1)            # ours (v38 fix)
+            while d.isoformat() in held:                # ours (v38 fix)
+                d += timedelta(days=1)                  # ours (v38 fix)
+        x["date"] = d.isoformat()
+        last = d                                        # ours (v38 fix)
         k += 1
+    if held:                                            # ours (v38 fix): with days kept from the calendar, the line
+        slots_by_date(p)                                # ours (v38 fix): follows the dates, so the grid and the days agree
+
+
+def slots_by_date(p):  # ours (v38 fix)
+    """ours (v38 fix) The green pieces' places in line follow their dates (the same rule as ideas._slots_by_date): the
+    soonest first, an undated one after every dated one, a tie kept in its old order."""
+    for i, x in enumerate(sorted(greens(p), key=lambda x: (x.get("date") or "9999", x.get("slot", 10 ** 6))), 1):  # ours (v38 fix)
+        x["slot"] = i  # ours (v38 fix)
+
+
+def follow_calendar(p):  # ours (v38 fix)
+    """ours (v38 fix) v38 section 5: the calendar posts of the queue's reels follow their new dates (ideas.follow_queue).
+    Called with the queue's lock let go: ideas.py takes the calendar's lock first and the queue's after it, never the
+    other way round. Never raises."""
+    try:  # ours (v38 fix)
+        import ideas  # ours (v38 fix)
+        ideas.follow_queue(p)  # ours (v38 fix)
+    except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
+        pass  # ours (v38 fix)
+
+
+class QueueLockAgain:  # ours (v38 fix)
+    """ours (v38 fix) queue_lock() for code that says `with lock:` more than once with the same object (reminders.run):
+    every `with` takes a fresh queue_lock(). Not to be entered twice at once by one thread, as queue_lock itself."""
+
+    def __init__(self):  # ours (v38 fix)
+        self._held = threading.local()  # ours (v38 fix)
+
+    def __enter__(self):  # ours (v38 fix)
+        cm = queue_lock()  # ours (v38 fix)
+        cm.__enter__()  # ours (v38 fix)
+        self._held.cm = cm  # ours (v38 fix)
+        return self  # ours (v38 fix)
+
+    def __exit__(self, *exc):  # ours (v38 fix)
+        cm, self._held.cm = self._held.cm, None  # ours (v38 fix)
+        return cm.__exit__(*exc)  # ours (v38 fix)
+
+
+QUEUE_LOCK = QueueLockAgain()  # ours (v38 fix): the reusable one, for reminders.run
+
+
+def unfreeze(p):  # ours (v38 fix)
+    """ours (v38 fix) An explicit reorder (the grid's drag, "move ... --to N") is the photographer's own plan: a day set on
+    the calendar no longer holds a post in place, so every green piece is dated afresh from its new place in line, as
+    before v38 (ideas.follow_queue then moves the calendar's posts to the new days)."""
+    for x in greens(p):  # ours (v38 fix)
+        x.pop("date_by", None)  # ours (v38 fix)
 
 
 def tank(p):
@@ -1203,7 +1313,7 @@ def remind_once(wait=0):
     while True:
         _IN_ROUND.on = True
         try:
-            res = posting_reminders.run(load, save, _POSTING_LOCK)
+            res = posting_reminders.run(load, save, QUEUE_LOCK)   # (v38 fix) across programs too
         except BaseException as e:  # noqa: BLE001  (run never raises; if it ever did, the queue is still as it was)
             res = {"changed": False, "changes": {}, "did": [], "problem": posting_reminders.STOPPED_HERE,
                    "detail": f"{e.__class__.__name__}: {str(e)[:160]}", "note": None, "to_open": []}
@@ -1557,12 +1667,13 @@ function render(S){LAST=S;
  $('#rhythm').innerHTML=S.interval?`Posting <b>${S.interval_words}</b>. Tell the Assistant to change it.`:`No posting rhythm yet. Tell the Assistant how often you like to post.`;
  const g=$('#grid');if(PEL.parentNode===g)g.after(PEL);g.innerHTML='';   // the panel is kept (it lives under a row of the grid while open)
  const greens=S.greens.slice().reverse();  // Instagram shows the newest first: the last in line sits top-left
+ greens.sort((a,b)=>(a.date&&b.date&&a.date!==b.date)?(a.date<b.date?1:-1):0);   // v38 section 5: by day (the calendar can move a day), newest first
  const feed=S.feed&&S.feed.posts||[];const pinned=feed.filter(x=>x.pinned),rest=feed.filter(x=>!x.pinned);
  const real=x=>{const t=document.createElement('div');t.className='tile real';t.innerHTML=`<img src="${x.thumb}" alt="">`+(x.pinned?`<span class="k">pinned</span>`:'');return t};
  pinned.forEach(x=>g.appendChild(real(x)));   // Instagram keeps pinned posts at the top; new posts land after them
  {const h=$('#pickhint');if(h)h.hidden=!(live&&S.greens.some(x=>x.role))}   // her note, only when there is a post to click
  const nextId=S.greens[0]&&S.greens[0].id;   // first in line: the next post
- greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;
+ greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;t.dataset.date=x.date||'';
   if(live&&x.role){t.title='Click to change its photo · drag to move it';t.tabIndex=0}   // v36: no captions
   t.innerHTML=(x.thumb?`<img src="${esc(x.thumb)}" alt="">`:'')+`<span class="k">${x.kind==='reel'?'&#9654;&#xFE0E; Reel':x.kind==='single'?'&#9634;&#xFE0E; Single post':'&#10697; Carousel'}</span><span class="d">${x.id===nextId?'Next up · ':''}${nice(x.date)}</span>`;g.appendChild(t)});
  // Posted, on the post itself (Nicole's v27): a post marked Posted shows here at once as an ordinary feed post, after the
@@ -1857,6 +1968,7 @@ def unpost(p, x, by="claude"):
         raise ValueError("not a posted post")
     x.pop("posted_at", None)
     x.pop("date", None)
+    x.pop("date_by", None)
     set_status(p, x, "green", by=by)
     return x
 
@@ -1907,21 +2019,32 @@ def state(p):
 def page_html(p):
     data = json.dumps(state(p)).replace("</", "<\\/")
     when = today().strftime("%A, %B ") + str(today().day)
+    # v38 section 5 (Nicole, Dec 2): Your posting calendar is its own page (/calendar, ideas_page.py); this page is the
+    # queue and its grid, with the calendar's ideas in the grid by day (one plan) and a small link to the calendar.
+    # Anything going wrong there leaves the page exactly as it was before.
+    try:
+        import ideas_page
+        cal_link, cal_css, cal_tail = ideas_page.queue_parts()
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"posting page: the calendar's posts couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
+        cal_link = cal_css = cal_tail = ""
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(brand.title('Posting queue'))}</title><style>{look.head_css()}{CSS}</style></head><body>"
+            f"<title>{html.escape(brand.title('Posting queue'))}</title><style>{look.head_css()}{CSS}{cal_css}</style></head><body>"
             f"<div class='wrap'><div class='bar'><a class='homelink' href='/home'><span aria-hidden='true'>&larr;</span><span class='long'>Back to home</span><span class='short'>Home</span></a>{brand.bar()}"
             f"<span class='when'>{html.escape(when)}</span></div>"
             "<header class='head'><span class='eyebrow'>Posting queue</span><h1 id='tankh'></h1><p class='lede' id='tankp'></p>"
             "<div class='tankbar' id='tankbar'><i></i></div><span class='rhythm' id='rhythm'></span>"
-            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p></header>"
+            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p>"
+            + cal_link + "</header>" +
             "<section class='sec'><h2>Your Instagram grid, with your new posts in it</h2><p>Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. Drag one to a different spot to change the order; the dates update to match.</p>"
             "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid.</p>"
             "<div class='grid' id='grid'></div><div class='pick' id='pick' hidden></div></div><p class='gridnote' id='gridnote'></p></section>"
+            +
             "<section class='sec'><h2>Ready to post</h2></section><ul class='list' id='greens'></ul>"
             "<section class='sec'><h2>Still finishing</h2><p>These are made but you're still working on them in CapCut or Canva. Press Ready when one is done.</p></section><ul class='list' id='yellows'></ul>"
             "<section class='sec'><h2>Not started</h2></section><ul class='list' id='reds'></ul>"
             "</div><div class='toast' id='toast'></div>"
-            f"<script type='application/json' id='data'>{data}</script><script>{SCRIPT}</script></body></html>")
+            f"<script type='application/json' id='data'>{data}</script><script>{SCRIPT}</script>{cal_tail}</body></html>")
 
 
 def write_page(p):
@@ -2096,6 +2219,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/home")
             self.end_headers()
             return
+        if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar"):
+            # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
+            import ideas
+            return ideas.handle_get(self, path, urlsplit(self.path).query)
         if path == "/posting/panel":
             return self.posting_panel(urlsplit(self.path).query)
         if path == "/posting/calendars":
@@ -2631,6 +2758,11 @@ class Handler(SimpleHTTPRequestHandler):
             # the carousel designer: design.py checks each of these the way arrange.py does (below)
             import design
             return design.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/ideas":
+            # v38 section 5: a tick on an idea, Put them on my calendar, a drag on the calendar, the Posted tick.
+            # ideas.py checks it the way arrange.py does
+            import ideas
+            return ideas.handle_post(self, path, urlsplit(self.path).query)
         if path == "/arrange":
             # the pages for arranging a kit's photos. arrange.py checks the Host itself (and the type and the
             # size), reads a refused body away, and answers in the page's own words.
@@ -2744,6 +2876,7 @@ class Handler(SimpleHTTPRequestHandler):
                 cover = (pid, rel, cover_tile(pid, rel))
             act = body.get("action")
             more, names = {}, None
+            follow = False                     # ours (v38 fix)
             if act in REMIND_ACTS:
                 import reminders as posting_reminders
                 if act == "remind-calendar":
@@ -2765,7 +2898,7 @@ class Handler(SimpleHTTPRequestHandler):
                         _remind_log(got["detail"])       # the real words (they may name a file) stay in the log
                 elif act == "remind-sync":
                     remind_soon()      # "Try again", and a command asking this server to do the calendar work
-            with _POSTING_LOCK:            # two presses at once: the second reads the queue the first saved
+            with queue_lock():             # two presses at once: the second reads the queue the first saved (v38 fix: and the chat's ideas.py)
                 p = load()
                 if act in ("remind-open", "remind-sync"):
                     out = json.dumps(dict(state(p), **more)).encode()
@@ -2776,6 +2909,7 @@ class Handler(SimpleHTTPRequestHandler):
                         unpost(p, x, by="page")
                     else:
                         set_status(p, x, {"ready": "green", "unready": "yellow", "posted": "posted", "skip": "skipped"}[act], by="page")
+                    follow = act in ("ready", "unposted")  # ours (v38 fix): back in line on a new day (its calendar day gone by): the calendar follows
                 elif act == "cover":
                     # the photo this post shows in the grid (Nicole's v20). A reel's pick is the cover to choose when
                     # posting; a carousel's only matches the real grid when it is the first slide (the page says so).
@@ -2795,7 +2929,9 @@ class Handler(SimpleHTTPRequestHandler):
                     for i, pid in enumerate([i for i in ids if i in g], 1):
                         g[pid]["slot"] = i
                     renumber(p)
+                    unfreeze(p)                # ours (v38 fix): the drag wins over a day kept from the calendar
                     schedule(p, reflow=True)
+                    follow = True              # ours (v38 fix): the calendar follows once the queue's lock is let go
                 else:
                     raise ValueError(act)
                 if p is not None:
@@ -2803,6 +2939,8 @@ class Handler(SimpleHTTPRequestHandler):
                     save(p)            # (in the page server every save is followed by a reminders round, in the background)
                     write_page(p)
                     out = json.dumps(state(p)).encode()
+            if follow:
+                follow_calendar(p)             # ours (v38 fix): v38 section 5, the calendar posts of these reels follow
         except (StopIteration, ValueError, TypeError) as e:
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
@@ -2881,16 +3019,25 @@ def set_status(p, x, status, by="claude", where=None):
         x.setdefault("made_at", now())
         if where:
             x["where"] = where
-        x.pop("slot", None); x.pop("date", None)
+        x.pop("slot", None); x.pop("date", None); x.pop("date_by", None)
     elif status == "green":
         x["green_at"] = now()
         if "slot" not in x or old != "green":
             x["slot"] = max((y.get("slot", 0) for y in p["pieces"] if y["status"] == "green" and y is not x), default=0) + 1
+        # v38 section 5: a reel that is a post on the posting calendar keeps the day it has there (one plan)
+        try:
+            import ideas
+            day = ideas.day_for_piece(x)
+            if day:
+                x["date"] = day
+                x["date_by"] = "calendar"      # (v38 fix) so schedule() keeps it
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     elif status == "posted":
         x["posted_at"] = now()
         x.pop("slot", None)
     elif status in ("red", "skipped"):
-        x.pop("slot", None); x.pop("date", None)
+        x.pop("slot", None); x.pop("date", None); x.pop("date_by", None)
     x["changed_by"] = by
     renumber(p)
     schedule(p)
@@ -2943,6 +3090,22 @@ def main():
         if res.get("note"):
             say(res["note"])
         return 1 if res.get("problem") else 0
+    if a.cmd == "serve":
+        load()                                 # as before: a queue that can't be read stops the server before it starts
+        serve(a.port); return 0
+    if a.cmd not in ("feed", "grab-script"):
+        # ours (v38 fix): one writer of posting.json at a time, across programs too (queue_lock). The reminders and the
+        # calendar's posts are brought into step once the lock is let go (calendar_in_step takes it again itself).
+        after = []
+        try:
+            with queue_lock():
+                rc = _command(a, load(), after)
+        except QueueBusy:
+            say("STOP: the posting queue is busy with something else right now. Nothing changed. Try again in a moment.")  # ours (v38 fix)
+            return 1
+        for fn in after:
+            fn()
+        return rc
     p = load()
 
     if a.cmd == "feed":
@@ -2990,6 +3153,8 @@ def main():
         say(grab_script(a.port))
         return 0
 
+
+def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_lock
     if a.cmd == "interval":
         if not a.text:
             say(interval_words(p.get("interval")))
@@ -3001,7 +3166,8 @@ def main():
         p["interval"] = v
         schedule(p, reflow=True); save(p); write_page(p)
         say(f"Posting {interval_words(v)}. " + tank_words(p))
-        calendar_in_step()
+        after.append(lambda: follow_calendar(p))   # ours (v38 fix): a new rhythm moved the queue's days: the calendar's posts follow
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "add" and a.kit:
         import kit as kit_mod
@@ -3009,7 +3175,7 @@ def main():
         pieces = add_for_kit(p, kd)
         schedule(p); save(p); write_page(p)
         say(f"{pieces[0]['shoot_name']}: {len(pieces)} pieces in the posting queue (" + ", ".join(f"{x['kind']}{' ' + str(x['n']) if x.get('n') else ''}{' (' + x['reel_name'] + ')' if x.get('reel_name') else ''}: {x['status']}" for x in pieces) + ").")
-        calendar_in_step()
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "add":
         if not a.shoot:
@@ -3030,13 +3196,13 @@ def main():
             schedule(p); save(p); write_page(p)
             say(f"{got[0]['shoot_name']} has more than one reel: each reel's place in the posting queue is up to date. "
                 "To put one in line, say which: ready \"<shoot> reel\" --reel \"<reel name>\".")
-            calendar_in_step()
+            after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
             return 0
         x = find(p, a.piece)
         set_status(p, x, "yellow", where=a.where)
         save(p); write_page(p)
         say(f"{piece_name(x)}: in progress. Say \"the {piece_name(x)} is ready\" when it's finished.")
-        calendar_in_step()
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd in ("ready", "unready", "posted", "skip"):
         x = reel_piece_for(p, a.piece, a.reel) if a.cmd == "ready" and getattr(a, "reel", None) else find(p, a.piece)
@@ -3048,7 +3214,9 @@ def main():
             say(f"{piece_name(x)}: posted. " + tank_words(p))
         else:
             say(f"{piece_name(x)}: {'back to in progress' if a.cmd == 'unready' else 'skipped'}.")
-        calendar_in_step()
+        if a.cmd == "ready":  # ours (v38 fix): back in line on a new day (its calendar day gone by): the calendar's post follows
+            after.append(lambda: follow_calendar(p))  # ours (v38 fix): the queue's lock let go
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "unposted":
         # v27: "that one didn't go out after all". Only a posted piece is looked for, so "beach reel" finds the
@@ -3057,16 +3225,19 @@ def main():
         unpost(p, x)
         save(p); write_page(p)
         say(f"{piece_name(x)}: back in your queue, ready to post" + (f", down for {nice_day(x['date'])}" if x.get("date") else "") + ". " + tank_words(p))
-        calendar_in_step()
+        after.append(lambda: follow_calendar(p))  # ours (v38 fix): back in line on a new day: the calendar's post follows, the queue's lock let go
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "move":
         x = find(p, a.piece, statuses=("green",))
         g = greens(p); g.remove(x); g.insert(max(0, min(a.to - 1, len(g))), x)
         for i, y in enumerate(g, 1):
             y["slot"] = i
+        unfreeze(p)                            # ours (v38 fix): the move wins over a day kept from the calendar
         schedule(p, reflow=True); save(p); write_page(p)
         say(f"{piece_name(x)} is now {x['slot']} in line, down for {nice_day(x['date'])}." if x.get("date") else f"{piece_name(x)} is now {x['slot']} in line.")
-        calendar_in_step()
+        after.append(lambda: follow_calendar(p))   # ours (v38 fix): the calendar's posts follow, the queue's lock let go
+        after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "list":
         show(p); return 0
@@ -3083,8 +3254,7 @@ def main():
         say(str(write_page(p))); return 0
     if a.cmd != "serve":
         fresh.announce()
-    if a.cmd == "serve":
-        serve(a.port); return 0
+    return 0
 
 
 if __name__ == "__main__":

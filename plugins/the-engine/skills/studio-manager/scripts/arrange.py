@@ -1296,7 +1296,7 @@ def state_for_page(kit, piece):
     # waiting for Claude. Once it has been taken (apply) or put aside (took), nothing is waiting any more.
     happy = p.get("happy") if any(w["kit"] == kit.name and w["piece"] == piece for w in waiting()) else None
     return {
-        "ok": True, "name": rec.get("name") or kit.name, "piece": piece, "stamp": p["stamp"],
+        "ok": True, "name": posts.shown_name(rec, rec.get("name") or kit.name), "piece": piece, "stamp": p["stamp"],   # (Dec 2) its rename
         "rev": int(p["now"].get("rev") or 0), "total": len(rows), "photos": photos,
         "first": {"nums": p["first"]["nums"], "marks": p["first"]["marks"]},
         "now": {"nums": p["now"]["nums"], "marks": p["now"]["marks"]},

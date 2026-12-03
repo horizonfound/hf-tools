@@ -191,10 +191,14 @@ def check_browser(c, s):
     c.open(s.url("/content/%s/Post%%20kit.html" % quote(wpc.KIT, safe="")))
     c.wait_for("!!document.getElementById('pw')", 15)
     time.sleep(3)
-    t = c.js("document.body.innerText")
-    case("section 3: the post kit page shows no line to copy into the chat (the 'laughing or a kiss' line, or the PC's)",
-         "into the chat" not in t and "laughing" not in t and c.js("getComputedStyle(document.getElementById('pwMore')).display") == "none",
-         [l for l in t.splitlines() if "chat" in l][:3])
+    # v38 section 8 (Nicole, Dec 2): the ideas for this shoot (#ideas, and its pop-up in #ideasFixed) give a line to copy
+    # ("Give me ideas for <shoot>"); that line is hers. Everywhere else on the page, as before, none.
+    r = c.js("(function(){ var t = document.body.innerText, i = ['ideas', 'ideasFixed'].map(function(x){ var e = document.getElementById(x); return e ? e.innerText : ''; }).join('\\n'),"
+             " pw = document.getElementById('pw').innerText, bad = function(l){ return l.indexOf('into the chat') >= 0 || l.indexOf('laughing') >= 0; };"
+             " return {pw: !bad(pw), other: t.split('\\n').filter(function(l){ return bad(l) && i.indexOf(l) < 0; }), ideas: i.indexOf('Give me ideas for ') >= 0}; })()")
+    case("section 3: the post kit page shows no line to copy into the chat (the 'laughing or a kiss' line, or the PC's) outside the ideas for this shoot (v38)",
+         r["pw"] and not r["other"] and c.js("getComputedStyle(document.getElementById('pwMore')).display") == "none", r)
+    case("v38 section 8: the ideas for this shoot give their own line to copy, 'Give me ideas for <shoot>'", r["ideas"] is True, r)
     c.phone(390, 844)
     try:
         c.open(s.url("/posting.html"))

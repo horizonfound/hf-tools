@@ -120,6 +120,16 @@ def her_page_of(version):
     return None
 
 
+def her_v37_code():
+    """v37: her handoff v37 came as code (her changed reel_page.py), so the words she added there are read from it;
+    None when that handoff isn't here."""
+    for base in (ROOT, ROOT.parent / "hf-tools", Path("/Users/dustindamron/Projects/hf-tools")):
+        for h in sorted((base / "reference-private").glob("nicole-handoff-v37-*")):
+            for f in sorted(h.glob("*/Changed files/skills/studio-manager/scripts/reel_page.py")):
+                return f.read_text(encoding="utf-8")
+    return None
+
+
 def her_v23_page():
     """Her v23 reel-maker.html (the reel page with the third card), or None when that handoff isn't here."""
     return her_page_of("v23")
@@ -291,13 +301,14 @@ def check_words():
     else:
         bad = []
         v27 = her_v27_page()
+        v37 = her_v37_code() or ""            # v37: the words she added in her own reel_page.py count as hers
         for k, v in rp.WORDS.items():
             if k in V25_WORDS or k in V27_KEYS or k in V27_WORDS:
                 continue
             for frag in re.split(r"\{\w+\}", v):
-                if len(frag.strip()) >= 2 and frag not in t:
+                if len(frag.strip()) >= 2 and frag not in t and json.dumps(frag)[1:-1] not in v37 and frag not in v37:
                     bad.append((k, frag))
-        case("every word in reel_page.WORDS (%d) is in her reel-maker.html or server.py, word for word (her v25 and v27 words aside)" % len(rp.WORDS), not bad, bad[:5])
+        case("every word in reel_page.WORDS (%d) is in her reel-maker.html or server.py, or her v37 reel_page.py, word for word (her v25 and v27 words aside)" % len(rp.WORDS), not bad, bad[:5])
         if v27 is None:
             print("SKIP  her v27 words against her v27 page: that handoff isn't on this computer", flush=True)
         else:
@@ -336,7 +347,8 @@ def check_words():
     page = rp.page_html(KIT, "Fake beach")
     case("no address outside this computer in the page (no fonts, no library from the internet)",
          not re.search(r"https?://|//fonts|cdnjs|googleapis", page), re.findall(r"https?://\S{0,40}", page)[:3])
-    case("no HTML5 drag in the page (our pointer drag only)", "draggable" not in page and "dragstart" not in page)
+    on = page.replace('draggable="false"', "")      # v37: Move's picture turns the browser's own drag OFF, for our pointer drag
+    case("no HTML5 drag in the page (our pointer drag only)", "draggable" not in on and "dragstart" not in on)
     case("her steps as written: the footage 1, the order 2 (the page renumbers the ones that show)",
          "<span class='num'>1</span>Choose your behind-the-scenes footage" in page and "<span class='num'>2</span>Choose your photos" in page)
     m = re.search(r"<style>(.*?)</style>", page, re.S)
@@ -368,8 +380,22 @@ def check_words():
         # (reel_page.EDITOR_CSS, held to her v27 page by tests/reel_footage_check.py), so her v19 rules for them are gone
         gone = (".viewer", ".vside", ".strip", ".userow", ".mom", ".moments{", "@media(max-width:620px){.viewer")
         ours = "\n".join(ln for ln in ours.split("\n") if not ln.startswith(gone))
-        case("her stylesheet is in the page as she wrote it, but for the shared colours, no serif, and the players and cards her v27 took out",
-             m and ours in m.group(1) and "--display" not in m.group(1) and "Fraunces" not in m.group(1) and ".viewer" not in m.group(1))
+        case("her stylesheet is in the page as she wrote it, line for line and in her order (v37 adds lines between), but for the shared colours, no serif, and the players and cards her v27 took out",
+             m and in_order(ours, m.group(1)) and "--display" not in m.group(1) and "Fraunces" not in m.group(1) and ".viewer" not in m.group(1))
+
+
+def in_order(hers, style):
+    """v37: her lines, each whole and in her order, with lines of her v37 (Trim, Move, the songs from other reels)
+    allowed in between."""
+    at = 0
+    for ln in hers.split("\n"):
+        if not ln.strip():
+            continue
+        i = style.find(ln, at)
+        if i < 0:
+            return False
+        at = i + len(ln)
+    return True
 
 
 # Her v27 page's lines that are not ours, on purpose (the whole-build check, A18): the hidden Top/Middle/Bottom and
@@ -919,32 +945,11 @@ VIDEO_NAME = "IMG_0278 4.MOV (not included: a dry run never opens it)"   # her c
 PICK14 = "41,10,14-,6,16,34,19+,27,38,42+,45,46-,49,51+"
 PICK20 = "41,40,1,2,3,4+,10,14-,6-,16,34,38,19,27,42,21+,45,46,49,51"
 PICK10 = "41,10,6,16,34,19+,42+,45,49,51+"
-EXPECTED = {   # her acceptance/expected.json, word for word (the same 22 lines tests/reel_timing_check.py holds)
-    # as she re-recorded them in handoff v27 (Nov 17: the paces are now clearly different; the 15 Calm, Build and
-    # A little of everything lines changed, the five On every beat lines, the STOP line and song2 first 20 beat did not)
-    "song2 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 3, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 20 beat": "Beats per piece: clip 6, 2, 1, 1, 2, 1, 3, 2, 1, 1, 2, 2, 1, 1, 2, 1, 4, 2, 1, 1, 2",
-    "beat60 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
-    "song1 photos 10 beat": "Beats per piece: 2, 1, 1, 2, 1, 1, 2, 1, 2, 3",
-    "beat60 backforth 14 beat": "Beats per piece: clip 6, 2, 2, clip 6, 1, 1, clip 6, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 3, 1, 1, 1, 4",
-    "song2 first 20 mixed": "Beats per piece: clip 6, 1, 2, 1, 2, 1, 4, 1, 1, 1, 2, 1, 4, 1, 2, 1, 6, 2, 2, 1, 4",
-    "beat60 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
-    "song1 photos 10 mixed": "Beats per piece: 2, 1, 1, 4, 2, 1, 2, 3, 1, 2",
-    "beat60 backforth 14 mixed": "Beats per piece: clip 6, 1, 1, clip 6, 2, 4, clip 6, 2, 1, 3, 4, 2, 2, 2, 1, 1, 4",
-    "song2 first 14 calm": "Beats per piece: clip 6, 2, 4, 2, 2, 4, 2, 6, 2, 3, 2, 2, 2, 4, 4",
-    "song2 first 20 calm": "Beats per piece: clip 6, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2",
-    "beat60 first 14 calm": "Beats per piece: clip 6, 4, 4, 2, 4, 4, 4, 8, 4, 4, 6, 4, 2, 4, 4",
-    "song1 photos 10 calm": "Beats per piece: 2, 2, 2, 2, 2, 1, 2, 2, 2, 2",
-    "beat60 backforth 14 calm": "Beats per piece: clip 6, 4, 4, clip 6, 2, 4, clip 6, 4, 4, 4, 4, 4, 6, 4, 2, 4, 4",
-    "song2 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 3, 3, 2, 3, 3, 2, 3, 1, 1, 1, 3",
-    "song2 first 20 build": "Beats per piece: clip 6, 2, 3, 3, 3, 3, 4, 3, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 3",
-    "beat60 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 3, 3, 2, 4, 2, 2, 3, 1, 1, 1, 4",
-    "song1 photos 10 build": "Beats per piece: 1, 3, 2, 2, 2, 3, 2, 1, 1, 2",
-    "beat60 backforth 14 build": "Beats per piece: clip 6, 3, 3, clip 6, 2, 4, clip 6, 3, 2, 3, 2, 2, 3, 1, 1, 1, 4",
-    "song1 first 14 beat (too long for the song)": "STOP: Your song is only 15.4 seconds, and 1 clip and 14 photos need at least 14.2 seconds, even with every photo at one beat. Take a few photos out, or use a longer song.",
-    "beat60 first 14 mixed variation 2": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
-}
+# her acceptance/expected.json, the same 22 lines tests/reel_timing_check.py holds. v37: her calmer timing (section 12)
+# and a song too short for every photo playing anyway (section 10) moved some of them; reel_timing_check holds the lines
+# as they are now (regenerated in version 15), so they are read from there rather than kept twice
+import reel_timing_check as _rtc  # noqa: E402
+EXPECTED = dict(_rtc.EXPECTED)
 HER_PLAN = re.compile(r"^Plan: (\d+ clips? and )?\d+ photos?, \d+\.\d seconds, every cut on the beat"
                       r"( at about \d+ beats a minute(, starting the song at the top|, starting the song \d+ seconds in)\.|, no song( \(the footage keeps its own sound\))?\.)$")
 OPEN_WORDS = "CapCut is opening. Your newest reel is at the top of your projects."
@@ -1274,23 +1279,26 @@ def check_make_server(s):
     short_wav(BEAT60, s.kit / "Music" / "Short beat.wav", 10)
     sid = song_of(s, KIT, "Short beat")
     _, job = make_job(s, KIT, picks(list(range(1, 31))), sid, "beat")
-    case("too many photos for a short song: the job says so, with the short-song flag", job and job["state"] == "problem" and job["short_song"] is True
-         and job["problem"].startswith("Your song is only 10.0 seconds, and 30 photos need at least"), job)
+    # v37 (her section 10): a song too short for every photo plays anyway, the photos that don't fit left out and said
+    case("v37: too many photos for a short song: the reel is made (a test), the photos that fit kept, and the job says which were left out",
+         job and job["state"] == "done" and job["short_song"] is False and job["words"][0].startswith("Plan: 15 photos, 10.0 seconds")
+         and "I left out your last 15 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all." in job["words"], job)
     plan_file = s.kit / ".kit" / "reels" / "reel.json"
     _, job = make_job(s, KIT, picks([2, 5, 8, 11, 14, 17]), bid, "beat", stamp=None)
     long_from = json.loads(plan_file.read_text())["facts"]["song_from"]
     _, job2 = make_job(s, KIT, picks([2, 5, 8, 11, 14, 17]), sid, "beat")
     short_from = json.loads(plan_file.read_text())["facts"]["song_from"]
-    # the 10-second cut of the test beat has its first 1 of a bar at about 1.25 s: "at the top" is her words under 1 s
-    case("a song under 40 seconds starts at the top, on its first 1 (decision 8); a 60-second one where it picks up",
-         job and job2 and short_from < 2.0 and long_from > 10.0 and job["words"][0].endswith("seconds in."), (long_from, short_from, job2 and job2["words"][:1]))
+    # v37 (her section 7): no automatic start any more: a song starts at its trim's start, or its very beginning
+    case("v37: every song starts at the top (a 10-second one and a 60-second one alike), and the Plan line says so",
+         job and job2 and short_from == 0 and long_from == 0 and job["words"][0].endswith("starting the song at the top.")
+         and job2["words"][0].endswith("starting the song at the top."), (long_from, short_from, job and job["words"][:1], job2 and job2["words"][:1]))
 
     # a real make: into the pretend CapCut projects folder only
     kit_before = json.loads((s.kit / ".kit" / "kit.json").read_text())
     nums = [1, 4, 7, 10, 13, 16]
     _, job = make_job(s, KIT, picks(nums, ["", "+", "", "-", "", ""]), bid, "beat", test=False)
-    name = "2026-11-01 Fake beach reel"
-    case("a real make: done, named after the kit's folder (decision 6)", job and job["state"] == "done" and job["project"] == name and job["dry"] is False, job)
+    name = "Fake beach · Reel 1"         # v38 (her section 14): "<shoot's name> · <reel's name>", no longer the kit's folder
+    case("a real make: done, named \"<shoot> · <reel>\" (v38; was the kit's folder, decision 6)", job and job["state"] == "done" and job["project"] == name and job["dry"] is False, job)
     case("its lines are what her page shows after a make: her Plan line (and Wide, if any), no beats line",
          job and HER_PLAN.match(job["words"][0]) and all(w.startswith(("Plan", "Wide", "Your song is only", "I left out")) for w in job["words"]) and no_path(job), job)
     proj = s.store / name
@@ -1305,9 +1313,10 @@ def check_make_server(s):
          and kit_after["reel"]["picks"] == nums and {k: v for k, v in kit_after.items() if k != "reel"} == {k: v for k, v in kit_before.items() if k != "reel"},
          kit_after.get("reel"))
     _, job = make_job(s, KIT, picks(nums, ["", "+", "", "-", "", ""]), bid, "beat", test=False)
-    case("made again: a new project beside it, \"... reel 2\" (never written over)", job and job["project"] == name + " 2" and (s.store / name).is_dir()
-         and (s.store / (name + " 2")).is_dir(), job)
-    case("and the record has both", [m["project"] for m in (s.record() or {}).get("made", [])] == [name, name + " 2"])
+    # v38 fix: a second project of the same reel is "<shoot> · <reel> (2)" (capcut's own " 2" read as "Reel 1 2")
+    case("made again: a new project beside it, \"... (2)\" (never written over)", job and job["project"] == name + " (2)" and (s.store / name).is_dir()
+         and (s.store / (name + " (2)")).is_dir(), job)
+    case("and the record has both", [m["project"] for m in (s.record() or {}).get("made", [])] == [name, name + " (2)"])
     code, j, _ = s.http("POST", "/reel-capcut", {"kit": KIT})
     case("Open CapCut answers her words (decision 24), CapCut never started here", code == 200 and j == {"ok": True, "words": OPEN_WORDS}, j)
 
@@ -1358,7 +1367,9 @@ def check_acceptance(s):
     # so the page's line is checked against reel.py --variation 3, the same engine asked directly)
     r3 = subprocess.run([sys.executable, str(ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "scripts" / "reel.py"),
                          "make", "--dry-run", "--folder", str(k / "Photos"), "--shoot", "Pretend sizes", "--kit", str(k), "--picks", PICK10,
-                         "--vibe", "beat", "--song", str(BEAT60), "--variation", "3"], capture_output=True, text=True, env=dict(s.env), timeout=120)
+                         "--vibe", "beat", "--song", str(BEAT60), "--variation", "3",
+                         "--song-start", "0.00"],          # v37: the page starts every song at the top (no automatic start)
+                        capture_output=True, text=True, env=dict(s.env), timeout=120)
     variation3 = next((ln for ln in r3.stdout.splitlines() if ln.startswith("Beats per piece")), None)
     case("three reels already made with these choices: the next is variation 3, the line reel.py --variation 3 gives (photos only, on the test beat)",
          variation3 and beats_of(job) == variation3, "expected: %s / got: %s" % (variation3 or r3.stdout[-300:] + r3.stderr[-300:], job))
@@ -1525,7 +1536,7 @@ def check_page_steps(c, s):
     c.click("#makeBtn")
     t = wait_result(c)
     m = re.search(r"<h3>It's in CapCut: (.*?)</h3>", t["result_html"])
-    case("a real make: her heading, with the reel's name", m and m.group(1).startswith("2026-11-01 Fake beach reel"), t["result_html"][:200])
+    case("a real make: her heading, with the reel's name (v38: \"<shoot> · <reel>\")", m and html.unescape(m.group(1)).startswith("Fake beach · Reel 1"), t["result_html"][:200])
     new = [x for x in os.listdir(s.store) if x not in before]
     case("and it is in the pretend CapCut projects folder, by that name", m and new == [html.unescape(m.group(1))], (new, m and m.group(1)))
     case("her line under it, her two buttons", "<p>Open CapCut, click it at the top of your projects, add your look, and export.</p>" in t["result_html"]
@@ -1547,11 +1558,12 @@ def check_page_steps(c, s):
     c.wait_for("document.querySelectorAll('#reel .tile').length === 30", 15)
     c.click("#makeBtn")
     t = wait_result(c)
-    case("too many photos for the song: her \"Your song is a little short for this\", the reason, and no second line (it already says what to do)",
-         t["result"] == "result on bad" and t["result_html"].startswith("<h3>Your song is a little short for this</h3><p>Your song is only 10.0 seconds")
-         and t["result_html"].count("<p>") == 1, t["result_html"])
+    # v37 (her section 10): the reel is made with the photos that fit, and the box says which were left out
+    case("v37: too many photos for the song: the reel is made, her heading, and the \"I left out\" line under the Plan line",
+         t["result"] == "result on" and t["result_html"].startswith("<h3>It's in CapCut: ")
+         and '<p class="leftout">I left out your last 15 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all.</p>' in t["result_html"], t["result_html"])
     c.click("#vibes .opt[data-vibe='calm']")
-    case("changing something clears the box (hers)", page_texts3(c)["result"] == "result")
+    case("changing something leaves a made reel's box as it is (hers clears only an old problem)", page_texts3(c)["result"] == "result on")
 
     # a reload while a reel is being made: the page picks up where it was and shows the result when it ends
     import fcntl

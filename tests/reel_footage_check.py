@@ -527,6 +527,8 @@ def check_make(s, run):
         cf.write_text(json.dumps([dict(e, path=str(s.kit / "Footage" / e["path"])) for e in entries]))
         r = subprocess.run([sys.executable, str(REEL / "reel.py"), "make", "--dry-run", "--folder", str(s.kit / "Photos"), "--shoot", KIT,
                             "--kit", str(s.kit), "--picks", hers, "--vibe", "beat", "--song", str(music / "Test beat.wav"), "--variation", "0",
+                            # v37: the page starts the song at the top (or its trim's start), never where it picks up
+                            "--song-start", "0.00",
                             "--clips", str(cf)], capture_output=True, text=True, env=s.env, timeout=120)
         line = next((x for x in r.stdout.splitlines() if x.startswith(("Beats per piece", "STOP"))), r.stdout[-200:])
         case("%s (%d clip%s): Make my reel's dry run gives the same Beats per piece line as reel.py --clips straight from her order"
@@ -1093,7 +1095,8 @@ def check_test_make(c, s):
     case("no errors on the page", not errs, errs[:3])
     case("nothing asked of the internet", not c.outside_requests(), c.outside_requests()[:3])
     page = c.js("document.documentElement.outerHTML")
-    case("no HTML5 drag on the page, and no path in it", "draggable=" not in page and "dragstart" not in page and not re.search(r"/private/|/Users/", page))
+    on = page.replace('draggable="false"', "")      # v37: Move's picture turns the browser's own drag OFF, for our pointer drag
+    case("no HTML5 drag on the page, and no path in it", "draggable=" not in on and "dragstart" not in on and not re.search(r"/private/|/Users/", page))
 
 
 def check_pc_page(c, s, clips):

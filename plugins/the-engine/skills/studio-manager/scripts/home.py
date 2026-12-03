@@ -737,7 +737,7 @@ def tile_photos(pics, shoots, skip=()):
 
 
 def grid_now():
-    """The last three posts of their grid, newest first, as the posting page draws its grid: the posts lined up
+    """The last six posts of their grid (v38: six, was three), newest first, as the posting page draws its grid: the posts lined up
     (the last in line sits first), the ones marked posted, then the posts read from their Instagram (pinned ones
     left out: they are old ones kept at the top). Addresses of this server's own pictures only."""
     import posting_queue
@@ -758,7 +758,7 @@ def grid_now():
                     out.append(u)
     except (Exception, SystemExit):  # noqa: BLE001
         pass
-    return out[:3]
+    return out[:6]
 
 
 def facts(force_year=False, start=False):
@@ -970,7 +970,7 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .btn:hover,.btn.solid:hover{background:transparent;color:var(--ink);border-color:var(--ink)}
 .low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:14px}
 @media(max-width:820px){.low{grid-template-columns:minmax(0,1fr)}}
-.pq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr);gap:18px;align-items:center;padding:16px 18px;background:var(--paper);text-decoration:none;color:inherit;border-radius:var(--corner);min-width:0}
+.pq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr);gap:18px;align-items:start;padding:16px 18px;background:var(--paper);text-decoration:none;color:inherit;border-radius:var(--corner);min-width:0}
 .pq.nogrid{grid-template-columns:minmax(0,1fr)}
 @media(max-width:760px){.pq{grid-template-columns:minmax(0,1fr)}}
 .pq>div{min-width:0}
@@ -980,7 +980,7 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .pq p{margin:.35rem 0 .7rem;font-size:13px;color:var(--ink-2)}
 .pq .lnk2{display:inline-block;margin-top:.7rem;font:700 13px/1 var(--sans);border-bottom:1px solid var(--ink);padding-bottom:3px}
 .stack{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;min-width:0}
-.stack img{width:100%;aspect-ratio:4/5;object-fit:cover;display:block;background:var(--placeholder)}
+.stack img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:var(--placeholder)}   /* v38: six, square, so the card stays the height of the two beside it */
 .stack small{grid-column:1/-1;margin-top:6px;font-size:11px;color:var(--ink-2)}
 .also{display:grid;gap:12px;align-content:stretch;min-width:0}
 .row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;gap:1rem;align-items:center;padding:14px 18px;border:0;border-radius:var(--corner);text-decoration:none;color:inherit;background:var(--paper);font:inherit;text-align:left;width:100%;cursor:pointer;min-width:0}
@@ -1596,6 +1596,46 @@ def _json_for_script(obj):
     return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
 
 
+def _calendar_bar():
+    """v38: the Your posting calendar bar on home, in the monthly recap bar's look (Nicole chose it, Dec 2, after
+    seeing a week strip, an up-next bar, date tiles, a card, a one-line bar and a photo band: "just keep the recap bar").
+    Up to three photos of what goes out next, then "Your posting calendar" and chips: how many are coming up in the next
+    two weeks (not posted), how many are ready, and the next one with its day. The whole bar opens Your posting calendar,
+    its own page (/calendar). Reads only (ideas.calendar_state). Empty string when the calendar can't be read; "Nothing planned
+    yet" when it's empty, so they can still find it."""
+    e = html.escape
+    try:
+        import ideas
+        st = ideas.calendar_state()
+    except (Exception, SystemExit):  # noqa: BLE001  (a bar is a nicety, never a stop)
+        return ""
+    t0 = _today()
+    soon = []
+    for x in st.get("posts") or []:
+        try:
+            d = (date.fromisoformat(x["date"]) - t0).days
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0 <= d <= 13 and x.get("stage") != "posted":
+            soon.append((d, x))
+    soon.sort(key=lambda z: (z[0], z[1].get("id", "")))
+    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/")][:3]
+    fan = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in pics)
+    if soon:
+        d, nx = soon[0]
+        day = t0 + timedelta(days=d)
+        when = "Today" if d == 0 else "Tomorrow" if d == 1 else this_computer.strftime(day, "%a %b ") + str(day.day)
+        ready = sum(1 for _d, x in soon if x.get("stage") == "ready")
+        chips = (f"<span><i>{len(soon)}</i> coming up</span>" + (f"<span><i>{ready}</i> ready</span>" if ready else "")
+                 + f"<span>Next: <i>{e(when)}</i> · {e(nx.get('title') or '')}</span>")
+    else:
+        chips = "<span>Nothing planned yet</span>"
+    return (f"<div class='rc pcal' id='pcal'><a class='all' href='/calendar' aria-label='Open your posting calendar'></a>"
+            + (f"<div class='fan'>{fan}</div>" if fan else "")
+            + f"<div><b>Your posting <em>calendar</em></b><div class='chips'>{chips}</div></div>"
+            f"<span class='playbtn' aria-hidden='true'>Open</span></div>")
+
+
 def _fan(photos):
     return "".join(f"<img src='{html.escape(photo_src(p), quote=True)}' alt=''>" for p in photos[:3])
 
@@ -1699,10 +1739,11 @@ def page_html(query="", start=False):
         + f"<img alt=''><b>{e(W(key))}</b></a>" for make, key in TILES)
     big = (f"<section id='s3'><h1 class='big'>{W('s3_n')}</h1><p class='sub'>{e(W('s3_p'))}</p>"
            f"<div class='tiles' id='tiles'>{tiles}</div></section>")
-    # My posting queue on the left, with the last three posts of their grid; Back up a card and My editing queue
-    # stacked on the right (hers: "That looks so good. I love that.")
+    # v38 (Nicole, Dec 2): the way the work goes, left to right: Back up a card and My editing queue stacked on the
+    # left, My posting queue (with the last six posts of their grid) on the right. "Back up a card, edit, and then
+    # post." (Before v38 the posting queue was on the left.)
     grid = f.get("grid") or []
-    stack = ("<div class='stack' id='stack'>" + "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:3])
+    stack = ("<div class='stack' id='stack'>" + "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])
              + f"<small>{e(W('s4_grid'))}</small></div>") if grid else ""
     posting = (f"<a class='pq{'' if grid else ' nogrid'}' id='s4' data-item='posting' href='/posting.html'>"
                f"<div><h2 class='n'>{W('s4_n')}</h2><p>{e(W('s4_p'))}</p><div class='now' id='n4'>{boxes[3]}</div>"
@@ -1717,11 +1758,16 @@ def page_html(query="", start=False):
             f"<button class='row' id='s2' data-item='queue' type='button'><div><span class='n'>{W('s2_n')}</span><p>{e(W('s2_p'))}</p></div>"
             f"<div class='now' id='n2'>{boxes[1]}</div><span class='ar' aria-hidden='true'>&rarr;</span><span id='editingWords' hidden></span></button>"
             f"</div>")
-    low = f"<div class='low'>{posting}{also}</div>"
+    low = f"<div class='low'>{also}{posting}</div>"   # v38: back up, edit, then post
+    # v38 (Nicole, Dec 2): Your posting calendar, a bar like the monthly recap's ("just something simple like that...
+    # somewhere where they're gonna go at different times"): the next posts' photos, how many are coming up and ready,
+    # the next one, and the whole bar opens Your posting calendar.
+    pcal = _calendar_bar()
     # the monthly recap card (drawn hidden when they hid it, so Show my monthly recap brings it back at once)
     recap = ""
     foot = ""
-    r = f.get("recap")
+    r = None    # v38 (Nicole, Dec 2): the monthly recap is off home ("I don't want to see that and have it interfere"); it moves
+                # to the posting calendar once it's redesigned. Was: r = f.get("recap")
     if r:
         chips = "".join("<span><i>%s</i> %s</span>" % (e(c.split(" ", 1)[0]), e(c.split(" ", 1)[1] if " " in c else "")) for c in r["chips"])
         title = W("rc_t").format(label=e(r["label"]), word=e(r["word"]))
@@ -1754,7 +1800,7 @@ def page_html(query="", start=False):
             f"<span class='fold'><button class='lnk' id='folder' data-item='folder' type='button'>{e(W('folder').format(short=brand.short()))}</button><span class='note' role='status'></span></span></div>"
             f"<p class='offline' id='offline' hidden>{e(W('offline'))}</p>"
             f"{hello}{big}{low}"
-            f"{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}"
+            f"{pcal}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"
             + ("<script src='/box.js'></script>" if box_v35() else "") +
             f"<script>const W = {_json_for_script(words)};{home_base.JS_SHARED}{HELLO_JS}{SCRIPT}{backup_popup.script()}</script></body></html>")

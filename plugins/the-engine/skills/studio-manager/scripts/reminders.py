@@ -1292,14 +1292,18 @@ def choose_calendar(name, backend, queue):
         say(f"No calendar called \"{want}\" was found. Nothing was changed.")
         say("The calendars a reminder can go on:\n" + "\n".join(names) if names else "No calendar a reminder could go on was found.")
         return 1
-    with queue._POSTING_LOCK:
-        p = queue.load()
-        was = (p.get("remind") or {}).get("calendar") if isinstance(p.get("remind"), dict) else None
-        if was == match:
-            say(f"Reminders already go on the {match} calendar. Nothing was changed.")
-            return 0
-        set_calendar(p, match, backend=_Names(names))
-        queue.save(p)
+    try:
+        with queue.queue_lock():           # (v38 fix) one writer of posting.json at a time, across programs too
+            p = queue.load()
+            was = (p.get("remind") or {}).get("calendar") if isinstance(p.get("remind"), dict) else None
+            if was == match:
+                say(f"Reminders already go on the {match} calendar. Nothing was changed.")
+                return 0
+            set_calendar(p, match, backend=_Names(names))
+            queue.save(p)
+    except queue.QueueBusy:  # ours (v38 fix)
+        say("The posting queue is busy with something else right now. Nothing was changed. Try again in a moment.")  # ours (v38 fix)
+        return 1
     say(f"Reminders now go on the {match} calendar." + (f" They were on {was}." if was else ""))
     queue.calendar_in_step()
     return 0
@@ -1349,7 +1353,7 @@ def main(argv=None):
         for line in status_lines(queue.load(), backend):
             say(line)
         return 0
-    res = run(queue.load, queue.save, queue._POSTING_LOCK, backend, force=a.all)
+    res = run(queue.load, queue.save, queue.QUEUE_LOCK, backend, force=a.all)   # (v38 fix) a fresh queue_lock() each time
     if res.get("busy"):
         say("Another reminders check is running right now. Nothing else was done.")
         return 0

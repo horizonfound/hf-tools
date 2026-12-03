@@ -232,7 +232,7 @@ def check_preview(s):
     case("POST /reel-preview answers ok, the pieces (one per photo, by number, in play order), the length and the song",
          code == 200 and j["ok"] and [p["n"] for p in ps] == [3, 1, 7, 4, 12, 9, 2, 10] and all(p["kind"] == "photo" for p in ps)
          and isinstance(j.get("length"), (int, float)) and j["song"]["id"] == sid and j["song"]["length"] == 60.0, (code, j))
-    case("the pieces' starts add up to the plan's length", ps and ps[0]["start"] == 0 and abs(ps[-1]["start"] + ps[-1]["dur"] - j["length"]) < 0.001, ps)
+    case("the pieces' starts add up to the plan's length", ps and ps[0]["start"] == 0 and abs(ps[-1]["start"] + ps[-1]["dur"] - j["length"]) < 0.006, (j.get("length"), ps[-2:]))   # v37: the plan's length is said to 0.01 s
     case("photos by number only: no path, no file name in the answer", no_path(j) and not re.search(r"\.jpe?g|\.png", json.dumps(j), re.I), j)
     case("her Plan line is among the words, and the mix is 0", any(w.startswith("Plan: 8 photos, ") for w in j["words"]) and j["variation"] == 0, j["words"])
     case("the preview wrote nothing to the record and nothing into Make my reel's folder; its own folder is beside it",
@@ -580,7 +580,8 @@ def pv(c):
                    empty: document.getElementById('pvEmpty').hidden, emptyText: document.getElementById('pvEmpty').textContent,
                    undo: document.getElementById('pvUndo').disabled, redo: document.getElementById('pvRedo').disabled,
                    song: document.getElementById('pvSong').value, vibe: (document.querySelector('[data-pv-vibe].on') || {}).dataset ? (document.querySelector('[data-pv-vibe].on') || {dataset: {}}).dataset.pvVibe : null,
-                   img: !document.getElementById('pvImg').hidden && document.getElementById('pvImg').getAttribute('src'),
+                   img: (function(){ var a = document.getElementById('pvImg'), b = document.getElementById('pvImg2');   // v37: two pictures take turns
+                     return !a.hidden ? a.getAttribute('src') : (b && !b.hidden ? b.getAttribute('src') : false); })(),
                    sum: document.getElementById('sum').textContent, makeOff: document.getElementById('makeBtn').disabled,
                    style: (document.querySelector('[data-pv-style].on') || {dataset: {}}).dataset.pvStyle || null})""")
 
@@ -620,7 +621,7 @@ def check_page(c, s):
     marks = " 1 of your 8 photos are set to Quicker and 2 to Longer" + R.WATCH_WORDS["pv_marks_tail"]
     case("the preview arrives by itself: her line under it (On every beat: N seconds, photos about N s each, and her marks sentence: 3 of 8 are marked), the first photo on the phone, the phone's empty line gone",
          ok and re.match(r"On every beat: \d+\.\d seconds, photos about \d\.\d s each\." + re.escape(marks) + "$", p["words"]) and p["empty"] and p["img"] and "/kit-photo?" in p["img"] and "n=3&" in p["img"]
-         and p["mix"] == "" and p["undo"] and p["redo"] and p["song"] == sid and p["vibe"] == "beat", p)
+         and p["mix"] == "" and p["undo"] and p["redo"] and p["song"] == sid and p["vibe"] == "beat", {k: v for k, v in p.items() if k not in ("words", "emptyText")})
     case("no path on the page", not re.search(r"/private/|/Users/", c.js("document.documentElement.outerHTML")))
     words0 = p["words"]
     c.click("#pvMix")

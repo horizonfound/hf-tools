@@ -3,7 +3,9 @@
 with what is going on now, the monthly recap card and hiding it, the Your year bar.
 
 (Since her v30, Nov 21, the hello is one wide photo and her approved lines only, with no button, no Another hello and
-no reminders; the collage is gone. This test holds what of v28 still stands; tests/home_v30_check.py the new page.)
+no reminders; the collage is gone. This test holds what of v28 still stands; tests/home_v30_check.py the new page.
+Since her v38, Dec 2, the monthly recap card is off home: what home.facts works out and the choice to hide it are
+still checked; the page instead has the Your posting calendar bar in the recap bar's look, opening /calendar.)
 
     python3 tests/guard.py 3000 python3 tests/home_v28_check.py [--port 9900] [--work <a folder to keep>] [--no-chrome]
 
@@ -354,8 +356,8 @@ def check_page_words(w, home):
          "animation" not in mine and "@keyframes" not in mine and "transition" not in calm and "transition:opacity 1.6s" in moving)
     case("... and with reduced motion the hello's photo does not change", "if (P.length < 2 || STILL) return;" in page and "prefers-reduced-motion: reduce" in page)
     # her four cards, her exact words, posts first (her v29; tests/home_v29_check.py holds the new layout itself)
-    order = [page.find(x) for x in ("Turn your shoots <em>into posts</em>", "My posting <em>queue</em>", "Back up <em>a card</em>", "My editing <em>queue</em>")]
-    case("her four cards, posts first (v29): posts, the posting queue, then backing up and the editing queue", -1 not in order and order == sorted(order), order)
+    order = [page.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "My posting <em>queue</em>")]
+    case("her four cards, posts first (v29), then back up, edit, then post (v38): posts, backing up, the editing queue, the posting queue", -1 not in order and order == sorted(order), order)
     case("the numbered steps, Your workflow and the three old button labels are gone (v29)",
          not any(("¦" + x + "¦") in shown for x in ("Your workflow", "Back up →", "Open my editing queue →", "Make posts →")) and "Start wherever you are" not in page and "flow4" not in page and "class='k'" not in page)
     # (her v34, Nov 30: "See all my post kits →" is gone, the Post kits tile does its job; the line under the heading
@@ -518,50 +520,52 @@ def check_boxes(w, home):
 
 
 def check_recap(w, home):
+    # v38 (Nicole, Dec 2): the monthly recap card is off home ("I don't want to see that and have it interfere"); it
+    # moves to the posting calendar once it's redesigned. What home works it out from (home.facts) and the choice to
+    # hide it (home-recap.json, POST /home-recap) are unchanged, so those are checked as before; the page is not.
     at(TODAY)
     f = home.facts()
     page = home.page_html()
-    case("the recap card: this month, so far.", f["recap"]["month"] == "2026-11" and "<b id='rcT'>Your November, <em>so far.</em></b>" in page, f["recap"])
-    chips = re.findall(r"<span><i>([^<]*)</i> ([^<]*)</span>", page.split("id='rcC'>", 1)[1].split("</div>", 1)[0])
-    case("... its chips are the month's own numbers (wrapped.py's), the number in coral", chips and [" ".join(c) for c in chips] == f["recap"]["chips"] and ("1", "reel") in chips, chips)
-    case("... a fan of the month's photos, Watch to the recap page, the x with her two choices",
-         len(re.findall(r"<img src='/kit-photo\?", page.split("id='rcFan'>", 1)[1].split("</div>", 1)[0])) in (1, 2, 3)
-         and "<a class='all' href='/wrapped.html?m=2026-11'" in page and ">Watch<" in page and "aria-label='Hide the monthly recap'" in page
-         and "<button type='button' data-h='month'>Hide it for this month</button><button type='button' data-h='all'>Stop showing monthly recaps</button>" in page)
-    case("... shown, so the footer has no Show my monthly recap in sight", "<div class='rc' id='rc' data-m='2026-11'>" in page and "<span id='rcBack' hidden>" in page)
+    r = f["recap"]
+    case("the recap: this month, so far. (v38: in home.facts; the card itself is off home)", r["month"] == "2026-11" and r["label"] == "November" and r["word"] == "so far.", r)
+    case("... its chips are the month's own numbers (wrapped.py's)", "1 reel" in r["chips"], r["chips"])
+    case("... a fan of the month's photos and Watch to the recap page (v38: in home.facts)",
+         len(r["photos"]) in (1, 2, 3) and r["url"] == "/wrapped.html?m=2026-11", r)
+    case("v38: no monthly recap card on home, and no Show my monthly recap in the footer",
+         "id='rc'" not in page and "id='rcFan'" not in page and "id='rcShow'" not in page and "Your November, <em>so far.</em>" not in page)
     case("no Your year bar in November", "class='yr'" not in page)
     case("?wrapped=1 shows the Your year bar any time (hers, for testing)", "<div class='yr' id='yr'><a class='all' href='/wrapped.html?y=2026'" in home.page_html("wrapped=1")
          and "Your 2026, <em>wrapped.</em>" in home.page_html("wrapped=1") and "Your year with the Assistant, story by story. Ready to share." in home.page_html("wrapped=1"))
     at("2026-12-03")
     page = home.page_html()
-    case("in the first week of December: last month, recapped.", "Your November, <em>recapped.</em>" in page and "data-m='2026-11'" in page)
+    r = home.facts()["recap"]
+    case("in the first week of December: last month, recapped. (v38: in home.facts)", r and r["month"] == "2026-11" and r["word"] == "recapped.", r)
     case("... and no Your year bar: they have not had the Assistant since January", "class='yr'" not in page)
     at("2026-12-10")
-    case("after the first week, a month with nothing in it has no card (and no Show my monthly recap)", "id='rc'" not in home.page_html() and "id='rcShow'" not in home.page_html())
+    case("after the first week, a month with nothing in it has no recap (and no Show my monthly recap)", home.facts()["recap"] is None and "id='rcShow'" not in home.page_html())
     at(TODAY)
     # hiding it: kept with their records
     case("nothing is hidden to begin with, and no file is there", home.recap_hide() == "" and not home.RECAP.exists())
     home.set_recap_hide("")
     case("showing what is already shown writes nothing", not home.RECAP.exists())
     home.set_recap_hide("2026-11")
-    page = home.page_html()
     case("Hide it for this month: kept in home-recap.json", json.loads(home.RECAP.read_text(encoding="utf-8"))["hide"] == "2026-11" and home.recap_hidden("2026-11"))
-    case("... the card is drawn hidden, and Show my monthly recap is in the footer", "<div class='rc' id='rc' data-m='2026-11' hidden>" in page
-         and "<span id='rcBack'><button id='rcShow' type='button'>Show my monthly recap</button></span>" in page)
+    case("... home.facts says it is hidden (v38: no card on home to draw hidden)", home.facts()["recap_hidden"] is True)
     stamp = home.RECAP.stat().st_mtime_ns
     home.set_recap_hide("2026-11")
     case("... a second press that changes nothing writes nothing", home.RECAP.stat().st_mtime_ns == stamp and not home.RECAP_PREV.exists())
     at("2026-12-03")
-    case("... it was this month only: November recapped is hidden in December's first week (the same month's card)", " hidden>" in home.page_html().split("id='rc'", 1)[1][:40])
+    case("... it was this month only: November recapped is hidden in December's first week (the same month's recap)", home.facts()["recap_hidden"] is True)
     at("2026-12-10")
     w.put(w.content / A / ".kit" / "reel-page.json", {"v": 1, "made": [{"project": "Hannah reel", "when": ts("2026-11-03T10:00:00"), "version": "v2"}, {"project": "Dec", "when": ts("2026-12-09T10:00:00"), "version": "v3"}]})
-    case("... and the next month's card shows again", "<div class='rc' id='rc' data-m='2026-12'>" in home.page_html())
+    f = home.facts()
+    case("... and the next month's recap is not hidden", f["recap"]["month"] == "2026-12" and f["recap_hidden"] is False)
     home.set_recap_hide("all")
     case("Stop showing monthly recaps: every month is hidden, and the choice before is kept beside it",
          home.recap_hidden("2026-12") and home.recap_hidden("2027-03") and json.loads(home.RECAP_PREV.read_text(encoding="utf-8"))["hide"] == "2026-11"
-         and "data-m='2026-12' hidden>" in home.page_html())
+         and home.facts()["recap_hidden"] is True)
     home.set_recap_hide("")
-    case("Show my monthly recap brings it back", home.recap_hide() == "" and "<div class='rc' id='rc' data-m='2026-12'>" in home.page_html())
+    case("Show my monthly recap brings it back", home.recap_hide() == "" and home.facts()["recap_hidden"] is False)
     for bad in ("2026-13", "../x", "ALL", 7, None, "2026-1"):
         try:
             home.set_recap_hide(bad)
@@ -570,7 +574,7 @@ def check_recap(w, home):
             ok = True
         case("a choice that is not a month is refused (%r)" % (bad,), ok and home.recap_hide() == "")
     home.RECAP.write_text("{broken", encoding="utf-8")
-    case("a choice file that can't be read hides nothing", home.recap_hide() == "" and "id='rc' data-m" in home.page_html())
+    case("a choice file that can't be read hides nothing", home.recap_hide() == "" and home.facts()["recap_hidden"] is False)
     home.RECAP.unlink()
     home.RECAP_PREV.unlink()
     w.put(w.content / A / ".kit" / "reel-page.json", {"v": 1, "made": [{"project": "Hannah reel", "when": ts("2026-11-03T10:00:00"), "version": "v2"}, {"project": "Hannah reel old", "when": ts("2026-10-20T10:00:00")}]})
@@ -614,7 +618,8 @@ def check_routes(w):
             return code, None
     code, d = post({"hide": "month", "month": "2026-11"})
     case("POST /home-recap, Hide it for this month: saved with their records", code == 200 and d == {"ok": True, "hide": "2026-11"} and json.loads(f.read_text(encoding="utf-8"))["hide"] == "2026-11", (code, d))
-    case("... and the page comes with the card hidden", b"data-m='2026-11' hidden>" in w.http("GET", "/home")[1])
+    code, raw = w.http("GET", "/home")
+    case("... and the home page still opens, with no recap card on it (v38)", code == 200 and b"id='rc'" not in raw and b"id='pcal'" in raw)
     code, d = post({"hide": "all"})
     case("... Stop showing monthly recaps", code == 200 and d == {"ok": True, "hide": "all"})
     before = f.read_bytes()
@@ -668,7 +673,8 @@ def check_browser(c, w, table):
                 "const im2 = document.createElement('img'); aim(im2, {f: {w: 1200, h: 800, faces: []}}, 1000, 250); return [a, im2.style.objectPosition, im.style.transform]; })()")
     case("a wide photo with its face near the top is cropped toward the face, not on its middle", float(aims[0].split()[1].rstrip("%")) < 50 or float(aims[0].split()[0].rstrip("%")) < 50, aims)
     case("... a photo with no faces known is centered, and every photo is zoomed in 1.22x toward the faces' middle", aims[1] in ("50% 50%", "50.0% 50.0%") and aims[2] == "scale(1.22)", aims)
-    case("the three cards by name, posts first, not numbered", c.js("[...document.querySelectorAll('#s4 .n, .also .n')].map(x => x.textContent)") == ["My posting queue", "Back up a card", "My editing queue"]
+    case("the three cards by name in the page's order, not numbered (v38: back up, edit, then post)",
+         c.js("[...document.querySelectorAll('#s4 .n, .also .n')].map(x => x.textContent)") == ["Back up a card", "My editing queue", "My posting queue"]
          and c.count(".k") == 0)
     case("a card is in: Back up a card is marked live", c.js("document.getElementById('s1').classList.contains('live')") is True)
     case("the pictures in the boxes are there (today's post)", c.js("[...document.querySelectorAll('.now img')].map(i => i.naturalWidth > 0)") == [True])
@@ -684,43 +690,17 @@ def check_browser(c, w, table):
     j = json.loads((w.home / "journey.json").read_text(encoding="utf-8"))
     case("both presses were recorded for the chat (journey.json)", [x["item"] for x in j["clicks"]][-2:] == ["queue", "folder"], j["clicks"][-3:])
     case("no page errors, and nothing asked of the internet", not c.page_errors() and not c.outside_requests(), (c.page_errors()[:2], c.outside_requests()[:2]))
-    # the recap card
-    if (w.home / "home-recap.json").exists():
-        (w.home / "home-recap.json").unlink()
+    # v38: the monthly recap card is off home; Your posting calendar bar wears its look and opens /calendar
     c.open(w.url("/home"))
-    c.wait_for("!!document.getElementById('rc')", 10)
-    case("the recap card: Your November, so far., its chips, three photos, Watch, on her tan", c.text("#rcT") == "Your November, so far." and c.count("#rcC span") >= 2
-         and c.count("#rcFan img") == 3 and c.text("#rc .playbtn") == "Watch" and c.js("getComputedStyle(document.getElementById('rc')).overflow") == "visible"
-         and c.js("getComputedStyle(document.getElementById('rc')).backgroundColor") == "rgb(222, 216, 205)")
-    case("... its menu is closed", c.js("document.getElementById('rcM').hidden") is True)
-    c.click("#rcX")
-    case("the x opens her two choices, whole (not cut off)", c.js("[...document.querySelectorAll('#rcM button')].map(b => b.textContent)") == ["Hide it for this month", "Stop showing monthly recaps"]
-         and c.js("(() => { const r = document.getElementById('rcM').getBoundingClientRect(); const e = document.elementFromPoint(r.left + 20, r.bottom - 12); return !!e && !!e.closest('#rcM') && r.right <= innerWidth; })()") is True)
-    c.key("Escape")
-    case("Escape closes it, and nothing was saved", c.js("document.getElementById('rcM').hidden") is True and not (w.home / "home-recap.json").exists() and c.js("location.pathname") == "/home")
-    c.click("#rcX")
-    c.click("#rcM button[data-h=month]")
-    c.wait_for("document.getElementById('rc').hidden", 10)
-    case("Hide it for this month: saved with their records first, then the card goes and the footer offers Show my monthly recap",
-         json.loads((w.home / "home-recap.json").read_text(encoding="utf-8"))["hide"] == "2026-11" and c.js("!document.getElementById('rcBack').hidden") is True
-         and c.text("#rcShow") == "Show my monthly recap" and c.js("location.pathname") == "/home")
-    c.js("(() => { try { localStorage.clear(); } catch (e) {} })()")
-    c.open(w.url("/home"))
-    c.wait_for("!!document.getElementById('rcShow')", 10)
-    case("... it is their records that remember, not this browser: after a fresh load with the browser's own memory emptied it is still hidden",
-         c.js("document.getElementById('rc').hidden && !document.getElementById('rcBack').hidden") is True)
-    c.click("#rcShow")
-    c.wait_for("!document.getElementById('rc').hidden", 10)
-    case("Show my monthly recap brings it back, and that is saved too", json.loads((w.home / "home-recap.json").read_text(encoding="utf-8"))["hide"] == "" and c.js("document.getElementById('rcBack').hidden") is True)
-    c.click("#rcX")
-    c.click("#rcM button[data-h=all]")
-    c.wait_for("document.getElementById('rc').hidden", 10)
-    case("Stop showing monthly recaps: saved as \"all\"", json.loads((w.home / "home-recap.json").read_text(encoding="utf-8"))["hide"] == "all")
-    c.click("#rcShow")
-    c.wait_for("!document.getElementById('rc').hidden", 10)
-    c.click("#rc .all")
-    c.wait_for("location.pathname === '/wrapped.html'", 10)
-    case("Watch (the whole card) opens that month's recap", c.js("location.pathname + location.search") == "/wrapped.html?m=2026-11")
+    c.wait_for("!!document.getElementById('pcal')", 10)
+    case("v38: no recap card on home; the Your posting calendar bar in the recap bar's look, on her tan",
+         c.js("!document.getElementById('rc') && !document.getElementById('rcShow')") is True
+         and c.js("document.querySelector('#pcal b').textContent") == "Your posting calendar"
+         and c.js("getComputedStyle(document.getElementById('pcal')).backgroundColor") == "rgb(222, 216, 205)"
+         and c.text("#pcal .playbtn") == "Open")
+    c.click("#pcal .all")
+    c.wait_for("location.pathname === '/calendar'", 10)
+    case("v38: the whole bar opens Your posting calendar", c.js("location.pathname") == "/calendar")
     c.open(w.url("/home?wrapped=1"))
     c.wait_for("!!document.getElementById('yr')", 10)
     case("the Your year bar (?wrapped=1): Your 2026, wrapped., Watch, to the year's stories", c.js("document.querySelector('#yr b').textContent") == "Your 2026, wrapped."
@@ -732,11 +712,10 @@ def check_browser(c, w, table):
     time.sleep(0.4)
     m = c.js("({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, when: getComputedStyle(document.getElementById('when')).display, "
              "tiles: getComputedStyle(document.getElementById('tiles')).gridTemplateColumns.split(' ').length, "
-             "cols: getComputedStyle(document.querySelector('.low')).gridTemplateColumns.split(' ').length, fan: getComputedStyle(document.getElementById('rcFan')).display})")
-    case("at phone width: no sideways scroll, the date hidden, the tiles two by two, the cards one under another, the recap's photos put away",
+             "cols: getComputedStyle(document.querySelector('.low')).gridTemplateColumns.split(' ').length, fan: getComputedStyle(document.getElementById('yrFan')).display})")
+    case("at phone width: no sideways scroll, the date hidden, the tiles two by two, the cards one under another, the year bar's photos put away (v38: no recap card)",
          m["sw"] <= m["cw"] and m["when"] == "none" and m["tiles"] == 2 and m["cols"] == 1 and m["fan"] == "none", m)
-    c.tap("#rcX")
-    case("... and the x's menu opens whole on the screen", c.js("(() => { const r = document.getElementById('rcM').getBoundingClientRect(); return !document.getElementById('rcM').hidden && r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= document.documentElement.clientWidth; })()") is True)
+    case("... and the Your posting calendar bar fits the screen (v38, in place of the recap card's x)", c.js("(() => { const r = document.getElementById('pcal').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()") is True)
     c.desktop()
     # reduced motion
     c.cdp("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
@@ -799,7 +778,7 @@ def main():
         table = group("the face finder", check_faces, w, faces)
         group("the page's words", check_page_words, w, home)
         group("what is going on right now", check_boxes, w, home)
-        group("the monthly recap card and the Your year bar", check_recap, w, home)
+        group("the monthly recap (off home since v38) and the Your year bar", check_recap, w, home)
         w.start()
         case("the page server is this test's own (port %d)" % w.port, a.port <= w.port < a.port + 20)
         group("the routes", check_routes, w)

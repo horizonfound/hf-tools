@@ -8,15 +8,13 @@ clip's end on a reel whose pauses are closed by the sound.
 Run it under the memory guard, ONE such test at a time (it drives a hidden Chrome).
 
 In Python and by request (no browser):
-  - the page has the small line's markup, hidden; every new line of words is in OUR_WORDS with its reason and none
-    says "Claude" or "your assistant"; her cut line is still on the page word for word (for a script nobody cut);
+  - v37: the copy lines' markup is kept, empty, in one hidden block; their words are still handed to the page;
+    every new line of words is in OUR_WORDS with its reason and none says "Claude" or "your assistant";
   - the state says cut_by, tight and circle; the page's data carries the circle's own numbers (the engine's).
 On the real page:
-  - a script nobody cut (made before Nov 30): her big line to copy, as ever, and no small line;
-  - a script cut by rule: NO big line, the small line instead (our two sentences, her line to copy, a small Copy
-    that copies it); the cut words are crossed out in the script and Bring back brings one back, after which the
-    small line goes (the cut is theirs now);
-  - the chat's own cut: no line at all, as before;
+  - v37: no line to copy on step 1 at all (her big one, our small one, the place line are kept in the page, empty and
+    hidden); a script nobody cut and one cut by rule both show the ready card; the rule's cut words are crossed out
+    in the script and bringing one back makes the cut theirs (cut_by cleared); the chat's own cut, as before;
   - a photo's menu has five spots, the circle right after "you in the corner", and the corner one is unchanged
     (the tall box, her numbers);
   - the circle: the talking video is clipped to a circle of the right size where capcut.ME_CIRCLE puts it, showing
@@ -111,12 +109,19 @@ def run_python(s):
     import urllib.request
     html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(s.url("/talking.html" + s.q(KIT)), timeout=20).read().decode("utf-8")
     w = tp.page_words()
-    case("the small line is in the page, hidden until the script says it was cut by rule: our two sentences, her line to copy, a small Copy",
-         "<div id='askFiner' class='finer' hidden>" in html and html.count("id='finerLine'") == 1 and "id='copyFiner'" in html
-         and tp.OUR_WORDS["first_cut_say"][0] in html and tp.OUR_WORDS["finer_cut_say"][0] in html
-         and ("<span id='finerLine'>Cut my talking reel for " + SHORT + "</span>") in html)
-    case("her own cut line is still on the page, word for word, for a script nobody has cut (one made before Nov 30)",
-         tp.WORDS["cut_say"] in html and ("<span id='cutLine'>Cut my talking reel for " + SHORT + "</span>") in html and "id='askCut' hidden" in html)
+    # v37 (Nicole, Dec 2): no line to copy on step 1 any more (Edit my video cuts it; "go" in the chat is the full
+    # edit). Her copy lines and our small one are kept in the page, empty, inside a hidden block, for nothing else
+    # to break; the words they were built from are still handed to the page
+    held = html.split("<div hidden><div id='askCut'>", 1)
+    case("v37: her copy lines and our small one are kept in the page, empty, inside one hidden block, never shown",
+         len(held) == 2 and html.count("id='askCut'") == 1 and html.count("id='askFiner'") == 1 and html.count("id='placeAsk'") == 1
+         and "<span id='cutLine'></span>" in html and "<span id='finerLine'></span>" in html and "<span id='placeLine'></span>" in html
+         and "Cut my talking reel for " + SHORT not in held[1].split("</section>", 1)[0])
+    data0 = json.loads(html.split("id='talkData'>", 1)[1].split("</script>", 1)[0])
+    case("...and the words they were made from are still handed to the page as they were: her cut line and its say, our two sentences, the shoot's name",
+         data0["words"]["cut_line"] == "Cut my talking reel for {short}" and data0["words"]["cut_say"] == tp.WORDS["cut_say"]
+         and data0["words"]["first_cut_say"] == tp.OUR_WORDS["first_cut_say"][0] and data0["words"]["finer_cut_say"] == tp.OUR_WORDS["finer_cut_say"][0]
+         and data0["short"] == SHORT, data0.get("short"))
     new = ("first_cut_say", "finer_cut_say", "spot_circle", "spot_short_circle")
     case("every new line of words is ours, each with why, none hers, and none says Claude or 'your assistant'",
          all(k in tp.OUR_WORDS and k not in tp.WORDS and len(tp.OUR_WORDS[k]) == 2 and tp.OUR_WORDS[k][1] for k in new)
@@ -200,52 +205,38 @@ def run_page(c, s):
         c.wait_for("document.querySelectorAll('#script .sent').length === %d" % sents, 10, tell="document.getElementById('status').textContent")
         c.wait_for("document.getElementById('vid').readyState >= 1", 15)
 
-    # ================= a script nobody cut: her line, as ever =================
-    open_it(OLD, 3)
-    case("a script nobody cut (made before Nov 30): her big line to copy is there, as ever, and the small line is not",
-         not hidden("askCut") and hidden("askFiner") and c.text("#cutLine") == "Cut my talking reel for " + tpp.SHORT)
-    c.click("#copyCut")
-    c.wait_for("window.Talk.lastCopied === %s" % json.dumps("Cut my talking reel for " + tpp.SHORT), 5)
-    case("...and its Copy copies it, as ever", toast() == W["copied"], toast())
-    c.click("#whoAsst")
-    c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("...The Assistant places them and nothing cut yet: ONE line does both, and the cut line hides (hers, unchanged)",
-         c.text("#placeLine") == "Cut my talking reel and place the photos for " + tpp.SHORT and hidden("askCut") and hidden("askFiner"), c.text("#placeLine"))
-    c.click("#whoAsst")
-    c.wait_for("document.getElementById('placeAsk').hidden", 5)
+    def seen(i):
+        return c.js("(function(e){ return !!(e && e.offsetParent); })(document.getElementById(%s))" % json.dumps(i))
 
-    # ================= cut by rule: the small line =================
+    # v37: nothing places their photos by itself here (Just the cuts), so the spots below start from what the test
+    # puts down; Cuts and visuals is tried in talking_page_check
+    for kit_name in (OLD, KIT):
+        s.TR.change(s.kit(kit_name), lambda r: r.update({"photo_mode": "me"}))
+    lines = ("askCut", "askFiner", "placeAsk")
+
+    # ================= a script nobody cut: no line to copy (v37) =================
+    open_it(OLD, 3)
+    case("v37: a script nobody cut (made before Nov 30): no line to copy is shown (her big one, our small one, the place line), "
+         "and the ready card says the edit is ready", not any(seen(i) for i in lines) and seen("ready") and c.text("#readyB") == W["ready_cuts"],
+         [seen(i) for i in lines] + [c.text("#readyB")])
+
+    # ================= cut by rule =================
     open_it(KIT, 2)
-    case("a script cut by rule: NO big line to copy (nobody has to ask for the cut), the small line instead",
-         hidden("askCut") and not hidden("askFiner") and c.text("#finerLine") == "Cut my talking reel for " + SHORT)
-    says = " ".join(c.text("#askFiner").split())
-    case("...it says what was done and how to bring a word back, then offers the closer cut, in our draft words",
-         W["first_cut_say"] in says and W["finer_cut_say"] in says, says)
-    big, small = c.js("(function(){ var a = document.getElementById('copyFiner').getBoundingClientRect(), f = parseFloat(getComputedStyle(document.getElementById('finerLine')).fontSize),"
-                      " g = parseFloat(getComputedStyle(document.getElementById('cutLine')).fontSize); return [g, f]; })()")
-    case("...and it is small: its line is set smaller than her big one (%s px against %s)" % (small, big), small < big, (small, big))
-    c.click("#copyFiner")
-    c.wait_for("window.Talk.lastCopied != null", 5)
-    case("its Copy copies the line for the chat", c.js("window.Talk.lastCopied") == "Cut my talking reel for " + SHORT and toast() == W["copied"], c.js("window.Talk.lastCopied"))
+    case("v37: a script cut by rule: no line to copy either, the same ready card", not any(seen(i) for i in lines) and c.text("#readyB") == W["ready_cuts"],
+         [seen(i) for i in lines] + [c.text("#readyB")])
     cut_words = c.js("Array.from(document.querySelectorAll('#script .words span.cut')).map(function(e){ return +e.getAttribute('data-i'); })")
     case("the words the rule cut are crossed out in the script, still there to bring back (the filler word and the first 'hello')", cut_words == [0, 1], cut_words)
     case("the status line counts the reel after the cut, and nothing asks them anything", "after the cuts" in t.status(c) and c.js("window.__dialogs") == 0, t.status(c))
-    who = c.js("(function(){ document.getElementById('whoAsst').click(); return 1; })()")
-    c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("The Assistant places them: the line to copy is the plain place line (the script is cut already, so not 'Cut ... and place')",
-         who == 1 and c.text("#placeLine") == "Place the photos in my talking reel for " + SHORT, c.text("#placeLine"))
-    c.js("document.getElementById('whoAsst').click()")
-    c.wait_for("document.getElementById('placeAsk').hidden", 5)
     # their own hand: bring the first "hello" back
     was = rev()
     save_js({"cut": [[0, 0]]})
     moved(was)
-    case("once they bring a word back the cut is theirs: the small line goes too (and her big line stays away: it was cut)",
-         hidden("askFiner") and hidden("askCut") and rec()["cut"] == [[0, 0]] and s.state(KIT)["rec"]["cut_by"] == "")
+    case("once they bring a word back the cut is theirs (cut_by is cleared), and still no line to copy",
+         not any(seen(i) for i in lines) and rec()["cut"] == [[0, 0]] and s.state(KIT)["rec"]["cut_by"] == "")
     s.cut(KIT, RULE_CUT, replace=True)                       # the chat's own cut now
     t.poll(c, True)
     c.wait_for("window.Talk.REC.cut.length === 1 && window.Talk.REC.cut[0][1] === 1", 10)
-    case("after the chat's own cut: no line at all, as before", hidden("askFiner") and hidden("askCut") and "cut_by" not in rec())
+    case("after the chat's own cut: no line at all, as before", not any(seen(i) for i in lines) and "cut_by" not in rec())
 
     # ================= the menu: five spots =================
     t.wait_for(lambda: all(p["have"] for p in s.state(KIT)["photos"]), 60)

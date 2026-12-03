@@ -614,17 +614,21 @@ def set_rhythm(body):
     v = pq.parse_interval(body["text"])
     if not v:
         return _bad()
+    moved = None  # ours (v38 fix)
     try:
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():              # (v38 fix) across programs too (the chat's ideas.py, a command)
             p = pq.load()
             if not p.get("interval"):
                 p["interval"] = v
                 pq.schedule(p, reflow=True)
                 pq.save(p)
                 pq.write_page(p)
+                moved = p  # ours (v38 fix)
     except (OSError, SystemExit) as e:
         arrange.log(f"words page: couldn't save the posting rhythm ({e.__class__.__name__}: {str(e)[:160]})")
         return _bad(OUR_WORDS["queue_cant"], 503)
+    if moved is not None:  # ours (v38 fix): the rhythm gave the queue's posts their days: the calendar's posts follow,
+        pq.follow_calendar(moved)  # ours (v38 fix): the queue's lock let go (ideas.py takes the calendar's lock first)
     return 200, {"ok": True}
 
 
@@ -660,8 +664,9 @@ def add_to_queue(body):
     if not made:
         return 409, {"ok": False, "words": WORDS["q_locked"].replace("{piece}", piece)}
     pq = _pq()
+    moved = None  # ours (v38 fix)
     try:
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():              # (v38 fix) across programs too (the chat's ideas.py, a command)
             p = pq.load()
             # another shoot whose name shortens to the same one keeps its own pieces: this kit's get a name of
             # their own (posting_queue.kit_sid), and each is found by the folder it was made from
@@ -674,9 +679,12 @@ def add_to_queue(body):
             pq.schedule(p)
             pq.save(p)
             pq.write_page(p)
+            moved = p  # ours (v38 fix)
     except (OSError, SystemExit, ValueError, KeyError, TypeError) as e:
         arrange.log(f"words page: couldn't add {kit.name!r} {piece} to the posting queue ({e.__class__.__name__}: {str(e)[:160]})")
         return _bad(OUR_WORDS["queue_cant"], 503)
+    if moved is not None:  # ours (v38 fix): a drafted reel put in the queue keeps its calendar post on the same day,
+        pq.follow_calendar(moved)  # ours (v38 fix): the queue's lock let go, as set_rhythm and the posting page do
     return 200, {"ok": True, "queue": queue_state(kit, piece, slides, version=reel)}
 
 

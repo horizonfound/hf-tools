@@ -440,9 +440,24 @@ def _library_part(kit_name, kind):
         return ""
 
 
-def page_html(kit_name, kind="carousel", vault=False):
+def _idea_banner(kit_name, idea):
+    """v38 section 5: the idea's banner for a designer opened from a calendar post, with its CSS; "" otherwise."""
+    if not idea:
+        return ""
+    try:
+        import ideas_page
+        got = ideas_page.reel_parts(kit_name, idea)
+    except (Exception, SystemExit):  # noqa: BLE001  (the designer opens as it always did)
+        got = None
+    if not got:
+        return ""
+    return "<style>" + got[1] + "</style>" + got[0]
+
+
+def page_html(kit_name, kind="carousel", vault=False, idea=None):
     """The designer for one shoot (kind "stories": the stories designer). Everything else arrives by /design-state.
-    vault: the shoot is My vault, whose photo tray is grouped by shoot (vault_part)."""
+    vault: the shoot is My vault, whose photo tray is grouped by shoot (vault_part). idea (v38 section 5): opened from a
+    post on the posting calendar, the idea's banner and "<- Back to my calendar" over the designer (ideas_page)."""
     import design
     from urllib.parse import quote
     story = kind == design.STORIES
@@ -462,7 +477,7 @@ def page_html(kit_name, kind="carousel", vault=False):
         "<header class='head'><span class='eyebrow'>" + html.escape(title) + "<span class='kindnav' id='kindnav'>" + nav + "</span></span><h1 id='title'></h1>"
         "<p class='lede'>" + html.escape(lede) + "</p>"
         "<p class='topline' id='l-reach' hidden></p><p class='topline' id='l-missing' hidden></p><p class='topline' id='l-dropped' hidden></p>"
-        "</header>"
+        "</header>" + _idea_banner(kit_name, idea) +
         # The top row: the shoot and the open design. The scripts put the shoot menu before #g-design, a box to
         # type the name in beside #d-name (which is then hidden), and My designs, Duplicate design after it, then
         # + New design and Save as template in a group of their own.

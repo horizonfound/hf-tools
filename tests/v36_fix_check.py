@@ -244,7 +244,14 @@ def check_talking(s):
     pg = raw.decode("utf-8", "replace")
     title = re.search(r"<title>(.*?)</title>", pg, re.S)
     case("its page's title is the post's name, not the kit's", code == 200 and title and name in title.group(1) and "Single posts talking reel" not in title.group(1), (code, title.group(1) if title else None, name))
-    case("its lines to copy name the post", ("Cut my talking reel for Single posts, " + name) in pg, name)
+    # v37: her lines to copy are kept in the page, hidden and empty (Edit my video does the cut; "go" in the chat the
+    # full edit), so the line itself is no longer in the page; what they would be built from still names the post
+    m = re.search(r"<script type='application/json' id='talkData'>(.*?)</script>", pg, re.S)
+    try:
+        short = json.loads(m.group(1)).get("short") if m else None
+    except ValueError:
+        short = None
+    case("its lines to copy would name the post (v37: the page's short name is the post's)", short == "Single posts, " + name, (short, name))
     SP, RP = modules(s)
     import talking_rec
     import arrange

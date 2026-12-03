@@ -428,8 +428,9 @@ def check_words(w):
     # the home page itself is her v28's since Nov 17 (tests/home_v28_check.py checks it line by line); here only
     # that it still leads to the two screens
     hp = pages["/home"]
-    order = [hp.find(x) for x in ("Turn your shoots <em>into posts</em>", "My posting <em>queue</em>", "Back up <em>a card</em>", "My editing <em>queue</em>")]
-    case("the home page: the four cards, posts first (her v29 order, her v28 names)", -1 not in order and order == sorted(order), order)
+    # v38 (Nicole, Dec 2): back up, edit, then post: Back up a card and My editing queue on the left, My posting queue on the right
+    order = [hp.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "My posting <em>queue</em>")]
+    case("the home page: the four cards, posts first, then back up, edit and post (her v38 order, her v28 names)", -1 not in order and order == sorted(order), order)
     case("... each where her page sends it: its own screen, the editing queue, its own screen, the posting queue",
          "href='/backups'" in hp and "href='/make-posts'" in hp and "href='/posting.html'" in hp and "id='s2' data-item='queue'" in hp)
     case("... and nothing else: no recent-shoots list, no My post kits card, no drop-down steps",
@@ -921,8 +922,12 @@ def check_home_page(c, w):
     c.open(w.url("/home"))
     c.wait_for("document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4", 10)
     # (her v30 look since Nov 21: tests/home_v30_check.py holds the layout itself)
-    case("home: Turn your shoots into posts, then the three cards by name (her v30)", c.text("#s3 h1") == "Turn your shoots into posts"
-         and texts(c, "#s4 .n, .also .n") == ["My posting queue", "Back up a card", "My editing queue"], texts(c, "#s4 .n, .also .n"))
+    # v38 (Nicole, Dec 2): Back up a card and My editing queue stacked on the left, My posting queue on the right
+    case("home: Turn your shoots into posts, then the three cards by name in her v38 order", c.text("#s3 h1") == "Turn your shoots into posts"
+         and texts(c, "#s4 .n, .also .n") == ["Back up a card", "My editing queue", "My posting queue"], texts(c, "#s4 .n, .also .n"))
+    case("home: v38, the two stacked cards sit left of My posting queue",
+         c.js("(() => { const a = document.querySelector('.also').getBoundingClientRect(), p = document.querySelector('#s4').getBoundingClientRect(); return a.right <= p.left + 1; })()"),
+         c.js("[document.querySelector('.also').getBoundingClientRect().right, document.querySelector('#s4').getBoundingClientRect().left]"))
     case("home: the cards are not numbered", c.count(".k") == 0)
     case("home: Post kits is the fourth tile (her v34: no button under the tiles), and the posting queue's own label", c.text("#kitsTile") == "Post kits" and c.count("#kitsBtn") == 0 and texts(c, "#s4 .lnk2") == ["Open my posting queue →"], texts(c, "#s4 .lnk2"))
     case("home: no shoots and no kits listed on it", c.count(".shoot") == 0 and c.count(".backup") == 0)
