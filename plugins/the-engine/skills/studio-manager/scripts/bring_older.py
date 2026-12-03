@@ -1426,7 +1426,7 @@ def _follow(kit, placed, dry=False):
         todo = [(p, vid, name) for p, vid, name in placed if vid != p["id"]]
         if not todo:
             return out
-        with PQ._POSTING_LOCK:
+        with PQ.queue_lock():              # (v38 fix) across programs too
             d = PQ.load()
             pieces = [x for x in d.get("pieces") or [] if isinstance(x, dict)]
             ids = {str(x.get("id") or "") for x in pieces}

@@ -218,19 +218,88 @@ def shown(kit):
 
 # ---------- reading and writing records, whole, with the version before kept ----------
 
+def _damaged(d, empty):  # ours (v38 fix)
+    """ours (v38 fix) Is this what a record file held a damaged record? Not a {...}, or a list of the record's that isn't a list."""
+    if not isinstance(d, dict):  # ours (v38 fix)
+        return True  # ours (v38 fix)
+    return any(isinstance(v, list) and k in d and not isinstance(d[k], list) for k, v in empty.items())  # ours (v38 fix)
+
+
+def _parse(raw, empty):  # ours (v38 fix)
+    """ours (v38 fix) The record in these bytes, or None when they are no record (damaged)."""
+    try:  # ours (v38 fix)
+        d = json.loads(raw.decode("utf-8"))  # ours (v38 fix)
+    except (ValueError, UnicodeDecodeError):  # ours (v38 fix)
+        return None  # ours (v38 fix)
+    return None if _damaged(d, empty) else d  # ours (v38 fix)
+
+
+_SAID_DAMAGED = set()  # ours (v38 fix): each damaged record is said once in a program
+
+
 def _read(path, empty):
+    """A record, whole. (v38 fix, ours) Gone: the empty record. There but not readable at this moment (a refusal, a drive
+    hiccup, another program holding it on a PC): Unreadable, and the caller says to try again in a moment; never taken for
+    an empty one. There and DAMAGED (not JSON, not a {...}, a list of its that isn't a list): set aside whole beside it
+    as <name>.damaged-<date>.json (never deleted), and the version before (<name>.prev.json) put back in its place and
+    used, said once; with no good version before, the record starts empty, the damaged file kept all the same."""
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
     except FileNotFoundError:
         return copy.deepcopy(empty)
-    except (OSError, ValueError) as e:
+    except OSError as e:
         raise Unreadable(path.name) from e
-    if not isinstance(d, dict):
-        raise Unreadable(path.name)      # ours (v38 fix): JSON that isn't a {...} is never taken for an empty record
-    for k, v in empty.items():
-        if isinstance(v, list) and k in d and not isinstance(d[k], list):
-            raise Unreadable(path.name)  # ours (v38 fix): its list isn't a list
-    return d
+    d = _parse(raw, empty)
+    if d is not None:
+        return d
+    return _recover(path, raw, empty)  # ours (v38 fix)
+
+
+def _recover(path, raw, empty):  # ours (v38 fix)
+    """ours (v38 fix) A damaged record: kept beside it under a dated name, the version before put back and used (as vault.py
+    does with a damaged vault.json). Raises Unreadable only when the version before can't be READ right now."""
+    prev = path.with_name(path.stem + ".prev.json")  # ours (v38 fix)
+    try:  # ours (v38 fix)
+        before = prev.read_bytes()  # ours (v38 fix)
+    except FileNotFoundError:  # ours (v38 fix)
+        before = None  # ours (v38 fix)
+    except OSError as e:  # ours (v38 fix): the one good copy can't be read this moment: wait, change nothing
+        raise Unreadable(path.name) from e  # ours (v38 fix)
+    good = _parse(before, empty) if before is not None else None  # ours (v38 fix)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"  # ours (v38 fix)
+    kept = None  # ours (v38 fix)
+    try:  # ours (v38 fix)
+        tmp = path.with_name(f".{path.stem}.damaged-{stamp}.{threading.get_ident()}.tmp")  # ours (v38 fix)
+        tmp.write_bytes(raw)  # ours (v38 fix)
+        for i in range(1, 100):  # ours (v38 fix): never over one already kept
+            name = f"{path.stem}.damaged-{stamp}{'' if i == 1 else f'-{i}'}.json"  # ours (v38 fix)
+            if this_computer.rename_new(tmp, path.with_name(name)):  # ours (v38 fix)
+                kept = name  # ours (v38 fix)
+                break  # ours (v38 fix)
+        else:  # ours (v38 fix)
+            tmp.unlink()  # ours (v38 fix): our own scratch copy
+    except OSError as e:  # ours (v38 fix): it couldn't be kept aside: nothing is put in its place
+        raise Unreadable(path.name) from e  # ours (v38 fix)
+    try:  # ours (v38 fix): what was damaged is replaced only if it is still exactly that (a writer may have saved since)
+        if path.read_bytes() == raw:  # ours (v38 fix)
+            body = before if good is not None else json.dumps(copy.deepcopy(empty), indent=1, ensure_ascii=False).encode("utf-8")  # ours (v38 fix)
+            tmp2 = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # ours (v38 fix)
+            tmp2.write_bytes(body)  # ours (v38 fix)
+            this_computer.replace(tmp2, path)  # ours (v38 fix)
+    except OSError:  # ours (v38 fix): the kept copy is there; the next read tries again
+        pass  # ours (v38 fix)
+    key = (str(path), kept)  # ours (v38 fix)
+    if key not in _SAID_DAMAGED:  # ours (v38 fix)
+        _SAID_DAMAGED.add(key)  # ours (v38 fix)
+        line = (f"(The record {path.name} was damaged, so the version before it was used. The damaged file is kept beside it as {kept}.)"  # ours (v38 fix)
+                if good is not None else  # ours (v38 fix)
+                f"(The record {path.name} was damaged and there was no good version before it, so it starts again empty. The damaged file is kept beside it as {kept}.)")  # ours (v38 fix)
+        say(line)  # ours (v38 fix)
+        try:  # ours (v38 fix)
+            arrange.log("ideas: " + line)  # ours (v38 fix)
+        except Exception:  # noqa: BLE001  # ours (v38 fix)
+            pass  # ours (v38 fix)
+    return good if good is not None else copy.deepcopy(empty)  # ours (v38 fix)
 
 
 class Unreadable(Exception):
@@ -260,9 +329,11 @@ def _write(path, obj):
             return
     if path.exists():
         prev = path.with_name(path.stem + ".prev.json")
-        tmpp = prev.with_name(f"{prev.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        tmpp.write_bytes(path.read_bytes())
-        this_computer.replace(tmpp, prev)
+        was = path.read_bytes()
+        if _parse(was, {}) is not None:          # ours (v38 fix): only a record that reads as one becomes the version before
+            tmpp = prev.with_name(f"{prev.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmpp.write_bytes(was)
+            this_computer.replace(tmpp, prev)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_text(json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -779,8 +850,12 @@ def _reels_of(kit, cache):
             rec = reel_page.load(kit)
             out = {}
             for r in reel_page.reels_for_kit(kit):
-                saved = (reel_page.as_reel(rec, r["id"]).get("saved") or {}) if isinstance(rec, dict) else {}
-                out[r["id"]] = dict(r, song=bool(saved.get("song")), clips=bool(saved.get("sel")) or bool(rec.get("moments") if r["id"] == rec.get("current") else False))
+                view = reel_page.as_reel(rec, r["id"]) if isinstance(rec, dict) else {}   # (v38 fix) that reel as if open
+                saved = (view.get("saved") or {}) if isinstance(view.get("saved"), dict) else {}
+                sel = saved.get("sel") if isinstance(saved.get("sel"), dict) else {}
+                # ours (v38 fix): clips when any of its chosen lists has one, or the reel itself holds clips, open or not
+                clips = any(isinstance(v, list) and v for v in sel.values()) or bool(reel_page.moments_of(view))
+                out[r["id"]] = dict(r, song=bool(saved.get("song")), clips=clips)
             cache[kit.name] = out
         except (Exception, SystemExit):  # noqa: BLE001
             cache[kit.name] = {}
@@ -1156,9 +1231,6 @@ def add_one(kit, idea_id):
     return c, None
 
 
-MOVE_WEEKS = 8      # ours (v38 fix): a post can be moved up to about this many weeks ahead
-
-
 def move(post_id, day):
     """A post dragged to another day. A calendar post: its day. A posting queue post ("q:<piece>"): its date in the
     queue, and the queue's line order follows the dates, so the grid shows it in its new place (one plan)."""
@@ -1168,8 +1240,6 @@ def move(post_id, day):
         return False, "That's not a day."
     if d < today():
         return False, "That day has already gone by. Pick today or a day after it."   # ours (v38 fix)
-    if d > today() + timedelta(weeks=MOVE_WEEKS):
-        return False, f"That's more than {MOVE_WEEKS} weeks away. Pick a day sooner."   # ours (v38 fix)
     if post_id.startswith("q:"):
         import posting_queue as pq
         with pq.queue_lock():
@@ -1552,6 +1622,49 @@ def _drafting_note(kit, idea_id, key, vid):
         arrange.log(f"ideas: what the draft made so far couldn't be noted ({e.__class__.__name__})")
 
 
+def _reel_rev(kit):  # ours (v38 fix)
+    """ours (v38 fix) The reel record's counter (reel_page moves it on at every save of the record), or None."""
+    try:  # ours (v38 fix)
+        import reel_page  # ours (v38 fix)
+        return int(reel_page.load(kit).get("rev") or 0)  # ours (v38 fix)
+    except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
+        return None  # ours (v38 fix)
+
+
+def _note_reel_rev(kit, idea_id, left):  # ours (v38 fix)
+    """ours (v38 fix) After each of this try's own saves of its reel: the counter as it is now, noted with the claim, so the
+    next try can tell the reel was touched by nothing else since."""
+    rev = _reel_rev(kit)  # ours (v38 fix)
+    if rev is not None:  # ours (v38 fix)
+        left["reel_rev"] = rev  # ours (v38 fix)
+        _drafting_note(kit, idea_id, "reel_rev", rev)  # ours (v38 fix)
+
+
+def _reel_untouched(kit, vid, rev):  # ours (v38 fix)
+    """ours (v38 fix) May an earlier try's reel be used again? Only while nothing has touched it since: the record's
+    counter is the one noted with the claim, and the reel has no order of the photographer's own, no song and nothing
+    made from it. Anything that can't be read: no."""
+    if type(rev) is not int:  # ours (v38 fix): a claim from before this check, or never noted
+        return False  # ours (v38 fix)
+    try:  # ours (v38 fix)
+        import reel_page  # ours (v38 fix)
+        rec = reel_page.load(kit)  # ours (v38 fix)
+        if int(rec.get("rev") or 0) != rev:  # ours (v38 fix)
+            return False  # ours (v38 fix)
+        saved = reel_page.as_reel(rec, vid).get("saved")  # ours (v38 fix)
+        saved = saved if isinstance(saved, dict) else {}  # ours (v38 fix)
+        if saved.get("mine") and (saved.get("picks") or saved.get("mine_picks")):  # ours (v38 fix): their own order
+            return False  # ours (v38 fix)
+        if saved.get("song"):  # ours (v38 fix)
+            return False  # ours (v38 fix)
+        for m in rec.get("made") or []:  # ours (v38 fix): a CapCut project or a saved video made of it
+            if isinstance(m, dict) and (m.get("project") or m.get("video")) and reel_page.made_for(m) == vid:  # ours (v38 fix)
+                return False  # ours (v38 fix)
+        return True  # ours (v38 fix)
+    except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
+        return False  # ours (v38 fix)
+
+
 def _release_claim(kit, idea_id, left):
     """ours (v38 fix): a draft that didn't finish lets go of its idea at once; what it had already made is kept on the
     idea with no time, so the next try uses it."""
@@ -1561,7 +1674,7 @@ def _release_claim(kit, idea_id, left):
             x = next((y for y in rec["ideas"] if y["id"] == idea_id), None)
             if x is None:
                 return
-            keep = {k: v for k, v in left.items() if isinstance(v, str) and v}
+            keep = {k: v for k, v in left.items() if (isinstance(v, str) and v) or (k == "reel_rev" and type(v) is int)}   # (v38 fix) the reel's counter too
             if keep:
                 x["drafting"] = keep
             else:
@@ -1647,6 +1760,8 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         if d0.get("at") and _age_minutes(d0["at"]) <= DRAFTING_MINUTES:
             return False, f"\"{x['title']}\"'s draft is being made right now. Give it a few minutes"   # ours (v38 fix)
         left = {k: d0[k] for k in ("reel", "talk") if isinstance(d0.get(k), str) and d0[k]}
+        if type(d0.get("reel_rev")) is int:  # ours (v38 fix): the reel record's counter when that try last touched its reel
+            left["reel_rev"] = d0["reel_rev"]  # ours (v38 fix)
         x["drafting"] = dict(left, at=now(), by=by)
         save_ideas(kit, rec)
         idea = x
@@ -1769,13 +1884,17 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
         rk = reel_kind_of(idea) or "photos"
         vid = name = None
         if left.get("reel"):
-            # ours (v38 fix): the reel an earlier try made for this idea (its pick or its record didn't save), used again
+            # ours (v38 fix): the reel an earlier try made for this idea (its pick or its record didn't save), used again,
+            # but only while nothing has touched it since (_reel_untouched); otherwise a new reel, and that one is kept
             vs, _ = reel_page.reel_names(kit)
             old = next((v for v in vs if v["id"] == left["reel"]), None)
-            if old is not None:
+            if old is not None and _reel_untouched(kit, old["id"], left.get("reel_rev")):
                 code, out = reel_page.version_from_page({"op": "switch", "id": old["id"], "kit": kit.name})
                 if code == 200 and out.get("ok"):
                     vid, name = old["id"], old["name"]
+                    _note_reel_rev(kit, idea_id, left)  # ours (v38 fix)
+            elif old is not None:
+                note = f" (A reel made for this idea before, \"{old['name']}\", is kept as it was.)"   # ours (v38 fix)
         if vid is None:
             name = _unique_reel_name(kit, idea["title"])
             code, out = reel_page.version_from_page({"op": "new", "name": name, "kind": rk, "kit": kit.name})
@@ -1784,11 +1903,13 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             vid = out["current"]
             left["reel"] = vid
             _drafting_note(kit, idea_id, "reel", vid)
+            _note_reel_rev(kit, idea_id, left)  # ours (v38 fix)
         if rk != "broll":
             r = subprocess.run([sys.executable, str(HERE / "kit.py"), "picks", kit.name, "--reel", text, "--for-reel", vid],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             if r.returncode != 0:
                 return False, "the reel's photos couldn't be saved: " + (r.stdout.strip().splitlines() or [r.stderr.strip()])[-1]
+            _note_reel_rev(kit, idea_id, left)  # ours (v38 fix): this try's own save of its pick
         if moments:
             import tempfile
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
@@ -1969,7 +2090,7 @@ def kit_state(kit):
     except Unreadable:
         trends_at = ""
     making_trends = _age_minutes(at.get("at")) <= MAKING_MINUTES and trends_at == str(at.get("before") or "")
-    popup = False if unread else popup_due(kit, rec, ideas)
+    popup = False if unread == "ideas" else popup_due(kit, rec, ideas)   # (v38 fix) only the ideas can't be read: no pop-up
     return {"ideas": ideas, "trends": trends, "week": this_computer.strftime(t0, "%b %-d"),
             "making_ideas": making_ideas, "making_trends": making_trends, "popup": popup,
             "short": short_of(kit), "kit": kit.name, "today": t0.isoformat(), "unreadable": unread,
@@ -2010,11 +2131,10 @@ def popup_done(kit, how):
     "being made" sign."""
     with arrange.locked(lock_of(kit)):
         rec = load_ideas(kit)
-        if rec.get("popup"):
-            return                     # (v38 fix) answered before: nothing is written again
-        rec["popup"] = {"at": now(), "how": how}
-        save_ideas(kit, rec)
-    if how == "copy":
+        if not rec.get("popup"):       # (v38 fix) answered before: nothing is written again
+            rec["popup"] = {"at": now(), "how": how}
+            save_ideas(kit, rec)
+    if how == "copy":                  # ours (v38 fix): a Copy starts the "being made" sign, answered before or not
         note_asked("ideas", kit)
 
 

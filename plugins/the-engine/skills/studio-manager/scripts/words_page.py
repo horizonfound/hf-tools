@@ -615,7 +615,7 @@ def set_rhythm(body):
     if not v:
         return _bad()
     try:
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():              # (v38 fix) across programs too (the chat's ideas.py, a command)
             p = pq.load()
             if not p.get("interval"):
                 p["interval"] = v
@@ -661,7 +661,7 @@ def add_to_queue(body):
         return 409, {"ok": False, "words": WORDS["q_locked"].replace("{piece}", piece)}
     pq = _pq()
     try:
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():              # (v38 fix) across programs too (the chat's ideas.py, a command)
             p = pq.load()
             # another shoot whose name shortens to the same one keeps its own pieces: this kit's get a name of
             # their own (posting_queue.kit_sid), and each is found by the folder it was made from

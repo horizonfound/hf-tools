@@ -863,7 +863,7 @@ def _queue_follows(kit):
     name: posting_queue.add_for_kit), only when it has any there. Under the lock every press on the posting page takes."""
     import words_page
     pq = words_page._pq()
-    with pq._POSTING_LOCK:
+    with pq.queue_lock():                  # (v38 fix) across programs too
         p = pq.load()
         if not any(pq.same_kit(x, kit) for x in p.get("pieces", [])):
             return
@@ -912,8 +912,9 @@ def _cover(kit, post):
     if src[0] in ("video", "clip"):
         # (v38 fix) the video as it is now (its size and time) is in the mark too, so a re-recorded video shows its new still
         try:
-            vp = src[1] if src[0] == "video" else _clip_path(src[1], src[2])
-            if vp is not None:
+            # ours (v38 fix): a library clip (no quick path) is found the way _video_cover_bytes finds it, so its mark follows it too
+            vp = src[1] if src[0] == "video" else (_clip_path(src[1], src[2]) or Path(str(src[1]) + "/" + src[2]))
+            if vp is not None and vp.is_file():
                 st = vp.stat()
                 extra = (st.st_size, int(st.st_mtime))
         except OSError:

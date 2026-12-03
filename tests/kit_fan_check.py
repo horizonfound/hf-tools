@@ -15,7 +15,8 @@ What it checks, on pretend kits it makes itself (tests/fake_kit.py; nothing of a
   * in a HIDDEN Chrome:
       - the first open: 9 photos on a layer over the page that takes no presses (a folder button pressed in the
         middle of it answers at once), every flight ending in a card, all three cards pulsing coral, the layer
-        gone when it ends, the key kept;
+        gone when it ends, the key kept; v38: the kit is new, so the ideas pop-up shows over the fan, and the fan
+        plays on under it and after "I'll create the posts myself" closes it;
       - a second open: nothing plays; ?fan=1: it plays again;
       - the computer set to reduce motion: nothing plays and the key is not written;
       - storage blocked: it plays, and the page has no error;
@@ -205,8 +206,29 @@ def check_browser(c, s):
          and layer["pos"] == "fixed" and layer["body"], layer)
     case("the layer and its photos take no presses, and a screen reader is not told about them", layer["pe"] == "none" and layer["imgpe"] and layer["hid"] == "true", layer)
     case("the photos are the pickers' small copies, by number", all(a.startswith("/kit-photo?kit=") for a in layer["srcs"]), layer["srcs"])
+    # v38 (Nicole, Dec 3): a freshly made kit opens her ideas pop-up (#kp) over the page, 400 ms after it loads. The
+    # fan plays under it (its dimmed backdrop sits above the fan's layer); a photographer answers it with "I'll create
+    # the posts myself", and the fan carries on beneath and after it.
+    try:
+        c.wait_for("!document.getElementById('kp').hidden", 5)
+        kp_shown = True
+    except chrome_drive.Timeout:
+        kp_shown = False
+    over = c.js("(function(){ var l = document.getElementById('kitFan'), k = document.getElementById('kp'); if (!l || !k || k.hidden) return null;"
+                " var im = l.querySelector('img'), r = im.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+                " return {fan: +getComputedStyle(l).zIndex, kp: +getComputedStyle(k).zIndex, top: e ? !!e.closest('#kp') : false}; })()")
+    case("v38: the ideas pop-up shows over the fan while it plays (the fan is still on the page, under the pop-up)",
+         kp_shown and over is not None and over["fan"] < over["kp"] and over["top"], [kp_shown, over])
+    c.click("#kpMine", check=False)
+    try:
+        c.wait_for("document.getElementById('kp').hidden", 3)
+        kp_gone = True
+    except chrome_drive.Timeout:
+        kp_gone = False
+    case("v38: \"I'll create the posts myself\" closes the pop-up, and the fan is still playing after it",
+         kp_gone and c.js("!!document.getElementById('kitFan')"), [kp_gone, time.time() - t0])
     # in the middle of it: whatever is under the pile is still the page, and a button answers at once
-    time.sleep(0.9)
+    time.sleep(max(0.0, 0.9 - (time.time() - t0)))
     under = c.js("(function(){ var l = document.getElementById('kitFan'); if (!l) return 'gone'; var out = []; l.querySelectorAll('img').forEach(function(i){"
                  " var r = i.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); out.push(e ? !!e.closest('#kitFan') : false) }); return out; })()")
     case("while it plays, what is under each photo is the page itself, never the fan", under != "gone" and not any(under), under)

@@ -224,8 +224,10 @@ KIT_JS = r"""
     const tr = $('icTr');
     if (S.making_trends) { tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span><span class="mkspin" aria-hidden="true"></span><span class="ic-fl">${esc(W.making_trends)}</span>`; return; }
     if (!S.trends.length) { tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span><span class="ic-fl">${esc(W.tr_none_short)}</span><button class="ic-tsee" type="button" id="trCopy">${esc(W.tr_copy)}</button>`;
-      $('trCopy').onclick = async () => { const b = $('trCopy'); if (!(await copyText(W.trend_line))) { byHand(b, W.trend_line); return; }
-        b.textContent = W.copied; S.making_trends = true; drawAll(); post({action: 'asked', what: 'trends'}); };
+      $('trCopy').onclick = async () => { const b = $('trCopy'); const ok = await copyText(W.trend_line);
+        if (ok) b.textContent = W.copied;
+        S.making_trends = true; drawAll(); post({action: 'asked', what: 'trends'});
+        if (!ok) byHand($('icTr'), W.trend_line); };     // ours (v38 fix): copied by hand, the sign still starts (under the row, so a redraw keeps it)
       return; }
     tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span>` + S.trends.map(t => `<span class="ic-tp${t.picked ? ' ic-picked' : ''}"><b>${esc(t.title)}</b><small>${esc(trendSmall(t))}</small></span>`).join('')
       + `<a class="ic-tsee" href="#trFull" id="trSee">${esc($('trFull').hidden ? W.tr_see : W.tr_hide)}</a>`;
@@ -258,7 +260,8 @@ KIT_JS = r"""
   function drawAll(){
     const n = ideasOnly().length;
     // (v38 fix) the ideas couldn't be read just now: one quiet line, never "no ideas yet"
-    $('icUnread').hidden = !S.unreadable;
+    $('icUnread').hidden = S.unreadable !== 'ideas';      // (v38 fix) the calendar can't be read: no line on the post kit
+    const bh = $('mkIdeas').nextElementSibling; if (bh && bh.classList.contains('byhand')) bh.hidden = !S.making_ideas;   // ours (v38 fix)
     if (S.unreadable === 'ideas') { $('idc').hidden = true; $('askIdeas').hidden = true; $('mkIdeas').hidden = true; bar(); return; }
     // before there are ideas: the slim card (or the "being made" sign); with ideas: the list
     $('idc').hidden = !n;
@@ -293,18 +296,21 @@ KIT_JS = r"""
     $('ask').classList.remove('show');
   });
   document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async e => { e.stopPropagation(); const code = $(b.dataset.copy);
-    if (!(await copyText(code.textContent))) { byHand(b, code.textContent, code); return; }
-    b.textContent = W.copied; setTimeout(() => b.textContent = W.copy, 1800);
+    const ok = await copyText(code.textContent);
+    if (ok) { b.textContent = W.copied; setTimeout(() => b.textContent = W.copy, 1800); }
     const what = b.dataset.copy.startsWith('tr') ? 'trends' : 'ideas';
     if (what === 'ideas') S.making_ideas = true; else S.making_trends = true; drawAll();
-    post({action: 'asked', what}); });
+    post({action: 'asked', what});
+    // ours (v38 fix): a Copy that didn't work still starts the sign; the line to copy by hand stays where it can be seen
+    if (!ok) { if (what === 'ideas') byHand($('mkIdeas'), code.textContent); else byHand(b, code.textContent, code); } });
   // the pop-up right after the post kit is made (once per kit; Nicole, Dec 3); ?ask=ideas shows it on any kit (to look at it)
   const kp = $('kp');
   if (live && (S.popup || new URLSearchParams(location.search).get('ask') === 'ideas')) setTimeout(() => { kp.hidden = false; }, 400);
   $('kpCp').onclick = async () => { const code = $('kpLine');
-    if (!(await copyText(code.textContent))) { byHand($('kpCp'), code.textContent, code); return; }
+    const ok = await copyText(code.textContent);
+    S.making_ideas = true; drawAll(); post({action: 'popup', how: 'copy'});    // ours (v38 fix): answered, copied by hand or not
+    if (!ok) { byHand($('kpCp'), code.textContent, code); return; }           // the pop-up stays open to copy it by hand
     $('kpCp').textContent = W.copied; $('kpSaid').textContent = W.kp_said;
-    S.making_ideas = true; drawAll(); post({action: 'popup', how: 'copy'});
     setTimeout(() => { kp.hidden = true; }, 1800); };
   // (v38 fix) "I'll create the posts myself", and the same for a press outside the pop-up or Escape
   function kpMine(){ if (kp.hidden) return; kp.hidden = true; post({action: 'popup', how: 'mine'}); }
@@ -539,10 +545,11 @@ CAL_JS = r"""
     return ok;
   }
   // ours (v38 fix): the copy didn't work: the line shown selected, and how to copy it by hand
-  function byHand(btn, code){
+  function byHand(btn, code, line){
     const box = btn.closest('.copyline') || btn;
     let m = box.nextElementSibling; if (!m || !m.classList.contains('byhand')) { m = document.createElement('p'); m.className = 'byhand'; box.after(m); }
-    m.textContent = W.copy_by_hand;
+    if (line != null) { m.innerHTML = `<code>${esc(line)}</code> ` + esc(W.copy_by_hand); code = m.querySelector('code'); }   // ours (v38 fix): the line itself, kept through a redraw
+    else m.textContent = W.copy_by_hand;
     try { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
   }
   async function send(body){
@@ -589,7 +596,9 @@ CAL_JS = r"""
         // (v38 fix) the posted ✓ also works from a click the pointer didn't make (the keyboard, a screen reader)
         c.querySelector('.pk').addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (D.pkAt || 0) > 800) togglePosted(p); });
         c.addEventListener('dragstart', e => e.preventDefault());
+        c.addEventListener('contextmenu', e => { if (D.p) e.preventDefault(); });      // ours (v38 fix): a held press is a drag, not a menu
         c.addEventListener('pointerdown', e => { if (e.button !== 0) return; D.p = p; D.el = c; D.sx = e.clientX; D.sy = e.clientY;
+          D.t0 = Date.now(); D.touch = e.pointerType === 'touch'; D.scroll = false; D.ly = e.clientY;   // ours (v38 fix)
           const r = c.getBoundingClientRect(); D.ox = e.clientX - r.left; D.oy = e.clientY - r.top; D.on = false; D.pk = !!e.target.closest('.pk');
           try { c.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); });
         el.append(c);
@@ -604,12 +613,18 @@ CAL_JS = r"""
   const D = {p: null};
   function dayUnder(x, y){ if (D.lift) D.lift.style.display = 'none'; const t = document.elementFromPoint(x, y); if (D.lift) D.lift.style.display = ''; return t && t.closest ? t.closest('.day') : null; }
   function overDay(d){ document.querySelectorAll('.day.over').forEach(x => { if (x !== d) x.classList.remove('over'); }); if (d) d.classList.add('over'); }
+  const HOLD_MS = 300;      // ours (v38 fix): on a touch screen, a press held this long before moving drags; a quicker vertical swipe scrolls
   document.addEventListener('pointermove', e => { if (!D.p || D.p.stage === 'posted') return;
-    if (!D.on) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 6) return; D.on = true; const r = D.el.getBoundingClientRect();
+    if (D.scroll) { window.scrollBy(0, D.ly - e.clientY); D.ly = e.clientY; return; }      // ours (v38 fix)
+    if (!D.on) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 6) return;
+      if (D.touch && Date.now() - D.t0 < HOLD_MS && Math.abs(e.clientY - D.sy) > Math.abs(e.clientX - D.sx)) {   // ours (v38 fix)
+        D.scroll = true; window.scrollBy(0, D.ly - e.clientY); D.ly = e.clientY; return; }                      // ours (v38 fix)
+      D.on = true; const r = D.el.getBoundingClientRect();
       D.lift = D.el.cloneNode(true); D.lift.style.cssText = `position:fixed;left:0;top:0;width:${r.width}px;z-index:9999;pointer-events:none;box-shadow:0 18px 40px rgba(0,0,0,.25)`;
       document.body.appendChild(D.lift); D.el.style.opacity = '.3'; }
     D.lift.style.left = (e.clientX - D.ox) + 'px'; D.lift.style.top = (e.clientY - D.oy) + 'px'; overDay(dayUnder(e.clientX, e.clientY)); });
   document.addEventListener('pointerup', async e => { const p = D.p; if (!p) return; const was = D.on, pk = D.pk, el = D.el; D.p = null;
+    if (D.scroll) { D.scroll = false; return; }      // ours (v38 fix): a swipe that scrolled the page opens nothing
     if (D.lift) { D.lift.remove(); D.lift = null; } if (el) el.style.opacity = ''; overDay(null);
     if (!was) {
       if (pk && (p.stage === 'ready' || p.stage === 'posted')) { D.pkAt = Date.now(); await togglePosted(p); return; }
@@ -619,7 +634,7 @@ CAL_JS = r"""
     if (!d || d.dataset.k === p.date) return;
     p.date = d.dataset.k; drawAll();
     const j = await send({action: 'move', id: p.id, day: d.dataset.k}); if (j) toast(fmt(W.moved, {day: DAYNAME(d.dataset.k)})); refresh(true); });
-  document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.el) D.el.style.opacity = ''; D.p = null; overDay(null); });
+  document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.el) D.el.style.opacity = ''; D.p = null; D.scroll = false; overDay(null); });
   async function togglePosted(p){
     if (p.stage !== 'ready' && p.stage !== 'posted') return;
     const on = p.stage !== 'posted'; const j = await send({action: on ? 'posted' : 'unposted', id: p.id});
@@ -641,8 +656,8 @@ CAL_JS = r"""
       ? `<div class="making-line"><span class="mkspin" aria-hidden="true"></span><span>${esc(fmt(W.making_line, {done: x.done, total: x.total}))}</span></div>`
       : `<div class="making-line quiet"><span>${esc(W.stalled_line)}</span><div class="copyline"><code>${esc(fmt(W.copy_line, {short: String(x.shoot)}))}</code><button class="btn" type="button" data-again="${esc(x.kit)}">${esc(W.copy)}</button></div></div>`).join('');
     el.querySelectorAll('[data-again]').forEach(b => b.onclick = async () => {
-      if (!(await copyText(b.previousElementSibling.textContent))) { byHand(b, b.previousElementSibling); return; }
-      b.textContent = W.copied;
+      const line = b.previousElementSibling.textContent, ok = await copyText(line);
+      if (ok) b.textContent = W.copied; else byHand($('making'), null, line);   // ours (v38 fix): by hand, under the lines, and still asked
       await send({action: 'asked', what: 'drafts', kit: b.dataset.again}); refresh(true); });
   }
   function nudge(){
@@ -687,7 +702,7 @@ CAL_JS = r"""
         <div class="copyline"><code id="cl">${esc(line)}</code><button class="btn" id="cp" type="button">${esc(W.copy)}</button></div>
         <p class="small2">${esc(W.copy_keep)}</p>
         <button class="btn ghost" id="dDone" type="button" style="width:100%;margin-top:6px">${esc(W.done)}</button>`;
-      $('cp').onclick = async () => { if (!(await copyText(line))) { byHand($('cp'), $('cl')); return; } $('cp').textContent = W.copied;
+      $('cp').onclick = async () => { if (await copyText(line)) $('cp').textContent = W.copied; else byHand($('cp'), $('cl'));   // ours (v38 fix): still asked
         await send({action: 'asked', what: 'drafts', kit: pk}); refresh(true); };
       $('dDone').onclick = () => $('dask').classList.remove('show');
     };
@@ -757,7 +772,8 @@ CAL_PAGE_CSS = r"""
 .cnav button{border:1.5px solid var(--ink);background:transparent;padding:7px 12px;font:700 13px var(--sans);cursor:pointer;color:var(--ink)}
 .lcard small.sh{display:block;font-size:11.5px;color:var(--ink-2);margin-top:1px}
 .day.over{background:#fff}
-.post[data-move='1']{touch-action:pan-y;user-select:none}   /* (v38 fix) a vertical swipe that starts on a post still scrolls */
+.post[data-move='1']{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}   /* (v38 fix) the page's own
+   touch: a quick vertical swipe scrolls the page (CAL_JS), a held press or a sideways move drags, across weeks too */
 .post:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .byhand{font-size:13px;color:var(--ink-2);margin:4px 0 8px}
 .crumb a{color:var(--ink);font-weight:700}

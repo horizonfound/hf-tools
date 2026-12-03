@@ -25,6 +25,7 @@ Every line says PASS or FAIL; it ends with "N of M passed." and exits 1 when any
 never a real drive, never a window (STUDIO_NO_WINDOWS_FOR_TESTS). Python 3.9, standard library only.
 """
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -36,7 +37,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -437,50 +438,119 @@ def check_plan_days(e):
 
 # ---------- records that can't be read ----------
 
+@contextlib.contextmanager
+def blocked(path):
+    """(v38 fix round 2) A record that is THERE but can't be read at this moment: a folder in its place (reading it fails
+    on a Mac and on a PC alike, never "not found"), the file itself kept aside and put back after."""
+    path = Path(path)
+    aside = path.with_name(path.name + ".aside-for-test")
+    had = path.exists()
+    if had:
+        path.rename(aside)
+    path.mkdir()
+    try:
+        yield
+    finally:
+        path.rmdir()
+        if had:
+            aside.rename(path)
+
+
+def damaged_beside(path):
+    path = Path(path)
+    return sorted(x.name for x in path.parent.iterdir() if x.name.startswith(path.stem + ".damaged-") and x.name.endswith(".json"))
+
+
 def check_unreadable(e):
-    group("an unreadable ideas.json is never taken for an empty one")
-    rec(e.c).write_text("{\"v\": 1, \"ideas\": [{\"id\": \"i1\", ", encoding="utf-8")
-    before, gbefore = rd(rec(e.c)), rd(e.studio / "ideas-given.json")
+    group("an ideas.json that can't be read right now is never taken for an empty one")
+    rec(e.c).mkdir()          # (v38 fix round 2) there, never readable: Hannah stays this way through the server's checks too
+    gbefore = rd(e.studio / "ideas-given.json")
     code, out = e.ideas("save", "Hannah", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Hannah in the garden")]}))
     case("save on a kit whose ideas.json can't be read: STOP, nothing saved", code == 1 and "couldn't be read" in out
-         and rd(rec(e.c)) == before and rd(e.studio / "ideas-given.json") == gbefore, out)
+         and rec(e.c).is_dir() and rd(e.studio / "ideas-given.json") == gbefore, out)
     code, out = e.ideas("pick", "Hannah", "i1")
-    case("pick: STOP, nothing written", code == 1 and rd(rec(e.c)) == before, out)
+    case("pick: STOP, nothing written", code == 1 and rec(e.c).is_dir(), out)
     cal = rd(e.studio / "calendar.json")
     code, out = e.ideas("place", "Hannah", "--how", "soon")
-    case("place: STOP, nothing written", code == 1 and rd(rec(e.c)) == before and rd(e.studio / "calendar.json") == cal, out)
+    case("place: STOP, nothing written", code == 1 and rec(e.c).is_dir() and rd(e.studio / "calendar.json") == cal, out)
     code, out = e.ideas("show", "Hannah")
     case("show: STOP", code == 1 and "couldn't be read" in out, out)
     code, out = e.ideas("look", "Hannah")
     case("look says it couldn't read the ideas (it never lists none)", code == 0 and "couldn't read" in out and "ALREADY IN THIS POST KIT" not in out, out[-300:])
+    case("...and no damaged copy is made of a record that only couldn't be read", not damaged_beside(rec(e.c)))
 
-    rec(e.d).write_text(json.dumps([{"id": "i1", "kind": "photos", "title": "An idea in a list", "photos": [1]}]), encoding="utf-8")
-    before = rd(rec(e.d))
-    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex on film")]}))
-    case("an ideas.json that is JSON but not an ideas record (a list) is not taken for empty: save stops, nothing written over it",
-         code == 1 and rd(rec(e.d)) == before, "saved over it: ideas._read takes any JSON that isn't a {...} for an empty record (%s)" % out.strip()[:120])
+    group("(v38 fix round 2) a DAMAGED ideas.json is set aside and the version before is used")
+    code, _ = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex on film")]}))
+    code2, _ = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex in the dark room")]}))
+    prev = rd(rec(e.d).with_name("ideas.prev.json"))
+    bad = json.dumps([{"id": "i1", "kind": "photos", "title": "An idea in a list", "photos": [1]}]).encode("utf-8")
+    rec(e.d).write_bytes(bad)
+    code, out = e.ideas("show", "Lex")
+    case("show on a damaged ideas.json (JSON, but a list): it says so, and shows the version before (one idea)",
+         code == 0 and "was damaged, so the version before it was used" in out and "Lex on film" in out and "dark room" not in out, out)
+    kept = damaged_beside(rec(e.d))
+    case("...the damaged file is kept beside it whole, never deleted", len(kept) == 1 and rd(rec(e.d).parent / kept[0]) == bad, kept)
+    case("...and the version before is back in its place, byte for byte", prev is not None and rd(rec(e.d)) == prev)
+    code, out = e.ideas("show", "Lex")
+    case("...said once: the next show reads the record as it is, and says nothing of damage", code == 0 and "damaged" not in out, out)
+    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex after the mend")]}))
+    case("...and a save works again, the version before is the mended record", code == 0 and rd(rec(e.d).with_name("ideas.prev.json")) == prev, out)
+    rec(e.d).write_text("{\"v\": 1, \"ideas\": [{\"id\": \"i1\", ", encoding="utf-8")      # cut off half way
+    keep_prev = rd(rec(e.d).with_name("ideas.prev.json"))
+    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex once more")]}))
+    case("a record cut off half way: the save goes on from the version before, the cut-off one kept, the version before not written over by it",
+         code == 0 and len(damaged_beside(rec(e.d))) == 2 and rd(rec(e.d).with_name("ideas.prev.json")) == keep_prev
+         and [x["title"] for x in js(rec(e.d))["ideas"]][-1] == "Lex once more", out)
 
-    group("an unreadable ideas-given.json or calendar.json")
+    group("(v38 fix round 2) a damaged ideas.json with nothing before it")
+    f = e.kit("2026-11-05 Rosa Studio", "Rosa Studio")
+    rec(f).write_text("not json at all", encoding="utf-8")
+    code, out = e.ideas("show", "Rosa")
+    case("show: it starts empty, says so, and keeps the damaged file", code == 0 and "no good version before it" in out
+         and len(damaged_beside(rec(f))) == 1 and rd(rec(f).parent / damaged_beside(rec(f))[0]) == b"not json at all", out)
+
+    group("an ideas-given.json or calendar.json that can't be read right now")
     gf = e.studio / "ideas-given.json"
     keep = rd(gf)
-    gf.write_text("{\"given\": [", encoding="utf-8")
     abefore = rd(rec(e.a))
-    code, out = e.ideas("save", "Katie", "--file", e.file({"ideas": [dict(ONE_GOOD, title="While the list is broken")]}))
-    case("save while ideas-given.json can't be read: STOP, nothing saved in the kit, the broken file left as it is",
-         code == 1 and "couldn't be read" in out and rd(rec(e.a)) == abefore and gf.read_text(encoding="utf-8") == "{\"given\": [", out)
-    gf.write_bytes(keep)
+    with blocked(gf):
+        code, out = e.ideas("save", "Katie", "--file", e.file({"ideas": [dict(ONE_GOOD, title="While the list is broken")]}))
+    case("save while ideas-given.json can't be read: STOP, nothing saved in the kit, the list left as it is",
+         code == 1 and "couldn't be read" in out and rd(rec(e.a)) == abefore and rd(gf) == keep, out)
     cf = e.studio / "calendar.json"
     keepc = rd(cf)
-    cf.write_text("{\"posts\": [", encoding="utf-8")
     e.ideas("pick", "Katie", "i4")
     abefore = rd(rec(e.a))
-    code, out = e.ideas("place", "Katie", "--how", "soon")
-    case("place while calendar.json can't be read: STOP, the calendar left as it is, the kit's ideas unchanged",
-         code == 1 and cf.read_text(encoding="utf-8") == "{\"posts\": [" and rd(rec(e.a)) == abefore, out)
-    code, out = e.ideas("move", "c1", "--to", "2026-12-12")
-    case("move while calendar.json can't be read: STOP", code == 1 and cf.read_text(encoding="utf-8") == "{\"posts\": [", out)
-    cf.write_bytes(keepc)
+    with blocked(cf):
+        code, out = e.ideas("place", "Katie", "--how", "soon")
+        case("place while calendar.json can't be read: STOP, the kit's ideas unchanged", code == 1 and rd(rec(e.a)) == abefore, out)
+        code, out = e.ideas("move", "c1", "--to", "2026-12-12")
+        case("move while calendar.json can't be read: STOP", code == 1, out)
+    case("...the calendar as it was", rd(cf) == keepc)
     e.ideas("pick", "Katie", "i4", "--off")
+
+    group("(v38 fix round 2) a damaged ideas-given.json, calendar.json, trends.json or ideas-asked.json")
+    for name, args in (("ideas-given.json", ("given",)), ("calendar.json", ("calendar",)), ("trends.json", ("trends",))):
+        pf = e.studio / name
+        keep = rd(pf)
+        prevf = pf.with_name(pf.stem + ".prev.json")
+        prev = rd(prevf)
+        pf.write_text("{\"" + ("posts" if name == "calendar.json" else "given" if name == "ideas-given.json" else "trends") + "\": 7}", encoding="utf-8")
+        bad = rd(pf)
+        code, out = e.ideas(*args)
+        ks = damaged_beside(pf)
+        case("%s damaged (its list isn't a list): set aside, %s" % (name, "the version before used" if prev else "started empty"),
+             code == 0 and "was damaged" in out and ks and rd(pf.parent / ks[-1]) == bad and (rd(pf) == prev if prev else True), (out[-300:], ks))
+        pf.write_bytes(keep)
+    af = e.studio / "ideas-asked.json"
+    keepa = rd(af)
+    af.write_text("[1, 2]", encoding="utf-8")
+    code, out = e.ideas("calendar")
+    case("ideas-asked.json damaged: set aside (kept), the page and the chat go on", code == 0 and damaged_beside(af), out[-200:])
+    if keepa is not None:
+        af.write_bytes(keepa)
+    else:
+        af.unlink()
 
 
 # ---------- run last: if these wrongly save, nothing counted above is thrown off ----------
@@ -635,11 +705,347 @@ def check_server(e, port):
         s.stop()
 
 
+# ---------- (v38 fix round 2) the posting queue and the calendar together, on an Assistant of their own ----------
+
+def snippet(e, code, *args):
+    """Run a few lines of Python against the scripts, in e's scratch Assistant. Returns (exit code, output)."""
+    pre = "import sys, json; sys.path.insert(0, %r)\n" % str(SCRIPTS)
+    r = subprocess.run([sys.executable, "-c", pre + code] + [str(a) for a in args], capture_output=True, text=True,
+                       encoding="utf-8", env=e.env, timeout=180)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def gp(name, status, slot=None, date=None, by=None, pid=None, kit=None):
+    x = {"id": pid or "p-" + name.lower(), "kind": "reel", "shoot_name": name, "status": status}
+    if slot is not None:
+        x["slot"] = slot
+    if date:
+        x["date"] = date
+    if by:
+        x["date_by"] = by
+    if kit:
+        x["kit"] = str(kit)
+    return x
+
+
+def queue_of(e):
+    return {x["id"]: x for x in js(e.studio / "posting.json")["pieces"]}
+
+
+def set_queue(e, pieces, interval=7.0):
+    (e.studio / "posting.json").write_text(json.dumps({"pieces": pieces, "interval": interval, "reminded": {}}), encoding="utf-8")
+
+
+def linked_setup(e):
+    """Katie's idea i1, drafted as reel v2, on the calendar (c1, Dec 20); its reel's piece in the queue, ready, held
+    on Dec 20 by the calendar; two more ready pieces around it."""
+    rec(e.a).write_text(json.dumps({"v": 1, "ideas": [{"id": "i1", "kind": "photos", "title": "Link test", "why": WHY, "photos": [1],
+                                                        "draft": {"reel": "v2", "at": "2026-12-01T10:00:00", "by": "claude"}}],
+                                    "batches": []}), encoding="utf-8")
+    (e.studio / "calendar.json").write_text(json.dumps({"v": 1, "posts": [{"id": "c1", "kit": str(e.a), "idea": "i1", "date": "2026-12-20",
+                                                                           "added": "2026-12-01T10:00:00", "how": "one", "by": "page"}]}), encoding="utf-8")
+    bid = "kit:katie-maternity-reel-v2"
+    set_queue(e, [gp("Alpha", "green", 1, "2026-12-08"), gp("Bravo", "green", 2, "2026-12-20", "calendar", bid, e.a),
+                  gp("Charlie", "green", 3, "2026-12-09")])
+    return bid
+
+
+def check_round2(work, port):
+    e = Env(Path(work) / "round2")
+    e.setup()
+
+    group("(v38 fix round 2) 1. an explicit reorder is not frozen by a day kept from the calendar")
+    bid = linked_setup(e)
+    code, out = e.run("posting_queue.py", "move", "Bravo", "--to", "1")
+    q = queue_of(e)
+    case("move \"Bravo\" --to 1: Bravo is first and down for tomorrow, the others after it in line, no day kept from the calendar",
+         code == 0 and [q[k].get("date") for k in (bid, "p-alpha", "p-charlie")] == ["2026-12-08", "2026-12-09", "2026-12-10"]
+         and [q[k]["slot"] for k in (bid, "p-alpha", "p-charlie")] == [1, 2, 3] and "date_by" not in q[bid], (out, q))
+    case("...and the calendar's post of that reel follows it (c1 now Dec 8)", js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-08",
+         js(e.studio / "calendar.json")["posts"])
+
+    bid = linked_setup(e)
+    s = Server(e, free_port(port))
+    s.start()
+    try:
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "ids": ["p-charlie", "p-alpha", bid]})
+        q = queue_of(e)
+        case("the grid's drag (POST /posting order: Charlie, Alpha, Bravo): the dates follow the new order, Bravo's day no longer held",
+             code == 200 and [q[k].get("date") for k in ("p-charlie", "p-alpha", bid)] == ["2026-12-08", "2026-12-09", "2026-12-10"]
+             and "date_by" not in q[bid], (code, q))
+        case("...the calendar's post of Bravo's reel moves with it (Dec 10), after the queue's lock is let go",
+             js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-10", js(e.studio / "calendar.json")["posts"])
+
+        group("(v38 fix round 2) 6 and 8. the post kit's pop-up when only the calendar can't be read; a Copy after an earlier answer")
+        kf = e.kit("2026-12-06 Fresh Kit", "Fresh Kit")
+        kr = js(kf / ".kit" / "kit.json")
+        kr["made"] = datetime.now().isoformat(timespec="seconds")
+        (kf / ".kit" / "kit.json").write_text(json.dumps(kr), encoding="utf-8")
+        with blocked(e.studio / "calendar.json"):
+            code, j, _ = s.http("GET", "/ideas-state?kit=" + quote(kf.name))
+        case("/ideas-state with calendar.json unreadable: 'calendar' said, and the new kit's pop-up still due",
+             code == 200 and j and j.get("unreadable") == "calendar" and j.get("popup") is True, (code, j and {k: j.get(k) for k in ("unreadable", "popup")}))
+        code, j, _ = s.http("POST", "/ideas", {"action": "popup", "kit": kf.name, "how": "mine"})
+        code2, j2, _ = s.http("POST", "/ideas", {"action": "popup", "kit": kf.name, "how": "copy"})
+        asked = js(e.studio / "ideas-asked.json") if (e.studio / "ideas-asked.json").exists() else {}
+        case("a Copy on a pop-up answered before still starts the \"being made\" sign (ideas-asked.json notes it)",
+             code == 200 and code2 == 200 and kf.name in (asked.get("ideas") or {}), asked)
+        case("...and the pop-up's first answer is kept", js(rec(kf))["popup"]["how"] == "mine")
+    finally:
+        s.stop()
+
+    group("(v38 fix round 2) 2. an undated piece never gets a day a calendar-dated one holds; the line follows the dates")
+    set_queue(e, [gp("Xray", "green", 1, "2026-12-10", "calendar"), gp("Zulu", "green", 2, "2026-12-09"), gp("Yankee", "yellow")])
+    code, out = e.run("posting_queue.py", "ready", "Yankee")
+    q = queue_of(e)
+    case("ready \"Yankee\": down for Dec 11, not Xray's Dec 10", code == 0 and q["p-yankee"].get("date") == "2026-12-11", (out, q))
+    case("...and the line follows the dates: Zulu (Dec 9), Xray (Dec 10), Yankee (Dec 11)",
+         [q[k]["slot"] for k in ("p-zulu", "p-xray", "p-yankee")] == [1, 2, 3], {k: (v.get("slot"), v.get("date")) for k, v in q.items()})
+    set_queue(e, [gp("Xray", "green", 1, "2026-12-08", "calendar"), gp("Mike", "green", 2, "2026-12-09", "calendar"), gp("Yankee", "yellow")], interval=7.0)
+    code, out = e.run("posting_queue.py", "ready", "Yankee")
+    q = queue_of(e)
+    case("daily, with Dec 8 and Dec 9 held by the calendar: the new piece goes on Dec 10", code == 0 and q["p-yankee"].get("date") == "2026-12-10", q)
+
+    group("(v38 fix round 2) 3. one writer of posting.json at a time, across programs")
+    sys.path.insert(0, str(SCRIPTS))
+    import this_computer
+    set_queue(e, [gp("Hotel", "yellow")])
+    released = {}
+
+    def hold(seconds):
+        f = open(e.studio / "posting.lock", "a", encoding="utf-8")
+        got = this_computer.try_lock(f)
+        released["got"] = got
+        time.sleep(seconds)
+        released["at"] = time.time()
+        this_computer.unlock(f)
+        f.close()
+
+    t = threading.Thread(target=hold, args=(2.5,))
+    t.start()
+    time.sleep(0.3)
+    code, out = e.run("posting_queue.py", "ready", "Hotel")
+    t.join()
+    mt = (e.studio / "posting.json").stat().st_mtime
+    if released.get("got") is None:
+        case("(this computer has no cross-program lock: the wait is not checked)", True)
+    else:
+        case("posting_queue.py ready, while another program holds the queue's lock: it waits, and saves only after the lock is let go",
+             code == 0 and queue_of(e)["p-hotel"]["status"] == "green" and mt >= released["at"] - 0.05, (code, out, mt, released))
+    set_queue(e, [gp("Hotel", "yellow")], interval=None)
+    t = threading.Thread(target=hold, args=(2.5,))
+    t.start()
+    time.sleep(0.3)
+    code, out = snippet(e, "import words_page as w; print(w.set_rhythm({'text': w.RHYTHMS[0]}))")
+    t.join()
+    mt = (e.studio / "posting.json").stat().st_mtime
+    if released.get("got") is not None:
+        case("the rhythm chips (words_page.set_rhythm) wait for the lock too", code == 0 and js(e.studio / "posting.json").get("interval")
+             and mt >= released["at"] - 0.05, (code, out))
+    srcs = {n: (SCRIPTS / n).read_text(encoding="utf-8") for n in ("words_page.py", "single_posts.py", "bring_older.py", "reminders.py", "posting_queue.py")}
+    case("words_page, single_posts, bring_older and reminders save posting.json under queue_lock(), never _POSTING_LOCK alone",
+         all("with pq._POSTING_LOCK" not in v and "with PQ._POSTING_LOCK" not in v and "with queue._POSTING_LOCK" not in v for v in srcs.values())
+         and srcs["words_page.py"].count("pq.queue_lock()") == 2 and "pq.queue_lock()" in srcs["single_posts.py"]
+         and "PQ.queue_lock()" in srcs["bring_older.py"] and "queue.queue_lock()" in srcs["reminders.py"]
+         and "queue.QUEUE_LOCK" in srcs["reminders.py"] and "run(load, save, QUEUE_LOCK)" in srcs["posting_queue.py"])
+    rk = srcs["posting_queue.py"].split("def refresh_kit_carousel(", 1)[1].split("\ndef ", 1)[0]
+    case("...and the posting queue's own refresh of a kit's carousel picture saves under queue_lock() too", "with queue_lock():" in rk)
+    code, out = snippet(e, "import posting_queue as pq, reminders as r\n"
+                           "for _ in range(3):\n    with pq.QUEUE_LOCK:\n        pass\n"
+                           "res = r.run(pq.load, pq.save, pq.QUEUE_LOCK, backend=None)\n"
+                           "with pq.queue_lock():\n    pass\nprint('OK', sorted(res))")
+    case("QUEUE_LOCK can be taken again and again (reminders.run's several `with lock:`), and is let go each time", code == 0 and "OK" in out, out[-300:])
+
+    group("(v38 fix round 2) 4. an earlier try's reel is used again only while untouched")
+    code, out = e.ideas("save", "Beach", "--file", e.file({"ideas": [
+        {"kind": "Photo reel", "feel": "warm", "title": "Untouched reel try", "why": WHY, "photos": [1, 2, 3]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Touched reel try", "why": WHY, "photos": [1, 2, 3]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Song reel try", "why": WHY, "photos": [1, 2, 3]}]}))
+    mk = ("import reel_page, ideas, arrange\nfrom pathlib import Path\nkit = arrange.kit_by_name(sys.argv[1])\n"
+          "code, out = reel_page.version_from_page({'op': 'new', 'name': sys.argv[3], 'kind': 'photos', 'kit': kit.name})\n"
+          "vid = out['current']\nrev = int(reel_page.load(kit).get('rev') or 0)\n"
+          "with arrange.locked(ideas.lock_of(kit)):\n    r = ideas.load_ideas(kit)\n"
+          "    x = next(y for y in r['ideas'] if y['id'] == sys.argv[2])\n    x['drafting'] = {'reel': vid, 'reel_rev': rev}\n    ideas.save_ideas(kit, r)\n"
+          "print(vid)\n")
+    code, out = snippet(e, mk, KIT_B, "i1", "Earlier try one")
+    v1 = out.strip().splitlines()[-1]
+    code, out = e.ideas("draft", "Beach", "--idea", "i1", "--photos", "1,2,3")
+    d1 = js(rec(e.b))["ideas"][0].get("draft") or {}
+    case("untouched since: the earlier try's reel is the draft (no second reel)", code == 0 and d1.get("reel") == v1, (out, d1, v1))
+    code, out = snippet(e, mk, KIT_B, "i2", "Earlier try two")
+    v2 = out.strip().splitlines()[-1]
+    rp = e.b / ".kit" / "reel-page.json"
+    rr = js(rp)
+    rr["rev"] = int(rr.get("rev") or 0) + 1                # saved since by something else
+    rp.write_text(json.dumps(rr), encoding="utf-8")
+    code, out = e.ideas("draft", "Beach", "--idea", "i2", "--photos", "1,2,3")
+    d2 = js(rec(e.b))["ideas"][1].get("draft") or {}
+    names = [v["name"] for v in js(rp).get("versions") or []]
+    case("touched since (the record saved again): a new reel, the earlier one kept and said so", code == 0 and d2.get("reel") not in (None, v2)
+         and "Earlier try two" in names and "is kept as it was" in out, (out, d2, names))
+    code, out = snippet(e, mk, KIT_B, "i3", "Earlier try three")
+    v3 = out.strip().splitlines()[-1]
+    rr = js(rp)
+    ent = next(v for v in rr["versions"] if v["id"] == v3)
+    tgt = rr if rr.get("current") == v3 else ent.setdefault("data", {})
+    tgt.setdefault("saved", {})["song"] = "s1"             # a song of theirs, the counter not moved
+    rp.write_text(json.dumps(rr), encoding="utf-8")
+    code, out = e.ideas("draft", "Beach", "--idea", "i3", "--photos", "1,2,3")
+    d3 = js(rec(e.b))["ideas"][2].get("draft") or {}
+    case("a song picked on it: a new reel, the earlier one kept", code == 0 and d3.get("reel") not in (None, v3) and "is kept as it was" in out, (out, d3))
+
+    group("(v38 fix round 2) 5. a post can be moved any distance ahead (only a past day is refused)")
+    linked_setup(e)
+    code, out = e.ideas("move", "c1", "--to", "2027-05-03")
+    case("move c1 to May 3, 2027 (21 weeks ahead): moved", code == 0 and js(e.studio / "calendar.json")["posts"][0]["date"] == "2027-05-03", out)
+    code, out = e.ideas("move", "c1", "--to", "2026-12-01")
+    case("...a day gone by is still refused", code == 1, out)
+
+    group("(v38 fix round 2) 10. a clip reel has clips when any chosen list has one, or the reel holds clips, open or not")
+    mom = {"id": "m1-abcdef", "video": "a.mov", "start": 0, "end": 2}
+    (e.c / ".kit" / "reel-page.json").write_text(json.dumps({"v": 1, "rev": 3, "current": "v1", "saved": {"sel": {}}, "moments": [],
+        "versions": [{"id": "v1", "name": "Reel 1"},
+                     {"id": "v2", "name": "Clips held", "data": {"saved": {"sel": {}}, "moments": [mom]}},
+                     {"id": "v3", "name": "Empty lists", "data": {"saved": {"sel": {"broll": [], "first": []}}, "moments": []}},
+                     {"id": "v4", "name": "Chosen", "data": {"saved": {"sel": {"broll": ["m1-abcdef"]}}, "moments": []}}]}), encoding="utf-8")
+    code, out = snippet(e, "import ideas, arrange\nk = arrange.kit_by_name(sys.argv[1])\n"
+                           "print(json.dumps({v: r['clips'] for v, r in ideas._reels_of(k, {}).items()}))", KIT_C)
+    try:
+        cl = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        cl = {}
+    case("a reel that isn't open but holds a clip: clips", cl.get("v2") is True, out[-300:])
+    case("chosen lists that are all empty: no clips", cl.get("v3") is False, cl)
+    case("a chosen list with a clip in it: clips; the open reel with none: no clips", cl.get("v4") is True and cl.get("v1") is False, cl)
+
+    group("(v38 fix round 2) 12. a library clip's cover mark follows the video")
+    code, out = snippet(e, "import single_posts as sp\nfrom pathlib import Path\nhome = Path(sys.argv[1])\n"
+                           "f = home / 'Footage' / 'Shoot A' / 'clip.mov'\nf.parent.mkdir(parents=True, exist_ok=True)\nf.write_bytes(b'x' * 100)\n"
+                           "sp._cover_source = lambda kit, post: ('clip', home, 'Footage/Shoot A/clip.mov', 0, 1)\n"
+                           "a = sp._cover(home, {'id': 's1'})\nf.write_bytes(b'y' * 300)\nb = sp._cover(home, {'id': 's1'})\nprint(json.dumps([a, b]))",
+                        e.work / "libhome")
+    try:
+        a, b = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        a = b = None
+    case("a clip found only the library's way: its cover's address changes when the video changes", a and b and a != b, out[-300:])
+
+
+def check_page_source():
+    group("(v38 fix round 2) the pages' scripts")
+    src = (SCRIPTS / "ideas_page.py").read_text(encoding="utf-8")
+    case("6. the post kit's quiet line shows only when the ideas can't be read (never for the calendar)",
+         "$('icUnread').hidden = S.unreadable !== 'ideas';" in src and "$('icUnread').hidden = !S.unreadable;" not in src)
+    case("7. a Copy that didn't work no longer returns before the asked / popup post",
+         "{ byHand(b, code.textContent, code); return; }" not in src and "{ byHand($('kpCp'), code.textContent, code); return; }\n    $('kpCp').textContent" not in src
+         and "if (!(await copyText(W.trend_line))) { byHand(b, W.trend_line); return; }" not in src
+         and src.index("post({action: 'popup', how: 'copy'})") < src.index("byHand($('kpCp'), code.textContent, code)"))
+    case("9. a calendar post on a touch screen: not pan-y alone (a held press or a sideways move drags across weeks; a quick vertical swipe scrolls)",
+         ".post[data-move='1']{touch-action:pan-y" not in src and "HOLD_MS" in src and "window.scrollBy(0, D.ly - e.clientY)" in src)
+
+
+def check_chrome(work, port):
+    """(v38 fix round 2) 6, 7 and 9 on the real pages, in a hidden Chrome: the post kit's quiet line, a Copy that didn't
+    work still answering the pop-up, and a calendar post dragged across weeks on a touch screen."""
+    sys.path.insert(0, str(HERE))
+    import chrome_drive
+    e = Env(Path(work) / "chrome")
+    e.setup()
+    kf = e.kit("2026-12-06 Fresh Kit", "Fresh Kit")
+    kr = js(kf / ".kit" / "kit.json")
+    kr["made"] = datetime.now().isoformat(timespec="seconds")
+    (kf / ".kit" / "kit.json").write_text(json.dumps(kr), encoding="utf-8")
+    (e.studio / "calendar.json").write_text(json.dumps({"v": 1, "posts": [
+        {"id": "c1", "kit": str(e.a), "idea": "i1", "date": "2026-12-08", "added": "2026-12-01T10:00:00", "how": "one", "by": "page"}]}), encoding="utf-8")
+    rec(e.a).write_text(json.dumps({"v": 1, "ideas": [{"id": "i1", "kind": "carousel", "feel": "warm", "title": "Touch test", "why": WHY, "photos": [1]}],
+                                    "batches": []}), encoding="utf-8")
+    s = Server(e, free_port(port))
+    s.start()
+    base = "http://127.0.0.1:%d" % s.port
+    kit_url = base + "/content/%s/Post%%20kit.html" % quote(kf.name, safe="")
+    try:
+        group("(v38 fix round 2) 6 and 7 on the post kit page, in a hidden Chrome")
+        with chrome_drive.Chrome(work=str(Path(work) / "chrome-profile"), size=(1280, 900)) as c:
+            with blocked(e.studio / "calendar.json"):
+                c.open(kit_url)
+                c.wait_for("!!document.getElementById('icUnread')", 15)
+                time.sleep(0.6)
+                r = c.js("({line: document.getElementById('icUnread').hidden, kp: !document.getElementById('kp').hidden})")
+            case("6. calendar.json can't be read: no 'can't be read' line on the post kit, and the pop-up still comes", r == {"line": True, "kp": True}, r)
+            c.init_script("document.execCommand = function(){ return false; };"
+                          "try { Object.defineProperty(navigator, 'clipboard', {value: {writeText: function(){ return Promise.reject(new Error('no')); }}}); } catch (e) {}")
+            c.open(kit_url)
+            c.wait_for("!document.getElementById('kp').hidden", 15)
+            c.js("document.getElementById('kpCp').click()")
+            try:
+                c.wait_for("!!document.querySelector('#kp .byhand')", 10)
+                shown = True
+            except chrome_drive.Timeout:
+                shown = False
+            time.sleep(1.0)
+            asked = js(e.studio / "ideas-asked.json") if (e.studio / "ideas-asked.json").exists() else {}
+            pop = (js(rec(kf)) if rec(kf).exists() else {}).get("popup") or {}
+            case("7. Copy in the pop-up that didn't work: the line to copy by hand, the pop-up still open, and it counts as answered (popup copy, the sign started)",
+                 shown and c.js("!document.getElementById('kp').hidden") and pop.get("how") == "copy" and kf.name in (asked.get("ideas") or {}), (shown, pop, asked))
+
+        group("(v38 fix round 2) 9. a calendar post on a touch screen, in a hidden Chrome")
+        with chrome_drive.Chrome(work=str(Path(work) / "chrome-profile2"), size=(420, 520)) as c:
+            c.cdp("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
+            c.open(base + "/calendar")
+            c.wait_for("!!document.querySelector('.post[data-id=\"c1\"]') && !!document.querySelector('.day[data-k=\"2026-12-15\"]')", 15)
+
+            def centre(sel):
+                c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(sel))
+                time.sleep(0.2)
+                return c.js("(function(){ var r = document.querySelector(%s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % json.dumps(sel))
+
+            def touch(kind, x, y):
+                pts = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+                c.cdp("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts})
+
+            url0 = c.js("location.href")
+            x0, y0 = centre('.post[data-id="c1"]')
+            sy0 = c.js("window.scrollY")
+            touch("touchStart", x0, y0)
+            for k in range(1, 9):
+                touch("touchMove", x0, y0 - 18 * k)
+                time.sleep(0.01)
+            touch("touchEnd", x0, y0 - 144)
+            time.sleep(0.8)
+            tall = c.js("document.documentElement.scrollHeight > innerHeight + 20")
+            case("a quick vertical swipe that starts on a post: the post stays on its day and nothing opens"
+                 + (", and the page scrolls" if tall else ""),
+                 js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-08" and c.js("location.href") == url0
+                 and (not tall or c.js("window.scrollY") > sy0), (c.js("window.scrollY"), sy0, js(e.studio / "calendar.json")["posts"][0]))
+            x0, y0 = centre('.post[data-id="c1"]')
+            tx, ty = c.js("(function(){ var r = document.querySelector('.day[data-k=\"2026-12-15\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + Math.min(r.height / 2, 30)]; })()")
+            touch("touchStart", x0, y0)
+            time.sleep(0.45)                                  # held, about 300 ms or more
+            for k in range(1, 13):
+                touch("touchMove", x0 + (tx - x0) * k / 12, y0 + (ty - y0) * k / 12)
+                time.sleep(0.02)
+            touch("touchEnd", tx, ty)
+            try:
+                c.wait_for("true", 1)
+            except chrome_drive.Timeout:
+                pass
+            t0 = time.time()
+            while time.time() - t0 < 6 and js(e.studio / "calendar.json")["posts"][0]["date"] != "2026-12-15":
+                time.sleep(0.2)
+            case("a held press, then a drag down into the next week: the post moves to Dec 15 (across a row)",
+                 js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-15", js(e.studio / "calendar.json")["posts"][0])
+    except chrome_drive.NoChrome:
+        case("(no Chrome on this computer: the page checks were not run)", True)
+    finally:
+        s.stop()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9480)
     ap.add_argument("--work")
     ap.add_argument("--no-server", action="store_true")
+    ap.add_argument("--chrome", action="store_true", help="also the pages in a hidden Chrome (v38 fix round 2)")
     a = ap.parse_args()
     if a.port <= 8850:
         print("Use a port above 8850 (8790 to 8792 and 8799 are the real ones).")
@@ -664,6 +1070,11 @@ def main():
         if not a.no_server:
             check_server(e, a.port)
         check_voice_twice(e)
+        check_page_source()
+        if not a.no_server:
+            check_round2(work, a.port + 40)
+        if a.chrome:
+            check_chrome(work, a.port + 80)
     except Exception as x:  # noqa: BLE001
         import traceback
         traceback.print_exc()
