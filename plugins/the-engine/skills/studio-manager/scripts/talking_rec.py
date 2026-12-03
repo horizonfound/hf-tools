@@ -2639,10 +2639,45 @@ def auto_place(kit, reel=None):
     if scope is not None:
         mine = set(scope["photos"])
         nums = [n for n in nums if n in mine]
+    idea_nums = [n for n in (rec.get("idea_photos") or []) if type(n) is int]
+    if idea_nums and scope is None:
+        # v38 section 5: a talking reel made from an idea ("You could film this") lays the idea's photos over what is
+        # said, in the idea's order (ideas.py make_draft keeps them with this talking reel)
+        have = set(nums)
+        nums = [n for n in idea_nums if n in have]
     vids = [v for v in footage_list(kit) if not v["refused"] and v["length"] > 0
             and (scope is None or v["name"] in scope["videos"])]
     if not nums and not vids and scope is None:
         return 0
+    if rec.get("voiceover"):
+        # v38 section 5: a voiceover (their voice over the shoot, B-roll style, from one of their ideas): every sentence
+        # gets a picture, the first one too, full screen, so they are heard and never seen: a clip first, then the idea's
+        # photos between the clips (a clip again every third sentence, while there are clips long enough), the photos
+        # used again from the start when there are more sentences than pictures
+        sents = [(s0, e0) for s0, e0 in eng._sents(rec, words)]
+        shots, used_v, pi = [], set(), 0
+        for k, (s0, e0) in enumerate(sents):
+            kept_i = [i for i in range(s0, e0 + 1) if keep[i]]
+            if not kept_i:
+                continue
+            a, b = kept_i[0], kept_i[-1]
+            dur = float(words[b]["end"]) - float(words[a]["start"])
+            v = next((v for v in vids if v["key"] not in used_v and v["length"] >= dur + 0.3), None) if len(shots) % 3 == 0 else None
+            if v is not None:
+                used_v.add(v["key"])
+                shots.append({"a": a, "b": b, "v": v["key"], "from": 0, "spot": "full"})
+            elif nums:
+                shots.append({"a": a, "b": b, "ns": [nums[pi % len(nums)]], "spot": "full"})
+                pi += 1
+            else:
+                v = next((v for v in vids if v["length"] >= dur + 0.3), None)
+                if v is not None:
+                    shots.append({"a": a, "b": b, "v": v["key"], "from": 0, "spot": "full"})
+        if not shots:
+            return 0
+        n, _photos = save_place(kit, {"shots": shots}, replace=False, reel=reel)
+        change(kit, lambda r: r.__setitem__("auto_placed", True), reel=reel, quiet=True)
+        return n
     texts = _photo_texts(kit, nums)
     pre = {}                                   # v37: sentence -> a library photo brought into this single post for it
     if scope is not None:
@@ -2917,6 +2952,13 @@ def cmd_photos(kit, reel=None):
     say(eng.PHOTO_RULES)
     if rec.get("visual_note"):                        # v37: what they asked for, on the page, word for word
         say(f"\nTheir note about the visuals (follow it exactly): \"{rec['visual_note']}\"")
+    if rec.get("voiceover"):                          # v38 section 5: a voiceover idea
+        say("\nThis is a VOICEOVER: cover every sentence, the first one too, full screen (spot \"full\"), so they are heard "
+            "and never seen: the shoot's clips first, the idea's photos between them.")
+    if rec.get("idea_photos"):                        # v38 section 5: a talking reel made from one of their ideas
+        say("\nThis talking reel is from their idea \"" + str(rec.get("idea_title") or "") + "\": lay these photos over what they say, "
+            "where each fits (others from the shoot only if the words plainly call for them): "
+            + ",".join(str(n) for n in rec["idea_photos"] if type(n) is int))
     if rec.get("auto_placed") and placed_by(rec, eng.shots(rec)) == "assistant":
         say("\nThe page placed photos by matching words; they are the Assistant's own and unchanged, so your place replaces them (no --replace needed).")
     keep = eng.kept(rec)

@@ -2046,6 +2046,7 @@ OUR_KIT_WORDS = {
     "single": "1 single photo sized for Instagram",
     "cover": "The reel cover",
     "open_folder": "Open the {sub} folder",
+    "open_this_reel": "Open this reel",
     "in_canva": "In Canva:",
     "canva_carousel": "the carousel",
     "canva_cover": "the reel cover",
@@ -2914,7 +2915,8 @@ def build_page(kit):
             made = (_status(f"{html.escape(KIT_WORDS['in_capcut'])} <b>{html.escape(r['project'])}</b>", True) if in_capcut
                     else _status(f"{html.escape(OUR_KIT_WORDS['saved_video'])} <b>{html.escape(r['project'])}</b>", True) if r["project"]
                     else _status(html.escape(KIT_WORDS["not_made"]), False))
-            parts.append(f"<div class='onereel' data-reel='{html.escape(r['id'])}'><div class='rn'>{html.escape(r['name'])}</div>{st}{made}</div>")
+            parts.append(f"<div class='onereel' data-reel='{html.escape(r['id'])}' title='{html.escape(OUR_KIT_WORDS['open_this_reel'], quote=True)}'>"
+                         f"<div class='rn'>{html.escape(r['name'])}</div>{st}{made}</div>")
         reel_strip = "".join(parts)
         reel_status = (f"<div class='status'><button class='go' id='capcut' type='button'>{html.escape(KIT_WORDS['open_capcut'])}</button></div>"
                        if any(r["project"] and r["project"] != r.get("video") for r in several) else "")
@@ -3082,16 +3084,28 @@ def build_page(kit):
         style += RENAME_CSS
         if trail is None and posts.clean_shown_name(rec.get("shown_name")):
             trail = [(look.CRUMB_WORDS["post_kit"].format(shoot=name), None)]
-    page = (_head(name + " · Post kit", style + pw_css)
+    # v38 section 5 (Nicole, Dec 2): "Ideas for this shoot" and "Trending right now" under the cards (ideas_page.py),
+    # and section 4's line while the kit has no clips. Not on the vault's page, a single post's or the Single posts kit.
+    ideas_html = ideas_css = ideas_tail = ""
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True:
+        try:
+            import ideas_page
+            ideas_html, ideas_css, ideas_tail = ideas_page.kit_section(kit)
+            folders = folders.replace("<p class='went' id='folderWent'></p>",
+                                      ideas_page.footage_line(kit) + "<p class='went' id='folderWent'></p>", 1)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the ideas never stop the post kit page from opening)
+            say(f"kit page: the ideas couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
+            ideas_html = ideas_css = ideas_tail = ""
+    page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
             + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
             + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
             f"<p class='lede'>{html.escape(lede)}</p>{folders}</header>{pw_html}"
-            f"<div id='pieces'>{cards}</div>{also}</div>"
+            f"<div id='pieces'>{cards}</div>{ideas_html}{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}</body></html>")
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}{ideas_tail}<script>{REEL_OPEN_SCRIPT}</script></body></html>")
     return page, need_previews
 
 
@@ -3100,6 +3114,19 @@ def build_page(kit):
 # + Add photos on the kit's own page: the one box that adds photos (new_kit_box.py, /box.js on this same server),
 # on this kit. When it is done the page is drawn again, so the count and the cards are today's. Only on the live
 # page (the saved copy opened as a file has no server behind it).
+# (Nicole, Dec 2) each reel's preview on the Reels card opens THAT reel, not the reel chooser (the card is a link to it)
+REEL_OPEN_SCRIPT = r"""
+(function(){
+  const kit = document.body.dataset.kit;
+  document.querySelectorAll('.piece[data-piece=reel] .onereel[data-reel]').forEach(function(el){
+    el.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation();
+      location.href = '/reel.html?kit=' + encodeURIComponent(kit) + '&reel=' + encodeURIComponent(el.dataset.reel); });
+  });
+})();
+"""
+REEL_OPEN_CSS = (".onereel[data-reel]{cursor:pointer;border-radius:12px;padding:6px;margin:.4rem -6px 0;transition:background .15s}"
+                 ".onereel[data-reel]:hover{background:var(--sand-l)}.onereel[data-reel]:hover .rn{text-decoration:underline}")
+
 ADD_SCRIPT = r"""
 (function(){
   const b = document.getElementById('kitAdd'), went = document.getElementById('folderWent');

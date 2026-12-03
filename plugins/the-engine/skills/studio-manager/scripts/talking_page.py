@@ -860,7 +860,7 @@ def _get_page(handler, q):
         handler.send_header("Content-Length", "0")
         handler.end_headers()
         return
-    arrange._send_page(handler, page_html(kit.name))
+    arrange._send_page(handler, page_html(kit.name, idea=_one(q, "idea") or None))
 
 
 _USE_LOCK = threading.Lock()      # (v36 fix round) one Use it in a reel at a time on this server: a double click is one
@@ -1263,11 +1263,21 @@ def _dock(w):
         "<button class='btn main' id='makeBtn' type='button' disabled>" + e(w["make"]) + "</button></div></div></div>")
 
 
-def page_html(kit_name):
-    """The talking reel page for one kit. Everything that changes arrives by /talking-state."""
+def page_html(kit_name, idea=None):
+    """The talking reel page for one kit. Everything that changes arrives by /talking-state. `idea` (v38 section 5):
+    opened from a post on the posting calendar, the idea's banner and its photos to lay over what they say."""
     e = html.escape
+    idea_html = idea_css = idea_say = idea_photos = ""
+    if idea:
+        try:
+            import ideas_page
+            got = ideas_page.talk_parts(kit_name, idea)
+        except (Exception, SystemExit):  # noqa: BLE001  (the page opens as it always did)
+            got = None
+        if got:
+            idea_html, idea_say, idea_photos, idea_css = got
     w = page_words()
-    short = reel_page.short_name(kit_name)
+    short = look.kit_shown(kit_name)                 # (Nicole, Dec 2) the shoot's name as the Assistant shows it, never the folder's
     kq = quote(kit_name, safe="")
     single = reel_page._standing(kit_name)            # the standing Single posts kit (v35): this talking reel is one single post
     post = reel_page.single_post_name(kit_name, "talk") if single else None
@@ -1292,7 +1302,7 @@ def page_html(kit_name):
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>" + e(doc_title) + "</title>"
-        "<style>" + look.head_css() + talking_css.css() + "</style></head>"
+        "<style>" + look.head_css() + talking_css.css() + idea_css + "</style></head>"
         "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + ">"
         "<div class='wrap'>"
         # her v27 bar: her Back pill kept and hidden (style="display:none", as hers), then the path at the top
@@ -1305,7 +1315,7 @@ def page_html(kit_name):
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(title) + "<em>.</em></h1>"
         "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
-        + _step1(w, short)
+        + idea_html + _idea_step1(_step1(w, short), idea_say, idea_photos)
         + _step2(w) + _step3(w) +   # v37: the library is in the Add photos and Add video pop-ups (section 19), not under the page
         "<div class='result' id='result'></div></div>"
         + _floating(w) + _dock(w) +
@@ -1313,6 +1323,16 @@ def page_html(kit_name):
         + ("<script src='/box.js'></script>" if single else "") +       # + Add more photos opens the one box, for this single post
         "<script>" + reel_page.REELS_JS + "</script>"
         "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script></body></html>")
+
+
+def _idea_step1(step1, say, photos):
+    """v38 section 5 (her round 7b): opened from a calendar post, step 1 says what to film (her line and the idea's why)
+    under its heading, and the idea's photos to lay over what they say sit between its choices and Edit my video."""
+    if say:
+        step1 = step1.replace("</h2>", "</h2>" + say, 1)
+    if photos and step1.count("<div class='go'>") == 1:
+        step1 = step1.replace("<div class='go'>", photos + "<div class='go'>", 1)
+    return step1
 
 
 # ---------- the chat's side ----------

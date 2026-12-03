@@ -136,7 +136,9 @@ _PICKING = threading.Lock()             # one of the computer's windows at a tim
 # Hers (UPDATE-v35 sections 2 and 3, mock-ups/post-kits.html), whole.
 WORDS = {
     "kit_title": "New <em>post kit</em>",
-    "kit_lede": "Add the finished photos and videos from your shoot. One, ten or all of them. Your files are never moved or changed.",
+    "kit_lede": ("Add the finished photos and videos from your shoot. One, ten or all of them. Add your behind the scenes clips and "
+                 "any videos from this shoot too. They become behind the scenes reels, B-roll and stories. Your files are never moved or "
+                 "changed."),   # v38 section 4 (Nicole, Dec 2): "add all of your behind the scenes footage here, add any videos"
     "lab": "Your photos and videos",
     "drop": "Choose your photos and videos",                           # v37: no dragging in (Nicole, Dec 2)
     "drop_choose": "Use Choose photos, so the Assistant can find your photos where they are. It's opening now.",

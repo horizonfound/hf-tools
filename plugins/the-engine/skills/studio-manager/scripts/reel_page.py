@@ -1695,7 +1695,7 @@ def state(kit, reel=None):
         photos = [x for x in photos if x["n"] in own["photos"]]
     return {
         "ok": True,
-        "short": short_name(kit.name),
+        "short": look.kit_shown(kit.name),      # the name the Assistant shows (its rename), as the path at the top
         # the kit page is built on every request from the kit's record (v19 stage d), so every kit has one
         "kit_page": kit_mod.rec_path(kit).is_file(),
         "stamp": stamp, "rev": int(rec.get("rev") or 0), "total": len(rows),
@@ -4374,6 +4374,18 @@ def _pointed_clip_ids(kit, page_rec, ask):
         return []
 
 
+def project_name(kit):
+    """(Nicole, Dec 3) The CapCut project's name: the shoot as the Assistant shows it (its rename) and the reel being made,
+    "Lex Lily Film · From the car to the court"; never the folder's name. CapCut's own folders never write over a project
+    (capcut.folder_name puts " 2" after a name that is there)."""
+    try:
+        vs, cur = reel_names(kit)
+        name = next((v["name"] for v in vs if v["id"] == cur), "") or REEL_FIRST
+    except (Exception, SystemExit):  # noqa: BLE001
+        name = REEL_FIRST
+    return f"{look.kit_shown(kit.name)} \u00b7 {name}"
+
+
 def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     """The work of one job. Returns what goes in the job record: {state, words, project, problem, short_song}.
     Everything, from the recording's sound to reel.py, is held to one deadline: t0 + MAKE_LIMIT.
@@ -4458,7 +4470,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
            "--kit", str(kit), "--picks", tokens, "--vibe", ask["vibe"],
            *(["--clips", str(work / "clips.json")] if clip_list else []),
            *(["--capcut-song", ask["capcut_song"]] if ask.get("capcut_song") else ["--song", str(song) if song else "none"]),
-           "--variation", str(variation), "--name", ask.get("name") or reel.kit_reel_name(kit.name, short), "--status", str(status)]
+           "--variation", str(variation), "--name", ask.get("name") or project_name(kit), "--status", str(status)]
     if preview:
         cmd += ["--work", str(work)]
     try:                                           # v37: where each photo sits (theirs, or on its faces)
@@ -5148,6 +5160,21 @@ def _get_page(handler, q):
     # Nicole's v36 (sections 9 and 12): "Use it in a reel" from the vault carries the clip (&use=<shoot's folder>:<clip
     # id>); only the vault's own reel page takes it (a single post gets its library clips through Lane L's box)
     use = (_one(q, "use") or "") if in_vault else ""
+    # (Nicole, Dec 2) &reel=<id>: one of the shoot's reels, from its preview on the post kit's Reels card: that reel is
+    # opened (the same switch Your reels makes, only for this page's own links or an address typed in) and its own kind's
+    # page shown. A reel id the shoot doesn't have is left out and the address works as before.
+    want = _one(q, "reel")
+    if want and not standing and not in_vault:
+        rec_w = load(kit)
+        kinds_w = kinds_of(rec_w)
+        if want in kinds_w:
+            if want != reels.current(rec_w, REEL_FIRST):
+                if not _may_write(handler):
+                    return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
+                code, out = version_from_page({"op": "switch", "id": want, "kit": kit.name})
+                if code != 200:
+                    return arrange._send_page(handler, arrange_page.plain_page(str((out or {}).get("words") or CANT_FIND)))
+            return _see_other(handler, kind_address(kit.name, kinds_w[want] or (asked if asked in KINDS else "photos")))
     if asked not in KINDS:
         return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use))
     # Nicole's v36 (sections 1 and 9): the card she presses always wins. The open reel's kind no longer wins over
@@ -5173,7 +5200,7 @@ def _get_page(handler, q):
                 OUR_WORDS["cant_open_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked])))
         return _see_other(handler, kind_address(kit.name, asked))   # the page by its own address, the reel now open
     arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, in_vault,
-                                          away=not in_vault and photos_away(kit)))
+                                          away=not in_vault and photos_away(kit), idea=_one(q, "idea") or None))
 
 
 def _see_other(handler, where):
@@ -6705,7 +6732,7 @@ def photos_away(kit):
         return False
 
 
-def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=False):
+def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=False, idea=None):
     """One kind of reel's page (her v27: bts | photos | broll). Its title, its lede, which steps show and the
     step-1 heading are written here on the server (hers decided them in applyKind() after the page loaded).
     `vault` (her v29, stage 9): the same page for the vault, with her vault words on top, step 1 headed "Your
@@ -6781,8 +6808,27 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
             steps = _into_step(steps, "step0", _single_library(kit_name, "clips", kind))
         if kind in ("bts", "photos"):
             steps = _into_step(steps, "step1", _single_library(kit_name, "photos", kind))
+    # v38 section 5: opened from a post on the posting calendar (&idea=<id>): the idea's banner over the steps, the vibe
+    # its feeling sets marked "Matches the idea" (instead of Recommended), and what to look for at the top of the song
+    # step. The reel itself is the draft's own reel (ideas.py opened it); nothing here writes.
+    idea_banner, idea_css = "", ""
+    if idea and not vault:
+        try:
+            import ideas_page
+            got = ideas_page.reel_parts(kit_name, idea)
+        except (Exception, SystemExit):  # noqa: BLE001  (the page opens as it always did)
+            got = None
+        if got:
+            idea_banner, idea_css, idea_vibe, idea_hint = got
+            steps = steps.replace("<span class='rec'>" + e(w["vibe_rec"]) + "</span>", "", 1)
+            lab = "data-vibe='" + idea_vibe + "'><b>" + e(w["vibe_%s_b" % idea_vibe])
+            if steps.count(lab) == 1:
+                steps = steps.replace(lab, lab + "<span class='ideam'>" + e(ideas_page.REEL_WORDS["matches"]) + "</span>", 1)
+            say1 = "<p class='say'>" + e(w["song_say1"]) + "</p>"
+            if steps.count(say1) == 1:
+                steps = steps.replace(say1, idea_hint + say1, 1)
     back_href, back_words = _back(kit_name, kit_page, w)
-    css = look.head_css() + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS \
+    css = look.head_css() + idea_css + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS \
         + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "")
     head = _head(w, title, e(w["lede_vault"] if vault else w["lede_" + kind]), back_href, back_words, kit_name, css, w["all_reels"], kind)
     if TRIM_PANEL:                     # her v25 panel sits above the page's scripts (hers), before the wrap: the head is split round it
@@ -6790,7 +6836,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
     toq = ("<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>" + e(w["toq_btn"]) + "</button>"
            "<span class='went' id='went2' role='status'></span><div id='qAsk2'></div></div>")
     return (
-        head + reels_bar(w, hide=_standing(kit_name)) + toq + "</header>"
+        head + reels_bar(w, hide=_standing(kit_name)) + toq + "</header>" + idea_banner
         + steps +
         "<div class='result' id='result'></div>"
         "</div>"
@@ -8113,6 +8159,7 @@ SONG_JS = r"""
   var T = {len: 0, peaks: [], a: 0, b: 0, sid: null, drag: null, stopAt: null};
   function mmss(t){ t = Math.max(0, t); var m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); }
   function trimOf(id){ var x = songs.filter(function(s){ return s.id === id; })[0]; return x && x.trim ? x.trim : null; }
+  R.trimOf = trimOf;   // v38: the watch step plays the song as it is trimmed now
   function tdraw(){
     var r = wave.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     cvs.width = Math.max(1, Math.round(r.width * dpr)); cvs.height = Math.max(1, Math.round(r.height * dpr));
@@ -8182,7 +8229,7 @@ SONG_JS = r"""
       var j = res.j || {}; $('trimSave').disabled = false;
       $('waiting').textContent = j.words || W.didnt_work;
       if (Array.isArray(j.songs)) take(j.songs, true);
-      if (j.ok) { tclose(); stopSong(); audio.removeAttribute('src'); if (R.changed) R.changed(); }
+      if (j.ok) { tclose(); stopSong(); audio.removeAttribute('src'); if (R.changed) R.changed(); if (R.pvAgain) R.pvAgain(); }   // v38: the watch step plays the new trim
     }).catch(function(){ $('trimSave').disabled = false; $('waiting').textContent = W.no_server_short; });
   }
   $('trimSave').onclick = function(){ tsend({kit: R.kit, song: T.sid, from: T.a, to: T.b}); };
@@ -9007,7 +9054,8 @@ WATCH_JS = r"""
   var byN = {}, _save = R.save;
   function photoSrc(n){ var p = byN[n]; return p ? R.photoUrl(p, 'l') : ''; }
   function videoUrl(key){ return '/reel-video?' + R.q + '&key=' + encodeURIComponent(key); }
-  function songUrl(id){ return '/reel-song?' + R.q + '&id=' + encodeURIComponent(id); }
+  function songUrl(id){ var tr = R.trimOf ? R.trimOf(id) : null;   // v38: the trim in the address, so a new trim is never played from memory
+    return '/reel-song?' + R.q + '&id=' + encodeURIComponent(id) + (tr ? '&cut=' + tr[0] + '-' + tr[1] : ''); }
   function songOptions(){
     var sel = $('pvSong'), songs = R.songs ? R.songs() : [], song = R.song();
     sel.innerHTML = songs.map(function(s){ return '<option value="' + esc(s.id) + '">' + esc(s.name) + (s.kind === 'video' ? esc(W.song_rec_tag) : '') + '</option>'; }).join('') +

@@ -896,10 +896,151 @@ COVERS = "single-covers"                # <standing kit>/.kit/single-covers/<pos
 
 
 def _cover(kit, post):
-    """The address of a single post's cover (its first photo, small), or None when it has no photo."""
-    if post.get("photos"):
-        return "/single-cover?id=" + quote(post["id"], safe="")
+    """The address of a single post's cover, small, or None when it has nothing to show (v38, Nicole: "If it's a
+    video, there should be the one still from the first part of that or something from the video so people know
+    what it is"). Only cheap reads here: cover_bytes makes the picture when the page asks for it. The address
+    carries a short mark of where the cover comes from, so a changed video is never shown from the browser's
+    memory."""
+    try:
+        src = _cover_source(kit, post)
+    except (Exception, SystemExit):  # noqa: BLE001  (a picture is a nicety, never a stop)
+        src = None
+    if src is None:
+        return None
+    import hashlib
+    mark = hashlib.sha1(repr(("start",) + tuple(src[:3])).encode("utf-8")).hexdigest()[:8]   # how it is made, too
+    return "/single-cover?id=" + quote(post["id"], safe="") + "&s=" + mark
+
+
+def _reel_fields(home, ref):
+    """That reel's own fields in a kit's reel record (the open one or another), or None. Only reads."""
+    import reel_page
+    import reels
+    if not reel_page.readable(home):
+        return None
+    rec = reel_page.load(home)
+    return next((d for vid, d in reels.each(rec, reel_page.REEL_LIVE, reel_page.REEL_FIRST) if str(vid) == str(ref)), None)
+
+
+def _clip_path(home, name):
+    """Where a reel's clip is ("Footage/<file>", or in the library "Footage/<shoot's folder>/<file>"), found the
+    quick way, or None (cover_bytes then asks the reel page, which knows the library's pointed videos)."""
+    name = str(name or "")
+    rest = name[len("Footage/"):] if name.startswith("Footage/") else name
+    parts = [x for x in rest.split("/") if x]
+    if not parts or any(x.startswith(".") or x == ".." for x in parts) or len(parts) > 2:
+        return None
+    p = home / "Footage" / parts[0] if len(parts) == 1 else home.parent / parts[0] / "Footage" / parts[1]
+    return p if p.is_file() and not p.is_symlink() else None
+
+
+def _cover_source(kit, post):
+    """Where a single post's cover comes from, cheapest reads only:
+      ("photo", path)                 the post's first photo (as before v38)
+      ("video", path)                 a whole video: a good, upright moment of it (clips.still)
+      ("clip", home, name, start, end)  a reel's clip: its middle
+    or None. In order: a talking reel's own talking video (the post is them talking); the post's first photo; its
+    first video; else the reel's record (first photo, else first clip), for the reels brought over from My vault
+    and a reel made from library clips, whose files are listed there and not on the post."""
+    home = kit
+    if post.get("home"):
+        try:
+            h = posts.home()
+            home = h / posts.CONTENT_NAME / str(post["home"]) if h else None
+        except OSError:
+            home = None
+        if home is None or "/" in str(post["home"]) or str(post["home"]).startswith(".") or not home.is_dir():
+            return None
+    if post.get("talk"):
+        try:
+            import talking_rec as TR
+            v = str(TR.load(home, post["talk"]).get("video") or "")
+        except (Exception, SystemExit):  # noqa: BLE001
+            v = ""
+        name = _listed(_listing(home / "Talking"), v) if v else None
+        if name and not (home / "Talking" / name).is_symlink():
+            return ("video", home / "Talking" / name)
+    if post.get("photos") and not post.get("home"):
+        name = _listed(_listing(kit / "Photos"), str(post["photos"][0]))
+        if name is not None:
+            return ("photo", kit / "Photos" / name)
+    for v in post.get("videos") or []:
+        for folder in ("Footage", "Talking"):
+            name = _listed(_listing(home / folder), str(v))
+            if name is not None and not (home / folder / name).is_symlink():
+                return ("video", home / folder / name)
+    if post.get("reel"):
+        d = _reel_fields(home, post["reel"])
+        if isinstance(d, dict):
+            s = d.get("saved") if isinstance(d.get("saved"), dict) else {}
+            picks = (s.get("mine_picks") if s.get("mine") else s.get("picks")) or s.get("picks") or s.get("mine_picks") or []
+            first = next((x.get("n") if isinstance(x, dict) else x for x in picks if type(x.get("n") if isinstance(x, dict) else x) is int), None)
+            if first is not None:
+                import arrange
+                import kit as kit_mod
+                row = next((r for r in arrange.sheet_rows(home) if r["n"] == first), None)
+                p = arrange.photo_path(home, kit_mod.load_rec(home), row) if row else None
+                if p is not None:
+                    return ("photo", p)
+            removed = {str(x) for x in (d.get("removed") or []) if isinstance(x, str)}
+            for m in d.get("moments") or []:
+                if isinstance(m, dict) and m.get("video") and str(m.get("id")) not in removed:
+                    try:
+                        a, b = float(m.get("start") or 0), float(m.get("end") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    return ("clip", home, str(m["video"]), a, max(a, b))
     return None
+
+
+def _video_cover(src, out):
+    """A cover of a video, made as `out` (a JPEG, COVER on its long side). src is ("video", path) or ("clip",
+    home, name, start, end). The video is only read. True when made."""
+    import shutil
+    import reel_page
+    scratch = out.parent / ".stills"
+    vm = reel_page._video()
+    if src[0] == "video":
+        # (Nicole, v38: "whatever is in the beginning of the video") its start, half a second in so it is never the
+        # very first frame (often still dark or blurred as the camera starts); a video shorter than a second, its middle
+        path, f = src[1], vm.facts(src[1])
+        at = START_AT if (f.get("length") or 0) >= 2 * START_AT else (f.get("length") or 0) / 2
+    else:
+        _k, home, name, a, b = src
+        path, f = _clip_path(home, name), None
+        at = min(a + START_AT, b) if b > a else a      # a reel clip: its own start
+    if path is None:
+        v = reel_page.video_by_name(src[1], src[2])
+        if not v or v.get("away"):
+            return False
+        path, f = Path(v["path"]), v.get("facts")
+    r = vm.stills(path, [at], scratch, name=out.stem[:40], edge=COVER, f=f, wait=60)
+    if not r.get("ok"):
+        return False
+    folder = Path(r["folder"])
+    try:
+        got = [x for x in r.get("stills") or [] if x.get("file")]
+        if not got:
+            return False
+        q = Path(got[0]["file"])
+        q = q if q.is_absolute() else folder / q
+        if not q.is_file():
+            return False
+        this_computer.replace(q, out)
+        return True
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)       # our own scratch folder, made a moment ago
+        try:
+            scratch.rmdir()
+        except OSError:
+            pass
+
+
+def _is_video(kit, post):
+    """True when the card stands for a video, so it carries the play mark (v38, Nicole: "These are all reels. If
+    it's a carousel, then it wouldn't get a play button, but if it's a photo reel, it should"): every reel, photo
+    reels included; never a carousel or stories."""
+    return post.get("kind") in REEL_KINDS + ("talking",)
 
 
 def cover_bytes(pid):
@@ -913,13 +1054,21 @@ def cover_bytes(pid):
             post = next((p for p in load_posts(kit)["posts"] if p["id"] == pid), None)
         except Trouble:
             continue
-        if post is None or not post.get("photos"):
+        if post is None:
             continue
-        name = _listed(_listing(kit / "Photos"), str(post["photos"][0]))
-        if name is None:
+        try:
+            got = _cover_source(kit, post)
+        except (Exception, SystemExit):  # noqa: BLE001  (a picture is a nicety, never a stop)
             return None
-        src = kit / "Photos" / name
+        if got is None:
+            return None
+        if got[0] != "photo":
+            return _video_cover_bytes(kit, post, got)
+        src = got[1]
         out = kit / ".kit" / COVERS / (post["id"] + ".jpg")
+        if post.get("home") or src.parent != kit / "Photos":
+            import hashlib
+            out = out.with_name("p-" + hashlib.sha1((post["id"] + "|" + str(src)).encode("utf-8")).hexdigest()[:16] + ".jpg")
         try:
             if src.is_symlink() or not src.is_file():
                 return None
@@ -939,6 +1088,43 @@ def cover_bytes(pid):
             return None
         return data if data[:2] == b"\xff\xd8" else None
     return None
+
+
+START_AT = 0.5                         # v38: a video's cover is its start, this many seconds in
+_COVER_TRIED = {}                      # (post id, source) -> when a video cover last couldn't be made (this run)
+
+
+def _video_cover_bytes(kit, post, src):
+    """cover_bytes for a video or a clip (v38): made once, named by the post and by the video as it is now (its
+    size and time), so a re-recorded video gets a new cover and none is ever written over; this post's earlier
+    video covers are tidied away (our own small pictures). One that couldn't be made is not tried again for ten
+    minutes (a video the Mac can't read would otherwise be tried on every page load)."""
+    import hashlib
+    import time
+    try:
+        p = src[1] if src[0] == "video" else (_clip_path(src[1], src[2]) or Path(str(src[1]) + "/" + src[2]))
+        st = p.stat() if p.is_file() else None
+        ident = repr(("start", src, st.st_size, int(st.st_mtime)) if st else ("start", src))
+        stem = "v-" + hashlib.sha1(post["id"].encode("utf-8")).hexdigest()[:12]
+        out = kit / ".kit" / COVERS / (stem + "-" + hashlib.sha1(ident.encode("utf-8")).hexdigest()[:10] + ".jpg")
+        if not out.is_file():
+            key = (post["id"], ident)
+            if time.time() - _COVER_TRIED.get(key, 0) < 600:
+                return None
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not _video_cover(src, out):
+                _COVER_TRIED[key] = time.time()
+                return None
+            for old in _listing(out.parent):
+                if old.startswith(stem + "-") and old.endswith(".jpg") and old != out.name:
+                    try:
+                        (out.parent / old).unlink()     # this post's own earlier cover, ours
+                    except OSError:
+                        pass
+        data = out.read_bytes()
+    except (OSError, Exception):  # noqa: BLE001  (a picture is a nicety, never a stop)
+        return None
+    return data if data[:2] == b"\xff\xd8" else None
 
 
 def _old_shown(s):
@@ -965,7 +1151,7 @@ def all_posts():
         for p in d["posts"]:
             n = len(p.get("photos") or []) + len(p.get("videos") or [])
             one = {"id": p["id"], "name": str(p.get("name") or WORDS["what_" + p["kind"]]), "date": str(p.get("made") or "")[:10],
-                   "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": not p.get("photos"),
+                   "files": n, "what": WORDS["what_" + p["kind"]], "cover": _cover(kit, p), "video": _is_video(kit, p),
                    "_made": (str(p.get("made") or ""), len(out))}
             if p.get("home"):
                 # brought over from the old My vault post kit (bring_vault): its files are the library's, not this kit's
@@ -1027,7 +1213,8 @@ h1 em{font-style:normal;color:var(--accent)}
 .kit{position:relative;background:var(--paper);cursor:pointer;outline:2px solid transparent;outline-offset:-2px;transition:outline-color .15s}
 .kit:hover,.kit:focus-visible{outline-color:var(--ink)}
 .kit .im{aspect-ratio:4/3;background:var(--placeholder) center/cover no-repeat;display:grid;place-items:center;color:#fff;font-size:28px}
-.kit .im.v{background:var(--ink-2)}
+.kit .im.v{background-color:var(--ink-2)}
+.kit .im.v.pic{text-shadow:0 1px 6px rgba(0,0,0,.55)}   /* v38: a video's still, with its play mark */
 .kit .tx{padding:9px 10px 11px}
 .kit .nm{display:flex;align-items:center;gap:6px;min-height:24px}
 .kit .nm b{font:700 14px/1.2 var(--sans);overflow-wrap:anywhere}
@@ -1065,8 +1252,9 @@ async function post(path, body){
 function card(p){
   const el = document.createElement('div'); el.className = 'kit'; el.tabIndex = 0; el.dataset.id = p.id;
   el.setAttribute('role', 'link'); el.setAttribute('aria-label', fill(W.open_aria, {name: p.name}));
-  const im = document.createElement('div'); im.className = 'im' + (p.cover ? '' : ' v');
-  if (p.cover) im.style.backgroundImage = 'url("' + p.cover.replace(/"/g, '%22') + '")'; else im.textContent = '▶';
+  const im = document.createElement('div'); im.className = 'im' + (p.video ? ' v' : '') + (p.cover ? ' pic' : '');
+  if (p.cover) im.style.backgroundImage = 'url("' + p.cover.replace(/"/g, '%22') + '")';
+  if (p.video || !p.cover) im.textContent = '▶';   // v38: a video keeps its play mark on its still
   const meta = [niceDay(p.date), p.files == null ? '' : (p.files === 1 ? W.file : fill(W.files, {n: p.files}))].filter(Boolean).join(' · ');
   const tx = document.createElement('div'); tx.className = 'tx';
   tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>

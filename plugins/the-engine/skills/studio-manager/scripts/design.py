@@ -2958,7 +2958,7 @@ def _get_page(handler, q):
         in_vault = kit_mod.load_rec(kit).get("vault") is True      # My vault: its tray is grouped by shoot (Nov 23)
     except (OSError, ValueError):
         in_vault = False
-    _send_page(handler, design_page.page_html(kit.name, kind, vault=in_vault))
+    _send_page(handler, design_page.page_html(kit.name, kind, vault=in_vault, idea=_one(q, "idea") or None))
 
 
 def _get_state(handler, q):

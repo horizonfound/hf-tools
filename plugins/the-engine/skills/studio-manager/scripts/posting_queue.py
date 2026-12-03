@@ -1557,12 +1557,13 @@ function render(S){LAST=S;
  $('#rhythm').innerHTML=S.interval?`Posting <b>${S.interval_words}</b>. Tell the Assistant to change it.`:`No posting rhythm yet. Tell the Assistant how often you like to post.`;
  const g=$('#grid');if(PEL.parentNode===g)g.after(PEL);g.innerHTML='';   // the panel is kept (it lives under a row of the grid while open)
  const greens=S.greens.slice().reverse();  // Instagram shows the newest first: the last in line sits top-left
+ greens.sort((a,b)=>(a.date&&b.date&&a.date!==b.date)?(a.date<b.date?1:-1):0);   // v38 section 5: by day (the calendar can move a day), newest first
  const feed=S.feed&&S.feed.posts||[];const pinned=feed.filter(x=>x.pinned),rest=feed.filter(x=>!x.pinned);
  const real=x=>{const t=document.createElement('div');t.className='tile real';t.innerHTML=`<img src="${x.thumb}" alt="">`+(x.pinned?`<span class="k">pinned</span>`:'');return t};
  pinned.forEach(x=>g.appendChild(real(x)));   // Instagram keeps pinned posts at the top; new posts land after them
  {const h=$('#pickhint');if(h)h.hidden=!(live&&S.greens.some(x=>x.role))}   // her note, only when there is a post to click
  const nextId=S.greens[0]&&S.greens[0].id;   // first in line: the next post
- greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;
+ greens.forEach(x=>{const t=document.createElement('div');t.className='tile mine'+(x.id===nextId?' next':'');t.dataset.id=x.id;t.dataset.date=x.date||'';
   if(live&&x.role){t.title='Click to change its photo · drag to move it';t.tabIndex=0}   // v36: no captions
   t.innerHTML=(x.thumb?`<img src="${esc(x.thumb)}" alt="">`:'')+`<span class="k">${x.kind==='reel'?'&#9654;&#xFE0E; Reel':x.kind==='single'?'&#9634;&#xFE0E; Single post':'&#10697; Carousel'}</span><span class="d">${x.id===nextId?'Next up · ':''}${nice(x.date)}</span>`;g.appendChild(t)});
  // Posted, on the post itself (Nicole's v27): a post marked Posted shows here at once as an ordinary feed post, after the
@@ -1907,21 +1908,32 @@ def state(p):
 def page_html(p):
     data = json.dumps(state(p)).replace("</", "<\\/")
     when = today().strftime("%A, %B ") + str(today().day)
+    # v38 section 5 (Nicole, Dec 2): Your posting calendar is its own page (/calendar, ideas_page.py); this page is the
+    # queue and its grid, with the calendar's ideas in the grid by day (one plan) and a small link to the calendar.
+    # Anything going wrong there leaves the page exactly as it was before.
+    try:
+        import ideas_page
+        cal_link, cal_css, cal_tail = ideas_page.queue_parts()
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"posting page: the calendar's posts couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
+        cal_link = cal_css = cal_tail = ""
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(brand.title('Posting queue'))}</title><style>{look.head_css()}{CSS}</style></head><body>"
+            f"<title>{html.escape(brand.title('Posting queue'))}</title><style>{look.head_css()}{CSS}{cal_css}</style></head><body>"
             f"<div class='wrap'><div class='bar'><a class='homelink' href='/home'><span aria-hidden='true'>&larr;</span><span class='long'>Back to home</span><span class='short'>Home</span></a>{brand.bar()}"
             f"<span class='when'>{html.escape(when)}</span></div>"
             "<header class='head'><span class='eyebrow'>Posting queue</span><h1 id='tankh'></h1><p class='lede' id='tankp'></p>"
             "<div class='tankbar' id='tankbar'><i></i></div><span class='rhythm' id='rhythm'></span>"
-            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p></header>"
+            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “show my posting queue” to change things.</p>"
+            + cal_link + "</header>" +
             "<section class='sec'><h2>Your Instagram grid, with your new posts in it</h2><p>Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. Drag one to a different spot to change the order; the dates update to match.</p>"
             "<div class='gridbox' id='gridbox'><p class='pickhint' id='pickhint' hidden>Click on a post to change the photo it shows in your grid.</p>"
             "<div class='grid' id='grid'></div><div class='pick' id='pick' hidden></div></div><p class='gridnote' id='gridnote'></p></section>"
+            +
             "<section class='sec'><h2>Ready to post</h2></section><ul class='list' id='greens'></ul>"
             "<section class='sec'><h2>Still finishing</h2><p>These are made but you're still working on them in CapCut or Canva. Press Ready when one is done.</p></section><ul class='list' id='yellows'></ul>"
             "<section class='sec'><h2>Not started</h2></section><ul class='list' id='reds'></ul>"
             "</div><div class='toast' id='toast'></div>"
-            f"<script type='application/json' id='data'>{data}</script><script>{SCRIPT}</script></body></html>")
+            f"<script type='application/json' id='data'>{data}</script><script>{SCRIPT}</script>{cal_tail}</body></html>")
 
 
 def write_page(p):
@@ -2096,6 +2108,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/home")
             self.end_headers()
             return
+        if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar"):
+            # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
+            import ideas
+            return ideas.handle_get(self, path, urlsplit(self.path).query)
         if path == "/posting/panel":
             return self.posting_panel(urlsplit(self.path).query)
         if path == "/posting/calendars":
@@ -2631,6 +2647,11 @@ class Handler(SimpleHTTPRequestHandler):
             # the carousel designer: design.py checks each of these the way arrange.py does (below)
             import design
             return design.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/ideas":
+            # v38 section 5: a tick on an idea, Put them on my calendar, a drag on the calendar, the Posted tick.
+            # ideas.py checks it the way arrange.py does
+            import ideas
+            return ideas.handle_post(self, path, urlsplit(self.path).query)
         if path == "/arrange":
             # the pages for arranging a kit's photos. arrange.py checks the Host itself (and the type and the
             # size), reads a refused body away, and answers in the page's own words.
@@ -2796,6 +2817,11 @@ class Handler(SimpleHTTPRequestHandler):
                         g[pid]["slot"] = i
                     renumber(p)
                     schedule(p, reflow=True)
+                    try:
+                        import ideas          # v38 section 5: the calendar posts of these reels follow their new dates
+                        ideas.follow_queue(p)
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        pass
                 else:
                     raise ValueError(act)
                 if p is not None:
@@ -2886,6 +2912,14 @@ def set_status(p, x, status, by="claude", where=None):
         x["green_at"] = now()
         if "slot" not in x or old != "green":
             x["slot"] = max((y.get("slot", 0) for y in p["pieces"] if y["status"] == "green" and y is not x), default=0) + 1
+        # v38 section 5: a reel that is a post on the posting calendar keeps the day it has there (one plan)
+        try:
+            import ideas
+            day = ideas.day_for_piece(x)
+            if day:
+                x["date"] = day
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     elif status == "posted":
         x["posted_at"] = now()
         x.pop("slot", None)
