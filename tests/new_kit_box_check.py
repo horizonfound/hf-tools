@@ -734,8 +734,12 @@ def check_pages_scope(w, kit, raw):
          and str(w.work) not in json.dumps(data) and all(set(p) == {"id", "name", "date", "files", "what", "cover", "video"} for p in data["posts"]), data)
     cover = next(p["cover"] for p in data["posts"] if p["what"] == "Carousel")
     c1, pic = w.http("GET", cover)
-    case("GET /single-cover: a small JPEG of a single post's first photo; none for an id that is not one", c1 == 200 and pic[:2] == b"\xff\xd8"
-         and w.http("GET", "/single-cover?id=../../x")[0] == 404 and next(p for p in data["posts"] if p["what"] == "B-roll reel")["cover"] is None, c1)
+    # v38 section 1 (Nicole, Dec 2): a video post gets a cover too (a still from its start); this pretend video is random
+    # bytes, so its cover is asked for and none can be made: a 404, and its card keeps its dark play square
+    br_cover = next(p for p in data["posts"] if p["what"] == "B-roll reel")["cover"]
+    case("GET /single-cover: a small JPEG of a single post's first photo; none for an id that is not one; a video post has a cover address (v38), none made from random bytes",
+         c1 == 200 and pic[:2] == b"\xff\xd8" and w.http("GET", "/single-cover?id=../../x")[0] == 404
+         and isinstance(br_cover, str) and br_cover.startswith("/single-cover?id=") and w.http("GET", br_cover)[0] == 404, (c1, br_cover))
     listing = hashes(kit / "Photos")
     code, d = post(w, "/single-rename", {"id": raw["broll"]["id"], "name": "  Beach   behind the scenes "})
     data2 = w.get_json("/single-posts-data")[1]
@@ -826,6 +830,14 @@ def check_words(w):
              "sp_what_photos": "photo reel", "sp_what_bts": "behind the scenes reel", "sp_what_talking": "talking reel", "sp_what_broll": "B-roll reel",
              "sp_what_carousel": "carousel", "sp_what_stories": "stories", "sp_new": "+ Single post", "sp_back": "Your post kits", "sp_home": "Home",
              "sp_h1_plain": "Single posts", "close": "Close", "sp_rename": "Rename", "video_tag": "VIDEO"}
+    # v38 section 4 (Nicole, Dec 2): one line added to the box's lede, in her v38 notes; the rest of the lede is her v35 line
+    v38_line = "Add your behind the scenes clips and any videos from this shoot too. They become behind the scenes reels, B-roll and stories. "
+    built["kit_lede"] = ours["kit_lede"].replace(v38_line, "")
+    v38_notes = ROOT / "reference-private" / "nicole-handoff-v38-2026-12-03" / "unpacked" / "The Assistant - handoff v38" / "Notes for handoff v38 (read first).md"
+    if v38_notes.is_file():
+        case("v38: the box's lede carries her section 4 line, whole", v38_line in ours["kit_lede"] and plain(v38_line.strip()) in plain(v38_notes.read_text(encoding="utf-8")))
+    else:
+        case("v38: the box's lede carries her section 4 line", v38_line in ours["kit_lede"])
     missing = []
     for k, v in ours.items():
         look = built.get(k, v)
@@ -907,8 +919,16 @@ def check_browser(c, w, src):
     case("... a small card for each single post: its cover (a play mark for a video alone), its name with a pen, its date and files, what it is",
          len(page["cards"]) >= 6 and all(x["pen"] for x in page["cards"]) and "/single-cover?id=" in cards["Carousel"]["cover"] and cards["B-roll reel"]["play"] == "▶"
          and re.search(r"\w{3} \d+, \d{4} · 2 files", cards["Carousel"]["meta"]) and "· 1 file" in cards["Stories"]["meta"], page["cards"])
-    case("... the covers really load", c.js("(async () => { const u = [...document.querySelectorAll('.kit .im')].map(i => (i.style.backgroundImage.match(/url\\(\"(.+)\"\\)/) || [])[1]).filter(Boolean);"
-                                              " const r = await Promise.all(u.map(x => fetch(x))); return u.length >= 3 && r.every(x => x.ok); })()"))
+    # v38: the B-roll reel's pretend video is random bytes, so its cover address answers 404 (its card keeps the play square)
+    cv = c.js("(async () => { const ks = [...document.querySelectorAll('.kit')]; const url = k => (k.querySelector('.im').style.backgroundImage.match(/url\\(\"(.+)\"\\)/) || [])[1];"
+              " const isB = k => ['B-roll reel', 'Talking reel'].indexOf(k.querySelector('.made span').textContent) >= 0;"
+              " const u = ks.filter(k => !isB(k)).map(url).filter(Boolean), b = ks.filter(isB).map(url).filter(Boolean);"
+              " const r = await Promise.all(u.map(x => fetch(x))), rb = await Promise.all(b.map(x => fetch(x)));"
+              " return {made: ks.map(k => k.querySelector('.made span').textContent), photos: r.map(x => x.status), videos: rb.map(x => x.status)}; })()")
+    # v38: the B-roll and talking posts' pretend videos are random bytes, so their cover addresses answer 404 (their
+    # cards keep the dark play square); every photo post's cover loads
+    case("... the covers really load (v38: a random-bytes video's cover is a 404)",
+         len(cv["photos"]) >= 3 and all(x == 200 for x in cv["photos"]) and len(cv["videos"]) >= 1 and all(x == 404 for x in cv["videos"]), cv)
     # a rename, right on the card
     c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.made span').textContent === 'Stories').querySelector('.pen').click()")
     c.wait_for("!!document.querySelector('.kit input.rn')", 5)

@@ -124,6 +124,19 @@ def her_folder(version, *probes):
     return None
 
 
+def her_v37_text():
+    """v37: her handoff v37 came as code (her changed talking_page.py, the step-1 JavaScript) and her approved step-1
+    mock-up; the words she added there are read from them. "" when that handoff isn't here."""
+    for base in (ROOT, ROOT.parent / "hf-tools", Path("/Users/dustindamron/Projects/hf-tools")):
+        for h in sorted((base / "reference-private").glob("nicole-handoff-v37-*")):
+            out = ""
+            for f in sorted(h.glob("*/Changed files/skills/studio-manager/scripts/talking_*.py")) + sorted(h.glob("*/Talking reel step 1 mock-up*.html")):
+                out += "\n" + f.read_text(encoding="utf-8")
+            if out:
+                return out
+    return ""
+
+
 HERS24 = her_folder("v24", "pages/talking-reel.html", "talking_capcut.py")           # her maker: unchanged since v24 (her v27 says so)
 HERS27 = her_folder("v27", "pages/talking-reel.html", "talking_core.py", "server.py")   # her page, her engine, her server
 # Her crumbs line (v27 section 7, Lane D's): a script of its own at the top of her page that the page's own
@@ -137,6 +150,9 @@ HER_CRUMBS = re.compile(r'<script src="crumbs.js"></script><script>[^<]*</script
 PLACE_BOTH = "Place the photos and videos in my talking reel for "
 
 HERS_NOT_OURS = {
+    # v37: her approved step-1 mock-up (Dec 2) gave the page a new lede; her v27 one is no longer on it
+    "Record your talking-to-camera reel, as messy as you like. The Assistant cuts the video for you; then you watch it, cut or bring back words, and add your photos or videos. Then it's made in CapCut.":
+        "v37: her Dec 2 mock-up's lede replaced it (talking_page.WORDS['lede'])",
     "The Assistant": "the top bar's name: ours is brand.bar(), the one every page of the Assistant wears",
     "by Horizon Found": "the same",
     "Your talking reel": "her markup's title, written over by her own script as the page loads; ours is right from the start",
@@ -488,13 +504,15 @@ def check_words(s):
     # characters or more, is found word for word in her files; her script's pieces inside an attribute are not
     # pulled out whole)
     bad = []
+    v37 = her_v37_text()                     # v37: the words she added in her own code and her step-1 mock-up count as hers
+    v37_flat = " ".join(html.unescape(v37).replace("\\'", "'").split())
     for k, v in w.items():
         if k in BUILT_FROM_PARTS or k in HER_MAKER_LINES or k in STILL_V24:
             continue
         for frag in fragments(v):
-            if worth(frag) and frag not in whole and not (len(frag) >= 12 and frag in text):
+            if worth(frag) and frag not in whole and not (len(frag) >= 12 and frag in text) and frag not in v37_flat and json.dumps(frag)[1:-1] not in v37:
                 bad.append((k, frag))
-    case("every line in talking_page.WORDS (%d) is in her v27 files, word for word" % len(w), not bad, bad[:6])
+    case("every line in talking_page.WORDS (%d) is in her v27 files or her v37 ones, word for word" % len(w), not bad, bad[:6])
     old = [k for k in STILL_V24 if k not in w or " ".join(w[k].split()) not in text24]
     case("the lines of ours still in her v24 wording (%d, each with the item that brings it to v27) are truly her v24 lines" % len(STILL_V24), not old, old)
     case("...and none of them is already v27's (then it comes out of STILL_V24)", not [k for k in STILL_V24 if k in w and " ".join(w[k].split()) in text],
@@ -565,8 +583,10 @@ def check_built(s):
     case("her pitfall: the talking video's styles name #vid, never a bare \"video\"",
          ".screen #vid{" in css and ".screen.pip #vid{" in css and not re.search(r"\.screen(\.pip)? video\{", css)
          and {x.strip() for x in re.findall(r"([^{}]*)\bvideo\{", css)} <= {".screen .phw", ".vplayer"}, re.findall(r"([^{}]*)\bvideo\{", css))
-    case("turned down (a): the preview's box is sticky and the script has no scroll frame of its own",
-         ".phone{position:sticky;top:12px}" in css and not re.search(r"\.script\{[^}]*overflow", css) and not re.search(r"\.edit\{[^}]*overflow", css))
+    # v37 (Nicole, Dec 2: "the video and the library stay in view on the left; the script scrolls on its own on the
+    # right"): turned down (a) is turned round, so the script now has a scroll frame of its own
+    case("v37: the preview's box is sticky, and the script scrolls on its own beside it (turned down (a), turned round by her)",
+         ".phone{position:sticky;top:12px" in css and bool(re.search(r"\.script\{[^}]*overflow:auto", css)) and not re.search(r"\.edit\{[^}]*overflow", css))
     m = re.search(r"<div class='controls'>(.*?)</div></div><div class='script'", body, re.S)
     case("turned down (b): nothing but the two checkboxes sits under the preview",
          bool(m) and re.findall(r"id='(\w+)'", m.group(1)) == ["guidesOn", "cutMode"] and m.group(1).count("<input") == 2 and "<button" not in m.group(1))
@@ -963,7 +983,17 @@ def allowed_text(s, extra=()):
     return ok
 
 
-def open_page(c, s, kit=KIT):
+def just_cuts(s, kit):
+    """v37: a page with photos to place and nothing placed yet places them by itself (her Cuts and visuals, the
+    default), "you in the corner". The checks here were written for a script with nothing placed, so a record that
+    has not chosen yet is put on Just the cuts before its page opens (Cuts and visuals is tried on its own)."""
+    if s.rec(kit) is not None and not (s.rec(kit) or {}).get("photo_mode"):
+        s.TR.change(s.kit(kit), lambda r: r.update({"photo_mode": "me"}) if not r.get("photo_mode") else None)
+
+
+def open_page(c, s, kit=KIT, places=False):
+    if not places:
+        just_cuts(s, kit)
     c.open(s.url("/talking.html" + s.q(kit)))
     c.wait_for("window.Talk && window.Talk.loaded", 15, tell="document.body.innerText.slice(0, 200)")
 
@@ -977,11 +1007,17 @@ def status(c):
 
 
 def chips(c):
-    return c.js("Array.from(document.querySelectorAll('#vids .vid')).map(function(b){ return [b.textContent, b.classList.contains('on'), b.children.length]; })")
+    """v37: the chosen video sits in the card at the top (#vc), the others under "Or one already here:"; each as
+    [its name, chosen, how many elements inside it]."""
+    return c.js("(function(){ var out = [], vc = document.getElementById('vc');"
+                " if (vc.classList.contains('on')) out.push([document.getElementById('vcB').textContent, true, document.getElementById('vcB').children.length]);"
+                " Array.from(document.querySelectorAll('#vids .vid')).forEach(function(b){ out.push([b.textContent, false, b.children.length]); }); return out; })()")
 
 
 def click_chip(c, name):
-    c.js("Array.from(document.querySelectorAll('#vids .vid')).filter(function(b){ return b.textContent === %s; })[0].click()" % json.dumps(name))
+    """v37: picking a video is a press on it under "Or one already here:"; the one in the card is picked already."""
+    c.js("(function(n){ if (document.getElementById('vc').classList.contains('on') && document.getElementById('vcB').textContent === n) return;"
+         " Array.from(document.querySelectorAll('#vids .vid')).filter(function(b){ return b.textContent === n; })[0].click(); })(%s)" % json.dumps(name))
 
 
 def toast(c):
@@ -1003,11 +1039,14 @@ def check_page(c, s):
     open_page(c, s)
     case("the page opens: the shoot's name in the title and the tab, as text",
          c.text("#title") == SHORT + " talking reel." and c.js("document.title") == SHORT + " · talking reel" and c.js("document.querySelectorAll('#title b').length") == 0, c.text("#title"))
-    case("nothing yet: her \"No videos in the Talking folder yet.\", Edit my video off, no status, the bar says \"Add your video to start\", Make it in CapCut off",
-         c.text("#vids") == "No videos in the Talking folder yet." and c.js("document.getElementById('startBtn').disabled") and status(c) == ""
-         and c.text("#sum") == "Add your video to start" and c.js("document.getElementById('makeBtn').disabled"), (c.text("#vids"), status(c), c.text("#sum")))
-    case("...steps 2 and 3 and the timeline are not shown, nor either line to copy",
-         c.js("['editStep','capStep','tl','askCut','placeAsk'].every(function(i){ return document.getElementById(i).hidden; })"))
+    # v37 (her approved mock-up, Dec 2): step 1 is Choose video, What should the Assistant do?, Edit my video
+    case("v37: nothing yet: the card says \"Choose your video\" with Choose video, nothing under it, Edit my video off, no status, the bar says \"Add your video to start\", Make it in CapCut off",
+         c.text("#vcB") == W["vc_none"] and c.text("#vcS") == W["vc_none_say"] and c.text("#addVideo") == W["vc_choose"] and c.js("document.getElementById('vidsWrap').hidden")
+         and c.js("document.getElementById('startBtn').disabled") and status(c) == "" and c.text("#goSay") == W["go_first"]
+         and c.text("#sum") == "Add your video to start" and c.js("document.getElementById('makeBtn').disabled"), (c.text("#vcB"), status(c), c.text("#sum")))
+    case("...steps 2 and 3, the timeline and the ready card are not shown, nor any line to copy (v37: there are none on the page)",
+         c.js("['editStep','capStep','tl','ready'].every(function(i){ return document.getElementById(i).hidden; })")
+         and c.js("['askCut','askFiner','placeAsk'].every(function(i){ return !document.getElementById(i).offsetParent; })"))
     crumbs = c.js("(function(){ var n = document.querySelector('.bar nav.crumbs'); if (!n) return null;"
                   " return {shown: !!n.offsetParent, steps: Array.from(n.querySelectorAll('a, .here')).map(function(e){ return [e.tagName, e.textContent, e.getAttribute('href'), e.getAttribute('aria-current')]; }),"
                   " back: document.getElementById('back').offsetParent === null && getComputedStyle(document.getElementById('back')).display === 'none'}; })()")
@@ -1020,32 +1059,36 @@ def check_page(c, s):
     # the toast's words are read in the same look that sees it up (it shows for 2.6 seconds: on a slow computer a
     # second look, a moment later, could find it gone again)
     said = c.wait_for("(function(){ var e = document.getElementById('toast'); return e.classList.contains('on') ? e.textContent : ''; })()", 30)
-    case("Add my video: the Talking folder is made and her toast says it is open", said == W["talking_open"] and (kit / "Talking").is_dir(), said)
+    # v37: Choose video opens the computer's own window for one video (none in a test: nothing is chosen, nothing made)
+    case("v37: Choose video: her toast says to choose it in the window that opened; with nothing chosen nothing is brought in",
+         said == W["choosing"] and not (kit / "Talking").exists(), said)
 
-    # ---- who places the photos, before there is a script
-    c.click("#whoAsst")
-    c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("The Assistant places them, before the script: the line to copy with her \"Once your script is ready...\"",
-         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_wait_v"].replace("{things}", "photos and videos")
-         and c.js("document.getElementById('whoAsst').classList.contains('on') && document.getElementById('askCut').hidden") and s.rec(KIT)["photo_mode"] == "assistant",
-         (c.text("#placeLine"), c.text("#placeSay")))
-    c.click("#copyPlace")
-    c.wait_for("document.getElementById('toast').textContent === %s" % json.dumps(W["copied"]), 5)
-    case("Copy: the line is copied and her toast says to paste it into the chat", c.js("window.Talk.lastCopied") == PLACE_BOTH + SHORT)
-    c.click("#whoAsst")
-    c.wait_for("document.getElementById('placeAsk').hidden", 5)
-    case("pressed again it closes (hers)", s.rec(KIT)["photo_mode"] == "" and not c.js("document.getElementById('whoAsst').classList.contains('on')"))
+    # ---- what the Assistant should do, before there is a script (v37: Just the cuts / Cuts and visuals)
+    case("v37: with photos to place, Cuts and visuals is the one lit at first, its note box showing; nothing is saved by just looking",
+         c.js("document.getElementById('whoAsst').classList.contains('on') && document.getElementById('whoAsst').getAttribute('aria-pressed') === 'true'"
+              " && !document.getElementById('whoMe').classList.contains('on') && !document.getElementById('vis').hidden")
+         and not (s.rec(KIT) or {}).get("photo_mode"), (s.rec(KIT) or {}).get("photo_mode"))
     c.click("#whoMe")
+    chrome_drive.wait_until(lambda: (s.rec(KIT) or {}).get("photo_mode") == "me", 5, what="Just the cuts saved")
     c.wait_for("document.getElementById('whoMe').classList.contains('on')", 5)
-    case("I'll add them: chosen, with her toast, and no line to copy", toast(c) == W["who_me_toast"] and c.js("document.getElementById('placeAsk').hidden") and s.rec(KIT)["photo_mode"] == "me", toast(c))
-    case("choosing who places the photos is no Undo step (2c)", c.js("window.Talk.UNDO.length === 0 && document.getElementById('tlUndo').disabled"))
+    case("Just the cuts: chosen and saved, its line under Edit my video, the visuals note hidden",
+         c.js("document.getElementById('vis').hidden && document.getElementById('whoMe').getAttribute('aria-pressed') === 'true'")
+         and not c.js("document.getElementById('whoAsst').classList.contains('on')") and c.text("#goSay") == W["go_first"], c.text("#goSay"))
+    c.click("#whoAsst")
+    chrome_drive.wait_until(lambda: (s.rec(KIT) or {}).get("photo_mode") == "assistant", 5, what="Cuts and visuals saved")
+    c.wait_for("!document.getElementById('vis').hidden", 5)
+    case("Cuts and visuals: chosen and saved, the visuals note shows, and no line to copy", c.js("document.getElementById('whoAsst').classList.contains('on')")
+         and c.js("['askCut','askFiner','placeAsk'].every(function(i){ return !document.getElementById(i).offsetParent; })"))
+    c.click("#whoMe")
+    chrome_drive.wait_until(lambda: (s.rec(KIT) or {}).get("photo_mode") == "me", 5, what="Just the cuts saved again")
+    case("choosing what the Assistant does is no Undo step (2c)", c.js("window.Talk.UNDO.length === 0 && document.getElementById('tlUndo').disabled"))
 
     # ---- videos arrive in the folder
     k1 = s.add_talk(kit, V1)
     k2 = s.add_talk(kit, V2)
     held = c.js("window.Talk.ST === (window.__st = window.Talk.ST)")
     poll(c)
-    c.wait_for("document.querySelectorAll('#vids .vid').length === 2", 10)
+    chrome_drive.wait_until(lambda: len(chips(c)) == 2, 10, what="both videos on the page")   # v37: the chosen one sits in the card
     got = chips(c)
     case("videos dragged into the folder show up by themselves, each name as text; the first is picked",
          held and sorted(x[0] for x in got) == sorted([V1, V2]) and [x[1] for x in got].count(True) == 1 and all(x[2] == 0 for x in got)
@@ -1083,11 +1126,11 @@ def check_page(c, s):
         wide = c.js("[document.documentElement.scrollWidth - document.documentElement.clientWidth, window.innerWidth]")
         case("phone width: no sideways scroll", wide[0] <= 0 and wide[1] == 390, wide)
         c.click("#whoAsst")
-        c.wait_for("!document.getElementById('placeAsk').hidden", 5)
+        c.wait_for("!document.getElementById('vis').hidden", 5)
         wide = c.js("[document.documentElement.scrollWidth - document.documentElement.clientWidth, window.innerWidth]")
-        case("...nor with the line to copy showing", wide[0] <= 0, wide)
-        c.click("#whoAsst")
-        c.wait_for("document.getElementById('placeAsk').hidden", 5)
+        case("...nor with the visuals note showing (v37)", wide[0] <= 0, wide)
+        c.click("#whoMe")
+        c.wait_for("document.getElementById('vis').hidden", 5)
     finally:
         c.desktop()
 
@@ -1148,31 +1191,19 @@ def check_edit(c, s, kit, k1, k2):
     case("the dock grew with the timeline, and the page's room with it",
          c.js("parseInt(document.body.style.paddingBottom) === document.getElementById('dock').offsetHeight + 24 && document.getElementById('dock').offsetHeight > 100"))
 
-    # ---- the lines to copy, and the empty-list rule
-    # Since v33 (Nov 30: "The assistant cuts it every single time") a script the job has just made is cut by rule there
-    # and then. Her big cut line is for a script nobody cut (one made before; tests/talking_v34_page_check.py holds
-    # it, and the one line that does both); here the small, optional line shows instead.
-    case("a script just made is cut already, by rule: her big cut line does NOT show, the small optional line does (I'll add them is chosen: no place line)",
-         c.js("document.getElementById('askCut').hidden") and not c.js("document.getElementById('askFiner').hidden")
-         and c.text("#finerLine") == "Cut my talking reel for " + SHORT and c.js("document.getElementById('placeAsk').hidden")
-         and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list), (c.text("#finerLine"), s.rec(KIT).get("cut_by")))
-    c.click("#copyFiner")
-    c.wait_for("window.Talk.lastCopied === %s" % json.dumps("Cut my talking reel for " + SHORT), 5)
-    case("...and its Copy copies the line", toast(c) == W["copied"], toast(c))
-    c.click("#whoAsst")
-    c.wait_for("!document.getElementById('placeAsk').hidden", 5)
-    case("The Assistant places them, the script cut already: the line is the plain place line (never 'Cut ... and place': nobody has to ask for the cut)",
-         c.text("#placeLine") == PLACE_BOTH + SHORT and c.text("#placeSay") == W["place_say_v"].replace("{things}", "photos and videos") and c.js("document.getElementById('askCut').hidden"),
-         c.text("#placeLine"))
+    # ---- the ready card, and the empty-list rule
+    # Since v33 (Nov 30) a script the job has just made is cut by rule there and then. v37: there is no line to copy on
+    # step 1 any more; the ready card says the edit is ready (Just the cuts is chosen here)
+    lines = "['askCut','askFiner','placeAsk'].every(function(i){ return !document.getElementById(i).offsetParent; })"
+    case("v37: a script just made is cut already, by rule; no line to copy shows, and the ready card says the edit is ready (Just the cuts)",
+         c.js(lines) and not c.js("document.getElementById('ready').hidden") and c.text("#readyB") == W["ready_cuts"] and c.text("#readyP") == W["ready_cuts_say"]
+         and c.js("document.getElementById('goChat').hidden") and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list),
+         (c.text("#readyB"), s.rec(KIT).get("cut_by")))
     s.cut(KIT, [])
     poll(c)
-    c.wait_for("document.getElementById('askFiner').hidden", 10)
-    case("the assistant cut, and cut nothing (an empty list still means cut): the line is \"Place the photos and videos in my talking reel for <short>\", no cut line, and the small line is gone (the cut is the chat's own now)",
-         c.text("#placeLine") == PLACE_BOTH + SHORT and c.js("document.getElementById('askCut').hidden") and s.rec(KIT)["claude_cut"] == []
-         and "cut_by" not in s.rec(KIT), c.text("#placeLine"))
-    c.click("#whoMe")
-    c.wait_for("document.getElementById('placeAsk').hidden", 5)
-    case("...and with I'll add them, no line at all once it is cut", c.js("document.getElementById('askCut').hidden && document.getElementById('placeAsk').hidden"))
+    chrome_drive.wait_until(lambda: "cut_by" not in (s.rec(KIT) or {}), 10, what="the chat's own cut")
+    case("the assistant cut, and cut nothing (an empty list still means cut): the cut is the chat's own now, and still no line to copy",
+         c.js(lines) and s.rec(KIT)["claude_cut"] == [] and "cut_by" not in s.rec(KIT) and c.text("#readyB") == W["ready_cuts"], c.text("#readyB"))
 
     # ---- the chat cuts while the page is open; Undo's lists
     c.js("window.Talk.save({captions: false})")
@@ -1280,7 +1311,9 @@ def check_edit(c, s, kit, k1, k2):
     case("the 3-second look may run: the page is showing and the video is paused", c.js("window.Talk.quiet()") is True)
     for what, on, off in (("the photo menu open", "document.getElementById('pmenu').classList.add('open')", "document.getElementById('pmenu').classList.remove('open')"),
                           ("the video picker open", "document.getElementById('vpick').classList.add('open')", "document.getElementById('vpick').classList.remove('open')"),
-                          ("the fix box open", "window.Talk.openFix(0, 0, null)", "window.Talk.closeFix()"),
+                          # v37: the script scrolls in a frame of its own, so its first word may sit out of the window;
+                          # the box is opened on that word (her anchor), as a double-click on it does
+                          ("the fix box open", "window.Talk.openFix(0, 0, document.querySelector('#script .words span[data-i=\"0\"]'))", "window.Talk.closeFix()"),
                           ("a drag", "window.__drag = true; window.__busy || (window.__busy = window.Talk.busy(function(){ return window.__drag; }))", "window.__drag = false")):
         c.js(on)
         held = c.js("window.Talk.quiet()")
@@ -1437,8 +1470,8 @@ def check_unreached(c, s):
         c.click("#whoMe")
         time.sleep(0.4)
         case("...and nothing can be saved over a record the page never saw", s.rec(EMPTY_KIT) is None)
-        case("...nor does I'll add them say a choice was made that was not (no toast, nothing lit)",
-             toast(c) == "" and c.js("!document.getElementById('whoMe').classList.contains('on') && document.getElementById('placeAsk').hidden"), toast(c))
+        case("...nor does Just the cuts (v37; was I'll add them) say a choice was made that was not (no toast, nothing lit, no line to copy)",
+             toast(c) == "" and c.js("!document.getElementById('whoMe').classList.contains('on') && !document.getElementById('placeAsk').offsetParent"), toast(c))
     finally:
         c.block_urls([])
 

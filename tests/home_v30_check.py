@@ -14,7 +14,9 @@ real kit, no /Volumes, no window on the screen):
     kits opens the post kits screen itself), each a photo from a different shoot when there are shoots enough,
     none the photo the hello opens on; nothing under the tiles (her v34: no See all my post kits button);
   * My posting queue on the left with the last three posts of their grid ("Your grid, newest first"), Back up a
-    card and My editing queue stacked on the right, each on its light card; the recap card on her tan;
+    card and My editing queue stacked on the right, each on its light card; the recap card on her tan (since her
+    v38, Dec 2: Back up a card and My editing queue on the left, My posting queue on the right with up to six
+    square grid posts, and the Your posting calendar bar on her tan in place of the recap card, opening /calendar);
   * her look: Helvetica, warm paper, black words, one accent, square corners, a thin black line under the bar, and
     the look on the home page only (every other page keeps look.py's);
   * in a HIDDEN Chrome at 1440 x 900: all of the above on the screen, the page fitting about one laptop screen,
@@ -194,13 +196,15 @@ def check_page(w, home):
     case("My posting queue: her words, what is going on, the little row of their grid with her line",
          flat("<" + pq)[:2] == ["My posting queue", "Your posts ready to go, and how your grid will look."] and "Open my posting queue →" in flat("<" + pq)
          and "<small>Your grid, newest first</small>" in pq and "<img src='/posting-thumbs/p5.jpg' alt=''>" in part(pq, "id='stack'>", "</div>"), flat("<" + pq))
-    case("the grid's row: the posts lined up (last in line first), then those marked posted, then their Instagram (not pinned), at most three",
+    case("the grid's row: the posts lined up (last in line first), then those marked posted, then their Instagram (not pinned), at most six (v38; was three)",
          home.grid_now() == ["/posting-thumbs/p5.jpg"] and set(data) == {"hello_photos", "tiles", "samples"}, home.grid_now())
     also = part(page, "<div class='also'>", "</button></div>")
     case("Back up a card and My editing queue, stacked, with their boxes", flat(also)[:5] == ["Back up a card", "Copies your card to your drive, checks every photo, and sorts it into shoots.", "See all my backups", "A card is in", "EOS_DIGITAL · about 233 files"]
          and "My editing queue" in flat(also) and "id='n1'" in also and "id='n2'" in also)
     case("a name with markup in it reaches the page as text", "&lt;img src=x" in also and "<img src=x" not in page.split("<script", 1)[0])
-    case("the recap card and its x as before, Watch in her word", "id='rc'" in page and ">Watch<" in page and "▶" not in page and "aria-label='Hide the monthly recap'" in page)
+    case("v38: no recap card on home; the Your posting calendar bar in its place, Open, linking /calendar",
+         "id='rc'" not in page and "aria-label='Hide the monthly recap'" not in page and "▶" not in page
+         and "<div class='rc pcal' id='pcal'><a class='all' href='/calendar'" in page and "Your posting <em>calendar</em>" in page and ">Open<" in page)
     # the look
     case("her look's tokens, in one block: paper, cards, text, grey, one accent, Helvetica, square corners",
          all(t in home.HOME_LOOK for t in ("--accent:#D9603A", "--cream:#EDEAE4", "--paper:#F5F3EF", "--tan:#DED8CD", "--ink:#111", "--ink-2:#6E6A64", '--sans:"Helvetica Neue",Helvetica,Arial,sans-serif', "--corner:2px"))
@@ -275,11 +279,12 @@ def check_page(w, home):
     # went in her v34, so they are no longer compared; HERS_GONE_V34 names them and holds that they are off our page)
     for t in ("Turn your shoots <em>into posts</em>", "Your grid, newest first",
               "Your posts ready to go, and how your grid will look.", "Open my posting queue &rarr;", "Copies your card to your drive, checks every photo, and sorts it into shoots.",
-              "The shoots you need to edit and when they're due.", ">Watch<", "Open my Assistant folder", "#D9603A", "#EDEAE4", "#F5F3EF", "#DED8CD", "#6E6A64"):
+              "The shoots you need to edit and when they're due.", "Open my Assistant folder", "#D9603A", "#EDEAE4", "#F5F3EF", "#DED8CD", "#6E6A64"):
         case("hers and ours: %s" % html_mod.unescape(t), t in raw and (html_mod.unescape(t) in html_mod.unescape(page)), t)
     seen = html_mod.unescape(page.split("<body", 1)[1].split("<div class='mk'", 1)[0])
     for t in HERS_GONE_V34:
         case("hers in v30, gone by her v34: %s" % html_mod.unescape(t), t in raw and html_mod.unescape(t) not in seen, t)
+    case("hers in v30, gone from home by her v38: Watch (the monthly recap card is off home)", ">Watch<" in raw and ">Watch<" not in page)
 
 
 # ---------------------------------------------------------------- the page in a browser
@@ -346,15 +351,17 @@ def check_browser(c, w, shot):
          c.count("#kitsBtn") == 0 and c.count(".go-row") == 0 and c.count("#n3") == 0
          and "Captions" not in c.js("document.querySelector('.wrap').innerText") and c.js("document.querySelector('#s3').lastElementChild.id") == "tiles")
     # the cards side by side
-    m = c.js("(() => { const R = %s; return {s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), tiles: R('#tiles'), rc: R('#rc'), stack: R('#stack')}; })()" % R)
-    case("My posting queue on the left, Back up a card and My editing queue stacked on the right, the same height in all",
-         m["s4"]["t"] == m["s1"]["t"] and m["s1"]["l"] > m["s4"]["l"] + m["s4"]["w"] and m["s2"]["t"] >= m["s1"]["b"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1
-         and abs(m["s4"]["b"] - m["s2"]["b"]) <= 2 and m["s4"]["t"] > m["tiles"]["b"] and m["rc"]["t"] >= m["s4"]["b"], m)
-    case("... the posting queue's little row of their grid", c.count("#stack img") == 1 and c.text("#stack small") == "Your grid, newest first" and m["stack"]["l"] > m["s4"]["l"] + m["s4"]["w"] / 3)
+    m = c.js("(() => { const R = %s; return {s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), tiles: R('#tiles'), pcal: R('#pcal'), stack: R('#stack')}; })()" % R)
+    case("v38: Back up a card and My editing queue stacked on the left, My posting queue on the right, the same height in all, the calendar bar under them",
+         m["s4"]["t"] == m["s1"]["t"] and m["s4"]["l"] > m["s1"]["l"] + m["s1"]["w"] and m["s2"]["t"] >= m["s1"]["b"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1
+         and abs(m["s4"]["b"] - m["s2"]["b"]) <= 2 and m["s4"]["t"] > m["tiles"]["b"] and m["pcal"]["t"] >= m["s4"]["b"], m)
+    sq = c.js("[...document.querySelectorAll('#stack img')].map(i => Math.abs(i.getBoundingClientRect().width - i.getBoundingClientRect().height) <= 1)")
+    case("... the posting queue's little row of their grid, its photos square (v38)", c.count("#stack img") == 1 and c.text("#stack small") == "Your grid, newest first"
+         and m["stack"]["l"] > m["s4"]["l"] + m["s4"]["w"] / 3 and sq == [True], sq)
     look = c.js("(() => { const g = s => getComputedStyle(document.querySelector(s)); return {body: g('body').backgroundColor, font: g('body').fontFamily, ls: g('body').letterSpacing, "
-                "cards: ['#s4', '#s1', '#s2'].map(s => g(s).backgroundColor), rc: g('#rc').backgroundColor, ink: g('body').color, "
-                "corners: ['#s4', '#s1', '#s2', '#rc', '.tl', '#kitsTile', '#hello'].map(s => parseFloat(g(s).borderTopLeftRadius))}; })()")
-    case("her look on the screen: warm paper, light cards, tan recap, black words, Helvetica at -1%, square corners",
+                "cards: ['#s4', '#s1', '#s2'].map(s => g(s).backgroundColor), rc: g('#pcal').backgroundColor, ink: g('body').color, "
+                "corners: ['#s4', '#s1', '#s2', '#pcal', '.tl', '#kitsTile', '#hello'].map(s => parseFloat(g(s).borderTopLeftRadius))}; })()")
+    case("her look on the screen: warm paper, light cards, the calendar bar in the recap's tan (v38), black words, Helvetica at -1%, square corners",
          look["body"] == "rgb(237, 234, 228)" and look["cards"] == ["rgb(245, 243, 239)"] * 3 and look["rc"] == "rgb(222, 216, 205)" and look["ink"] == "rgb(17, 17, 17)"
          and look["font"].startswith('"Helvetica Neue"') and look["ls"] in ("-0.15px", "-0.01em") and all(x <= 2 for x in look["corners"]), look)
     fit = c.js("({sh: document.documentElement.scrollHeight, ih: innerHeight, iw: innerWidth, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")

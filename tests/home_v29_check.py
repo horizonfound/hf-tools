@@ -11,7 +11,9 @@ What it holds, on the pretend Assistant tests/home_v28_check.py builds (two pret
 STUDIO_HOME, pretend records, a card that "is in" by a test switch; nothing of the real ~/.studio, no real kit, no
 /Volumes, no window on the screen):
   * the order, top to bottom: the hello, the big Turn your shoots into posts card, My posting queue full width,
-    the heading Also in your Assistant, Back up a card and My editing queue side by side, the monthly recap card;
+    the heading Also in your Assistant, Back up a card and My editing queue side by side, the monthly recap card
+    (since v38: Back up a card and My editing queue stacked on the left, My posting queue on the right, then the
+    Your posting calendar bar; the recap card is off home);
   * the big card's one button: "See all my post kits →" with post kits, "Create your post kits →" with none, a
     plain link to the post kits screen either way; the box beside it ("Newest: ..." / "No post kits yet");
   * no list of post kits on the home page: the big card holds its title, its line, its button and the one Newest
@@ -121,9 +123,9 @@ def check_layout(w, home):
     v28.at(TODAY, "EOS_DIGITAL:233")
     f = home.facts()
     page = home.page_html()
-    marks = ["<section class='hello'", "id='s3'", "id='tiles'", "id='kitsTile'", "id='s4'", "class='also'", "id='s1'", "id='s2'", "class='rc'"]
+    marks = ["<section class='hello'", "id='s3'", "id='tiles'", "id='kitsTile'", "class='also'", "id='s1'", "id='s2'", "id='s4'", "id='pcal'"]
     order = [page.find(m) for m in marks]
-    case("top to bottom (her v30, v34): the hello, Turn your shoots into posts, the tiles (Post kits the first of them since v36), My posting queue, then Back up a card and My editing queue, the recap card",
+    case("top to bottom (her v30, v34, v38): the hello, Turn your shoots into posts, the tiles (Post kits the first of them since v36), Back up a card and My editing queue, then My posting queue (v38), the Your posting calendar bar (v38: in place of the recap card)",
          -1 not in order and order == sorted(order), dict(zip(marks, order)))
     case("each of those is on the page once", all(page.count(m) == 1 for m in marks), [m for m in marks if page.count(m) != 1])
     case("two pretend post kits are there, the newer one is Katie's", f["kits"] == 2 and f["newest"]["short"] == "Katie Austin Maternity", (f["kits"], f["newest"]))
@@ -134,7 +136,7 @@ def check_layout(w, home):
          "<a class='tl' id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in big and "<button" not in big and "kitsBtn" not in page
          and not any(g in page.split("<div class='mk'", 1)[0] for g in V34_GONE))
     case("... the section itself is not a link or a button (only its tiles and its button are presses)", "data-item" not in page.split("id='s3'", 1)[0].rsplit("<", 1)[1])
-    cards = page.split("id='s3'", 1)[1].split("class='rc'", 1)[0]
+    cards = page.split("id='s3'", 1)[1].split("id='pcal'", 1)[0]     # v38: the calendar bar follows the cards (the recap card is off home)
     case("no list of post kits on the home page: the other kit's name is on no card, and nothing links to a post kit",
          "Hannah" not in part(page, "id='s3'", "id='s4'") and "/content/" not in cards and "Post kit.html" not in cards and "Newest:" not in cards
          and sorted(set(re.findall(r"href='([^']*)'", cards))) == ["/backups", "/make-posts", "/posting.html"], re.findall(r"href='([^']*)'", cards))
@@ -250,12 +252,12 @@ def check_browser(c, w):
 
     home_page()
     R = "(id => { const r = (typeof id === 'string' ? document.querySelector(id) : id).getBoundingClientRect(); return {t: Math.round(r.top + scrollY), l: Math.round(r.left), w: Math.round(r.width), h: Math.round(r.height)}; })"
-    m = c.js("(() => { const R = %s; return {hello: R('#hello'), s3: R('#s3'), tiles: R('#tiles'), s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), rc: R('#rc'), btn: R('#kitsTile')}; })()" % R)
-    tops = [m[k]["t"] for k in ("hello", "s3", "tiles", "s4", "rc")]
-    case("on the screen, top to bottom: the hello, Turn your shoots into posts, the tiles, the cards, the recap card (her v34: no button between)", tops == sorted(tops) and len(set(tops)) == len(tops), tops)
+    m = c.js("(() => { const R = %s; return {hello: R('#hello'), s3: R('#s3'), tiles: R('#tiles'), s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), pcal: R('#pcal'), btn: R('#kitsTile')}; })()" % R)
+    tops = [m[k]["t"] for k in ("hello", "s3", "tiles", "s1", "pcal")]
+    case("on the screen, top to bottom: the hello, Turn your shoots into posts, the tiles, the cards, the Your posting calendar bar (v38; her v34: no button between)", tops == sorted(tops) and len(set(tops)) == len(tops), tops)
     case("... Post kits is the first tile (v36 section 16), in the tiles' row, at the left", m["btn"]["t"] == m["tiles"]["t"] and abs(m["btn"]["l"] - m["tiles"]["l"]) <= 1, (m["btn"], m["tiles"]))
-    case("My posting queue on the left, Back up a card and My editing queue stacked on the right (her v30)",
-         m["s4"]["t"] == m["s1"]["t"] and m["s1"]["l"] >= m["s4"]["l"] + m["s4"]["w"] and m["s2"]["t"] >= m["s1"]["t"] + m["s1"]["h"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1, (m["s4"], m["s1"], m["s2"]))
+    case("v38: Back up a card and My editing queue stacked on the left, My posting queue on the right (back up, edit, then post)",
+         m["s4"]["t"] == m["s1"]["t"] and m["s4"]["l"] >= m["s1"]["l"] + m["s1"]["w"] and m["s2"]["t"] >= m["s1"]["t"] + m["s1"]["h"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1, (m["s4"], m["s1"], m["s2"]))
     sizes = c.js("['#s3 h1', '#s4 .n', '#s1 .n', '#s2 .n'].map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))")
     case("the titles step down in size: Turn your shoots into posts, the posting queue, the two stacked cards", sizes[0] > sizes[1] > sizes[2] == sizes[3], sizes)
     st = c.js("(() => { const b = getComputedStyle(document.querySelector('#kitsTile b')); const e = getComputedStyle(document.querySelector('#s3 h1 em')); return {fg: b.color, text: document.getElementById('kitsTile').textContent, btn: document.querySelectorAll('#kitsBtn, .go-row').length, font: e.fontFamily, style: e.fontStyle, color: e.color, k: document.querySelectorAll('.k').length}; })()")
@@ -308,8 +310,8 @@ def check_browser(c, w):
     p = c.js("(() => { const R = %s; const fits = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5; }; "
              "return {sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, cols: getComputedStyle(document.querySelector('.low')).gridTemplateColumns.split(' ').length, "
              "s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), fits: ['#s3', '#tiles', '#kitsTile', '#s4', '#s1', '#s2'].map(fits)}; })()" % R)
-    case("at phone width: no sideways scroll, every card and the Post kits tile whole on the screen, the cards one under the other",
-         p["sw"] <= p["cw"] and all(p["fits"]) and p["cols"] == 1 and p["s1"]["t"] >= p["s4"]["t"] + p["s4"]["h"] and p["s2"]["t"] >= p["s1"]["t"] + p["s1"]["h"], p)
+    case("at phone width: no sideways scroll, every card and the Post kits tile whole on the screen, the cards one under the other in the same order (v38)",
+         p["sw"] <= p["cw"] and all(p["fits"]) and p["cols"] == 1 and p["s2"]["t"] >= p["s1"]["t"] + p["s1"]["h"] and p["s4"]["t"] >= p["s2"]["t"] + p["s2"]["h"], p)
     # no post kits, in the browser (the page reads everything fresh on each load)
     with Kits(w):
         home_page(photos=False)

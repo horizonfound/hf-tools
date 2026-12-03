@@ -79,6 +79,7 @@ server does nothing with the word. No new route, no new command.
 """
 import argparse
 import base64
+import contextlib
 import errno
 import hashlib
 import html
@@ -144,6 +145,7 @@ POSTED_DAYS = 30         # with the real grid never read, a post marked Posted s
 THUMB_FOLDERS = {"posting-thumbs": 1, "feed": 1, "queue-thumbs": 2, "home-thumbs": 1}
 PICTURE_SUFFIXES = (".jpg", ".jpeg", ".png")
 _POSTING_LOCK = threading.Lock()   # the page server answers two presses at once: one reads, changes and saves the queue at a time
+QUEUE_LOCK_WAIT = 30.0             # (v38 fix) how long a writer waits for another program's turn with posting.json
 _CAPCUT_LOCK = threading.Lock()    # one "Open in CapCut" at a time, so what capcut.py notes about a press is that press's own
 _CLICK_LOCK = threading.Lock()     # one home-page click recorded at a time (each reads, adds to and saves home.py's record)
 
@@ -173,6 +175,46 @@ def load():
         except ValueError:
             sys.exit(f"STOP: {PFILE} could not be read. Nothing changed.")
     return {"pieces": [], "interval": None, "reminded": {}}
+
+
+class QueueBusy(OSError):
+    """(v38 fix) another program of the Assistant's kept posting.json for longer than QUEUE_LOCK_WAIT."""
+
+
+@contextlib.contextmanager
+def queue_lock():
+    """(v38 fix, ours) One writer of posting.json at a time: in this program (_POSTING_LOCK, as before) AND across
+    programs (a lock the computer holds on posting.lock beside it, let go by itself if the holder dies:
+    this_computer.try_lock), so the chat's ideas.py and the page server never save over each other's change. Where
+    the computer has no such lock, the work goes on under _POSTING_LOCK alone, as before. Not entered twice."""
+    with _POSTING_LOCK:
+        f = None
+        try:
+            HOME.mkdir(parents=True, exist_ok=True)
+            f = open(HOME / "posting.lock", "a", encoding="utf-8")      # never written to: only held
+        except OSError:
+            f = None
+        end = time.time() + QUEUE_LOCK_WAIT
+        while f is not None:
+            got = this_computer.try_lock(f)
+            if got:
+                break
+            if got is None:
+                f.close()
+                f = None
+                break
+            if time.time() > end:
+                f.close()
+                raise QueueBusy("posting.lock was held too long")
+            time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if f is not None:
+                try:
+                    this_computer.unlock(f)
+                finally:
+                    f.close()
 
 
 def write_whole(path, text):
@@ -721,9 +763,14 @@ def schedule(p, reflow=False):
     piece. reflow=True (the order or the rhythm changed) gives everyone a fresh date from the front."""
     per_week = p.get("interval")
     g = greens(p)
+    # (v38 fix) a day set on the posting calendar (date_by "calendar") is kept, through a reflow too, and is left out
+    # of where the undated pieces start from. Every other piece is scheduled exactly as before.
+    def by_cal(x):
+        return x.get("date_by") == "calendar" and bool(x.get("date"))
     if not per_week or not g:
         for x in g:
-            x.pop("date", None)
+            if not by_cal(x):
+                x.pop("date", None)
         return
     gap = 7.0 / per_week
     # (a posted_at that is not a day written YYYY-MM-DD... is left out, never crashed on: one odd record never blanks the page)
@@ -734,9 +781,10 @@ def schedule(p, reflow=False):
         start = max(start, date.fromisoformat(last_posted) + timedelta(days=max(1, round(gap))))
     if reflow:
         for x in g:
-            x.pop("date", None)
+            if not by_cal(x):
+                x.pop("date", None)
     anchor, k = start, 0
-    dated = [x for x in g if x.get("date")]
+    dated = [x for x in g if x.get("date") and not by_cal(x)]
     if dated:
         anchor = max(date.fromisoformat(x["date"]) for x in dated)
         k = 1
@@ -1858,6 +1906,7 @@ def unpost(p, x, by="claude"):
         raise ValueError("not a posted post")
     x.pop("posted_at", None)
     x.pop("date", None)
+    x.pop("date_by", None)
     set_status(p, x, "green", by=by)
     return x
 
@@ -2786,7 +2835,7 @@ class Handler(SimpleHTTPRequestHandler):
                         _remind_log(got["detail"])       # the real words (they may name a file) stay in the log
                 elif act == "remind-sync":
                     remind_soon()      # "Try again", and a command asking this server to do the calendar work
-            with _POSTING_LOCK:            # two presses at once: the second reads the queue the first saved
+            with queue_lock():             # two presses at once: the second reads the queue the first saved (v38 fix: and the chat's ideas.py)
                 p = load()
                 if act in ("remind-open", "remind-sync"):
                     out = json.dumps(dict(state(p), **more)).encode()
@@ -2907,7 +2956,7 @@ def set_status(p, x, status, by="claude", where=None):
         x.setdefault("made_at", now())
         if where:
             x["where"] = where
-        x.pop("slot", None); x.pop("date", None)
+        x.pop("slot", None); x.pop("date", None); x.pop("date_by", None)
     elif status == "green":
         x["green_at"] = now()
         if "slot" not in x or old != "green":
@@ -2918,13 +2967,14 @@ def set_status(p, x, status, by="claude", where=None):
             day = ideas.day_for_piece(x)
             if day:
                 x["date"] = day
+                x["date_by"] = "calendar"      # (v38 fix) so schedule() keeps it
         except (Exception, SystemExit):  # noqa: BLE001
             pass
     elif status == "posted":
         x["posted_at"] = now()
         x.pop("slot", None)
     elif status in ("red", "skipped"):
-        x.pop("slot", None); x.pop("date", None)
+        x.pop("slot", None); x.pop("date", None); x.pop("date_by", None)
     x["changed_by"] = by
     renumber(p)
     schedule(p)

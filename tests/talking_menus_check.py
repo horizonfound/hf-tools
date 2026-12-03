@@ -202,8 +202,13 @@ def run_page(c, s):
     def saved_text(body):
         return body[body.index('"saved":'):]
 
+    def seed(**edit):
+        # v37: a page opened with photos to place and nothing placed yet places them itself (her Cuts and visuals, the
+        # default), "you in the corner", where no zoom is drawn; these menus are tried on Just the cuts
+        tm.seed(s, **dict({"photo_mode": "me"}, **edit))
+
     def open_it(**edit):
-        tm.seed(s, **edit)
+        seed(**edit)
         c.open("about:blank")
         c.open(s.url("/talking.html" + s.q(KIT)))
         c.wait_for("window.Talk && window.Talk.loaded", 15, tell="document.body.innerText.slice(0, 200)")
@@ -455,7 +460,7 @@ def run_page(c, s):
     # ---- the review round (Nov 13) ----
     # the bar keeps its shape: each button's value has the room of its longest word, so picking another clip, or
     # choosing from a menu, never moves a button; and Undo and Redo are never parted
-    tm.seed(s, zooms=[{"a": 3, "b": 5, "kind": "zoom"}], speeds=[{"a": 3, "b": 5, "v": 1.5}])
+    seed(zooms=[{"a": 3, "b": 5, "kind": "zoom"}], speeds=[{"a": 3, "b": 5, "v": 1.5}])
     SHAPE = ("(function(){ var row = document.querySelector('#tl .tl-row').getBoundingClientRect().top, b = function(id){ var r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top - row), Math.round(r.width)]; };"
              " return {speed: b('tlSpeedBtn'), zoom: b('tlZoomBtn'), undo: b('tlUndo'), redo: b('tlRedo'), scale: b('tlScale'), dock: document.getElementById('dock').offsetHeight,"
              " words: [document.querySelector('#tlSpeedBtn .val').textContent, document.querySelector('#tlZoomBtn .val').textContent],"
@@ -757,7 +762,7 @@ def run_page(c, s):
     case("...and the preview really draws it: on the Strong, Quick slow zoom the picture's scale at five moments is the engine's value for that moment, growing, never a straight line",
          all(abs(sc - eng.zoom_value(zq, tt, max(0.1, span))) < 1e-5 for sc, tt, span in seen) and all(a[0] < b[0] for a, b in zip(seen, seen[1:]))
          and 1.0 <= seen[0][0] < seen[-1][0] <= 1.2, seen)
-    tm.seed(s, zooms=[{"a": 3, "b": 5, "kind": "punch", "pace": "push", "amount": "strong"}])
+    seed(zooms=[{"a": 3, "b": 5, "kind": "punch", "pace": "push", "amount": "strong"}])
     c.open("about:blank")
     c.open(s.url("/talking.html" + s.q(KIT)))
     c.wait_for("window.Talk && window.Talk.loaded && document.querySelectorAll('#tlClips .tl-clip').length > 0", 15)

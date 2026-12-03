@@ -70,6 +70,10 @@ ASK_CSS = r"""
 #ideas.noideas{background:none;box-shadow:none;clip-path:none;padding:0;margin-left:0;margin-right:0;width:auto;margin-top:1.4rem}
 #ideas.noideas .mkbox{margin:0}
 #ideas [hidden],#ideasFixed [hidden]{display:none!important}
+/* ours (v38 fix): a Copy that didn't work shows the line selected, with how to copy it by hand; the quiet line when the
+   ideas can't be read */
+.byhand{font-size:13px;color:#55545A;margin:4px 0 8px}.byhand code{background:#fff;padding:2px 6px;user-select:all}
+#ideas .ic-unread{font-size:14px;color:#55545A;margin:1.6rem 0 1rem}
 """
 
 IDC_CSS = r"""
@@ -150,10 +154,28 @@ KIT_JS = r"""
   const SHOW = 6;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const ph = (n, z) => '/kit-photo?kit=' + encodeURIComponent(KIT) + '&n=' + n + '&size=' + (z || 's');
+  // (v38 fix) ' ( ) encoded too, so a shoot with an apostrophe still shows its pictures inside url('...')
+  const enc = s => encodeURIComponent(s).replace(/['()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  const ph = (n, z) => '/kit-photo?kit=' + enc(KIT) + '&n=' + n + '&size=' + (z || 's');
   const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
   const dayw = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}).replace(',', ''); };
   function toast(s){ const t = $('ideaToast'); t.textContent = s; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 2600); }
+  // (v38 fix) the Assistant's copy order: a selected hidden box and execCommand('copy') first (the app's pane honors it),
+  // then the clipboard, waited for. True only when the line really went in.
+  async function copyText(s){
+    let ok = false;
+    try { const a = document.createElement('textarea'); a.value = s; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.focus(); a.select(); ok = document.execCommand('copy'); a.remove(); } catch (e) { ok = false; }
+    if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(s); ok = true; } catch (e) { ok = false; } }
+    return ok;
+  }
+  // ours (v38 fix): the copy didn't work: the line shown selected, and how to copy it by hand
+  function byHand(btn, line, code){
+    const box = btn.closest('.copyline') || btn;
+    let m = box.nextElementSibling; if (!m || !m.classList.contains('byhand')) { m = document.createElement('p'); m.className = 'byhand'; box.after(m); }
+    m.innerHTML = (code ? '' : `<code>${esc(line)}</code> `) + esc(W.copy_by_hand);
+    const t = code || m.querySelector('code');
+    try { const r = document.createRange(); r.selectNodeContents(t); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
+  }
   async function post(body){
     if (!live) return null;
     try { const r = await fetch('/ideas', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({kit: KIT}, body))});
@@ -202,7 +224,8 @@ KIT_JS = r"""
     const tr = $('icTr');
     if (S.making_trends) { tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span><span class="mkspin" aria-hidden="true"></span><span class="ic-fl">${esc(W.making_trends)}</span>`; return; }
     if (!S.trends.length) { tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span><span class="ic-fl">${esc(W.tr_none_short)}</span><button class="ic-tsee" type="button" id="trCopy">${esc(W.tr_copy)}</button>`;
-      $('trCopy').onclick = async () => { try { navigator.clipboard.writeText(W.trend_line); } catch (e) {} $('trCopy').textContent = W.copied; S.making_trends = true; drawAll(); post({action: 'asked', what: 'trends'}); };
+      $('trCopy').onclick = async () => { const b = $('trCopy'); if (!(await copyText(W.trend_line))) { byHand(b, W.trend_line); return; }
+        b.textContent = W.copied; S.making_trends = true; drawAll(); post({action: 'asked', what: 'trends'}); };
       return; }
     tr.innerHTML = `<span class="ic-tl">${esc(W.tr_h)}</span>` + S.trends.map(t => `<span class="ic-tp${t.picked ? ' ic-picked' : ''}"><b>${esc(t.title)}</b><small>${esc(trendSmall(t))}</small></span>`).join('')
       + `<a class="ic-tsee" href="#trFull" id="trSee">${esc($('trFull').hidden ? W.tr_see : W.tr_hide)}</a>`;
@@ -234,6 +257,9 @@ KIT_JS = r"""
   }
   function drawAll(){
     const n = ideasOnly().length;
+    // (v38 fix) the ideas couldn't be read just now: one quiet line, never "no ideas yet"
+    $('icUnread').hidden = !S.unreadable;
+    if (S.unreadable === 'ideas') { $('idc').hidden = true; $('askIdeas').hidden = true; $('mkIdeas').hidden = true; bar(); return; }
     // before there are ideas: the slim card (or the "being made" sign); with ideas: the list
     $('idc').hidden = !n;
     $('askIdeas').hidden = !!n || !!S.making_ideas;
@@ -255,6 +281,10 @@ KIT_JS = r"""
     $('ask').classList.add('show');
   };
   $('ask').onclick = e => { if (e.target.id === 'ask') $('ask').classList.remove('show'); };
+  // (v38 fix) Escape closes the question, and the pop-up (as "I'll create the posts myself")
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return;
+    if (!$('kp').hidden) kpMine();
+    if ($('ask').classList.contains('show')) $('ask').classList.remove('show'); });
   document.querySelectorAll('#ask .opt').forEach(b => b.onclick = async () => {
     document.querySelectorAll('#ask .opt').forEach(x => x.disabled = true);
     const j = await post({action: 'place', how: b.dataset.w});
@@ -262,24 +292,31 @@ KIT_JS = r"""
     if (j && j.go) { location.href = j.go; return; }
     $('ask').classList.remove('show');
   });
-  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { navigator.clipboard.writeText($(b.dataset.copy).textContent); } catch (_) {} b.textContent = W.copied; setTimeout(() => b.textContent = W.copy, 1800);
+  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async e => { e.stopPropagation(); const code = $(b.dataset.copy);
+    if (!(await copyText(code.textContent))) { byHand(b, code.textContent, code); return; }
+    b.textContent = W.copied; setTimeout(() => b.textContent = W.copy, 1800);
     const what = b.dataset.copy.startsWith('tr') ? 'trends' : 'ideas';
     if (what === 'ideas') S.making_ideas = true; else S.making_trends = true; drawAll();
     post({action: 'asked', what}); });
   // the pop-up right after the post kit is made (once per kit; Nicole, Dec 3); ?ask=ideas shows it on any kit (to look at it)
   const kp = $('kp');
   if (live && (S.popup || new URLSearchParams(location.search).get('ask') === 'ideas')) setTimeout(() => { kp.hidden = false; }, 400);
-  $('kpCp').onclick = async () => { try { navigator.clipboard.writeText($('kpLine').textContent); } catch (e) {}
+  $('kpCp').onclick = async () => { const code = $('kpLine');
+    if (!(await copyText(code.textContent))) { byHand($('kpCp'), code.textContent, code); return; }
     $('kpCp').textContent = W.copied; $('kpSaid').textContent = W.kp_said;
     S.making_ideas = true; drawAll(); post({action: 'popup', how: 'copy'});
     setTimeout(() => { kp.hidden = true; }, 1800); };
-  $('kpMine').onclick = () => { kp.hidden = true; post({action: 'popup', how: 'mine'}); };
+  // (v38 fix) "I'll create the posts myself", and the same for a press outside the pop-up or Escape
+  function kpMine(){ if (kp.hidden) return; kp.hidden = true; post({action: 'popup', how: 'mine'}); }
+  $('kpMine').onclick = kpMine;
+  kp.addEventListener('click', e => { if (e.target === kp) kpMine(); });
   drawAll();
   // ideas Claude saves, trends it finds and drafts it makes show up by themselves while the page is open
   if (live) setInterval(async () => {
     if (document.hidden) return;
-    try { const r = await fetch('/ideas-state?kit=' + encodeURIComponent(KIT), {cache: 'no-store'}); if (!r.ok) return;
-          const j = await r.json(); if (j && j.stamp && j.stamp !== S.stamp) { S = j; drawAll(); } } catch (e) {}
+    try { const r = await fetch('/ideas-state?kit=' + encodeURIComponent(KIT), {cache: 'no-store'});
+          const j = await r.json().catch(() => null); if (!r.ok && !(j && j.unreadable)) return;      // (v38 fix) 503: can't be read just now
+          if (j && j.stamp && j.stamp !== S.stamp) { S = j; drawAll(); } } catch (e) {}
   }, 4000);
 })();
 """
@@ -305,6 +342,7 @@ def kit_section(kit):
     e = html.escape
     short = st["short"]
     html_ = ("<section id='ideas'><div id='ideasRoot'>"
+             f"<p class='ic-unread' id='icUnread' hidden>{e(w['unread'])}</p>"     # ours (v38 fix)
              # with ideas: her condensed list (Dec 3)
              "<div class='idc' id='idc' hidden><div class='ic-hd'><div>"
              f"<p class='ic-ak'>{e(w['ak_eyebrow'])}</p><h2 id='icH'></h2><p class='ic-sub' id='icSub'></p></div>"
@@ -356,7 +394,9 @@ CAL_WORDS = {
     "s_idea": "Not made yet", "s_draft": "Draft", "s_ready": "Ready", "s_posted": "Posted",
     "today": "Today", "earlier": "‹ Earlier", "later": "Later ›", "this_week": "This week",
     "say": "Drag any post to another day. Tap a post to open it and make it.",
-    "handle": "yourstudio",
+    "handle": "Your grid",      # ours (v38 fix): when neither their grid nor their Brand Homebase gives a name
+    "unread": "Your calendar couldn't be read just now. Try again in a moment.",   # ours (v38 fix)
+    "copy_by_hand": "Press Command-C (Ctrl-C on a PC) to copy it.",   # ours (v38 fix)
     "gnote": "The newest post sits top left, like your Instagram. Hazy ones aren't made yet. Stories don't show on your grid.",
     "make_now": "Make it now",
     "move_day": "Move to another day",
@@ -491,6 +531,20 @@ CAL_JS = r"""
   const prev = {};
   C.posts.forEach(p => prev[p.id] = p.stage + '|' + p.words);
   function toast(s){ const t = $('toast'); t.textContent = s; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 2600); }
+  // (v38 fix) the Assistant's copy order (execCommand first, then the clipboard, waited for); true only when it worked
+  async function copyText(s){
+    let ok = false;
+    try { const a = document.createElement('textarea'); a.value = s; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.focus(); a.select(); ok = document.execCommand('copy'); a.remove(); } catch (e) { ok = false; }
+    if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(s); ok = true; } catch (e) { ok = false; } }
+    return ok;
+  }
+  // ours (v38 fix): the copy didn't work: the line shown selected, and how to copy it by hand
+  function byHand(btn, code){
+    const box = btn.closest('.copyline') || btn;
+    let m = box.nextElementSibling; if (!m || !m.classList.contains('byhand')) { m = document.createElement('p'); m.className = 'byhand'; box.after(m); }
+    m.textContent = W.copy_by_hand;
+    try { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
+  }
   async function send(body){
     if (!live) return null;
     try { const r = await fetch('/ideas', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
@@ -524,11 +578,16 @@ CAL_JS = r"""
         const past = k < today && (p.stage === 'idea' || p.stage === 'draft');
         const c = document.createElement('div'); c.className = 'post t-' + typeOf(p) + (p.group === 'trend' ? ' new tr' : ' new') + ' s-' + p.stage + (p.flash ? ' flash' : '') + (p.pop ? ' pop' : '');
         c.dataset.id = p.id; c.dataset.move = p.stage === 'posted' ? '' : '1'; p.flash = false; p.pop = false;
+        // (v38 fix) reachable by keyboard: a link, Enter opens it
+        c.setAttribute('role', 'link'); c.tabIndex = 0; c.setAttribute('aria-label', p.title + ', ' + DAYNAME(p.date) + ', ' + p.words);
+        c.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === c) location.href = p.open; });
         const ph = (p.film || !p.thumb) ? '<div class="ph fi"></div>' : `<div class="ph" style="background-image:url('${esc(p.thumb)}')"></div>`;
         if (p.making) c.classList.add('making');
         const st = p.making ? `<span class="mkspin" aria-hidden="true"></span>${esc(W.making_draft)}` : esc(past ? W.move_day : p.words);
         c.innerHTML = ph + `<div class="pt"><span class="ty">${esc(p.short)}</span><b>${esc(p.title)}</b><span class="st">${st}</span></div>`
           + `<button class="pk" type="button" title="${esc(p.stage === 'posted' ? W.pk_off : W.pk_on)}">✓</button>`;
+        // (v38 fix) the posted ✓ also works from a click the pointer didn't make (the keyboard, a screen reader)
+        c.querySelector('.pk').addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (D.pkAt || 0) > 800) togglePosted(p); });
         c.addEventListener('dragstart', e => e.preventDefault());
         c.addEventListener('pointerdown', e => { if (e.button !== 0) return; D.p = p; D.el = c; D.sx = e.clientX; D.sy = e.clientY;
           const r = c.getBoundingClientRect(); D.ox = e.clientX - r.left; D.oy = e.clientY - r.top; D.on = false; D.pk = !!e.target.closest('.pk');
@@ -553,9 +612,7 @@ CAL_JS = r"""
   document.addEventListener('pointerup', async e => { const p = D.p; if (!p) return; const was = D.on, pk = D.pk, el = D.el; D.p = null;
     if (D.lift) { D.lift.remove(); D.lift = null; } if (el) el.style.opacity = ''; overDay(null);
     if (!was) {
-      if (pk && (p.stage === 'ready' || p.stage === 'posted')) { const on = p.stage !== 'posted'; const j = await send({action: on ? 'posted' : 'unposted', id: p.id});
-        if (j) { mark(j.cal); C = Object.assign(j.cal, {first: C.first, waiting: C.waiting}); const q = C.posts.find(x => x.id === p.id); if (q && on) q.pop = true; drawAll(); refresh(true); if (on) toast(W.posted_toast); }
-        return; }
+      if (pk && (p.stage === 'ready' || p.stage === 'posted')) { D.pkAt = Date.now(); await togglePosted(p); return; }
       if (p.stage === 'idea' && el) { el.classList.add('making'); const st = el.querySelector('.st'); if (st) st.innerHTML = `<span class="mkspin" aria-hidden="true"></span>${esc(W.making_one)}`; }
       location.href = p.open; return; }
     const d = dayUnder(e.clientX, e.clientY);
@@ -563,6 +620,11 @@ CAL_JS = r"""
     p.date = d.dataset.k; drawAll();
     const j = await send({action: 'move', id: p.id, day: d.dataset.k}); if (j) toast(fmt(W.moved, {day: DAYNAME(d.dataset.k)})); refresh(true); });
   document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.el) D.el.style.opacity = ''; D.p = null; overDay(null); });
+  async function togglePosted(p){
+    if (p.stage !== 'ready' && p.stage !== 'posted') return;
+    const on = p.stage !== 'posted'; const j = await send({action: on ? 'posted' : 'unposted', id: p.id});
+    if (j) { mark(j.cal); C = Object.assign(j.cal, {first: C.first, waiting: C.waiting}); const q = C.posts.find(x => x.id === p.id); if (q && on) q.pop = true; drawAll(); refresh(true); if (on) toast(W.posted_toast); }
+  }
   // her grid: the plan as the feed, newest top left; hazy ideas faded, drafts a little faded, posted with a check; no stories
   function drawGrid(){
     const g = $('igg'); if (!g) return;
@@ -579,7 +641,8 @@ CAL_JS = r"""
       ? `<div class="making-line"><span class="mkspin" aria-hidden="true"></span><span>${esc(fmt(W.making_line, {done: x.done, total: x.total}))}</span></div>`
       : `<div class="making-line quiet"><span>${esc(W.stalled_line)}</span><div class="copyline"><code>${esc(fmt(W.copy_line, {short: String(x.shoot)}))}</code><button class="btn" type="button" data-again="${esc(x.kit)}">${esc(W.copy)}</button></div></div>`).join('');
     el.querySelectorAll('[data-again]').forEach(b => b.onclick = async () => {
-      try { navigator.clipboard.writeText(b.previousElementSibling.textContent); } catch (e) {} b.textContent = W.copied;
+      if (!(await copyText(b.previousElementSibling.textContent))) { byHand(b, b.previousElementSibling); return; }
+      b.textContent = W.copied;
       await send({action: 'asked', what: 'drafts', kit: b.dataset.again}); refresh(true); });
   }
   function nudge(){
@@ -624,7 +687,7 @@ CAL_JS = r"""
         <div class="copyline"><code id="cl">${esc(line)}</code><button class="btn" id="cp" type="button">${esc(W.copy)}</button></div>
         <p class="small2">${esc(W.copy_keep)}</p>
         <button class="btn ghost" id="dDone" type="button" style="width:100%;margin-top:6px">${esc(W.done)}</button>`;
-      $('cp').onclick = async () => { try { navigator.clipboard.writeText(line); } catch (e) {} $('cp').textContent = W.copied;
+      $('cp').onclick = async () => { if (!(await copyText(line))) { byHand($('cp'), $('cl')); return; } $('cp').textContent = W.copied;
         await send({action: 'asked', what: 'drafts', kit: pk}); refresh(true); };
       $('dDone').onclick = () => $('dask').classList.remove('show');
     };
@@ -655,7 +718,8 @@ GRID_JS = r"""
   function calGrid(){
     const g = $('grid'); if (!g) return;
     g.querySelectorAll('.tile.cal').forEach(t => t.remove());
-    const posts = C.posts.filter(p => p.idea && p.group !== 'stories').sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    // (v38 fix) a calendar post whose reel is in the queue (p.queue) is drawn by the page already: never twice
+    const posts = C.posts.filter(p => p.idea && !p.queue && p.group !== 'stories').sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
     const kw = p => p.group === 'carousel' ? '&#10697;&#xFE0E; Carousel' : '&#9654;&#xFE0E; ' + (p.group === 'trend' ? 'Trend' : 'Reel');
     const mk = p => { const t = document.createElement('div'); t.className = 'tile cal s-' + p.stage; t.dataset.cal = p.id; t.title = p.title;
       t.innerHTML = ((p.film || !p.thumb) ? '<div class="fi"></div>' : `<img src="${esc(p.thumb)}" alt="">`) + `<span class="k">${kw(p)}</span><span class="cst">${esc(p.title)}</span><span class="d">${esc(pday(p.date).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}))} · ${esc(p.words)}</span>`;
@@ -693,7 +757,9 @@ CAL_PAGE_CSS = r"""
 .cnav button{border:1.5px solid var(--ink);background:transparent;padding:7px 12px;font:700 13px var(--sans);cursor:pointer;color:var(--ink)}
 .lcard small.sh{display:block;font-size:11.5px;color:var(--ink-2);margin-top:1px}
 .day.over{background:#fff}
-.post[data-move='1']{touch-action:none;user-select:none}
+.post[data-move='1']{touch-action:pan-y;user-select:none}   /* (v38 fix) a vertical swipe that starts on a post still scrolls */
+.post:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.byhand{font-size:13px;color:var(--ink-2);margin:4px 0 8px}
 .crumb a{color:var(--ink);font-weight:700}
 .ask{z-index:50}.toast{z-index:60}
 
@@ -744,13 +810,38 @@ def calendar_page_html():
             "<div id='making'></div><div class='nudge' id='nudge'></div>"
             "<div id='calview'><div class='calwrap'><div class='mtitle' id='mtitle'></div><div class='month' id='month'></div></div>"
             f"<p class='why'>{e(w['say'])}</p><p class='why' id='cempty' hidden>{e(w['empty'])}</p></div>"  # pc-ok: a word named say, not the Mac speaking
-            f"<div class='gridview' id='gridview'><div class='ig'><div class='ighead'><i></i><b>{e(st.get('handle') or w['handle'])}</b></div><div class='igg' id='igg'></div>"
+            f"<div class='gridview' id='gridview'><div class='ig'><div class='ighead'><i></i><b>{e(st.get('handle') or _their_name() or w['handle'])}</b></div><div class='igg' id='igg'></div>"
             f"<p class='gnote'>{e(w['gnote'])}</p></div></div>"
             f"<div class='more' id='more'></div><p class='why'><a href='/posting.html' style='color:var(--ink)'>{e(w['queue_link'])}</a></p>"
             "</section></div>"
             "<div class='ask' id='dask'><div class='box' id='dbox'></div></div><div class='toast' id='toast'></div>"
             f"<script type='application/json' id='cal-data'>{_json_script(st)}</script>"
             f"<script type='application/json' id='cal-words'>{_json_script(w)}</script><script>{CAL_JS}</script></body></html>")
+
+
+def _their_name():
+    """(v38 fix) the name over the Grid tab when their grid hasn't been read: their handle, else their name, from their
+    Brand Homebase (wrapped.py reads it the same way). None when neither is known."""
+    try:
+        import wrapped
+        me, handle = wrapped._who()
+        return (handle or me or "").strip() or None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def calendar_unreadable_html():
+    """ours (v38 fix): GET /calendar when calendar.json can't be read: a plain page saying so, never raw JSON."""
+    import brand
+    import look
+    w = CAL_WORDS
+    e = html.escape
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(brand.title('Posting calendar'))}</title><style>{look.font_css()}"
+            "body{margin:0;background:#EDEAE4;color:#16161A;font:16px/1.5 var(--sans,sans-serif)}"
+            ".wrap{max-width:640px;margin:0 auto;padding:40px 16px}a{color:#16161A;font-weight:700}</style></head><body><div class='wrap'>"
+            f"<p><a href='/home'>{e(w['home_back'])}</a></p><h1 style='font-size:26px;margin:16px 0 8px'>{e(w['title_a'])} {e(w['title_b'])}</h1>"
+            f"<p>{e(w['unread'])}</p></div></body></html>")
 
 
 def queue_parts():

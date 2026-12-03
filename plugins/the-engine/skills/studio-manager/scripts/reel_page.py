@@ -4383,7 +4383,24 @@ def project_name(kit):
         name = next((v["name"] for v in vs if v["id"] == cur), "") or REEL_FIRST
     except (Exception, SystemExit):  # noqa: BLE001
         name = REEL_FIRST
-    return f"{look.kit_shown(kit.name)} \u00b7 {name}"
+    base = f"{look.kit_shown(kit.name)} \u00b7 {name}"
+    # (v38 fix) a name CapCut already has (or one this shoot already made) becomes "<shoot> \u00b7 <reel> (2)", never
+    # capcut.folder_name's "<shoot> \u00b7 <reel> 2", which reads as "Reel 1 2". Only reads.
+    try:
+        taken = {str(p).casefold() for p in made_projects(load(kit), kit_mod.load_rec(kit)).values() if isinstance(p, str)}
+    except (Exception, SystemExit):  # noqa: BLE001
+        taken = set()
+    try:
+        store = _reel_module("capcut").default_store()
+        if store.is_dir():
+            taken |= {f.name.casefold() for f in store.iterdir()}
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    cand, n = base, 2
+    while cand.casefold() in taken and n < 100:
+        cand = f"{base} ({n})"
+        n += 1
+    return cand
 
 
 def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):

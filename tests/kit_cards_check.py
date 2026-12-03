@@ -160,7 +160,8 @@ def page(s, name=KIT):
 
 
 def card(text, piece):
-    m = re.search(r"<a class='piece' data-piece='%s' href='([^']*)'>(.*?)</a><(?:a class='piece'|/div><div class='also')" % piece, text, re.S)
+    # v38 section 16: the ideas for this shoot (<section id='ideas'>) come right after the cards, before the rest of the page
+    m = re.search(r"<a class='piece' data-piece='%s' href='([^']*)'>(.*?)</a><(?:a class='piece'|/div>(?:<section id='ideas'>|<div class='also'))" % piece, text, re.S)
     return (html.unescape(m.group(1)), m.group(2)) if m else ("", "")
 
 

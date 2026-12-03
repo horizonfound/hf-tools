@@ -2128,7 +2128,8 @@ def check_v30_finish():
          "+ A new shoot" in pc and "no face finder" in pc and '`python3 <scripts>/new_shoot.py make "<folder>"`' in pc)
     case("where-things-live counts three small files of the home page's own (the hello's is the third)",
          "keeps three small files of its own" in where and "two small files" not in where and "home-hello.json" in where)
-    case("hello.md no longer says the three cards sit side by side", "three light cards side by side" not in hello and "stacked on the right" in hello)
+    # v38 (Nicole, Dec 2): Back up a card and My editing queue are stacked on the LEFT now, My posting queue on the right
+    case("hello.md no longer says the three cards sit side by side", "three light cards side by side" not in hello and "stacked on the left" in hello)
     told = {n: read(SM / "parts" / n) for n in ("backup.md", "after-the-report.md")}
     told["the reel skill"] = read(SKILLS / "assistant-make-a-reel" / "SKILL.md")
     told["first_look.py"] = read(SCRIPTS / "first_look.py")

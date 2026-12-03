@@ -21,13 +21,14 @@ What it holds:
   new photos    on the server: a photo dropped into the Photos folder is numbered on the page's own poll, every
                 other photo keeping its number, a photo gone keeping its number unused; + Add photos opens the
                 folder and says her words
-  the songs     the drop-down's names, Listen (GET /reel-song answers 206 to a Range, 404 to an unknown id, 403
+  the songs     (v37: Remove takes a song off the list only, with Undo; nothing goes to the Trash)
+                the drop-down's names, Listen (GET /reel-song answers 206 to a Range, 404 to an unknown id, 403
                 to another website), and the Remove button wired to POST /reel-song-remove
   the queue     GET /reel-state carries each reel's place in the posting queue; the add posts the version; a
                 second press says her "already" line; two reels are two pieces
   the page      in a hidden Chrome: her steps renumbered per kind, the switch under Your reels landing on the
                 other reel's own kind, + Add photos, "N new photos in." with Show my new photos, the song
-                drop-down with Listen and the two taps of Remove, the queue button and its lines, a phone's width
+                drop-down with Listen and Remove (one tap, with Undo, v37), the queue button and its lines, a phone's width
 
 Nothing here touches the real ~/.studio, a real kit, CapCut, the real Trash or a visible window: a scratch home
 and pretend kits. Python 3.9, standard library only.
@@ -426,8 +427,10 @@ def run_songs(s):
         case("her drop-down's words, both ways: Choose a song…, (screen recording), No song, Listen, Stop, Your song",
              all(x in text for x in (rp.WORDS["song_choose"], rp.WORDS["song_rec_tag"], rp.WORDS["song_none"], "▶ Listen", "❚❚ Stop", 'aria-label="Your song"'))
              and rp.WORDS["listen"] == "▶ Listen" and rp.WORDS["stop"] == "❚❚ Stop" and rp.WORDS["song_aria"] == "Your song")
-        case("her markup for it: the select, Listen, Remove this song and the player, in her order, the old rows gone",
+        # v37: Trim and Rename sit between Listen and Remove this song; Remove now takes a song off the list only
+        case("her markup for it: the select, Listen, Trim (v37), Rename (v37), Remove this song and the player, in her order, the old rows gone",
              re.search(r"<div class='songpick' id='songPick'><select id='songSel' aria-label='Your song'></select><button class='btn small' id='songPlay' type='button' hidden>▶ Listen</button>"
+                       r"<button class='btn small' id='songTrim' type='button' hidden>[^<]+</button><button class='linkbtn' id='songRen' type='button' hidden>[^<]+</button>"
                        r"<button class='linkbtn' id='songRm' type='button' hidden title='Take this song off the list'>Remove this song</button><audio id='songAudio' preload='none'></audio></div>", rp.page_html(KIT, "x", True, "photos"))
              and "id='songs'" not in rp.page_html(KIT, "x", True, "photos"))
     kit = "2026-10-06 Songs"
@@ -448,16 +451,22 @@ def run_songs(s):
     case("403 for another website, 404 for a shoot named by a path", s.http("GET", "/reel-song" + q + "&id=" + songs["Beat one"]["id"], headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
          and s.http("GET", "/reel-song?kit=" + quote(str(s.kit(kit)), safe="") + "&id=" + songs["Beat one"]["id"])[0] == 404)
     case("no song was written or changed by listening", sorted(os.listdir(music)) == ["Beat one.wav", "Rec sound.m4a", "Rec.mov"])
-    # the page's Remove posts {kit, song} to Lane E's route: through it once, into the tests' own Trash folder
+    # v37 (Nicole, Dec 2: "Removing the song shouldn't move it to the trash. It should just remove it from the drop-down
+    # list"): the page's Remove posts {kit, song}; the song is taken off this kit's list, nothing is moved
     code, j = save(s, kit, {"song": songs["Beat one"]["id"]})
     case("(set up: Beat one picked for the reel)", code == 200, j)
     code, j, _, _ = s.http("POST", "/reel-song-remove", {"kit": kit, "song": songs["Beat one"]["id"]})
-    case("Remove this song, by request as the page sends it: the song is in the (tests') Trash, her line, the list without it, the pick cleared",
-         code == 200 and j.get("ok") and j.get("words") == her("song_trashed") and [x["name"] for x in j.get("songs", [])] == ["Rec"] and j.get("cleared") is True
-         and not (music / "Beat one.wav").exists() and (Path(s.env["STUDIO_TRASH_FOR_TESTS"]) / "Beat one.wav").exists()
+    trash = Path(s.env["STUDIO_TRASH_FOR_TESTS"])
+    case("v37: Remove this song, by request as the page sends it: taken off the list only (the song still in the Music folder, nothing in the Trash), the line says so, the pick cleared",
+         code == 200 and j.get("ok") and j.get("words") == rp.OUR_WORDS["song_off"] and [x["name"] for x in j.get("songs", [])] == ["Rec"] and j.get("cleared") is True
+         and j.get("song") == songs["Beat one"]["id"] and (music / "Beat one.wav").exists() and not (trash / "Beat one.wav").exists()
          and (reel_rec(s, kit) or {}).get("saved", {}).get("song") is None, (code, j))
     case("the state says it: no song picked, one song left", reel_state(s, kit)["saved"]["song"] is None and [x["name"] for x in reel_state(s, kit)["songs"]] == ["Rec"])
     case("reel_page.py show lists the songs with their ids", "Songs in the shoot: Rec (a screen recording, Music, id %s)" % songs["Rec"]["id"] in run(s, "reel_page.py", "show", kit)[1])
+    code, j, _, _ = s.http("POST", "/reel-song-list", {"kit": kit, "song": songs["Beat one"]["id"], "show": True})
+    case("v37: its Undo (POST /reel-song-list show) puts it back on the list, and the file never moved",
+         code == 200 and j.get("ok") and j.get("words") == rp.OUR_WORDS["song_back"] and {x["name"] for x in j.get("songs", [])} == {"Beat one", "Rec"}
+         and sorted(os.listdir(music)) == ["Beat one.wav", "Rec sound.m4a", "Rec.mov"], (code, j))
 
 
 def run_songs_page(c, s):
@@ -507,22 +516,25 @@ def run_songs_page(c, s):
     else:
         c.click("#songPlay")
         case("Stop stops it and says ▶ Listen again", c.js("document.getElementById('songAudio').paused && document.getElementById('songPlay').textContent === '▶ Listen'"))
-    # Remove this song: two taps (hers), the first alone goes back after a moment
+    # v37: Remove this song is one tap and only takes it off the list, with Undo beside the line that says so
+    trash = Path(s.env["STUDIO_TRASH_FOR_TESTS"])
     c.click("#songRm")
-    case("the first tap only asks: Move it to the Trash?", c.text("#songRm") == "Move it to the Trash?" and c.js("document.getElementById('songRm').classList.contains('sure')"))
-    c.wait_for("document.getElementById('songRm').textContent === 'Remove this song'", 6)
-    case("...and left alone it goes back to Remove this song (hers: 4 s), with the song still there", (music / "Beat one.wav").exists())
-    c.click("#songRm")
-    c.click("#songRm")
-    c.wait_for("document.getElementById('waiting').textContent === %s" % json.dumps(her("song_trashed")), 10)
-    case("the second tap moves it: her line on the page, the song out of the drop-down, Choose a song… back, Listen and Remove hidden",
-         c.text("#waiting") == her("song_trashed") and "Beat one" not in c.js("Array.from(document.getElementById('songSel').options).map(function(o){ return o.textContent; }).join('|')")
-         and c.js("document.getElementById('songSel').options[0].value === '__'") and c.js("document.getElementById('songPlay').hidden && document.getElementById('songRm').hidden"))
-    case("the song is in the (tests') Trash, not deleted, and the reel's pick is cleared", not (music / "Beat one.wav").exists() and (Path(s.env["STUDIO_TRASH_FOR_TESTS"]) / "Beat one.wav").exists()
-         and (reel_rec(s, kit) or {}).get("saved", {}).get("song") is None)
+    c.wait_for("document.getElementById('waiting').textContent.indexOf(%s) === 0" % json.dumps(rp.OUR_WORDS["song_off"]), 10)
+    case("v37: one tap takes it off the list: the line says the song is still in the Music folder, with Undo; out of the drop-down, Choose a song… back, Listen and Remove hidden",
+         c.text("#waiting").startswith(rp.OUR_WORDS["song_off"]) and c.text("#songUndo") == rp.WORDS["song_undo"]
+         and "Beat one" not in c.js("Array.from(document.getElementById('songSel').options).map(function(o){ return o.textContent; }).join('|')")
+         and c.js("document.getElementById('songSel').options[0].value === '__'") and c.js("document.getElementById('songPlay').hidden && document.getElementById('songRm').hidden"), c.text("#waiting"))
+    case("...nothing moved: the song is still in the Music folder, nothing in the (tests') Trash, and the reel's pick is cleared",
+         (music / "Beat one.wav").exists() and not (trash / "Beat one.wav").exists() and (reel_rec(s, kit) or {}).get("saved", {}).get("song") is None)
     c.js("window.Reel.followNow()")
     time.sleep(1.0)
     case("the page carries on in step with the Assistant's record (no 'changed somewhere else' line)", c.text("#notice") == "" and "no song picked yet" in c.text("#sum"), (c.text("#notice"), c.text("#sum")))
+    c.click("#songUndo")
+    c.wait_for("document.getElementById('waiting').textContent === %s" % json.dumps(rp.OUR_WORDS["song_back"]), 10)
+    chrome_drive.wait_until(lambda: ((reel_rec(s, kit) or {}).get("saved") or {}).get("song") == songs["Beat one"]["id"], 8, what="the song picked again")
+    case("v37: Undo puts it back on the list and picks it again",
+         "Beat one" in c.js("Array.from(document.getElementById('songSel').options).map(function(o){ return o.textContent; }).join('|')")
+         and c.js("document.getElementById('songSel').value") == songs["Beat one"]["id"], c.text("#waiting"))
     case("no fault on the page", not c.page_errors(), c.page_errors()[:3])
 
 

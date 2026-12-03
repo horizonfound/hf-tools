@@ -1740,7 +1740,7 @@ def page_html(query="", start=False):
     big = (f"<section id='s3'><h1 class='big'>{W('s3_n')}</h1><p class='sub'>{e(W('s3_p'))}</p>"
            f"<div class='tiles' id='tiles'>{tiles}</div></section>")
     # v38 (Nicole, Dec 2): the way the work goes, left to right: Back up a card and My editing queue stacked on the
-    # left, My posting queue (with the last three posts of their grid) on the right. "Back up a card, edit, and then
+    # left, My posting queue (with the last six posts of their grid) on the right. "Back up a card, edit, and then
     # post." (Before v38 the posting queue was on the left.)
     grid = f.get("grid") or []
     stack = ("<div class='stack' id='stack'>" + "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])

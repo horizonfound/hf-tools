@@ -572,8 +572,8 @@ def run_made(s):
     case("several reels: the reel made from Reel 2 is noted as Reel 2's (hers: made entries carry the version)",
          code == 200 and job.get("state") == "done" and [m.get("version") for m in rec["made"]] == [None, "v2"] and rp.made_for(rec["made"][0]) == "v1", (job, rec.get("made")))
     names = sorted(p.name for p in store.iterdir() if p.is_dir())
-    case("in CapCut the projects are named for the shoot, the second \"... reel 2\", whichever reel it came from",
-         names == ["2026-09-26 Made reel", "2026-09-26 Made reel 2"], names)
+    case("in CapCut the projects are named \"<shoot> · <reel>\" (v38, Nicole Dec 3: the shoot as shown, then the reel it came from)",
+         names == ["Made · Reel 1", "Made · Reel 2"], names)
     case("the job says which reel it is for, so the reel is made from that reel's clips also if they open another meanwhile",
          json.loads((k / ".kit" / "reel-job.json").read_text(encoding="utf-8"))["ask"].get("reel") == "v2")
     made = rec["made"]
@@ -582,7 +582,7 @@ def run_made(s):
          and rp.mix_number(made[:1], "1,2,3,4", "beat", None, "v2") == 0 and rp.mix_number(made, "1,2,3,4", "calm", None, "v2") == 0, made)
     code, out = run(s, "reel_page.py", "show", kit, "--reel", "Reel 1")
     code2, out2 = run(s, "reel_page.py", "show", kit)
-    case("reel_page.py show counts each reel's own makes", "the newest \"2026-09-26 Made reel\"" in out and "the newest \"2026-09-26 Made reel 2\"" in out2, (out[-200:], out2[-200:]))
+    case("reel_page.py show counts each reel's own makes (v38: by their \"<shoot> · <reel>\" names)", "the newest \"Made · Reel 1\"" in out and "the newest \"Made · Reel 2\"" in out2, (out[-200:], out2[-200:]))
 
 
 # ---------- the talking reel, by request ----------

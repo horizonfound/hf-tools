@@ -50,6 +50,7 @@ Records (<kit> a shoot's folder in Your Content; <studio> is STUDIO_HOME, ~/.stu
 """
 import argparse
 import copy
+import hashlib
 import html
 import json
 import math
@@ -141,7 +142,9 @@ WORDS = {
     "kp_ok": "\u2713 {short}'s post kit is ready",
     "kp_h_a": "Want ideas for what to", "kp_h_b": "post from this shoot?",
     "kp_say": "I'll look through all of your content and come up with ideas catered to what you shot. Copy this into the chat:",
-    "kp_said": "Paste it in the chat, and your ideas show up at the top of this page.",
+    "kp_said": "Paste it in the chat, and your ideas show up on this page, under Reels, Carousel and Stories.",   # ours (v38 fix): they sit under the cards now (§16)
+    "unread": "Your ideas couldn't be read just now. Try again in a moment.",   # ours (v38 fix)
+    "copy_by_hand": "Press Command-C (Ctrl-C on a PC) to copy it.",   # ours (v38 fix)
     "kp_mine_b": "I'll create the posts myself", "kp_mine_s": "Make your reels, carousels and stories right from this page.",
     "ak_eyebrow": "Ideas for this shoot",
     # the condensed list under the cards (Nicole, Dec 3: "it should be on the bottom... and condensed")
@@ -218,20 +221,43 @@ def shown(kit):
 def _read(path, empty):
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else copy.deepcopy(empty)
     except FileNotFoundError:
         return copy.deepcopy(empty)
     except (OSError, ValueError) as e:
         raise Unreadable(path.name) from e
+    if not isinstance(d, dict):
+        raise Unreadable(path.name)      # ours (v38 fix): JSON that isn't a {...} is never taken for an empty record
+    for k, v in empty.items():
+        if isinstance(v, list) and k in d and not isinstance(d[k], list):
+            raise Unreadable(path.name)  # ours (v38 fix): its list isn't a list
+    return d
 
 
 class Unreadable(Exception):
     pass
 
 
+def _same_record(old, new):
+    """ours (v38 fix): the same record apart from when it was last written ("updated")."""
+    try:
+        a = {k: v for k, v in old.items() if k != "updated"}
+        b = json.loads(json.dumps({k: v for k, v in new.items() if k != "updated"}, ensure_ascii=False))
+        return a == b
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def _write(path, obj):
-    """Whole or not at all; the version that was there is kept beside it as <name>.prev.json."""
+    """Whole or not at all; the version that was there is kept beside it as <name>.prev.json. (v38 fix, ours) A record
+    that is the same as the one there, apart from "updated", is not written at all, so the version before stays."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and isinstance(obj, dict):
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = None
+        if isinstance(old, dict) and _same_record(old, obj):
+            return
     if path.exists():
         prev = path.with_name(path.stem + ".prev.json")
         tmpp = prev.with_name(f"{prev.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -302,7 +328,7 @@ def save_cal(d):
 
 def norm_title(t):
     t = unicodedata.normalize("NFKD", str(t or "")).casefold()
-    t = re.sub(r"^you could film this\s*[:\-–—]?\s*", "", t)
+    t = re.sub(r"^you could (film|record) this\s*[:\-–—]?\s*", "", t)   # (v38 fix: "record" too, a voiceover's)
     return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
 
@@ -426,12 +452,21 @@ def check_file(kit, data):
     for g in load_given()["given"]:
         if isinstance(g, dict) and g.get("title"):
             given.setdefault(norm_title(g["title"]), f"{g.get('shoot') or g.get('kit') or 'another shoot'}, {str(g.get('at') or '')[:10]}")
+    for x in load_ideas(kit)["ideas"]:          # ours (v38 fix): this kit's own ideas count too, whatever the list above says
+        if x.get("title"):
+            given.setdefault(norm_title(x["title"]), f"{shown(kit)}, {str(x.get('at') or '')[:10]}")
+    clips = footage_clips(kit)
     seen, out = set(), []
     for i, x in enumerate(data["ideas"], 1):
         try:
-            out.append(check_idea(x, rows, given, seen))
+            y = check_idea(x, rows, given, seen)
         except ValueError as e:
             return None, f"idea {i}: {e}"
+        if y["kind"] in ("bts", "broll") and not y["film"] and not clips:
+            # ours (v38 fix): a reel made of the shoot's clips, in a kit with no clips
+            return None, (f"idea {i}: this shoot has no clips, so a {KINDS[y['kind']]['tag'].lower()} can't be made from them."
+                          " Make it a \"You could film this\" idea (\"film\": true), or another kind")
+        out.append(y)
     return out, None
 
 
@@ -444,6 +479,7 @@ def save_from_file(kit, path):
     ideas, why = check_file(kit, data)
     if ideas is None:
         return 1, f"STOP: {why}. Nothing was saved."
+    in_kit = False
     try:
         with arrange.locked(lock_of(kit)):
             rec = load_ideas(kit)
@@ -455,13 +491,20 @@ def save_from_file(kit, path):
                 rec["ideas"].append(x)
             rec["batches"].append({"n": n, "at": at, "count": len(ideas)})
             save_ideas(kit, rec)
+            in_kit = True
         with arrange.locked(home_lock()):
             g = load_given()
             for x in ideas:
                 g["given"].append({"title": x["title"], "kind": x["kind"], "kit": kit.name, "shoot": shown(kit), "at": at})
             _write(HOME / GIVEN, g)
-    except Unreadable as e:
-        return 1, f"STOP: {e} couldn't be read just now. Nothing was saved; try again in a moment."
+    except (Unreadable, arrange.Busy, OSError) as e:
+        # ours (v38 fix): what was and wasn't saved, said plainly
+        what = f"{e} couldn't be read just now" if isinstance(e, Unreadable) else \
+            "the ideas were being saved by something else" if isinstance(e, arrange.Busy) else f"a file couldn't be written ({e.__class__.__name__})"
+        if in_kit:
+            return 1, (f"STOP: the ideas were saved in {shown(kit)}'s post kit, but {what}, so the list of ideas given before"
+                       " wasn't brought up to date. Nothing else was changed; this kit's own ideas still count as given.")
+        return 1, f"STOP: {what}. Nothing was saved; try again in a moment."
     kinds = {}
     for x in ideas:
         kinds[KINDS[x["kind"]]["tag"]] = kinds.get(KINDS[x["kind"]]["tag"], 0) + 1
@@ -780,6 +823,8 @@ def stage_of(kit, idea, posted=False, cache=None):
             return "ready", "Ready to post"
         if needs_video(idea) and not new_clip_since(kit, dr.get("at")):
             return "draft", "Draft · add your video"
+        if idea.get("kind") in CLIP_KINDS and not r.get("clips"):
+            return "draft", "Draft · add your video"     # ours (v38 fix): a reel made of clips, with none in it
         if not r.get("song"):
             return "draft", "Draft · add your song"
         return "draft", "Draft · ready to finish"
@@ -845,6 +890,7 @@ def calendar_state(first=None, weeks=6):
     own posts with their stages, and the posting queue's posts that have a day. Reads only."""
     t0 = today()
     first = first or (t0 - timedelta(days=t0.weekday()))
+    first = first - timedelta(days=first.weekday())     # (v38 fix) ?first= is always its week's Monday
     last = first + timedelta(days=weeks * 7 - 1)
     cal = load_cal()
     qs = queue_posts()
@@ -957,7 +1003,8 @@ def waiting_ideas(cal=None):
 
 
 def _cal_stamp(posts):
-    return str(abs(hash(json.dumps([(p["id"], p["date"], p["stage"], p["words"]) for p in posts]))))
+    # (v38 fix) a stamp that is the same in every process: Python's own hash() differs from one run to the next
+    return hashlib.sha1(json.dumps([(p["id"], p["date"], p["stage"], p["words"]) for p in posts]).encode("utf-8")).hexdigest()[:16]
 
 
 # ---------- placing picked ideas on the calendar ----------
@@ -1109,6 +1156,9 @@ def add_one(kit, idea_id):
     return c, None
 
 
+MOVE_WEEKS = 8      # ours (v38 fix): a post can be moved up to about this many weeks ahead
+
+
 def move(post_id, day):
     """A post dragged to another day. A calendar post: its day. A posting queue post ("q:<piece>"): its date in the
     queue, and the queue's line order follows the dates, so the grid shows it in its new place (one plan)."""
@@ -1116,14 +1166,19 @@ def move(post_id, day):
         d = date.fromisoformat(day)
     except (TypeError, ValueError):
         return False, "That's not a day."
+    if d < today():
+        return False, "That day has already gone by. Pick today or a day after it."   # ours (v38 fix)
+    if d > today() + timedelta(weeks=MOVE_WEEKS):
+        return False, f"That's more than {MOVE_WEEKS} weeks away. Pick a day sooner."   # ours (v38 fix)
     if post_id.startswith("q:"):
         import posting_queue as pq
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():
             p = pq.load()
             x = next((y for y in p["pieces"] if y.get("id") == post_id[2:]), None)
             if x is None or x.get("status") != "green":
                 return False, "That post isn't in your queue anymore."
             x["date"] = d.isoformat()
+            x["date_by"] = "calendar"          # (v38 fix) the queue's schedule keeps a day set on the calendar
             _slots_by_date(p)
             pq.save(p)
             pq.write_page(p)
@@ -1166,11 +1221,12 @@ def _follow_to_queue(c):
     """A calendar post whose reel is in the posting queue, ready to post: the queue's date follows the calendar's."""
     try:
         import posting_queue as pq
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():
             p = pq.load()
             x = _linked_piece(p, c)
             if x is not None and x.get("status") == "green":
                 x["date"] = c["date"]
+                x["date_by"] = "calendar"      # (v38 fix) the queue's schedule keeps a day set on the calendar
                 _slots_by_date(p)
                 pq.save(p)
                 pq.write_page(p)
@@ -1219,7 +1275,7 @@ def set_posted(post_id, on=True):
     one, is marked the same way."""
     import posting_queue as pq
     if post_id.startswith("q:"):
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():
             p = pq.load()
             x = next((y for y in p["pieces"] if y.get("id") == post_id[2:]), None)
             if x is None:
@@ -1242,7 +1298,7 @@ def set_posted(post_id, on=True):
             c.pop("posted_at", None)
         save_cal(cal)
     try:
-        with pq._POSTING_LOCK:
+        with pq.queue_lock():
             p = pq.load()
             x = _linked_piece(p, c)
             if x is not None:
@@ -1253,6 +1309,7 @@ def set_posted(post_id, on=True):
                 elif not on and x.get("status") == "posted":
                     pq.unpost(p, x, by="calendar")
                     x["date"] = c["date"]
+                    x["date_by"] = "calendar"  # (v38 fix) the queue's schedule keeps a day set on the calendar
                 pq.save(p)
                 pq.write_page(p)
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -1475,19 +1532,70 @@ def set_aside(kit, idea):
     return "there was nothing to set aside"
 
 
+DRAFTING_MINUTES = MAKING_MINUTES   # ours (v38 fix): a draft being made holds its idea this long; a second run is told so
+
+
+def _drafting_note(kit, idea_id, key, vid):
+    """ours (v38 fix): what a draft has made so far (its reel, its talking reel) is noted on the idea at once, so a try
+    that stops after this point (or is cut off) leaves the next try that same reel to use, never a second one."""
+    try:
+        with arrange.locked(lock_of(kit)):
+            rec = load_ideas(kit)
+            x = next((y for y in rec["ideas"] if y["id"] == idea_id), None)
+            if x is not None:
+                d = x.get("drafting") if isinstance(x.get("drafting"), dict) else {}
+                if d.get(key) != vid:
+                    d[key] = vid
+                    x["drafting"] = d
+                    save_ideas(kit, rec)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"ideas: what the draft made so far couldn't be noted ({e.__class__.__name__})")
+
+
+def _release_claim(kit, idea_id, left):
+    """ours (v38 fix): a draft that didn't finish lets go of its idea at once; what it had already made is kept on the
+    idea with no time, so the next try uses it."""
+    try:
+        with arrange.locked(lock_of(kit)):
+            rec = load_ideas(kit)
+            x = next((y for y in rec["ideas"] if y["id"] == idea_id), None)
+            if x is None:
+                return
+            keep = {k: v for k, v in left.items() if isinstance(v, str) and v}
+            if keep:
+                x["drafting"] = keep
+            else:
+                x.pop("drafting", None)
+            save_ideas(kit, rec)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"ideas: a draft's claim couldn't be let go ({e.__class__.__name__})")
+
+
+def _layout_key(st):
+    """ours (v38 fix): what a design's layout comes to (its slides and its photos in their frames' order), to tell an
+    earlier design for the same idea from the one just asked for."""
+    if not isinstance(st, dict):
+        return None
+    bl = [b for b in (st.get("blocks") or []) if isinstance(b, dict) and b.get("type") != "text"]
+    bl.sort(key=lambda b: (b.get("slot") or b.get("id") or 0))
+    return (int(st.get("slides") or 0), [b.get("n") for b in bl])
+
+
 def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=None, again=False):
     """Make the draft of one idea. A reel kind: a NEW reel in the kit, of the idea's kind, named for the idea, its
     pick saved the kit.py way (kit.py picks --reel ... --for-reel <its id>), its vibe set from the feeling. A carousel:
     a new design filled one photo a slide (design.py fill). Stories: a new set of stories, one photo a story
     (design.py story-fill). A talking reel: nothing to make yet (they film it first); the draft notes that.
-    Returns (True, words) or (False, why). A second run for an idea that has a draft changes nothing."""
+    Returns (True, words) or (False, why). A second run for an idea that has a draft changes nothing.
+    (v38 fix, ours) The idea's photos are checked against the sheet before anything is made, and the idea is claimed
+    first (its "drafting"), so two runs at once never make two drafts; a try that stopped after making its reel leaves
+    that reel for the next try."""
     rows = kit_rows(kit)
     with arrange.locked(lock_of(kit)):
         rec = load_ideas(kit)
         idea = next((x for x in rec["ideas"] if x["id"] == idea_id), None)
     if idea is None:
         return False, f"there's no idea {idea_id} in {shown(kit)} (ideas.py show lists them)"
-    aside = ""
     if isinstance(idea.get("draft"), dict) and idea["draft"] and not again:
         return True, f"\"{idea['title']}\" already has its draft. Nothing was changed. (ideas.py draft ... --again makes a new one and keeps this one, renamed.)"
     kind0 = idea.get("kind")
@@ -1500,20 +1608,65 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         return False, (f"\"{idea['title']}\" is {'a set of stories' if kind0 == 'stories' else 'a carousel'}: its draft is designed with "
                        f"the designer's own layouts, never one flat photo after another. ideas.py layouts --kind {kind0} lists them; "
                        f"then ideas.py draft \"{kit.name}\" --idea {idea_id} --design '[{{\"layout\": \"...\", \"photos\": [...]}}, ...]'.")
+    if again and isinstance(idea.get("draft"), dict) and idea["draft"] and kind0 in ("carousel", "stories") and layout is None and by == "claude":
+        return False, "give the new design (--design)"
     moments = None
     if moments_file:
         try:
             moments = _load_moments(moments_file)
         except ValueError as e:
             return False, str(e)
+    # ours (v38 fix): the photos are checked against the kit's sheet BEFORE anything is started, so a refused pick never
+    # leaves an empty reel behind. Without --photos, a number no longer on the sheet is left out (and said); none left
+    # and the draft needs photos: a plain stop, nothing made.
+    gone = []
     try:
-        nums, text = parse_order(order, rows) if order else (list(idea.get("photos") or []), ",".join(str(n) for n in idea.get("photos") or []))
+        if order:
+            nums, text = parse_order(order, rows)
+        else:
+            want = [n for n in (idea.get("photos") or []) if type(n) is int]
+            nums = [n for n in want if n in rows]
+            gone = [n for n in want if n not in rows]
+            text = ",".join(str(n) for n in nums)
     except ValueError as e:
         return False, str(e)
+    needs_photos = kind0 not in ("talk", "voice") and not (kind0 in ("carousel", "stories") and layout) \
+        and (kind0 in ("carousel", "stories") or (reel_kind_of(idea) or "photos") != "broll")
+    if needs_photos and not nums:
+        return False, (f"none of \"{idea['title']}\"'s photos are on {shown(kit)}'s sheet anymore, so its draft can't be made"
+                       " from them. Nothing was made")   # ours (v38 fix)
+    # ours (v38 fix): the claim, under the kit's lock
+    with arrange.locked(lock_of(kit)):
+        rec = load_ideas(kit)
+        x = next((y for y in rec["ideas"] if y["id"] == idea_id), None)
+        if x is None:
+            return False, "the idea went while its draft was being made"
+        if isinstance(x.get("draft"), dict) and x["draft"] and not again:
+            return True, f"\"{x['title']}\" already has its draft. Nothing was changed. (ideas.py draft ... --again makes a new one and keeps this one, renamed.)"
+        d0 = x.get("drafting") if isinstance(x.get("drafting"), dict) else {}
+        if d0.get("at") and _age_minutes(d0["at"]) <= DRAFTING_MINUTES:
+            return False, f"\"{x['title']}\"'s draft is being made right now. Give it a few minutes"   # ours (v38 fix)
+        left = {k: d0[k] for k in ("reel", "talk") if isinstance(d0.get(k), str) and d0[k]}
+        x["drafting"] = dict(left, at=now(), by=by)
+        save_ideas(kit, rec)
+        idea = x
+    done = False
+    try:
+        ok, words = _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again, left)
+        done = ok
+        if ok and gone:
+            words += (f" (Photo{'s' if len(gone) != 1 else ''} {', '.join(str(n) for n in gone)} of the idea "
+                      f"{'are' if len(gone) != 1 else 'is'} no longer on the sheet, so {'they were' if len(gone) != 1 else 'it was'} left out.)")  # ours (v38 fix)
+        return ok, words
+    finally:
+        if not done:
+            _release_claim(kit, idea_id, left)
+
+
+def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again, left):
     kind = idea.get("kind")
+    aside = ""
     if again and isinstance(idea.get("draft"), dict) and idea["draft"]:
-        if kind in ("carousel", "stories") and layout is None and by == "claude":
-            return False, "give the new design (--design)"
         try:
             aside = set_aside(kit, idea)
         except ValueError as e:
@@ -1528,33 +1681,45 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         idea = dict(idea)
         idea.pop("draft", None)
     draft = {"at": now(), "by": by}
+    note = ""
     if kind in ("talk", "voice"):
         # her round 7b: a talking idea is its own talking reel on the TALKING page, its video first, set to Cuts and
         # visuals with the idea's photos as the ones to lay over what they say (talking_rec auto_place reads them).
         # No song, no vibe.
         import talking_rec as TR
         import reels
-        names = {v["name"].casefold() for v in TR.reel_info(kit)["versions"]}
-        base = reels.clean_name(re.sub(r"^you could (film|record) this\s*[:\-–—]?\s*", "", idea["title"], flags=re.I)) or "Idea"
-        base = base[:1].upper() + base[1:]
-        name, k = base, 2
-        while name.casefold() in names:
-            name = base[:reels.NAME_MAX - len(f" {k}")].rstrip() + f" {k}"
-            k += 1
         info = TR.reel_info(kit)
-        empty = None
-        if len(info["versions"]) == 1:
-            r0 = TR.load(kit)
-            if not r0.get("video") and not r0.get("made") and not r0.get("idea"):
-                empty = info["versions"][0]["id"]       # a shoot with no talking reel yet: the draft is its first one, not a second
-        if empty:
-            code, out = TR.version_op(kit, {"op": "rename", "id": empty, "name": name})
-            out["current"] = empty
-        else:
-            code, out = TR.version_op(kit, {"op": "new", "name": name})
-        if code != 200 or not out.get("ok"):
-            return False, f"the talking reel couldn't be started: {out.get('words')}"
-        vid = out["current"]
+        vid = name = None
+        if left.get("talk"):
+            # ours (v38 fix): the talking reel an earlier try made for this idea, used again
+            old = next((v for v in info["versions"] if v["id"] == left["talk"]), None)
+            if old is not None:
+                code, out = TR.version_op(kit, {"op": "switch", "id": old["id"]})
+                if code == 200:
+                    vid, name = old["id"], old["name"]
+        if vid is None:
+            names = {v["name"].casefold() for v in info["versions"]}
+            base = reels.clean_name(re.sub(r"^you could (film|record) this\s*[:\-–—]?\s*", "", idea["title"], flags=re.I)) or "Idea"
+            base = base[:1].upper() + base[1:]
+            name, k = base, 2
+            while name.casefold() in names:
+                name = base[:reels.NAME_MAX - len(f" {k}")].rstrip() + f" {k}"
+                k += 1
+            empty = None
+            if len(info["versions"]) == 1:
+                r0 = TR.load(kit)
+                if not r0.get("video") and not r0.get("made") and not r0.get("idea"):
+                    empty = info["versions"][0]["id"]       # a shoot with no talking reel yet: the draft is its first one, not a second
+            if empty:
+                code, out = TR.version_op(kit, {"op": "rename", "id": empty, "name": name})
+                out["current"] = empty
+            else:
+                code, out = TR.version_op(kit, {"op": "new", "name": name})
+            if code != 200 or not out.get("ok"):
+                return False, f"the talking reel couldn't be started: {out.get('words')}"
+            vid = out["current"]
+            left["talk"] = vid
+            _drafting_note(kit, idea_id, "talk", vid)
 
         def fn(rec):
             rec["photo_mode"] = "assistant"
@@ -1582,8 +1747,17 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
             state = design_state(kind, parts, rows)
         except ValueError as e:
             return False, str(e)
-        code, out = design.new_design(kit, state=state, name=idea["title"][:60], kind=dk,
-                                      token=f"idea-{idea_id}" + (f"-{int(time.time())}" if again else ""))
+        token = f"idea-{idea_id}" + (f"-{int(time.time())}" if again else "")
+        # ours (v38 fix): a design this idea already made under the same token is given back by design.new_design as it
+        # is. The same layout: that one is the draft. Another layout: a new design is made, and the earlier one is said.
+        try:
+            earlier = next((d for d in design.list_designs(kit, dk) if d.get("made_by") == token), None)
+        except (Exception, SystemExit):  # noqa: BLE001
+            earlier = None
+        if earlier is not None and _layout_key(earlier.get("state")) != _layout_key(state):
+            token = f"idea-{idea_id}-{int(time.time())}"
+            note = f" (A design made for this idea before, \"{earlier.get('name')}\", is kept as it was.)"   # ours (v38 fix)
+        code, out = design.new_design(kit, state=state, name=idea["title"][:60], kind=dk, token=token)
         if code != 200 or not out.get("ok"):
             return False, f"the {'set of stories' if stories else 'design'} couldn't be made: {out.get('words')}"
         did = out["design"]["id"]
@@ -1593,11 +1767,23 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
     else:
         import reel_page
         rk = reel_kind_of(idea) or "photos"
-        name = _unique_reel_name(kit, idea["title"])
-        code, out = reel_page.version_from_page({"op": "new", "name": name, "kind": rk, "kit": kit.name})
-        if code != 200 or not out.get("ok"):
-            return False, f"the reel couldn't be started: {out.get('words')}"
-        vid = out["current"]
+        vid = name = None
+        if left.get("reel"):
+            # ours (v38 fix): the reel an earlier try made for this idea (its pick or its record didn't save), used again
+            vs, _ = reel_page.reel_names(kit)
+            old = next((v for v in vs if v["id"] == left["reel"]), None)
+            if old is not None:
+                code, out = reel_page.version_from_page({"op": "switch", "id": old["id"], "kit": kit.name})
+                if code == 200 and out.get("ok"):
+                    vid, name = old["id"], old["name"]
+        if vid is None:
+            name = _unique_reel_name(kit, idea["title"])
+            code, out = reel_page.version_from_page({"op": "new", "name": name, "kind": rk, "kit": kit.name})
+            if code != 200 or not out.get("ok"):
+                return False, f"the reel couldn't be started: {out.get('words')}"
+            vid = out["current"]
+            left["reel"] = vid
+            _drafting_note(kit, idea_id, "reel", vid)
         if rk != "broll":
             r = subprocess.run([sys.executable, str(HERE / "kit.py"), "picks", kit.name, "--reel", text, "--for-reel", vid],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
@@ -1624,17 +1810,22 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
             draft["clips"] = len(moments)
     with arrange.locked(lock_of(kit)):
         rec = load_ideas(kit)
-        idea = next((x for x in rec["ideas"] if x["id"] == idea_id), None)
-        if idea is None:
+        x = next((y for y in rec["ideas"] if y["id"] == idea_id), None)
+        if x is None:
             return False, "the idea went while its draft was being made"
-        idea["draft"] = draft
+        if isinstance(x.get("draft"), dict) and x["draft"]:
+            # ours (v38 fix): never two drafts recorded for one idea, whatever ran beside this one
+            return False, f"\"{x['title']}\" got its draft another way while this one was being made. Nothing more was recorded"
+        x["draft"] = draft
+        x.pop("drafting", None)
         save_ideas(kit, rec)
+        idea = x
     what = ("a new talking reel for the voiceover, \"" + draft["name"] + "\", its whole voice to be covered by the clips and these photos (they record it first)") if draft.get("talk") and kind == "voice" else \
            ("a new talking reel, \"" + draft["name"] + "\", set to Cuts and visuals with these photos (they film it first)") if draft.get("talk") else \
            ("a new reel, \"" + draft["name"] + "\"") if draft.get("reel") else \
            "a new carousel design" if draft.get("design") else "a new set of stories"
     return True, (f"DRAFT: \"{idea['title']}\": {what}" + (f", {len(nums)} photos in order" if not draft.get("talk") else f", {len(nums)} photos") + "."
-                  + (f" ({aside[0].upper() + aside[1:]}; the calendar post now opens the new draft.)" if aside else ""))
+                  + (f" ({aside[0].upper() + aside[1:]}; the calendar post now opens the new draft.)" if aside else "") + note)
 
 
 def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None):
@@ -1684,8 +1875,8 @@ def fill_notes(kit, vid, idea):
     import reel_page
     import reels
     why = re.sub(r"\s+", " ", str(idea.get("why") or "")).strip()[:600]
-    if not why:
-        return False
+    if not why or idea.get("notes_filled") == vid:
+        return False              # (v38 fix) once per idea and reel: a box they cleared is never filled again
     keys = ["photo_ask"] + (["ask"] if idea.get("kind") in ("bts", "broll") or needs_video(idea) else [])
     try:
         with arrange.locked(reel_page.lock_path(kit)):
@@ -1702,10 +1893,26 @@ def fill_notes(kit, vid, idea):
                 rec["rev"] = int(rec.get("rev") or 0) + 1
                 rec.pop("from", None)
                 reel_page.save(kit, rec)
-            return changed
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"ideas: the idea's words couldn't go in the reel's notes ({e.__class__.__name__})")
         return False
+    _notes_filled(kit, idea, vid)
+    return changed
+
+
+def _notes_filled(kit, idea, vid):
+    """ours (v38 fix): the idea remembers that its reel's note boxes were filled (or found already written), so they are
+    never filled again: a box the photographer emptied stays empty."""
+    idea["notes_filled"] = vid
+    try:
+        with arrange.locked(lock_of(kit)):
+            rec = load_ideas(kit)
+            x = next((y for y in rec["ideas"] if y["id"] == idea.get("id")), None)
+            if x is not None and x.get("notes_filled") != vid:
+                x["notes_filled"] = vid
+                save_ideas(kit, rec)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"ideas: that the reel's notes were filled couldn't be noted ({e.__class__.__name__})")
 
 
 def drafts_needed(kit):
@@ -1718,15 +1925,20 @@ def drafts_needed(kit):
 # ---------- what the post kit page draws ----------
 
 def kit_state(kit):
-    """The ideas, this week's trends and what is on the calendar, for the post kit page's Ideas section."""
+    """The ideas, this week's trends and what is on the calendar, for the post kit page's Ideas section. (v38 fix) An
+    ideas.json or calendar.json that can't be read is never answered as "no ideas": "unreadable" says which, the page
+    shows one quiet line, and no pop-up."""
+    unread = None
     try:
         rec = load_ideas(kit)
     except Unreadable:
         rec = {"ideas": [], "batches": []}
+        unread = "ideas"
     try:
         cal = load_cal()
     except Unreadable:
         cal = {"posts": []}
+        unread = unread or "calendar"
     on = {c.get("idea"): c for c in cal["posts"] if kit_dir_of(c) is not None and kit_dir_of(c).name == kit.name}
     cache = {}
     ideas = []
@@ -1757,11 +1969,13 @@ def kit_state(kit):
     except Unreadable:
         trends_at = ""
     making_trends = _age_minutes(at.get("at")) <= MAKING_MINUTES and trends_at == str(at.get("before") or "")
-    popup = popup_due(kit, rec, ideas)
+    popup = False if unread else popup_due(kit, rec, ideas)
     return {"ideas": ideas, "trends": trends, "week": this_computer.strftime(t0, "%b %-d"),
             "making_ideas": making_ideas, "making_trends": making_trends, "popup": popup,
-            "short": short_of(kit), "kit": kit.name, "today": t0.isoformat(),
-            "stamp": str(abs(hash(json.dumps([ideas, [t["id"] for t in trends], making_ideas, making_trends], default=str))))}
+            "short": short_of(kit), "kit": kit.name, "today": t0.isoformat(), "unreadable": unread,
+            # (v38 fix) the same stamp in every process (hashlib, not Python's own hash())
+            "stamp": hashlib.sha1(json.dumps([ideas, [t["id"] for t in trends], making_ideas, making_trends, unread],
+                                             default=str).encode("utf-8")).hexdigest()[:16]}
 
 
 def _seen_words(day):
@@ -1796,6 +2010,8 @@ def popup_done(kit, how):
     "being made" sign."""
     with arrange.locked(lock_of(kit)):
         rec = load_ideas(kit)
+        if rec.get("popup"):
+            return                     # (v38 fix) answered before: nothing is written again
         rec["popup"] = {"at": now(), "how": how}
         save_ideas(kit, rec)
     if how == "copy":
@@ -1899,8 +2115,14 @@ def handle_get(handler, path, query):
             return _json(handler, {"ok": False}, 403)
         if path == CALENDAR_PAGE:
             import ideas_page
-            body = ideas_page.calendar_page_html().encode("utf-8")
-            handler.send_response(200)
+            code = 200
+            try:
+                body = ideas_page.calendar_page_html().encode("utf-8")
+            except Unreadable:
+                # ours (v38 fix): a plain page, never raw JSON, when the calendar can't be read
+                code = 503
+                body = ideas_page.calendar_unreadable_html().encode("utf-8")
+            handler.send_response(code)
             handler.send_header("Content-Type", "text/html; charset=utf-8")
             handler.send_header("Content-Length", str(len(body)))
             handler.send_header("Cache-Control", "no-store")
@@ -1918,7 +2140,9 @@ def handle_get(handler, path, query):
         if kit is None:
             return _json(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
         if path == "/ideas-state":
-            return _json(handler, kit_state(kit))
+            st = kit_state(kit)
+            # (v38 fix) an ideas.json that can't be read is never answered as a kit with no ideas
+            return _json(handler, st, 503 if st.get("unreadable") == "ideas" else 200)
         if path == "/idea-open":
             if _cross_site(handler):
                 return _json(handler, {"ok": False}, 403)
@@ -2106,6 +2330,16 @@ def cmd_calendar():
     return 0
 
 
+def _queue_calendar_in_step():
+    """(v38 fix) after a move or a posted tick from the chat, the posting-day reminders are brought into step as the
+    posting queue's own commands do (posting_queue.calendar_in_step: never raises, never waits on Calendar)."""
+    try:
+        import posting_queue as pq
+        pq.calendar_in_step()
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+
+
 def main():
     this_computer.utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -2165,10 +2399,14 @@ def main():
         if a.cmd == "move":
             ok, why = move(a.id, a.to)
             say(f"Moved {a.id} to {a.to}." if ok else f"STOP: {why}")
+            if ok:
+                _queue_calendar_in_step()
             return 0 if ok else 1
         if a.cmd == "posted":
             ok, why = set_posted(a.id, not a.off)
             say((f"{a.id}: posted." if not a.off else f"{a.id}: not posted.") if ok else f"STOP: {why}")
+            if ok:
+                _queue_calendar_in_step()
             return 0 if ok else 1
         kit = kit_by_words(a.kit)
         if kit is None:
@@ -2200,6 +2438,10 @@ def main():
             return 0 if ok else 1
     except Unreadable as e:
         say(f"STOP: {e} couldn't be read just now. Nothing was changed; try again in a moment.")
+        return 1
+    except (arrange.Busy, OSError) as e:
+        # ours (v38 fix): another program had the record, or a file couldn't be written
+        say(f"STOP: that couldn't be saved just now ({e.__class__.__name__}). Try again in a moment.")
         return 1
     return 0
 

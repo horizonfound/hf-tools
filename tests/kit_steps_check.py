@@ -363,8 +363,10 @@ def check_states(s, k):
          p.queue("reel") == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True) and "Caption ready" not in p.raw, p.queue("reel"))
     s.save("reel", picked=[2])
     p = look(s, "a hook picked")
+    # v38: the ideas section's own script and its class 'ic-picked' (an idea picked for the calendar) are not the word "picked"
+    no_ideas = re.sub(r"<script\b.*?</script>", "", p.raw, flags=re.S).replace("ic-picked", "")
     case("the words themselves are never on the kit page (an older record's caption and hooks stay in their file, unread by the page)",
-         "MINI SESSIONS" not in p.raw and HOOKS[0] not in html.unescape(p.raw) and "picked" not in p.raw)
+         "MINI SESSIONS" not in p.raw and HOOKS[0] not in html.unescape(p.raw) and "picked" not in no_ideas)
 
     # made, but the caption taken away again
     s.reel_made()

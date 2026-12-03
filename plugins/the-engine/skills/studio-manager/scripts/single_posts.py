@@ -908,7 +908,17 @@ def _cover(kit, post):
     if src is None:
         return None
     import hashlib
-    mark = hashlib.sha1(repr(("start",) + tuple(src[:3])).encode("utf-8")).hexdigest()[:8]   # how it is made, too
+    extra = ()
+    if src[0] in ("video", "clip"):
+        # (v38 fix) the video as it is now (its size and time) is in the mark too, so a re-recorded video shows its new still
+        try:
+            vp = src[1] if src[0] == "video" else _clip_path(src[1], src[2])
+            if vp is not None:
+                st = vp.stat()
+                extra = (st.st_size, int(st.st_mtime))
+        except OSError:
+            extra = ()
+    mark = hashlib.sha1(repr(("start",) + tuple(src[:3]) + extra).encode("utf-8")).hexdigest()[:8]   # how it is made, too
     return "/single-cover?id=" + quote(post["id"], safe="") + "&s=" + mark
 
 
@@ -1014,11 +1024,12 @@ def _video_cover(src, out):
         if not v or v.get("away"):
             return False
         path, f = Path(v["path"]), v.get("facts")
-    r = vm.stills(path, [at], scratch, name=out.stem[:40], edge=COVER, f=f, wait=60)
-    if not r.get("ok"):
-        return False
-    folder = Path(r["folder"])
+    r = {}
     try:
+        r = vm.stills(path, [at], scratch, name=out.stem[:40], edge=COVER, f=f, wait=60)
+        if not r.get("ok"):
+            return False
+        folder = Path(r["folder"])
         got = [x for x in r.get("stills") or [] if x.get("file")]
         if not got:
             return False
@@ -1029,7 +1040,9 @@ def _video_cover(src, out):
         this_computer.replace(q, out)
         return True
     finally:
-        shutil.rmtree(folder, ignore_errors=True)       # our own scratch folder, made a moment ago
+        # (v38 fix) our own scratch folder, made a moment ago, is taken away whether the still came or not
+        if isinstance(r, dict) and r.get("folder"):
+            shutil.rmtree(Path(r["folder"]), ignore_errors=True)
         try:
             scratch.rmdir()
         except OSError:
@@ -1112,7 +1125,11 @@ def _video_cover_bytes(kit, post, src):
             if time.time() - _COVER_TRIED.get(key, 0) < 600:
                 return None
             out.parent.mkdir(parents=True, exist_ok=True)
-            if not _video_cover(src, out):
+            try:
+                made = _video_cover(src, out)
+            except (Exception, SystemExit):  # noqa: BLE001  (v38 fix: a video that raised is not tried again on every page load either)
+                made = False
+            if not made:
                 _COVER_TRIED[key] = time.time()
                 return None
             for old in _listing(out.parent):
