@@ -366,12 +366,13 @@ def refresh_posting(kit):
     """If this kit's pieces are already in the posting queue, their thumbnails follow the fresh files."""
     try:
         import posting_queue as pq
-        p = pq.load()
-        if not any(Path(x.get("kit", "")).name == kit.name for x in p.get("pieces", [])):
-            return
-        pq.add_for_kit(p, kit)
-        pq.save(p)
-        pq.write_page(p)
+        with pq.queue_lock():  # ours (v38 fix): one writer of posting.json at a time, across programs
+            p = pq.load()  # ours (v38 fix)
+            if not any(Path(x.get("kit", "")).name == kit.name for x in p.get("pieces", [])):  # ours (v38 fix)
+                return  # ours (v38 fix)
+            pq.add_for_kit(p, kit)  # ours (v38 fix)
+            pq.save(p)  # ours (v38 fix)
+            pq.write_page(p)  # ours (v38 fix)
     except Exception as e:  # the posting queue is a nicety here; the kit itself is already right
         say(f"(The posting queue's thumbnails weren't refreshed: {e})")
 

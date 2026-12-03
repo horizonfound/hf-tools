@@ -842,8 +842,12 @@ def check_round2(work, port):
     if released.get("got") is not None:
         case("the rhythm chips (words_page.set_rhythm) wait for the lock too", code == 0 and js(e.studio / "posting.json").get("interval")
              and mt >= released["at"] - 0.05, (code, out))
-    srcs = {n: (SCRIPTS / n).read_text(encoding="utf-8") for n in ("words_page.py", "single_posts.py", "bring_older.py", "reminders.py", "posting_queue.py")}
-    case("words_page, single_posts, bring_older and reminders save posting.json under queue_lock(), never _POSTING_LOCK alone",
+    srcs = {n: (SCRIPTS / n).read_text(encoding="utf-8") for n in ("words_page.py", "single_posts.py", "bring_older.py", "reminders.py", "posting_queue.py",
+                                                                   "canva_kit.py")}
+    crp = srcs["canva_kit.py"].split("def refresh_posting(", 1)[1].split("\ndef ", 1)[0]
+    case("(round 3) canva_kit's refresh of the posting queue's pictures loads, adds and saves posting.json under queue_lock()",
+         "with pq.queue_lock():" in crp and crp.index("with pq.queue_lock():") < crp.index("pq.load()") < crp.index("pq.save(p)"))
+    case("words_page, single_posts, bring_older, reminders and canva_kit save posting.json under queue_lock(), never _POSTING_LOCK alone",
          all("with pq._POSTING_LOCK" not in v and "with PQ._POSTING_LOCK" not in v and "with queue._POSTING_LOCK" not in v for v in srcs.values())
          and srcs["words_page.py"].count("pq.queue_lock()") == 2 and "pq.queue_lock()" in srcs["single_posts.py"]
          and "PQ.queue_lock()" in srcs["bring_older.py"] and "queue.queue_lock()" in srcs["reminders.py"]
@@ -865,7 +869,9 @@ def check_round2(work, port):
           "code, out = reel_page.version_from_page({'op': 'new', 'name': sys.argv[3], 'kind': 'photos', 'kit': kit.name})\n"
           "vid = out['current']\nrev = int(reel_page.load(kit).get('rev') or 0)\n"
           "with arrange.locked(ideas.lock_of(kit)):\n    r = ideas.load_ideas(kit)\n"
-          "    x = next(y for y in r['ideas'] if y['id'] == sys.argv[2])\n    x['drafting'] = {'reel': vid, 'reel_rev': rev}\n    ideas.save_ideas(kit, r)\n"
+          "    x = next(y for y in r['ideas'] if y['id'] == sys.argv[2])\n"
+          "    x['drafting'] = {'reel': vid, 'reel_rev': rev, 'reel_print': getattr(ideas, '_reel_print', lambda k, v: None)(kit, vid)}\n"
+          "    ideas.save_ideas(kit, r)\n"
           "print(vid)\n")
     code, out = snippet(e, mk, KIT_B, "i1", "Earlier try one")
     v1 = out.strip().splitlines()[-1]
@@ -876,12 +882,14 @@ def check_round2(work, port):
     v2 = out.strip().splitlines()[-1]
     rp = e.b / ".kit" / "reel-page.json"
     rr = js(rp)
-    rr["rev"] = int(rr.get("rev") or 0) + 1                # saved since by something else
+    rr["rev"] = int(rr.get("rev") or 0) + 1                # saved since by something else, its own choices with it
+    ent = next(v for v in rr["versions"] if v["id"] == v2)
+    (rr if rr.get("current") == v2 else ent.setdefault("data", {})).setdefault("saved", {})["vibe"] = "calm"
     rp.write_text(json.dumps(rr), encoding="utf-8")
     code, out = e.ideas("draft", "Beach", "--idea", "i2", "--photos", "1,2,3")
     d2 = js(rec(e.b))["ideas"][1].get("draft") or {}
     names = [v["name"] for v in js(rp).get("versions") or []]
-    case("touched since (the record saved again): a new reel, the earlier one kept and said so", code == 0 and d2.get("reel") not in (None, v2)
+    case("touched since (its own choices saved again): a new reel, the earlier one kept and said so", code == 0 and d2.get("reel") not in (None, v2)
          and "Earlier try two" in names and "is kept as it was" in out, (out, d2, names))
     code, out = snippet(e, mk, KIT_B, "i3", "Earlier try three")
     v3 = out.strip().splitlines()[-1]
@@ -931,6 +939,92 @@ def check_round2(work, port):
     case("a clip found only the library's way: its cover's address changes when the video changes", a and b and a != b, out[-300:])
 
 
+def check_round3(work, port):
+    """(v38 fix round 3) the review's findings: a rhythm change after a drag, an earlier reel told by its own data, a damaged
+    record whose copy can't be kept."""
+    e = Env(Path(work) / "round3")
+    e.setup()
+
+    group("(v38 fix round 3) 1. after a move or a drag, a new rhythm leaves the queue and the calendar on the same day")
+    bid = linked_setup(e)
+    code, out = e.run("posting_queue.py", "move", "Bravo", "--to", "2")
+    before = queue_of(e)[bid].get("date")
+    code, out = e.run("posting_queue.py", "interval", "2 a week")
+    q, cal = queue_of(e), js(e.studio / "calendar.json")["posts"][0]
+    case("move \"Bravo\" --to 2, then interval \"2 a week\": Bravo's day changed with the rhythm, and its calendar post is on that day",
+         code == 0 and q[bid].get("date") and q[bid].get("date") != before and cal["date"] == q[bid]["date"], (before, q[bid], cal))
+    bid = linked_setup(e)
+    pj = js(e.studio / "posting.json")
+    pj["interval"] = None
+    (e.studio / "posting.json").write_text(json.dumps(pj), encoding="utf-8")
+    s = Server(e, free_port(port))
+    s.start()
+    try:
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "ids": ["p-charlie", "p-alpha", bid]})
+    finally:
+        s.stop()
+    code2, out2 = snippet(e, "import words_page as w; print(w.set_rhythm({'text': '3 a week'}))")
+    q, cal = queue_of(e), js(e.studio / "calendar.json")["posts"][0]
+    case("the grid's drag with no rhythm, then the rhythm chips (words_page.set_rhythm): Bravo's queue day and its calendar post agree",
+         code == 200 and code2 == 0 and js(e.studio / "posting.json").get("interval") and q[bid].get("date") and cal["date"] == q[bid]["date"],
+         (code, out2[-200:], q[bid], cal))
+
+    group("(v38 fix round 3) 2. an earlier try's reel is told untouched by its own data, not the record's counter")
+    code, out = e.ideas("save", "Beach", "--file", e.file({"ideas": [
+        {"kind": "Photo reel", "feel": "warm", "title": "Their clip try", "why": WHY, "photos": [1, 2, 3]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Other reel saved try", "why": WHY, "photos": [1, 2, 3]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Own data changed try", "why": WHY, "photos": [1, 2, 3]}]}))
+    mk = ("import reel_page, ideas, arrange\nkit = arrange.kit_by_name(sys.argv[1])\n"
+          "code, out = reel_page.version_from_page({'op': 'new', 'name': sys.argv[3], 'kind': 'photos', 'kit': kit.name})\n"
+          "vid = out['current']\nrev = int(reel_page.load(kit).get('rev') or 0)\n"
+          "fp = getattr(ideas, '_reel_print', lambda k, v: None)(kit, vid)\n"
+          "with arrange.locked(ideas.lock_of(kit)):\n    r = ideas.load_ideas(kit)\n"
+          "    x = next(y for y in r['ideas'] if y['id'] == sys.argv[2])\n    x['drafting'] = {'reel': vid, 'reel_rev': rev, 'reel_print': fp}\n"
+          "    ideas.save_ideas(kit, r)\n"
+          "if sys.argv[4] == 'you':\n"       # what POST /reel-moment add saves: a clip of theirs, the counter NOT moved
+          "    rec = reel_page.load(kit)\n"
+          "    rec['moments'] = [{'id': 'u1-abcdef', 'video': 'a.mov', 'start': 1.0, 'end': 3.5, 'by': 'you', 'set': True, 'keep': True, 'label': 'Their trim'}]\n"
+          "    rec['moments_at'] = 1.0\n    with arrange.locked(reel_page.lock_path(kit)):\n        reel_page.save(kit, rec)\n"
+          "elif sys.argv[4] == 'other':\n"   # another reel started and saved: the record's counter moves, this reel's data does not
+          "    reel_page.version_from_page({'op': 'new', 'name': 'Another reel ' + sys.argv[2], 'kind': 'photos', 'kit': kit.name})\n"
+          "elif sys.argv[4] == 'own':\n"     # this reel's own choice changed, the counter NOT moved
+          "    rec = reel_page.load(kit)\n    rec.setdefault('saved', {})['vibe'] = 'calm'\n"
+          "    with arrange.locked(reel_page.lock_path(kit)):\n        reel_page.save(kit, rec)\n"
+          "print(vid, rev, int(reel_page.load(kit).get('rev') or 0))\n")
+    rp = e.b / ".kit" / "reel-page.json"
+    code, out = snippet(e, mk, KIT_B, "i1", "Their clip earlier", "you")
+    v1 = out.strip().split()[0] if out.strip() else None
+    code, out = e.ideas("draft", "Beach", "--idea", "i1", "--photos", "1,2,3")
+    d = js(rec(e.b))["ideas"][0].get("draft") or {}
+    case("a clip of theirs (by you, set) added with the record's counter unmoved: a new reel, the earlier one kept and said so",
+         code == 0 and d.get("reel") not in (None, v1) and "is kept as it was" in out, (out[-300:], d, v1))
+    code, out = snippet(e, mk, KIT_B, "i2", "Other saved earlier", "other")
+    v2 = out.strip().split()[0] if out.strip() else None
+    moved = out.strip().split()[1:3] if out.strip() else []
+    code, out = e.ideas("draft", "Beach", "--idea", "i2", "--photos", "1,2,3")
+    d = js(rec(e.b))["ideas"][1].get("draft") or {}
+    case("another reel saved since (the record's counter moved, this reel untouched): the earlier reel is the draft",
+         code == 0 and len(moved) == 2 and moved[0] != moved[1] and d.get("reel") == v2, (out[-300:], d, v2, moved))
+    case("...and the words don't call it a new reel", "a new reel" not in out and "the reel an earlier try started for it" in out, out[-300:])
+    code, out = snippet(e, mk, KIT_B, "i3", "Own changed earlier", "own")
+    v3 = out.strip().split()[0] if out.strip() else None
+    code, out = e.ideas("draft", "Beach", "--idea", "i3", "--photos", "1,2,3")
+    d = js(rec(e.b))["ideas"][2].get("draft") or {}
+    case("that reel's own choice changed (the counter unmoved): a new reel, the earlier one kept",
+         code == 0 and d.get("reel") not in (None, v3) and "is kept as it was" in out, (out[-300:], d, v3))
+
+    group("(v38 fix round 3) 4. a damaged record whose copy can't be kept aside is left exactly as it is")
+    bad = b'{"v": 1, "ideas": [ damaged'
+    rec(e.c).write_bytes(bad)
+    (e.c / ".kit" / "ideas.prev.json").write_text(json.dumps({"v": 1, "ideas": [], "batches": []}), encoding="utf-8")
+    code, out = snippet(e, "import ideas, arrange, this_computer\nthis_computer.rename_new = lambda a, b: False\n"
+                           "k = arrange.kit_by_name(sys.argv[1])\n"
+                           "try:\n    ideas.load_ideas(k)\n    print('LOADED')\nexcept ideas.Unreadable:\n    print('UNREADABLE')\n", KIT_C)
+    left = sorted(n.name for n in (e.c / ".kit").iterdir() if "damaged" in n.name or n.name.endswith(".tmp"))
+    case("no name for the kept copy could be made: Unreadable, ideas.json not replaced, no scratch copy left",
+         "UNREADABLE" in out and rd(rec(e.c)) == bad and not left, (out[-300:], rd(rec(e.c))[:60], left))
+
+
 def check_page_source():
     group("(v38 fix round 2) the pages' scripts")
     src = (SCRIPTS / "ideas_page.py").read_text(encoding="utf-8")
@@ -940,6 +1034,8 @@ def check_page_source():
          "{ byHand(b, code.textContent, code); return; }" not in src and "{ byHand($('kpCp'), code.textContent, code); return; }\n    $('kpCp').textContent" not in src
          and "if (!(await copyText(W.trend_line))) { byHand(b, W.trend_line); return; }" not in src
          and src.index("post({action: 'popup', how: 'copy'})") < src.index("byHand($('kpCp'), code.textContent, code)"))
+    case("(round 3) 5. the trends' copy-by-hand line under the row hides itself once the trends arrive, as the ideas' line does",
+         "const bt = $('icTr').nextElementSibling; if (bt && bt.classList.contains('byhand')) bt.hidden = !S.making_trends || !!S.trends.length;" in src)
     case("9. a calendar post on a touch screen: not pan-y alone (a held press or a sideways move drags across weeks; a quick vertical swipe scrolls)",
          ".post[data-move='1']{touch-action:pan-y" not in src and "HOLD_MS" in src and "window.scrollBy(0, D.ly - e.clientY)" in src)
 
@@ -987,6 +1083,24 @@ def check_chrome(work, port):
             pop = (js(rec(kf)) if rec(kf).exists() else {}).get("popup") or {}
             case("7. Copy in the pop-up that didn't work: the line to copy by hand, the pop-up still open, and it counts as answered (popup copy, the sign started)",
                  shown and c.js("!document.getElementById('kp').hidden") and pop.get("how") == "copy" and kf.name in (asked.get("ideas") or {}), (shown, pop, asked))
+            # (round 3) 5. the trends' Copy didn't work: its copy-by-hand line goes once the trends arrive
+            c.open(base + "/content/%s/Post%%20kit.html" % quote(e.a.name, safe=""))
+            c.wait_for("!!document.getElementById('trCopy')", 15)
+            c.js("document.getElementById('trCopy').click()")
+            sel = "document.querySelector('#icTr + .byhand')"
+            try:
+                c.wait_for("!!%s && !%s.hidden" % (sel, sel), 10)
+                shown = True
+            except chrome_drive.Timeout:
+                shown = False
+            code, out = e.ideas("trends", "--file", e.file({"trends": [TREND]}))
+            gone = False
+            t0 = time.time()
+            while time.time() - t0 < 15 and not gone:
+                gone = bool(c.js("(function(){ var b = %s; return !!document.querySelector('#icTr .ic-tp') && (!b || b.hidden); })()" % sel))
+                time.sleep(0.3)
+            case("(round 3) 5. the trends' Copy that didn't work: the line to copy by hand shows, and goes once the trends arrive",
+                 shown and code == 0 and gone, (shown, out[-200:], c.js("(function(){ var b = %s; return b ? [b.hidden, b.textContent] : null; })()" % sel)))
 
         group("(v38 fix round 2) 9. a calendar post on a touch screen, in a hidden Chrome")
         with chrome_drive.Chrome(work=str(Path(work) / "chrome-profile2"), size=(420, 520)) as c:
@@ -1073,6 +1187,7 @@ def main():
         check_page_source()
         if not a.no_server:
             check_round2(work, a.port + 40)
+            check_round3(work, a.port + 60)
         if a.chrome:
             check_chrome(work, a.port + 80)
     except Exception as x:  # noqa: BLE001

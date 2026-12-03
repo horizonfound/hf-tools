@@ -262,6 +262,7 @@ KIT_JS = r"""
     // (v38 fix) the ideas couldn't be read just now: one quiet line, never "no ideas yet"
     $('icUnread').hidden = S.unreadable !== 'ideas';      // (v38 fix) the calendar can't be read: no line on the post kit
     const bh = $('mkIdeas').nextElementSibling; if (bh && bh.classList.contains('byhand')) bh.hidden = !S.making_ideas;   // ours (v38 fix)
+    const bt = $('icTr').nextElementSibling; if (bt && bt.classList.contains('byhand')) bt.hidden = !S.making_trends || !!S.trends.length;   // ours (v38 fix): the trends' copy-by-hand line goes once they arrive
     if (S.unreadable === 'ideas') { $('idc').hidden = true; $('askIdeas').hidden = true; $('mkIdeas').hidden = true; bar(); return; }
     // before there are ideas: the slim card (or the "being made" sign); with ideas: the list
     $('idc').hidden = !n;

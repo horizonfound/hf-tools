@@ -614,6 +614,7 @@ def set_rhythm(body):
     v = pq.parse_interval(body["text"])
     if not v:
         return _bad()
+    moved = None  # ours (v38 fix)
     try:
         with pq.queue_lock():              # (v38 fix) across programs too (the chat's ideas.py, a command)
             p = pq.load()
@@ -622,9 +623,12 @@ def set_rhythm(body):
                 pq.schedule(p, reflow=True)
                 pq.save(p)
                 pq.write_page(p)
+                moved = p  # ours (v38 fix)
     except (OSError, SystemExit) as e:
         arrange.log(f"words page: couldn't save the posting rhythm ({e.__class__.__name__}: {str(e)[:160]})")
         return _bad(OUR_WORDS["queue_cant"], 503)
+    if moved is not None:  # ours (v38 fix): the rhythm gave the queue's posts their days: the calendar's posts follow,
+        pq.follow_calendar(moved)  # ours (v38 fix): the queue's lock let go (ideas.py takes the calendar's lock first)
     return 200, {"ok": True}
 
 

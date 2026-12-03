@@ -3165,6 +3165,7 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
         p["interval"] = v
         schedule(p, reflow=True); save(p); write_page(p)
         say(f"Posting {interval_words(v)}. " + tank_words(p))
+        after.append(lambda: follow_calendar(p))   # ours (v38 fix): a new rhythm moved the queue's days: the calendar's posts follow
         after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "add" and a.kit:
