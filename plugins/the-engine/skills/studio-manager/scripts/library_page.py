@@ -877,6 +877,7 @@ h2.wt{font:600 22px/1.2 var(--display);margin:0 0 .3rem}
 .vbox.hasback{padding-top:2.2rem}
 /* v37: back and forward through the library, and photos bigger and whole */
 #view .vbox{max-width:900px}
+#view .vx{z-index:3}  /* ours (v18 fix): a wide photo's stage came after the close button and covered it */
 .vstage{position:relative;flex:none;max-width:100%}
 #view .vmedia.ph{width:auto;max-width:min(480px,100%);aspect-ratio:auto;background:transparent}
 #view .vmedia.ph img{width:auto;max-width:100%;height:min(72vh,640px);object-fit:contain;border-radius:14px}

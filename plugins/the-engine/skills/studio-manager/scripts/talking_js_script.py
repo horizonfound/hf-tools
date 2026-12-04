@@ -215,9 +215,12 @@ function placeBar(){
   }
   var rect = window.getSelection().getRangeAt(0).getBoundingClientRect();
   bar.style.display = 'flex';
-  var w = bar.offsetWidth;
+  var w = bar.offsetWidth, h = bar.offsetHeight, above = rect.top - 48;
   bar.style.left = Math.min(innerWidth - w - 8, Math.max(8, rect.left + rect.width / 2 - w / 2)) + 'px';
-  bar.style.top = Math.max(8, rect.top - 48) + 'px';
+  // ours (v18 fix): 48 px above the highlight when there is room (hers); with no room above it (a word on the first
+  // line of the script's own frame, near the window's top) under it, never over the highlighted words. Over them, a
+  // double-click on such a word let go on the bar: no fix box, only the bar (GitHub's slow Mac, and a real hand)
+  bar.style.top = (above >= 8 ? above : Math.max(8, Math.min(innerHeight - h - 8, rect.bottom + 8))) + 'px';
 }
 document.addEventListener('selectionchange', placeBar);
 addEventListener('scroll', function(){ if ($('selBar').style.display === 'flex') placeBar(); if (FIX) placeFix(null); }, true);

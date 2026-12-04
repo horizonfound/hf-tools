@@ -209,6 +209,22 @@ function save(body, opt){
   chain = chain.then(run, run).then(null, fail);
   return chain;
 }
+// ours (v18 fix): a write of the page's own that is no save of theirs (the Cuts and visuals placing) takes its turn
+// in the same line as the saves. fn runs when its turn comes and must bring the new state onto the page itself
+// before it answers, so a press made meanwhile waits for it and is built on it (before, the press went out on the
+// old counter and was refused as "changed somewhere else"). A look that went out before it is not taken.
+function own(fn){
+  saving++; seq++;
+  var done = false, over = function(){ if (!done) { done = true; saving--; } };
+  var run = function(){
+    var r;
+    try { r = fn(); } catch (e) { over(); throw e; }
+    return Promise.resolve(r).then(function(v){ over(); return v; }, function(e){ over(); throw e; });
+  };
+  var fail = function(e){ over(); console.error(e); return false; };
+  chain = chain.then(run, run).then(null, fail);
+  return chain;
+}
 // Undo and Redo: the step leaves its list only when its save got through. A save that did not (the Assistant
 // busy or out of reach) leaves both lists as they were, so "try again" undoes the SAME step, not the one before.
 function undo(){
@@ -328,7 +344,7 @@ T.P = P; T.total = total; T.secs = secs; T.pieceAt = pieceAt; T.reelAt = reelAt;
 T.cutSet = cutSet; T.toRanges = toRanges; T.setRange = setRange; T.zoomOf = zoomOf; T.speedOf = speedOf; T.wordsOf = wordsOf;
 T.ZS = ZS; T.zoomAt = zoomAt; T.zoomOut = zoomOut; T.zoomAmountName = zoomAmountName; T.zoomPace = zoomPace; T.zoomAmount = zoomAmount;
 T.ease = ease; T.zoomMove = zoomMove; T.zoomValue = zoomValue;
-T.snap = snap; T.fixesNow = fixesNow; T.save = save; T.undo = undo; T.redo = redo; T.forget = forget; T.undoButtons = undoButtons;
+T.snap = snap; T.fixesNow = fixesNow; T.save = save; T.own = own; T.undo = undo; T.redo = redo; T.forget = forget; T.undoButtons = undoButtons;
 T.summary = summary; T.sizeDock = sizeDock; T.apply = apply; T.poll = poll; T.quiet = quiet;
 // Several talking reels from one shoot (her v25): the bar under the title (reel_page.REELS_JS). Before a new one
 // is started or another opened, every save of this page has had its answer ("this reel is saved first", hers).

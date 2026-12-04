@@ -227,11 +227,11 @@ def run_page(t, c, s):
     except Exception as e:
         print("      (the bar did not come to the middle of the highlight in 5 s; measured as it stands: %s)" % str(e)[:200])
     bar = c.js("(function(){ var b = document.getElementById('selBar'), r = b.getBoundingClientRect(), s = window.getSelection().getRangeAt(0).getBoundingClientRect();"
-               " return {kids: Array.from(b.children).map(function(e){ return e.tagName === 'I' ? '|' : e.textContent; }), top: r.top, want: Math.max(8, s.top - 48), l: r.left, r: r.right,"
+               " return {kids: Array.from(b.children).map(function(e){ return e.tagName === 'I' ? '|' : e.textContent; }), top: r.top, want: s.top - 48 >= 8 ? s.top - 48 : Math.max(8, Math.min(innerHeight - r.height - 8, s.bottom + 8)), l: r.left, r: r.right,"
                " mid: r.left + r.width / 2, smid: s.left + s.width / 2, got: window.Talk.selectedWords(), paused: document.getElementById('vid').paused}; })()")
     case("highlight words with the mouse and the bar comes up, in her order: + Add photos, + Add video | Cut, Bring back | Punch in, Slow zoom, No zoom | Fix the words (v27)",
          bar["kids"] == ["+ Add photos", "+ Add video", "|", "Cut", "Bring back", "|", "Punch in", "Slow zoom", "No zoom", "|", "Fix the words"] and bar["got"] == [4, 6], (bar["kids"], bar["got"]))
-    case("...48 px above the highlight, centered on it, kept on the screen", abs(bar["top"] - bar["want"]) < 1 and abs(bar["mid"] - bar["smid"]) < 2 and bar["l"] >= 8, bar)
+    case("...48 px above the highlight (under it when there is no room above, ours), centered on it, kept on the screen", abs(bar["top"] - bar["want"]) < 1 and abs(bar["mid"] - bar["smid"]) < 2 and bar["l"] >= 8, bar)
     time.sleep(0.3)
     case("...and highlighting plays nothing (a click is ignored while words are highlighted)", bar["paused"] and len(c.js("window.__seeks")) == len(seeks), c.js("window.__seeks"))
     undo0 = c.js("window.Talk.UNDO.length")
@@ -854,7 +854,15 @@ def fix_words(t, c, s, kit, W, rev, moved, toast, pick_words, bar_press, word, c
         return s.state(KIT)["rec"]["words"][i]
 
     def open_on(i):
-        c.double_click(word(i))
+        # a double-click as a hand makes it: a moment between the second press and its release. The browser hands
+        # the page the highlight that press makes (selectionchange) in that moment, and the page puts its bar up;
+        # pressed and let go at once (as Chrome's own double-click does) that never happened here, only on GitHub's
+        # slow Mac, where a bar put over a word on the script's first line took the release and no box opened
+        c.click(word(i))
+        time.sleep(0.08)
+        c.mouse_press(count=2)
+        time.sleep(0.08)
+        c.mouse_release(count=2)
         c.wait_for("!document.getElementById('fixBox').hidden", 5)
 
     def undo_len():
@@ -999,11 +1007,13 @@ def fix_words(t, c, s, kit, W, rev, moved, toast, pick_words, bar_press, word, c
     c.type_text("wore")
     c.key("Enter")
     moved(was)
-    case("a cut word can be fixed too: crossed out and fixed", fixes() == {"4": "wore"} and sorted(cls(4)) == ["cut", "fixed"] and c.text(word(4)) == "wore", (fixes(), cls(4)))
+    # (the first click of a double-click plays from the word, so it may be lit as the word being said: "speaking",
+    # the preview's mark, not the fix's; left out of the two looks below)
+    case("a cut word can be fixed too: crossed out and fixed", fixes() == {"4": "wore"} and [x for x in cls(4) if x != "speaking"] == ["cut", "fixed"] and c.text(word(4)) == "wore", (fixes(), cls(4)))
     was = rev()
     c.click("#tlUndo")
     moved(was)
-    case("...Undo takes that off", fixes() == {} and cls(4) == ["cut"], (fixes(), cls(4)))
+    case("...Undo takes that off", fixes() == {} and [x for x in cls(4) if x != "speaking"] == ["cut"], (fixes(), cls(4)))
     # ours: the keys typed in the box reach neither the video nor the timeline
     c.click(".tl-clip", nth=0)
     before, u2 = s.rec_bytes(KIT), undo_len()
