@@ -29,6 +29,7 @@ end. Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Pyth
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -331,6 +332,9 @@ def check_browser(c, s):
 
 
 def main():
+    # ours (v16 fix): this test checks the ideas pop-up itself, so the tests' switch that keeps it off (GitHub's check sets
+    # STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
+    os.environ.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work", required=True, help="a folder under /private/tmp for this run (made if missing)")
     ap.add_argument("--port", type=int, default=9570)

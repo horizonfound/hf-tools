@@ -671,11 +671,39 @@ def check_unplugged(s):
 
 # ---------- the page in a hidden Chrome ----------
 
+def answer_ideas_popup(c, s, url):
+    """v38 (Nicole, Dec 3): a post kit made in the last day, with no ideas yet, opens with her "ideas for this shoot"
+    pop-up over the page, 400 ms after the page loads, until it is answered. This test's kit was made just now, so the
+    pop-up is due: a press on a card while it is up lands on the pop-up (GitHub's slow Mac, Dec 3: the Stories card's
+    press hit "I'll create the posts myself"). So it is answered here first, the way a photographer would, and then
+    must not come back; every press after this reaches the cards."""
+    try:
+        c.wait_for("!document.getElementById('kp').hidden", 15)
+        shown = True
+    except chrome_drive.Timeout:
+        shown = False
+    case("in a browser: a kit made just now opens with her ideas pop-up over the page (v38)", shown,
+         c.js("document.getElementById('kp') ? document.getElementById('kp').hidden : 'no #kp'"))
+    if shown:
+        c.click("#kpMine")
+    rec = s.kit / ".kit" / "ideas.json"
+    end = time.time() + 20
+    while time.time() < end and not (rec.exists() and '"popup"' in rec.read_text(encoding="utf-8")):
+        time.sleep(0.2)
+    case("... and \"I'll create the posts myself\" closes it and the Assistant keeps the answer", shown and c.js("document.getElementById('kp').hidden") is True
+         and rec.exists() and '"popup"' in rec.read_text(encoding="utf-8"), rec.exists())
+    c.open(url)
+    c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
+    time.sleep(1.5)                                   # well past the pop-up's 400 ms, even on a slow Mac
+    case("... and it does not come back when the page is opened again", c.js("document.getElementById('kp').hidden") is True)
+
+
 def check_browser(c, s):
     c.init_script(PAGE_HOOKS)
     url = s.url("/content/%s/Post%%20kit.html" % KQ)
     c.open(url)
     c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
+    answer_ideas_popup(c, s, url)                     # v38: her pop-up comes first on a kit made just now
     cards = c.js("Array.from(document.querySelectorAll('a.piece')).map(function(a){return [a.dataset.piece, a.querySelector('h2').firstChild.textContent, a.querySelector('.cta').textContent, a.getAttribute('href')]})")
     case("in a browser: the three cards, her headings and CTAs, each a link to its page", cards == [
         ["reel", "Reels", "Create another reel →", "/reel.html?kit=" + KQ],
@@ -811,6 +839,9 @@ def check_unplugged_browser(c, s):
 
 
 def main():
+    # ours (v16 fix): this test checks the ideas pop-up itself, so the tests' switch that keeps it off (GitHub's check sets
+    # STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
+    os.environ.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work", required=True, help="a folder under /private/tmp for this run (made if missing)")
     ap.add_argument("--port", type=int, default=9550)

@@ -444,8 +444,8 @@ def check_page(c, s, ids):
     c.drag(tile(a), tile(b), steps=14)
     c.wait_for("JSON.stringify(%s) !== %s" % (ORDER, json.dumps(json.dumps(order, separators=(",", ":")))), 10)
     moved = c.js(ORDER)
-    case("a real drag moves the tile onto the other's place (the dates follow), and no panel opens",
-         moved[:2] == [b, a] and moved[2:] == order[2:] and c.js("%s.hidden" % PANEL) is True and wait_toast(c, "Moved. The dates follow the order.") is True, moved)
+    case("a real drag moves the tile onto the other's place (only it gets a new day), and no panel opens",
+         moved[:2] == [b, a] and moved[2:] == order[2:] and c.js("%s.hidden" % PANEL) is True and wait_toast(c, "Moved. Every other post keeps its day.") is True, moved)
     c.drag(tile(a), tile(b), steps=14)
     c.wait_for("JSON.stringify(%s) === %s" % (ORDER, json.dumps(json.dumps(order, separators=(",", ":")))), 10)
 

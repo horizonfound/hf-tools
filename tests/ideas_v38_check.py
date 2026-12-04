@@ -758,8 +758,9 @@ def check_round2(work, port):
     bid = linked_setup(e)
     code, out = e.run("posting_queue.py", "move", "Bravo", "--to", "1")
     q = queue_of(e)
-    case("move \"Bravo\" --to 1: Bravo is first and down for tomorrow, the others after it in line, no day kept from the calendar",
-         code == 0 and [q[k].get("date") for k in (bid, "p-alpha", "p-charlie")] == ["2026-12-08", "2026-12-09", "2026-12-10"]
+    # (v16 fix, Nicole Dec 3: only the moved post moves) Bravo shares tomorrow with Alpha; Alpha and Charlie keep their days
+    case("move \"Bravo\" --to 1: Bravo is first and down for tomorrow (Alpha's day, shared), the others keep their days, no day kept from the calendar",
+         code == 0 and [q[k].get("date") for k in (bid, "p-alpha", "p-charlie")] == ["2026-12-08", "2026-12-08", "2026-12-09"]
          and [q[k]["slot"] for k in (bid, "p-alpha", "p-charlie")] == [1, 2, 3] and "date_by" not in q[bid], (out, q))
     case("...and the calendar's post of that reel follows it (c1 now Dec 8)", js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-08",
          js(e.studio / "calendar.json")["posts"])
@@ -770,11 +771,12 @@ def check_round2(work, port):
     try:
         code, j, _ = s.http("POST", "/posting", {"action": "order", "ids": ["p-charlie", "p-alpha", bid]})
         q = queue_of(e)
-        case("the grid's drag (POST /posting order: Charlie, Alpha, Bravo): the dates follow the new order, Bravo's day no longer held",
-             code == 200 and [q[k].get("date") for k in ("p-charlie", "p-alpha", bid)] == ["2026-12-08", "2026-12-09", "2026-12-10"]
-             and "date_by" not in q[bid], (code, q))
-        case("...the calendar's post of Bravo's reel moves with it (Dec 10), after the queue's lock is let go",
-             js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-10", js(e.studio / "calendar.json")["posts"])
+        # (v16 fix, Nicole Dec 3) the drag moved Charlie only: it shares tomorrow with Alpha; Bravo keeps its calendar day
+        case("the grid's drag (POST /posting order: Charlie, Alpha, Bravo): only Charlie gets a new day (Dec 8), Bravo still held on Dec 20",
+             code == 200 and [q[k].get("date") for k in ("p-charlie", "p-alpha", bid)] == ["2026-12-08", "2026-12-08", "2026-12-20"]
+             and q[bid].get("date_by") == "calendar", (code, q))
+        case("...the calendar's post of Bravo's reel stays on Dec 20",
+             js(e.studio / "calendar.json")["posts"][0]["date"] == "2026-12-20", js(e.studio / "calendar.json")["posts"])
 
         group("(v38 fix round 2) 6 and 8. the post kit's pop-up when only the calendar can't be read; a Copy after an earlier answer")
         kf = e.kit("2026-12-06 Fresh Kit", "Fresh Kit")
@@ -947,11 +949,11 @@ def check_round3(work, port):
 
     group("(v38 fix round 3) 1. after a move or a drag, a new rhythm leaves the queue and the calendar on the same day")
     bid = linked_setup(e)
-    code, out = e.run("posting_queue.py", "move", "Bravo", "--to", "2")
+    code, out = e.run("posting_queue.py", "move", "Bravo", "--to", "3")   # (v16 fix) 3: Bravo was 2 already, and a move to where it is changes nothing
     before = queue_of(e)[bid].get("date")
     code, out = e.run("posting_queue.py", "interval", "2 a week")
     q, cal = queue_of(e), js(e.studio / "calendar.json")["posts"][0]
-    case("move \"Bravo\" --to 2, then interval \"2 a week\": Bravo's day changed with the rhythm, and its calendar post is on that day",
+    case("move \"Bravo\" --to 3, then interval \"2 a week\": Bravo's day changed with the rhythm, and its calendar post is on that day",
          code == 0 and q[bid].get("date") and q[bid].get("date") != before and cal["date"] == q[bid]["date"], (before, q[bid], cal))
     bid = linked_setup(e)
     pj = js(e.studio / "posting.json")
@@ -1197,6 +1199,167 @@ def check_round5(work):  # ours (v38 fix)
     case("the queue and the calendar are on the same day afterwards", q[bid].get("date") == cal,  # ours (v38 fix)
          "queue %s, calendar %s" % (q[bid].get("date"), cal))  # ours (v38 fix)
 
+def r6_setup(e):  # ours (v16 fix)
+    """ours (v16 fix) Five ready posts, daily, today Mon Dec 7. Katie's ideas i1, i2, i3 drafted as reels v2, v3, v4, each on
+    the calendar (c1, c2, c3). Quebec (reel v2) and Sierra (reel v3) are held by the calendar; Tango (reel v4) is not.
+    c2 is on Dec 14 while Sierra's queue day is Dec 15 (an odd record): a drag of another post must leave it alone."""
+    rec(e.a).write_text(json.dumps({"v": 1, "ideas": [  # ours (v16 fix)
+        {"id": "i%d" % n, "kind": "photos", "title": "Round six %d" % n, "why": WHY, "photos": [n],  # ours (v16 fix)
+         "draft": {"reel": "v%d" % (n + 1), "at": "2026-12-01T10:00:00", "by": "claude"}} for n in (1, 2, 3)],  # ours (v16 fix)
+        "batches": []}), encoding="utf-8")  # ours (v16 fix)
+    (e.studio / "calendar.json").write_text(json.dumps({"v": 1, "posts": [  # ours (v16 fix)
+        {"id": "c%d" % n, "kit": str(e.a), "idea": "i%d" % n, "date": d, "added": "2026-12-01T10:00:00", "how": "one", "by": "page"}  # ours (v16 fix)
+        for n, d in ((1, "2026-12-10"), (2, "2026-12-14"), (3, "2026-12-18"))]}), encoding="utf-8")  # ours (v16 fix)
+    ids = {"q": "kit:katie-maternity-reel-v2", "s": "kit:katie-maternity-reel-v3", "t": "kit:katie-maternity-reel-v4"}  # ours (v16 fix)
+    set_queue(e, [gp("Papa", "green", 1, "2026-12-08"),  # ours (v16 fix)
+                  gp("Quebec", "green", 2, "2026-12-10", "calendar", ids["q"], e.a),  # ours (v16 fix)
+                  gp("Romeo", "green", 3, "2026-12-12"),  # ours (v16 fix)
+                  gp("Sierra", "green", 4, "2026-12-15", "calendar", ids["s"], e.a),  # ours (v16 fix)
+                  gp("Tango", "green", 5, "2026-12-18", None, ids["t"], e.a)])  # ours (v16 fix)
+    return dict(ids, p="p-papa", r="p-romeo")  # ours (v16 fix)
+
+
+def r6_line(e):  # ours (v16 fix)
+    """ours (v16 fix) The ready posts in line order: [(id, date, date_by)]."""
+    g = sorted((x for x in queue_of(e).values() if x["status"] == "green"), key=lambda x: x["slot"])  # ours (v16 fix)
+    return [(x["id"], x.get("date"), x.get("date_by")) for x in g]  # ours (v16 fix)
+
+
+def r6_cal(e):  # ours (v16 fix)
+    return {c["id"]: c["date"] for c in js(e.studio / "calendar.json")["posts"]}  # ours (v16 fix)
+
+
+def r6_ascending(line):  # ours (v16 fix)
+    days = [d for _, d, _ in line]  # ours (v16 fix)
+    return all(d for d in days) and days == sorted(days)  # ours (v16 fix)
+
+
+def check_round6(work, port):  # ours (v16 fix)
+    """ours (v16 fix) Nicole, Dec 3: "we only want the post you dragged to move. dont move anything else." A drag on the
+    grid (POST /posting order) and "move ... --to N" from the chat give the moved post a new day and leave every other
+    post's day (and a day held by the calendar) exactly as it was; only the moved post's calendar post follows."""
+    e = Env(Path(work) / "round6")  # ours (v16 fix)
+    e.setup()  # ours (v16 fix)
+    I = r6_setup(e)  # ours (v16 fix)
+    base = {i: (d, b) for i, d, b in r6_line(e)}  # ours (v16 fix)
+    s = Server(e, free_port(port))  # ours (v16 fix)
+    s.start()  # ours (v16 fix)
+    try:  # ours (v16 fix)
+        group("(v16 fix) a drag moves only the dragged post")  # ours (v16 fix)
+        cal0 = r6_cal(e)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["t"],  # ours (v16 fix)
+                                                 "ids": [I["p"], I["t"], I["q"], I["r"], I["s"]]})  # ours (v16 fix)
+        line, cal = r6_line(e), r6_cal(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Tango dragged between Papa (Dec 8) and Quebec (Dec 10, held by the calendar): Tango on Dec 9, every other post keeps "  # ours (v16 fix)
+             "its exact day, and Quebec and Sierra stay held by the calendar",  # ours (v16 fix)
+             code == 200 and got[I["t"]] == ("2026-12-09", None) and all(got[k] == base[k] for k in base if k != I["t"]), (code, line))  # ours (v16 fix)
+        case("...the line follows the dates (Papa, Tango, Quebec, Romeo, Sierra); Tango's calendar post follows it (c3 on Dec 9) "  # ours (v16 fix)
+             "and no other calendar post changes (c2 stays on Dec 14)",  # ours (v16 fix)
+             [i for i, _, _ in line] == [I["p"], I["t"], I["q"], I["r"], I["s"]] and r6_ascending(line)  # ours (v16 fix)
+             and cal == dict(cal0, c3="2026-12-09"), (line, cal))  # ours (v16 fix)
+
+        group("(v16 fix) dragged to the front when the first post is tomorrow: it shares tomorrow, nobody moves")  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["r"],  # ours (v16 fix)
+                                                 "ids": [I["r"], I["p"], I["q"], I["s"], I["t"]]})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Romeo to the front: down for Dec 8 (Papa's day, shared), first in line; every other post keeps its day, the line "  # ours (v16 fix)
+             "ascending by date",  # ours (v16 fix)
+             code == 200 and got[I["r"]] == ("2026-12-08", None) and line[0][0] == I["r"] and line[1][0] == I["p"]  # ours (v16 fix)
+             and all(got[k] == base[k] for k in base if k != I["r"]) and r6_ascending(line), (code, line))  # ours (v16 fix)
+        case("...the calendar is untouched (Romeo has no calendar post)", r6_cal(e) == cal0, r6_cal(e))  # ours (v16 fix)
+
+        group("(v16 fix) dragged to the end")  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["p"],  # ours (v16 fix)
+                                                 "ids": [I["q"], I["r"], I["s"], I["t"], I["p"]]})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Papa to the end: down for Dec 19, the day after Tango, last in line",  # ours (v16 fix)
+             code == 200 and got[I["p"]] == ("2026-12-19", None) and line[-1][0] == I["p"], (code, line))  # ours (v16 fix)
+        case("...every other post keeps its day, the line ascending by date, the calendar untouched",  # ours (v16 fix)
+             all(got[k] == base[k] for k in base if k != I["p"]) and r6_ascending(line) and r6_cal(e) == cal0, (line, r6_cal(e)))  # ours (v16 fix)
+
+        group("(v16 fix) a drag with no tile named: the one post out of order is the one moved")  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "ids": [I["p"], I["q"], I["t"], I["r"], I["s"]]})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Tango between Quebec (Dec 10) and Romeo (Dec 12): Dec 11; the others as they were",  # ours (v16 fix)
+             code == 200 and got[I["t"]] == ("2026-12-11", None) and all(got[k] == base[k] for k in base if k != I["t"])  # ours (v16 fix)
+             and r6_ascending(line), (code, line))  # ours (v16 fix)
+
+        group("(v16 fix) a post whose own day already fits its new place keeps that day")  # ours (v16 fix)
+        set_queue(e, [gp("Alpha", "green", 1, "2026-12-08"), gp("Bravo", "green", 2, "2026-12-20", "calendar"),  # ours (v16 fix)
+                      gp("Charlie", "green", 3, "2026-12-09")])  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": "p-charlie", "ids": ["p-alpha", "p-charlie", "p-bravo"]})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        case("Charlie (Dec 9) dragged between Alpha (Dec 8) and Bravo (Dec 20): still Dec 9; Bravo still held on Dec 20",  # ours (v16 fix)
+             code == 200 and line == [("p-alpha", "2026-12-08", None), ("p-charlie", "2026-12-09", None),  # ours (v16 fix)
+                                      ("p-bravo", "2026-12-20", "calendar")], line)  # ours (v16 fix)
+
+        group("(v16 fix) a drag that changes nothing writes nothing")  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        pf, cf = e.studio / "posting.json", e.studio / "calendar.json"  # ours (v16 fix)
+        before, cbefore, mt = rd(pf), rd(cf), pf.stat().st_mtime_ns  # ours (v16 fix)
+        time.sleep(0.05)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["r"],  # ours (v16 fix)
+                                                 "ids": [I["p"], I["q"], I["r"], I["s"], I["t"]]})  # ours (v16 fix)
+        case("the same order sent again: 200, posting.json and calendar.json not written",  # ours (v16 fix)
+             code == 200 and rd(pf) == before and pf.stat().st_mtime_ns == mt and rd(cf) == cbefore, code)  # ours (v16 fix)
+
+        group("(v16 fix) a drag from a page that is out of date moves only the dragged post")  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/ideas", {"action": "move", "id": "q:" + I["s"], "day": "2026-12-09"})  # ours (v16 fix): the calendar moves Sierra meanwhile
+        mid = {i: (d, b) for i, d, b in r6_line(e)}  # ours (v16 fix)
+        case("...the calendar moved Sierra to Dec 9 (held) while the page was open",  # ours (v16 fix)
+             code == 200 and mid[I["s"]] == ("2026-12-09", "calendar"), (code, mid))  # ours (v16 fix)
+        stale = [I["q"], I["r"], I["s"], I["t"], I["p"]]  # ours (v16 fix): the page's old line, Papa dragged to the end
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["p"], "ids": stale})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Papa dragged to the end on the old page: Papa after Tango; Sierra still Dec 9 and held; nobody else changed",  # ours (v16 fix)
+             code == 200 and [i for i, _, _ in line][-1] == I["p"] and got[I["s"]] == ("2026-12-09", "calendar")  # ours (v16 fix)
+             and all(got[k] == mid[k] for k in mid if k != I["p"]) and r6_ascending(line), (code, line))  # ours (v16 fix)
+        r6_setup(e)  # ours (v16 fix)
+        q = json.loads((e.studio / "posting.json").read_text())  # ours (v16 fix)
+        q["pieces"].append(gp("Uniform", "green", 6, "2026-12-20"))  # ours (v16 fix): a post the page has never seen
+        (e.studio / "posting.json").write_text(json.dumps(q))  # ours (v16 fix)
+        mid = {i: (d, b) for i, d, b in r6_line(e)}  # ours (v16 fix)
+        code, j, _ = s.http("POST", "/posting", {"action": "order", "moved": I["r"],  # ours (v16 fix)
+                                                 "ids": [I["r"], I["p"], I["q"], I["s"], I["t"]]})  # ours (v16 fix)
+        line = r6_line(e)  # ours (v16 fix)
+        got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+        case("Romeo dragged to the front on a page that doesn't show Uniform: only Romeo changed",  # ours (v16 fix)
+             code == 200 and got[I["r"]] != mid[I["r"]] and all(got[k] == mid[k] for k in mid if k != I["r"]), (code, line))  # ours (v16 fix)
+    finally:  # ours (v16 fix)
+        s.stop()  # ours (v16 fix)
+
+    group("(v16 fix) move ... --to N from the chat moves only that post")  # ours (v16 fix)
+    r6_setup(e)  # ours (v16 fix)
+    code, out = e.run("posting_queue.py", "move", "Quebec", "--to", "4")  # ours (v16 fix)
+    line = r6_line(e)  # ours (v16 fix)
+    got = {i: (d, b) for i, d, b in line}  # ours (v16 fix)
+    case("move \"Quebec\" --to 4: down for Dec 16 (a day after Sierra, before Tango), no longer held by the calendar",  # ours (v16 fix)
+         code == 0 and got[I["q"]] == ("2026-12-16", None) and [i for i, _, _ in line].index(I["q"]) == 3, (out, line))  # ours (v16 fix)
+    case("...every other post keeps its day (Sierra still held), the line ascending by date",  # ours (v16 fix)
+         all(got[k] == base[k] for k in base if k != I["q"]) and r6_ascending(line), line)  # ours (v16 fix)
+    time.sleep(1.0)  # ours (v16 fix): the calendar follows after the command's lock is let go
+    case("...Quebec's calendar post follows it (c1 on Dec 16); c2 and c3 stay where they were",  # ours (v16 fix)
+         r6_cal(e) == dict(cal0, c1="2026-12-16"), r6_cal(e))  # ours (v16 fix)
+    pf = e.studio / "posting.json"  # ours (v16 fix)
+    before, mt = rd(pf), pf.stat().st_mtime_ns  # ours (v16 fix)
+    time.sleep(0.05)  # ours (v16 fix)
+    code, out = e.run("posting_queue.py", "move", "Quebec", "--to", "4")  # ours (v16 fix)
+    case("the same move again: it says it is already there, and nothing is written",  # ours (v16 fix)
+         code == 0 and "already 4 in line" in out and rd(pf) == before and pf.stat().st_mtime_ns == mt, out)  # ours (v16 fix)
+    code, out = e.run("posting_queue.py", "interval", "daily")  # ours (v16 fix): the rhythm they already have
+    case("interval \"daily\" when the rhythm is already daily: nothing is written, so Quebec stays on the day the move gave it",  # ours (v16 fix)
+         code == 0 and "Posting" in out and rd(pf) == before and pf.stat().st_mtime_ns == mt, out)  # ours (v16 fix)
+
+
 def check_page_source():
     group("(v38 fix round 2) the pages' scripts")
     src = (SCRIPTS / "ideas_page.py").read_text(encoding="utf-8")
@@ -1210,6 +1373,68 @@ def check_page_source():
          "const bt = $('icTr').nextElementSibling; if (bt && bt.classList.contains('byhand')) bt.hidden = !S.making_trends || !!S.trends.length;" in src)
     case("9. a calendar post on a touch screen: not pan-y alone (a held press or a sideways move drags across weeks; a quick vertical swipe scrolls)",
          ".post[data-move='1']{touch-action:pan-y" not in src and "HOLD_MS" in src and "window.scrollBy(0, D.ly - e.clientY)" in src)
+
+
+def check_popup_switch(work, port, chrome=False):  # ours (v16 fix)
+    """ours (v16 fix) the tests' switch STUDIO_IDEAS_POPUP_FOR_TESTS=off (GitHub's check sets it for every job, so a
+    test pressing a button on a post kit page is never covered by the pop-up on a slow Mac): with it off a page server
+    offers no pop-up for a fresh kit; unset, the very same kit still gets it. In a hidden Chrome too with --chrome."""
+    group("(v16 fix) the tests' switch: STUDIO_IDEAS_POPUP_FOR_TESTS=off keeps the ideas pop-up away; unset it comes")
+    out = {}
+    for mode in ("off", "unset"):
+        e = Env(Path(work) / ("switch-" + mode))
+        if mode == "off":
+            e.env["STUDIO_IDEAS_POPUP_FOR_TESTS"] = "off"
+        else:
+            e.env.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
+        e.setup()
+        kf = e.kit("2026-12-06 Fresh Kit", "Fresh Kit")
+        kr = js(kf / ".kit" / "kit.json")
+        kr["made"] = datetime.now().isoformat(timespec="seconds")
+        (kf / ".kit" / "kit.json").write_text(json.dumps(kr), encoding="utf-8")
+        s = Server(e, free_port(port + (0 if mode == "off" else 3)))
+        s.start()
+        try:
+            code, j, _ = s.http("GET", "/ideas-state?kit=" + quote(kf.name))
+            out[mode] = {"code": code, "popup": j and j.get("popup")}
+            if chrome:
+                sys.path.insert(0, str(HERE))
+                import chrome_drive
+                if not chrome_drive.find_chrome():
+                    print("SKIP  no Chrome on this computer")
+                else:
+                    url = "http://127.0.0.1:%d/content/%s/Post%%20kit.html" % (s.port, quote(kf.name, safe=""))
+                    with chrome_drive.Chrome(work=str(Path(work) / ("switch-profile-" + mode)), size=(1280, 900)) as c:
+                        c.open(url)
+                        c.wait_for("!!document.getElementById('kp')", 15)
+                        if mode == "unset":
+                            try:
+                                c.wait_for("!document.getElementById('kp').hidden", 15)
+                            except chrome_drive.Timeout:
+                                pass
+                        else:
+                            time.sleep(2.0)        # five times the page's 400 ms: long enough for it to have shown
+                        out[mode]["shown"] = bool(c.js("!document.getElementById('kp').hidden"))
+                        out[mode]["errors"] = c.page_errors()
+                        if mode == "off":       # ?ask=ideas still shows it on any kit, switch or not
+                            c.open(url + "?ask=ideas")
+                            try:
+                                c.wait_for("!document.getElementById('kp').hidden", 15)
+                                out[mode]["asked"] = True
+                            except chrome_drive.Timeout:
+                                out[mode]["asked"] = False
+        finally:
+            s.stop()
+    case("switch off: /ideas-state says no pop-up for a kit made just now",
+         out["off"]["code"] == 200 and out["off"]["popup"] is False, out["off"])
+    case("switch unset: the same fresh kit still gets the pop-up (popup true)",
+         out["unset"]["code"] == 200 and out["unset"]["popup"] is True, out["unset"])
+    if chrome and "shown" in out["off"]:
+        case("switch off, in a hidden Chrome: no pop-up on the post kit page after two seconds, and no page error",
+             out["off"]["shown"] is False and not out["off"]["errors"], out["off"])
+        case("switch off: ?ask=ideas still shows the pop-up (the page's own way to look at it)", out["off"].get("asked") is True, out["off"])
+        case("switch unset, in a hidden Chrome: the pop-up shows on the post kit page, no page error",
+             out["unset"]["shown"] is True and not out["unset"]["errors"], out["unset"])
 
 
 def check_chrome(work, port):
@@ -1327,6 +1552,9 @@ def check_chrome(work, port):
 
 
 def main():
+    # ours (v16 fix): this test checks the ideas pop-up itself, so the tests' switch that keeps it off (GitHub's check sets
+    # STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
+    os.environ.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9480)
     ap.add_argument("--work")
@@ -1362,6 +1590,8 @@ def main():
             check_round3(work, a.port + 60)
             check_round4(work, a.port + 70)  # ours (v38 fix)
             check_round5(work)  # ours (v38 fix)
+            check_round6(work, a.port + 90)  # ours (v16 fix)
+            check_popup_switch(work, a.port + 100, chrome=a.chrome)  # ours (v16 fix)
         if a.chrome:
             check_chrome(work, a.port + 80)
     except Exception as x:  # noqa: BLE001

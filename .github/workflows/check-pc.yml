@@ -395,6 +395,8 @@ name: Check it on a Windows PC
 #                            scripts under the Mac's own JavaScript engine.
 # Every script must also compile on the oldest Python we promise (3.9: a Mac's own, and a running page server
 # that has loaded the reel's scripts only starts over onto new code that compiles there).
+# STUDIO_IDEAS_POPUP_FOR_TESTS=off (the workflow's env, for every job): no post kit page offers the ideas pop-up, so it
+# never covers a button a test presses; ideas_v38_check, kit_cards_check and kit_fan_check clear it to test the pop-up.
 # Every test runs even when one before it failed (if: !cancelled()), so one red line never hides the rest.
 # A failed pc_smoke keeps its scratch folder, and it is uploaded with the results ("pc-smoke-...").
 # Python lanes on Windows: 3.9 (the oldest we promise, a Mac's own) and 3.14 (the newest that still uses the
@@ -425,6 +427,11 @@ env:
   # the memory guard stops the programs a finished test left running (small-copy workers, sips), so no
   # later step shares the machine with them (Dec 1). Tests' scratch data only.
   GUARD_STOP_LEFTOVERS: "1"
+  # the tests' switch (v16, Dec 3): no post kit page offers Nicole's ideas pop-up, which comes 400 ms after a fresh
+  # kit's page loads and on GitHub's slow Mac covered a button a test was about to press. Set here for every job,
+  # Mac and Windows, so every test that opens a post kit page inherits it through its page server. The tests that
+  # check the pop-up itself (ideas_v38_check, kit_cards_check, kit_fan_check) clear it in their own main().
+  STUDIO_IDEAS_POPUP_FOR_TESTS: "off"
 
 jobs:
   windows:
