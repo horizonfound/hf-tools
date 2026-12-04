@@ -614,10 +614,11 @@ def check_again(s, ftool, first_look, first_tree):
 
 
 def check_skill_text():
-    reel = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "SKILL.md").read_text()
+    # (Dec 3, the split by moment: the footage look, the reel page and the PC part's reel topic have files of their own)
+    reel = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "footage.md").read_text()
     parts = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager"
-    arr = (parts / "parts" / "arrange.md").read_text()
-    pc = (parts / "parts" / "on-a-pc.md").read_text()
+    arr = (parts / "parts" / "reel-page.md").read_text()
+    pc = (parts / "parts" / "on-a-pc" / "reel.md").read_text()
     core = (parts / "SKILL.md").read_text()
     sec = reel.split("## Behind-the-scenes footage", 1)[-1].split("\n## ", 1)[0]
     case("the reel skill has the footage look: the line they copy, scan, close, moments, and the page showing them by itself",
@@ -633,9 +634,9 @@ def check_skill_text():
     case("... how many looks: the sheets once each, a handful of close looks, never frame by frame",
          "Read every sheet once" in sec and "a handful at most" in sec and "never at frames one by one" in sec)
     case("the skill names no photographer \"she\" or \"he\"", not re.search(r"\b(she|he)\b", sec, re.I), re.findall(r"\b(she|he)\b", sec, re.I)[:5])
-    case("parts/arrange.md sends the footage look to the reel skill (no \"not built yet\" left)",
+    case("parts/reel-page.md sends the footage look to the reel skill (no \"not built yet\" left)",
          "not built yet" not in arr and "Behind-the-scenes footage" in arr and "footage.py moments" in arr)
-    case("parts/on-a-pc.md says what to do on a PC (exit 3, no sheets, never choose without seeing)", "stops with exit 3" in pc and "Never choose moments without seeing them" in pc)
+    case("parts/on-a-pc/reel.md says what to do on a PC (exit 3, no sheets, never choose without seeing)", "stops with exit 3" in pc and "Never choose moments without seeing them" in pc)
     case("the core table routes \"look through my footage\" (and \"... and follow my notes\")", "\"look through my footage for <shoot>\" (and \"... and follow my notes\")" in core)
 
 

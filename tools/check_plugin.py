@@ -118,6 +118,37 @@ def main():
         f = frontmatter(c)
         if f is not None and not f.get("description"):
             stops.append(f"{rel(c)}: no description")
+    # the look-up files (Dec 3): the parts name parts/pages/<page>.md, and the reel skill names its pages.md;
+    # each one named must be in the plugin, so the upload file always carries them
+    for md in sorted((PLUGIN / "skills").rglob("*.md")) if (PLUGIN / "skills").is_dir() else []:
+        text = md.read_text(encoding="utf-8")
+        skill_dir = next((q for q in md.parents if (q / "SKILL.md").is_file()), md.parent)
+        for page in sorted(set(re.findall(r"parts/pages/([A-Za-z0-9_-]+\.md)", text))):
+            if not (PLUGIN / "skills" / "studio-manager" / "parts" / "pages" / page).is_file():
+                stops.append(f"{rel(md)}: names parts/pages/{page}, which is not in the plugin")
+        if "${CLAUDE_SKILL_DIR}/pages.md" in text and not (skill_dir / "pages.md").is_file():
+            stops.append(f"{rel(md)}: names ${{CLAUDE_SKILL_DIR}}/pages.md, which is not in {rel(skill_dir)}")
+    # every instruction file named anywhere (Dec 3, the split by moment): parts/<part>.md, parts/on-a-pc/<topic>.md,
+    # parts/pages/<page>.md, the reel skill's own files beside its SKILL.md, and shared/<file>.md. A part that was split
+    # or renamed must leave no pointer behind, or Claude reads a file that is not there.
+    named_in = sorted(p for p in PLUGIN.rglob("*") if p.suffix in (".md", ".py") and p.is_file() and "__pycache__" not in p.parts)
+    sm, reel = PLUGIN / "skills" / "studio-manager", PLUGIN / "skills" / "assistant-make-a-reel"
+    for src in named_in:
+        text = src.read_text(encoding="utf-8")
+        skill_dir = next((q for q in src.parents if (q / "SKILL.md").is_file()), None)
+        wanted = set()
+        for m in re.finditer(r"(?<![A-Za-z0-9_.-])parts/((?:on-a-pc/|pages/)?[A-Za-z0-9_-]+\.md)\b", text):
+            wanted.add((f"parts/{m.group(1)}", sm / "parts" / m.group(1)))
+        for m in re.finditer(r"(?:\.\./)?assistant-make-a-reel/([A-Za-z0-9_-]+\.md)\b", text):
+            wanted.add((f"assistant-make-a-reel/{m.group(1)}", reel / m.group(1)))
+        for m in re.finditer(r"\$\{CLAUDE_SKILL_DIR\}/([A-Za-z0-9_-]+\.md)\b", text):
+            if skill_dir is not None:
+                wanted.add((f"${{CLAUDE_SKILL_DIR}}/{m.group(1)}", skill_dir / m.group(1)))
+        for m in re.finditer(r"(?<![A-Za-z0-9_.-])shared/([A-Za-z0-9_-]+\.md)\b", text):
+            wanted.add((f"shared/{m.group(1)}", PLUGIN / "shared" / m.group(1)))
+        for name, target in sorted(wanted):
+            if not target.is_file():
+                stops.append(f"{rel(src)}: names {name}, which is not in the plugin")
     # files
     total = count = 0
     for p in sorted(PLUGIN.rglob("*")):

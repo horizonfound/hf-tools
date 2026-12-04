@@ -445,8 +445,9 @@ def words_part(work):
             return r.stdout + r.stderr
         one, two = offered(1), offered(2)
         check("--offered 1 is the name first, --offered 2 the year first (the scripts)", "Smith Family_10-18-26" in one and "2026-10-18 Smith Family" in two, one + two)
-        after = (PARTS / "after-the-report.md").read_text(encoding="utf-8")
-        setup = (PARTS / "first-backup-setup.md").read_text(encoding="utf-8")
+        # (Dec 3, round 2: folder naming moved to report-changes.md, the settings table to settings.md)
+        after = "\n".join((PARTS / n).read_text(encoding="utf-8") for n in ("after-the-report.md", "report-changes.md"))
+        setup = "\n".join((PARTS / n).read_text(encoding="utf-8") for n in ("first-backup-setup.md", "settings.md"))
         import re
 
         def says(text, n):
@@ -459,7 +460,7 @@ def words_part(work):
         usual = next((ln for ln in setup.splitlines() if ln.startswith("- **Folder names:**")), "")
         check("first-backup-setup.md: the usual folder name is the shoot's name, then the date", "name first" in usual and "Smith Family_10-18-26" in usual and "the date first" not in usual, usual)
         check("after-the-report.md: the naming panel is described with today's two examples", "Black-sand beach_11-19-26" in after and "Black-sand beach, Nov 19 2026" not in after)
-        backup = (PARTS / "backup.md").read_text(encoding="utf-8")
+        backup = "\n".join((PARTS / n).read_text(encoding="utf-8") for n in ("backup.md", "backup-from-home.md"))   # (Dec 3, round 2)
         line = next((ln for ln in backup.splitlines() if ln.startswith("- **A problem:**")), "")
         check("backup.md: carrying a stopped backup on from the chat keeps the shoot's name and the folder word",
               "--shoot-name" in line and "--second" in line and "--as-folder" in line, line[:300])

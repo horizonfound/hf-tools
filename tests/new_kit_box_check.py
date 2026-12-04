@@ -598,28 +598,32 @@ def check_instructions(w):
     sm = SCRIPTS.parent
     flat = lambda n: re.sub(r"\s+", " ", (sm / n).read_text(encoding="utf-8"))       # noqa: E731
     photos, hello, kitp, where, core = (flat(n) for n in ("parts/photos-in.md", "parts/hello.md", "parts/post-kit.md", "parts/where-things-live.md", "SKILL.md"))
+    # (Dec 3, round 2: the box has a part of its own, new-kit-box.md, and Single posts moved to single-posts.md)
+    photos = photos + " " + flat("parts/new-kit-box.md") + " " + flat("parts/single-posts.md")
     sys.path.insert(0, str(SCRIPTS))
     import new_kit_box as B
     import single_posts as SP
     code = BOX.read_text(encoding="utf-8")
+    photos_t = photos + " " + flat("parts/pages/photos-in.md")   # the box's own words are in the look-up file (Dec 3)
     case("photos-in.md has the box, in the box's own words", "**+ New post kit: adding photos is like Lightroom, everywhere" in photos
-         and all(B.WORDS[k] in photos for k in ("drop", "choose_photos", "choose_folder", "kit_tip", "name_tiny", "kit_go", "bringing", "to_single"))
+         and all(B.WORDS[k] in photos_t for k in ("drop", "choose_photos", "choose_folder", "kit_tip", "name_tiny", "kit_go", "bringing", "to_single"))
          and B.OUR_WORDS["need_photo"] in photos and B.OUR_WORDS["taken"].replace("{name}", "<name>") in photos)
     case("... and every command it names is one new_kit_box.py has", all(f'`python3 <scripts>/new_kit_box.py {c}' in photos and f'add_parser("{c}"' in code for c in ("add", "new", "single", "finish")))
     case("photos-in.md has Single posts, in her words (the v36 box: the two steps, the two ways), and says it is one standing post kit",
-         "**Single posts (Nicole's v35" in photos and "1 · What do you want to make?" in photos and "2 · Add your photos and videos" in photos
-         and "**Your own photos and videos**" in photos and "**Choose from your library**" in photos
+         "**Single posts" in photos and "1 · What do you want to make?" in photos_t and "2 · Add your photos and videos" in photos_t
+         and "**Your own photos and videos**" in photos_t and "**Choose from your library**" in photos
          and all(B.WORDS["m_" + k] in photos for k in B.SINGLE_KINDS) and "ONE standing post kit" in photos and "`python3 <scripts>/single_posts.py list`" in photos
-         and B.WORDS["to_kit"] in photos and "/single-posts" in photos)
+         and B.WORDS["to_kit"] in photos_t and "/single-posts" in photos)
     case("... and keeps the way to a single post made before v35", "**The single posts made before Dec 1" in photos and "one_video.py list" in photos)
-    case("post-kit.md says how the standing kit's pages are worked from the chat, and never to tidy it", "ONE standing post kit called Single posts" in kitp and "never run `kit.py sheet`" in kitp)
+    singles = flat("parts/single-posts.md")   # (Dec 3: single posts have a part of their own)
+    case("single-posts.md says how the standing kit's pages are worked from the chat, and never to tidy it", "ONE standing post kit called Single posts" in singles and "never run `kit.py sheet`" in singles)
     case("where-things-live.md names what the box and Single posts keep", all(x in where for x in ("~/.studio/box/", "box-adds.json", "box-adds.prev.json", ".kit/box-run", "single-posts.json", '"singles": true', "single-covers"))
          and B.LOG_NAME == "box-adds.json" and B.RUN_MARK == "box-run" and SP.RECORD == "single-posts.json" and SP.MARK == "singles" and SP.COVERS == "single-covers")
     rows = [ln for ln in (sm / "SKILL.md").read_text(encoding="utf-8").splitlines() if ln.startswith("|") and ("new_kit_box.py" in ln)]
     # (v36 fix round: + Build a new post kit's row sends to the box's section too, and "make a single post" names
     # new_kit_box.py single beside post-kit.md's section, so four rows name new_kit_box.py)
-    case("the core's table has a row for Single posts and a row for the box, each sending to photos-in.md's own section", len(rows) == 4
-         and sum("`parts/photos-in.md`" in r for r in rows) == 3 and any('"Single posts"' in r and "`parts/photos-in.md`" in r for r in rows) and any('"+ New post kit: adding photos is like Lightroom"' in r for r in rows), rows)
+    case("the core's table has a row for Single posts and a row for the box, each sending to its own part (single-posts.md, new-kit-box.md)", len(rows) == 4
+         and sum("`parts/new-kit-box.md`" in r for r in rows) == 2 and any('"Single posts"' in r and "`parts/single-posts.md`" in r for r in rows) and any('"+ New post kit: adding photos is like Lightroom"' in r for r in rows), rows)
     case("hello.md describes the Create box as it is now (v36: + New single post opens the box, no Just one video question)",
          "**+ New single post**" in hello and "`new_kit_box.py`" in hello and "Single post** asks" not in hello)
 

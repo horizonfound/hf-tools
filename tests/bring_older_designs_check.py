@@ -822,7 +822,7 @@ try:
 
     # ================= the instructions =================
     skill = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager"
-    part = (skill / "parts" / "post-kit.md").read_text(encoding="utf-8")
+    part = (skill / "parts" / "bring-older.md").read_text(encoding="utf-8")   # (Dec 3: bringing old work over has a part of its own)
     core = (skill / "SKILL.md").read_text(encoding="utf-8")
     where = (skill / "parts" / "where-things-live.md").read_text(encoding="utf-8")
     sec = part.split("## \"Bring my old stories and carousels over\"", 1)[1].split("\n## ", 1)[0] if "## \"Bring my old stories and carousels over\"" in part else ""
@@ -832,7 +832,7 @@ try:
     check("the part says what it promises and what it doesn't: by file name, beside theirs, an empty frame, not saved yet, never --names-confirmed on its own",
           all(w in sec for w in ("file name", "(older)", "empty", "not saved yet", "--names-confirmed", "Save slides", "template")), sec)
     row = next((ln for ln in core.splitlines() if "bring_older_designs.py" in ln), "")
-    check("the core's table has a row for it that points at the part", "bring my old stories and carousels over" in row and "parts/post-kit.md" in row and row.startswith("|"), row)
+    check("the core's table has a row for it that points at the part", "bring my old stories and carousels over" in row and "parts/bring-older.md" in row and row.startswith("|"), row)
     check("the part: one yes is one shoot, a cut list (hers, ours) is said as it is, and a changed one comes as one more",
           all(w in sec for w in ("One yes is for one shoot", "is there but can't be read\":", "numbered list of photos here is there but can't be read", "one more")), sec[-900:])
     check("where-things-live names the note and the mark", "brought-older-designs.json" in where and "brought-older-templates.json" in where and "bring_older_designs.py" in where, "")

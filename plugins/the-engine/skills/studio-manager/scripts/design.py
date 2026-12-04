@@ -3828,7 +3828,7 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
         return 0
     n = count_designs(kit)
     say(f"{n} design{'s' if n != 1 else ''} for this shoot. Opening \"{d['name']}\" ({d['state']['slides']} slides).")
-    # which of the two things to tell the photographer (parts/arrange.md): a design made this minute with one
+    # which of the two things to tell the photographer (parts/designer.md): a design made this minute with one
     # photo on each slide, or one they have already worked on
     if had == 0 and n >= 1 and not d["state"]["blocks"]:
         say(OPEN_NEW_BLANK)             # the vault: nothing is picked until they ask, so its first design is blank

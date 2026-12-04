@@ -251,24 +251,33 @@ def check_text():
     arrange = (skills / "studio-manager" / "parts" / "arrange.md").read_text(encoding="utf-8")
     postkit = (skills / "studio-manager" / "parts" / "post-kit.md").read_text(encoding="utf-8")
     reel = (skills / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
+    # (Dec 3, the split by moment: the reel page, the designer and the reel skill's steps have files of their own)
+    reel_page = (skills / "studio-manager" / "parts" / "reel-page.md").read_text(encoding="utf-8")
+    designer = (skills / "studio-manager" / "parts" / "designer.md").read_text(encoding="utf-8")
+    arrange_all = "\n".join((skills / "studio-manager" / "parts" / n).read_text(encoding="utf-8")
+                             for n in ("arrange.md", "reel-page.md", "designer.md", "stories-designer.md", "arrange-shared.md"))
+    reel_files = sorted((skills / "assistant-make-a-reel").glob("*.md"))
+    picking = (skills / "assistant-make-a-reel" / "picking.md").read_text(encoding="utf-8")
+    reel_footage = (skills / "assistant-make-a-reel" / "footage.md").read_text(encoding="utf-8")
     footage = (SCRIPTS / "footage.py").read_text(encoding="utf-8")
-    line = "Choose Just photos (or add your footage), move anything you like, add your song, and press Make my reel."
+    # (v27 and on: the chooser's first card is "Just photos", and footage is its own kind, Behind the scenes)
+    line = "Pick Just photos (or Behind the scenes, with your footage), move anything you like, add your song, and press Make my reel."
     case("text: the reel page's line starts with step 1 (Make my reel waits for it), the same in both places",
-         line in arrange and line in reel and "add your song, pick the vibe, and press Make my reel" not in arrange + reel)
+         line in reel_page and line in picking and "add your song, pick the vibe, and press Make my reel" not in arrange_all + "".join(f.read_text(encoding="utf-8") for f in reel_files))
     step6 = next((ln for ln in postkit.splitlines() if ln.startswith("6. Show the kit page")), "")
     case("text: the kit's step 6 starts the page server through home.py url, never a foreground posting_queue.py serve",
          "home.py url" in step6 and "posting_queue.py serve" not in step6, step6[:200])
-    single = arrange[arrange.find("**A single post"):][:2500]
+    single = designer[designer.find("**A single post"):][:2500]
     case("text: a single post says it takes the carousel's place on the kit page and in the posting queue, and that saving the carousel brings it back",
          "in place of your carousel" in single and "saving the carousel again brings it back" in single and "Dustin and Nicole" in single, single[:200])
     case("text: \"Singles have no page\" now says which singles", "The plain singles `kit.py build` makes" in arrange)
-    bare = [ln[:100] for ln in reel.splitlines() if re.search(r"python3 scripts/|`\.\./|\(\.\./|\"\.\./", ln)]
+    bare = [ln[:100] for f in reel_files for ln in f.read_text(encoding="utf-8").splitlines() if re.search(r"python3 scripts/|`\.\./|\(\.\./|\"\.\./", ln)]
     case("text: the reel skill writes every path from one base (no bare scripts/ or ../)", not bare and "${CLAUDE_SKILL_DIR}/scripts" in reel and "<assistant scripts>/kit.py" in reel, bare[:3])
-    case("text: arrange.md counts the reel skill's path from the skill's folder, like the core", "../../assistant-make-a-reel" not in arrange and "`../assistant-make-a-reel/SKILL.md`" in arrange)
+    case("text: arrange.md counts the reel skill's path from the skill's folder, like the core", "../../assistant-make-a-reel" not in arrange_all and "`../assistant-make-a-reel/SKILL.md`" in reel_page)
     case("text: the reel skill's Step 1 reads the folder from the Photos line's \"in\"", 'names on its Photos line, after "in"' in reel)
     case("text: the footage look's feel line asks for the moments only, and the photos stay the pick",
          "Choose the photos and the moments" not in footage and "the photos stay the reel's photo pick" in footage
-         and "The feel steers the moments, not the photos." in reel)
+         and "The feel steers the moments, not the photos." in reel_footage)
 
 
 def main():

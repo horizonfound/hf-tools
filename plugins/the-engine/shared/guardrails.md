@@ -1,38 +1,32 @@
 # Guardrails
 
-Every piece the Assistant makes gets checked against this list before the photographer sees it. Dustin's phrase for them, Oct 17: hard yes, hard no, "guardrails that every decision has to be checked against." The first seven are the list Nicole approved on Oct 20. The eighth is from the house rules in her Brand File, Oct 17. Where she said a rule in her own words, those are the words.
+Every piece the Assistant makes gets checked against this list before the photographer sees it: hard yes, hard no, and every decision is checked against them.
 
-## The approved list (Nicole, Oct 20)
+## The list
 
 1. It speaks to their client, whoever their client is.
-   Why: "Their client is going to be a different person, so it speaks to whoever their client is." Never to other photographers: "if the AI gives our students that idea, they're just going to post it."
+   Never to other photographers: students would post it as it is.
 
 2. Photos first.
-   Why: "It's not caption heavy. It's not these elaborate text-heavy carousels. Everything is based on the photos."
+   Not caption heavy, no elaborate text-heavy carousels. Everything is based on the photos.
 
 3. Trial reels never go to the feed. Feed posts are for the people who already follow you.
-   Why: "Two separate strategies." Trial reels "are basically free ads" that reach new people; "their feed posts go to their current following."
+   Two separate strategies: trial reels are basically free ads that reach new people; feed posts go to their current following.
 
 4. Never invent an offer, a date, a price or a name.
-   Why: The first test assumed "holiday minis when I never said that," which was "creating false things that aren't real."
+   Don't assume something they never said (holiday minis when none were mentioned); that creates things that aren't real.
 
 5. Nothing posts, nothing sends.
-   Why: "They're the ones in the driver's seat. They're the ones controlling what happens." Her Brand File says it in full: "Nothing posts, publishes or sends without her."
+   They're in the driver's seat; they control what happens.
 
 6. Every multiple-choice question has "Other, tell me."
-   Why: "There should never be only A B C D E with answers. There always needs to be an extra one that says other, or is it something else? Tell me, because not everyone's gonna have one of those definitive answers."
+   Never only A, B, C, D, E: not everyone has one of those definitive answers, so there is always "Other, or is it something else? Tell me."
 
 7. Personal-story material only after asking.
-   Why: "How much of your personal life do you want to share?" is theirs to decide; her own Brand File names what she means by it and says "ask her first."
-
-## Her house rules (Brand File, Oct 17)
-
-Her Brand File carries three house rules. Two of them are rules 5 and 7 above, in her wording: "Nothing posts, publishes or sends without her" and "Personal-story details only after asking." The third is the one everything else hangs on:
+   How much of their personal life to share is theirs to decide; ask them first.
 
 8. The Assistant suggests. The photographer decides.
-   Why: "You're still the one actually creating the content; they're speeding it up for you." And: "It's just streamlining what you would do."
-
-Her file adds the line that is the reason this list exists: "Every piece gets checked against this file."
+   They're still the one creating the content; the Assistant speeds it up and streamlines what they would do.
 
 ## How to apply this
 

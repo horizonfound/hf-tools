@@ -123,17 +123,19 @@ def main():
 
     # --- the instructions say the same gap
     part = (PARTS / "on-a-pc.md").read_text(encoding="utf-8")
-    case("parts/on-a-pc.md names the gap in the page's own words", pc["gap"] in part)
-    case("parts/on-a-pc.md says the page tells them up front (the card's line and the watch step)",
-         pc["card"] in part and "Make this one in CapCut is the main button" in part, "")
-    reel = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
-    arr = (PARTS / "arrange.md").read_text(encoding="utf-8")
-    told = "On a PC the page says so before they press anything (Nicole, Nov 23)"
+    part_reel = (PARTS / "on-a-pc" / "reel.md").read_text(encoding="utf-8")   # (Dec 3: the PC part's reel topic has a file of its own)
+    case("parts/on-a-pc.md names the gap in the page's own words", pc["gap"] in part and pc["gap"] in part_reel)
+    case("parts/on-a-pc/reel.md says the page tells them up front (the card's line and the watch step)",
+         pc["card"] in part_reel and "Make this one in CapCut is the main button" in part_reel, "")
+    reel = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "clips-and-broll.md").read_text(encoding="utf-8")   # (Dec 3: B-roll's step)
+    arr = (PARTS / "reel-page.md").read_text(encoding="utf-8")   # (Dec 3: the reel page has a part of its own)
+    told = "On a PC the page says so before they press anything"
     case("the reel skill and parts/arrange.md say the page tells a PC before any press, and no longer 'the button says'",
          told in reel and told in arr and "On a PC the button says" not in reel + arr)
-    new = (PARTS / "photos-in.md").read_text(encoding="utf-8")
+    new = "\n".join((PARTS / n).read_text(encoding="utf-8") for n in ("photos-in.md", "new-kit-box.md"))   # (Dec 3, round 2: the box has a part of its own)
+    new_t = new + "\n" + (PARTS / "pages" / "photos-in.md").read_text(encoding="utf-8")   # the box's own words are in the look-up file
     case("parts/photos-in.md: a taken name is asked for in the box, --name from the chat, and the name is theirs to choose",
-         "**A name that is already taken (Nicole, Nov 23).**" in new and "--name \"<their name>\"" in new and "**Use this name**" in new
+         "**A name that is already taken.**" in new and "--name \"<their name>\"" in new and "**Use this name**" in new_t
          and "Never pick the new name for them" in new and "kit.py start --folder ... --name" not in new)
     print()
     n = len(RESULTS)

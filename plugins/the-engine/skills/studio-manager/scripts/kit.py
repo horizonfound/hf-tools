@@ -1782,9 +1782,9 @@ def build(kit):
 
 # The line kit.py build hands Claude about the reel (decision 14, Nicole's post kit: one piece at a time). The reel is
 # made on the reel page, where the photographer picks the song and the vibe and presses Make my reel; the command
-# after it is only for when the page can't be used (parts/arrange.md, "The reel's page"). Until v19 the line began
+# after it is only for when the page can't be used (parts/reel-page.md, "The reel's page"). Until v19 the line began
 # "Reel: run reel.py make with these picks: ", which read as "make it now".
-REEL_LINE = ("Reel: the pick is saved; the reel is made on the reel page (parts/arrange.md, \"The reel's page\"), not "
+REEL_LINE = ("Reel: the pick is saved; the reel is made on the reel page (parts/reel-page.md, \"The reel's page\"), not "
              "here. Only when the page can't be used: reel.py make with these picks: ")
 
 

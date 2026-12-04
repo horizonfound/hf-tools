@@ -402,7 +402,7 @@ PICKER_JS = r"""
       legend: 'Under each photo: how long it stays on screen. Normal, Longer or Quicker. Longer stays on screen about twice as long. Quicker gets the shortest time, one beat.',
       few: 'A reel needs at least 2 photos.', full: 'A reel holds up to 60 photos. Take one out first.',
       // v19: the reel page took this picker's place (decision 3); after "done" the order goes onto the reel page,
-      // where the song and the vibe are picked (parts/arrange.md). Until v19: "I’ll ask which song to cut it to."
+      // where the song and the vibe are picked (parts/reel-page.md). Until v19: "I’ll ask which song to cut it to."
       done: 'Saved. Go back to the chat and say “done”, and I’ll put this order on the reel page, where you add your song and make the reel.',
       doneAgain: 'Saved. Go back to the chat and say “done”, and I’ll put this order on the reel page, where you can make a new reel. The one already in CapCut stays as it is.'
     },
