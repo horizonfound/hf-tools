@@ -174,6 +174,12 @@ def check_parts():
     texts = {f.name: flat(f) for f in sorted(PARTS.glob("*.md"))}
     texts["SKILL.md"] = flat(PARTS.parent / "SKILL.md")
     texts["reel SKILL.md"] = flat(PLUGIN / "skills" / "assistant-make-a-reel" / "SKILL.md")
+    # (Dec 3, the split by moment: the reel skill's steps beside its SKILL.md and the PC part's topic files are read too)
+    for f in sorted((PLUGIN / "skills" / "assistant-make-a-reel").glob("*.md")):
+        if f.name != "SKILL.md":
+            texts["reel " + f.name] = flat(f)
+    for f in sorted((PARTS / "on-a-pc").glob("*.md")):
+        texts["on-a-pc/" + f.name] = flat(f)
     for f in sorted((PLUGIN / "commands").glob("*.md")):
         texts["commands/" + f.name] = flat(f)
     everything = "\n".join(texts.values())
@@ -194,17 +200,18 @@ def check_parts():
     case("the editing queue's part names its sections in the page's own words, and says never \"finished\" or \"your shoots\"",
          all(w in q for w in ("**Uploaded shoots**", "**Delivered (n)**", "**Archived (n)**", "**Mark as delivered**", "never \"finished\" or \"your shoots\""))
          and "**Not in your queue (n)**" not in q)
-    h = texts["hello.md"]
+    # (Dec 3: the home page's own words moved to the look-up file parts/pages/home.md; the part points there)
+    h = texts["hello.md"] + " " + flat(PARTS / "pages" / "home.md")
     # (posts first since her v29, Nov 19: the cards are no longer numbered, and the post kits are not listed;
     # since her v30, Nov 22, no "Also in your Assistant" heading either: the four photo tiles and three light cards)
     case("the hello part describes the home base: the four cards, posts first and not numbered, and the two screens",
          "**1 Back up a card**" not in h and "Your workflow" not in h.replace('says "Your workflow"', "") and
-         all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "**Make posts from a shoot**", "**My posting queue**",
+         all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "the post kits page", "**My posting queue**",
                               # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles;
                               #  her v36, Dec 1: Post kits first)
-                              "four photo tiles: Post kits, Reels, Carousels, Stories", "**Post kits**", "never listed on the home page",
+                              "four photo tiles: Post kits, Reels, Carousels, Stories", "the Post kits tile", "never listed on the home page",
                               "Your backups", "Your post kits", "/backups", "/make-posts")))
-    a = texts["arrange.md"]
+    a = texts["stories-designer.md"]   # (Dec 3: the stories designer has a part of its own)
     case("the stories part speaks of sets of stories", "set of stories" in a or "sets of stories" in a)
     case("\"make my posts\" only brings the photos in and opens the post kit, in both parts that start a kit",
          "only brings the photos in and opens the post kit" in texts["photos-in.md"] and "only brings the photos in and opens the post kit" in texts["post-kit.md"])
@@ -242,7 +249,7 @@ def check_parts():
 
     group("Photos that are much alike: a short opener and few long holds (v25, section 10)")
     cur = flat(PLUGIN / "shared" / "curating.md")
-    reel = texts["reel SKILL.md"]
+    reel = texts["reel picking.md"]   # (Dec 3: the reel skill's Step 2, where the assistant marks a pick, is in picking.md)
     case("the choosing rules say it", bool(re.search(r"(?i)alike", cur)) and bool(re.search(r"(?i)opener[^.]*(?:plain|short)", cur)), "")
     case("the reel skill says it where the assistant marks a pick", bool(re.search(r"(?i)alike", reel)) and "Quicker" in reel, "")
 

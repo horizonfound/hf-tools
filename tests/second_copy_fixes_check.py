@@ -439,7 +439,7 @@ def words():
         line = W.get(key, "")
         check(f"{key}: plain words, the drive by name, never a path or 'your assistant'",
               "{drive}" in line and "/" not in line and "your assistant" not in line.lower() and "Claude" not in line and "—" not in line)
-    part = (t.SCRIPTS.parent / "parts" / "after-the-report.md").read_text(encoding="utf-8")
+    part = (t.SCRIPTS.parent / "parts" / "second-copy.md").read_text(encoding="utf-8")   # (Dec 3, round 2: the second copy has a part of its own)
     check("the instructions say a copy with something in the way is tried again by itself, and how to do it now",
           "tried again by itself" in part and "second_copy.py follow" in part)
 

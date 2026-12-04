@@ -2,9 +2,11 @@
 
 Part of the Assistant's instructions. The first-thing checks, the rules and how you talk are in SKILL.md and apply here too. Read this before parts/backup.md when no drive is on file yet (`studio_file.py show` says there is no Studio File, or its "Sessions go on" line says "(not set)").
 
+On a Windows PC, what a PC changes for the backup (finding the card, the drive question, which leaves out the C: drive and any File History drive, the drive letters, held-open folders, long paths) is in `parts/on-a-pc/backup.md`: read it before the drive question.
+
 ## No conversation before the copy (Dustin, Nov 19)
 
-A first backup asks nothing before it copies. No setup questions, no "here's what I need to know first". They said "backup now": find the card, work out the drive, check quietly that everything is in place, say the starting message and go. Everything that used to be a question is chosen the usual way by the Assistant and can be changed afterwards, from the report or by saying so. The test for every default: could they fix a wrong guess in one click afterwards? Two things fall short of that, so never promise them: the backup just made stays on the drive and in the folder it went to (the report changes where the NEXT one goes; nothing moves a finished backup), and photo names are changed from the chat, not the report, from the next backup on.
+A first backup asks nothing before it copies. No setup questions, no "here's what I need to know first". They said "backup now": find the card, work out the drive, check quietly that everything is in place, say the starting message and go. Everything else is chosen the usual way by the Assistant and can be changed afterwards, in the Back up a card box on the home page or by saying so (the report has no button for the drive or the folder naming; its File names renames one shoot's photos, not every backup's). The test for every default: could they fix a wrong guess in one click afterwards? Two things fall short of that, so never promise them: the backup just made stays on the drive and in the folder it went to (the Back up a card box changes where the NEXT one goes; nothing moves a finished backup), and photo names for every new backup are changed from the chat, from the next backup on.
 
 Never say Studio File, pattern, default, option, configure or settings to them. Say "the usual way", "I'll remember that", "your camera's number".
 
@@ -58,7 +60,7 @@ Say none of this unless they ask; it is what `defaults` saves, in plain words:
 
 - **Where on the drive:** right on the drive, where they will see it, unless the drive has a folder plainly named for shoots (Photo Shoots, Sessions, Clients, Weddings, Photos) with folders already in it; then in there. Never inside a photo library or catalog, and never in a folder named for backups, exports or finished work, whatever is in it. The command's third field says which ("right on the drive", "in Photo Shoots"). When it is a folder, the starting message names it ("Copying to Big Kahuna now, into your Photo Shoots folder."), so they know where to look. If they want another folder: `studio_file.py set --drive "<that folder>"`, from the next backup on.
 - **Folder names:** the shoot's name first, then the date, no periods: "Smith Family_10-18-26" (Nicole, Nov 23). Year first ("2026-10-18 Smith Family", which lines folders up in date order) is the other way offered.
-- **Photo names:** each photo is named after its shoot, with the camera's own number kept on the end, so nothing ever loses its place.
+- **Photo names:** each photo keeps the camera's own file name, in its shoot's folder, so nothing ever loses its place.
 - **A second copy:** none, until they ask for one; asked each time, never remembered.
 - **The backup's name:** the day ("thursday card"), unless they said what is on the card.
 
@@ -89,23 +91,10 @@ And with two drives plugged in:
 >
 > **You can walk away. I'll have the report ready when you're back.**
 
-## Where each old question lives now
-
-| Was asked before the copy | Where it lives now |
-|---|---|
-| Which drive, where on it | Chosen by itself (one question at most). The Back up a card box on the home page changes it for the next backup (its Change link; no longer a button on the report since v35); from the chat ("put my photos on the LaCie from now on", or a different folder on the same drive): `studio_file.py set --drive "<the drive, or the folder on it>"`. Nothing moves a backup already made. |
-| A second copy? | Not asked, and never remembered (Nicole, Nov 23: the second drive is asked each time). **Make a second copy** on the report makes one of that backup afterwards, with the same shoot folders and photo names as the photo drive; from the chat it is `second_copy.py` (`parts/after-the-report.md`, "A second copy, after the backup"). There is no setting for every backup any more: if they ask for one ("copy my shoots to a second drive too"), say it is asked each time, on the report. Never a cloud folder (Dropbox, Google Drive, iCloud): raw files are far too big to sync. |
-| How shoot folders are named | Not asked. The Back up a card box on the home page shows how folders are named, with a Change link that offers the two ways (no longer a button on the report since v35; `parts/after-the-report.md`, "What the report lets them change"). When they say they name them another way: `studio_file.py set --offered 2` (year first, "2026-10-18 Smith Family"; `--offered 1` is the usual way, "Smith Family_10-18-26"), or for their own way ask them to paste the name of one past shoot folder, read back what `studio_file.py pattern "<it>"` gives, and on yes `studio_file.py set --example "<it>"`. From the next backup on. |
-| Photo names | Told nowhere. "Keep my camera's file names": `studio_file.py set --file-names original`, from the next backup on. |
-| How they write to clients | Never asked. A backup no longer comes with a note to the client (Nicole and Dustin, Nov 23). |
-| How often they post | Asked by the post kit's own buttons the first time they press Add to my queue. Never by you before a backup. |
-| How many memory cards | Not asked. Every card is its own "backup now"; **Back up the next card** on a backup's report (v35) starts the next card and puts it on the same report; two finished backups are put on one report from the chat (`parts/after-the-report.md`), and when they say this card continues the last one, the two are joined (`parts/backup.md`). **Eject my card** is a button at the end of every backup. |
-| What's on the card? | Not asked. The name box and Rename on the report; What they say without being asked is still used and kept. |
-| "Same as usual?" | Gone. `studio_file.py glance` is the answer to "what are my settings?". |
-| Phone taps for several cards | Only when they ask ("set up phone taps"): `phone_setup.py url`. The ordinary tap at the end of a backup stays. |
+The settings, what each one is now and the command that changes it ("what are my settings?", and every question a first backup no longer asks) are in `parts/settings.md`.
 
 ## Asked later, only when it is needed
 
-**How they write to clients is never asked (Nicole and Dustin, Nov 23).** No note to a client is written with a backup, so there is nothing to set up. An answer saved before then stays in the Studio File, unused.
+**How they write to clients is never asked.** No note to a client is written with a backup, so there is nothing to set up. An answer already in the Studio File stays there, unused.
 
 **How often they post** is the post kit's own question: the rhythm buttons show the first time they press Add to my queue on a post kit. If they tell you in the chat instead ("I post three times a week"), save it with `posting_queue.py interval "<their words>"`.

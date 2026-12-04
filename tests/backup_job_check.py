@@ -403,7 +403,8 @@ def record_read_checks(work):
 
 
 def instructions_checks():
-    part = (t.SCRIPTS.parent / "parts" / "backup.md").read_text(encoding="utf-8")
+    part = "\n".join((t.SCRIPTS.parent / "parts" / n).read_text(encoding="utf-8")
+                      for n in ("backup.md", "backup-from-home.md"))   # (Dec 3, round 2: a home-page backup has a part of its own)
     check("the instructions say where files that are not a photo were set aside, that a folder is never called a card, "
           "and that a record can say running after its job stopped",
           "`from-the-card`" in part and "is never called a card" in part and "turns to done by itself" in part

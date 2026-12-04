@@ -2254,7 +2254,7 @@ def open_capcut(rec, ok_words=None, button="Open in CapCut"):
     if waiting and not extra:
         if unsure:
             # pressing again would not help (this computer can't tell whether CapCut is open): Claude adds it with
-            # `capcut.py open --closed` once they say CapCut is closed (parts/on-a-pc.md)
+            # `capcut.py open --closed` once they say CapCut is closed (parts/on-a-pc/reel.md)
             words += f" If it isn't in the list, {capcut.QUIT} CapCut and tell the Assistant “add my waiting reel”."
         else:
             words += f" If it isn't in the list, {capcut.QUIT} CapCut and press {button} again, and I'll add it."

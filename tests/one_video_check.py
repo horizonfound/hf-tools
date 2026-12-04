@@ -420,12 +420,12 @@ def check_not_a_shoot(w, kit):
 def check_instructions():
     skill = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager"
     core = (skill / "SKILL.md").read_text(encoding="utf-8")
-    photos_in = (skill / "parts" / "photos-in.md").read_text(encoding="utf-8")
-    post_kit = (skill / "parts" / "post-kit.md").read_text(encoding="utf-8")
+    photos_in = "\n".join((skill / "parts" / n).read_text(encoding="utf-8") for n in ("photos-in.md", "single-posts.md"))   # (Dec 3, round 2: single posts moved to single-posts.md)
+    post_kit = (skill / "parts" / "single-posts.md").read_text(encoding="utf-8")   # (Dec 3: single posts have a part of their own)
     where = (skill / "parts" / "where-things-live.md").read_text(encoding="utf-8")
     row = next((ln for ln in core.splitlines() if ln.startswith("|") and "I just have one video" in ln), "")
     case("the core's table sends \"I just have one video\" and \"make a reel from this one video\" to the part that says how",
-         "make a reel from this one video" in row and "parts/photos-in.md" in row and "one_video.py" in row, row[:200])
+         "make a reel from this one video" in row and "parts/single-posts.md" in row and "one_video.py" in row, row[:200])
     case("photos-in.md says how: the command with --as talking or clip, ask only which kind, never a folder or a name of theirs, never a copy by hand",
          all(x in photos_in for x in ("Just one video", 'one_video.py make "<the video>" --as talking', "--as clip", "is it them talking to the camera, or a clip?",
                                       "never ask them to name anything", "never copy the video by hand", "Single posts", "one_video.py status", "one_video.py list")))
@@ -433,7 +433,7 @@ def check_instructions():
     # for later" is gone from the part; what is held here is what the part still says of the ones made before)
     case("... and that a single post is not a shoot, that a PC has no talking video yet, and that photos for one came with v35",
          all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "Photos for a single post")))
-    case("post-kit.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
+    case("single-posts.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
     case("where-things-live.md names its records", all(x in where for x in ("one-videos.json", "one-video-job.json", '"single": true', "single-post")))
     import home
     import one_video

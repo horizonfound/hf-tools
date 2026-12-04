@@ -31,7 +31,7 @@ in plain Python (one flat grey each), so it runs on a Mac's own Python 3.9 and o
      design's name, and its answer read back; then the command's own output in that old code page, as bytes;
   7. a save while one slide in the Carousel folder is held open by another program, and while the kit's record is;
      then the one road a held file really changes on a PC: a slide of the set being saved is itself held open, so
-     Windows refuses to move it. The save says so in parts/on-a-pc.md's words, the slides before it are in, the
+     Windows refuses to move it. The save says so in parts/on-a-pc/designer.md's words, the slides before it are in, the
      rest wait, the record says "moving", and the same press finishes it under the same name once the file is
      let go. On a PC another program really holds the file; on a Mac (which never refuses) Windows' refusal is
      pretended at this_computer.rename_new, and said so;
@@ -348,7 +348,7 @@ def held_record_checks(kit, did):
                   and "photo viewer" not in words and ok, words)
             check("the same for a brand color, a font or a template (\"That couldn't be saved: ...\")",
                   kept.startswith(f"That couldn't be saved: something on this {tc.COMPUTER}") and "picture" not in kept, kept)
-            check("a slide that can't be moved still gets the words about pictures (parts/on-a-pc.md's line)",
+            check("a slide that can't be moved still gets the words about pictures (parts/on-a-pc/designer.md's line)",
                   slide_words.startswith("Couldn't save the slides: another program") and "Nothing was lost" in slide_words, slide_words)
         left = [n for n in os.listdir(design.designs_dir(kit)) if n.endswith(".tmp")]
         check("no scratch copy is left beside the design, however often the page tried", not left, left)
@@ -614,7 +614,7 @@ def held_slide_checks(kit):
     held_move_checks(kit, d)
 
 
-HELD_WORDS = "Couldn't save the slides: another program has one of these pictures open"     # parts/on-a-pc.md's line
+HELD_WORDS = "Couldn't save the slides: another program has one of these pictures open"     # parts/on-a-pc/designer.md's line
 
 
 def held_move_checks(kit, d):

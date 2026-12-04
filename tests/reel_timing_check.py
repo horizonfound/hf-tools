@@ -375,7 +375,7 @@ def beat_rhythm(reel, timing, photos, songs):
             _, b, f = beats("1+," + ",".join(str(k + 2) for k in range(n - 1)), None, v)
             if b and not f.get("squeezed") and b[0] == 1 and not broke["longer"]:
                 broke["longer"] = f"{n} photos, only the opener Longer, variation {v}: {b}"
-    step4 = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
+    step4 = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "song-and-vibe.md").read_text(encoding="utf-8")   # (Dec 3: Step 4's body)
     step4 = step4.split("## Step 4", 1)[-1].split("\n## ", 1)[0]
     promises = ("never three one-beat plain photos in a row" in step4 or "**Those are aims, not promises.**" not in step4
                 or "a Longer photo or a plain opener lands on one beat" not in step4)
@@ -744,8 +744,8 @@ def _main(work, songs):
           pieces is not None and not p0.get("short_by") and p0["src"] == 5.0 and p0["src"] + p0["dur"] <= 20.0 + 1e-6 and facts["beats"][0] == 1, json.dumps(p0))
 
     page = (ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts" / "arrange_page.py").read_text(encoding="utf-8")
-    part = (ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "parts" / "arrange.md").read_text(encoding="utf-8")
-    check("the reel picker's legend and parts/arrange.md: Longer and Quicker count in every vibe, in Nicole's words",
+    part = (ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "parts" / "reel-page.md").read_text(encoding="utf-8")   # (Dec 3)
+    check("the reel picker's legend and parts/reel-page.md: Longer and Quicker count in every vibe, in Nicole's words",
           "Longer stays on screen about twice as long" in page and "Quicker gets the shortest time, one beat" in page
           and "count when the reel moves" not in page and "only count with" not in part
           and "count with every vibe" in part)

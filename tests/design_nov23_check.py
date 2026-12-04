@@ -257,12 +257,13 @@ def part_rules():
     case("and still no two slides next to each other alike", bad_same == 0, bad_same)
     group("the instructions say what the page now does (kept here, so tests/skill_text_check.py is not this lane's to change)")
     parts = SCRIPTS.parent / "parts"
-    arr = re.sub(r"\s+", " ", (parts / "arrange.md").read_text(encoding="utf-8"))
-    pc = re.sub(r"\s+", " ", (parts / "on-a-pc.md").read_text(encoding="utf-8"))
+    arr = re.sub(r"\s+", " ", (parts / "designer.md").read_text(encoding="utf-8"))   # (Dec 3: the designer has a part of its own)
+    arr_t = arr + " " + re.sub(r"\s+", " ", (parts / "pages" / "designer.md").read_text(encoding="utf-8"))   # with its look-up file (the page's words)
+    pc = re.sub(r"\s+", " ", (parts / "on-a-pc" / "designer.md").read_text(encoding="utf-8"))   # (Dec 3: the PC part's designer topic)
     where = re.sub(r"\s+", " ", (parts / "where-things-live.md").read_text(encoding="utf-8"))
     des = (SCRIPTS / "design.py").read_text(encoding="utf-8")
     case("arrange.md: the first design is an example, with her words for it, laid out by rule and never looked at by eye",
-         "**as an example**" in arr and "Don't crop any heads" in arr and "laid out by rule, not by eye" in arr and "Nobody has looked at it, you included" in arr
+         "**as an example**" in arr and "so that no head is cut" in arr and "laid out by rule, not by eye" in arr and "Nobody has looked at it, you included" in arr
          and "it makes the first one: one photo on each slide" not in arr)
     case("arrange.md: what to say for a NEW: line that says EXAMPLE, and the PC sentence, and design.py prints lines that start that way",
          "starts `NEW:` and says EXAMPLE" in arr and "nobody has looked at it yet" in arr and "I kept every photo whole rather than guess where to cut" in arr
@@ -270,7 +271,7 @@ def part_rules():
     case("arrange.md: an existing design is never rebuilt, and + New design keeps its choices", "An existing design is never rebuilt" in arr and "still offers Blank, One photo per slide and the templates" in arr)
     case("arrange.md: the vault's blank first design is still said as it was", "If it starts `BLANK:`" in arr and 'OPEN_NEW_BLANK = "BLANK:' in des)
     case("arrange.md: in My vault the designers' photos are grouped by shoot, like the reel page, and a plain shoot's are one list",
-         "In My vault the photos below the slides are grouped by shoot" in arr and "Added to my vault" in arr and "A plain shoot's photos are one list, as before." in arr)
+         "In My vault the photos below the slides are grouped by shoot" in arr and "Added to my vault" in arr_t and "a plain shoot's photos are one list." in arr)
     case("on-a-pc.md: on a PC the example is made of whole photos, and says why", "The first design is an example made of whole photos." in pc and "nothing that finds faces" in pc)
     case("where-things-live.md names the `example` note in a first design's record, and design.py still writes it", "also carries `example`" in where and 'd["example"] = example' in des)
     for k, v in design.EXAMPLE_KINDS.items():

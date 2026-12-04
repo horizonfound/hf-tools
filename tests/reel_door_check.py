@@ -54,11 +54,14 @@ def _asked(text):
 
 
 def check_words():
-    reel = REEL_SKILL.read_text(encoding="utf-8")
-    arr = (SM / "parts" / "arrange.md").read_text(encoding="utf-8")
+    # (Dec 3, the split by moment: the reel skill's steps sit beside its SKILL.md, read after it, and the reel page
+    # has a part of its own; the questions are looked for in every one of them)
+    reel = "\n".join(p.read_text(encoding="utf-8") for p in [REEL_SKILL] + sorted(q for q in REEL_SKILL.parent.glob("*.md") if q.name not in ("SKILL.md", "pages.md")))
+    arr = (SM / "parts" / "reel-page.md").read_text(encoding="utf-8")
+    hub = "\n".join((SM / "parts" / n).read_text(encoding="utf-8") for n in ("arrange.md", "designer.md", "stories-designer.md", "arrange-shared.md"))
     kit_part = (SM / "parts" / "post-kit.md").read_text(encoding="utf-8")
     core = (SM / "SKILL.md").read_text(encoding="utf-8")
-    texts = {"the reel skill": reel, "parts/arrange.md": arr, "parts/post-kit.md": kit_part}
+    texts = {"the reel skill": reel, "parts/reel-page.md": arr, "the rest of parts/arrange.md": hub, "parts/post-kit.md": kit_part}
     for name, t in texts.items():
         bad = [q for q in _asked(t) if re.search(r"\b(song|songs|music|vibe|move|feel|pace)\b", q, re.I)]
         case("%s puts no question about the song or the vibe to them with buttons" % name, not bad, bad)
@@ -77,13 +80,13 @@ def check_words():
          "## Step 5: words on the first photo, and trial reels (only if they ask)" in reel and "Want words on the first photo?" not in reel)
     case("the reel skill: CapCut's own music only when they ask, with the licence note, made from the chat (decision 2)",
          "They ask for a song from CapCut's own music" in reel and "reel.py capcut-ok" in reel and "--capcut-song" in reel)
-    case("parts/arrange.md: the reel's page is the reel page, with its three commands",
+    case("parts/reel-page.md: the reel's page is the reel page, with its three commands",
          "## The reel's page" in arr and all(('reel_page.py %s "<kit>"' % c) in arr for c in ("open", "show", "make")))
-    case("parts/arrange.md: no reel step waits on 'Go with these?' before a song question", "Next I'll ask which song" not in arr and "Go with these?" not in arr)
+    case("parts/reel-page.md: no reel step waits on 'Go with these?' before a song question", "Next I'll ask which song" not in arr + hub and "Go with these?" not in arr + hub)
     case("parts/post-kit.md: the reel is not made as part of the kit (decision 14)",
          "Then the reel through the reel skill" not in kit_part and "reel.py make" not in kit_part and "**The reel is not made here**" in kit_part)
-    row = next((ln for ln in core.splitlines() if "`parts/arrange.md`" in ln and ln.startswith("|") and '"pick my reel photos for <shoot>"' in ln), "")
-    case("the core table sends 'pick my reel photos for <shoot>' to parts/arrange.md", '"pick my reel photos for <shoot>"' in row, row[:200])
+    row = next((ln for ln in core.splitlines() if "`parts/reel-page.md`" in ln and ln.startswith("|") and '"pick my reel photos for <shoot>"' in ln), "")
+    case("the core table sends 'pick my reel photos for <shoot>' to parts/reel-page.md", '"pick my reel photos for <shoot>"' in row, row[:200])
     stale = []
     for p in PLUGIN.rglob("*"):
         if p.suffix in (".md", ".py") and p.is_file():

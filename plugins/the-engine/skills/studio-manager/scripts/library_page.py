@@ -46,7 +46,7 @@ Routes (posting_queue.py hands them over; every POST behind arrange.guard, every
                                            {ok, added: [names], photos: [numbers], clips: [ids], words}
     POST /single-empty {kind}              a new single post with nothing in it yet: {ok, url}
 
-Commands (for the chat; the instructions are in parts/post-kit.md, "Your library"):
+Commands (for the chat; the instructions are in parts/library.md, "Your library"):
     library_page.py find "<words>" [--photos | --clips]   what matches, with the ids the page and pick use
     library_page.py pick --for "<their words>" p12 p15 "c:2026-09-23 Hannah:m1-3fa2c1" ...
                         mark these chosen on the page ("The Assistant picked 8 photos for ..."); also takes plain

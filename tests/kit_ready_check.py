@@ -417,16 +417,16 @@ def check_in_process(w):
 def check_instructions():
     """What the Assistant is told (parts/arrange.md, parts/post-kit.md, parts/where-things-live.md)."""
     parts = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "parts"
-    arr = (parts / "arrange.md").read_text(encoding="utf-8")
-    kit = (parts / "post-kit.md").read_text(encoding="utf-8")
+    arr = (parts / "arrange-shared.md").read_text(encoding="utf-8")   # (Dec 3: "If the page can't show a shoot" has a file of its own)
+    kit = (parts / "bring-older.md").read_text(encoding="utf-8")      # (Dec 3: bringing old reels over has a part of its own)
     where = (parts / "where-things-live.md").read_text(encoding="utf-8")
     import kit_ready
     case("the instructions: a page never sends them to the chat to get a shoot ready, and the Assistant never says it either",
          "A page never sends them to the chat to get a shoot ready" in arr and "numbers the photos itself" in arr and "you never tell them to say that either" in arr, None)
     case("... each line a page can say is quoted there word for word, with what to do",
          all(x in arr for x in (kit_ready.GETTING, kit_ready.NO_PHOTOS, kit_ready.AWAY, kit_ready.FAILED, kit_ready.VAULT_NONE)), None)
-    every = "".join(p.read_text(encoding="utf-8") for p in sorted(parts.glob("*.md"))) + (parts.parent / "SKILL.md").read_text(encoding="utf-8") \
-        + (parts.parent.parent / "assistant-make-a-reel" / "SKILL.md").read_text(encoding="utf-8")
+    every = "".join(p.read_text(encoding="utf-8") for p in sorted(parts.rglob("*.md"))) + (parts.parent / "SKILL.md").read_text(encoding="utf-8") \
+        + "".join(p.read_text(encoding="utf-8") for p in sorted((parts.parent.parent / "assistant-make-a-reel").glob("*.md")))
     case("... no part still says a page reads \"isn't ready for this yet\" when photos were never numbered",
          "when its photos have never been numbered" not in every and "fixes the second by itself" not in every, None)
     case("the instructions: the reel page opens a brought reel when the open one holds nothing, once, and the queue's post is not re-pointed",

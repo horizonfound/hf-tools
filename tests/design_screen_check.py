@@ -91,7 +91,7 @@ def check_screen_page(case, work):
     case("screen: a name with no space in it is still cut to fit", one_word.endswith(" carousel 1") and len(one_word) <= design.NAME_MAX, one_word)
     case("screen: the words about a photo exported again no longer point to a Reload 'at the top of this page'",
          "at the top" not in design.PHOTO_NEWER and "Press Reload, then Save slides again." in design.PHOTO_NEWER)
-    arr = (PARTS / "arrange.md").read_text(encoding="utf-8")
+    arr = (PARTS / "designer.md").read_text(encoding="utf-8")   # (Dec 3: the designer has a part of its own)
     case("screen: the instructions give Claude two opening lines, keyed to what design.py open prints (NEW: / THEIRS:)",
          "`NEW:`" in arr and "`THEIRS:`" in arr and "just as you left it" in arr
          and 'Never Chrome. Then say: "The designer is on the page beside us' not in arr)

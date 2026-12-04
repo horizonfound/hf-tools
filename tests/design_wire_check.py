@@ -391,16 +391,19 @@ def check_wire(case, work, port, make_kit, Server, post, get_json, ask, run, tre
         skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
         rows = [ln for ln in skill.splitlines() if ln.startswith("|") and '"lay out my carousel"' in ln]
         sent_to = re.findall(r"`(parts/[\w-]+\.md)`", rows[0]) if len(rows) == 1 else []
-        case("the walk: exactly one row of SKILL.md's table has \"lay out my carousel\", and it names one part to read", sent_to == ["parts/arrange.md"], (len(rows), sent_to))
+        case("the walk: exactly one row of SKILL.md's table has \"lay out my carousel\", and it names one part to read", sent_to == ["parts/designer.md"], (len(rows), sent_to))
         desc = re.search(r"^description: (.*)$", skill, re.M)
         case("the walk: the skill's own description names the phrase (so the skill is picked up at all), and is still within 1,024 characters",
              bool(desc) and "lay out my carousel" in desc.group(1) and len(desc.group(1)) <= 1024, len(desc.group(1)) if desc else 0)
-        part = (skill_dir / (sent_to[0] if sent_to else "parts/arrange.md")).read_text(encoding="utf-8")
-        first = part.find('"lay out my carousel"')
-        pointer = re.search(r'"Laying out the slides: the designer"', part[first:first + 400]) if first >= 0 else None
+        part = (skill_dir / (sent_to[0] if sent_to else "parts/designer.md")).read_text(encoding="utf-8")
+        # (Dec 3, the split by moment: the row sends the phrase straight to parts/designer.md; the hub parts/arrange.md,
+        # read for an ARRANGED line, names the phrase too and points at the same section by its heading)
+        hub = (skill_dir / "parts" / "arrange.md").read_text(encoding="utf-8")
+        first = hub.find('"lay out my carousel"')
+        pointer = re.search(r'`parts/designer\.md`, "Laying out the slides: the designer"', hub[first:first + 400]) if first >= 0 else None
         heading = "## Laying out the slides: the designer"
-        case("the walk: the part's first mention of that phrase points to a section by its heading, and that heading is there",
-             first >= 0 and bool(pointer) and part.count("\n" + heading + "\n") == 1 and first < part.index(heading))
+        case("the walk: the hub's mention of that phrase points to the designer part's section by its heading, and that heading is in the part the row names, once",
+             first >= 0 and bool(pointer) and part.count("\n" + heading + "\n") == 1)
         section = part[part.index(heading):].split("\n## ", 1)[0] if heading in part else ""
         block = re.search(r"```\n(.*?)```", section, re.S)
         cmds = block.group(1).strip().splitlines() if block else []
@@ -429,17 +432,21 @@ def check_wire(case, work, port, make_kit, Server, post, get_json, ask, run, tre
 
     # ---------- the instructions lead a fresh reader to the right command ----------
     skill = (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
-    part = (SCRIPTS.parent / "parts" / "arrange.md").read_text(encoding="utf-8")
-    # the row that has the phrase (v19 split the one long row by piece: the reel's row is the first to name parts/arrange.md)
-    row = next((ln for ln in skill.splitlines() if ln.startswith("|") and "parts/arrange.md" in ln and '"lay out my carousel"' in ln), "")
-    case("SKILL.md's table sends 'lay out my carousel', 'design my carousel' and 'add text to my slides' to parts/arrange.md",
+    part = (SCRIPTS.parent / "parts" / "designer.md").read_text(encoding="utf-8")   # (Dec 3: the designer has a part of its own)
+    hub = (SCRIPTS.parent / "parts" / "arrange.md").read_text(encoding="utf-8")      # (the ARRANGED lines stay in the hub)
+    # the row that has the phrase (v19 split the one long row by piece; Dec 3: it names parts/designer.md)
+    row = next((ln for ln in skill.splitlines() if ln.startswith("|") and "parts/designer.md" in ln and '"lay out my carousel"' in ln), "")
+    case("SKILL.md's table sends 'lay out my carousel', 'design my carousel' and 'add text to my slides' to parts/designer.md",
          all(p in row for p in ('"lay out my carousel"', '"design my carousel"', '"add text to my slides"')), row[:200])
-    case("parts/arrange.md gives the command that opens the designer, and the one that clears its line",
-         'design.py open "<kit>"' in part and 'design.py took "<kit folder>"' in part and "| design |" in part)
-    case("parts/arrange.md says the words on a slide are the photographer's and nothing made earlier is replaced",
+    case("parts/designer.md gives the command that opens the designer, and the one that clears its line; the hub has the ARRANGED design line",
+         'design.py open "<kit>"' in part and 'design.py took "<kit folder>"' in part and "| design |" in hub and 'design.py took' in hub)
+    case("parts/designer.md says the words on a slide are the photographer's and nothing made earlier is replaced",
          "never invent" in part.lower() and "nothing made earlier is replaced" in part.lower())
     for name, needle in (("where-things-live.md", "design-templates"), ("canva.md", "laid out"), ("post-kit.md", "Design my carousel")):
         text = (SCRIPTS.parent / "parts" / name).read_text(encoding="utf-8")
+        look = SCRIPTS.parent / "parts" / "pages" / name           # (Dec 3) a page's buttons are in its look-up file, parts/pages/<name>
+        if look.is_file():
+            text += "\n" + look.read_text(encoding="utf-8")
         case(f"parts/{name} mentions the designer's side of things ({needle!r})", needle in text)
 
 
