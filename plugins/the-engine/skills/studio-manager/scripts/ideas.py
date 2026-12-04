@@ -1324,11 +1324,14 @@ def day_for_piece(x):
     return None
 
 
-def follow_queue(p):
+def follow_queue(p, only=None):
     """The grid's drag changed the queue's dates: the calendar posts of those reels follow (posting_queue's "order").
     ours (v38 fix): the queue is read again under its own lock, taken inside the calendar's (home_lock, then
     queue_lock: the one order), and that fresh copy is followed, never `p`: a follow that runs late (behind another
-    change of the queue) never puts the calendar back a step. `p` is kept for the callers."""
+    change of the queue) never puts the calendar back a step. `p` is kept for the callers.
+    ours (v16 fix): `only`, a list of queue piece ids: only the calendar posts of those pieces follow, every other
+    calendar post is left exactly as it is (a drag or a move changes one post's day, Nicole Dec 3)."""
+    only = None if only is None else set(only)  # ours (v16 fix)
     try:
         import posting_queue as pq  # ours (v38 fix)
         with arrange.locked(home_lock()):
@@ -1338,6 +1341,8 @@ def follow_queue(p):
                 changed = False
                 for c in cal["posts"]:
                     x = _linked_piece(p, c)
+                    if x is not None and only is not None and x.get("id") not in only:  # ours (v16 fix)
+                        continue  # ours (v16 fix): not the moved post
                     if x is not None and x.get("status") == "green" and x.get("date") and x["date"] != c["date"]:
                         c["date"] = x["date"]
                         changed = True
@@ -2193,10 +2198,20 @@ def _seen_words(day):
 POPUP_NEW_HOURS = 24      # a post kit made in the last day, with no ideas and no pop-up yet, gets the pop-up once
 
 
+def popup_off_for_tests():
+    """ours (v16 fix): the tests' switch. STUDIO_IDEAS_POPUP_FOR_TESTS=off (only a test, or GitHub's check, sets it)
+    means no post kit page offers the ideas pop-up, so a test that presses a button on a kit page is never covered by
+    it on a slow computer. Unset, or anything else, and the pop-up is offered exactly as before. ?ask=ideas still
+    shows it on any kit."""
+    return (os.environ.get("STUDIO_IDEAS_POPUP_FOR_TESTS") or "").strip().lower() == "off"   # ours (v16 fix)
+
+
 def popup_due(kit, rec, ideas):
     """The pop-up on a post kit page right after the kit is made (Nicole, Dec 3): once per kit, only for a kit made in the
     last POPUP_NEW_HOURS (its record's "made", which every way a kit is made writes), with no ideas yet. Kits made before
     this was built never get it. Not for a single post or Your library."""
+    if popup_off_for_tests():                                                    # ours (v16 fix)
+        return False
     if rec.get("popup") or [x for x in ideas if x.get("kind") != "trend"]:
         return False
     try:

@@ -20,7 +20,7 @@ the green pieces cover. Nothing here posts anything, ever (rule 5): dates only.
     python3 posting_queue.py posted "beach reel"         it went out
     python3 posting_queue.py unposted "beach reel"       it didn't go out after all: back in line at the end, ready to post
     python3 posting_queue.py skip "beach carousel"       they don't want this one (red -> gone from the list)
-    python3 posting_queue.py move "beach reel" --to 1    change its place in line (dates follow)
+    python3 posting_queue.py move "beach reel" --to 1    change its place in line (only its day changes)
     python3 posting_queue.py list
     python3 posting_queue.py tank                        weeks of posts ready
     python3 posting_queue.py reminders [--mark]          today's post, running low, pieces sitting in yellow
@@ -817,13 +817,17 @@ def slots_by_date(p):  # ours (v38 fix)
         x["slot"] = i  # ours (v38 fix)
 
 
-def follow_calendar(p):  # ours (v38 fix)
+def follow_calendar(p, only=None):  # ours (v38 fix)
     """ours (v38 fix) v38 section 5: the calendar posts of the queue's reels follow their new dates (ideas.follow_queue).
     Called with the queue's lock let go: ideas.py takes the calendar's lock first and the queue's after it, never the
-    other way round. Never raises."""
+    other way round. Never raises. ours (v16 fix): `only`, a list of piece ids, follows those pieces' calendar posts
+    and no other (a drag or a move: only the moved post's day changed, so only its calendar post may move)."""
     try:  # ours (v38 fix)
         import ideas  # ours (v38 fix)
-        ideas.follow_queue(p)  # ours (v38 fix)
+        if only is None:  # ours (v16 fix)
+            ideas.follow_queue(p)  # ours (v38 fix)
+        else:  # ours (v16 fix)
+            ideas.follow_queue(p, only=only)  # ours (v16 fix)
     except (Exception, SystemExit):  # noqa: BLE001  # ours (v38 fix)
         pass  # ours (v38 fix)
 
@@ -849,12 +853,152 @@ class QueueLockAgain:  # ours (v38 fix)
 QUEUE_LOCK = QueueLockAgain()  # ours (v38 fix): the reusable one, for reminders.run
 
 
-def unfreeze(p):  # ours (v38 fix)
-    """ours (v38 fix) An explicit reorder (the grid's drag, "move ... --to N") is the photographer's own plan: a day set on
-    the calendar no longer holds a post in place, so every green piece is dated afresh from its new place in line, as
-    before v38 (ideas.follow_queue then moves the calendar's posts to the new days)."""
-    for x in greens(p):  # ours (v38 fix)
-        x.pop("date_by", None)  # ours (v38 fix)
+def moved_ids(before, after, hint=None):  # ours (v16 fix)
+    """ours (v16 fix) Which pieces a reorder moved. `before` and `after` are the green pieces' ids in line order, before
+    and after. One drag moves one tile: when taking `hint` (the tile the page says it dragged) out of both lines leaves
+    them the same, that is the one. Otherwise the pieces left out of the longest run that kept its order (one piece for
+    any single move; for two neighbours swapped with no tile named, the earlier of them in the old line). [] when nothing moved."""
+    after = [i for i in after if i in before]  # ours (v16 fix)
+    if after == [i for i in before if i in after]:  # ours (v16 fix)
+        return []  # ours (v16 fix)
+    if hint in after and [i for i in before if i != hint] == [i for i in after if i != hint]:  # ours (v16 fix)
+        return [hint]  # ours (v16 fix)
+    pos = {i: k for k, i in enumerate(before)}  # ours (v16 fix)
+    seq = [pos[i] for i in after]  # ours (v16 fix)
+    best = [1] * len(seq)  # ours (v16 fix): the longest increasing run ending at each place
+    back = [-1] * len(seq)  # ours (v16 fix)
+    for k in range(len(seq)):  # ours (v16 fix)
+        for j in range(k):  # ours (v16 fix)
+            if seq[j] < seq[k] and best[j] + 1 > best[k]:  # ours (v16 fix)
+                best[k], back[k] = best[j] + 1, j  # ours (v16 fix)
+    k = max(range(len(seq)), key=lambda t: (best[t], -t)) if seq else -1  # ours (v16 fix)
+    kept = set()  # ours (v16 fix)
+    while k >= 0:  # ours (v16 fix)
+        kept.add(after[k])  # ours (v16 fix)
+        k = back[k]  # ours (v16 fix)
+    return [i for i in after if i not in kept]  # ours (v16 fix)
+
+
+def place_moved(p, moved):  # ours (v16 fix)
+    """ours (v16 fix) Nicole, Dec 3: "we only want the post you dragged to move. dont move anything else." After a drag on
+    the grid or "move ... --to N" from the chat, the green pieces' slots already hold the new line (the moved piece where
+    it was dropped). Only the moved piece gets a new day; every other post keeps its day exactly, and its date_by too
+    (a day set on the posting calendar stays held). The moved piece's date_by "calendar" is dropped: the drag is the new
+    choice. The rule for its day, with A the nearest dated post before it in the new line and B the nearest after it:
+
+      1. never in the past: tomorrow at the earliest, and never before A's day;
+      2. if its own day already fits (on or after A's day, on or before B's, tomorrow or later, and no other post has it),
+         it keeps that day;
+      3. otherwise the rhythm's spacing: A's day plus the rhythm's gap (with no A, the day schedule() would start from:
+         tomorrow, or a gap after the last post that went out), moved on past any day another post has, when that fits
+         on or before B's day (with no B, it always fits);
+      4. when it does not fit, the free day between A and B (from rule 1's earliest to B's day) nearest the middle, the
+         earlier on a tie, so it sits evenly between them;
+      5. when every day there is taken (dragged to the front and the first post is tomorrow, or between two posts on
+         neighbouring days), it shares B's day. Nobody else is moved to make room.
+
+    With no rhythm set, no post gets a day from the line, so the moved piece is left with none (as before).
+    Several moved pieces (a reorder that was more than one drag) are placed one at a time in line order, each after the
+    ones before it. Afterwards the line follows the dates (soonest first; on a shared day the moved piece stays where
+    it was dropped). A B whose day is before rule 1's earliest (a missed post, or an odd record whose line and dates
+    disagree) gives no upper bound; the line then follows the dates, so the moved piece lands after it."""
+    want = set(moved)  # ours (v16 fix)
+    g = greens(p)  # ours (v16 fix): in the new line
+    for x in g:  # ours (v16 fix)
+        if x["id"] in want:  # ours (v16 fix)
+            x.pop("date_by", None)  # ours (v16 fix): the drag is the new choice
+    per_week = p.get("interval")  # ours (v16 fix)
+    if not per_week:  # ours (v16 fix): no rhythm, no day from the line (as schedule() does)
+        for x in g:  # ours (v16 fix)
+            if x["id"] in want:  # ours (v16 fix)
+                x.pop("date", None)  # ours (v16 fix)
+        return  # ours (v16 fix)
+    gap = timedelta(days=max(1, round(7.0 / per_week)))  # ours (v16 fix)
+    tomorrow = today() + timedelta(days=1)  # ours (v16 fix)
+    last_posted = max((x["posted_at"][:10] for x in p["pieces"] if x["status"] == "posted"  # ours (v16 fix): as schedule()
+                       and isinstance(x.get("posted_at"), str) and re.match(r"\d{4}-\d\d-\d\d", x["posted_at"])), default=None)
+    start = tomorrow  # ours (v16 fix)
+    if last_posted:  # ours (v16 fix)
+        start = max(start, date.fromisoformat(last_posted) + gap)  # ours (v16 fix)
+
+    def day(x):  # ours (v16 fix)
+        try:  # ours (v16 fix)
+            return date.fromisoformat(x["date"]) if isinstance(x.get("date"), str) else None  # ours (v16 fix)
+        except ValueError:  # ours (v16 fix)
+            return None  # ours (v16 fix)
+
+    waiting = set(want)  # ours (v16 fix): moved pieces not placed yet do not count as holding a day
+    for k, m in enumerate(g):  # ours (v16 fix)
+        if m["id"] not in want:  # ours (v16 fix)
+            continue  # ours (v16 fix)
+        waiting.discard(m["id"])  # ours (v16 fix)
+        others = [x for x in g if x is not m and x["id"] not in waiting]  # ours (v16 fix)
+        taken = {day(x) for x in others if day(x)}  # ours (v16 fix)
+        a = next((day(x) for x in reversed(g[:k]) if x["id"] not in waiting and day(x)), None)  # ours (v16 fix)
+        b = next((day(x) for x in g[k + 1:] if x["id"] not in waiting and day(x)), None)  # ours (v16 fix)
+        lo = max(tomorrow, a) if a else tomorrow  # ours (v16 fix): rule 1
+        hi = b if b and b >= lo else None  # ours (v16 fix)
+        old = day(m)  # ours (v16 fix)
+        if old and old >= lo and (hi is None or old <= hi) and old not in taken:  # ours (v16 fix): rule 2
+            m["date"] = old.isoformat()  # ours (v16 fix)
+            continue  # ours (v16 fix)
+        d = max(a + gap if a else start, lo)  # ours (v16 fix): rule 3
+        while d in taken:  # ours (v16 fix)
+            d += timedelta(days=1)  # ours (v16 fix)
+        if hi is not None and d > hi:  # ours (v16 fix)
+            room = [lo + timedelta(days=t) for t in range((hi - lo).days + 1)]  # ours (v16 fix)
+            room = [t for t in room if t not in taken]  # ours (v16 fix)
+            if room:  # ours (v16 fix): rule 4
+                mid = lo + (hi - lo) / 2  # ours (v16 fix)
+                d = min(room, key=lambda t: (abs((t - mid).total_seconds()), t))  # ours (v16 fix)
+            else:  # ours (v16 fix): rule 5
+                d = hi  # ours (v16 fix)
+        m["date"] = d.isoformat()  # ours (v16 fix)
+    slots_by_date(p)  # ours (v16 fix): the line follows the dates; a shared day keeps the dropped order
+
+
+def hinted_line(line, page_ids, hint):  # ours (v16 fix)
+    """ours (v16 fix) The new line when the page named the post it dragged (`hint`). Only that one moves: it is taken out
+    of the server's own line (`line`, the green ids as they are now) and put back right after the post it was dropped
+    after in the page's list (`page_ids`), or, dropped at the front, right before the post after it. The page's order of
+    every other post is never used, so a page that is out of date (the line changed on the calendar or in the chat
+    while it was open) moves only the dragged post. A neighbour the server no longer has in line is passed over for the
+    next one out; with no neighbour on either side found, the dragged post stays where it is."""
+    rest = [i for i in line if i != hint]  # ours (v16 fix)
+    k = page_ids.index(hint)  # ours (v16 fix)
+    prev = next((i for i in reversed(page_ids[:k]) if i in rest), None)  # ours (v16 fix)
+    if prev is not None:  # ours (v16 fix)
+        at = rest.index(prev) + 1  # ours (v16 fix)
+    else:  # ours (v16 fix)
+        nxt = next((i for i in page_ids[k + 1:] if i in rest), None)  # ours (v16 fix)
+        if nxt is None:  # ours (v16 fix)
+            return list(line)  # ours (v16 fix)
+        at = rest.index(nxt)  # ours (v16 fix)
+    return rest[:at] + [hint] + rest[at:]  # ours (v16 fix)
+
+
+def reorder(p, new_ids, hint=None):  # ours (v16 fix)
+    """ours (v16 fix) The grid's drag and "move ... --to N": the green pieces take the line in `new_ids` (any green piece
+    not named keeps its old place after them, as before), and only the moved piece gets a new day (place_moved).
+    Returns the ids of the moved pieces: [] when the line is what it was, and then `p` is put back exactly as it was
+    (the caller writes nothing)."""
+    before = [x["id"] for x in greens(p)]  # ours (v16 fix)
+    snap = [(x, dict(x)) for x in greens(p)]  # ours (v16 fix): each green piece as it was
+    g = {x["id"]: x for x in greens(p)}  # ours (v16 fix)
+    if hint in g and hint in new_ids:  # ours (v16 fix): the page named the one it dragged
+        new_ids = hinted_line(before, new_ids, hint)  # ours (v16 fix): the others keep the server's order, never the page's
+    for i, pid in enumerate([i for i in new_ids if i in g], 1):  # ours (v16 fix)
+        g[pid]["slot"] = i  # ours (v16 fix)
+    renumber(p)  # ours (v16 fix)
+    after = [x["id"] for x in greens(p)]  # ours (v16 fix)
+    moved = moved_ids(before, after, hint)  # ours (v16 fix)
+    if not moved:  # ours (v16 fix): nothing moved: every piece back exactly as it was
+        for x, was in snap:  # ours (v16 fix)
+            x.clear()  # ours (v16 fix)
+            x.update(was)  # ours (v16 fix)
+        return []  # ours (v16 fix)
+    place_moved(p, moved)  # ours (v16 fix)
+    return moved  # ours (v16 fix)
 
 
 def tank(p):
@@ -1722,7 +1866,7 @@ function drag(S){if(!live)return;const g=$('#grid');drag.st={g,src:null,lift:nul
  const finish=async()=>{const s=drag.st;if(!s.src)return;const from=s.src,to=s.over,was=s.on;stop();if(!was){openPick(from.dataset.id);return}   // a press that didn't move 6 px is a click: the post's panel
   if(!to||to===from)return;
   const list=[...s.g.querySelectorAll('.tile.mine')];const a=list.indexOf(from),b=list.indexOf(to);list.splice(a,1);list.splice(b,0,from);const order=list.map(x=>x.dataset.id).reverse();  // back to line order (first to post first)
-  const S2=await post({action:'order',ids:order});if(S2){render(S2);say('Moved. The dates follow the order.')}};
+  const S2=await post({action:'order',ids:order,moved:from.dataset.id});if(S2){render(S2);say('Moved. Every other post keeps its day.')}};
  document.addEventListener('pointerup',finish);document.addEventListener('pointercancel',stop);window.addEventListener('blur',stop);
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drag.st.src)stop()});}
 // ---------- a post's panel (Nicole's v20 and v21): the photo it shows in the grid, and its words to copy ----------
@@ -2925,13 +3069,13 @@ class Handler(SimpleHTTPRequestHandler):
                     posting_reminders.set_calendar(p, body["calendar"], backend=_Known(names))
                 elif act == "order":
                     ids = [str(i) for i in body.get("ids", [])]
-                    g = {x["id"]: x for x in greens(p)}
-                    for i, pid in enumerate([i for i in ids if i in g], 1):
-                        g[pid]["slot"] = i
-                    renumber(p)
-                    unfreeze(p)                # ours (v38 fix): the drag wins over a day kept from the calendar
-                    schedule(p, reflow=True)
-                    follow = True              # ours (v38 fix): the calendar follows once the queue's lock is let go
+                    hint = body.get("moved")   # ours (v16 fix): the tile the page dragged
+                    moved = reorder(p, ids, hint if isinstance(hint, str) else None)  # ours (v16 fix): only the dragged post gets a new day
+                    if not moved:              # ours (v16 fix): a drag that changes nothing writes nothing
+                        out = json.dumps(state(p)).encode()  # ours (v16 fix)
+                        p = None               # ours (v16 fix)
+                    else:                      # ours (v16 fix)
+                        follow = moved         # ours (v16 fix): only the moved post's calendar post follows, the lock let go
                 else:
                     raise ValueError(act)
                 if p is not None:
@@ -2940,7 +3084,10 @@ class Handler(SimpleHTTPRequestHandler):
                     write_page(p)
                     out = json.dumps(state(p)).encode()
             if follow:
-                follow_calendar(p)             # ours (v38 fix): v38 section 5, the calendar posts of these reels follow
+                if isinstance(follow, list):   # ours (v16 fix): a drag: only the dragged post's calendar post
+                    follow_calendar(None, only=follow)  # ours (v16 fix)
+                else:                          # ours (v16 fix)
+                    follow_calendar(p)         # ours (v38 fix): v38 section 5, the calendar posts of these reels follow
         except (StopIteration, ValueError, TypeError) as e:
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
@@ -3163,6 +3310,9 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
         if v is None:
             say(f"STOP: I couldn't turn \"{a.text}\" into a rhythm. Try \"3 a week\", \"every other day\", or \"daily\".")
             return 1
+        if p.get("interval") == v:             # ours (v16 fix): the rhythm they already have: nothing changes, nothing written
+            say(f"Posting {interval_words(v)}. " + tank_words(p))  # ours (v16 fix): (a re-spacing here would move a post a drag had placed)
+            return 0  # ours (v16 fix)
         p["interval"] = v
         schedule(p, reflow=True); save(p); write_page(p)
         say(f"Posting {interval_words(v)}. " + tank_words(p))
@@ -3231,12 +3381,13 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
     if a.cmd == "move":
         x = find(p, a.piece, statuses=("green",))
         g = greens(p); g.remove(x); g.insert(max(0, min(a.to - 1, len(g))), x)
-        for i, y in enumerate(g, 1):
-            y["slot"] = i
-        unfreeze(p)                            # ours (v38 fix): the move wins over a day kept from the calendar
-        schedule(p, reflow=True); save(p); write_page(p)
+        moved = reorder(p, [y["id"] for y in g], x["id"])  # ours (v16 fix): only this post gets a new day
+        if not moved:                          # ours (v16 fix): already there: nothing written
+            say(f"{piece_name(x)} is already {x['slot']} in line" + (f", down for {nice_day(x['date'])}." if x.get("date") else "."))  # ours (v16 fix)
+            return 0  # ours (v16 fix)
+        schedule(p); save(p); write_page(p)    # ours (v16 fix): schedule() only dates a piece that has none
         say(f"{piece_name(x)} is now {x['slot']} in line, down for {nice_day(x['date'])}." if x.get("date") else f"{piece_name(x)} is now {x['slot']} in line.")
-        after.append(lambda: follow_calendar(p))   # ours (v38 fix): the calendar's posts follow, the queue's lock let go
+        after.append(lambda: follow_calendar(None, only=moved))   # ours (v16 fix): only its calendar post follows, the queue's lock let go
         after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
         return 0
     if a.cmd == "list":

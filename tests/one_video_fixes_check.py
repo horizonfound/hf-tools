@@ -343,8 +343,11 @@ def check_photos_arrive(w, talk):
 
 
 def who_state(c):
+    # v37: her line to copy is kept in the page inside a hidden box, so "shown" is whether it has any box on screen
+    # (a child of a hidden parent still computes its own display), and the option's own state is read too
     return c.js("(function(){var a=document.getElementById('whoAsst'),m=document.getElementById('whoMe'),p=document.getElementById('placeAsk');"
-                "return {asst: getComputedStyle(a).display !== 'none', me: getComputedStyle(m).display !== 'none', ask: !p.hidden && getComputedStyle(p).display !== 'none'};})()")
+                "return {asst: getComputedStyle(a).display !== 'none' && !a.disabled, me: getComputedStyle(m).display !== 'none', "
+                "ask: p.getClientRects().length > 0, on: a.getAttribute('aria-pressed') === 'true'};})()")
 
 
 def who_words(c):
@@ -352,74 +355,75 @@ def who_words(c):
                 "ask: document.getElementById('placeSay').textContent})")
 
 
+# v37: her approved mock-up of Dec 2 rebuilt step 1. "Cuts and visuals" has one small line, hers, about photos AND videos,
+# whatever the post holds; no line to copy is shown (the page places them itself once the script is ready); and a single
+# post always has it, since a single post draws from the library. Her words, word for word:
+VIS_SAY = "It cuts it, then puts your photos and videos with what you say. You can swap any of them after."   # v37
+VIS_NONE = "Add photos or videos to this post first, then the Assistant can place them."                      # v37
+
+
+def press_asst(c):
+    """v37: a press chooses "Cuts and visuals" (pressing it again keeps it chosen); wait until the page says so."""
+    c.js("document.getElementById('whoAsst').click()")
+    try:
+        c.wait_for("document.getElementById('whoAsst').getAttribute('aria-pressed') === 'true'", 10)
+    except chrome_drive.Timeout:
+        pass
+
+
 def check_places_videos(c, w, single, shoot):
-    """Her v33, section 3: "The Assistant places them" means photos and videos. The review found the page's own
-    option unchanged, and hidden on a single post however many Footage videos it had."""
+    """Her v33, section 3: "The Assistant places them" means photos and videos. v37 (her mock-up of Dec 2): one option,
+    "Cuts and visuals", with her one line about photos and videos, offered wherever there is anything to place (a single
+    post always: it draws from the library), and no line to copy on the page."""
     pretend_video(w.content / single / "Footage", "the backup clip.mov", size=7000, seed=b"f1")
     c.open(w.url("/talking.html?kit=" + quote(single)))
     try:
-        c.wait_for("getComputedStyle(document.getElementById('whoAsst')).display !== 'none'", 30)
+        c.wait_for("!document.getElementById('whoAsst').disabled && document.getElementById('vids')", 30)
     except chrome_drive.Timeout:
         pass
     s = who_state(c)
     case("a single post with a video in its Footage folder and no photos: \"The Assistant places them\" IS offered", s["asst"] and s["me"], s)
-    c.click("#whoAsst")
-    try:
-        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
-    except chrome_drive.Timeout:
-        pass
-    t = who_words(c)
-    case("... and it speaks of videos, never photos it has not got: the small line, the ask and the line to copy",
-         t["say"] == "A video with each part. Swap any you like." and t["line"] == "Place the videos in my talking reel for " + single
-         and "puts your videos with what you say" in t["ask"] and "photo" not in (t["say"] + t["line"] + t["ask"]).lower(), t)
+    press_asst(c)
+    t, s = who_words(c), who_state(c)
+    case("... and pressed, it is chosen, says her one line (photos and videos), and shows no line to copy",   # v37
+         s["on"] and not s["ask"] and t["say"] == VIS_SAY, (s, t))
     pretend_video(w.content / shoot / "Footage", "the queue clip.mov", size=7000, seed=b"f2")
     (w.content / shoot / "Talking").mkdir(exist_ok=True)
     c.open(w.url("/talking.html?kit=" + quote(shoot)))
     try:
-        c.wait_for("document.getElementById('whoAsstSay').textContent.indexOf('video') >= 0", 30)
+        c.wait_for("window.Talk && Talk.ST && (Talk.ST.footage || 0) > 0", 30)
     except chrome_drive.Timeout:
         pass
-    c.js("document.getElementById('whoAsst').click()")
-    try:
-        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
-    except chrome_drive.Timeout:
-        pass
-    t = who_words(c)
-    case("a shoot with photos AND Footage videos: the option means both, on the card, in the ask and in the line to copy",
-         t["say"] == "A photo or a video with each part. Swap any you like." and "Place the photos and videos in my talking reel for " in t["line"]
-         and "puts your photos and videos with what you say" in t["ask"], t)
-    c.js("document.getElementById('whoAsst').click()")
-    time.sleep(0.8)
+    s, t = who_state(c), who_words(c)
+    case("a shoot with photos AND Footage videos: the option is offered and means both, in her words, with no line to copy",   # v37
+         s["asst"] and not s["ask"] and t["say"] == VIS_SAY, (s, t))
     for f in (w.content / shoot / "Footage").iterdir():
         if f.name == "the queue clip.mov":
             f.rename(w.work / "the queue clip, taken back out.mov")
     try:
-        c.wait_for("document.getElementById('whoAsstSay').textContent.indexOf('video') < 0", 30)
+        c.wait_for("window.Talk && Talk.ST && Talk.ST.photos && !(Talk.ST.footage || 0)", 30)
     except chrome_drive.Timeout:
         pass
-    c.js("document.getElementById('whoAsst').click()")
-    try:
-        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
-    except chrome_drive.Timeout:
-        pass
-    t = who_words(c)
-    case("a shoot with photos and no Footage video: her lines, word for word",
-         t["say"] == "A photo with each part. Swap any you like." and t["line"].startswith("Place the photos in my talking reel for ")
-         and t["ask"].endswith("the Assistant puts your photos with what you say:"), t)
-    c.js("document.getElementById('whoAsst').click()")
-    time.sleep(0.8)
+    press_asst(c)
+    s, t = who_state(c), who_words(c)
+    case("a shoot with photos and no Footage video: her line, word for word, chosen when pressed, no line to copy",   # v37
+         s["asst"] and s["on"] and not s["ask"] and t["say"] == VIS_SAY, (s, t))
 
 
 def check_browser(c, w, single, with_photo):
     c.open(w.url("/talking.html?kit=" + quote(single)))
     try:
-        c.wait_for("getComputedStyle(document.getElementById('whoAsst')).display === 'none'", 30)
+        c.wait_for("document.getElementById('whoAsst').disabled", 30)     # v37: the option stays on the page, greyed
     except chrome_drive.Timeout:
         pass
     time.sleep(1.0)
     s = who_state(c)
-    case("a single post with no photo: \"The Assistant places them\" is not offered on its talking page (placing them yourself still is)",
-         s == {"asst": False, "me": True, "ask": False}, s)
+    # v37 (her mock-up of Dec 2): "Cuts and visuals" stays on the page but can't be pressed while there is nothing to
+    # place, and says her line for that; "Just the cuts" is still offered; no line to copy is ever shown
+    case("a single post with no photo: \"Cuts and visuals\" (The Assistant places them) is not offered on its talking page, "
+         "\"Just the cuts\" still is, and no line to copy",
+         s == {"asst": False, "me": True, "ask": False, "on": False}
+         and c.js("document.getElementById('whoAsstSay').textContent") == VIS_NONE, (s, c.js("document.getElementById('whoAsstSay').textContent")))
     body = c.js("document.body.innerText")
     case("... and no line to copy asks the Assistant to place photos it has not got", "place the photos" not in body.lower(), body[:200])
     errs = c.js("window.__errs || []")
@@ -431,12 +435,9 @@ def check_browser(c, w, single, with_photo):
     time.sleep(2.0)
     s = who_state(c)
     case("a single post that has a photo, like any shoot: the choice is offered", s["asst"] and s["me"], s)
-    c.click("#whoAsst")
-    try:
-        c.wait_for("!document.getElementById('placeAsk').hidden", 10)
-    except chrome_drive.Timeout:
-        pass
-    case("... and pressed, it shows its line to copy", who_state(c)["ask"], who_state(c))
+    press_asst(c)
+    s = who_state(c)
+    case("... and pressed, it is chosen; the page places them itself, so no line to copy shows (v37)", s["on"] and not s["ask"], s)
     c.open(w.url("/content/%s/Post%%20kit.html" % quote(single)))
     time.sleep(1.5)
     s = c.js("({cards: [...document.querySelectorAll('#pieces .piece')].map(function(a){return a.dataset.piece}), "

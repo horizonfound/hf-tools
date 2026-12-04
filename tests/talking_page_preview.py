@@ -206,6 +206,24 @@ def run_page(t, c, s):
     wait_for(lambda: all(p["have"] for p in s.state(KIT)["photos"]), 60)
     c.js("window.Talk.poll(true)")
     c.wait_for("window.Talk.PHOTOS.length === %d && window.Talk.PHOTOS.every(function(p){ return p.have; })" % PHOTOS, 10)
+    # ours (v16 fix): the hidden Chrome is given a sound card of its own that plays nothing (chrome_drive.py,
+    # --disable-audio-output). With only --mute-audio it still opened this computer's own sound output, and when that
+    # device failed (Dec 3, on Dustin's Mac: "PipelineStatus::AUDIO_RENDERER_ERROR") the talking video stopped for
+    # good at its first play, so every playing case below failed and the step ended before its Footage cases ran
+    case("the hidden Chrome plays sound into a sound card of its own that makes none, never this computer's own speakers",
+         "--disable-audio-output" in list(c.proc.args), c.proc.args)
+    c.js("(function(){ var v = document.getElementById('vid'); v.currentTime = 0.05; var p = v.play(); if (p && p.then) p.then(null, function(){}); })()")
+    try:
+        c.wait_for("document.getElementById('vid').currentTime > 0.3 || !!document.getElementById('vid').error", 10,
+                   tell="document.getElementById('vid').currentTime")
+    except Exception:
+        pass
+    played = c.js("(function(){ var v = document.getElementById('vid'); return [v.currentTime > 0.3, v.error ? String(v.error.message || v.error.code) : null]; })()")
+    case("the talking video really plays on this page: its time moves on and it has no error",
+         played == [True, None], played)
+    pause()
+    at(0)
+    c.wait_for("!document.getElementById('vid').seeking", 5)
     b = scr()
     room = c.js("[window.innerHeight - document.getElementById('dock').offsetHeight, window.innerWidth]")
     case("the test's own footing: the whole preview is in the window, above the dock, a tall 9:16 screen",
@@ -732,8 +750,13 @@ def run_page(t, c, s):
         # the first ask fails (the file is away for a moment; the 3-second look is held so the state never says "gone")
         def asks():
             return len([r_ for r_ in list(c.requests) if "/reel-video" in r_["url"] and vkey in r_["url"]])
-        at(WORDS[0]["start"])
+        # v37 (her section 20, "no glitch at the start of an added video"): an added video is asked for up to 4 seconds
+        # BEFORE its words come (preArm), so the stretch is saved while the reel stands past it, where nothing is
+        # asked for ahead; else that early ask is answered before the file is away (GitHub's slower Mac, Dec 3)
+        at(WORDS[16]["start"])
         save_js({"shots": [{"a": 6, "b": 9, "ns": [], "v": {"key": vkey, "name": FOOT}, "from": 0.5, "spot": "center", "pos": None, "me": None}]})
+        case("v37: with the reel past the stretch, its video is not asked for ahead (so the first ask below is the one made with the file away)",
+             asks() == 0, asks())
         c.js("window.__hold = true; if (!window.__held) { window.__held = true; window.Talk.busy(function(){ return !!window.__hold; }); }")
         away = kit / ".kit" / "bts-away.tmp"
         os.rename(str(f), str(away))

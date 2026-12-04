@@ -703,6 +703,10 @@ class Chrome:
                 "--no-first-run", "--no-default-browser-check", "--window-size=%d,%d" % self.size,
                 "--disable-extensions", "--disable-component-update", "--disable-background-networking", "--disable-sync",
                 "--disable-default-apps", "--disable-search-engine-choice-screen", "--mute-audio",
+                # ours (v16 fix): sound goes to a sound card of Chrome's own that plays nothing, never to this computer's
+                # own output; with --mute-audio alone a failing output device (Dec 3: AUDIO_RENDERER_ERROR) stopped every
+                # video and song on a test page for good at its first play
+                "--disable-audio-output",
                 "--use-mock-keychain", "--password-store=basic",       # never ask the Mac's keychain for anything
                 "--disable-features=Translate,MediaRouter,OptimizationHints,DialMediaRouteProvider",
                 "--force-device-scale-factor=%s" % self.scale]

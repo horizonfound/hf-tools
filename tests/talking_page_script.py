@@ -194,10 +194,15 @@ def run_page(t, c, s):
          all(x == [2, want] for x in tools), tools[:1])
     plain = c.js("(function(){ var e = document.querySelector(%s), cs = getComputedStyle(e); return [cs.paddingTop, cs.display, e.getBoundingClientRect().height]; })()" % json.dumps(word(3)))
     case("turned down (c): a sentence with no photo has the normal line height: no room above its words", plain[0] == "0px" and plain[1] == "inline" and plain[2] < 32, plain)
+    # v37 (Nicole, Dec 2, her section 18: "the script should scroll"): on a wide window the preview's column and the
+    # script each stay in view and scroll on their own, both stopping above the timeline (max-height 100vh - 210 px);
+    # turned down (a) is turned round by her, (b) stands
     lay = c.js("(function(){ var ph = getComputedStyle(document.querySelector('.phone')), sc = getComputedStyle(document.getElementById('script')), ed = getComputedStyle(document.querySelector('.edit'));"
-               " return [ph.position, sc.overflowY, sc.maxHeight, ed.overflowY, Array.from(document.querySelector('.controls').querySelectorAll('input,button')).map(function(e){ return e.id; })]; })()")
-    case("turned down (a) and (b), as the page stands: the preview is sticky, the script has no scroll frame of its own, and only the two checkboxes sit under the preview",
-         lay == ["sticky", "visible", "none", "visible", ["guidesOn", "cutMode"]], lay)
+               " return [innerWidth > 820, ph.position, ph.overflowY, ph.maxHeight, sc.position, sc.overflowY, sc.maxHeight, ed.overflowY, (innerHeight - 210) + 'px',"
+               " Array.from(document.querySelector('.controls').querySelectorAll('input,button')).map(function(e){ return e.id; })]; })()")
+    case("v37: turned down (a) turned round by her and (b) as it stands: on a wide window the preview and the script are each sticky and scroll on their own, "
+         "both stopping above the timeline (100vh - 210 px), the page around them does not scroll in a frame, and only the two checkboxes sit under the preview",
+         lay[0] and lay[1:8] == ["sticky", "auto", lay[8], "sticky", "auto", lay[8], "visible"] and lay[9] == ["guidesOn", "cutMode"], lay)
 
     # ---- a click on a word
     c.js("document.getElementById('vid').pause()")
@@ -881,8 +886,12 @@ def fix_words(t, c, s, kit, W, rev, moved, toast, pick_words, bar_press, word, c
     except Exception:  # noqa: BLE001
         pass
     b, r = box(), c.rect(word(3))
-    case("double-click a word and the box opens with that word in it, above the word and centered on it, the input focused and its text selected; Undo fix is not shown",
-         b and b["val"] == "we" and not b["back"] and b["focus"] and abs(b["y"] + b["h"] + 8 - r["y"]) < 1.5 and abs(b["x"] + b["w"] / 2 - r["cx"]) < 2 and b["x"] >= 8
+    # ours (v16 fix): above the word when there is room (hers); since v37 the script's own frame keeps its first line
+    # near the window's top, and there the box goes under the word, never over it
+    room = bool(b) and r["y"] - b["h"] - 8 >= 8
+    spot_ok = bool(b) and (abs(b["y"] + b["h"] + 8 - r["y"]) < 1.5 if room else abs(b["y"] - (r["bottom"] + 8)) < 1.5)
+    case("double-click a word and the box opens with that word in it, above the word (under it when there is no room above, ours) and centered on it, the input focused and its text selected; Undo fix is not shown",
+         b and b["val"] == "we" and not b["back"] and b["focus"] and spot_ok and abs(b["x"] + b["w"] / 2 - r["cx"]) < 2 and b["x"] >= 8
          and c.js("document.getElementById('fixIn').selectionStart === 0 && document.getElementById('fixIn').selectionEnd === 2"), (b, r))
     case("...the video is paused (her first click of the two played from the word), the highlight bar is gone, no words are highlighted",
          b["paused"] and b["bar"] == "none" and b["sel"] and len(c.js("window.__seeks")) >= 1, b)
@@ -1035,6 +1044,48 @@ def fix_words(t, c, s, kit, W, rev, moved, toast, pick_words, bar_press, word, c
         c.wait_for("document.getElementById('fixBox').hidden", 5)
         out = c.js("(function(){ var r = window.Talk.wordEl(3).getBoundingClientRect(); return r.top > innerHeight || r.bottom < 0; })()")
         case("...and closes once its word has scrolled out of the window (nothing saved)", out and box() is None and s.rec_bytes(KIT) == before, out)
+    finally:
+        c.desktop()
+    c.js("window.scrollTo(0, 0)")
+    # ours (v16 fix): the box never covers its word. With room above the word it sits above (hers); with the script's
+    # own frame (v37) stuck at the window's top, a word on its first line has no room above, and the box goes under it
+    c.js("document.getElementById('script').scrollTop = 0")
+    open_on(3)
+    b, r = box(), c.rect(word(3))
+    case("ours: with room above its word, the box sits above it, centered (her arithmetic)",
+         b and r["y"] - b["h"] - 8 >= 8 and abs(b["y"] + b["h"] + 8 - r["y"]) < 1.5 and abs(b["x"] + b["w"] / 2 - r["cx"]) < 2, (b, r))
+    c.key("Escape")
+    c.wait_for("document.getElementById('fixBox').hidden", 5)
+    c.desktop(size=(1280, 400))                        # a short window: the script's own frame (100vh - 210 px) is shorter than this script
+    try:
+        c.js("window.Talk.sizeDock()")
+        c.js("window.scrollTo(0, document.querySelector('.edit').getBoundingClientRect().top + window.scrollY); document.getElementById('script').scrollTop = 0")
+        c.wait_for("(function(){ var r = window.Talk.wordEl(3).getBoundingClientRect(); return r.top >= 0 && r.top < 40; })()", 5,
+                   tell="window.Talk.wordEl(3).getBoundingClientRect().top")
+        open_on(3)
+        b, r = box(), c.rect(word(3))
+        case("ours (v16 fix): a word on the first line of the script, its frame stuck at the window's top: no room above, so the box sits under the word, centered, never over it",
+             b and r["y"] - b["h"] - 8 < 8 and abs(b["y"] - (r["bottom"] + 8)) < 1.5 and abs(b["x"] + b["w"] / 2 - r["cx"]) < 2 and b["val"] == "we", (b, r))
+        # ours (v16 fix): the script scrolled in its own frame until the word is out of sight there (the frame lower in
+        # the window, so the word is still inside the window): the box closes, nothing saved
+        c.key("Escape")
+        c.wait_for("document.getElementById('fixBox').hidden", 5)
+        c.js("window.scrollTo(0, document.querySelector('.edit').getBoundingClientRect().top + window.scrollY - 100); document.getElementById('script').scrollTop = 0")
+        c.wait_for("Math.abs(document.getElementById('script').getBoundingClientRect().top - 100) < 2", 5, tell="document.getElementById('script').getBoundingClientRect().top")
+        open_on(3)
+        sc = c.js("(function(){ var e = document.getElementById('script'), f = e.getBoundingClientRect(), r = window.Talk.wordEl(3).getBoundingClientRect();"
+                  " return [e.scrollHeight, e.clientHeight, Math.ceil(r.bottom - f.top) + 4]; })()")
+        if sc[0] - sc[1] > sc[2]:                     # it can scroll far enough to take the word out of sight
+            c.js("document.getElementById('script').scrollTop = %d" % sc[2])     # just out of sight in the frame, still in the window
+            c.wait_for("document.getElementById('fixBox').hidden", 5)
+            gone = c.js("(function(){ var r = window.Talk.wordEl(3).getBoundingClientRect(), f = document.getElementById('script').getBoundingClientRect(); return [r.bottom < f.top, r.bottom > 0]; })()")
+            case("ours (v16 fix): the script scrolled in its own frame until the word is out of sight there (still inside the window): the box closes, nothing saved",
+                 gone == [True, True] and box() is None and s.rec_bytes(KIT) == before, gone)
+            c.js("document.getElementById('script').scrollTop = 0")
+        else:
+            c.key("Escape")
+            c.wait_for("document.getElementById('fixBox').hidden", 5)
+            t.skip("the box closing when its word scrolls out of the script's own frame: this script is too short to scroll in it (%s)" % sc)
     finally:
         c.desktop()
     c.js("window.scrollTo(0, 0)")

@@ -340,6 +340,14 @@ def rect_in_view(c, sel):
     return c.js("(() => { const r = document.querySelector(%s).getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight })()" % json.dumps(sel))
 
 
+# every line the page's toast shows, noted the moment it is put on (her toast stays on for only 2.2 s)
+TOAST_LOG = """(() => { window.__toasts = [];
+  const hook = () => { const t = document.getElementById('toast'); if (!t) return false;
+    new MutationObserver(() => { if (t.classList.contains('on') && window.__toasts[window.__toasts.length - 1] !== t.textContent) window.__toasts.push(t.textContent); })
+      .observe(t, {attributes: true, childList: true, characterData: true, subtree: true}); return true; };
+  if (!hook()) document.addEventListener('DOMContentLoaded', hook); })();"""
+
+
 def check_page(c, w):
     s = w.s
     c.open(s.url())
@@ -510,9 +518,21 @@ def check_page(c, w):
     case("with reduced motion too: Delivered open at the shoot", c.js("document.querySelector('#delivered').open") and rect_in_view(c, dcard))
     c.cdp("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
     # the ?try=delivered preview opens nothing (nothing was delivered)
-    c.open(s.url() + "?try=delivered")
-    c.wait_for("document.querySelectorAll('#list .card').length == 3", 10)
-    base.toast(c, "That was a preview. Nothing changed.", 12)
+    # The preview is a chain of the page's own timers (1.8 s, the flip, 2 s, 0.6 s, 1.9 s), and its last line is a toast
+    # that is on for only 2.2 s. GitHub's busy Mac (Dec 3) once missed it inside one 12 s wait, while the same step passed
+    # on the next run. So every toast the page shows is noted as it happens (a watcher set up before the page's own
+    # script), and the chain is followed stage by stage, each with its own wait: the card flips (or leaves), the
+    # pretend Delivered is drawn, then her line. A stage that never comes is named in the failure.
+    watch = c.init_script(TOAST_LOG)
+    try:
+        c.open(s.url() + "?try=delivered")
+        c.wait_for("document.querySelectorAll('#list .card').length == 3", 10)
+        c.wait_for("(() => { const li = document.querySelector('#list .card'); return !!li && (li.classList.contains('flipped') || li.classList.contains('leaving')"
+                   " || (window.__toasts || []).length > 0) })()", 20, tell="window.__toasts")
+        c.wait_for("(window.__toasts || []).indexOf(%s) >= 0" % json.dumps("That was a preview. Nothing changed."), 20,
+                   tell="[window.__toasts, document.querySelectorAll('#list .card').length]")
+    finally:
+        c.drop_init_script(watch)
     case("the preview does not open Delivered (nothing was delivered)", not c.js("document.querySelector('#delivered').open") and c.count("#dlist .justnow") == 0)
     case("nothing went wrong on the page", c.page_errors() == [], c.page_errors())
     case("the page asked for nothing outside this computer", not c.outside_requests(), c.outside_requests())

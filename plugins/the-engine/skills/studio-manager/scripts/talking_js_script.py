@@ -300,10 +300,15 @@ function placeFix(anchor){
   var s = anchor || wordEl(FIX.a), box = $('fixBox');
   if (!s) { closeFix(); return; }
   var r = s.getBoundingClientRect();
-  if (!anchor && (r.bottom < 0 || r.top > innerHeight)) { closeFix(); return; }
-  var w = box.offsetWidth;
+  // ours (v16 fix): since v37 the script scrolls in a frame of its own, so a word scrolled out of that frame is out
+  // of sight as surely as one scrolled out of the window: the box closes then too, never left over other words
+  var f = $('script').getBoundingClientRect(), seeTop = Math.max(0, f.top), seeBottom = Math.min(innerHeight, f.bottom);
+  if (!anchor && (r.bottom < seeTop || r.top > seeBottom)) { closeFix(); return; }
+  var w = box.offsetWidth, h = box.offsetHeight, above = r.top - h - 8;
   box.style.left = Math.min(innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2)) + 'px';
-  box.style.top = Math.max(8, r.top - box.offsetHeight - 8) + 'px';
+  // ours (v16 fix): above the word when there is room (hers); with no room above it (v37's frame keeps the script's
+  // first line near the window's top) under it, never over the word being fixed and the words beside it
+  box.style.top = (above >= 8 ? above : Math.max(8, Math.min(innerHeight - h - 8, r.bottom + 8))) + 'px';
 }
 function closeFix(){
   if (!FIX) return;
