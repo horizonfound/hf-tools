@@ -703,6 +703,9 @@ def check_browser(s):
             c.wait_for("document.getElementById('vkeep').hidden", 30)
             case("pressed: the line right there says a copy is kept, the button goes, and the copy is in the vault's Photos folder",
                  c.text("#vnote").strip() == P.OUR_WORDS["kept"] and set(s.own()) - set(own) == {"b1.jpg"}, (c.text("#vnote"), sorted(set(s.own()) - set(own))))
+            # ours (v18 fix): the close button sits above the photo's stage, so a wide photo never covers it (GitHub's window did)
+            case("the close button is drawn above the photo (a wide photo never covers the x)",
+                 c.js("(function(){var x=getComputedStyle(document.getElementById('vx')).zIndex, s=getComputedStyle(document.querySelector('#view .vstage')).zIndex; return (parseInt(x)||0) > (parseInt(s)||0);})()") is True)
             c.click("#vx")
             s.unplug()
             c.reload()

@@ -130,8 +130,19 @@ HELPERS = r"""
   // every save the page sends, as the text it sent
   window.__saves = [];
   var f = window.fetch;
+  // the page's own Cuts and visuals placing: how many are out (ours, v18 fix). Opened with #hold its answer is
+  // held back 2.5 s after the Assistant has written it, as on a slow computer, so a press can be made meanwhile.
+  window.__placing = 0;
   window.fetch = function(u, o){
     if (String(u).indexOf('/talking-save') >= 0 && o && o.body) window.__saves.push(String(o.body));
+    if (String(u).indexOf('/talking-autoplace') >= 0) {
+      window.__placing++;
+      var hold = location.hash === '#hold' ? 2500 : 0;
+      var dec = function(){ window.__placing--; };
+      return f.apply(this, arguments).then(function(r){
+        return new Promise(function(res){ setTimeout(function(){ res(r); }, hold); });
+      }).then(function(r){ setTimeout(dec, 0); return r; }, function(e){ setTimeout(dec, 0); throw e; });
+    }
     return f.apply(this, arguments);
   };
 })();
@@ -339,17 +350,56 @@ def run_page(c, s):
     def saved_text(body):
         return body[body.index('"saved":'):]
 
-    def open_it(pc=False, **edit):
+    def settled(seconds=20):
+        """The page's own Cuts and visuals placing (v37: it places photos by itself on opening) has had its answer
+        and the page holds the counter that is stored, so the test's next press is the only thing that moves it.
+        (A press made while it places is checked on its own below, with the placing's answer held back.)"""
+        end = time.time() + seconds
+        while True:
+            got = c.js("[window.__placing, window.Talk.rev, window.Talk.SH.length]")
+            if got[0] == 0 and got[2] > 0 and got[1] == rec().get("rev"):
+                return
+            if time.time() > end:
+                raise AssertionError("waited %d s for the page's own placing to land; last saw %r, stored rev %r, toast %r"
+                                     % (seconds, got, rec().get("rev"), toast()))
+            time.sleep(0.1)
+
+    def open_it(pc=False, hold=False, **edit):
         seed(s, **edit)
         c.open("about:blank")
-        c.open(s.url("/talking.html" + s.q(KIT)) + ("#pc" if pc else ""))
+        c.open(s.url("/talking.html" + s.q(KIT)) + ("#pc" if pc else "#hold" if hold else ""))
         c.wait_for("window.Talk && window.Talk.loaded", 15, tell="document.body.innerText.slice(0, 200)")
         c.wait_for("document.querySelectorAll('#script .sent').length === 7", 10, tell="document.getElementById('status').textContent")
         c.wait_for("document.getElementById('vid').readyState >= 1", 15)
         c.wait_for("document.querySelectorAll('#tlClips .tl-clip').length > 0", 10)
+        if not hold:
+            settled()
 
     def undo_button():
         return press(lambda: c.click("#tlUndo"))
+
+    # ===== a press made while the page is still placing its own photos (ours, v18 fix) =====
+    # GitHub, Dec 4: on a slow Mac the page's own placing had written the record and its answer had not come back, so
+    # the next press went out on the old counter and was refused ("This was changed somewhere else"): the press was
+    # lost. Now the placing takes its turn in the page's line of saves and the press waits for it and builds on it.
+    open_it(hold=True)
+    c.wait_for("window.__placing === 1", 10)
+    end = time.time() + 15
+    while rec().get("rev") == c.js("window.Talk.rev") and time.time() < end:
+        time.sleep(0.05)                                   # the Assistant has placed (and written) by now
+    ahead = (c.js("window.__placing"), c.js("window.Talk.rev"), rec().get("rev"), len(rec().get("shots") or []))
+    click(3)
+    click(9, shift=True)
+    n0 = c.js("window.__saves.length")
+    chip("tlZoom", "z", "zoom")
+    c.wait_for("window.__placing === 0 && window.__saves.length > %d" % n0, 15, tell="[window.__placing, window.__saves.length]")
+    end = time.time() + 20                                 # the press's own save written, and its answer on the page
+    while not (rec().get("rev", 0) > ahead[2] and c.js("window.Talk.rev") == rec().get("rev")) and time.time() < end:
+        time.sleep(0.1)                                    # (refused, it never is: the case below then says why)
+    case("a press made while the page's own placing is still on its way: it is not refused, and it lands on top of the placing (the photos stay, the zoom is saved)",
+         ahead[0] == 1 and ahead[2] > ahead[1] and ahead[3] > 0 and toast() != s.TR.NEWER
+         and rec().get("zooms") == [{"a": 3, "b": 11, "kind": "zoom"}] and len(rec().get("shots") or []) == ahead[3]
+         and m()["n"] == [1, 0], (ahead, toast(), rec().get("zooms"), m()["n"]))
 
     # ================= as it opens =================
     open_it()

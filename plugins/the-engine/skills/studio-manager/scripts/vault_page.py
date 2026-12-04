@@ -517,7 +517,7 @@ h3.month{grid-column:1/-1;margin:.8rem 0 0;font:600 13px/1.3 var(--sans);color:v
 .vinfo .desc{margin:0;font-size:14.5px;color:var(--ink)}.vinfo .desc:empty{display:none}
 .vacts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.6rem}
 .vacts [hidden]{display:none}
-.vx{position:absolute;right:10px;top:8px;border:0;background:none;font-size:24px;line-height:1;color:var(--ink-2);cursor:pointer}
+.vx{position:absolute;z-index:3;right:10px;top:8px;border:0;background:none;font-size:24px;line-height:1;color:var(--ink-2);cursor:pointer}
 .addrow{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:0 0 .6rem;padding:.8rem 1rem;border-radius:14px;background:var(--paper);box-shadow:0 1px 0 var(--line)}
 .addrow[hidden]{display:none}
 .addrow .msg{flex-basis:100%}

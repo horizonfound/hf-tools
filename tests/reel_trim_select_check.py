@@ -315,6 +315,22 @@ def run_select(c, s):
     case("Escape while typing in a box leaves the selection alone (hers)", c.js(PICKED) == [6], c.js(PICKED))
     c.js("document.activeElement.blur()")
     case("selecting saved nothing: the order on disk is as it was", saved_order(s, kit) == [(i, "") for i in range(1, 9)])
+    # ours (v18 fix): a press often lands on the "Getting ready" line over a photo whose small copy is still being
+    # made, and the page's picture poll removes that line when the copy arrives. On GitHub's slow Mac (Dec 4) that
+    # happened between the press and the release, and the click was lost ("selects that one only -> [4]"). Here
+    # the line is there for the press and goes before the release, as picture() does it. First every picture is in,
+    # so the page's own poll (which stops then) can't take the line away before the press.
+    c.wait_for("!document.querySelector('#reel .tile .wait') && document.querySelectorAll('#reel .tile img').length === 8", 60)
+    c.js("(function(){ var ph = document.querySelector(\"%s\"); if (!ph.querySelector('.wait')) {"
+         " var w = document.createElement('span'); w.className = 'wait'; ph.insertBefore(w, ph.firstChild); } })()" % tile(7))
+    x, y = c.point(tile(7))
+    under = c.js("(function(){ var e = document.elementFromPoint(%f, %f); return e ? e.className : ''; })()" % (x, y))
+    c.mouse_move(x, y)
+    c.mouse_press()
+    c.js("document.querySelector(\"%s .wait\").remove()" % tile(7))
+    c.mouse_release()
+    case("a click whose photo's \"Getting ready\" line goes between the press and the release still selects it",
+         under == "wait" and c.js(PICKED) == [7], [under, c.js(PICKED)])
 
     # the bar's buttons: one save and one Undo each
     c.js("document.getElementById('reelwrap').scrollIntoView({block: 'center'})")

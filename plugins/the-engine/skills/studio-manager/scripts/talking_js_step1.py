@@ -112,7 +112,16 @@ function showMode(){
   var mark = (T.REC.video || '') + ':' + ((T.REC.words || []).length);
   if (ready && m === 'assistant' && !hasShots() && !placing && !tried[mark]) {
     tried[mark] = true; placing = true; showMode();
-    T.post('/talking-autoplace', {kit: T.KIT}).then(function(){ placing = false; return T.poll(true); }, function(){ placing = false; showMode(); });
+    // ours (v18 fix): in the saves' line, and the state it answers with put on the page before any save after it
+    // goes out, so a press made while it places is never refused as "changed somewhere else"
+    var got = false;
+    T.own(function(){
+      return T.post('/talking-autoplace', {kit: T.KIT}).then(function(res){
+        var st = (res.j || {}).state;
+        placing = false;
+        if (st && st.ok && st.rec) { got = true; T.apply(st, 'load'); } else showMode();
+      }, function(){ placing = false; showMode(); });
+    }).then(function(){ if (!got) return T.poll(true); });
   }
 }
 

@@ -1,7 +1,8 @@
 {
-  "number": 18,
+  "number": 19,
   "date": "Dec 3, 2026",
   "new": [
+    "Fixes: Your library's close button can't be hidden behind a wide photo; a click on a reel photo just as it finishes getting ready now counts; double-clicking a word on the talking reel script's top line opens the fix box; an edit pressed right as a talking reel page opens is no longer refused.",
     "The Assistant reads about half as much before it answers (a reel: about 12,000 words instead of 32,000), so replies use less of your Claude plan. Nothing you see changes.",
     "When you drag a post in My posting queue, only that post moves; every other post, and every day you picked on your calendar, stays where it is.",
     "Ideas for each shoot: ask for ideas from a post kit and the Assistant suggests posts made only from what you shot (reels, carousels, stories, behind the scenes, B-roll, voiceover), plus what's trending right now.",

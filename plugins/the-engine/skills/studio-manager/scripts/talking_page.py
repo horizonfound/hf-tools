@@ -685,7 +685,16 @@ def autoplace_from_page(body):
         n = TR.auto_place(kit)
     except TR.Stop as e:
         return 200, {"ok": False, "words": str(e)}
-    return 200, {"ok": True, "placed": n}
+    out = {"ok": True, "placed": n}
+    # ours (v18 fix): the record as it now is, so the page takes it before its next save (that save then carries the
+    # counter the placing moved on; before, it went out on the old one and was refused as changed somewhere else)
+    try:
+        st = TR.state_for_page(kit)
+        if st.get("ok"):
+            out["state"] = _with_make(kit, st)
+    except (OSError, ValueError, TR.Unreadable, TR.Busy):
+        pass                                                   # the page looks again by itself, as before
+    return 200, out
 
 
 def save_from_page(body):

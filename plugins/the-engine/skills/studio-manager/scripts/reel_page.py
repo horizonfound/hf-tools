@@ -7657,7 +7657,7 @@ ORDER_JS = r"""
   // they all go. SEL: the photos selected in the order; ALLSEL: in All your photos. Never saved: it is the
   // page's own, and one action on a selection is one save and one step of Undo. ----
   var SEL = {}, ANCHOR = null, ALLSEL = {}, ALLANCHOR = null;
-  var press = {shift: false, add: false, on: null};      // the keys held at the last press, and what it was on
+  var press = {shift: false, add: false, on: null, ph: null};   // the keys held at the last press, what it was on, and the photo it was on
   function size(set){ return Object.keys(set).length; }
   function setOf(list){ var o = {}; list.forEach(function(n){ o[n] = true; }); return o; }
   function selNums(){ return reel.map(function(r){ return r.n; }).filter(function(n){ return SEL[n]; }); }        // as they play
@@ -7728,7 +7728,12 @@ ORDER_JS = r"""
     reel = next; setMode(true); refresh();
     return true;
   }
-  document.addEventListener('pointerdown', function(e){ press.on = e.target; }, true);
+  // ours (v18 fix): which photo the press was on is worked out AT the press. The press often lands on the
+  // 'Getting ready' line over a photo, and when its small copy arrives before the button is let go, picture()
+  // removes that line: asked afterwards, the removed line is inside no photo, and the click was lost.
+  document.addEventListener('pointerdown', function(e){
+    press.on = e.target; press.ph = e.target && e.target.closest ? e.target.closest('.ph') : null;   // ours (v18 fix)
+  }, true);
   document.addEventListener('pointerup', function(e){ press.shift = !!e.shiftKey; press.add = !!(e.metaKey || e.ctrlKey); }, true);
   document.addEventListener('keydown', function(e){
     if (e.target && e.target.closest && e.target.closest('input,textarea')) return;
@@ -8044,7 +8049,7 @@ ORDER_JS = r"""
     click: function(t){
       var n = +t.dataset.n;
       if (t.classList.contains('pick')) { if (!selectPick(n, press)) toggle(n); return; }
-      if (press.on && press.on.closest && press.on.closest('.ph')) selectTile(n, press);
+      if (press.ph && t.contains(press.ph)) selectTile(n, press);          // ours (v18 fix): the photo found at the press
     },
     scrollBox: null
   });
