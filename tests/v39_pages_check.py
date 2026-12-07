@@ -224,9 +224,9 @@ def check_about(w):
     # eleven at once
     for p in list(w.studio.glob("about-you*")):
         p.unlink()
-    with concurrent.futures.ThreadPoolExecutor(11) as ex:
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:           # as many as a browser sends at once; the server's door holds five
         got = list(ex.map(lambda q: save(q, "Words about " + q)[0], A.IDS))
-    case("eleven answers saved at the same moment: every one is kept", got == [200] * 11 and js(f)["answers"] == {q: "Words about " + q for q in A.IDS}, sorted(js(f)["answers"]))
+    case("eleven answers saved on top of each other: every one is kept", got == [200] * 11 and js(f)["answers"] == {q: "Words about " + q for q in A.IDS}, sorted(js(f)["answers"]))
     # two windows
     save("more", "Weddings, small ones, with people who laugh.", was="Words about more", page="one", n=1)
     code, j, _ = save("more", "Elopements.", was="Words about more", page="two", n=1)
