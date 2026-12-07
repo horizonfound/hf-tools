@@ -1445,9 +1445,9 @@ def check_trim_and_select():
     case("arrange.md names the bar's five buttons as the page has them, and Add them to the end below", bar in arr_t and ("**" + words.get("sel_add", "?") + "**") in arr_t, bar)
     case("arrange.md: in All your photos a plain click still adds or takes out; one press of Undo takes a whole batch back; a selection is the page's own",
          "a plain click still adds a photo or takes it out" in arr_t and "one press of Undo takes the whole batch back" in arr_t and "you can't see it and nothing saves it" in arr)
-    case("on-a-pc.md names the editor's gap honestly, in the page's own line (no pictures along the timeline), Start here and End here, and that clips can't be named on a PC",
+    case("on-a-pc.md: without the video helper the editor's gap is named honestly, in the page's own line (no pictures along the timeline), Start here and End here, and clips can't be named",
          ('"' + words.get("editor_no_stills_pc", "?") + '"') in pc and "**Start here**, **End here** and **Add clip** work on it" in pc and "Use this moment" not in pc
-         and "can't see your clips to name them" in pc and "Naming their clips" in pc)
+         and "can't see your clips to name them" in pc and "Naming their clips" in pc and "works as on a Mac once the video helper (imageio-ffmpeg) is there" in pc)
 
 
 def check_songs_v25():
@@ -1629,10 +1629,22 @@ def check_instructions_v27_lane_a():
     case("no part, the reel skill or the core still says Use this moment, Watch your footage and pick your own, there's no Remove, not built yet, still being built or isn't ready yet", not found, found)
     case("the Trim panel is only ever said to be gone from the page (since the Dec 3 trim, not named at all)", "Trim panel" not in reel
          and all("Trim panel" not in t or "is gone from the page" in t for n, t in parts.items()))
-    case("the PC part names Save my video's gap in this_computer.NO_VIDEO_PC's own words, with the clips' naming and the editor without stills",
-         this_computer.NO_VIDEO_PC in pc and "Save my video (a B-roll reel's finished MP4) isn't on a PC yet either" in pc
-         and "On a PC the timeline has no pictures along it yet. The trim, its ends and the times work the same." in pc
-         and "Naming their clips (\"Name my clips for <shoot>\") can't run on a PC either" in pc and "Don't offer to install anything for it" in pc)
+    case("the PC part names Save my video's gap in this_computer.NO_VIDEO_PC's own words, with or without the video helper",
+         this_computer.NO_VIDEO_PC in pc and "Save my video (a B-roll reel's finished MP4) isn't on a PC yet,** with or without the helper" in pc
+         and "Don't offer to install anything for it" in pc)
+    sys.path.insert(0, str(SCRIPTS))
+    import addons
+    raw = read(SM / "parts" / "on-a-pc.md")
+    case("the PC part's add-ons question is addons.py's own, its buttons are there, and adding is only ever on their yes, through addons.py",
+         addons.question("basics", ["pillow", "pillow-heif", "imageio-ffmpeg"]) in raw and "[Yes, add it (recommended)] [Not now]" in raw
+         and "Nothing is ever added without their yes" in raw and "addons.py\" add basics" in raw and "pip install" not in pc)
+    case("... \"set up my PC\", which the pages say, is in it; and Windows' own protection is never to be switched off",
+         "**\"Set up my PC\"**" in raw and "never suggest switching off anything of Windows' own protection" in raw)
+    cannot = raw.split('## "What can\'t you do on a PC?"')[1].split("\n## ")[0]
+    listed = [ln for ln in cannot.splitlines() if ln.startswith("> - ")]
+    case("what works with the add-ons is off both \"can't\" lists (iPhone photos and videos, looking through footage, naming clips)",
+         len(listed) == 4 and not any(x in " ".join(listed) for x in ("HEIC", "High Efficiency", "Looking through", "naming the clips"))
+         and not any(x in read(ROOT / "docs" / "SETUP-GUIDE-PC.md").split("### Not on a PC yet")[1].split("\n> ")[0] for x in ("HEIC", "High Efficiency", "Looking through")), listed)
     case("the PC part's \"What can't you do on a PC?\" box and the PC guide's list both name it, in this_computer's words", ("> - Saving a B-roll reel as a finished video. " + this_computer.NO_VIDEO_PC) in read(SM / "parts" / "on-a-pc.md")
          and ("- **Saving a B-roll reel as a finished video.** " + this_computer.NO_VIDEO_PC) in read(ROOT / "docs" / "SETUP-GUIDE-PC.md"))
     case("the PC guide's footage lines say the editor's clips (Start here, End here, Add clip), not Use this moment, and the Save my video gap", "Use this moment" not in guide

@@ -17,8 +17,8 @@ itself, and checks:
   2. plays_as_is: only H.264 8-bit 4:2:0 (Baseline, Main, High); High 10, High 4:2:2 and HEVC play from the copy;
   3. refusals in plain words: random bytes, a WAV, an empty file, a cut-off file, sound only, an old squeezed
      QuickTime header, a missing file;
-  4. this computer's stills and copy where there is no AVFoundation (a PC, or a Mac told ASSISTANT_NO_AVFOUNDATION):
-     the plain words of the named gap (this_computer.NO_PREVIEW; HEVC_HELP for an HEVC video on a PC), and nothing
+  4. this computer's stills and copy where there is no AVFoundation and no add-on (a PC, or a Mac told
+     ASSISTANT_NO_AVFOUNDATION; ASSISTANT_NO_FFMPEG; with the add-on: tests/pc_addons_check.py): the plain words (this_computer.NO_PREVIEW; HEVC_HELP for an HEVC video on a PC), and nothing
      made: no folder, no file; Save my video's render the same (this_computer.NO_VIDEO_PC, Nicole's v27);
   5. the small things: a fresh folder for every look (never one already there), a video's key, a recording time
      as local time, her loudness measure and loud moments on made-up levels, mac_javascript answering None on a PC.
@@ -290,9 +290,11 @@ def main():
     pc_like = not video.avfoundation_here()
     if not pc_like:
         os.environ[video.NO_AV] = "1"             # a Mac answers the way a PC does
+    os.environ["ASSISTANT_NO_FFMPEG"] = "1"       # and a PC without its add-on, whatever this one has
     try:
+        check("this computer can't look through a video here", not video.can_look())
         r = video.stills(end, [1, 2], work / "looks")
-        check("stills on this computer without AVFoundation: the named gap's words, and no folder made",
+        check("stills on this computer without AVFoundation: the plain words, and no folder made",
               r == {"ok": False, "state": "pc", "words": this_computer.NO_PREVIEW} and not (work / "looks").exists(), r)
         r = video.preview_copy(end, work / "previews" / "preview.mp4")
         check("the copy too: the same words, nothing made", r.get("state") == "pc" and not (work / "previews").exists(), r)
@@ -315,6 +317,7 @@ def main():
               r == {"ok": False, "state": "pc", "words": this_computer.NO_VIDEO_PC} and not (work / "Reels").exists(), r)
     finally:
         os.environ.pop(video.NO_AV, None)
+        os.environ.pop("ASSISTANT_NO_FFMPEG", None)
     words = this_computer.NO_VIDEO_PC
     check("this_computer.NO_VIDEO_PC names no Finder or QuickTime, says what works instead (CapCut), and promises nothing a PC can't do",
           words and not any(w in words for w in ("Finder", "QuickTime", "still work")) and "CapCut" in words, words)
@@ -328,7 +331,6 @@ def main():
               "still work", "Video Extensions", "tap a still", "I find", "look through it")), words)
     check("mac_javascript answers None on a PC, and runs on a Mac",
           (this_computer.mac_javascript("function run(a){return 'hi'}") is None) == (not this_computer.MAC))
-    check("PC_ADDON stays None (decision 11: nothing asked for up front)", video.PC_ADDON is None)
 
     # ---- 5. the small things
     f1 = video.fresh_folder(work / "footage", "look")

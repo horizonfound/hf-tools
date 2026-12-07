@@ -64,7 +64,7 @@ LIGHT = ("--single-process", "--disable-component-extensions-with-background-pag
          "IsolateOrigins,site-per-process,WebUIOmniboxPopup,OmniboxWebUIPopup,WebUIOmniboxFullPopup,AimServerEligibility")
 ASK = "Find me lining up the shot, then the laugh at the end."
 FEEL = "fun"
-NOT_PREVIEW = "I can't take stills from a video on this PC yet, so I can't look through footage here."   # this_computer.NO_LOOK_CHAT
+NOT_PREVIEW = "I can't take stills from a video on this PC yet, so I can't look through footage here. One free add-on fixes that"   # this_computer.NO_LOOK_CHAT
 
 # the blocker: no Pillow (or anything like it) may be imported, and every program started is written down
 BLOCKER = r'''
