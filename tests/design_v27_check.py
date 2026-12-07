@@ -1517,6 +1517,7 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             case("v27 browser: the open page takes the pick by itself: the two frames show the photos and the page says so",
                  [b.get("n") for b in frames(st())][1:3] == free and c.text("#ask-said") == "The Assistant’s pick is in your slides.", (frames(st())[1:3], c.text("#ask-said")))
             # ---- the way back at the top (B21; v39: her one top bar, and the shoot row under it) ----
+            c.js("window.scrollTo(0, 0)")         # the bar is at the top of the page, and goes up with it
             nv = Jx("(function(){ var t = document.querySelector('.nv'), r = t ? t.getBoundingClientRect() : {}; var L = function(q){ return Array.from(document.querySelectorAll(q)).map(function(a){ return [a.textContent, a.getAttribute('href'), a.className]; }); }; "
                     "return {top: r.top, h: r.height, links: L('.nv-links a'), shoot: L('.nv-shoot a'), name: (document.querySelector('.nv-sn') || {}).textContent, "
                     "old: Array.from(document.querySelectorAll('.bar')).map(function(b){ return getComputedStyle(b).display; })}; })()")
