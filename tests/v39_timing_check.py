@@ -444,6 +444,12 @@ def marks(kit):
     check("another order: the Assistant's pick", order(kit) == "6,5,4,3,2,1", order(kit))
     picks(kit, "6+,5,4-,3,2,1")
     check("fresh marks on a pick they never touched are taken", order(kit) == "6+,5,4-,3,2,1", order(kit))
+    theirs = [{"n": n, "h": {2: "+", 5: "-"}.get(n, "")} for n in range(1, 7)]
+    save(kit, mine=True, picks=theirs, mine_picks=theirs)
+    picks(kit, "1,2,3,4,5,6")
+    sv = reel_page.load(kit)["saved"]
+    check("on I'll drag them in myself the same photos picked: the pick shows, and their own order waits behind that button, marks and all (as reel-page.md says)",
+          order(kit) == "1,2,3,4,5,6" and sv.get("mine") is False and sv.get("mine_picks") == theirs, (order(kit), sv))
     r = subprocess.run([sys.executable, str(SCRIPTS / "reel_page.py"), "reels", str(kit), "--new", "--name", "Second"], capture_output=True, encoding="utf-8", errors="replace")
     vid = next((v["id"] for v in reel_page.state(kit)["versions"] if v["name"] == "Second"), None)
     reel_page.set_assistant_pick(kit, vid, "3,2,1")
@@ -525,6 +531,9 @@ def words():
     for name, t in (("song-and-vibe.md", sv), ("the reel skill", sk), ("reel-page.md", rp)):
         check(f"{name}: no start after a silence any more, and Trim named where it was", "under 40 seconds" not in t and "last silent gap" not in t)
         check(f"{name}: nothing says nothing is left out, or that the last photo gets two beats", "nothing is left out" not in t.lower() and "last photo always" not in t)
+    check("reel-page.md: their own marks stay only on Let the Assistant choose; on I'll drag them in myself theirs wait",
+          "marks and all, when the reel is on Let the Assistant choose (on I'll drag them in myself, yours shows and theirs waits" in rp)
+    check("the reel skill's own rule no longer stops at one look at the sheet", "One look at the sheet" not in sk)
     check("the reel skill no longer says no half-beat cuts ever", "No half-beat cuts" not in sk)
     core = read("studio-manager", "SKILL.md")
     check("the reel skill and the core both say what to do with \"Fix the timing on my reel\", and for which reel",
