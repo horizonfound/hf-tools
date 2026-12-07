@@ -875,6 +875,11 @@ function photos(planPath, out) {
     $.CGContextRelease(ctx); $.CGImageRelease(img);
     if (!ok) return {error: 'photo ' + (i + 1) + ' could not be added: ' + (wr.error.isNil() ? '' : wr.error.localizedDescription.js)};
     f += ph.frames;
+    if (i === plan.photos.length - 1 && ph.frames > 1) {      // the last photo once more on the last frame: an older macOS ends the picture a frame after its last one
+      t0 = Date.now();
+      while (!inp.isReadyForMoreMediaData && Date.now() - t0 < 10000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
+      if (!ad.appendPixelBufferWithPresentationTime(pb[0], $.CMTimeMake(f - 1, FPS))) return {error: 'the last photo could not be added'};
+    }
   }
   inp.markAsFinished; wr.endSessionAtSourceTime($.CMTimeMake(f, FPS));
   var done = false; wr.finishWritingWithCompletionHandler(function () { done = true; });

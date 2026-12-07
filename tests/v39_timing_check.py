@@ -379,7 +379,7 @@ def with_video(kit, before):
     seen = colours(into, got)
     want = [COLOURS[n - 1] for _, n in at]
     ok = len(seen) == len(want) and all(sum(abs(x - y) for x, y in zip(s, w)) < 120 for s, w in zip(seen, want))
-    check("...every photo is on screen from its cut to the next one, the right way up (its colour at the bottom)", ok, list(zip([n for _, n in at], seen)) if seen else got)
+    check("...every photo is on screen from its cut to the next one, the right way up (its colour at the bottom)", ok, (list(zip([n for _, n in at], seen)), [x for x in (got or {}).get("stills") or [] if x.get("error")], f))
     h = (tests / made[0]).read_bytes()
     rc, out = fix_cmd("try", "Golden hour", "--name", "A", "--bpm", "80", "--one", "0.9", **bare)
     made = sorted(x.name for x in tests.iterdir())
