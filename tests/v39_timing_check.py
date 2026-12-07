@@ -458,6 +458,12 @@ def marks(kit):
 
 # ---------- the talking reel's ends by time ----------
 
+def sound(ps, least=0.05, own=None):
+    """Are these pieces a reel that can play: none shorter than `least` (or its own in `own`), none into the one before, each after the last."""
+    return bool(ps) and all(p["to"] - p["from"] >= (own[p["words"][0]] if own else least) - 1e-6 and p["dur"] > 0 for p in ps) \
+        and all(x["to"] <= y["from"] + 1e-6 and x["at"] < y["at"] for x, y in zip(ps, ps[1:]))
+
+
 def talking_ends():
     import talking
     ws = [{"w": w, "start": a, "end": b} for w, a, b in (("One", 0.2, 0.6), ("two.", 0.6, 1.0), ("Three", 1.0, 1.6), ("four.", 1.6, 2.0))]
@@ -473,6 +479,41 @@ def talking_ends():
     check("... and never into the second clip (no moment plays twice)", over[0][1] <= over[1][0], over)
     alone = [(p["from"], p["to"]) for p in talking.pieces(dict(rec, edges=[{"w": 1, "side": "b", "t": meet + 0.25}]))]
     check("... nor past where the second clip begins when its start was never moved", alone == two, alone)
+
+    # a clip whose trimmed start no longer fits it (a split, a photo, a zoom or a cut made it shorter): it goes back
+    # to its own ends, and the clip before it with it, so no word they kept is squeezed out of the reel
+    ws = [{"w": w, "start": a, "end": b} for w, a, b in (("Hello", 4.0, 4.4), ("there.", 4.4, 4.9), ("So", 5.0, 5.6), ("yes", 5.6, 6.2), ("ok.", 6.2, 6.6))]
+    rec = {"words": ws, "sentences": [[0, 1], [2, 4]], "info": {"dur": 8.0}, "tight": True, "quiet": [[5.30, 5.60]]}
+    moved = [{"w": 2, "side": "a", "t": 5.50}, {"w": 1, "side": "b", "t": 5.48}]
+    ps = talking.pieces(dict(rec, edges=moved))
+    check("(the two ends moved: each where it was let go)", [(p["from"], p["to"]) for p in ps][:1] == [(3.92, 5.48)] and ps[1]["from"] == 5.5, ps)
+    for what, more in (("Split before the next word", {"splits": [3]}), ("a photo over the words after it", {"shots": [{"a": 3, "b": 4, "ns": [1], "spot": "full"}]}),
+                       ("a zoom over them", {"zooms": [{"a": 3, "b": 4, "kind": "punch"}]}), ("those words cut", {"cut": [[3, 4]]})):
+        ps, own = talking.pieces(dict(rec, edges=moved, **more)), talking.pieces(dict(rec, **more))
+        check(f"then {what}: the word left alone still plays whole", sound(ps) and [(p["from"], p["to"]) for p in ps] == [(p["from"], p["to"]) for p in own], ps)
+    rnd, bad = random.Random(39), None
+    for _ in range(4000):
+        n, t, ws = rnd.randint(2, 8), rnd.random(), []
+        for _i in range(n):
+            e = t + rnd.uniform(0.12, 0.8)
+            ws.append({"w": "w", "start": round(t, 3), "end": round(e, 3)})
+            t = e + rnd.choice((0, 0, 0.1, 0.4, 1.5))
+        quiet = [[round(rnd.uniform(w["start"], w["end"]), 3), w["end"]] for w in ws if rnd.random() < 0.5]   # stretched tails
+        quiet = [q for q in quiet if q[1] > q[0]]
+        at = sorted({0, *(rnd.randrange(n) for _i in range(2))})
+        rec = {"words": ws, "sentences": [[a, b - 1] for a, b in zip(at, at[1:] + [n])], "info": {"dur": round(t + 0.5, 3)}, "quiet": quiet, "tight": rnd.random() < 0.6,
+               "splits": [rnd.randrange(n) for _i in range(2)], "cut": [[rnd.randrange(n)] * 2] if rnd.random() < 0.5 else [], "edges": []}
+        if not sound(talking.pieces(rec), 0.0):
+            continue                                        # only what the moved ends themselves could break
+        own = {p["words"][0]: p for p in talking.pieces(rec)}
+        for _i in range(3):                                 # a start moved, and the end before it moved up to it
+            w = rnd.randrange(n)
+            m = max(0.0, rnd.choice((ws[w]["start"], ws[w]["end"])) + rnd.uniform(-0.4, 0.2))
+            rec["edges"] += [{"w": w, "side": "a", "t": round(m, 3)}, {"w": rnd.choice((w, max(0, w - 1))), "side": "b", "t": round(max(0.0, m + rnd.uniform(-0.1, 0.1)), 3)}]
+        ps = talking.pieces(rec)
+        if not sound(ps, 0.0, {p["words"][0]: min(0.05, own[p["words"][0]]["to"] - own[p["words"][0]]["from"]) for p in ps}):
+            bad = bad or (rec, ps)
+    check("4,000 made-up talks with ends moved every way: no clip under 0.05 s, none plays a moment twice, all in order", bad is None, bad)
 
 
 # ---------- words ----------

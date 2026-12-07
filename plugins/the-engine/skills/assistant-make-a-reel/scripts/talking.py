@@ -498,25 +498,28 @@ def _move_edges(res, words, eds, rec=None):
         return res
     info = (rec or {}).get("info") if isinstance((rec or {}).get("info"), dict) else {}
     length = _num(info.get("dur"))
+    # ours (v39 fix): from the last clip back, where each one really ends and whether its moved start holds. A clip
+    # whose start was trimmed leaves room, and the clip before it may reach out that far, as the page lets it, but
+    # only when it really begins there: a later split, photo or cut can leave it too short for that start.
+    ends, starts, after = [None] * len(res), [None] * len(res), length if length else None
+    for k in range(len(res) - 1, -1, -1):
+        p, first, last = res[k], res[k]["words"][0], res[k]["words"][-1]
+        a, b, to = eds.get((first, "a")), eds.get((last, "b")), p["to"]
+        if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST <= b <= words[last]["end"] + EDGE_REACH:
+            to = round(b, 3)
+        if after is not None and to > after:
+            to = round(max(after, p["to"]), 3)
+        if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST:
+            if to - round(a, 3) < 0.05:
+                to = p["to"]                                # no room between its two moved ends: both go back
+            else:
+                starts[k] = round(a, 3)
+        ends[k] = to
+        after = p["from"] if starts[k] is None else max(p["from"], starts[k])
     out = []
     for k, p in enumerate(res):
-        q = dict(p)
-        first, last = p["words"][0], p["words"][-1]
-        lo = out[-1]["to"] if out else 0.0
-        hi = res[k + 1]["from"] if k + 1 < len(res) else (length if length else None)
-        a, b = eds.get((first, "a")), eds.get((last, "b"))
-        if k + 1 < len(res):                                # ours (v39 fix): the clip after it begins later now (its
-            f2 = res[k + 1]["words"][0]                     # start was trimmed): this one may reach out that far, as the page lets it
-            a2 = eds.get((f2, "a"))
-            if a2 is not None and f2 < len(words) and words[f2]["start"] - EDGE_REACH <= a2 <= words[f2]["end"] - EDGE_LEAST:
-                hi = max(hi, round(a2, 3))
-        if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST:
-            q["from"] = round(a, 3)
-        if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST <= b <= words[last]["end"] + EDGE_REACH:
-            q["to"] = round(b, 3)
-        q["from"] = round(max(q["from"], lo), 3)
-        if hi is not None and q["to"] > hi:
-            q["to"] = round(max(hi, p["to"]), 3)
+        q, lo = dict(p), out[-1]["to"] if out else 0.0
+        q["from"], q["to"] = round(max(p["from"] if starts[k] is None else starts[k], lo), 3), ends[k]
         if q["to"] - q["from"] < 0.05:
             q["from"], q["to"] = round(max(p["from"], lo), 3), p["to"]
         out.append(q)
