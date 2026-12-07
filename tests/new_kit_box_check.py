@@ -735,7 +735,7 @@ def check_pages_scope(w, kit, raw):
          and w.get_json("/single-posts-data", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403 and w.http("GET", "/single-posts", host="evil.example")[0] == 403)
     code, data = w.get_json("/single-posts-data")
     case("GET /single-posts-data: every single post by id, name, date and what it is, never a path", code == 200 and data["count"] == 5
-         and str(w.work) not in json.dumps(data) and all(set(p) == {"id", "name", "date", "files", "what", "cover", "video"} for p in data["posts"]), data)
+         and str(w.work) not in json.dumps(data) and all(set(p) == {"id", "name", "date", "files", "what", "cover", "video", "archived"} for p in data["posts"]), data)
     cover = next(p["cover"] for p in data["posts"] if p["what"] == "Carousel")
     c1, pic = w.http("GET", cover)
     # v38 section 1 (Nicole, Dec 2): a video post gets a cover too (a still from its start); this pretend video is random

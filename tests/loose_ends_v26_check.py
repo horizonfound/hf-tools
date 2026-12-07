@@ -206,7 +206,7 @@ def check_parts():
     # since her v30, Nov 22, no "Also in your Assistant" heading either: the four photo tiles and three light cards)
     case("the hello part describes the home base: the four cards, posts first and not numbered, and the two screens",
          "**1 Back up a card**" not in h and "Your workflow" not in h.replace('says "Your workflow"', "") and
-         all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "the post kits page", "**My posting queue**",
+         all(w in h for w in ("home base", "**Back up a card**", "**My editing queue**", "**Turn your shoots into posts**", "the post kits page", "**Your grid**",   # (v39: My posting queue is Your grid)
                               # (her v34, Nov 30: no Captions tile, and the Post kits tile took the place of the button under the tiles;
                               #  her v36, Dec 1: Post kits first)
                               "four photo tiles: Post kits, Reels, Carousels, Stories", "the Post kits tile", "never listed on the home page",
@@ -221,7 +221,7 @@ def check_parts():
     case("the words part says there are no captions any more (v36), and points nowhere else to write them",
          "There are no captions, hooks, hashtags" in w and "Don't run `words.py`" in w)
     case("...and the two other parts that speak of the queue add a made piece with no caption question",
-         "no caption question" in texts["posting-queue.md"] and "Add to my queue" in texts["post-kit.md"] and "no words step" in texts["post-kit.md"])
+         "A post has no caption and no hook" in texts["posting-queue.md"] and "**Put it on my calendar**" in texts["post-kit.md"] and "no words step" in texts["post-kit.md"])
     bodies = [read(f).split("---")[-1].strip() for f in sorted((PLUGIN / "commands").glob("*.md"))]
     case("both slash commands send the hello through parts/hello.md and home.py hello --mark, in the same words",
          len(bodies) == 2 and bodies[0] == bodies[1] and "parts/hello.md" in bodies[0] and "home.py hello --mark" in bodies[0]
@@ -251,7 +251,7 @@ def check_parts():
     cur = flat(PLUGIN / "shared" / "curating.md")
     reel = texts["reel picking.md"]   # (Dec 3: the reel skill's Step 2, where the assistant marks a pick, is in picking.md)
     case("the choosing rules say it", bool(re.search(r"(?i)alike", cur)) and bool(re.search(r"(?i)opener[^.]*(?:plain|short)", cur)), "")
-    case("the reel skill says it where the assistant marks a pick", bool(re.search(r"(?i)alike", reel)) and "Quicker" in reel, "")
+    case("the reel skill says it where the assistant marks a pick", "curating.md's step 7" in reel and "Quicker" in reel, "")   # (v39: it points at the one picking guide, which says it)
 
 
 # ---------------------------------------------------------------- the setup guides

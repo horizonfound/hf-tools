@@ -778,7 +778,7 @@ def grid_now(st=None):
     out = []
     for p in near:
         u = p.get("thumb") if not p.get("film") else None
-        if u and u.startswith("/") and u not in out:
+        if u and u.startswith("/") and ".." not in u.split("/") and u not in out:     # ours (v39 fix): never an address that climbs out
             out.append(u)
     for u in st.get("feed_all") or []:
         if u not in out:
@@ -885,7 +885,7 @@ def facts(force_year=False, start=False):
         nx = next((x for x in st["posts"] if x["id"] == st.get("next")), None)
         if nx:
             f["posting"]["next"] = {"title": nx["title"], "date": nx["date"], "stage": nx["stage"],
-                                    "thumb": nx["thumb"] if not nx.get("film") else None}
+                                    "thumb": nx["thumb"] if not nx.get("film") and ".." not in str(nx["thumb"]).split("/") else None}
         f["grid"] = grid_now(st)
     except (Exception, SystemExit):  # noqa: BLE001
         pass

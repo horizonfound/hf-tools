@@ -429,10 +429,10 @@ def check_words(w):
     # that it still leads to the two screens
     hp = pages["/home"]
     # v38 (Nicole, Dec 2): back up, edit, then post: Back up a card and My editing queue on the left, My posting queue on the right
-    order = [hp.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "My posting <em>queue</em>")]
-    case("the home page: the four cards, posts first, then back up, edit and post (her v38 order, her v28 names)", -1 not in order and order == sorted(order), order)
-    case("... each where her page sends it: its own screen, the editing queue, its own screen, the posting queue",
-         "href='/backups'" in hp and "href='/make-posts'" in hp and "href='/posting.html'" in hp and "id='s2' data-item='queue'" in hp)
+    order = [hp.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "Your <em>grid</em>")]
+    case("the home page: the four cards, posts first, then back up, edit and post (her v38 order; v39: Your grid for the posting queue)", -1 not in order and order == sorted(order), order)
+    case("... each where her page sends it: its own screen, the editing queue, its own screen, the calendar's grid (v39)",
+         "href='/backups'" in hp and "href='/make-posts'" in hp and "href='/calendar?view=grid'" in hp and "id='s2' data-item='queue'" in hp)
     case("... and nothing else: no recent-shoots list, no My post kits card, no drop-down steps",
          not re.search(r"recent shoots|(?<!all )My post kits|class='howto'|class='recent'|class='shoot'", hp.split("<script", 1)[0], re.I))
 
@@ -466,6 +466,8 @@ def check_words(w):
         skip("her v31 Your backups page is not on this computer: its heading is not compared here")
         ours_words = {k: v for k, v in ours_words.items() if k != "b_h1"}
     hers_all = untag("\n".join(raw.values()).replace("\\'", "'"))
+    # her v39 (Dec 7, one set of dates): a piece goes on the posting calendar; her pages above are from before it
+    hers_all = hers_all.replace("it goes to your posting queue. Nothing", "it goes on your posting calendar. Nothing")
     # 1. ours -> hers: every line in WORDS, cut at its gaps, is in her files
     missing = []
     for k, v in ours_words.items():
@@ -924,12 +926,12 @@ def check_home_page(c, w):
     # (her v30 look since Nov 21: tests/home_v30_check.py holds the layout itself)
     # v38 (Nicole, Dec 2): Back up a card and My editing queue stacked on the left, My posting queue on the right
     case("home: Turn your shoots into posts, then the three cards by name in her v38 order", c.text("#s3 h1") == "Turn your shoots into posts"
-         and texts(c, "#s4 .n, .also .n") == ["Back up a card", "My editing queue", "My posting queue"], texts(c, "#s4 .n, .also .n"))
-    case("home: v38, the two stacked cards sit left of My posting queue",
+         and texts(c, "#s4 .n, .also .n") == ["Back up a card", "My editing queue", "Your grid"], texts(c, "#s4 .n, .also .n"))
+    case("home: v38, the two stacked cards sit left of Your grid",
          c.js("(() => { const a = document.querySelector('.also').getBoundingClientRect(), p = document.querySelector('#s4').getBoundingClientRect(); return a.right <= p.left + 1; })()"),
          c.js("[document.querySelector('.also').getBoundingClientRect().right, document.querySelector('#s4').getBoundingClientRect().left]"))
     case("home: the cards are not numbered", c.count(".k") == 0)
-    case("home: Post kits is the fourth tile (her v34: no button under the tiles), and the posting queue's own label", c.text("#kitsTile") == "Post kits" and c.count("#kitsBtn") == 0 and texts(c, "#s4 .lnk2") == ["Open my posting queue →"], texts(c, "#s4 .lnk2"))
+    case("home: Post kits is the fourth tile (her v34: no button under the tiles), and Your grid's own label (v39)", c.text("#kitsTile") == "Post kits" and c.count("#kitsBtn") == 0 and texts(c, "#s4 .lnk2") == ["See your grid →"], texts(c, "#s4 .lnk2"))
     case("home: no shoots and no kits listed on it", c.count(".shoot") == 0 and c.count(".backup") == 0)
     case("home: no page errors", not c.page_errors(), c.page_errors()[:2])
     # the editing queue card and the folder button: what they ask, and where the answer shows
@@ -960,11 +962,11 @@ def check_home_page(c, w):
     c.click("#kitsTile")
     c.wait_for("location.pathname === '/make-posts'", 10)
     case("home: Back to home comes back, and Turn your shoots into posts opens its own screen", c.js("location.pathname") == "/make-posts")
-    c.click(".bar a.home")              # the post kits page's own Home link (her v35 bar)
+    c.click(".nv-links a[href='/home']")  # v39: one top bar (the page's own Home link is hidden under it)
     c.wait_for("location.pathname === '/home'", 10)
     c.click("#s4")
-    c.wait_for("location.pathname === '/posting.html'", 10)
-    case("home: My posting queue opens the posting queue", c.js("location.pathname") == "/posting.html")
+    c.wait_for("location.pathname === '/calendar'", 10)
+    case("home: Your grid opens the calendar on its grid (v39)", c.js("location.pathname + location.search") == "/calendar?view=grid")
 
 
 def check_backups_page(c, w):

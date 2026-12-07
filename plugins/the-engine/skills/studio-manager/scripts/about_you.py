@@ -277,7 +277,9 @@ def home_card(d=None):
 def home_popup(d=None):
     """The pop-up the first click on home opens, only before they've ever answered or put it off; '' otherwise."""
     d = d or _load_or_none()
-    if d is None or status(d) != "new":
+    # ours (v39 fix): the tests' switch for pop-ups also keeps this one out from under a test's first press on home
+    import ideas
+    if d is None or status(d) != "new" or ideas.popup_off_for_tests():
         return ""
     w = WORDS
     return (f"<div id='ayPop' hidden role='dialog' aria-modal='true' aria-labelledby='ayH'><div class='ayb'>"

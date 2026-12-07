@@ -62,7 +62,16 @@ def hers_v36():
                 except OSError:
                     pass
             if out:
-                return "\n".join(out)
+                break
+        # her v39 pack (Dec 7): the newest words of hers, her own finished scripts
+        for d in sorted(r.glob("nicole-handoff-v39-*/*/*/Changed files/skills/studio-manager/scripts")):
+            for f in d.glob("*.py"):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+        if out:
+            return "\n".join(out)
     return ""
 
 def skip(line):
@@ -497,7 +506,7 @@ def check_words(pk):
                 continue
             if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes) and p not in v36_flat:
                 missing.append((k, p))
-    case("every line of hers on the page is in her mock-up, her notes or her v36 practice file, word for word", not missing, missing[:4])
+    case("every line of hers on the page is in her mock-up, her notes or her v36 or v39 practice files, word for word", not missing, missing[:4])
     for word in ("3 reels", "2 carousels", "5 stories", "1 talking reel", "1 story"):
         if word not in hers_flat:
             missing.append(word)

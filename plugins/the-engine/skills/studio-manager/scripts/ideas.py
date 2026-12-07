@@ -1134,6 +1134,7 @@ def queue_posts():
     try:
         import posting_queue as pq
         p = pq.load()
+        p["pieces"] = [x for x in p["pieces"] if isinstance(x, dict) and "status" in x]     # ours (v39 fix): one odd record never empties the calendar
         pq.schedule(p)
     except (Exception, SystemExit):  # noqa: BLE001
         return []
@@ -1162,6 +1163,7 @@ def loose_pieces():
     try:
         import posting_queue as pq
         p = pq.load()
+        p["pieces"] = [x for x in p["pieces"] if isinstance(x, dict) and "status" in x]     # ours (v39 fix): one odd record never empties the calendar
         pq.schedule(p)
     except (Exception, SystemExit):  # noqa: BLE001
         return []

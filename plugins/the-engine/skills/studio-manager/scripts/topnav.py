@@ -23,7 +23,7 @@ SHOOT = ("Post kit", "Ideas", "Reels", "Carousel", "Stories")
 WORDS = {"main": "Main", "shoot": "This shoot"}       # the two rows' aria-labels
 NO_BAR = ("/", "/home")
 
-# Her mock-up's .nv rules, exactly ("One top bar (how it was made).py"); the last four lines are ours: the old rows
+# Her mock-up's .nv rules, exactly ("One top bar (how it was made).py"); the last lines are ours: the old rows
 # the bar replaces, hidden.
 CSS = """
 .nv{font:12px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.04em;color:#16161A;margin:0 0 22px}
@@ -40,6 +40,8 @@ CSS = """
 @media (max-width:700px){.nv-top{grid-template-columns:1fr auto;row-gap:8px}.nv-links{grid-column:1/-1;grid-row:2;justify-content:flex-start;overflow-x:auto;scrollbar-width:none;gap:20px}
 .nv-links::-webkit-scrollbar,.nv-shoot::-webkit-scrollbar{display:none}.nv-shoot{justify-content:flex-start;overflow-x:auto;scrollbar-width:none;gap:20px}}
 @media (max-width:700px){.nv-top{flex-wrap:wrap;gap:8px 16px}.nv-links{order:3;flex-basis:100%;gap:16px}.nv-date{margin-left:auto}}
+/* ours (v39 fix): on a narrow phone a long date wraps, so no page slides sideways */
+@media (max-width:480px){.nv-top{grid-template-columns:auto minmax(0,1fr)}.nv-date{white-space:normal}}
 .nv+.bar,.nv+.top,.nv+.top+.crumb,.nv+.bar+nav.crumbs{display:none!important}
 """
 
