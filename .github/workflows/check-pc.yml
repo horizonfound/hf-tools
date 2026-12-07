@@ -752,8 +752,8 @@ jobs:
         shell: bash
         run: code=0; python "$ADDONS" check || code=$?; test $code = 3
       - id: add
-        name: The add-ons, really added with addons.py (Pillow, pillow-heif, imageio-ffmpeg)
-        run: python ${{ env.ADDONS }} add basics
+        name: The add-ons, really added with addons.py (Pillow, pillow-heif, imageio-ffmpeg) while a page goes on looking
+        run: python tests/pc_addons_real.py arriving
       - name: Nothing is missing after it, and a second add changes nothing
         shell: bash
         run: python "$ADDONS" check && python "$ADDONS" add basics
@@ -781,6 +781,9 @@ jobs:
         with:
           path: ${{ steps.home.outputs.model }}
           key: parakeet-unified-en-99f63605b3a85a54
+      - name: The talking add-ons' download ended part way, and carried on (when the model isn't kept from the last run)
+        if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
+        run: python tests/pc_addons_real.py download
       - id: talking
         name: The talking add-ons, really added with addons.py
         if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
@@ -789,6 +792,9 @@ jobs:
         if: ${{ !cancelled() && steps.talking.outcome == 'success' }}
         timeout-minutes: 5
         run: python tests/pc_talking_real.py --must --page
+      - name: Add-ons that are gone, damaged, or that Windows won't let run (the last step, it takes them apart)
+        if: ${{ !cancelled() && steps.add.outcome == 'success' }}
+        run: python tests/pc_addons_real.py broken
   windows-page:
     # The designer's real page in a hidden Chrome on Windows. A job of its own that may fail without failing the
     # check: nobody here has seen this page in a browser on Windows yet, and a flaky first run must never block a

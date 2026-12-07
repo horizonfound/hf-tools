@@ -6447,6 +6447,14 @@ def pc_footage():
         return this_computer.WINDOWS
 
 
+def pc_footage_stopped():
+    """True on a PC that has the add-on and whose Windows won't let it run."""
+    try:
+        return bool(_video().stopped_by_windows())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def no_saved_video():
     """True where Save my video can't make a finished video (any PC: a Mac's AVFoundation makes it)."""
     try:
@@ -6490,7 +6498,7 @@ def _footage_section(w, num, kind="bts"):
         + "<button type='button' data-f='own' id='feelOwnBtn'>" + e(w["feel_own"]) + "</button>"
         "<input id='feelOwn' maxlength='40' placeholder='" + e(w["feel_placeholder"], quote=True) + "' hidden>"
         "<small>" + w["feel_small_html"] + "</small></div></div>"
-        "<p id='pasteSay'>" + e(this_computer.NO_LOOK_PC if pc else w["paste_say"]) + "</p>"
+        "<p id='pasteSay'>" + e((this_computer.NO_LOOK_STOPPED_PC if pc_footage_stopped() else this_computer.NO_LOOK_PC) if pc else w["paste_say"]) + "</p>"
         "<div class='line'" + (" hidden" if pc else "") + "><span id='pasteWords'>" + e(w["paste_plain"]) + "</span>"
         "<button class='btn' id='copyLine' type='button'>" + e(w["copy"]) + "</button></div></div>"
         + editor_html(w, pc) +

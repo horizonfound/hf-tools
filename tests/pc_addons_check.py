@@ -113,8 +113,12 @@ def a_question():
     code, out = Pc("ready", have=dict(ALL), ffmpeg=sys.executable).run("check")
     check("nothing missing: READY, exit 0", code == 0 and out.strip() == "READY: everything for basics is on this PC.", out)
     code, out = Pc("talk", have=dict(ALL)).run("check", "talking")
-    check("talking: the speech program and the model, named, about 500 MB, and that their voice stays on the PC",
-          code == 3 and "sherpa-onnx" in out and "Parakeet" in out and "About 500 MB" in out and "stay on your PC" in out, out)
+    check("talking: the speech program and the model, named, about 600 MB, and that their voice stays on the PC",
+          code == 3 and "sherpa-onnx" in out and "Parakeet" in out and "About 600 MB" in out and "stay on your PC" in out and "imageio" not in out, out)
+    check("and the page says the same size", "about 600 MB" in this_computer.TALKING_SETUP_PC, this_computer.TALKING_SETUP_PC)
+    code, out = Pc("turned pillow down").run("check", "talking")
+    check("talking on a PC with nothing yet: every one its yes adds is named, and nothing a talking reel doesn't use",
+          code == 3 and all(x in out.split("ASK")[1] for x in ("(sherpa-onnx)", "(Parakeet)", "(imageio-ffmpeg)")) and "illow" not in out, out)
     code, out = Pc("small", bits=32, have=dict(ALL)).run("check", "talking")
     check("a 32-bit PC: talking can't be done here, said so, exit 4", code == 4 and out.startswith("NOT POSSIBLE HERE: "), (code, out))
     code, out = pc.run("add", "everything")
@@ -133,7 +137,7 @@ def a_adding():
     code, out = pc.run("add", "basics")
     check("one that couldn't come: the others are still added, and it says which and why; exit 1",
           code == 1 and "COULDN'T ADD pillow-heif: I couldn't reach the internet." in out and "Added Pillow." in out
-          and "Added imageio-ffmpeg." in out and "NOT READY: pillow-heif isn't on this PC yet." in out, (code, out))
+          and "Added imageio-ffmpeg." in out and "NOT READY: pillow-heif isn't on this PC yet, and can be tried again any time. The rest was added." in out, (code, out))
     pc.put(**dict(pc.now(), pip={}))
     code, out = pc.run("add", "basics")
     check("the next try adds only that one", code == 0 and [x for x in out.splitlines() if x.startswith("Adding")] == ["Adding pillow-heif..."], out)
@@ -225,6 +229,226 @@ def a_model():
     code, out = pc.run("add", "talking")
     check("a speech program that couldn't be added: its model (500 MB, no use without it) isn't downloaded either",
           code == 1 and out.count("COULDN'T ADD") == 2 and "Windows stopped it" in out and not (pc.home / "talking").exists(), (code, out))
+
+
+def a_talking_only():
+    """Talking adds what a talking reel uses and nothing else, and READY goes by the same."""
+    arc = work / "model2.tar.bz2"
+    good = tar_of(arc)
+    pc = Pc("only talking", speech=sys.executable, archive=str(arc), model=good, room=1000)
+    code, out = pc.run("add", "talking")
+    check("their yes to talking adds the three it named, and never the Pillow they said Not now to",
+          code == 0 and sorted(pc.now()["have"]) == ["imageio-ffmpeg", "sherpa-onnx-bin"] and "READY: everything for talking" in out, (code, out, pc.now()))
+    code, out = pc.run("check", "talking")
+    check("and then talking is READY, whatever else this PC is without", code == 0 and out.startswith("READY"), (code, out))
+    base = {"have": {"imageio-ffmpeg": "1", "sherpa-onnx-bin": "2.0.3"}, "speech": sys.executable, "room": 1000, "archive": str(arc), "model": good}
+    for what, more, want, never in (
+            ("no internet", {"curl": 6}, "I couldn't reach the internet", "kept"),
+            ("the file is gone from where it was", {"curl": 22, "err": "curl: (22) The requested URL returned error: 404"}, "isn't where it should be any more", "again"),
+            ("the place it comes from is unwell", {"curl": 22, "err": "curl: (22) The requested URL returned error: 503"}, "isn't answering properly just now", "kept"),
+            ("a connection that drops half way", {"curl": 56, "cut": 200}, "What has come so far is kept", "internet."),
+            ("a disk it can't be saved on", {"curl": 23}, "couldn't be saved on this PC", "kept")):
+        pc = Pc("curl " + what, **dict(base, **more))
+        code, out = pc.run("add", "talking")
+        line = next((x for x in out.splitlines() if x.startswith("COULDN'T ADD")), "")
+        check(f"the model's download, {what}: said as that", code == 1 and want in line and never not in line and "Traceback" not in out, (code, out))
+    get = pc.home / "talking" / "get"
+    (get / "old.tar.bz2.part.wrong").write_bytes(b"x" * 99)
+    pc.put(**{k: v for k, v in pc.now().items() if k not in ("curl", "err")})
+    code, out = pc.run("add", "talking")
+    check("what an earlier run left that wasn't the right file is cleared", code == 0 and not list(get.iterdir()), (code, out, list(get.iterdir())))
+    pc = Pc("in the way", **base)
+    (pc.home / "talking").write_text("a file where the folder goes", encoding="utf-8")
+    code, out = pc.run("add", "talking")
+    check("a file in the way (or one held open): plain words, never Python's own", code == 1 and "COULDN'T ADD Parakeet" in out and "Traceback" not in out, (code, out))
+
+
+def a_wont_run():
+    """One that is on this PC and won't run: never READY, never asked for over and over, and said on the pages too."""
+    pc = Pc("blocked", have=dict(ALL), wont={"imageio-ffmpeg": "blocked"})
+    code, out = pc.run("check")
+    check("Windows won't let it run: check says so, exit 5; not READY, and no question", code == 5 and out.startswith("WON'T RUN: imageio-ffmpeg was added to this PC, but Windows won't let it run.")
+          and "READY" not in out and "ASK" not in out, (code, out))
+    code, out = pc.run("add", "basics")
+    check("adding again downloads nothing, and says the same", code == 1 and "COULDN'T ADD imageio-ffmpeg: Windows won't let it run." in out
+          and "NOT READY: imageio-ffmpeg doesn't run on this PC." in out and "ran" not in pc.now() and "Nothing else changed" not in out, (code, out, pc.now()))
+    check("it is remembered, for the pages", "imageio-ffmpeg" in json.loads((pc.home / "addons-blocked.json").read_text(encoding="utf-8")))
+    pc.put(**dict(pc.now(), wont={}))
+    code, out = pc.run("check")
+    check("once it runs: READY, and forgotten", code == 0 and json.loads((pc.home / "addons-blocked.json").read_text(encoding="utf-8")) == {}, (code, out))
+    pc = Pc("blocked and bare", have={k: v for k, v in ALL.items() if k == "imageio-ffmpeg"}, wont={"imageio-ffmpeg": "blocked"})
+    code, out = pc.run("check")
+    check("one that won't run never stops the others being offered", code == 3 and "WON'T RUN: imageio-ffmpeg" in out and "MISSING for basics: Pillow, pillow-heif (" in out, (code, out))
+    pc = Pc("speech blocked", have=dict(ALL, **{"sherpa-onnx-bin": "2.0.3"}), speech=sys.executable, ffmpeg=sys.executable, wont={"sherpa-onnx-bin": "blocked"})
+    code, out = pc.run("check", "talking")
+    check("a speech program Windows stops: its 500 MB model is never asked for again", code == 5 and "WON'T RUN: sherpa-onnx" in out and "ASK" not in out, (code, out))
+    code, out = pc.run("add", "talking")
+    check("nor downloaded", code == 1 and "what it works with has to run on this PC first" in out and not (pc.home / "talking").exists(), (code, out))
+    for what, words in (("broken", "it doesn't start on this PC"), ("gone", "took it away again (a virus checker, most likely)")):
+        pc = Pc("is " + what, have=dict(ALL), wont={"imageio-ffmpeg": what})
+        code, out = pc.run("check")
+        check(f"{what}: offered, to be put there again", code == 3 and "MISSING for basics: imageio-ffmpeg" in out, (code, out))
+        code, out = pc.run("add", "basics")
+        check(f"{what}: pip is told to put it there all the same; still {what}, it says so", code == 1 and f"COULDN'T ADD imageio-ffmpeg: it was added, but " in out and words in out
+              and pc.now()["ran"][-1][-3:] == ["--force-reinstall", "--no-deps", "imageio-ffmpeg"], (code, out, pc.now()))
+        code, out = pc.run("check")
+        check(f"{what}, and tried: not asked for again (exit 5)", code == 5 and "WON'T RUN" in out and "ASK" not in out, (code, out))
+        pc.put(**dict(pc.now(), mends=True))
+        code, out = pc.run("add", "basics")
+        check(f"{what}: if they do ask, it is tried again, and READY when it works", code == 0 and "READY" in out and pc.run("check")[0] == 0, (code, out))
+    was = os.environ.get("STUDIO_ADDONS_FOR_TESTS")
+    os.environ["STUDIO_ADDONS_FOR_TESTS"] = str(Pc("put again", have={"pillow": "11.1.0", "sherpa-onnx-bin": "2.0.3"}).file)
+    try:
+        check("the speech program's two halves are put there again together", addons.pip_command("sherpa-onnx-bin", again=True)[-4:]
+              == ["--force-reinstall", "--no-deps", "sherpa-onnx-bin==2.0.3", "sherpa-onnx-core==2.0.3"])
+    finally:
+        os.environ.pop("STUDIO_ADDONS_FOR_TESTS") if was is None else os.environ.update(STUDIO_ADDONS_FOR_TESTS=was)
+    check("Windows' own words for a part it won't let in are known", addons.stopped_words("ImportError: DLL load failed while importing _pillow_heif: An Application Control policy has blocked this file.")
+          and addons.stopped_words("OSError: [WinError 4551] x") and not addons.stopped_words("ImportError: DLL load failed while importing _x: The specified module could not be found."))
+
+
+def a_arriving():
+    """The video add-on arriving while one program (a page) goes on looking: its folder first, its program later."""
+    import importlib
+    import video
+    import reel_page
+    site = work / "site"
+    pkg, info = site / "imageio_ffmpeg", site / "imageio_ffmpeg-0.8.2.dist-info"
+    (pkg / "binaries").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("ASKED = []\ndef get_ffmpeg_exe():\n    ASKED.append(1)\n    raise RuntimeError('no')\n", encoding="utf-8")
+    exe = pkg / "binaries" / "ffmpeg-win-x86_64-v9.0.2.exe"
+    real = addons.needed, addons.AGAIN, addons.AGAIN_BAD, this_computer.run_program, list(sys.path), os.environ.get("PATH")
+    seen, how, look = [], {"mode": "ok"}, addons.look_again
+
+    def run(cmd, timeout, cwd=None):
+        seen.append((list(cmd), timeout))
+        if how["mode"] == "blocked":
+            e = OSError("no")
+            e.winerror = 4551
+            raise e
+        return (0 if how["mode"] == "ok" else 3), b"", ""
+    had = sys.modules.pop("imageio_ffmpeg", None)
+    addons._FOUND.clear()
+    try:
+        addons.needed, addons.AGAIN, addons.AGAIN_BAD, this_computer.run_program = (lambda: True), 0.0, 0.0, run
+        addons.look_again = importlib.invalidate_caches        # (only this test's own add-on, where the real one is here too)
+        sys.path[:] = [str(site)] + [x for x in sys.path if "site-packages" not in x]
+        os.environ["PATH"] = str(work)
+        importlib.invalidate_caches()
+        check("its folder is there and its program isn't: not there yet", addons.ffmpeg_exe() == "" and not addons.have("imageio-ffmpeg"))
+        exe.write_bytes(b"x" * 40)
+        check("its program is still being written: not there yet, and not started", addons.ffmpeg_exe() == "" and not seen, seen)
+        info.mkdir()
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: imageio-ffmpeg\nVersion: 0.8.2\n", encoding="utf-8")
+        (info / "RECORD").write_text("imageio_ffmpeg/__init__.py,,\nimageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe,sha256=x,100\n", encoding="utf-8")
+        check("its notes say it is bigger than it is so far: still not", addons.ffmpeg_exe() == "" and not addons.have("imageio-ffmpeg") and not seen, seen)
+        exe.write_bytes(b"x" * 100)
+        check("all of it there: the same program, still running, finds it", addons.ffmpeg_exe() == str(exe) and addons.have("imageio-ffmpeg"), addons._FOUND)
+        check("having started it itself, with a limit, and once", len(seen) == 1 and seen[0][0][0] == str(exe) and seen[0][1] <= 60 and addons.ffmpeg_exe() and len(seen) == 1, seen)
+        check("and never by asking the add-on, which remembers a no", "imageio_ffmpeg" not in sys.modules)
+        how["mode"] = "bad"
+        addons._FOUND.clear()
+        check("a program that doesn't start: no, and not called Windows' doing", addons.ffmpeg_exe() == "" and not addons.stopped("imageio-ffmpeg"))
+        how["mode"] = "blocked"
+        addons._FOUND.clear()
+        n = len(seen)
+        gap = ""
+        mac, video.avfoundation_here = video.avfoundation_here, (lambda: False)
+        try:
+            check("Windows stops it: no, and known as Windows' doing", addons.ffmpeg_exe() == "" and addons.stopped("imageio-ffmpeg") and video.stopped_by_windows() and not video.can_look())
+            gap = video._pc_gap({"codec": "hvc1"})["words"]
+            page = reel_page._footage_section(dict(reel_page.WORDS, **reel_page.EDITOR_WORDS), 1)
+        finally:
+            video.avfoundation_here = mac
+        check("the page says that, and never to set this PC up", gap == this_computer.VIDEO_STOPPED_PC and "Windows won" in page and "set up my PC" not in page, gap)
+        check("and it isn't tried over and over (each try shows them a box)", len(seen) == n + 1, len(seen) - n)
+        how["mode"] = "ok"
+        d = json.loads(addons.blocked_path().read_text(encoding="utf-8"))
+        d["imageio-ffmpeg"]["at"] -= addons.HELD + 1
+        addons.blocked_path().write_text(json.dumps(d), encoding="utf-8")
+        check("later it is, and once it runs it is used, and forgotten", addons.ffmpeg_exe() == str(exe) and not addons.noted("imageio-ffmpeg"))
+    finally:
+        addons.needed, addons.AGAIN, addons.AGAIN_BAD, this_computer.run_program = real[:4]
+        sys.path[:], addons.look_again = real[4], look
+        os.environ["PATH"] = real[5] or ""
+        addons._FOUND.clear()
+        importlib.invalidate_caches()
+        addons.blocked_path().unlink(missing_ok=True)
+        if had is not None:
+            sys.modules["imageio_ffmpeg"] = had
+
+
+def a_heif():
+    """The iPhone photo add-on, looked for by a page while only half of it is there."""
+    import pictures
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        return skip("the iPhone photo add-on arriving", "no Pillow in this Python")
+    site = work / "site2"
+    (site / "pillow_heif").mkdir(parents=True)
+    f = site / "pillow_heif" / "__init__.py"
+    half = "def register_heif_opener():\n    pass\n\n\ndef libheif_version():\n    %s\n"
+    real, mods = (pictures._heif_ok, pictures._heif_when, list(sys.path)), {m: sys.modules.pop(m) for m in list(sys.modules) if m.split(".")[0] == "pillow_heif"}
+    try:
+        sys.path.insert(0, str(site))
+        f.write_text(half % "raise ImportError('DLL load failed while importing _pillow_heif')", encoding="utf-8")
+        pictures._heif_ok, pictures._heif_when = False, 0.0
+        pictures._pillow()
+        check("half of the iPhone photo add-on: not there yet", not pictures._heif_ok)
+        f.write_text(half % "return '1.23.7'", encoding="utf-8")
+        pictures._heif_when = 0.0
+        pictures._pillow()
+        check("all of it there: the same program, still running, finds it", pictures._heif_ok)
+    finally:
+        pictures._heif_ok, pictures._heif_when, sys.path[:] = real
+        for m in [m for m in sys.modules if m.split(".")[0] == "pillow_heif"]:
+            del sys.modules[m]
+        sys.modules.update(mods)
+
+
+CURL = """#!%s
+import sys, time
+a = sys.argv[1:]
+at = int(a[a.index('-C') + 1]) if '-C' in a else 0
+data = bytes(range(256)) * 40
+out = sys.stdout.buffer
+if 'forever' in a[-1]:
+    open(a[-1].split('=')[1], 'w').write('up')
+    while True:
+        out.write(b'x' * 1000); out.flush(); time.sleep(0.05)
+out.write(data[at:at + 4000]); out.flush()
+sys.exit(0 if at + 4000 >= len(data) else 56)
+"""
+
+
+def a_download():
+    """The model's download itself, with a pretend curl: carried on from where it stopped; ended with the one that started it."""
+    if this_computer.WINDOWS:
+        return skip("a pretend curl", "a script can't stand in for a program on a PC; part --model downloads for real")
+    prog, part = work / "curl", work / "x.part"
+    prog.write_text(CURL % sys.executable, encoding="utf-8")
+    prog.chmod(0o755)
+    real, addons._curl_program = addons._curl_program, (lambda: str(prog))
+    sleep, addons.time.sleep = addons.time.sleep, (lambda s: None)
+    try:
+        addons._fetch("https://x/model", part)
+        check("a download that drops is carried on by itself, every byte in its place", part.read_bytes() == bytes(range(256)) * 40, part.stat().st_size)
+    finally:
+        addons._curl_program, addons.time.sleep = real, sleep
+    up, part = work / "up", work / "y.part"
+    child = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(S)!r}); import addons; from pathlib import Path\n"
+                              f"addons._curl_program = lambda: {str(prog)!r}\naddons._fetch('https://x/forever={up}', Path({str(part)!r}))"], env=dict(os.environ))
+    end = time.time() + 20
+    while time.time() < end and not (up.exists() and part.exists() and part.stat().st_size):
+        time.sleep(0.05)
+    child.kill()
+    child.wait()
+    time.sleep(1.0)
+    a = part.stat().st_size
+    time.sleep(0.6)
+    left = subprocess.run(["pgrep", "-f", f"forever={up}"], capture_output=True, text=True).stdout.split()
+    check("a run that is ended part way leaves nothing still downloading", a > 0 and part.stat().st_size == a and not left, (a, part.stat().st_size, left))
 
 
 def a_words():
@@ -344,6 +568,8 @@ def b_video(ff, phone, d):
     finally:
         this_computer.run_program = real
         video._STOPPED[0] = 0.0
+        check("and every other program of the Assistant's knows", addons.stopped("imageio-ffmpeg", again=False))
+        addons.unnote("imageio-ffmpeg")
     check("and it works again once Windows lets it", video.can_look())
 
 
@@ -517,6 +743,11 @@ def main():
     part("A2: adding, after a yes", a_adding)
     part("A3: the speech model (a pretend one)", a_model)
     part("A4: the words of a PC without them", a_words)
+    part("A5: talking, and nothing it doesn't use", a_talking_only)
+    part("A6: one that is here and won't run", a_wont_run)
+    part("A7: one that arrives while a page is open", a_arriving)
+    part("A8: the download", a_download)
+    part("A9: iPhone photos, half of it there", a_heif)
     ff, why = real_ones()
     if ff is None:
         if "--must" in sys.argv:

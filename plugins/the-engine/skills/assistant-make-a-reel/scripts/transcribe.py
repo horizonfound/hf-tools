@@ -107,7 +107,7 @@ APP_CODES = {"denied": "refused", "restricted": "restricted", "not_asked": "no_a
              "servers": "servers", "no_words": "no_talking", "deadline": "too_long", "language": "failed",
              "failed": "failed", "stopped": "failed", "args": "failed"}
 STATES = ("pc", "old_mac", "no_tools", "old_tools", "licence", "setup_failed", "no_answer", "refused", "restricted",
-          "dictation_off", "servers", "no_talking", "too_long", "failed", "pc_addons", "pc_blocked", "pc_memory")
+          "dictation_off", "servers", "no_talking", "too_long", "failed", "waited", "pc_addons", "pc_blocked", "pc_memory")
 
 
 class TalkProblem(Exception):
@@ -193,6 +193,7 @@ def pick(home=None):
 
 class Transcriber:
     name = ""
+    holds_turn = False           # True: it needs the computer's one video turn for as long as it listens (a PC)
 
     def __init__(self, home=None):
         self.home = Path(home) if home else None
@@ -658,6 +659,7 @@ PC_PIECE_LEAST = 7.5         # a piece is cut somewhere between these two, in a 
 PC_AT_ONCE = 2               # pieces in one run of the program (see the rules above)
 PC_PAD = 0.5                 # seconds of silence put round each piece, so its first and last words are heard whole
 PC_LATE = 0.26               # the model marks a word about this long after it starts (measured on real talks)
+PC_TURN_WAIT = 900.0         # seconds it waits for the computer's one video turn
 PC_MEMORY = 1_200_000_000    # bytes of memory free before it starts
 PC_GAP = 0.6                 # a pause this long at a comma is the end of a sentence
 PC_FILLER = ("um", "umm", "uh", "uhh", "uhm", "erm", "hm", "hmm")
@@ -680,9 +682,24 @@ def pc_pieces(length, quiet, softest):
     return [(a, b) for a, b in out if b - a > 0.05 and not any(x <= a + 0.02 and y >= b - 0.02 for x, y in quiet)]
 
 
+PC_SHORT = ("cause", "em", "til", "bout")        # words said with their front off, which the model runs into the word before
+
+
+def _cut_short(tokens, k):
+    """Does token `k` begin one of those ("September" + "'" + "ca" + "use")?"""
+    word = ""
+    for j in range(k, len(tokens)):
+        t = str(tokens[j])
+        if j > k and t.startswith((" ", "\u2581")):
+            break
+        word += t.strip(" \u2581")
+    return word[:1] in ("'", "\u2019") and "".join(c for c in word.lower() if c.isalnum()) in PC_SHORT
+
+
 def pc_words(tokens, times, probs, shift):
     """One piece's answer as words: [text, when it starts, when its last letters start, how sure (0 to 1)]. A token that
-    begins with a space begins a word; a mark with no letter in it belongs to the word before."""
+    begins with a space begins a word; a mark with no letter in it belongs to the word before, but for the mark in front
+    of a 'cause or an 'em, which begins it (and is written curly: captions close a straight one up to the word before)."""
     out, fresh = [], True
     for k, (t, s) in enumerate(zip(tokens, times)):
         t, s = str(t), float(s) + shift
@@ -692,7 +709,9 @@ def pc_words(tokens, times, probs, shift):
         spaced = t.startswith((" ", "\u2581"))
         text = t.strip(" \u2581")
         letters = any(c.isalnum() for c in text)
-        if (spaced or fresh) and (letters or not text):
+        if _cut_short(tokens, k):
+            out.append(["\u2019" + text[1:], s, s, [p]])
+        elif (spaced or fresh) and (letters or not text):
             out.append([text, s, s, [p]])
         elif out:
             out[-1][0] += text
@@ -710,11 +729,12 @@ def pc_words(tokens, times, probs, shift):
 
 def pc_settle(words, quiet, length):
     """The model's rough marks as real times: moved back by how late it marks a word, a word after a pause starts where
-    the pause ends, a word before one ends where it begins. In order, none over the next. The record's own shape."""
+    the pause ends (the first one after it, and only that one), a word before one ends where it begins. In order, none
+    over the next. The record's own shape."""
     rows = [[w, max(0.0, a - PC_LATE), max(0.0, b - PC_LATE), c] for w, a, b, c in words]
     starts = []
     for i, (_w, a, _b, _c) in enumerate(rows):
-        before = rows[i - 1][2] if i else -1.0
+        before = max(rows[i - 1][2], starts[-1]) if i else -1.0
         ends = [q[1] for q in quiet if before < q[1] <= a + 0.12 and a - q[1] < 0.6]
         a = max(ends) if ends else a
         starts.append(min(max(a, (starts[-1] + 0.04) if starts else 0.0), max(0.0, length - 0.06)))
@@ -747,6 +767,7 @@ def pc_sentences(words):
 class PcSpeech(Transcriber):
     """A 64-bit PC with its talking add-ons (addons.py): sherpa-onnx's program and NVIDIA's Parakeet model."""
     name = "pc-speech"
+    holds_turn = True
 
     def available(self):
         return addons.needed() and addons.sixty_four()
@@ -755,6 +776,8 @@ class PcSpeech(Transcriber):
         return not addons.speech_exe() or addons.model_dir() is None or not addons.ffmpeg_exe()
 
     def cant_start(self):
+        if addons.stopped(addons.SPEECH[0]) or (not addons.ffmpeg_exe() and addons.stopped(addons.VIDEO)):
+            return "pc_blocked"                                # here, and Windows won't let it run: adding it again won't help
         if self.needs_setup():
             return "pc_addons"
         free = this_computer.memory_free()
@@ -800,8 +823,10 @@ class PcSpeech(Transcriber):
         except subprocess.TimeoutExpired:
             raise TalkProblem("too_long", detail="the words took longer than their limit")
         except OSError as e:
-            raise TalkProblem("pc_blocked" if getattr(e, "winerror", None) in addons.STOPPED_BY_WINDOWS else "failed",
-                              detail=f"the speech program didn't start: {e!r}")
+            blocked = getattr(e, "winerror", None) in addons.STOPPED_BY_WINDOWS
+            if blocked:
+                addons.note(addons.SPEECH[0], "blocked")
+            raise TalkProblem("pc_blocked" if blocked else "failed", detail=f"the speech program didn't start: {e!r}")
         got = []
         for line in out.decode("utf-8", "replace").splitlines():
             if line.lstrip().startswith('{"lang'):
@@ -815,19 +840,29 @@ class PcSpeech(Transcriber):
         low = err.lower()
         free = this_computer.memory_free()
         if addons.stopped_code(code):
+            addons.note(addons.SPEECH[0], "blocked")
             raise TalkProblem("pc_blocked", detail=detail)
         if "bad_alloc" in low or "bad allocation" in low or "allocate memory" in low or (free is not None and free < PC_MEMORY / 2):
             raise TalkProblem("pc_memory", detail=detail)
         raise TalkProblem("failed", detail=detail)
 
     def run(self, wav, lang, deadline, say=None):
+        """In the computer's one video turn from beginning to end: one memory-hungry thing at a time. The wait for it is one
+        wait, and no part of the time the words are allowed. (talking_rec's job already holds it: no wait at all.)"""
+        import video
+        asked = time.time()
+        with video.turn(PC_TURN_WAIT) as mine:
+            if not mine:
+                raise TalkProblem("waited", detail="the computer's video turn didn't come")
+            return self._listen(wav, float(deadline) + (time.time() - asked))
+
+    def _listen(self, wav, deadline):
         if addons.pretend() is None:
             _never_real("the speech program")
         exe, model = addons.speech_exe(), addons.model_dir()
         if not exe or model is None:
             raise TalkProblem("pc_addons", detail="missing: " + ", ".join(addons.missing("talking")))
         import sound
-        import video
         import wave
         wav = Path(wav)
         base = model.parent
@@ -856,8 +891,7 @@ class PcSpeech(Transcriber):
                         o.setframerate(rate)
                         o.writeframes(still + f.readframes(int((b - a) * rate)) + still)
                     names.append(p.name if inside == "." else f"{inside}/{p.name}")
-                with video.turn(60):                           # one memory-hungry thing at a time on this computer
-                    got = self._run(exe, model, names, deadline, base)
+                got = self._run(exe, model, names, deadline, base)
                 for (a, _b), n, g in zip(these, names, got):
                     words += pc_words(g.get("tokens") or [], g.get("timestamps") or [], g.get("ys_log_probs") or [], a - PC_PAD)
                     try:

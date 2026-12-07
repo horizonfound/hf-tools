@@ -1622,7 +1622,10 @@ def _work(kit, j, work, lim):
             if wav is None:
                 raise JobProblem(sound_code(how), f"the sound: {how}")
             heard = measure_quiet(wav, kit)                 # her v34: where the sound is quiet (never stops the job)
-        got = tr.run(wav, LANG, time.time() + lim["words"], say)
+            if tr.holds_turn:                               # a PC: nothing else of ours that is big runs beside it
+                got = tr.run(wav, LANG, time.time() + lim["words"], say)
+        if not tr.holds_turn:
+            got = tr.run(wav, LANG, time.time() + lim["words"], say)
     words = got.get("words") if isinstance(got, dict) else None
     if not words:
         raise JobProblem("no_talking", "the transcriber gave no words")

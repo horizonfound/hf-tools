@@ -113,7 +113,7 @@ try:
     check("Edit my video says at once what is needed and what to say in the chat",
           ans == {"ok": False, "why": "pc_addons", "words": this_computer.TALKING_SETUP_PC} and took < 2, (code, ans, took))
     check("...in plain words: free, how big, once, and the very words to say",
-          all(x in this_computer.TALKING_SETUP_PC for x in ("free", "about 500 MB", "just once", "Tell the Assistant: set up talking reels.")))
+          all(x in this_computer.TALKING_SETUP_PC for x in ("free", "about 600 MB", "just once", "Tell the Assistant: set up talking reels.")))
     time.sleep(0.5)
     check("...and makes nothing: no record, no job, no small copy, no scratch", tree(KIT) == before_kit and tree(STUDIO) == before_studio
           and not TR.job_running(KIT), (tree(KIT), tree(STUDIO)))
@@ -203,6 +203,18 @@ try:
     check("a word after a pause starts where the pause ends, one before it ends where it begins, and none runs over the next",
           st[0]["start"] == 0.9 and abs(st[1]["end"] - 1.6) < 0.01 and st[2]["start"] == 3.0 and all(a["end"] <= b["start"] + 1e-9 for a, b in zip(st, st[1:])), st)
 
+    st = T.pc_settle([["end", 0.9, 0.9, 1.0], ["um", 3.16, 3.16, 1.0], ["person", 3.5, 3.6, 1.0]], [(1.2, 3.0)], 6.0)
+    check("a pause starts one word, the first after it: the one after an um is never pulled up onto it",
+          st[1]["start"] == 3.0 and abs(st[2]["start"] - 3.24) < 0.01 and st[1]["end"] - st[1]["start"] > 0.2, st)
+    for toks in ([" you", "r", "s", ",", "'", "ca", "use", " I"], [" you", "r", "s", ",", " '", "cause", " I"], [" yours", ",", " 'cause", " I"]):
+        ws = T.pc_words(toks, [0.1 * k for k in range(len(toks))], [0.0] * len(toks), 0.0)
+        check(f"a 'cause is a word of its own ({'+'.join(toks)})", [w[0] for w in ws] == ["yours,", "\u2019cause", "I"] and ws[0][1] < ws[1][1] < ws[2][1], ws)
+    ws = T.pc_words([" I", "'", "m", " Zoe", "'", "s", " them", " don", "'", "t"], [0.1 * k for k in range(10)], [0.0] * 10, 0.0)
+    check("and I'm, Zoe's and don't stay whole", [w[0] for w in ws] == ["I'm", "Zoe's", "them", "don't"], ws)
+    import talking
+    rec = {"words": [{"w": w, "start": k * 1.0, "end": k + 0.8} for k, w in enumerate(["September", "\u2019cause", "we"])], "sentences": [[0, 2]], "cut": []}
+    check("...and a caption of its own", [c["text"] for c in talking.captions(rec)] == ["September", "\u2019cause", "we"], talking.captions(rec))
+
     def sent(*rows):
         return [w["w"] for w in T.pc_sentences([{"w": w, "start": a, "end": b} for w, a, b in rows])]
     check("a comma with a real pause after it becomes the end of a sentence; a short pause, an um or a word that runs on doesn't",
@@ -216,6 +228,9 @@ try:
     model.mkdir(parents=True)
     for n in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
         (model / n).write_bytes(b"x")
+    import video
+    import addons
+    held = []
     prog, seen = TMP / ("speech.exe" if os.name == "nt" else "speech"), []
     prog.write_bytes(b"x")
     PC.write_text(json.dumps({"windows": True, "speech": str(prog), "ffmpeg": str(prog)}), encoding="utf-8")
@@ -225,6 +240,7 @@ try:
 
     def pretend_run(cmd, timeout, cwd=None):
         wavs = [c for c in cmd[1:] if not c.startswith("--")]
+        held.append(video.holding_turn())
         seen.append((wavs, [c for c in cmd[1:] if c.startswith("--")], cwd, [(Path(cwd) / w).is_file() for w in wavs]))
         m = say_how["mode"]
         if m == "slow":
@@ -260,6 +276,47 @@ try:
         check("and each is cleared once it is read; the words are in order, on this computer", sorted(p.name for p in job.iterdir()) == ["sound.wav"]
               and len(got["words"]) == n and got["how"] == "pc-speech" and got["ondevice"] is True
               and all(a["start"] < b["start"] for a, b in zip(got["words"], got["words"][1:])), got)
+        # the computer's one video turn: taken once, for the whole talk; waiting for it costs the words none of their time
+        import threading
+        import video
+        check("the whole talk is listened to in the computer's one video turn (the job holds it, too)", held and all(held) and tr.holds_turn and not T.MacSpeech.holds_turn, held)
+        seen.clear()
+        video.lock_path().parent.mkdir(parents=True, exist_ok=True)
+        busy = open(video.lock_path(), "a", encoding="utf-8")
+        this_computer.try_lock(busy)
+        real_wait, T.PC_TURN_WAIT = T.PC_TURN_WAIT, 0.5
+        try:
+            tr.run(job / "sound.wav", "en-US", time.time() + 60)
+            check("another video being worked on: it never runs beside it", False)
+        except T.TalkProblem as e:
+            check("another video being worked on: it never runs beside it, and says why", e.state == "waited" and not seen and "Another video" in TR.line_for("waited"), (e.state, seen))
+        T.PC_TURN_WAIT = 30
+        threading.Timer(2.0, lambda: this_computer.unlock(busy)).start()
+        try:
+            got = tr.run(job / "sound.wav", "en-US", time.time() + 1.5)
+            check("the wait for its turn is no part of the time it has", len(got["words"]) == n, len(got["words"]))
+        except T.TalkProblem as e:
+            check("the wait for its turn is no part of the time it has", False, e.state)
+        T.PC_TURN_WAIT = real_wait
+        busy.close()
+        # an add-on that is here and that Windows won't let run: said as that, never "add it" again
+        for name in ("sherpa-onnx-bin", "imageio-ffmpeg"):
+            PC.write_text(json.dumps({"windows": True, "speech": str(prog), "ffmpeg": "" if name == "imageio-ffmpeg" else str(prog),
+                                      "have": {"imageio-ffmpeg": "1", "sherpa-onnx-bin": "2.0.3"}, "wont": {name: "blocked"}}), encoding="utf-8")
+            addons.note(name, "blocked")
+            code, ans = TR.start(KIT, "talk.mp4")
+            check(f"Windows won't let {name} run: Edit my video says that, not to add it", ans == {"ok": False, "why": "pc_blocked", "words": this_computer.TALKING_STOPPED_PC}, ans)
+            addons.unnote(name)
+        say_how["mode"] = 4551
+        PC.write_text(json.dumps({"windows": True, "speech": str(prog), "ffmpeg": str(prog), "have": {"sherpa-onnx-bin": "2.0.3"}}), encoding="utf-8")
+        try:
+            tr.run(job / "sound.wav", "en-US", time.time() + 60)
+        except T.TalkProblem:
+            pass
+        check("and the first time Windows stops it is remembered", tr.cant_start() == "pc_blocked", tr.cant_start())
+        addons.unnote("sherpa-onnx-bin")
+        check("until it runs", tr.cant_start() == "", tr.cant_start())
+        PC.write_text(json.dumps({"windows": True, "speech": str(prog), "ffmpeg": str(prog)}), encoding="utf-8")
         for mode, want in (("slow", "too_long"), (4551, "pc_blocked"), (225, "pc_blocked"), ("refused", "pc_blocked"), ("missing", "failed"),
                            ("alloc", "pc_memory"), ("crash", "failed"), ("short", "failed")):
             say_how["mode"] = mode

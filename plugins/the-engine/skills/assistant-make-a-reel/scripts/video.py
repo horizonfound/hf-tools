@@ -916,7 +916,7 @@ def _ffmpeg():
 
 def stopped_by_windows():
     """True when Windows itself (its app control, a virus checker) wouldn't let the PC's video program start just now."""
-    return time.time() - _STOPPED[0] < FF_STOPPED_FOR
+    return time.time() - _STOPPED[0] < FF_STOPPED_FOR or (addons.needed() and addons.stopped(addons.VIDEO, again=False))
 
 
 def can_look():
@@ -1079,6 +1079,7 @@ def _ff(args, timeout):
     except OSError as e:
         if getattr(e, "winerror", None) in addons.STOPPED_BY_WINDOWS:
             _STOPPED[0] = time.time()
+            addons.note(addons.VIDEO, "blocked")            # (and every other program of the Assistant's knows)
         return None, b"", str(e)
 
 

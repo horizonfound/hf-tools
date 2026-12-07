@@ -83,9 +83,11 @@ def _pillow():
                 addons.look_again()
             import pillow_heif
             pillow_heif.register_heif_opener()
+            pillow_heif.libheif_version()      # (a part of it that won't load is only told when it is asked for something)
             _heif_ok = True
-        except Exception:  # noqa: BLE001  (not installed, or too old for this Python)
-            pass
+        except Exception:  # noqa: BLE001  (not installed, half installed just now, or too old for this Python)
+            for m in [m for m in sys.modules if m.split(".")[0] == "pillow_heif"]:
+                del sys.modules[m]             # (or Python would go on using the half it found)
     return Image
 
 
@@ -127,6 +129,8 @@ def why_not(src):
     ext = Path(src).suffix.lower()
     if ext in HEIC and not heic_ok():
         # No install command here: the chat asks once, and adds it on a yes (parts/on-a-pc.md, addons.py).
+        if addons.noted("pillow-heif"):                # it is here, and this PC won't run it: asking for it again won't help
+            return "The add-on that opens iPhone photos (HEIC) won't run on this PC. A JPEG copy of the photo works. Nothing was changed."
         return (f"iPhone photos (HEIC) need one free add-on on this {this_computer.COMPUTER} (pillow-heif). Tell the "
                 "Assistant: set up my PC. Nothing was changed.")
     if ext in RAW:

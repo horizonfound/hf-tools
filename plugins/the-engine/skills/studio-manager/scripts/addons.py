@@ -8,16 +8,23 @@ A Mac needs none of this: both commands say so and change nothing (exit 0).
 
 basics   Pillow (small pictures), pillow-heif (iPhone photos, HEIC) and imageio-ffmpeg (stills from a video, the small
          copy a page can play, a talking video's sound). Ordinary Python add-ons, from PyPI, ready-made only.
-talking  the basics, plus the speech program (sherpa-onnx) and NVIDIA's speech model (Parakeet): the one file here that
-         is not a Python add-on, so its size and its sha256 are written below and checked before it is opened.
+talking  what turns a talking video into a script, and only that: imageio-ffmpeg, the speech program (sherpa-onnx) and
+         NVIDIA's speech model (Parakeet). The model is the one file here that is not a Python add-on, so its size and
+         its sha256 are written below and checked before it is opened.
 
 The rules: nothing is added without their yes (the chat asks; this file only adds); everything else still runs with
 none of it; nothing of theirs is sent anywhere (these are downloads only); a Pillow that works is never changed (a
 running page has it open, and Windows can't replace a file in use); one add at a time on this computer; every step has
 a time limit, and a run that was cut off carries on when it is run again.
 
-check: exit 0 ready, 3 something is missing, 4 can't be done on this computer. add: exit 0 ready, 1 something couldn't
-be added (it says what, in plain words; running it again is safe), 2 another add is at work, 4 can't be done here.
+READY means it runs, not that a folder by its name is there: check starts each one. One that is here and can't be
+started (Windows' own protection stops it, a virus checker takes it away again) is WON'T RUN, never READY and never asked
+for again and again; <Studio home>/addons-blocked.json remembers which, so a page that is open says so too, and it is
+cleared the first time the add-on does start.
+
+check: exit 0 ready, 3 something is missing, 4 can't be done on this computer, 5 something is here and won't run. add:
+exit 0 ready, 1 something couldn't be added (it says what, in plain words; running it again is safe), 2 another add is
+at work, 4 can't be done here.
 
 STUDIO_ADDONS_FOR_TESTS: a test's own JSON file in place of this computer's add-ons (see pretend()). With it nothing
 is ever installed or downloaded.
@@ -34,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -43,7 +51,9 @@ import this_computer  # noqa: E402
 
 # (the add-on's name on PyPI, what Python calls it, about how many MB it downloads)
 BASICS = (("pillow", "PIL", 8), ("pillow-heif", "pillow_heif", 7), ("imageio-ffmpeg", "imageio_ffmpeg", 39))
+VIDEO = "imageio-ffmpeg"
 SPEECH = ("sherpa-onnx-bin", "2.0.3", 39)          # held to one version: what it prints is read word by word
+SPEECH_PARTS = "sherpa-onnx-core"                  # the same version of it comes along by itself: the program's other half
 NAMES = {"pillow": "Pillow", "sherpa-onnx-bin": "sherpa-onnx", "model": "Parakeet, NVIDIA's speech model"}
 MODEL = {
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -58,7 +68,10 @@ PIP_LIMIT = 600                # seconds one add-on may take
 MODEL_LIMIT = 2400             # seconds the model's download may take (run again: it carries on)
 UNPACK_LIMIT = 900
 MODEL_ROOM = 3_000_000_000     # bytes free before the model is started (its download and itself, with room to spare)
+FETCH_TRIES = 3
 AGAIN = 5.0                    # seconds before something that wasn't there is looked for again
+AGAIN_BAD = 60.0               # ...and something that is there and didn't start
+HELD = 600.0                   # ...and something Windows itself stopped (each try shows them a box)
 WHICH = ("basics", "talking")
 # Windows' own numbers when it will not let a program start: app control (4551), the virus checker (225), a policy
 # (1260), access denied (5)
@@ -77,7 +90,9 @@ def say(msg=""):
 def pretend():
     """A test's add-ons (STUDIO_ADDONS_FOR_TESTS, a JSON file), or None. {"windows": true, "bits": 64, "have":
     {"pillow": "13.0.0", ...}, "ffmpeg": a program or "", "speech": a program or "", "pip": {"pillow-heif": "ok" or
-    one of pip's failures as text}, "archive": a file in place of the model's download, "model": {"sha256", "bytes"}}."""
+    one of pip's failures as text}, "wont": {"imageio-ffmpeg": "blocked", "broken" or "gone"}, "mends": true (adding it
+    again puts that right), "archive": a file in place of the model's download, "curl": the number its download ends
+    with, "model": {"sha256", "bytes"}}."""
     p = os.environ.get("STUDIO_ADDONS_FOR_TESTS")
     if not p:
         return None
@@ -138,40 +153,147 @@ def version(name):
         return ""
 
 
+def _own_file(name, wanted):
+    """The add-on's own file for which wanted(its name in the add-on) is true, once ALL of it is on the disk (its size is in
+    the add-on's own notes, which pip writes last), or ""."""
+    try:
+        files = importlib.metadata.files(name) or []
+    except Exception:  # noqa: BLE001  (not here, or its own notes can't be read)
+        return ""
+    for f in files:
+        if wanted(f):
+            p = os.path.abspath(str(f.locate()))
+            try:
+                if os.path.isfile(p) and (not f.size or os.path.getsize(p) == f.size):
+                    return p
+            except OSError:
+                pass
+    return ""
+
+
+def _video_file():
+    return _own_file(VIDEO, lambda f: f.parent.name == "binaries" and f.name.lower().startswith("ffmpeg"))
+
+
 def have(name):
+    """Is it on this PC, all of it? (Not whether it runs: prove().)"""
+    t = pretend()
+    if t is not None:
+        return bool(version(name)) and (t.get("wont") or {}).get(name) != "gone"
+    if name == VIDEO:
+        return bool(_video_file())
+    if name == SPEECH[0]:
+        return version(name) == SPEECH[1] and bool(_find_speech())
     if version(name):
         return True
-    if pretend() is not None:
-        return False
-    module = next((m for n, m, _mb in BASICS if n == name), None)
-    try:
-        return bool(module) and importlib.util.find_spec(module) is not None
+    try:                                               # (a Pillow that came with the PC's Python some other way)
+        return name == "pillow" and importlib.util.find_spec("PIL") is not None
     except (ImportError, ValueError):
         return False
 
 
+# ---------------------------------------------------------------- one that is here and won't run
+
+class Couldnt(Exception):
+    """Something couldn't be added, or doesn't run: plain words for the photographer. kind: "blocked" when Windows itself
+    stopped it, "broken" when it is here and doesn't start, else ""."""
+
+    def __init__(self, words, kind=""):
+        super().__init__(words)
+        self.kind = kind
+
+
+BLOCKED = "Windows won't let it run"
+BROKEN = "it doesn't start on this PC"
+TAKEN = "something on this PC took it away again (a virus checker, most likely)"
+
+
+def blocked_path():
+    return studio_home() / "addons-blocked.json"
+
+
+def _notes():
+    try:
+        d = json.loads(blocked_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_notes(d):
+    p = blocked_path()
+    part = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}")
+    try:
+        part.write_text(json.dumps(d), encoding="utf-8")
+        this_computer.replace(part, p)
+    except OSError:
+        try:
+            part.unlink()
+        except OSError:
+            pass
+
+
+def note(name, why):
+    """Remember that the version of it that is here won't run ("blocked" or "broken")."""
+    v = version(name) if needed() else ""
+    if v:
+        _write_notes(dict(_notes(), **{name: {"version": v, "why": why, "at": time.time()}}))
+
+
+def unnote(name):
+    d = _notes() if needed() else {}
+    if name in d:
+        _write_notes({k: v for k, v in d.items() if k != name})
+
+
+def noted(name):
+    """What is remembered about the version of it that is here, or None."""
+    n = _notes().get(name) if needed() else None
+    return n if isinstance(n, dict) and n.get("version") and n["version"] == version(name) else None
+
+
+def stopped(name, again=True):
+    """Is it here, with Windows itself not letting it run? Tried again once what is remembered is a while old."""
+    n = noted(name)
+    if not n or n.get("why") != "blocked":
+        return False
+    if not again or time.time() - float(n.get("at") or 0) < HELD:
+        return True
+    try:
+        prove(name)
+        return False
+    except Couldnt as e:
+        return e.kind == "blocked"
+
+
 # ---------------------------------------------------------------- the programs inside them
 
-_FOUND = {}              # what -> (path or "", when it was looked for)
+_FOUND = {}              # what -> (path or "", when to look again)
+_LOOKING = threading.Lock()
+
 
 
 def _kept(what, find):
     """A program found once is remembered; one that isn't there is looked for again after a few seconds, so a page
-    that is already open sees an add-on the moment it is added."""
+    that is already open sees an add-on the moment it is added. Only a yes is remembered."""
     if pretend() is not None:
         return find()
-    path, when = _FOUND.get(what, ("", 0.0))
-    if path and os.path.isfile(path):
+    with _LOOKING:
+        path, again = _FOUND.get(what, ("", 0.0))
+        if path and os.path.isfile(path):
+            return path
+        if time.time() < again:
+            return ""
+        look_again()
+        wait = AGAIN
+        try:
+            path = find() or ""
+        except Couldnt:                                # here, and it doesn't start
+            path, wait = "", AGAIN_BAD
+        except Exception:  # noqa: BLE001
+            path = ""
+        _FOUND[what] = (path, time.time() + wait)
         return path
-    if time.time() - when < AGAIN:
-        return ""
-    look_again()
-    try:
-        path = find() or ""
-    except Exception:  # noqa: BLE001
-        path = ""
-    _FOUND[what] = (path, time.time())
-    return path
 
 
 def _find_ffmpeg():
@@ -179,14 +301,23 @@ def _find_ffmpeg():
     if t is not None:
         p = str(t.get("ffmpeg") or "")
         return p if p and os.path.isfile(p) else ""
-    try:
-        import imageio_ffmpeg
-        p = imageio_ffmpeg.get_ffmpeg_exe()          # the add-on's own, whose parts are known
-        if p and os.path.isfile(p):
+    # The add-on's own program, found by its own notes. Never by asking the add-on (imageio_ffmpeg.get_ffmpeg_exe()):
+    # it remembers a "no" for as long as Python runs, so a page that looked while it was being added never saw it;
+    # it waits for the program without a limit; and it keeps Windows' own reason to itself.
+    p, bad = _video_file(), None
+    if p:
+        try:
+            n = noted(VIDEO) or {}
+            if n.get("why") == "blocked" and time.time() - float(n.get("at") or 0) < HELD:
+                raise Couldnt(BLOCKED, "blocked")
+            _starts(VIDEO, [p, "-hide_banner", "-version"], 30, lambda code: code == 0)
             return p
-    except Exception:  # noqa: BLE001  (not here)
-        pass
-    return shutil.which("ffmpeg") or ""
+        except Couldnt as e:
+            bad = e
+    other = shutil.which("ffmpeg")                     # one already on the PC
+    if other is None and bad is not None:
+        raise bad
+    return other or ""
 
 
 def ffmpeg_exe():
@@ -201,12 +332,7 @@ def _find_speech():
     if t is not None:
         p = str(t.get("speech") or "")
         return p if p and os.path.isfile(p) else ""
-    for f in importlib.metadata.files(SPEECH[0]) or []:
-        if f.name.lower() in ("sherpa-onnx-offline.exe", "sherpa-onnx-offline"):
-            p = os.path.abspath(str(f.locate()))
-            if os.path.isfile(p):
-                return p
-    return ""
+    return _own_file(SPEECH[0], lambda f: f.name.lower() in ("sherpa-onnx-offline.exe", "sherpa-onnx-offline"))
 
 
 def speech_exe():
@@ -225,18 +351,45 @@ def model_dir():
 
 # ---------------------------------------------------------------- what is missing, and the question
 
+def wanted(which):
+    return [n for n, _m, _mb in BASICS] if which == "basics" else [VIDEO, SPEECH[0], "model"]
+
+
 def missing(which="basics"):
     """The names of what isn't here yet, in the order it is added. [] on a Mac, always."""
     if not needed():
         return []
     look_again()
-    out = [n for n, _m, _mb in BASICS if not have(n)]
-    if which == "talking":
-        if version(SPEECH[0]) != SPEECH[1] or not speech_exe():
-            out.append(SPEECH[0])
-        if model_dir() is None:
-            out.append("model")
-    return out
+
+    def here(n):
+        if n == "model":
+            return model_dir() is not None
+        if n == SPEECH[0]:
+            return version(n) == SPEECH[1] and bool(_find_speech())
+        return have(n) or (which == "talking" and n == VIDEO and bool(ffmpeg_exe()))
+    return [n for n in wanted(which) if not here(n)]
+
+
+def standing(which, trying=False):
+    """(what is to be added, {what is here and won't run: why}). trying: it is being added right now, on their yes, so one
+    that went wrong before is tried again."""
+    gone, todo, wont = missing(which), [], {}
+    for n in wanted(which):
+        if n in gone:
+            if noted(n) and not trying:
+                wont[n] = TAKEN
+            else:
+                todo.append(n)
+        elif n != "model" and have(n) and not (which == "talking" and n == VIDEO and ffmpeg_exe()):
+            before = noted(n)
+            try:
+                prove(n)
+            except Couldnt as e:
+                if e.kind == "blocked" or (before and not trying):
+                    wont[n] = str(e)
+                else:
+                    todo.append(n)                     # damaged: put there again
+    return todo, wont
 
 
 def megabytes(names):
@@ -246,17 +399,16 @@ def megabytes(names):
 
 
 def about(mb):
-    return f"About {mb} MB" if mb < 100 else f"About {int(round(mb / 100.0)) * 100} MB"
+    return f"About {mb} MB" if mb < 100 else f"About {(mb + 60) // 100 * 100} MB"
 
 
 def question(which, names):
     """What to ask them, once, in plain words: what it is, how big, and what it is for."""
     size = about(megabytes(names))
-    speech = [n for n in names if n in (SPEECH[0], "model")]
-    if speech:                                         # (the yes covers any of the basics that are missing too)
-        what = ("a free speech program (sherpa-onnx) and NVIDIA's speech model, Parakeet" if len(speech) == 2 else
-                "a free speech program (sherpa-onnx)" if speech == [SPEECH[0]] else "NVIDIA's free speech model, Parakeet")
-        return (f"To turn your talking into a script, your PC needs {what}. {size}, once. "
+    if which == "talking":                             # every one of them named: the yes is for these and nothing else
+        what = [w for n, w in ((SPEECH[0], "a free speech program (sherpa-onnx)"), ("model", "NVIDIA's free speech model (Parakeet)"),
+                               (VIDEO, "a small free helper that reads videos (imageio-ffmpeg)")) if n in names]
+        return (f"To turn your talking into a script, your PC needs {_listed(what)}. {size}, once. "
                 "Your video and your voice stay on your PC. OK?")
     helpers = [n for n in names if n != "pillow"]
     if "pillow" in names:
@@ -281,7 +433,12 @@ def check(which="basics", out=say):
     if which == "talking" and not sixty_four():
         out("NOT POSSIBLE HERE: " + this_computer.NO_TALKING_PC)
         return 4
-    names = missing(which)
+    names, wont = standing(which)
+    for n, why in wont.items():
+        out(f"WON'T RUN: {NAMES.get(n, n)} was added to this PC, but {why}.")
+    if wont and (which == "talking" or not names):
+        out(f"(Only when they say they have changed something on this PC since: python3 addons.py add {which})")
+        return 5
     if not names:
         out(f"READY: everything for {which} is on this PC.")
         return 0
@@ -292,10 +449,6 @@ def check(which="basics", out=say):
 
 
 # ---------------------------------------------------------------- adding, after a yes
-
-class Couldnt(Exception):
-    """Something couldn't be added: plain words for the photographer."""
-
 
 def log(text):
     try:
@@ -327,26 +480,32 @@ def why_pip(text):
     return "something went wrong"
 
 
-def pip_command(name):
+def pip_command(name, again=False):
+    """again: pip's notes say it is there and it isn't (or it is damaged), so pip is told to put it there all the same."""
     cmd = [sys.executable, "-m", "pip", "install", "--isolated", "--index-url", PYPI, "--only-binary=:all:", "--no-input",
            "--disable-pip-version-check", "--no-warn-script-location"]
+    if again:
+        cmd += ["--force-reinstall", "--no-deps"]
     if name == SPEECH[0]:
-        return cmd + [f"{SPEECH[0]}=={SPEECH[1]}"]
+        return cmd + [f"{n}=={SPEECH[1]}" for n in ([name, SPEECH_PARTS] if again else [name])]
     cmd.append(name)
-    if name == "pillow-heif" and version("pillow"):
+    if name == "pillow-heif" and version("pillow") and not again:
         cmd.append("pillow==" + version("pillow"))     # a Pillow that works is never changed
     return cmd
 
 
-def add_pip(name):
+def add_pip(name, again=False):
     """Add one Python add-on. Raises Couldnt with plain words."""
-    cmd = pip_command(name)
+    cmd = pip_command(name, again)
     t = pretend()
     if t is not None:                                  # a test: nothing is ever installed
         got = str((t.get("pip") or {}).get(name) or "ok")
         if got != "ok":
             raise Couldnt(why_pip(got))
         t.setdefault("have", {})[name] = SPEECH[1] if name == SPEECH[0] else "1.0"
+        t.setdefault("ran", []).append(cmd[4:])
+        if t.get("mends"):
+            (t.get("wont") or {}).pop(name, None)
         Path(os.environ["STUDIO_ADDONS_FOR_TESTS"]).write_text(json.dumps(t), encoding="utf-8")
         return
     kw = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}        # CREATE_NO_WINDOW
@@ -363,33 +522,26 @@ def add_pip(name):
 
 
 PROVE = {"pillow": "from PIL import Image; Image.new('RGB', (2, 2)).tobytes()",
-         "pillow-heif": "import pillow_heif; pillow_heif.register_heif_opener()",
-         "imageio-ffmpeg": "import imageio_ffmpeg, subprocess, sys\n"
-                           "sys.exit(subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-version'], stdin=subprocess.DEVNULL,"
-                           " stdout=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode)"}
+         "pillow-heif": "import pillow_heif; pillow_heif.register_heif_opener(); pillow_heif.libheif_version()"}
 
 
-def _prove_speech():
-    """Does the speech program start on this PC? Raises Couldnt. (Asked again before its model, which is ten times as
-    big and no use without it.)"""
-    _FOUND.pop("speech", None)
-    exe = speech_exe()
-    if not exe:
-        raise Couldnt("the speech program it goes with isn't on this PC yet")
-    if pretend() is not None and not (pretend() or {}).get("prove"):
-        return
+def _starts(name, cmd, seconds, good):
+    """Does this add-on's program start on this PC (good(its exit code))? Raises Couldnt; Windows' own refusal is remembered."""
     try:
-        code, _out, err = this_computer.run_program([exe, "--help"], 90)
+        code, _out, err = this_computer.run_program(cmd, seconds)
+        stop = stopped_code(code)
     except subprocess.TimeoutExpired:
-        raise Couldnt("the speech program doesn't start on this PC")
+        raise Couldnt(BROKEN, "broken")
     except OSError as e:
-        log(f"the speech program doesn't start: {e!r}")
-        raise Couldnt("Windows won't let the speech program run" if getattr(e, "winerror", None) in STOPPED_BY_WINDOWS
-                      else "the speech program doesn't start on this PC")
-    if code is not None and (code < 0 or code > 255):      # Windows stopped it as it started (a wrong word gives 1 or 255)
-        log(f"the speech program ended with {code}: {err[-800:]}")
-        raise Couldnt("Windows won't let the speech program run" if stopped_code(code) else
-                      "the speech program doesn't start on this PC")
+        code, err, stop = None, repr(e), getattr(e, "winerror", None) in STOPPED_BY_WINDOWS
+    if code is not None and good(code):
+        unnote(name)
+        return
+    log(f"{name} doesn't start: {code} {err[-800:]}")
+    if stop:
+        note(name, "blocked")
+        raise Couldnt(BLOCKED, "blocked")
+    raise Couldnt(BROKEN, "broken")
 
 
 # what Windows' own app control, a refused file or a bad signature end a program with
@@ -402,23 +554,51 @@ def stopped_code(code):
 
 
 def prove(name):
-    """Does it really run? Asked in a Python of its own, so what was just added is seen. Raises Couldnt."""
+    """Does it really run? (A Python add-on is asked in a Python of its own, so what was just added is seen.) Raises
+    Couldnt. Windows' own refusal is remembered, and forgotten once it runs."""
+    t = pretend()
+    if t is not None:
+        why = (t.get("wont") or {}).get(name)
+        if why == "blocked":
+            note(name, "blocked")
+            raise Couldnt(BLOCKED, "blocked")
+        if why:
+            raise Couldnt(TAKEN if why == "gone" else BROKEN, "broken")
+        return unnote(name)
+    if name == VIDEO:
+        p = _video_file()
+        if not p:
+            raise Couldnt(TAKEN, "broken")
+        return _starts(name, [p, "-hide_banner", "-version"], 60, lambda code: code == 0)
     if name == SPEECH[0]:
-        return _prove_speech()
-    if name not in PROVE or pretend() is not None:
-        return
+        p = _find_speech()
+        if not p:
+            raise Couldnt(TAKEN, "broken")
+        return _starts(name, [p, "--help"], 90, lambda code: 0 <= code <= 255)     # (a word it doesn't know gives 1 or 255)
+    if name not in PROVE:
+        return None
     kw = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}
     try:
         r = subprocess.run([sys.executable, "-c", PROVE[name]], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
                            errors="replace", timeout=90, **kw)
     except (OSError, subprocess.SubprocessError) as e:
-        raise Couldnt("it was added, but it doesn't start on this PC (" + type(e).__name__ + ")")
-    if r.returncode != 0:
-        log(f"{name} was added and doesn't run: {(r.stderr or '')[-1500:]}")
-        low = (r.stderr or "").lower()
-        if any(f"winerror {n}]" in low for n in STOPPED_BY_WINDOWS):
-            raise Couldnt("it was added, but Windows won't let it run")
-        raise Couldnt("it was added, but it doesn't start on this PC")
+        log(f"{name} couldn't be tried: {e!r}")
+        raise Couldnt(BROKEN, "broken")
+    if r.returncode == 0:
+        return unnote(name)
+    log(f"{name} doesn't run: {(r.stderr or '')[-1500:]}")
+    if stopped_words(r.stderr):
+        note(name, "blocked")
+        raise Couldnt(BLOCKED, "blocked")
+    raise Couldnt(BROKEN, "broken")
+
+
+def stopped_words(text):
+    """Do a Python's own error lines say that Windows itself stopped it? (A part of an add-on that isn't let in gives
+    Windows' words and no number.)"""
+    low = (text or "").lower()
+    return any(f"winerror {n}]" in low for n in STOPPED_BY_WINDOWS) or (
+        "dll load failed" in low and any(x in low for x in ("application control", "policy", "virus", "access is denied", "blocked")))
 
 
 def _curl_program():
@@ -431,31 +611,88 @@ def _curl_program():
     return c
 
 
+CARRIES_ON = "the download stopped part way. What has come so far is kept: say \"set up talking reels\" again and it carries on"
+
+
+def why_curl(code, err, grew):
+    """What the end of a download means, in plain words. grew: some of it came down this time."""
+    if code == 22:                                     # the place it comes from answered, and said no
+        if any(f"error: {n}" in (err or "") for n in ("429", "500", "502", "503", "504")):
+            return "the place it comes from isn't answering properly just now"
+        return "the file isn't where it should be any more, or this PC's internet won't let it through"
+    if code == 23:
+        return "the download couldn't be saved on this PC"
+    if grew:
+        return CARRIES_ON
+    return "I couldn't reach the internet" if code in (5, 6, 7, 28, 35, 52, 55, 56, 60) else "the download didn't start"
+
+
+def _size(p):
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
+
+
+def _curl(url, part, more, until):
+    """One try: what `part` doesn't have yet, added to it. (curl's exit code, its error line). curl hands the bytes to us
+    and only we write the file, so a run that is ended part way takes its curl with it: nothing is left writing."""
+    at = _size(part)
+    cmd = [_curl_program(), "-fL", "-sS", *more, "--connect-timeout", "30", "--speed-limit", "1000", "--speed-time", "120",
+           "--proto", "=https", "--proto-redir", "=https", *(["-C", str(at)] if at else []), "-o", "-", url]
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         **({"creationflags": 0x08000000} if this_computer.WINDOWS else {}))
+    try:
+        with open(part, "ab") as dst:
+            for b in iter(lambda: p.stdout.read1(1 << 18), b""):
+                try:
+                    dst.write(b)
+                except OSError as e:
+                    log(f"the download couldn't be saved: {e!r}")
+                    raise Couldnt("this PC's disk is full" if e.errno == 28 else why_curl(23, "", False))
+                if time.time() > until:
+                    p.kill()
+                    return 28, "it took too long"
+        err = p.stderr.read().decode("utf-8", "replace")
+        return p.wait(), err
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        p.stdout.close()
+        p.stderr.close()
+
+
 def _fetch(url, part):
     """Carry the download on from where it stopped, into `part`. Raises Couldnt."""
+    start = _size(part)
     t = pretend()
     if t is not None:                                  # a test: a file of its own stands in for the internet
-        have_ = part.stat().st_size if part.exists() else 0
         with open(t["archive"], "rb") as src, open(part, "ab") as dst:
-            src.seek(have_)
-            dst.write(src.read(t.get("cut") or -1))
+            src.seek(start)
+            dst.write(src.read(t.get("cut") or (0 if t.get("curl") else -1)))
+        if t.get("curl"):
+            raise Couldnt(why_curl(int(t["curl"]), str(t.get("err") or ""), _size(part) > start))
         return
-    cmd = [_curl_program(), "-fL", "-sS", "-C", "-", "--retry", "3", "--connect-timeout", "30", "--speed-limit", "1000",
-           "--speed-time", "120", "--proto", "=https", "--proto-redir", "=https", "-o", part.name, url]
-    try:
-        # run inside the folder and handed only the file's own plain name: an accent in their user name never reaches it
-        r = this_computer.run_curl(cmd, cwd=str(part.parent), stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
-                                   errors="replace", timeout=MODEL_LIMIT,
-                                   **({"creationflags": 0x08000000} if this_computer.WINDOWS else {}))
-    except subprocess.TimeoutExpired:
-        raise Couldnt("the download is taking a long time. What has come so far is kept: say \"set up talking reels\" again and it carries on")
-    except OSError as e:
-        raise Couldnt(why_pip(str(e)))
-    if r.returncode != 0:
-        log(f"curl {r.returncode}: {(r.stderr or '')[-1000:]}")
-        if r.returncode == 23:
-            raise Couldnt("the download couldn't be saved on this PC")
-        raise Couldnt("the download stopped part way. What has come so far is kept: say \"set up talking reels\" again and it carries on")
+    until, more, code, err = time.time() + MODEL_LIMIT, [], None, ""
+    for n in range(FETCH_TRIES + 1):
+        try:
+            code, err = _curl(url, part, more, until)
+        except OSError as e:
+            raise Couldnt(why_pip(str(e)))
+        if code == 0:
+            return
+        log(f"curl {code}: {err[-1000:]}")
+        if not more and this_computer.cant_ask_revoked(code, err):
+            more = ["--ssl-revoke-best-effort"]        # (this_computer.run_curl says what this is, and why only then)
+            continue
+        if more and code == 2:                         # a curl too old to know it
+            code, more = 35, []
+            break
+        if code == 22 or time.time() > until or n >= FETCH_TRIES - 1:
+            break
+        time.sleep(1 + n)
+    raise Couldnt(why_curl(code, err, _size(part) > start))
 
 
 def _sha(path):
@@ -482,16 +719,18 @@ def add_model(out=say):
     if free is not None and free < (t.get("room") or MODEL_ROOM):
         raise Couldnt("this PC's disk is too full for it: it needs about 3 GB free for a moment, and 700 MB after")
     have_ = part.stat().st_size if part.exists() else 0
+    for old in get.glob("*.wrong"):                    # our own download from a run before, that wasn't what it should be
+        old.unlink()
     if have_ > want["bytes"]:
-        _aside(part)
+        _drop(part)
         have_ = 0
     if have_ < want["bytes"]:
         out("Downloading the speech model (about 500 MB). This is the long part.")
         _fetch(want["url"], part)
     if not part.exists() or part.stat().st_size < want["bytes"]:
-        raise Couldnt("the download stopped part way. What has come so far is kept: say \"set up talking reels\" again and it carries on")
+        raise Couldnt(CARRIES_ON)
     if part.stat().st_size != want["bytes"] or _sha(part) != want["sha256"]:
-        _aside(part)
+        _drop(part)
         raise Couldnt("what came down isn't the file it should be, so I didn't open it")
     for old in home.glob("building-*"):                # our own folder from a run that was cut off
         shutil.rmtree(old, ignore_errors=True)
@@ -528,12 +767,12 @@ def add_model(out=say):
         pass
 
 
-def _aside(part):
-    """A download that isn't what it should be: kept once under another name (so it is never carried on from), ours."""
+def _drop(part):
+    """Our own download, when it isn't what it should be: never opened, and never carried on from."""
     try:
+        part.unlink()
+    except OSError:                                    # something has it open: out of the way, and cleared next time
         this_computer.replace(part, part.with_name(part.name + ".wrong"))
-    except OSError:
-        pass
 
 
 def add(which, out=say):
@@ -549,32 +788,57 @@ def add(which, out=say):
             out("They're being added right now, from another conversation. Give it a few minutes.")
             return 2
         try:
-            names = missing(which)
-            bad = []
-            for n in names:
+            todo, wont = standing(which, trying=True)
+            bad, done = [], []                         # bad: (which, is it here and not running)
+            for n, why in wont.items():
+                bad.append((n, True))
+                out(f"COULDN'T ADD {NAMES.get(n, n)}: {why}.")
+            for n in todo:
                 shown = NAMES.get(n, n)
                 try:
                     if n == "model":
-                        _prove_speech()
+                        if any(b in wanted("talking") for b, _k in bad):      # ten times as big, and no use without them
+                            raise Couldnt("what it works with has to run on this PC first")
                         add_model(out)
                     else:
                         out(f"Adding {shown}...")
-                        add_pip(n)
-                        look_again()
-                        prove(n)
+                        add_pip(n, again=bool(version(n)))
+                        _prove_added(n)
+                    done.append(n)
                     out(f"Added {shown}.")
                 except Couldnt as e:
-                    bad.append((shown, str(e)))
+                    bad.append((n, bool(e.kind)))
                     out(f"COULDN'T ADD {shown}: {e}.")
+                except OSError as e:
+                    log(f"adding {n}: {e!r}")
+                    bad.append((n, False))
+                    out(f"COULDN'T ADD {shown}: " + ("this PC's disk is full." if e.errno == 28 or getattr(e, "winerror", None) == 112 else
+                        "something on this PC has one of its files open (a virus checker, most likely). It can be tried again in a minute."))
         finally:
             this_computer.unlock(lock)
     _FOUND.clear()
     if bad:
-        out("NOT READY: " + _listed([b[0] for b in bad]) + (" isn't" if len(bad) == 1 else " aren't") + " on this PC yet. "
-            "Nothing else changed, and it can be tried again any time.")
+        away, stuck = [NAMES.get(n, n) for n, k in bad if not k], [NAMES.get(n, n) for n, k in bad if k]
+        out("NOT READY: " + " ".join(
+            ([_listed(away) + (" isn't" if len(away) == 1 else " aren't") + " on this PC yet, and can be tried again any time."] if away else [])
+            + ([_listed(stuck) + (" doesn't" if len(stuck) == 1 else " don't") + " run on this PC."] if stuck else [])
+            + (["The rest was added."] if done else [])))
         return 1
     out(f"READY: everything for {which} is on this PC.")
     return 0
+
+
+def _prove_added(n):
+    """It was just added: is it all there, and does it run? Raises Couldnt, and remembers."""
+    _FOUND.clear()
+    look_again()
+    try:
+        if not have(n):
+            raise Couldnt(TAKEN, "broken")
+        prove(n)
+    except Couldnt as e:
+        note(n, e.kind or "broken")
+        raise Couldnt(f"it was added, but {e}", e.kind or "broken")
 
 
 def main():

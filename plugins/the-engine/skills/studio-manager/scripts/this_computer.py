@@ -1252,6 +1252,12 @@ def _rewinder(src):
         return False
 
 
+def cant_ask_revoked(code, err):
+    """A PC's curl that stopped only because it couldn't ask whether a site's certificate was withdrawn (see run_curl)."""
+    err = _as_text(err).lower()
+    return WINDOWS and code in (35, 60) and any(m in err for m in _CANT_ASK_REVOKED) and not any(m in err for m in _WITHDRAWN)
+
+
 def run_curl(cmd, **kw):
     """Run a curl command (cmd[0] is the curl program, as the caller found it) and return exactly what
     subprocess.run(cmd, **kw) returns: a CompletedProcess, with .args the command that ran last.
@@ -1314,6 +1320,10 @@ HEVC_HELP = ("This video is in the iPhone's High Efficiency format (HEVC), which
 # The add-on is there and Windows itself won't let it start (its app control, or a virus checker)
 VIDEO_STOPPED_PC = ("Windows won't let the add-on that reads videos run, so I can't play this one or look through it "
                     "here. A video saved in H.264 (an iPhone set to Most Compatible) plays without it.")
+# The same, where there is no one video: in place of the three lines below that say "set up my PC"
+NO_LOOK_STOPPED_PC = ("Windows won't let the add-on that reads videos run on this PC, so I can't look through your videos for "
+                      "you. Find the moments yourself below: play a video, then press Start here and End here.")
+NO_STILLS_STOPPED_PC = ("Windows won't let the add-on that reads videos run on this PC, so I can't take stills from a video here.")
 # In place of the reel page's "copy this into the chat so I can look through it" line and its Copy button.
 # (Since her v27, Nov 17, the moments are made on the footage editor: Start here and End here on the timeline.)
 NO_LOOK_PC = ("On this PC I can't look through your videos for you yet. " + SET_UP_PC + " Or find the moments yourself "
@@ -1345,7 +1355,7 @@ NO_VIDEO_PC = ("Saving a finished video isn't on a PC yet: it needs a part only 
 # what Edit my video answers while something is missing or in the way. Ours (hers has no PC): drafts for Nicole.
 NO_TALKING_PC = ("Talking reels need a 64-bit PC, and this one (or its Python) is 32-bit. Your photo reel, carousel and "
                  "stories all work here.")
-TALKING_SETUP_PC = ("Turning your talking into a script needs a free add-on on this PC first (about 500 MB, just once). "
+TALKING_SETUP_PC = ("Turning your talking into a script needs a free add-on on this PC first (about 600 MB, just once). "
                     "Tell the Assistant: set up talking reels.")
 TALKING_SETUP_SAY = "Set up talking reels"       # what the page's Copy button copies
 TALKING_STOPPED_PC = ("Windows won't let the add-on that turns talking into words run on this PC, so I can't make a script "

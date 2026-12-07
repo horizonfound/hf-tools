@@ -472,7 +472,7 @@ def cmd_scan(kit, every=None, reel=None):
                 sheets = write_sheets(cells, look, i, v, (cols, cw, ch), per)
             late = [float(x["asked"]) for x in (r.get("stills") or []) if x.get("error") == "out of time"]
         elif not can:
-            gap = this_computer.NO_LOOK_CHAT
+            gap = this_computer.NO_STILLS_STOPPED_PC if vm.stopped_by_windows() else this_computer.NO_LOOK_CHAT
         else:
             gap = why_pics
         try:
@@ -574,7 +574,7 @@ def cmd_close(kit, given, a, b, every=CLOSE_EVERY, photo=None):
             return stop(f"photo {photo} can't be read right now. Is the drive plugged in?")
         first = {"label": f"PHOTO {photo}", "file": str(p), "photo": photo}
     if not vm.can_look():
-        say("NOTE: " + this_computer.NO_LOOK_CHAT + " So there is no close look here.")
+        say("NOTE: " + (this_computer.NO_STILLS_STOPPED_PC if vm.stopped_by_windows() else this_computer.NO_LOOK_CHAT) + " So there is no close look here.")
         return EXIT_NO_SHEETS
     cols, cw, ch, per = layout(f.get("w") or 0, f.get("h") or 0)
     look = vm.fresh_folder(looks_dir(kit), "close")
@@ -854,7 +854,7 @@ def cmd_picks(kit, all_of_them=False):
         say("Every clip they picked has a name.")
         return 0
     if not vm.can_look():
-        say("NOTE: " + this_computer.NO_NAMES_PC)
+        say("NOTE: " + (this_computer.NO_STILLS_STOPPED_PC if vm.stopped_by_windows() else this_computer.NO_NAMES_PC))
         return EXIT_NO_SHEETS
     vids = reel_page.list_videos(kit)
     look = vm.fresh_folder(looks_dir(kit), "picks")            # every run in a new folder: nothing written over
