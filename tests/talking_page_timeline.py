@@ -502,6 +502,7 @@ def run_page(t, c, s):
          and rec().get("cut") == [[gone[0], gone[-1]]] and near(P()[0]["to"], want, 0.02) and words_said("edge_trimmed", edges()[0]["t"] - p0["to"])
          and "cut" in c.js("window.Talk.wordEl(%d).className" % gone[-1]), (edges(), rec().get("cut"), want, toast()))
     case("...and everything after it moves up", near(P()[1]["at"], P()[0]["dur"], 0.01))
+    time.sleep(0.5)             # the glide, and the dock settling after it, before the press is aimed (a slow Mac, Dec 7)
     was = rev()
     c.click("#tlUndo", check=False)
     moved(was)

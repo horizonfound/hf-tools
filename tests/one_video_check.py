@@ -434,8 +434,8 @@ def check_instructions():
                                       "never ask them to name anything", "never copy the video by hand", "Single posts", "one_video.py status", "one_video.py list")))
     # (Nicole's v35, Dec 1: Single posts replaces Just one video, and a single post can be photos too, so "one photo is
     # for later" is gone from the part; what is held here is what the part still says of the ones made before)
-    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that photos for one came with v35",
-         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "Photos for a single post")))
+    case("... and that a single post is not a shoot, and that photos for one came with v35 (a PC takes a talking video too, since Dec 7)",
+         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "Photos for a single post")) and "On a PC a talking video is refused" not in photos_in)
     case("single-posts.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
     case("where-things-live.md names its records", all(x in where for x in ("one-videos.json", "one-video-job.json", '"single": true', "single-post")))
     import home

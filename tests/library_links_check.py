@@ -205,6 +205,9 @@ def check_audit():
     # the one other append is the box's own staging file, a dragged-in file arriving in pieces under the tray's own
     # name, before it is checked and given its place (never a file that is already a photo of theirs)
     staging = bad.pop("new_kit_box.py", None)
+    # and a PC's speech model arriving in pieces in the Assistant's own folder (addons.py's .part file, checked before use)
+    part = bad.pop("addons.py", None) or []
+    bad.update({"addons.py": part} if any("open(part, \"ab\")" not in l for l in part) else {})
     case("every file opened for appending is a log or a lock (never a photo or a video), but for the box's own staging file", not bad and (staging is None or staging == ['with open(p, "ab") as f:']), (bad, staging))
 
 

@@ -935,7 +935,7 @@ def alone_checks(work):
             "t = threading.Timer(0.4, lambda: (d / 'manifest.json').write_text(json.dumps({'finished': 1, 'files': {'a': {'dest': {'ok': True}}}})))\n"
             "t.start()\n"
             "print(b.left_alone({'state': 'running', 'private': {'session': 'x'}})[0]['state'])\n") % (os.path.dirname(os.path.abspath(this_computer.__file__)), str(d))
-    got = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    got = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, **env), capture_output=True, text=True, timeout=60)
     check("a finished backup whose list can't be read for an instant is still done, never 'stopped'", got.stdout.strip() == "done", got.stdout + got.stderr[-300:])
 
     # 3. the job is killed while the second copy is being made: second_copy.py carries on
