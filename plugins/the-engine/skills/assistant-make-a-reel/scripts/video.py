@@ -50,13 +50,13 @@ nothing, so:
     room sound. One difference, on purpose (NEAR_FULL): her loop dropped the last half second whenever it was
     even one sample short, which a decode often is; ours keeps a last half second that is at least 90% there.
 
-On a PC (decision 11 of the v19 plan, and a named gap): the facts, plays_as_is, loudness and everything built on
-them work. Stills and the small copy are NOT built for a PC yet (Media Foundation's source reader and sink
-writer through ctypes, written and proven on GitHub's Windows machines first): there stills() and
-preview_copy() answer with state "pc" and this_computer.NO_PREVIEW, and an HEVC video (an iPhone's High
-Efficiency) with "hevc_pc" and this_computer.HEVC_HELP. The reel page plays a video that plays as it is (H.264)
-on a PC with no strip of stills; anything else can't give a clip there. Nothing is asked for up front and nothing
-is installed (PC_ADDON stays None).
+On a PC: the facts, plays_as_is, loudness and everything built on them work with nothing added. Stills and the small
+copy need one free add-on there, imageio-ffmpeg (addons.py: offered once in the chat, added only on their yes), and
+then give the same answers as a Mac's: one ffmpeg run a still, upright, labelled with the time it really is; the copy
+540 on its short side, H.264 8-bit with AAC, an iPhone's HDR brought down to ordinary colour in both (can_look() says
+whether a computer can). Without it stills() and preview_copy() answer with state "pc" and this_computer.NO_PREVIEW,
+an HEVC video (an iPhone's High Efficiency) with "hevc_pc" and this_computer.HEVC_HELP, and the reel page plays a
+video that plays as it is (H.264) with no strip of stills. Save my video (render_broll) is a Mac's only.
 ASSISTANT_NO_AVFOUNDATION=1 makes a Mac answer the way a PC does, to try that route.
 
 The rules it keeps (CLAUDE.md, and the plan's section 4):
@@ -106,6 +106,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent.parent / "studio-manager" / "scripts"))
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import addons  # noqa: E402  (a PC's free add-ons)
 import sound  # noqa: E402
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v")      # hers
@@ -123,7 +124,13 @@ LOUD_STEP = 0.5                            # hers: a level every half second
 LOUD_RATE = 8000                           # hers: the sound read at 8,000 a second, one channel
 NEAR_FULL = 0.9                            # ours: a last half second this full still counts (hers needed it whole)
 MOOV_MOST = 256 * 1024 * 1024              # a movie header bigger than this is not a video anyone shot
-PC_ADDON = None                            # decision 11: no add-on is asked for on a PC (nothing is installed)
+# the PC's way (ffmpeg)
+FF_STILL_SECS = 30                         # the longest one still may take
+FF_COPY_TIMES = 8                          # the copy may take this many times the video's own length (an old PC, 4K)
+FF_HDR = ("arib-std-b67", "smpte2084")     # how ffmpeg names an iPhone's HDR (HLG), and the other kind (PQ)
+FF_TONE = ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,"
+           "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+FF_STOPPED_FOR = 600                       # seconds it isn't tried again after Windows itself wouldn't let it start
 NO_AV = "ASSISTANT_NO_AVFOUNDATION"        # tests: a Mac answers the way a PC does
 REEL_W, REEL_H, REEL_FPS = 1080, 1920, 30   # hers: the finished B-roll video's size and rate
 REEL_PRESET = "AVAssetExportPresetHighestQuality"   # hers asked VideoToolbox for h264 at 12 Mbit/s; this is the Mac's own best
@@ -893,8 +900,29 @@ function run(argv) {
 
 
 def avfoundation_here():
-    """True when this computer can do stills and the copy (a Mac's own AVFoundation)."""
+    """True when this computer has the Mac's own AVFoundation (the only thing that makes a finished B-roll video)."""
     return this_computer.MAC and not os.environ.get(NO_AV)
+
+
+_STOPPED = [0.0]             # when Windows last wouldn't let ffmpeg start
+
+
+def _ffmpeg():
+    """The PC's video program (an add-on), or "": always "" on a Mac."""
+    if not addons.needed() or time.time() - _STOPPED[0] < FF_STOPPED_FOR:
+        return ""
+    return addons.ffmpeg_exe()
+
+
+def stopped_by_windows():
+    """True when Windows itself (its app control, a virus checker) wouldn't let the PC's video program start just now."""
+    return time.time() - _STOPPED[0] < FF_STOPPED_FOR or (addons.needed() and addons.stopped(addons.VIDEO, again=False))
+
+
+def can_look():
+    """True when this computer can take stills from a video and make its small copy: a Mac, or a PC with its add-on.
+    Asked afresh each time (an add-on can arrive while a page is open); quick."""
+    return avfoundation_here() or bool(_ffmpeg())
 
 
 # ---- one video program at a time on this computer (v19 review, Nov 7)
@@ -990,9 +1018,16 @@ def _av_now(args, timeout, fds):
 
 def _pc_gap(f):
     """What a PC says in place of a still or a player (decision 11: HEVC gets its own words)."""
+    if stopped_by_windows():
+        return {"ok": False, "state": "pc", "words": this_computer.VIDEO_STOPPED_PC}
     if f and f.get("codec") in HEVC and this_computer.WINDOWS:
         return {"ok": False, "state": "hevc_pc", "words": this_computer.HEVC_HELP}
     return {"ok": False, "state": "pc", "words": this_computer.NO_PREVIEW}
+
+
+def still_secs():
+    """Seconds to allow a still, for a caller's own time limit (a PC's way takes longer, most of all an old PC's)."""
+    return 1.0 if avfoundation_here() else 3.0
 
 
 def _batch_size(f, edge):
@@ -1017,7 +1052,7 @@ def stills(path, times, into, name="look", edge=STILL_EDGE, quality=STILL_QUALIT
         f = f or facts(path)
     except NotAVideo as e:
         return {"ok": False, "state": "failed", "words": str(e)}
-    if not avfoundation_here():
+    if not can_look():
         return _pc_gap(f)
     last = max(0.0, f["length"] - (0.5 / f["fps"] if f.get("fps") else 0.02))
     want = []
@@ -1034,7 +1069,118 @@ def stills(path, times, into, name="look", edge=STILL_EDGE, quality=STILL_QUALIT
         return _stills_now(path, want, into, name, edge, quality, f, deadline, t0)
 
 
+def _ff(args, timeout):
+    """One run of the PC's video program: (exit code, what it printed, its notes). The code is None when it couldn't
+    start or was stopped for taking too long."""
+    try:
+        return this_computer.run_program([_ffmpeg() or "ffmpeg", "-hide_banner", "-nostdin", "-nostats", *args], timeout)
+    except subprocess.TimeoutExpired:
+        return None, b"", "it took too long"
+    except OSError as e:
+        if getattr(e, "winerror", None) in addons.STOPPED_BY_WINDOWS:
+            _STOPPED[0] = time.time()
+            addons.note(addons.VIDEO, "blocked")            # (and every other program of the Assistant's knows)
+        return None, b"", str(e)
+
+
+def _ff_about(path):
+    """(is it HDR, where its clock starts) as ffmpeg sees the video."""
+    _code, _out, err = _ff(["-i", str(path)], 60)
+    hdr = any("Video:" in x and any(k in x for k in FF_HDR) for x in err.splitlines())
+    m = re.search(r"Duration:.*?start: (-?[0-9.]+)", err)
+    return hdr, float(m.group(1)) if m else 0.0
+
+
+def _ff_still(path, t, edge, hdr, start, f, timeout):
+    """One still with ffmpeg: ({"asked", "at", "w", "h"}, the JPEG) or ({"asked", "error"}, None). The picture that is on
+    the screen at `t`, as AVFoundation gives: the seek asks for the first picture after one picture's time before it."""
+    fps = float(f.get("fps") or 0)
+    e = max(2, min(int(edge), max(int(f.get("w") or edge), int(f.get("h") or edge))))      # never enlarged
+    end = time.time() + timeout
+    err = ""
+    for back in (0.0, 0.5, 1.0, 2.0):                       # nothing there (its sound runs past its last picture): a little earlier
+        at = max(0.0, t - back - (1.0 / fps - 0.002 if fps > 1 else 0.0))
+        for tone in ([True, False] if hdr else [False]):
+            vf = f"scale={e}:{e}:force_original_aspect_ratio=decrease:force_divisible_by=2" + ("," + FF_TONE if tone else "") + ",showinfo"
+            left = end - time.time()
+            if left <= 1:
+                return {"asked": t, "error": "out of time"}, None
+            code, out, err = _ff(["-ss", f"{at:.4f}", "-copyts", "-i", str(path), "-map", "0:v:0", "-frames:v", "1", "-an", "-sn",
+                                  "-dn", "-vf", vf, "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"], left)
+            if code is None:
+                return {"asked": t, "error": err}, None
+            if code == 0 and out[:2] == b"\xff\xd8":
+                m = re.search(r"pts_time:\s*(-?[0-9.]+)", err)
+                s = re.search(r"\bs:(\d+)x(\d+)", err)
+                real = float(m.group(1)) - start if m else at
+                return {"asked": t, "at": round(max(0.0, real), 4), "w": int(s.group(1)) if s else 0, "h": int(s.group(2)) if s else 0}, out
+        if t - back <= 0:
+            break
+    return {"asked": t, "error": ((err or "").strip().splitlines() or ["no picture there"])[-1][:200]}, None
+
+
+def _ff_stills(path, want, into, name, edge, f, deadline, t0):
+    """_stills_now on a PC: the same folder, names and answer, one short ffmpeg run a still (so its memory is one
+    picture's, however many are asked for)."""
+    hdr, start = _ff_about(path)
+    if not _ffmpeg():                                  # Windows wouldn't let it start
+        return _pc_gap(f)
+    folder = fresh_folder(into, name)
+    got = []
+    for i, t in enumerate(want):
+        left = FF_STILL_SECS if deadline is None else deadline - time.time()
+        if left <= 1:
+            got += [{"asked": x, "error": "out of time"} for x in want[i:]]
+            break
+        one, jpg = _ff_still(path, t, edge, hdr, start, f, min(FF_STILL_SECS, left))
+        if jpg is not None:
+            one["file"] = f"{i + 1:06d}.jpg"
+            try:
+                (folder / one["file"]).write_bytes(jpg)
+            except OSError as e:
+                one = {"asked": t, "error": str(e)}
+        got.append(one)
+    ok = any("file" in g for g in got)
+    out = {"ok": ok, "folder": str(folder), "stills": got, "took": round(time.time() - t0, 2)}
+    if not ok:
+        out.update(state="failed", words="I couldn't take any stills from that video.")
+    return out
+
+
+def _ff_copy(path, part, short, f, timeout):
+    """The small copy with ffmpeg, at `part`: {"w", "h", "took"} or {"error"}. An HDR video is brought down to ordinary
+    colour; if this ffmpeg can't, or can't read the video's sound, it is made without that rather than not at all."""
+    t0 = time.time()
+    hdr, _start = _ff_about(path)
+    w, h = int(f.get("w") or 0), int(f.get("h") or 0)
+    s = max(2, (min(int(short), w, h) if w and h else int(short)) // 2 * 2)
+    scale = f"scale=-2:{s}" if w > h else f"scale={s}:-2"
+    tries = ([(True, True)] if hdr else []) + [(False, True), (False, False)]
+    err = ""
+    for tone, sound_too in tries:
+        left = t0 + timeout - time.time()
+        if left <= 1:
+            return {"error": "it took too long"}
+        vf = scale + ("," + FF_TONE if tone else ",format=yuv420p")
+        code, _out, err = _ff(["-v", "error", "-y", "-i", str(path), "-map", "0:v:0", *(["-map", "0:a:0?"] if sound_too else ["-an"]),
+                               "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "1300k", "-maxrate", "2000k",
+                               "-bufsize", "4000k", "-g", "60", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(part)], left)
+        if code is None:
+            return {"error": err}
+        if code == 0:
+            try:
+                g = facts(part)
+            except (NotAVideo, OSError) as e:
+                return {"error": str(e)}
+            if g.get("plays_as_is"):
+                return {"w": g["w"], "h": g["h"], "took": round(time.time() - t0, 2)}
+            err = "it came out as a kind a page can't play"
+    return {"error": ((err or "").strip().splitlines() or ["it stopped"])[-1][:300]}
+
+
 def _stills_now(path, want, into, name, edge, quality, f, deadline, t0):
+    if not avfoundation_here():
+        return _ff_stills(path, want, into, name, edge, f, deadline, t0)
     folder = fresh_folder(into, name)
     got = []
     per = _batch_size(f, int(edge))
@@ -1098,7 +1244,7 @@ def preview_copy(path, out, short=PREVIEW_SHORT, f=None, timeout=None, wait=TURN
         f = f or facts(path)
     except NotAVideo as e:
         return {"ok": False, "state": "failed", "words": str(e)}
-    if not avfoundation_here():
+    if not can_look():
         return _pc_gap(f)
     with turn(wait) as ok:
         if not ok:
@@ -1118,9 +1264,15 @@ def _copy_now(path, out, short, f, timeout):
                 "words": "Your photo drive is nearly full, so I didn't make a preview of this one. The moments and "
                          "your reel still work; you just can't watch it here."}
     part = copy_name(out)
-    if timeout is None:
-        timeout = max(120.0, f["length"] * 3)
-    r = _av(["copy", str(path), str(part), str(int(short)), COPY_PRESET], timeout)
+    if not avfoundation_here():
+        r = _ff_copy(path, part, short, f, timeout or max(300.0, f["length"] * FF_COPY_TIMES))
+        if not _ffmpeg():                  # Windows wouldn't let it start
+            _remove_ours(part)
+            return _pc_gap(f)
+    else:
+        if timeout is None:
+            timeout = max(120.0, f["length"] * 3)
+        r = _av(["copy", str(path), str(part), str(int(short)), COPY_PRESET], timeout)
     if "error" in r or not part.is_file() or part.stat().st_size < 1000:
         _remove_ours(part)
         return {"ok": False, "state": "failed", "detail": r.get("error", ""),

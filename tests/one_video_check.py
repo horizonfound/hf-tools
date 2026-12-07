@@ -336,16 +336,19 @@ def check_guards(w):
          "nothing was changed" in said and tree(kit) == t0 and not list((kit / "Talking").iterdir()), said)
     (kit / ".kit" / "kit.json").write_bytes(kept)
 
-    # a PC has no talking reels yet: said before anything is copied
-    was = this_computer.WINDOWS
-    this_computer.WINDOWS = True
+    # talking reels are on a PC too; a 32-bit one can't: said before anything is copied
     n1 = names(w)
-    try:
-        why = one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", "talking")
-        why_clip = one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", "clip")
-    finally:
-        this_computer.WINDOWS = was
-    case("on a PC a talking video is refused in the PC's own line before anything is copied; a clip is not", why == this_computer.NO_TALKING_PC and why_clip is None and names(w) == n1, why)
+    pc = w.work / "pretend-pc.json"
+    why = {}
+    for bits in (64, 32):
+        pc.write_text(json.dumps({"windows": True, "bits": bits}), encoding="utf-8")
+        os.environ["STUDIO_ADDONS_FOR_TESTS"] = str(pc)
+        try:
+            why[bits] = [one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", k) for k in ("talking", "clip")]
+        finally:
+            os.environ.pop("STUDIO_ADDONS_FOR_TESTS")
+    case("on a PC a talking video is taken like any other; on a 32-bit one it is refused in plain words before anything is copied, and a clip is not",
+         why == {64: [None, None], 32: [this_computer.NO_TALKING_PC, None]} and names(w) == n1, why)
 
     # the job the page follows
     env = w.env

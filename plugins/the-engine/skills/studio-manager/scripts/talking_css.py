@@ -46,6 +46,7 @@ h1{margin:0;font:600 clamp(22px,2.6vw,30px)/1.1 var(--sans);letter-spacing:-.03e
 .vid.on{border-color:var(--coral-2);background:#FFF6F2}
 .status{font-size:14.5px;color:var(--ink-2);margin:.4rem 0 0}.status b{color:var(--ink)}
 .status.bad{color:#a33}
+.pcsetup{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin:.5rem 0 0}.pcsetup[hidden]{display:none}
 .line{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#FFF6F2;border:1.5px solid var(--coral-l);border-radius:14px;padding:.7rem .95rem;margin:.5rem 0 .2rem}
 .line span{font:italic 400 16px/1.35 var(--sans);flex:1 1 220px}
 .legend{display:flex;gap:1rem;flex-wrap:wrap;font-size:13px;color:var(--ink-2);margin:-.3rem 0 .9rem}

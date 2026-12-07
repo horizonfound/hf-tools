@@ -73,6 +73,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 import vault  # noqa: E402
 
@@ -615,7 +616,7 @@ def make(kind, ids, plan=None):
     import new_kit_box as B
     if kind not in KINDS:
         return 400, {"ok": False, "words": OUR_WORDS["pick_first"]}
-    if kind == "talking" and this_computer.WINDOWS:
+    if kind == "talking" and not addons.talking_possible():
         return 200, {"ok": False, "words": this_computer.NO_TALKING_PC}
     items, left = resolve(ids)
     kept, _line = fit(kind, items)
@@ -1098,7 +1099,7 @@ function drawMake(){
   KINDS.forEach(function(k){
     var b = el('button', 'kind' + (mkind === k ? ' on' : '')); b.type = 'button'; b.dataset.kind = k;
     b.setAttribute('aria-pressed', String(mkind === k));
-    if (k === 'talking' && W.pc) { b.disabled = true; b.title = W.talking_pc; }
+    if (k === 'talking' && W.no_talking) { b.disabled = true; b.title = W.talking_pc; }
     b.appendChild(el('b', '', W['k_' + k])); b.appendChild(el('small', '', W['k_' + k + '_s']));
     b.addEventListener('click', function(){ mkind = k; drawMake(); });
     (k === 'carousel' || k === 'stories' ? rowOr : rowReel).appendChild(b);
@@ -1216,7 +1217,7 @@ def _words_json():
     w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
     w.update(OUR_WORDS)
     w.update(_keep_words())
-    w["pc"] = bool(this_computer.WINDOWS)
+    w["no_talking"] = not addons.talking_possible()
     w["talking_pc"] = this_computer.NO_TALKING_PC
     return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 

@@ -59,6 +59,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import posts  # noqa: E402
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -145,8 +146,8 @@ def is_single_kit(kit):
 def refusal(h, src, kind):
     """Why this file can't be a single post, as a key of WORDS (or the words themselves), or None when it can.
     Checked before anything is written: not a file that is there; not a video the pages play; empty; one of the
-    Assistant's own (in Your Content or its records: it already has a home). On a PC a talking reel can't be made
-    yet, so nothing is copied for one."""
+    Assistant's own (in Your Content or its records: it already has a home). On a 32-bit PC a talking reel can't be
+    made, so nothing is copied for one."""
     try:
         # followed first (review, Nov 30): a link named holiday.mov that points at a pdf, or at a video already in
         # Your Content, was checked by the link's own name and place and then copied from what it points at
@@ -164,7 +165,7 @@ def refusal(h, src, kind):
         return "no_file"
     if new_shoot._inside(src.parent, h / posts.CONTENT_NAME) or new_shoot._inside(src.parent, h / ".studio"):
         return "inside"
-    if kind == "talking" and this_computer.WINDOWS:
+    if kind == "talking" and not addons.talking_possible():
         return this_computer.NO_TALKING_PC
     return None
 

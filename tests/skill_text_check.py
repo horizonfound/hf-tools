@@ -886,7 +886,7 @@ def check_talking():
         case(f'exactly one row answers the page\'s line "{said}"', len(hit) == 1, len(hit))
         if hit:
             named = re.findall(r"`([^`]+\.md)`", hit[0].split(" | ", 1)[1])
-            case("... and it sends Claude to parts/talking-reel.md and nowhere else (on a PC, to its PC file instead)", named == ["parts/talking-reel.md", "parts/on-a-pc/talking-reel.md"], named)
+            case("... and it sends Claude to parts/talking-reel.md and nowhere else (on a PC, to its PC file as well)", named == ["parts/talking-reel.md", "parts/on-a-pc/talking-reel.md"], named)
         case(f'the part names the line "{said}"', ('"' + said + '"') in part)
     hit = [r for r in rows if '"set up talking reels"' in r.split(" | ")[0]]
     case('the line the page tells them to say when the Mac needs setting up ("set up talking reels") has its row too',
@@ -1034,7 +1034,7 @@ def check_talking():
          re.findall(r".{20}nothing leaves.{20}", flat))
     case("the replace-my-cuts question never uses \"mine\" for two people: [Keep my cuts], not [Keep mine]", "[Keep my cuts] [Replace them]" in flat and "[Keep mine]" not in flat)
     case("the part goes by the line, not the exit number, and names setup's and open's own exits as the scripts give them",
-         "Go by the line, not the exit number" in flat and "`setup` has exits of its own: 3 with its STOP" in flat and "1 with \"Not possible here\" on a PC" in flat
+         "Go by the line, not the exit number" in flat and "`setup` has exits of its own: 3 with its STOP" in flat and "1 with \"Not possible here\"" in flat
          and "it also answers 1 with a STOP when the shoot isn't in Your Content" in flat and "never read that 1 as \"more than one shoot\"" in flat
          and re.search(r"being turned into a script right now.*?return 3", src, re.S) and re.search(r"Not possible here.*?\n\s+return 1", src)
          and "Exit 1: the words fit more than one shoot" not in flat)
@@ -1058,18 +1058,28 @@ def check_talking():
          ('"' + reel_page.KIND_WORDS["kind_talk_b"] + '"') in arr and ('"' + reel_page.KIND_WORDS["kind_talk_s"] + '"') in arr
          and "is a link, not a choice" in arr and "changes nothing on the reel page" in arr and "`parts/talking-reel.md`" in arr)
 
-    # the PC: a named gap, in the same words everywhere
+    # the PC: they work there with one add-on, asked for once; off both "can't" lists
     pc = read(SM / "parts" / "on-a-pc.md")
     pcflat = re.sub(r"\s+", " ", pc)
     guide = read(ROOT / "docs" / "SETUP-GUIDE-PC.md")
-    case("the PC line is this_computer's own, in the PC part and in the talking part", this_computer.NO_TALKING_PC in pcflat and this_computer.NO_TALKING_PC in flat)
+    pctalk = read(SM / "parts" / "on-a-pc" / "talking-reel.md")
+    pctflat = re.sub(r"\s+", " ", pctalk)
+    case("on a PC, the talking part's own file: the page's line whole, the question only through addons.py, adding only on their yes, in the background",
+         this_computer.TALKING_SETUP_PC in pctflat and "addons.py\" check talking" in pctflat and "addons.py\" add talking" in pctflat
+         and pctflat.index("check talking") < pctflat.index("On yes") < pctflat.index("add talking") and "[Yes, add it (recommended)] [Not now]" in pctflat
+         and "Never run anything until they have said yes" in pctflat and "pip install" not in pctflat)
+    case("... Windows' own protection is never to be switched off for it, and `setup` there never adds anything",
+         "never suggest switching off anything of Windows' own protection" in pctflat and "they never add anything" in pctflat)
+    case("... each line the page can stop with on a PC is answered there, and nothing anywhere still says talking reels aren't on a PC",
+         all(x in pctflat for x in (this_computer.TALKING_STOPPED_PC[:27], this_computer.TALKING_MEMORY_PC[:36], "That took too long"))
+         and not [p.name for p in list((SM / "parts").rglob("*.md")) + [SM / "SKILL.md", ROOT / "docs" / "SETUP-GUIDE-PC.md"]
+                  if re.search(r"(?i)talking reels aren.t on a PC", read(p))])
     cant = pc[pc.index('## "What can\'t you do on a PC?"'):pc.index("## Your grid and posting-day reminders")]
-    case("\"What can't you do on a PC?\" lists talking reels, with the page's PC line whole (plan 2b.5)",
-         ("\n> - Talking reels. " + this_computer.NO_TALKING_PC + "\n") in cant + "\n", [ln for ln in cant.splitlines() if "Talking reels" in ln])
+    case("\"What can't you do on a PC?\" no longer lists talking reels, and says they work with an add-on",
+         "\n> - Talking reels" not in cant and "Talking reels work too, with an add-on of their own (`parts/on-a-pc/talking-reel.md`)" in cant)
     not_yet = guide[guide.index("### Not on a PC yet"):]
     not_yet = not_yet[:not_yet.index("\n> ")]
-    case("the PC guide's \"Not on a PC yet\" lists talking reels, marked as wording still theirs", ("- **Talking reels.** " + this_computer.NO_TALKING_PC + " **[") in not_yet
-         and "wording is Dustin and Nicole's" in not_yet.split("**Talking reels.**")[1])
+    case("the PC guide's \"Not on a PC yet\" no longer lists talking reels", "Talking reels" not in not_yet)
     said = re.findall(r"(?m)^> - ([^.]+)\.", cant)
     listed = re.findall(r"(?m)^- \*\*([^*]+?)\.?\*\*", not_yet)
     case("the two lists name the same gaps, in the same order", [re.sub(r"\W+", " ", x).lower().strip()[:18] for x in said] == [re.sub(r"\W+", " ", x).lower().strip()[:18] for x in listed], (said, listed))
@@ -1457,9 +1467,9 @@ def check_trim_and_select():
     case("arrange.md names the bar's five buttons as the page has them, and Add them to the end below", bar in arr_t and ("**" + words.get("sel_add", "?") + "**") in arr_t, bar)
     case("arrange.md: in All your photos a plain click still adds or takes out; one press of Undo takes a whole batch back; a selection is the page's own",
          "a plain click still adds a photo or takes it out" in arr_t and "one press of Undo takes the whole batch back" in arr_t and "you can't see it and nothing saves it" in arr)
-    case("on-a-pc.md names the editor's gap honestly, in the page's own line (no pictures along the timeline), Start here and End here, and that clips can't be named on a PC",
+    case("on-a-pc.md: without the video helper the editor's gap is named honestly, in the page's own line (no pictures along the timeline), Start here and End here, and clips can't be named",
          ('"' + words.get("editor_no_stills_pc", "?") + '"') in pc and "**Start here**, **End here** and **Add clip** work on it" in pc and "Use this moment" not in pc
-         and "can't see your clips to name them" in pc and "Naming their clips" in pc)
+         and "can't see your clips to name them" in pc and "Naming their clips" in pc and "works as on a Mac once the video helper (imageio-ffmpeg) is there" in pc)
 
 
 def check_songs_v25():
@@ -1642,10 +1652,22 @@ def check_instructions_v27_lane_a():
     case("no part, the reel skill or the core still says Use this moment, Watch your footage and pick your own, there's no Remove, not built yet, still being built or isn't ready yet", not found, found)
     case("the Trim panel is only ever said to be gone from the page (since the Dec 3 trim, not named at all)", "Trim panel" not in reel
          and all("Trim panel" not in t or "is gone from the page" in t for n, t in parts.items()))
-    case("the PC part names Save my video's gap in this_computer.NO_VIDEO_PC's own words, with the clips' naming and the editor without stills",
-         this_computer.NO_VIDEO_PC in pc and "Save my video (a B-roll reel's finished MP4) isn't on a PC yet either" in pc
-         and "On a PC the timeline has no pictures along it yet. The trim, its ends and the times work the same." in pc
-         and "Naming their clips (\"Name my clips for <shoot>\") can't run on a PC either" in pc and "Don't offer to install anything for it" in pc)
+    case("the PC part names Save my video's gap in this_computer.NO_VIDEO_PC's own words, with or without the video helper",
+         this_computer.NO_VIDEO_PC in pc and "Save my video (a B-roll reel's finished MP4) isn't on a PC yet,** with or without the helper" in pc
+         and "Don't offer to install anything for it" in pc)
+    sys.path.insert(0, str(SCRIPTS))
+    import addons
+    raw = read(SM / "parts" / "on-a-pc.md")
+    case("the PC part's add-ons question is addons.py's own, its buttons are there, and adding is only ever on their yes, through addons.py",
+         addons.question("basics", ["pillow", "pillow-heif", "imageio-ffmpeg"]) in raw and "[Yes, add it (recommended)] [Not now]" in raw
+         and "Nothing is ever added without their yes" in raw and "addons.py\" add basics" in raw and "pip install" not in pc)
+    case("... \"set up my PC\", which the pages say, is in it; and Windows' own protection is never to be switched off",
+         "**\"Set up my PC\"**" in raw and "never suggest switching off anything of Windows' own protection" in raw)
+    cannot = raw.split('## "What can\'t you do on a PC?"')[1].split("\n## ")[0]
+    listed = [ln for ln in cannot.splitlines() if ln.startswith("> - ")]
+    case("what works with the add-ons is off both \"can't\" lists (iPhone photos and videos, looking through footage, naming clips)",
+         len(listed) == 3 and not any(x in " ".join(listed) for x in ("HEIC", "High Efficiency", "Looking through", "naming the clips"))
+         and not any(x in read(ROOT / "docs" / "SETUP-GUIDE-PC.md").split("### Not on a PC yet")[1].split("\n> ")[0] for x in ("HEIC", "High Efficiency", "Looking through")), listed)
     case("the PC part's \"What can't you do on a PC?\" box and the PC guide's list both name it, in this_computer's words", ("> - Saving a B-roll reel as a finished video. " + this_computer.NO_VIDEO_PC) in read(SM / "parts" / "on-a-pc.md")
          and ("- **Saving a B-roll reel as a finished video.** " + this_computer.NO_VIDEO_PC) in read(ROOT / "docs" / "SETUP-GUIDE-PC.md"))
     case("the PC guide's footage lines say the editor's clips (Start here, End here, Add clip), not Use this moment, and the Save my video gap", "Use this moment" not in guide

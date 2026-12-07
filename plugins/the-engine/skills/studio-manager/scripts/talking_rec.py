@@ -104,9 +104,8 @@ kept too ("replaced", the last 12).
 
 Exit: 0 done, 1 a problem with the kit, 2 STOP (nothing was saved).
 
-A Mac and a PC: every file is read and written as UTF-8. The record and the chat's commands need no Mac. Turning
-a video into words does (a named gap): on a PC, Edit my video answers this_computer.NO_TALKING_PC at once and makes
-nothing.
+A Mac and a PC: every file is read and written as UTF-8. Turning a video into words needs the free add-ons on a PC
+(addons.py, added only on their yes): without them Edit my video says so at once and makes nothing.
 """
 import argparse
 import hashlib
@@ -124,6 +123,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer   # noqa: E402
+import addons          # noqa: E402
 import arrange         # noqa: E402
 import fresh           # noqa: E402
 import kit as kitmod   # noqa: E402
@@ -849,6 +849,9 @@ OUR_JOB_WORDS = {
     "failed": ("I couldn't turn the talking into words just now. Press Edit my video to try again.",
                "hers shows the Mac's own error words in brackets; ours keeps those in the log"),
     "pc": (this_computer.NO_TALKING_PC, "hers has no PC"),
+    "pc_addons": (this_computer.TALKING_SETUP_PC, "hers has no PC"),
+    "pc_blocked": (this_computer.TALKING_STOPPED_PC, "hers has no PC"),
+    "pc_memory": (this_computer.TALKING_MEMORY_PC, "hers has no PC"),
 }
 # Ours, shown under the "asking" line while the Mac's box is up. The box carries Apple's fixed sentence about speech
 # data being sent to Apple; the app only ever asks the Mac to do it by itself (transcribe.swift: the "by itself?"
@@ -858,6 +861,23 @@ APPLE_NOTE = ("The box says speech data will be sent to Apple. Apple puts that s
               "ask your Mac to do it by itself, and I stop if it can't.")
 # What video.preview_copy says, as this page's own lines (its `words` are the footage page's, never passed on).
 COPY_STATES = {"lowspace": "lowspace", "failed": "unreadable", "busy": "waited", "pc": "pc", "hevc_pc": "pc"}
+
+
+def copy_code(r):
+    """What a small copy that couldn't be made means for the job (`r`: what video.preview_copy said)."""
+    if "too long" in str(r.get("detail") or ""):
+        return "too_long"
+    code = COPY_STATES.get(r.get("state"), "unreadable")
+    if code == "pc" and addons.needed() and addons.sixty_four():      # a PC: the add-on that reads videos isn't there, or won't run
+        return "pc_blocked" if r.get("words") == this_computer.VIDEO_STOPPED_PC else "pc_addons"
+    return code
+
+
+def sound_code(how):
+    """What a talking video's sound that couldn't be taken out means for the job (`how`: what speech_wav said)."""
+    s = _sound()
+    return {s._NO_SOUND: "no_talking", s.NEEDS_ADDON: "pc_addons", s.ADDON_STOPPED: "pc_blocked"}.get(
+        how, "too_long" if "too long" in str(how) else "unreadable")
 
 
 def line_for(code):
@@ -897,12 +917,12 @@ def limits(length):
     turn   waiting for the computer's one video turn AND for another shoot's talking job, ONE allowance shared
            by the two waits (the plan's 900 s): does not count against the work
     setup  the first-time setup;  ask  the Mac's own question, waiting for an answer
-    copy   the small copy: the larger of 120 s and 3 times the length
+    copy   the small copy: the larger of 120 s and 3 times the length (a PC makes its own more slowly: 300 s and 8)
     sound  the larger of 120 s and the length;  words  the larger of 5 minutes and 4 times the length
     grace  30 s;  spare  a minute;  ceiling  the whole job: their sum and the spare minute."""
     n = max(0.0, float(length or 0))
     d = {"turn": float(_vm().TURN_WAIT), "setup": SETUP_LIMIT, "ask": float(_transcribe().ASK_WAIT),
-         "copy": max(120.0, 3 * n), "sound": max(120.0, n), "words": max(300.0, 4 * n), "grace": JOB_GRACE, "spare": 60.0}
+         "copy": max(300.0, 8 * n) if addons.needed() else max(120.0, 3 * n), "sound": max(120.0, n), "words": max(300.0, 4 * n), "grace": JOB_GRACE, "spare": 60.0}
     t = os.environ.get(TEST_LIMITS)
     if t:
         try:
@@ -1305,11 +1325,13 @@ def start(kit, video):
     """Edit my video: turn `video` (its key as the page sends it, or its file name) into a script, in a job of
     its own. (status, answer): {"ok": True} when the job was started, else {"ok": False, "why", "words"} with the
     page's line and NOTHING made or changed.
-    On a PC (and on a Mac older than macOS 13) it answers at once with that computer's line."""
+    On a computer that can't (a Mac older than macOS 13, a PC without its add-ons) it answers at once with that
+    computer's line."""
     kit = Path(kit)
     tr = transcriber()
-    if tr.name == "none":
-        return 200, {"ok": False, "why": tr.why(), "words": line_for(tr.why())}
+    why = tr.why() if tr.name == "none" else tr.cant_start()
+    if why:
+        return 200, {"ok": False, "why": why, "words": line_for(why)}
     with _START:
         talks = list_talks(kit)
         talk = talk_by_key(kit, video, talks) or talk_by_name(kit, video, talks)
@@ -1594,17 +1616,16 @@ def _work(kit, j, work, lim):
                 _set_copy_aside(pv)               # there, and no video: never played, never deleted; made again
             r = vm.preview_copy(talk["path"], pv, f=f, timeout=lim["copy"], wait=0)
             if not r.get("ok"):
-                code = COPY_STATES.get(r.get("state"), "unreadable")
-                if "too long" in str(r.get("detail") or ""):
-                    code = "too_long"
-                raise JobProblem(code, f"the small copy: {r.get('state')} {r.get('detail') or ''}")
+                raise JobProblem(copy_code(r), f"the small copy: {r.get('state')} {r.get('detail') or ''}")
             _step(kit, name, JOB_WORDS["to_script"])
             wav, how = _sound().speech_wav(talk["path"], work / "sound.wav", timeout=lim["sound"])
             if wav is None:
-                code = "no_talking" if how == _sound()._NO_SOUND else ("too_long" if "too long" in str(how) else "unreadable")
-                raise JobProblem(code, f"the sound: {how}")
+                raise JobProblem(sound_code(how), f"the sound: {how}")
             heard = measure_quiet(wav, kit)                 # her v34: where the sound is quiet (never stops the job)
-        got = tr.run(wav, LANG, time.time() + lim["words"], say)
+            if tr.holds_turn:                               # a PC: nothing else of ours that is big runs beside it
+                got = tr.run(wav, LANG, time.time() + lim["words"], say)
+        if not tr.holds_turn:
+            got = tr.run(wav, LANG, time.time() + lim["words"], say)
     words = got.get("words") if isinstance(got, dict) else None
     if not words:
         raise JobProblem("no_talking", "the transcriber gave no words")
@@ -1715,6 +1736,8 @@ def cmd_setup(check=False):
     if tr.name == "none":
         say(f"  Not possible here: {line_for(tr.why())}")
         return 1
+    if tr.name == "pc-speech":                    # a PC: addons.py is the one way anything is added, after their yes
+        return addons.check("talking", out=lambda s: say("  " + s))
     tools = rep.get("tools")
     if isinstance(tools, dict):
         say("  Apple's tools: " + ("found" if tools.get("found") else f"NOT found ({tools.get('why')})"
@@ -3094,7 +3117,7 @@ def cmd_listen(kit, reel=None, off=False):
                 wav, how = _sound().speech_wav(talk["path"], work / "sound.wav")
                 if wav is None:
                     log(f"{kit.name}: listen could not get the sound ({how})")
-                    raise Stop(this_computer.NO_TALKING_PC if this_computer.WINDOWS else LISTEN_NO)
+                    raise Stop(line_for(sound_code(how)) if sound_code(how).startswith("pc_") else LISTEN_NO)
                 heard = measure_quiet(wav, kit)
         finally:
             shutil.rmtree(work, ignore_errors=True)

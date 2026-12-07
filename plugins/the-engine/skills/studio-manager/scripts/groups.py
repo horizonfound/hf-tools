@@ -98,7 +98,7 @@ def main():
         for g in groups:
             g["previews"] = []
             # the pictures come from the photos; a group of nothing but clips gets a still of each clip instead
-            # (a Mac only for now), listed in clip_previews so the report can put a play mark on them
+            # (a Mac, or a PC with its add-on), listed in clip_previews so the report can put a play mark on them
             stills = [f for f in g["files"] if not clips.is_clip(f)]
             for f in spread(stills or g["files"], a.previews):
                 dst = folder / f"{g['id']}_{Path(f).stem}.jpg"

@@ -878,7 +878,7 @@ def main():
 
     groups = json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]
     # groups of nothing but video clips: three frames from each clip (start, middle, end) on pages of their
-    # own, so the look can tell what happens in them and name them for it (Dustin, Nov 11). A Mac only for now.
+    # own, so the look can tell what happens in them and name them for it (Dustin, Nov 11). A Mac, or a PC with its add-on.
     if not a.by_time and not (studio / "clip-sheets.json").exists() and any(g.get("clips") and not g.get("photos") for g in groups):
         run("clips.py", "sheets", session)
 
@@ -906,7 +906,7 @@ def main():
         for line in clips.sheet_words(studio):
             say(line)
         if any(g.get("clips") for g in groups):
-            say("   Some of these are video clips. On the first image, a row of clips shows one still from each clip (no picture at all on a PC):")
+            say("   Some of these are video clips. On the first image, a row of clips shows one still from each clip (no picture on a PC without its add-on):")
             say("   clips shot the same day and place as photos belong to that shoot (behind the scenes). In a recap, say")
             say("   \"video clips\", never \"photos\" and never \"clips\" on its own, for video, and if a row shows no picture say only what the times tell you.")
         say("   Decide which rows are one shoot (same people, same place, same day) and write " + str(studio / "shoots.json") + ".")

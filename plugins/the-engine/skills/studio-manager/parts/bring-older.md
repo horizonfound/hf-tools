@@ -32,7 +32,7 @@ What it promises, so you can say so: the older records are only read, never chan
 - **"An empty reel called ... stays in this shoot's list":** one of the older reels could not be brought, and an empty reel holds its place so the others keep theirs. It is harmless; they can use it for a new reel.
 - **Two older talking reels made from the same video** with different scripts: only one comes (the one that was open there). The line says which; the other is made again with Edit my video in a new talking reel.
 - **A talking reel whose video "was saved again after its script was made"** can't come over: the script's timing belongs to the earlier file. They press Edit my video on the talking reel page for a fresh script.
-- **A talking reel that came over may have an empty player** on the page when the small copy to play couldn't be made (always on a PC). The script, the cuts and the photos are there. Say so; don't tell them to press Edit my video to fix it, since that starts the script and the cuts afresh.
+- **A talking reel that came over may have an empty player** on the page when the small copy to play couldn't be made (on a PC, when its free video helper isn't there). The script, the cuts and the photos are there. Say so; don't tell them to press Edit my video to fix it, since that starts the script and the cuts afresh.
 - **If the older reels were kept somewhere else** (the output says there is no `.studio` folder beside Your Content): ask where, check the drive is plugged in, and name the folder with `--from "<that folder>"`.
 - Exit 0: done or nothing to do. 1: some could not be brought (the lines say which). 2: stopped before anything (no older folder, no such shoot).
 

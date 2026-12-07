@@ -33,6 +33,7 @@ from urllib.parse import quote
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 
 GET_ROUTES = ("/make-list", "/make-new-status", "/make-single-status")
@@ -270,7 +271,7 @@ def handle_post(handler, path, query):
             import one_video
             if not isinstance(body, dict) or set(body) != {"as"} or body["as"] not in one_video.KINDS:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            if body["as"] == "talking" and this_computer.WINDOWS:      # no talking reels on a PC yet: said before any window
+            if body["as"] == "talking" and not addons.talking_possible():      # said before any window
                 return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
             if not _PICKING.acquire(blocking=False):
                 return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
