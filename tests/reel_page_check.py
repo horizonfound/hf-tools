@@ -490,7 +490,8 @@ def check_server(s):
     st = s.state()
     rec0 = s.record()                  # her v39 (round 29): the pick itself put this reel on Let the Assistant choose
     r0 = st["rev"] if st else 0
-    case("v39: the pick from the chat put the reel on Let the Assistant choose", bool(rec0) and rec0["saved"]["mine"] is False and [x["n"] for x in rec0["saved"]["picks"]] == CLAUDE, rec0)
+    # (ours, Dec 7: on a reel nothing is saved for, the pick shows by itself and no record of a reel nobody started is made)
+    case("v39: the pick from the chat shows on the reel with no record made of a reel nobody started", not rec0 and st and not st.get("saved") and [x["n"] for x in st["claude"]] == CLAUDE, rec0)
     case("the state answers, with Claude's order from kit.json", st and st.get("ok") and [x["n"] for x in st["claude"]] == CLAUDE, st and st.get("claude"))
     raw = json.dumps(st)
     case("no path and no file name in the state", "/private" not in raw and "beach-0" not in raw and ".jpg" not in raw.lower(), raw[:200])

@@ -8340,6 +8340,11 @@ ORDER_JS = r"""
         earlier = (st.claude_earlier || []).map(known);
         $('claudeWords').textContent = footage === true ? W.claude_words_bts : W.claude_words;
         if (!claudeOrder().length) notPicked();
+        // ours (v39 fix): her round 29 on a page opened before anything was picked or saved: the Assistant's pick shows by
+        // itself, as it would on a page opened now (with something saved, the record itself says so: assistant_picked)
+        if (!(st.saved && Array.isArray(st.saved.picks)) && mine && !reel.length && claudeOrder().length) {
+          reel = M.copy(claudeOrder()); setMode(false); renderReel(); renderAll(); track();
+        }
         followClaude();
       }
       R.setClaudeBts(st.claude_bts);
