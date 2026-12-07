@@ -177,6 +177,21 @@ def check_second_carousel(work):
     got = ask(e, K + "p = {x['id']: x for x in ideas.calendar_state()['posts']}\nout = [p['c2']['title'], p['c2']['stage'], ideas.open_post(k, 'c2')]", e.a)
     case("another carousel saved after it: the post on the calendar is still the one it was put on for", isinstance(got, list) and "d2" in got[0] and got[1] == "ready" and "design=d2" in got[2], got)
 
+    # the first one posted from the old queue weeks ago (anyone upgrading): the new one goes on as itself, never as posted
+    e = fresh(work, "oldqueue")
+    slides(e.a, ("d1", "2026-11-20T10:00:00"), ("d2", "2026-12-06T10:00:00"))
+    set_cal(e)
+    set_queue(e, [dict(gp("Katie Maternity", "posted", pid=CAR, kit=e.a), kind="carousel", posted_at="2026-11-25T10:00:00")])
+    got = ask(e, K + "import kit\na = kit.kit_calendar(k)['carousel']\nideas.put_piece(k, piece='carousel', day='2026-12-18')\n"
+                     "out = [a, [[x['id'], x['date'], x['stage']] for x in ideas.calendar_state()['posts']], kit.kit_calendar(k)['carousel']['id']]", e.a)
+    case("the first was posted from the old queue: the post kit's button puts the new one on as Ready, and the old one stays Posted on its own day",
+         got == [None, [["q:" + CAR, "2026-11-25", "posted"], ["c1", "2026-12-18", "ready"]], "c1"], got)
+    # a queue piece marked posted along with its calendar post, then another carousel saved: still the one post
+    ask(e, K + "ideas.set_posted('c1')\nout = 1", e.a)
+    slides(e.a, ("d1", "2026-11-20T10:00:00"), ("d2", "2026-12-06T10:00:00"), ("d3", "2026-12-20T10:00:00"))
+    got = ask(e, K + "out = [[x['id'], x['stage']] for x in ideas.calendar_state()['posts']]", e.a)
+    case("...and marked posted, it stays the one posted post when a third is saved", got == [["q:" + CAR, "posted"], ["c1", "posted"]], got)
+
     e = fresh(work, "ideacar")
     set_queue(e, [])
     slides(e.a, ("d5", "2026-12-06T10:00:00"))

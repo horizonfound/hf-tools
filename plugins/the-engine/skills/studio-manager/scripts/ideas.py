@@ -50,8 +50,7 @@ Records (<kit> a shoot's folder in Your Content; <studio> is STUDIO_HOME, ~/.stu
                                posting calendar's own posts. A post of the posting queue (a reel or carousel that is
                                ready to post) is shown on the calendar by its own date from posting.json; moving one
                                there moves its date in the queue, so the calendar and the grid are one plan.
-                               "off": posts taken off it (ideas.py off), each as it was with off_at; a post put on for
-                               a carousel of the post kit says which design in "of".
+                               "off": posts taken off it (ideas.py off), each as it was with off_at.
   Every record is written whole, under a lock (arrange.locked), with the version before kept.
 """
 import argparse
@@ -1646,15 +1645,6 @@ def _piece_post(c, kit, qs, cache, pq, p):
         title = _single_name(kit, "talk", c["talk"]) or _talk_name(kit, c["talk"]) or "Talking reel"
         thumb = _talk_thumb(kit, c["talk"])     # round 30: the start of its video
         g, kind, short = "reel", "talk", "Reel · talking"
-    elif c.get("piece") == "carousel" and isinstance(c.get("of"), str) and c["of"] != carousel_design(kit) and design_there(kit, c["of"]):
-        # ours (v39 fix): put on for an earlier carousel of this post kit: still that one, not the newer slides
-        q = None
-        saved = design_saved(kit, c["of"])
-        stage = "posted" if c.get("posted_at") else "ready" if saved else "draft"
-        words = {"posted": "Posted", "ready": "Ready", "draft": "Draft"}[stage]
-        title = _design_name(kit, c["of"]) or "Carousel"
-        thumb = _design_thumb(kit, c["of"])
-        g, kind, short = "carousel", "carousel", "Carousel"
     elif c.get("piece") == "carousel":
         try:
             import kit as kit_mod
@@ -1681,7 +1671,7 @@ def _piece_post(c, kit, qs, cache, pq, p):
     return {"id": c["id"], "kit": kit.name, "shoot": name, "idea": None, "date": c["date"], "title": title, "kind": kind,
             "group": g, "short": short, "feel": "", "film": False, "thumb": thumb, "stage": stage, "words": words,
             "queue": q["qid"] if q else None, "reel": c.get("reel"), "design": c.get("design"), "piece": c.get("piece"),
-            "of": c.get("of") if isinstance(c.get("of"), str) else None, "talk": c.get("talk"),
+            "talk": c.get("talk"),
             "posted_at": c.get("posted_at") or (q.get("posted_at") if q else None),
             **_remind_of(c, q),       # ours (v39 fix)
             "_qany": qa["id"] if qa is not None else None,
@@ -2121,8 +2111,6 @@ def _linked_piece(p, c):
         if isinstance(c.get("reel"), str) and c["reel"]:
             return pq.kit_piece(p, kit, "reel", version=c["reel"])
         if c.get("piece") == "carousel":
-            if isinstance(c.get("of"), str) and c["of"] != carousel_design(kit) and design_there(kit, c["of"]):
-                return None                # ours (v39 fix): an earlier carousel of the post kit, not the one it shows now
             return pq.kit_piece(p, kit, "carousel")
         return None
     try:
@@ -2627,13 +2615,16 @@ def put_piece(kit, reel=None, piece=None, day=None, design=None, talk=None):
     p = piece_on_calendar(kit, reel=reel, what=piece, design=design, stories=piece == "stories", talk=talk)
     if p is not None:
         return p, None
+    if reel is None and design is None and talk is None:
+        # ours (v39 fix): the post kit's carousel goes on as the design its slides were saved from, the way Save slides puts
+        # it on: it stays that carousel when another is saved, and one posted from the queue weeks ago never marks it posted
+        of = carousel_design(kit)
+        if of and design_there(kit, of):
+            design, piece = of, "design"
     with arrange.locked(home_lock()):
         cal = load_cal()
         # ours (v39 fix): looked for again now that nobody else can add it, so two presses at once give one post
-        of = carousel_design(kit) if reel is None and design is None and talk is None else None    # ours (v39 fix)
         for y in cal["posts"]:
-            if of and y.get("piece") == "carousel" and (y.get("of") != of if y.get("of") else y.get("posted_at") and carousel_design(kit, y["posted_at"]) != of):
-                continue                  # ours (v39 fix): an earlier carousel of this shoot
             if (not y.get("idea") and isinstance(y.get("kit"), str) and re.split(r"[\\/]", y["kit"].rstrip("\\/"))[-1] == kit.name
                     and piece_key(y.get("reel"), y.get("piece"), y.get("design"), talk=y.get("talk"))
                     == piece_key(reel, piece, design, talk=talk)):
@@ -2648,8 +2639,6 @@ def put_piece(kit, reel=None, piece=None, day=None, design=None, talk=None):
             c["talk"] = talk
         else:
             c["piece"] = "carousel"
-            if of:
-                c["of"] = of              # ours (v39 fix): which carousel of the shoot this is
         cal["posts"].append(c)
         save_cal(cal)
         # the day this piece (or this post kit) was started for has been used: forgotten
@@ -2831,8 +2820,7 @@ def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, tal
         kit_car = p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel"))      # ours (v39 fix)
         if plain and (kit_car or p.get("piece") == "design"):
             return p          # the kit page's carousel is the one it shows: a carousel design of this kit put on counts
-        if design and not stories and kit_car and design == (
-                p.get("of") or carousel_design(kit, (p.get("posted_at") or p["date"]) if p["stage"] == "posted" else None)):
+        if design and not stories and kit_car and design == carousel_design(kit, (p.get("posted_at") or p["date"]) if p["stage"] == "posted" else None):
             return p          # ...and the other way round: never the kit's carousel twice
     return None
 
@@ -4062,7 +4050,7 @@ def open_address(kit, idea):
 def open_post(kit, post):
     """Dec 3: where a post that isn't an idea opens: its real page. A reel (a post kit's own, put on the calendar from
     the kit, or a queue post's): its reel page, on that reel. A carousel: the carousel designer. None: the calendar."""
-    reel, carousel, of = None, False, None
+    reel, carousel = None, False
     if post.startswith("q:"):
         try:
             import posting_queue as pq
@@ -4079,8 +4067,6 @@ def open_post(kit, post):
         if c is None:
             return None
         reel, carousel = c.get("reel"), c.get("piece") == "carousel"
-        if carousel and isinstance(c.get("of"), str) and design_there(kit, c["of"]):
-            of = c["of"]                                  # ours (v39 fix): the carousel it was put on for
         if c.get("design") and c.get("piece") in ("design", "stories"):      # round 2: a single post's design
             return f"/design.html?kit={quote(kit.name)}" + ("&kind=stories" if c["piece"] == "stories" else "") + f"&design={quote(c['design'])}"
         if c.get("talk"):                                                     # round 2: a single post's talking reel
@@ -4102,7 +4088,7 @@ def open_post(kit, post):
             return reel_page.post_address(kit.name, kind, reel)
         return reel_page.kind_address(kit.name, kind)
     if carousel:
-        return f"/design.html?kit={quote(kit.name)}" + (f"&design={quote(of)}" if of else "")
+        return f"/design.html?kit={quote(kit.name)}"
     return f"/content/{quote(kit.name)}/Post%20kit.html"
 
 
