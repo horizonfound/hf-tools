@@ -77,7 +77,11 @@ def tree(folder):
             out[(rp / d).relative_to(folder).as_posix() + "/"] = "dir"
         for f in files:
             p = rp / f
-            out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            try:
+                out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except FileNotFoundError:
+                if not f.startswith("."):       # a hidden scratch file put in its place while we looked is not a file that was there
+                    raise
     return out
 
 
