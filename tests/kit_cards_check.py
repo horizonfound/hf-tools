@@ -743,6 +743,12 @@ def check_browser(c, s):
                 c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 20)
     case("in a browser: the reel photos load (their small copies made in the background when missing)", loaded and c.count("[data-piece=reel] .strip img") == 7,
          c.js("Array.from(document.querySelectorAll('[data-piece=reel] .strip img')).map(function(i){return i.naturalWidth})"))
+    for what in ("Array.from(document.querySelectorAll('[data-piece=carousel] .strip img, [data-piece=stories] .strip img')).every(function(i){return i.complete && i.naturalWidth > 0})",
+                 "document.fonts.status === 'loaded'"):           # a slow Mac may have just reloaded the page (Dec 7)
+        try:
+            c.wait_for(what, 60)
+        except chrome_drive.Timeout:
+            pass
     case("in a browser: the carousel and stories pictures load", c.js("Array.from(document.querySelectorAll('[data-piece=carousel] .strip img, [data-piece=stories] .strip img')).every(function(i){return i.complete && i.naturalWidth > 0})") is True)
     case("in a browser: the page's font is the plugin's own DM Sans and it loaded (no Fraunces declared)",
          c.js("(function(){var f=Array.from(document.fonts);return f.some(function(x){return x.family.replace(/[\"']/g,'')=='Assistant Sans'&&x.weight=='400'&&x.status=='loaded'})"

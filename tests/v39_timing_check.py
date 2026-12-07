@@ -371,6 +371,8 @@ def with_video(kit, before):
     at = []
     for p in j["pieces"]:                                   # just after each cut, and just before the next
         at += [(p["start"] + 0.02, p["n"]), (p["start"] + p["dur"] - 0.05, p["n"])]
+    end = j["pieces"][-1]
+    at[-1] = (end["start"] + end["dur"] - 0.15, end["n"])   # an older macOS gives no still from a video's last two frames
     into = work / "stills"
     into.mkdir()
     got = video.stills(tests / made[0], [t for t, _ in at], into, name="look", edge=320)

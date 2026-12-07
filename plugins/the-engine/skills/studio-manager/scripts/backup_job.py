@@ -307,13 +307,21 @@ def left_alone(rec):
         studio, bname, shoots, aside, unsorted = facts_of(p)
     whole = False
     if studio is not None and (studio / "settled.json").exists():
-        try:    # read only: a look at the record must never change a backup's own records
-            m = json.loads((studio / "manifest.json").read_text(encoding="utf-8"))
-            files = m.get("files") or {}
-            whole = (bool(m.get("finished")) and not m.get("problems") and not m.get("sample") and bool(files)
-                     and all((v.get("dest") or {}).get("ok") for v in files.values()))
-        except (OSError, ValueError, AttributeError):
-            whole = False
+        for look in range(12):  # read only: a look at the record must never change a backup's own records
+            try:
+                m = json.loads((studio / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                # on a PC the list can't be read for the instant a second copy puts its newer one in place (GitHub's
+                # Windows machine, Dec 7: a finished backup was called stopped, and kept so): look again for a second
+                time.sleep(0.1)
+                continue
+            try:
+                files = m.get("files") or {}
+                whole = (bool(m.get("finished")) and not m.get("problems") and not m.get("sample") and bool(files)
+                         and all((v.get("dest") or {}).get("ok") for v in files.values()))
+            except AttributeError:
+                whole = False
+            break
     if not whole:
         rec.update({"state": "problem", "line": OUR_WORDS["died"], "finished": now()})
         return rec, True
