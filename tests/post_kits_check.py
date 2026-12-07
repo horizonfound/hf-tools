@@ -635,9 +635,11 @@ def check_page(c, w):
     c.wait_for("document.querySelectorAll('#vIms img').length > 0 || !!document.querySelector('#vIms .plus')", 10)
     case("Your library, then Single posts, as two cards before the kits (v36)", c.js("(() => { const v = document.getElementById('vault').getBoundingClientRect(), s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return v.bottom <= s.top && s.bottom <= g.top; })()")
          and c.text("#vault b") == "Your library" and c.text("#single b") == "Single posts")
+    # (v39: the Single posts row has one more line, Not sure what to post? Get ideas, so it may be a little taller)
     case("the rows are cream, not black, and match", c.js("getComputedStyle(document.getElementById('vault')).backgroundColor") == "rgb(245, 243, 239)"
          and c.js("getComputedStyle(document.getElementById('single')).backgroundColor") == "rgb(245, 243, 239)"
-         and c.js("document.getElementById('vault').getBoundingClientRect().height") == c.js("document.getElementById('single').getBoundingClientRect().height"),
+         and 0 <= c.js("document.getElementById('single').getBoundingClientRect().height") - c.js("document.getElementById('vault').getBoundingClientRect().height") <= 20
+         and c.js("document.getElementById('spIdeas').getAttribute('href')") == "/single-ideas",
          (c.js("document.getElementById('vault').getBoundingClientRect().height"), c.js("document.getElementById('single').getBoundingClientRect().height")))
     case("the library's line is hers (v36), with its count", re.match(r"Every photo and clip from every shoot, plus anything you add · \d+ photos?$", c.text("#vSmall")), c.text("#vSmall"))
     case("the two buttons are the same size and line up: Open my library, + New single post (v36)",

@@ -797,10 +797,10 @@ def check_v27_page(case, work):
     case("v27 page: every tray tile is built by one function, with her small button (her tooltip, its name for a screen reader with the number)",
          "function tile(p){" in edit and "D.S.photos.forEach(function(p){ frag.appendChild(tile(p)); });" in edit and "D.tile = tile;" in edit
          and "big.title = WORDS.bigger; big.setAttribute('aria-label', WORDS.biggerN(p.n));" in edit)
-    case("v27 page: a single click on a tile puts the photo in after 230 ms (hers), a double-click or the button shows it big and cancels that wait; Return on a tile puts it in at once",
+    case("v27 page: a single click on a tile puts the photo in after 230 ms (hers), a double-click or the button shows it big and cancels that wait; Return on a tile puts it in at once (v39: a tap or Return on one already in takes it out)",
          "var CLICK_WAIT = 230, clickT = null;" in edit and "click: function(){ clickLater(n); }" in edit and "function seeBig(n){ clearTimeout(clickT); clickT = null; if (D.big) D.big.open(n); }" in edit
          and "thumbs.addEventListener('dblclick'" in edit and "if (e.target.closest && e.target.closest('.see')) return;" in edit
-         and "if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('th')) { e.preventDefault(); clickPhoto(Number(t.dataset.n)); return; }" in edit)
+         and "if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('th')) { e.preventDefault(); tapPhoto(Number(t.dataset.n)); return; }" in edit)
     case("v27 page: the view part is the last script on the page, its styles in the parts' CSS, its window one of the page's sheets",
          names_[-1] == "DESIGN_VIEW_JS" and "#view-img{" in design_page.PART_CSS and ".th .see{" in design_page.PART_CSS and "D.modals.make('view')" in view)
     case("v27 page: the picture is the Assistant's made copy by number (never a path, nothing new fetched), Use is the tray's own click, and the arrow keys step round the tray's order",
@@ -1299,7 +1299,7 @@ def check_fill_commands(case, work, env, kit, kit_name, run, A, get_json, P, KQ,
          rc == 0 and "THEIR NOTE (their words; follow it): Open on the dunes, end on the two of them." in txt and f"DESIGN: \"Dune day carousel 1\"  (--design {A})  3 slides" in txt
          and "FRAMES: 4 (3 empty)" in txt and re.search(r"\n\s+1\s+slide 1\s+.*has photo 1", txt) and re.search(r"\n\s+2\s+slide 2\s+wants a wide photo", txt)
          and re.search(r"\n\s+3\s+slides 2 to 3\s+wants a wide photo", txt) and re.search(r"\n\s+4\s+slide 3\s+wants a wide photo", txt)
-         and "WORDS: 1 text box on these slides" in txt and f"THEN: design.py fill \"{kit_name}\" --photos N,N,N --design {A}" in txt, txt[-900:])
+         and "WORDS: 1 text box on these slides" in txt and f"THEN, to fill its own frames: design.py fill \"{kit_name}\" --photos N,N,N --design {A}" in txt, txt[-900:])
     case("v27 fill: ... and the note never names a story, nor the command a path", "stor" not in txt.lower() and no_path(txt, work)[0], txt[-300:])
     rc, txt = run(env, "design.py", "story-note", kit_name)
     case("v27 fill: story-note is still the stories' spelling (it reads the stories, not the carousel)", rc == 0 and "SET:" in txt and "stories" in txt and "Dune day carousel" not in txt, txt[-300:])
@@ -1337,13 +1337,15 @@ def check_fill_commands(case, work, env, kit, kit_name, run, A, get_json, P, KQ,
          rc == 0 and B and f"--design {B}" in txt and "FRAMES: none yet. fill makes one slide for each photo you pick" in txt and "This shoot has 2 designs." in txt, txt[-500:])
     rc, txt = run(env, "design.py", "fill", kit_name, "--photos", "3,1", "--design", B)
     db = disk(B)
-    case("v27 fill: on a design with nothing on it the pick becomes one slide for each photo, each filling its slide",
-         rc == 0 and db["state"]["slides"] == 2 and [(b["n"], b["x"], b["w"], b["h"]) for b in db["state"]["blocks"]] == [(3, 0, W, H), (1, W, W, H)], (rc, txt[-200:]))
-    code, out = J(post(P, "/design-new", {"kit": kit_name, "token": "v27newdes0002", "stamp": get_json(P, f"/design-state?kit={KQ}")[1]["stamp"], "state": {"slides": 10, "bg": "#ffffff", "blocks": []}}))
+    # v39 (Nicole: "there's nothing exciting about any of these carousels"): laid out with the designer's layouts
+    case("v27 fill: on a design with nothing on it the pick is laid out (v39): every photo once, in order, inside its slides",
+         rc == 0 and [b["n"] for b in db["state"]["blocks"] if b.get("type") != "text"] == [3, 1] and 1 <= db["state"]["slides"] <= 2 and "with the designer's layouts" in txt
+         and all(b["x"] < db["state"]["slides"] * W for b in db["state"]["blocks"]), (rc, txt[-200:]))
+    code, out = J(post(P, "/design-new", {"kit": kit_name, "token": "v27newdes0002", "stamp": get_json(P, f"/design-state?kit={KQ}")[1]["stamp"], "state": {"slides": 20, "bg": "#ffffff", "blocks": []}}))
     C = out.get("design", {}).get("id")
     rc, txt = run(env, "design.py", "fill", kit_name, "--photos", ",".join(str(i) for i in range(1, 15)), "--design", C)
-    case("v27 fill: ten blank slides and fourteen photos: past 20 slides is refused (a carousel holds 20), nothing written",
-         rc != 0 and "STOP: a carousel holds up to 20 slides, and this one has 10" in txt and disk(C)["state"]["blocks"] == [], txt[-200:])
+    case("v27 fill: twenty blank slides and fourteen photos: past 20 slides is refused (a carousel holds 20), nothing written",
+         rc != 0 and "STOP: a carousel holds up to 20 slides, and these layouts need" in txt and "after its 20" in txt and disk(C)["state"]["blocks"] == [], txt[-200:])
     code, out = J(post(P, "/design-asked", {"kit": kit_name, "kind": "carousel", "design": A}))
     rc, txt = run(env, "design.py", "note", kit_name)
     case("v27 fill: Copy pressed on the older design: note now takes that one", rc == 0 and f"--design {A}" in txt, txt[-300:])
@@ -1514,14 +1516,14 @@ def check_v27_browser(case, work, port, make_kit, Server, post, get_json, run):
             c.wait_for(f"Designer.st.blocks.filter(function(b){{ return b.type !== 'text'; }})[1].n === {free[0]}", 8)
             case("v27 browser: the open page takes the pick by itself: the two frames show the photos and the page says so",
                  [b.get("n") for b in frames(st())][1:3] == free and c.text("#ask-said") == "The Assistant’s pick is in your slides.", (frames(st())[1:3], c.text("#ask-said")))
-            # ---- the path at the top (B21): in sight, the pills gone, the kit step a link, the page one bar ----
-            crumbs = Jx("(function(){ var n = document.querySelector('.bar .crumbs'); if (!n) return null; var r = n.getBoundingClientRect(); "
-                        "return {steps: Array.from(n.children).filter(function(e){ return !e.classList.contains('sep'); }).map(function(e){ return [e.tagName, e.textContent, e.getAttribute('href'), e.getAttribute('aria-current')]; }), "
-                        "shown: getComputedStyle(n).display !== 'none' && r.height > 0, top: r.top, bars: document.querySelectorAll('.bar').length, "
-                        "home: getComputedStyle(document.querySelector('.bar .homelink')).display, kit: getComputedStyle(document.getElementById('kitlink')).display, hover: getComputedStyle(n.querySelector('a')).borderRadius}; })()")
-            case("v27 browser: her path at the top of the carousel page: Home › Beach post kit › Carousel, in sight at the top, Home and the post kit links, both Back pills really gone, one bar",
-                 crumbs and crumbs["steps"] == [["A", "Home", "/home", None], ["A", "Beach post kit", "/content/2026-11-01%20Beach/Post%20kit.html", None], ["SPAN", "Carousel", None, "page"]]
-                 and crumbs["shown"] and 0 <= crumbs["top"] < 60 and crumbs["bars"] == 1 and crumbs["home"] == "none" and crumbs["kit"] == "none" and crumbs["hover"] == "999px", crumbs)
+            # ---- the way back at the top (B21; v39: her one top bar, and the shoot row under it) ----
+            nv = Jx("(function(){ var t = document.querySelector('.nv'), r = t ? t.getBoundingClientRect() : {}; var L = function(q){ return Array.from(document.querySelectorAll(q)).map(function(a){ return [a.textContent, a.getAttribute('href'), a.className]; }); }; "
+                    "return {top: r.top, h: r.height, links: L('.nv-links a'), shoot: L('.nv-shoot a'), name: (document.querySelector('.nv-sn') || {}).textContent, "
+                    "old: Array.from(document.querySelectorAll('.bar')).map(function(b){ return getComputedStyle(b).display; })}; })()")
+            case("v27 browser: the top of the carousel page (v39): her top bar with Post kits underlined, the shoot row with Carousel underlined, in sight at the top, the old bar hidden",
+                 nv and 0 <= nv["top"] < 60 and nv["h"] > 20 and [x[0] for x in nv["links"]] == ["Home", "Post kits", "Single posts", "Calendar", "Grid", "Library"]
+                 and [x[0] for x in nv["links"] if x[2] == "on"] == ["Post kits"] and [x[0] for x in nv["shoot"]] == ["Post kit", "Ideas", "Reels", "Carousel", "Stories"]
+                 and [x[0] for x in nv["shoot"] if x[2] == "on"] == ["Carousel"] and nv["shoot"][0][1] == "/content/2026-11-01%20Beach/Post%20kit.html" and nv["name"] == "BEACH" and nv["old"] == ["none"], nv)
             # ---- Open folder on the carousel page (B15), through the real route, Finder never opened ----
             c.click("#open-carousel")
             c.wait_for("document.getElementById('open-line').textContent !== ''", 5)

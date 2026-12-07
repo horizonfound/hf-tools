@@ -3766,7 +3766,7 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES, layouts=None):
             fresh = not st["blocks"] and st["slides"] <= 1
             start = 0 if (fresh or frames) else st["slides"]
             if frames:
-                st["blocks"] = kept              # --replace: the photo frames give way to the layouts; words are never touched
+                st["blocks"] = list(kept)        # --replace: the photo frames give way to the layouts; words are never touched
             if start + new["slides"] > k["slides"][1]:
                 holder = "a set holds" if kind == STORIES else "a carousel holds"
                 return "problem", (f"{holder} up to {k['slides'][1]} {units}, and these layouts need {new['slides']}"

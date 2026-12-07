@@ -957,7 +957,7 @@ def check_home_page(c, w):
     time.sleep(0.3)
     j = json.loads((w.home / "journey.json").read_text(encoding="utf-8"))
     case("... and the press is recorded as a backup press", j["clicks"][-1]["item"] == "backup", j["clicks"][-1])
-    c.click(".homelink")
+    c.click(".nv-links a[href='/home']")  # v39: one top bar
     c.wait_for("location.pathname === '/home'", 10)
     c.click("#kitsTile")
     c.wait_for("location.pathname === '/make-posts'", 10)
@@ -1128,8 +1128,8 @@ def check_phone_pages(c, w, long_name):
                 c.js("document.getElementById('whatBtn').click()")
                 case("phone width: the What's a post kit? box, opened, fits the screen", c.js("(r => r.left >= 0 && r.right <= window.innerWidth && r.height > 40)(document.getElementById('what').getBoundingClientRect())"),
                      c.js("[document.getElementById('what').getBoundingClientRect().right, window.innerWidth]"))
-            if path == "/backups":            # her v35: "← Home", a plain link, at every width
-                case("phone width: /backups: the way home reads Home", "Home" in c.text(".homelink"))
+            if path == "/backups":            # v39: one top bar, at every width
+                case("phone width: /backups: the way home reads Home", c.text(".nv-links a[href='/home']") == "Home" and c.js("document.querySelector(\".nv-links a[href='/home']\").getBoundingClientRect().width > 10"))
         c.phone(width=336, height=700)
         for path, ready in (("/home", "document.querySelectorAll('#s1, #s2, #s3, #s4').length == 4"), ("/backups", "document.querySelectorAll('#list .srow').length > 0"),
                             ("/make-posts", "document.querySelectorAll('#grid .kit').length > 0")):

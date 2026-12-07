@@ -1750,7 +1750,7 @@ def _calendar_bar():
         if 0 <= d <= 13 and x.get("stage") != "posted":
             soon.append((d, x))
     soon.sort(key=lambda z: (z[0], z[1].get("id", "")))
-    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/")][:3]
+    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/") and ".." not in x["thumb"].split("/")][:3]     # ours (v39 fix), as grid_now
     fan = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in pics)
     if soon:
         d, nx = soon[0]
