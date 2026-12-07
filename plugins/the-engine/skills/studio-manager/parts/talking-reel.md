@@ -218,8 +218,7 @@ Picking the right photo for each line is not enough: a reel that flips between f
 10. **Split a sentence when the picture should change mid-sentence** ("We put them in the water" / "and it was just a really great day"):
     stretches can start and end on any kept word.
 
-There is no command for the face moves yet: until one is added, the practice copy writes them with `talking_rec.change` (rec["zooms"]
-[{"a", "b", "kind": "punch" | "zoom", "amount"?, "pace"?}], checked by `_f_zooms`). Then one line to them on the shape you gave it.
+The face moves (8 and 9) are theirs to press on the page (rule 3 above): never write one into the record. Then one line to them on the shape you gave it.
 
 ## Make it in CapCut, and afterwards
 

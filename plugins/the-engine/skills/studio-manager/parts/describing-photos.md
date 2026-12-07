@@ -29,6 +29,8 @@ One UTF-8 file, then `python3 <scripts>/photo_words.py notes "<kit>" --file <tha
 
 `python3 <scripts>/library_page.py shoots` prints every shoot's notes for the whole library (photo count, lines, paragraph, best frames as `p12`), and "NO NOTES YET" with what to run.
 
+**Looking uses their plan.** For a library pick or single post ideas, look at no more than ONE shoot with no notes per request (the one that fits their words best; none does: the newest), and judge the rest from `find` and the shortlist sheet. **More than about 300 photos in it: say the number and ask before you start.** Never the whole library at once.
+
 ## What a line may say
 
 Who is in it in plain terms (a mom, two kids, a couple, a bride, a baby, her little one), what they are doing (laughing, a kiss, walking away), the setting and the colours (at the water, a green backdrop, golden light). Write what search would be asked for. **Never a person's name unless the photographer said it** or it is the shoot's own name; never guess who someone is, their age, their gender ("her little one", never "her son") or how they are related beyond what is plain to see. Nothing unkind about anyone's looks. The same for a shoot's paragraph.

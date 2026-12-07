@@ -6,9 +6,9 @@ On a Windows PC, a reminder is a calendar file they add themselves: read `parts/
 
 ## Posting-day reminders: on their calendar
 
-On the day a post is due, their phone can tell them. Each reminded post is one short event on their calendar on its posting day, at the time they chose for that post, with an alert; its title is "Post your <shoot> <kind> today" and its notes hold only the cover to choose (a reel's "tap Edit cover" line, or a carousel's "isn't slide 1" line) when there is one. No caption and no hook go in. A reminder made by an older version had its caption in its notes: the first time the reminders are brought up to date after the update, its notes are written again without it (the day, the time and the title stay as they were). If they ask where the caption went, say that: the Assistant no longer keeps captions, and the words they wrote are still in the post kit's older records, unread. Two reels of one shoot each have their own reminder, on their own days; both titles read "Post your <shoot> reel today". Every calendar post can have one (a post with no queue piece keeps it in `calendar.json`, sent as `cal:<post id>`). Nothing posts: it is a reminder to post it themselves.
+On the day a post is due, their phone can tell them. Each reminded post is one short event on their calendar on its posting day, at the time they chose for that post, with an alert; its title is "Post your <shoot> <kind> today" and its notes hold only the cover to choose (a reel's "tap Edit cover" line, or a carousel's "isn't slide 1" line) when there is one. No caption and no hook go in. If they ask where an older reminder's caption went: the Assistant no longer keeps captions, so its notes were written again without it. Two reels of one shoot each have their own reminder, on their own days; both titles read "Post your <shoot> reel today". Every calendar post can have one (a post with no queue piece keeps it in `calendar.json`, sent as `cal:<post id>`). Nothing posts: it is a reminder to post it themselves.
 
-These sit on their calendar. The chat never opens with what is due to post (SKILL.md, "First thing, every time"): today's post, or one that missed its day, shows on home's Your grid card and at the top of the calendar. When they ask ("what do I post today?", "how much content do I have?"), answer as `parts/posting-queue.md` says.
+These sit on their calendar. The chat never opens with what is due to post (SKILL.md, "First thing, every time"): home's Your grid card shows the next post, and a post whose day went by is asked about on Your grid, under How your grid looks. When they ask ("what do I post today?", "how much content do I have?"), answer as `parts/posting-queue.md` says.
 
 **Offered, never assumed.** No post has a reminder until they ask for one on that post. Never turn one on for them, never suggest a time as if it were set, and never copy one post's time to another: each post gets its own.
 
@@ -33,7 +33,7 @@ Don't say a reminder is set until `reminders.py status` says so.
 
 ### "Reminders not updated" and "I couldn't update your calendar just now"
 
-A command may end with a line in brackets, `(reminders not updated: ...)`, or the page may say "I couldn't update your calendar just now." with **Try again**. What it means: the calendar and its days are saved and right (the day, ready or posted all happened); only the calendar is behind. Nothing is lost and nothing is doubled.
+A command may end with a line in brackets, `(reminders not updated: ...)`, or Selected post on Your grid may say "I couldn't update your calendar just now." with **Try again**. What it means: the calendar and its days are saved and right (the day, ready or posted all happened); only the calendar is behind. Nothing is lost and nothing is doubled.
 
 1. Don't run the command again. It worked.
 2. `python3 <scripts>/reminders.py status` to see which posts are behind.
