@@ -1162,7 +1162,8 @@ def carousel_shown(kit, rec=None):
     A new order from the picker or from kit.py build sets carousel_set back to plain (_finish_move), which
     puts the plain slides back as the ones shown and touches no laid-out file.
     {"kind": "laid-out" | "listing", "files": [paths], "base": the set's name or "", "others": how many other
-     pictures are in the folder, "laid_out": how many laid-out slides are in the folder and not shown}"""
+     pictures are in the folder, "laid_out": how many laid-out slides are in the folder and not shown; and for a
+     laid-out set "design": the id of the design its slides were saved from (or None)}"""
     rec = rec if rec is not None else load_rec(kit)
     car = kit / "Carousel"
     have = _names(car)
@@ -1178,7 +1179,8 @@ def carousel_shown(kit, rec=None):
         fetched = str(((rec.get("canva") or {}).get("fetched") or {}).get("Carousel") or "")
         if all(n in have for n in mine) and not (fetched and fetched > str(cs.get("shown") or cs.get("saved") or "")):
             return {"kind": "laid-out", "files": [car / have[n] for n in mine], "base": str(cs.get("base") or ""),
-                    "others": len([n for n in listed if _nf(n) not in set(mine)]), "laid_out": 0}
+                    "others": len([n for n in listed if _nf(n) not in set(mine)]), "laid_out": 0,
+                    "design": cs["design"] if isinstance(cs.get("design"), str) else None}      # ours (v39 fix)
     plain = [n for n in listed if _nf(n) not in in_sets]
     return {"kind": "listing", "files": [car / n for n in plain], "base": "", "others": 0, "laid_out": len(listed) - len(plain)}
 
@@ -2749,6 +2751,11 @@ def kit_calendar(kit):
             out["designs"][p["design"]] = p
         if p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel")):      # ours (v39 fix)
             out["carousel"] = p
+    try:      # ours (v39 fix): with slides saved, the very post the day pop-up goes by (an idea's carousel, a saved design)
+        if carousel_shown(kit)["files"]:
+            out["carousel"] = ideas.piece_on_calendar(kit, what="carousel", st=st)
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
     return out
 
 

@@ -62,7 +62,7 @@ Ideas they didn't pick stay saved in their post kit and on the shoot's ideas pag
 
 ## "Make drafts of my <shoot> ideas" (when they ask for them all at once)
 
-1. `python3 <scripts>/ideas.py drafts "<kit>"`: the calendar's posts from this kit with no draft yet, each with its kind, feeling and example photos.
+1. `python3 <scripts>/ideas.py drafts "<kit>"`: the calendar's posts from this kit with no draft yet, each with its kind, feeling and example photos. If it says none of the ideas are on the calendar yet (or there are no ideas), say that in a line and stop: they tick the ones they love in the post kit and press Put them on my calendar. Place nothing unasked.
 2. **Drafts must be good enough to keep** (nobody wants anything made in bulk if it's all basic). By kind:
    - **Behind the scenes and B-roll:** no footage look (that comes when they open that reel and ask). The draft is made with its photos (B-roll: none) and none of the shoot's clips, and waits at "Draft · add your video"; the reel page's own "Look through my footage" line is how they ask. `--moments-file` only after they have asked.
    - **Carousel and stories:** designed the `../../shared/carousels.md` way, wide photos in wide frames, given to `draft` as a UTF-8 file, `--design <file>` (always a file: PowerShell strips a pasted list's quotes). An idea written with its `design` needs none; `draft` refuses one with neither.

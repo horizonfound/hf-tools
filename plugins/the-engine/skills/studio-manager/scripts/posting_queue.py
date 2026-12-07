@@ -540,6 +540,33 @@ def find(p, text, statuses=None):
     sys.exit(f"STOP: \"{text}\" could mean more than one: {names}. Say which.")
 
 
+def meant_on_calendar(x, text, cmd):
+    """ours (v39 fix) "I posted the beach reel", when the words found a queue piece that was never made (or is still being
+    finished) while a post of that shoot and that kind is on the calendar on its own: the one on the calendar is
+    meant, and marking the piece would record a post that never was. The line that says so, or "". The piece's own
+    id still means the piece. Reads only, takes no lock."""
+    if x.get("status") not in ("red", "yellow") or str(text).strip().lower() == x["id"]:
+        return ""
+    role = kit_role(x)
+    groups = {"reel": ("reel", "trend"), "carousel": ("carousel",)}.get(role)
+    if not groups:
+        return ""
+    try:
+        import ideas
+        mine = {c["id"]: c for c in ideas.load_cal()["posts"]}
+        if any(ideas._linked_piece({"pieces": [x]}, c) is x for c in mine.values()):
+            return ""
+        on = [y for y in ideas.calendar_state()["posts"] if y["id"] in mine and y["stage"] != "posted" and y["group"] in groups
+              and _nfc(y["kit"]) == _nfc(kit_folder(x))]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+    if not on:
+        return ""
+    return (f"STOP: the {piece_name(x)} in the queue isn't the one on the calendar: " + ", ".join(f"{y['id']} {y['short']}: {y['title']} ({y['date']}, {y['words']})" for y in on)
+            + ". " + ("For one of those: ideas.py posted <its id>." if cmd == "posted" else "One of those is ready by itself once it's made; its day: ideas.py move <its id> --to <YYYY-MM-DD>.")
+            + f" The queue's own: posting_queue.py {cmd} \"{x['id']}\". Nothing changed.")
+
+
 def reel_pieces_by_words(p, text):
     """(the kits' reel pieces a few words of a shoot's name fit, the folder names of the kits they are from)."""
     t = str(text).strip().lower()
@@ -1025,8 +1052,20 @@ def cal_ready(p):
         return 0
 
 
+def cal_away():
+    """ours (v39 fix) The line for the calendar's posts whose drive isn't plugged in ("" when there are none)."""
+    try:
+        import ideas
+        n = ideas.away_count()
+        return ideas.away_words(n) if n else ""
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
 def tank_words(p, have=None):
     weeks, n = have or tank(p)     # ours (v39 fix): have, tank(p) when the caller has just asked it (it reads every shoot on the calendar)
+    if n == 0 and cal_away():      # ours (v39 fix): their drive is out, so "nothing ready" isn't known
+        return cal_away()
     if n == 0:
         return "Nothing ready to post yet."
     if weeks is None:
@@ -1065,7 +1104,7 @@ def reminders(p, mark=False):
     weeks, n = tank(p)
     # Running low is a nudge for someone who has posts going. Someone who has never made a piece is not
     # "running low"; telling them so is a list of what's empty (seen on Dustin's Home after a first backup, Nov 5).
-    if weeks is not None and weeks <= LOW_WEEKS and rem.get("low") != t and p.get("pieces"):
+    if weeks is not None and weeks <= LOW_WEEKS and rem.get("low") != t and p.get("pieces") and not cal_away():
         if n == 0:
             lines.append("Nothing ready to post. Time to get something in the pipeline.")
         else:
@@ -1536,7 +1575,8 @@ def _cal_remind_pieces(p):
     except (Exception, SystemExit):  # noqa: BLE001
         return []
     out = []
-    for c in cal["posts"]:
+    off = [c for c in cal.get("off") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)]     # ours (v39 fix): taken off the calendar, so its event comes off too
+    for c in cal["posts"] + off:
         if not (c.get("remind_on") or c.get("event_uid")):
             continue
         try:
@@ -1549,9 +1589,9 @@ def _cal_remind_pieces(p):
         except (Exception, SystemExit):  # noqa: BLE001
             x, kind, name, kit = None, "post", "", None
         st = (x or {}).get("status")
-        on = bool(c.get("remind_on")) and not (st == "green" and x.get("remind_on") and x.get("date"))
+        on = bool(c.get("remind_on")) and not (st == "green" and x.get("remind_on") and x.get("date")) and not c.get("off_at")
         y = {"id": CAL_REMIND + c["id"], "shoot_name": name, "kind": kind,
-             "status": "posted" if c.get("posted_at") or st == "posted" else "green",
+             "status": "posted" if (c.get("posted_at") or st == "posted") and not c.get("off_at") else "green",
              "date": c.get("date"), "remind_on": on, "remind_time": c.get("remind_time")}
         if kit is None and on:                          # ours (v39 fix)
             y["away"] = True
@@ -1585,8 +1625,8 @@ def _remind_save(p):
     cal = ideas.load_cal()
     by = {x["id"][len(CAL_REMIND):]: x for x in mine}
     changed = False
-    for c in cal["posts"]:
-        y = by.get(c["id"])
+    for c in cal["posts"] + [c for c in cal.get("off") or [] if isinstance(c, dict)]:     # ours (v39 fix)
+        y = by.get(c.get("id"))
         if y is None:
             continue
         for k in ("event_uid", "event_sig", "event_cal"):
@@ -3605,6 +3645,14 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
             after.append(calendar_in_step)   # ours (v38 fix): after the queue's lock is let go
             return 0
         x = find(p, a.piece)
+        if x["status"] in ("green", "posted"):
+            # ours (v39 fix): made again (another mix, a new song): it stays ready or posted, on its day, as a shoot with
+            # several reels already did
+            if a.where and x.get("where") != a.where:
+                x["where"] = a.where
+                save(p); write_page(p)
+            say(f"{piece_name(x)}: still {'ready to post' if x['status'] == 'green' else 'posted'}.")
+            return 0
         set_status(p, x, "yellow", where=a.where)
         save(p); write_page(p)
         say(f"{piece_name(x)}: in progress. Say \"the {piece_name(x)} is ready\" when it's finished.")
@@ -3612,6 +3660,11 @@ def _command(a, p, after):  # ours (v38 fix): main's commands, run under queue_l
         return 0
     if a.cmd in ("ready", "unready", "posted", "skip"):
         x = reel_piece_for(p, a.piece, a.reel) if a.cmd == "ready" and getattr(a, "reel", None) else find(p, a.piece)
+        if a.cmd in ("ready", "posted") and not getattr(a, "reel", None):
+            stop = meant_on_calendar(x, a.piece, a.cmd)       # ours (v39 fix)
+            if stop:
+                say(stop)
+                return 1
         set_status(p, x, {"ready": "green", "unready": "yellow", "posted": "posted", "skip": "skipped"}[a.cmd])
         save(p); write_page(p)
         if a.cmd == "ready":

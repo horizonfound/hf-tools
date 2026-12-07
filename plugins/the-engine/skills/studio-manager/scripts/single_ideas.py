@@ -748,6 +748,8 @@ def main():
     except (OSError, ValueError) as e:
         say(f"STOP: couldn't read {Path(a.file).name} as JSON ({e.__class__.__name__}). Nothing was saved.")
         return 1
+    import library_page
+    library_page.ensured()          # ours (v39 fix): no library yet is made here, so a right photo number is never refused
     batch, why = check_batch(data)
     if batch is None:
         say(f"STOP: {why}. Nothing was saved.")
