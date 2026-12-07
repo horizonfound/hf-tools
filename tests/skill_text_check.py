@@ -1181,7 +1181,7 @@ def check_carousel_v27():
          "Choosing and ordering the photos is your job (rule 11); the note is theirs and outranks your taste" in flat and "the way `../../shared/carousels.md` and `curating.md` say" in flat
          and "never pretend" in flat)
     case("carousel v27: with no empty frame a laid-out design is left alone and the assistant names what to press; --replace only when they asked; the words are theirs",
-         "**With no empty frame**" in part and "one with its own layout you leave alone, adding no slides and replacing nothing" in flat and "Press Empty frame on a slide" in flat and "+ Add slides" in flat
+         "**With no empty frame**" in part and "one with its own layout you leave alone, adding no slides and replacing nothing" in flat and "press Take the photo out" in flat and "+ Add slides" in flat
          and "that is `--replace`" in flat and "`fill` changes photos only: it never adds, changes or removes a text box" in flat)
     case("carousel v27: a rerun is harmless and the design before is kept, as design.py has it",
          "the very same command again answers `SAME:`" in flat and "the design before your pick is kept beside it" in flat and "changes nothing then" in flat and "def _pick_there(" in design)

@@ -1596,10 +1596,10 @@ def server_checks(work, home, kit, env, built):
         code, body = get("/home")
         text = body.decode("utf-8", "replace")
         # (her v34, Nov 30: the "See all my post kits \u2192" button under the tiles is gone, the Post kits tile took its
-        # place; the arrow that must come through whole is the posting queue link's)
+        # place; the arrow that must come through whole is the grid link's, since her v39)
         check("it serves the home page (UTF-8; her cards, the Post kits tile, and a link's arrow as a letter of its own)",
               code == 200 and "/home-state" in text and "id='s3'" in text and "id='s4'" in text and "id='kitsTile'" in text
-              and "Open my posting queue \u2192" in text and "post kits \u2192" not in text, f"{code} {text[:200]}")
+              and "See your grid \u2192" in text and "post kits \u2192" not in text, f"{code} {text[:200]}")
         code, body = get("/home-data")
         text = body.decode("utf-8", "replace")
         check("and what the Make posts screen draws from (UTF-8, the kit's name in it)",
@@ -1609,7 +1609,8 @@ def server_checks(work, home, kit, env, built):
         check("and the Make posts screen itself, and the Back up a card screen", code == 200 and get("/backups")[0] == 200, code)
         code, body = get("/posting.html")
         text = body.decode("utf-8", "replace")
-        check("and the posting page", code == 200 and "Back to home" in text and shows(text, POSTS_SHOOT),
+        # (her v39: the posting page is Your grid now, with the one top bar; what it draws comes from its own state)
+        check("and the posting page, which is Your grid now", code == 200 and "/home" in text and "Posting calendar" in text,
               f"{code} {text[:200]}")
         code, body = get("/content/" + quote(kit.name) + "/" + quote("Post kit.html"))
         check("and the kit's page, read-only from Your Content", code == 200 and b"<html" in body[:400].lower(), f"{code} {body[:200]!r}")

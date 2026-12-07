@@ -6,4 +6,5 @@ Eleven questions, answered in their own words on the questions page (`/about-you
 
 - **"Update my answers"** (or redo, change, every year): load the address `about_you.py url` prints (it starts the page server if needed) in the pane and say it opens on everything they told you, with Change on each.
 - **Never ask these questions in the chat**, never remind them, and never nudge them to finish. No answers yet: make things as usual.
+- **They tell you about themselves here instead:** nothing said in the chat is kept for next time. Use it now, and offer the questions page (the address above) so it lasts.
 - Their words are theirs: never rewrite or add to them.

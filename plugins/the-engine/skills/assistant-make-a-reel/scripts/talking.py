@@ -477,6 +477,7 @@ def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
 
 EDGE_REACH = 5.0           # a moved end sits within this of its own word (a pause brought back, a missed sound)
 EDGE_LEAST = 0.05          # and always keeps at least this much of that word
+EDGE_HAIR = 1e-6           # ours (v39 fix): a drag that stops exactly at that limit counts as inside it
 
 
 def edges(rec):
@@ -505,12 +506,12 @@ def _move_edges(res, words, eds, rec=None):
     for k in range(len(res) - 1, -1, -1):
         p, first, last = res[k], res[k]["words"][0], res[k]["words"][-1]
         a, b, to = eds.get((first, "a")), eds.get((last, "b")), p["to"]
-        if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST <= b <= words[last]["end"] + EDGE_REACH:
+        if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST - EDGE_HAIR <= b <= words[last]["end"] + EDGE_REACH:
             to = round(b, 3)
         if after is not None and to > after:
             to = round(max(after, p["to"]), 3)
-        if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST:
-            if to - round(a, 3) < 0.05:
+        if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST + EDGE_HAIR:
+            if to - round(a, 3) < 0.05 - EDGE_HAIR:
                 to = p["to"]                                # no room between its two moved ends: both go back
             else:
                 starts[k] = round(a, 3)
@@ -520,7 +521,7 @@ def _move_edges(res, words, eds, rec=None):
     for k, p in enumerate(res):
         q, lo = dict(p), out[-1]["to"] if out else 0.0
         q["from"], q["to"] = round(max(p["from"] if starts[k] is None else starts[k], lo), 3), ends[k]
-        if q["to"] - q["from"] < 0.05:
+        if q["to"] - q["from"] < 0.05 - EDGE_HAIR:
             q["from"], q["to"] = round(max(p["from"], lo), 3), p["to"]
         out.append(q)
     at = 0.0

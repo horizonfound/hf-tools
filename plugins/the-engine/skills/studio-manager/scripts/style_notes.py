@@ -34,9 +34,12 @@ def then(fmt, reel, kit=None):
         import single_posts
         if single_posts.is_standing_name(kit.name):      # ours (v39 fix): a single post is picked from the library
             fmt = "single"
+    layout = "" if fmt not in ("carousel", "stories") else (      # ours (v39 fix): the page asks about the layouts too
+        f"If their words are about the layouts, lay it out again: design.py {'story-fill' if fmt == 'stories' else 'fill'} \"<shoot>\" "
+        "--layouts <file> --design <id> --replace (the words on it and their logo stay). ")
     return (f"Now pick this one {('reel' + (' (' + reel + ')' if reel else '')) if fmt == 'reel' else 'single post' if fmt == 'single' else fmt} again, "
             f"the way \"{NEXT[fmt]}\" is picked, with their words in mind; save it the same way, and tell them in one line what changed. "
-            "From now on their words are weighed in every pick, never applied as a rule.")
+            + layout + "From now on their words are weighed in every pick, never applied as a rule.")
 NOTES = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / "style-notes.json"
 
 

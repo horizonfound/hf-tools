@@ -825,7 +825,8 @@ CAL_JS = r"""
     box.querySelectorAll('button').forEach(b => b.onclick = async () => {
       const j = await send({action: 'often', how: b.dataset.v}); if (j) { box.hidden = true; C = Object.assign(j.cal, {first: C.first, days: C.days, month: C.month}); drawAll(); toast(fmt(W.often_saved, {words: C.often.words || ''})); } });
   }
-  function drawAll(){ drawCal(); drawGrid(); making(); nudge(); didyou(); often(); $('cempty').hidden = C.posts.length > 0;
+  function drawAll(){ drawCal(); drawGrid(); making(); nudge(); didyou(); often();
+    const ce = $('cempty'), ga = $('gaway'); ce.hidden = C.posts.length > 0 && !C.away; ce.textContent = C.away || W.empty; if (ga) { ga.hidden = !C.away; ga.textContent = C.away || ''; }   // ours (v39 fix): a drive that isn't plugged in is said, never "nothing"
     if (typeof window.GRIDV_DRAW === 'function') window.GRIDV_DRAW(); }
   // Calendar | Grid: one page, two views (the Grid view is the old posting queue page's place: /calendar?view=grid)
   function showView(v){
@@ -1596,7 +1597,7 @@ def calendar_page_html(view="cal", move=None):
             "</section>"
             # Dec 3: Your grid (the calendar's Grid button), her mock-up's grid.html
             f"<section class='gp' id='gp'{'' if grid else ' hidden'}><div class='gph'><div><h2>{e(w['g_title_a'])} <span>{e(w['g_title_b'])}</span></h2>"
-            f"<p class='small'>{e(w['g_lede'])}</p><p class='lastread' id='lastread'></p></div></div>"
+            f"<p class='small'>{e(w['g_lede'])}</p><p class='lastread' id='lastread'></p><p class='small' id='gaway' hidden></p></div></div>"
             + tabs("grid") +
             f"<div class='gpb'><div class='phone'><div class='iph'><i id='prof'></i><b>{e(handle)}</b></div><div class='g3' id='g3'></div></div>"
             "<aside><div class='selp' id='selp'></div><div class='chk' id='chk'></div><div class='dyw' id='dyw' hidden></div></aside></div>"

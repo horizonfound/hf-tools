@@ -574,6 +574,9 @@ def who(name):
         import vault
         if vault.who(name) is not None:
             return name
+        import single_posts             # ours (v39 fix): so does the Single posts kit, never "Single’s reel"
+        if name == single_posts.NAME or single_posts.is_standing_name(name):
+            return name
     except Exception:  # noqa: BLE001
         pass
     first = (name.split() or [""])[0]
@@ -882,6 +885,7 @@ def facts(force_year=False, start=False):
             p = next((x for x in st["posts"] if x["id"] == a["id"]), {})
             f["posting"]["ask"] = {"id": a["id"], "who": p.get("who") or "", "kind": p.get("kindword") or "post",
                                    "date": a["when"], "thumb": a.get("thumb")}
+        f["posting"]["away"] = st.get("away")         # ours (v39 fix): their posts' drive isn't plugged in
         nx = next((x for x in st["posts"] if x["id"] == st.get("next")), None)
         if nx:
             f["posting"]["next"] = {"title": nx["title"], "date": nx["date"], "stage": nx["stage"],
@@ -1718,6 +1722,8 @@ def now_boxes(f):
         boxes.append(_now("coral", W("n4_next").format(title=nx["title"]),
                           W("n4_next_small").format(day=day, stage={"idea": "Draft", "draft": "Draft", "ready": "Ready"}.get(nx["stage"], "")),
                           img=nx.get("thumb")))
+    elif P.get("away"):
+        boxes.append(_now("", P["away"], ""))
     else:
         boxes.append(_now("", W("n4_cal_none"), W("n4_cal_none_small")))
     return boxes
@@ -1759,6 +1765,8 @@ def _calendar_bar():
         ready = sum(1 for _d, x in soon if x.get("stage") == "ready")
         chips = (f"<span><i>{len(soon)}</i> coming up</span>" + (f"<span><i>{ready}</i> ready</span>" if ready else "")
                  + f"<span>Next: <i>{e(when)}</i> · {e(nx.get('title') or '')}</span>")
+    elif st.get("away"):
+        chips = f"<span>{e(st['away'])}</span>"
     else:
         chips = "<span>Nothing planned yet</span>"
     return (f"<div class='rc pcal' id='pcal'><a class='all' href='/calendar' aria-label='Open your posting calendar'></a>"

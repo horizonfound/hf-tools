@@ -702,6 +702,8 @@ def browser(work, port=None):
             check("... and the example on the page is the new name once the report has reloaded itself", True)
 
             # (review of Dec 1) the page's own reload never shuts a box they have just opened: it waits, then happens
+            # (Dec 7: the report has only just reloaded itself, and its pictures move what is below them as they come in)
+            c.wait_for("document.readyState === 'complete' && Array.from(document.images).every(i => i.complete || i.loading === 'lazy')", 30)
             c.click("#s2")
             c.type_text("Garden two")
             c.click("article.shoot:nth-of-type(2) .go")

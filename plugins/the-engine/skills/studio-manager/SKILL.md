@@ -56,7 +56,7 @@ Your instructions come in parts, so each moment reads only what it needs (less t
 | "Edit my reel for <shoot>[, <reel>], and follow my direction" (the line under "Would you like to direct this edit?" on the reel page), "edit my reel the way I said", "follow my direction" | the reel skill's "Edit my reel" (`../assistant-make-a-reel/edit-my-reel.md`, which sends you to its Step 2 in `../assistant-make-a-reel/picking.md`) |
 | "Here's what I'd change about the photos in my <shoot> reel" ("... about my <shoot> carousel", "... stories") | `style_notes.py add "<shoot>" --format reel|carousel|stories [--reel "<reel's name>"]` (a few words find the shoot); do what it prints |
 | "Fix the timing on my reel for <shoot>" (a reel's name and ", and follow my note" may follow) | `../assistant-make-a-reel/scripts/timing_fix.py hear "<shoot>" [--reel "<reel's name>"]`; do what it prints |
-| "update my answers", "redo my questions", the home page's get-to-know-you pop-up or card | `parts/about-you.md` |
+| "update my answers", "redo my questions", "let me tell you about me", the home page's get-to-know-you pop-up or card | `parts/about-you.md` |
 | "change the carousel", "reorder the slides", "let me move those around" | `parts/carousel-picker.md` |
 | "lay out my carousel", "design my carousel", "add text to my slides" | `parts/designer.md` |
 | a line pasted from the carousel designer: "Pick my carousel photos for <shoot>" (and "..., and follow my note"). On a single post's carousel or stories designer the line is "Pick from my library: <their words>" or "Pick from my library for <the post's name>": that is the library row below, never `kit.py sheet` or `design.py fill` on the Single posts kit | `parts/designer.md`, "Laying out the slides: the designer" |

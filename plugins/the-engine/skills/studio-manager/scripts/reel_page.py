@@ -9343,7 +9343,7 @@ WATCH_JS = r"""
   var R = window.Reel, W = R.words, $ = R.$, esc = R.esc, fill = R.fill, D = R.data, KIND = R.kind, BROLL = KIND === 'broll';
   if (!$('watch')) return;
   var NAMES = {}; D.vibes.forEach(function(v){ NAMES[v] = W['vibe_' + v + '_b']; });
-  var PV = {plan: null, variation: 0, songStart: null, seen: false, t: null, playing: false, raf: 0, cur: -1, clock: null, ask: 0, lastLen: null, lastVibe: null};
+  var PV = {plan: null, variation: 0, songStart: null, startOf: '', seen: false, t: null, playing: false, raf: 0, cur: -1, clock: null, ask: 0, lastLen: null, lastVibe: null};
   var byN = {}, _save = R.save;
   function photoSrc(n){ var p = byN[n]; return p ? R.photoUrl(p, 'l') : ''; }
   function videoUrl(key){ return '/reel-video?' + R.q + '&key=' + encodeURIComponent(key); }
@@ -9366,6 +9366,9 @@ WATCH_JS = r"""
     b = document.createElement('img'); b.id = 'pvImg2'; b.alt = ''; b.hidden = true;
     var a = $('pvImg'); a.parentNode.insertBefore(b, a.nextSibling); return b;
   }
+  // ours (v39 fix): Another part of this song is a part of THAT song as it was trimmed: another song or another trim starts over
+  function songKey(){ var s = R.song(), tr = s && R.trimOf ? R.trimOf(s) : null; return (s || '') + '|' + (tr ? tr[0] + '-' + tr[1] : ''); }
+  function startNow(){ if (PV.songStart != null && PV.startOf !== songKey()) PV.songStart = null; return PV.songStart; }
   function pvSoon(){ clearTimeout(PV.t); PV.t = setTimeout(pvLoad, D.previewAfter); }
   R.pvAgain = pvSoon;   // v37: a photo moved
   R.save = function(){ _save.apply(this, arguments); pvSoon(); };      // every change on the page refreshes the preview a moment later (hers)
@@ -9380,7 +9383,7 @@ WATCH_JS = r"""
     var body = {kit: R.kit, stamp: st.stamp, picks: picks, song: R.song(), vibe: R.vibe(), variation: PV.variation};
     var extra = R.makeExtra ? R.makeExtra() : {};
     for (var k in extra) body[k] = extra[k];
-    if (PV.songStart != null) body.song_start = PV.songStart;
+    if (startNow() != null) body.song_start = PV.songStart;
     R.post('/reel-preview', R.withReel(body)).then(function(res){
       if (ask !== PV.ask) return;                        // a newer change already asked again
       var j = res.j || {};
@@ -9482,12 +9485,12 @@ WATCH_JS = r"""
   $('pvPlay').onclick = function(){ if (PV.playing) pvStop(); else pvPlay(); };
   // Undo and Redo for what you try while watching: the mix, the part of the song, the song, the pace, the style (hers)
   var PVH = {back: [], fwd: []};
-  function now(){ return {variation: PV.variation, songStart: PV.songStart, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
+  function now(){ return {variation: PV.variation, songStart: PV.songStart, startOf: PV.startOf, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
   function record(){ PVH.back.push(now()); if (PVH.back.length > D.pvUndo) PVH.back.shift(); PVH.fwd = []; histUi(); }
   function histUi(){ $('pvUndo').disabled = !PVH.back.length; $('pvRedo').disabled = !PVH.fwd.length; }
   function mixSay(){ $('pvMixSay').textContent = PV.variation ? fill(W.pv_mix_n, {n: PV.variation + 1}) : ''; }
   function apply(st){
-    PV.variation = st.variation; PV.songStart = st.songStart; mixSay();
+    PV.variation = st.variation; PV.songStart = st.songStart; PV.startOf = st.startOf; mixSay();
     if (st.vibe !== R.vibe() && R.setVibe) R.setVibe(st.vibe);
     if (R.style && st.style && st.style !== R.style() && R.setStyle) R.setStyle(st.style);
     if (st.song !== R.song() && R.setSong) R.setSong(st.song);
@@ -9506,7 +9509,7 @@ WATCH_JS = r"""
     var next = pl.song.from + step;
     if (next + (pl.length || 0) > len - D.partEnd) next = 0;             // back to the top once the song runs out
     if (next === 0 && pl.song.from < 2) { $('pvWords').textContent = fill(W.pv_one_part, {len: Math.round(len), n: Math.round(pl.length || 0)}); return; }
-    PV.songStart = Math.round(next * 100) / 100; pvLoad();
+    PV.songStart = Math.round(next * 100) / 100; PV.startOf = songKey(); pvLoad();
   };
   $('pvMix').onclick = function(){ record(); PV.variation += 1; mixSay(); pvLoad(); };
   $('pvMake').onclick = function(){ pvStop(); $('makeBtn').click(); };
@@ -9614,7 +9617,7 @@ WATCH_JS = r"""
       $('pvSaveVid').disabled = true; pvStop();
       vidSay('<span class="spin"></span> ' + esc(W.os_saving));
       var body = {kit: R.kit, stamp: st.stamp, song: R.song(), clips: R.chosen(), variation: PV.variation, onscreen: onscreen};
-      if (PV.songStart != null) body.song_start = PV.songStart;
+      if (startNow() != null) body.song_start = PV.songStart;
       R.flush().then(function(){ return R.post('/reel-video', R.withReel(body)); }).then(function(res){
         var j = res.j || {};
         if (j.job && j.job.kind === 'video') { vidFollow(j.job); return; }
