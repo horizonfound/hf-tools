@@ -7,6 +7,7 @@ and mended ("ours (v39 fix)" in the scripts), each with a check that fails witho
 On ideas_v38_check's pretend Assistant (a scratch STUDIO_HOME, post kits written by hand, STUDIO_TODAY fixed at Mon
 Dec 7, 2026; no pictures, so a PC runs it too) and a pretend phone calendar (REMINDERS_BACKEND=pretend: a file):
   * reminders: a drag on Your grid, opening the calendar, and a move from the chat each bring the phone's event along;
+    one reminder per post (one Turn off ends it);
     a reminder set on the calendar stays when its reel becomes ready, and none is made once that reel went out; a
     shoot on an unplugged drive keeps its event as it is; a calendar that can't be read stops the round;
   * the day they picked: kept when the reel or carousel becomes ready, and never given to a second idea of the shoot;
@@ -24,6 +25,7 @@ never a real calendar, never a window. Python 3.9, standard library only. (V39_S
 copy of the scripts, to see the checks fail.)
 """
 import argparse
+import http.client
 import json
 import os
 import shutil
@@ -39,6 +41,8 @@ import posting_reminders_page_check as rpc  # noqa: E402  (the pretend phone cal
 
 if os.environ.get("V39_SCRIPTS_FOR_TESTS"):
     iv.SCRIPTS = Path(os.environ["V39_SCRIPTS_FOR_TESTS"]).resolve()
+sys.path.insert(0, str(iv.SCRIPTS))
+import this_computer  # noqa: E402
 case, group, gp, snippet = iv.case, iv.group, iv.gp, iv.snippet
 REEL = "kit:katie-maternity-reel"
 CAR = "kit:katie-maternity-carousel"
@@ -159,6 +163,59 @@ def check_reminder_stays(work):
     set_queue(e, [dict(gp("Katie Maternity", "posted", pid=REEL, kit=e.a), posted_at="2026-12-06T10:00:00")])
     e.run("reminders.py", "sync")
     case("a reel that already went out through the queue: no \"Post your reel today\" is ever made for it", not rpc.book(e), rpc.book(e))
+
+
+def check_one_reminder(work, port):
+    group("one reminder per post: set on the calendar and on its queue piece")
+    # the reel ready with a 9 am reminder on its piece; taken out of line (the piece keeps its 9 am, unseen); a new one set on
+    # the calendar at 6 pm; ready again
+    e = fresh(work, "one", "pretend")
+    reel_rec(e.a)
+    set_cal(e, {"id": "c1", "kit": str(e.a), "reel": "v1", "date": "2026-12-15"})
+    set_queue(e, [dict(gp("Katie Maternity", "green", 1, "2026-12-15", pid=REEL, kit=e.a), remind_on=True, remind_time="09:00")])
+    e.run("reminders.py", "sync")
+    e.run("posting_queue.py", "unready", "katie reel")
+    look = "p = ideas.calendar_state()['posts'][0]\nout = [p['remind_on'], p['remind_time'], p['rpiece']]"
+    s = serve(e, port)
+    try:
+        time.sleep(1.5)
+        rpc.settle(s)
+        code, _, _ = s.http("POST", "/ideas", {"action": "remind", "id": "c1", "time": "18:00"})
+        s.http("POST", "/posting", {"action": "ready", "id": REEL})
+        soon(lambda: len(rpc.book(e)) == 1 and not dates(e, REEL), 10)
+        rpc.settle(s)
+        got = ask(e, look)
+        case("ready again: the 6 pm just picked is shown, never the piece's older 9 am", code == 200 and got[:2] == [True, "18:00"], (code, got))
+        ev = rpc.events(e, "cal:c1") + rpc.events(e, REEL)
+        case("...and it is the one event on their phone's calendar", len(ev) == 1 and ev[0].get("time") == "18:00", rpc.book(e))
+        s.http("POST", "/ideas", {"action": "remind", "id": "c1", "time": None})
+        case("one Turn off turns it off", ask(e, look)[0] is False and soon(lambda: not rpc.book(e), 10), (ask(e, look), rpc.book(e)))
+        rpc.settle(s)
+
+        # both already on in the records (made before this): the piece's is the one shown, and one Turn off ends both
+        set_cal(e, {"id": "c1", "kit": str(e.a), "reel": "v1", "date": "2026-12-15", "remind_on": True, "remind_time": "18:00"},
+                {"id": "c2", "kit": str(e.b), "idea": "i1", "date": "2026-12-16", "remind_on": True, "remind_time": "18:00"})
+        set_queue(e, [dict(gp("Katie Maternity", "green", 1, "2026-12-15", pid=REEL, kit=e.a), remind_on=True, remind_time="09:00")])
+        got = ask(e, look)
+        code, _, _ = s.http("POST", "/posting", {"action": "remind", "id": REEL, "time": None})
+        rpc.settle(s)
+        after = ask(e, look)
+        case("both on: turning off the one shown turns the post's reminder off, and no other post's", got == [True, "09:00", REEL] and code == 200
+             and after[0] is False and [cal(e)[k]["remind_on"] for k in ("c1", "c2")] == [False, True] and not dates(e, "cal:c1") + dates(e, REEL), (got, after, cal(e), rpc.book(e)))
+        code, _, _ = s.http("POST", "/posting", {"action": "remind", "id": "nobody", "time": "09:00"})
+        case("(a post that isn't there is refused as before)", code == 400, code)
+        rpc.settle(s)
+        with open(str(e.studio / "calendar.lock"), "a", encoding="utf-8") as f:
+            held = soon(lambda: this_computer.try_lock(f), 10)
+            try:
+                code, _, _ = s.http("POST", "/posting", {"action": "remind", "id": REEL, "time": "09:00"})
+            except (OSError, http.client.HTTPException) as x:
+                code = "no answer: " + x.__class__.__name__
+            this_computer.unlock(f)
+        case("the calendar's record held by another program the whole time: an answer all the same, and nothing changed",
+             held and code == 503 and not iv.js(e.studio / "posting.json")["pieces"][0].get("remind_on"), (held, code))
+    finally:
+        s.stop()
 
 
 def check_reminder_away(work):
@@ -297,6 +354,9 @@ def check_counts(work):
     case("a post the queue counts already is counted once", n2 == [1, 1, ["reel"], 1], n2)
     set_queue(e, [], interval=2.0)
     n3 = ask(e, "def no(*a, **k):\n    raise AssertionError('a lock was asked for')\narrange.locked = no\nimport threading\nwith pq.queue_lock():\n    out = pq.tank(pq.load())[1]")
+    n4 = ask(e, "real, seen = ideas.calendar_state, []\ndef counted(*a, **k):\n    seen.append(1)\n    return real(*a, **k)\nideas.calendar_state = counted\n"
+                "s = pq.state(pq.load())\nn = len(seen)\nout = [n, s['tank_line'] == pq.tank_words(pq.load())]")
+    case("...and the queue's own answer reads the whole calendar once, not twice", n4 == [1, True], n4)
     case("counting takes no lock of the calendar's (it runs inside the queue's)", n3 == 1, n3)
 
 
@@ -397,7 +457,7 @@ def main():
     work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix="v39-dates-"))
     work.mkdir(parents=True, exist_ok=True)
     os.environ.update(STUDIO_HOME=str(work / "nobody"), STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_TODAY=iv.TODAY)
-    jobs = [(check_reminders_follow, (work, a.port)), (check_reminder_stays, (work,)), (check_reminder_away, (work,)), (check_days_kept, (work,)), (check_put, (work,)),
+    jobs = [(check_reminders_follow, (work, a.port)), (check_reminder_stays, (work,)), (check_one_reminder, (work, a.port + 40)), (check_reminder_away, (work,)), (check_days_kept, (work,)), (check_put, (work,)),
             (check_drag, (work,)), (check_photo, (work,)), (check_counts, (work,)), (check_grid_sheet, (work, a.port + 20)), (check_pick, (work,))]
     if a.chrome:
         jobs.append((check_chrome, (work, a.port + 30)))

@@ -1025,8 +1025,8 @@ def cal_ready(p):
         return 0
 
 
-def tank_words(p):
-    weeks, n = tank(p)
+def tank_words(p, have=None):
+    weeks, n = have or tank(p)     # ours (v39 fix): have, tank(p) when the caller has just asked it (it reads every shoot on the calendar)
     if n == 0:
         return "Nothing ready to post yet."
     if weeks is None:
@@ -2308,7 +2308,7 @@ def state(p):
     remind = {k: r[k] for k in ("calendar", "time") if isinstance(r.get(k), str)}   # the calendar chosen, and the last time used (pre-fills the time box only)
     return {"today": today().isoformat(), "interval": p.get("interval"), "interval_words": interval_words(p.get("interval")),
             "remind": remind, "reminding": remind_state(),
-            "weeks": weeks, "tank_head": head, "tank_line": tank_words(p), "feed": feed,
+            "weeks": weeks, "tank_head": head, "tank_line": tank_words(p, (weeks, n)), "feed": feed,
             "greens": [pub(x) for x in greens(p)],
             "posted": [dict(pub(x), posted_at=x["posted_at"]) for x in on_feed(p, f)],
             "yellows": [pub(x) for x in p["pieces"] if x["status"] == "yellow"],
@@ -3241,6 +3241,7 @@ class Handler(SimpleHTTPRequestHandler):
         # A press on the posting page comes from the posting page: an Origin, when the browser sends one, is this
         # server's own, and the press is never another website's (the pickers' rule, arrange.guard). Before
         # Nov 11 only the Host was looked at here.
+        import arrange
         port = self.server.server_address[1]
         origin = self.headers.get("Origin")
         if ((origin is not None and origin.strip().lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"))
@@ -3288,7 +3289,8 @@ class Handler(SimpleHTTPRequestHandler):
                         _remind_log(got["detail"])       # the real words (they may name a file) stay in the log
                 elif act == "remind-sync":
                     remind_soon()      # "Try again", and a command asking this server to do the calendar work
-            with queue_lock():             # two presses at once: the second reads the queue the first saved (v38 fix: and the chat's ideas.py)
+            # ours (v39 fix): a reminder may be on the calendar's post as well, so it is changed under both locks
+            with CAL_AND_QUEUE_LOCK if act == "remind" else queue_lock():      # two presses at once: the second reads the queue the first saved (v38 fix: and the chat's ideas.py)
                 p = load()
                 if act in ("remind-open", "remind-sync"):
                     out = json.dumps(dict(state(p), **more)).encode()
@@ -3328,6 +3330,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if p is not None:
                     schedule(p)
                     save(p)            # (in the page server every save is followed by a reminders round, in the background)
+                    if act == "remind":
+                        import ideas
+                        ideas.piece_reminds(p, body["id"])      # ours (v39 fix): one reminder per post
                     write_page(p)
                     out = json.dumps(state(p)).encode()
             if back:
@@ -3341,7 +3346,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (StopIteration, ValueError, TypeError) as e:
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
-        except OSError as e:
+        except (OSError, arrange.Busy) as e:       # ours (v39 fix): Busy, the calendar's lock was held too long
             # the queue couldn't be saved (on a PC, another program held it longer than a few seconds; a full disk):
             # an answer all the same, never a dropped connection. The page says to tell your assistant.
             say(f"posting: couldn't save the posting queue ({e.__class__.__name__}: {str(e)[:160]})")

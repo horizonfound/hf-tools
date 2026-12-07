@@ -2405,20 +2405,46 @@ def set_remind(post_id, when):
         else:
             c["remind_on"] = False
         save_cal(cal)
-    if when:
         try:      # the time box starts at the last time used next time, as the queue's did
             import posting_queue as pq
-            with pq.queue_lock():
+            with pq.queue_lock():         # ours (v39 fix): inside the calendar's lock, for one reminder per post
                 p = pq.load()
-                if not isinstance(p.get("remind"), dict):
-                    p["remind"] = {}
-                if p["remind"].get("time") != when:
-                    p["remind"]["time"] = when
+                changed = False
+                x = _linked_piece(p, c)
+                if x is not None and x.get("remind_on"):      # ours (v39 fix): its queue piece's older one gives way
+                    x["remind_on"] = False
+                    changed = True
+                if when:
+                    if not isinstance(p.get("remind"), dict):
+                        p["remind"] = {}
+                    if p["remind"].get("time") != when:
+                        p["remind"]["time"] = when
+                        changed = True
+                if changed:
                     pq.save(p)
-        except (Exception, SystemExit):  # noqa: BLE001
-            pass
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            arrange.log(f"ideas: the queue couldn't follow a reminder set on the calendar ({e.__class__.__name__})")
     _remind_soon()
     return True, None
+
+
+def piece_reminds(p, pid):
+    """ours (v39 fix) A queue piece's own reminder was just set or turned off (posting_queue's "remind"): the calendar post
+    that stands for it keeps none of its own, so a post has one reminder and one Turn off turns it off. Called under
+    the calendar's lock and the queue's, with the queue as it is there (p). Never raises."""
+    try:
+        cal = load_cal()
+        changed = False
+        for c in cal["posts"]:
+            if c.get("remind_on"):
+                x = _linked_piece(p, c)
+                if x is not None and x.get("id") == pid:
+                    c["remind_on"] = False
+                    changed = True
+        if changed:
+            save_cal(cal)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"ideas: the calendar couldn't follow a reminder set on its queue piece ({e.__class__.__name__})")
 
 
 def put_piece(kit, reel=None, piece=None, day=None, design=None, talk=None):
