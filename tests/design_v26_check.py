@@ -584,8 +584,10 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
              code == 0 and [b["n"] for b in disk(A)["state"]["blocks"] if b.get("type") != "text"] == [9, 10, 12] and "1 frame left as it was" in o, o[-300:])
         code, o = run(env, "design.py", "story-fill", kit_name, "--photos", "2,4,6", "--design", C)
         dc = disk(C)
-        case("v26 server: story-fill on a set with nothing on it: one story for each photo, each filling its story",
-             code == 0 and dc["state"]["slides"] == 3 and [(b["n"], b["x"], b["w"], b["h"]) for b in dc["state"]["blocks"]] == [(2, 0, W, H), (4, W, W, H), (6, 2 * W, W, H)], o[-300:])
+        # v39 (Nicole: "there's nothing exciting about any of these"): the Assistant's fill is laid out, never one flat photo after another
+        case("v26 server: story-fill on a set with nothing on it: every photo once, in order, laid out with the designer's layouts (v39), all inside its stories",
+             code == 0 and [b["n"] for b in dc["state"]["blocks"] if b.get("type") != "text"] == [2, 4, 6] and 1 <= dc["state"]["slides"] <= 3 and "with the designer's layouts" in o
+             and all(b["x"] < dc["state"]["slides"] * W for b in dc["state"]["blocks"]), o[-300:])
         code, o = run(env, "design.py", "story-fill", kit_name, "--photos", ",".join(str(i) for i in range(1, 15)) , "--design", C, "--replace")
         case("v26 server: (a set holds what it is given room for: 14 photos into 3 frames is refused)", code != 0 and "Give 3 at the most" in o, o[-200:])
         # ---------- the review round: safe to run twice, the right set, plain lines ----------
@@ -600,7 +602,7 @@ def check_v26_server(case, work, port, make_kit, Server, post, get_json, ask, ru
         case("v26 server: (a set made from Seamless swipe: five empty frames)", code == 200 and SM and len([b for b in out["design"]["state"]["blocks"] if b.get("type") != "text"]) == 5, (code, out and out.get("words")))
         code, on = run(env, "design.py", "story-note", kit_name, "--design", SM)
         case("v26 server: story-note says the wide photo lies across \"stories 1 to 3\" (never \"story 2\")",
-             code == 0 and re.search(r"\n\s+1\s+stories 1 to 3\s+wants a wide photo", on) and "across" not in on, on[-800:])
+             code == 0 and re.search(r"\n\s+1\s+stories 1 to 3\s+wants a wide photo", on) and not re.search(r"\n\s+\d+\s.*across", on), on[-800:])
         case("v26 server: ... and a frame of no particular shape \"takes any photo\" (never \"wants a any photo\")", "takes any photo" in on and "a any" not in on, on[-800:])
         code, o = run(env, "design.py", "story-fill", kit_name, "--photos", "3,8", "--design", SM)
         once = (sdesigns / f"{SM}.json").read_bytes()

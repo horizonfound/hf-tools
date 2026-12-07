@@ -82,6 +82,10 @@ HERS_NOT_OURS = {
     # her v30 (Nov 21, pages/home-new-look.html): the hello lost its corner link, and Watch its arrow
     "↻ Another hello": "gone in her v30 (it was for her to flip through samples, not for customers)",
     "▶ Watch": "her v30 reads Watch",
+    # her v39 (Dec 7, one set of dates): the posting queue's card is Your grid
+    "My posting queue": "her v39 reads Your grid",
+    "Your posts ready to go, and how your grid will look.": "her v39 reads: A quick look at your feed, and what's coming next.",
+    "Open my posting queue →": "her v39 reads See your grid",
     # her v34 (Nov 30): Captions is off the home page; the line under the heading lost "and captions"
     "Turn your shoot into reels, carousels, stories, and captions.": "her v34 reads: Turn your shoot into reels, carousels, and stories.",
 }
@@ -356,23 +360,23 @@ def check_page_words(w, home):
          "animation" not in mine and "@keyframes" not in mine and "transition" not in calm and "transition:opacity 1.6s" in moving)
     case("... and with reduced motion the hello's photo does not change", "if (P.length < 2 || STILL) return;" in page and "prefers-reduced-motion: reduce" in page)
     # her four cards, her exact words, posts first (her v29; tests/home_v29_check.py holds the new layout itself)
-    order = [page.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "My posting <em>queue</em>")]
-    case("her four cards, posts first (v29), then back up, edit, then post (v38): posts, backing up, the editing queue, the posting queue", -1 not in order and order == sorted(order), order)
+    order = [page.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "Your <em>grid</em>")]
+    case("her four cards, posts first (v29), then back up, edit, then post (v38): posts, backing up, the editing queue, Your grid (v39: the posting queue's card)", -1 not in order and order == sorted(order), order)
     case("the numbered steps, Your workflow and the three old button labels are gone (v29)",
          not any(("¦" + x + "¦") in shown for x in ("Your workflow", "Back up →", "Open my editing queue →", "Make posts →")) and "Start wherever you are" not in page and "flow4" not in page and "class='k'" not in page)
     # (her v34, Nov 30: "See all my post kits →" is gone, the Post kits tile does its job; the line under the heading
     # reads "..., carousels, and stories.")
     for line in ("Post kits",
                  "Copies your card to your drive, checks every photo, and sorts it into shoots.", "The shoots you need to edit and when they're due.",
-                 "Turn your shoot into reels, carousels, and stories.", "Your posts ready to go, and how your grid will look.",
-                 "Open my posting queue →", "Open my Assistant folder"):
+                 "Turn your shoot into reels, carousels, and stories.", "A quick look at your feed, and what's coming next.",
+                 "See your grid →", "Open my Assistant folder"):
         case("her words: %s" % line, ("¦" + line + "¦") in shown, line)
     case("gone by her v30: Another hello, the heading Also in your Assistant, the Newest box",
          not any(x in page for x in ("Another hello", "Also in your Assistant", "Newest:", "id='again'", "id='n3'")))
-    case("each step where hers sends it: the Back up a card box on this page (her v31) with See all my backups as its link, the editing queue (a button), its own screen, the posting queue",
+    case("each step where hers sends it: the Back up a card box on this page (her v31) with See all my backups as its link, the editing queue (a button), its own screen, Your grid on the calendar (v39)",
          "id='s1' data-item='backup' role='button'" in page and "<a class='seeall' id='seeAll' href='/backups'>" in page and "<button class='row' id='s2' data-item='queue'" in page
          and "id='kitsTile' href='/make-posts' data-go='kits' data-item='posts'" in page and "kitsBtn" not in page
-         and "id='s4' data-item='posting' href='/posting.html'" in page)
+         and "id='s4' data-item='posting' href='/calendar?view=grid'" in page)
     case("the bar: the name, the date, Open my Assistant folder; no Today list, no welcome paragraphs, no folder card",
          "<span class='when' id='when'>Tuesday, November 17</span>" in page and "id='folder' data-item='folder'" in page
          and not re.search(r"Welcome to your|class='todayl'|item minor|Your workflow, step by step", page))
@@ -474,30 +478,31 @@ def check_boxes(w, home):
     case("... red when it is late", "<i class='dot red'></i>" in box(late, 2) and "<small class='late'>" in box(late, 2))
     at(TODAY)
     case("step 3: no Newest box (her v30), and no See all my post kits button for it to sit beside (her v34)", "id='n3'" not in page and "Newest" not in page and f["newest"]["short"] == "Katie Austin Maternity")
-    case("step 4: today's post with its picture, and the one that missed its day (red)",
-         box_words(page, 4) == ["Today: Katie’s reel", "The beach day single post is late too"] and "<img src='/posting-thumbs/p5.jpg' alt=''>" in box(page, 4)
-         and "<small class='late'>" in box(page, 4), box_words(page, 4))
+    # v39 (Nicole, Dec 7: one set of dates): the box is the next post coming up on the calendar; "Did you post it?" is
+    # asked on Your grid only. Ours (v39 fix): the odd record in posting.json never empties it.
+    case("step 4: the next post coming up, with its picture and how it stands; one whose day went by is asked about on Your grid, not here",
+         box_words(page, 4) == ["Next up: Katie Austin Maternity reel", "Tue, Nov 17 · Ready"] and "<img src='/posting-thumbs/p5.jpg' alt=''>" in box(page, 4)
+         and "late" not in box(page, 4) and "beach day" not in box(page, 4), box_words(page, 4))
     case("... a piece's picture is only ever one of the posting queue's own small pictures (a record changed by hand shows none)", "studio.json" not in page)
-    case("the hello is told what is true: today's post, the late one and how late, this week's post, the queue, the year",
-         f["posting"]["today"][0]["who"] == "Katie’s" and f["posting"]["late"][0]["days"] == 2 and len(f["posting"]["posted_week"]) == 1
-         and f["posting"]["ready"] == 3 and [x["due_in"] for x in f["queue"]] == [2, None] and f["year"]["reels"] == 2 and f["year"]["newest"] == "Katie Austin Maternity"
+    case("what is true is worked out: the post whose day went by, the next one, the queue, the year",
+         f["posting"]["ask"]["date"] == "2026-11-15" and f["posting"]["ask"]["kind"] == "single post" and f["posting"]["next"]["date"] == TODAY
+         and [x["due_in"] for x in f["queue"]] == [2, None] and f["year"]["reels"] == 2 and f["year"]["newest"] == "Katie Austin Maternity"
          and f["year"]["top"] == "Hannah", (f["posting"], f["queue"], f["year"]))
     case("who a post is: a first name becomes \"Katie’s\", anything else stays whole (hers)",
          [home.who(x) for x in ("Katie Austin Maternity", "Hannah", "The beach day", "Family at the lake", "black-sand beach", "Zoë B", "", "A")]
          == ["Katie’s", "Hannah’s", "The beach day", "Family at the lake", "black-sand beach", "Zoë B", "", "A"])
     # nothing today, one late
     w.posting(pieces=[{"id": "p6", "shoot_name": "Hannah", "kind": "carousel", "status": "green", "slot": 1, "date": "2026-11-15"}])
-    case("step 4, only a late one: it is waiting, and the day it was down for", box_words(home.page_html(), 4) == ["Hannah’s carousel is waiting", "It was down for Nov 15"])
+    case("step 4, only a post whose day went by: nothing coming up", box_words(home.page_html(), 4) == ["Nothing on your calendar yet", "Open a post kit and put a post on your calendar"])
     w.posting(interval=3.5, pieces=[{"id": "p%d" % i, "shoot_name": "Hannah", "kind": "reel", "status": "green", "slot": i, "date": "2026-11-2%d" % i} for i in (1, 2, 3)])
-    case("step 4, three ready at 3.5 posts a week: about 6 days of posts (worked out from the rhythm, 3 x 7 / 3.5)",
-         box_words(home.page_html(), 4) == ["3 ready to go", "About 6 days of posts"], box_words(home.page_html(), 4))
+    case("step 4, three coming up: the soonest", box_words(home.page_html(), 4) == ["Next up: Hannah reel", "Sat, Nov 21 · Ready"], box_words(home.page_html(), 4))
     w.posting(interval=None, pieces=[{"id": "p1", "shoot_name": "Hannah", "kind": "reel", "status": "green", "slot": 1}])
-    case("... with no rhythm set, no days are claimed", box_words(home.page_html(), 4) == ["1 ready to go", "No posting rhythm set yet"])
+    case("... one with no day on the calendar is not said to be coming up", box_words(home.page_html(), 4)[0] == "Nothing on your calendar yet")
     w.posting(pieces=[])
     w.queue(shoots=[])
     page = home.page_html()
     case("nothing anywhere: her four quiet lines", [box_words(page, n) for n in (1, 2, 3, 4)][0] == ["No backups yet", "Put a card in to start"]
-         and box_words(page, 2) == ["All caught up", "Nothing waiting to edit"] and box_words(page, 4) == ["Nothing lined up yet", "Make posts, then add them here"],
+         and box_words(page, 2) == ["All caught up", "Nothing waiting to edit"] and box_words(page, 4) == ["Nothing on your calendar yet", "Open a post kit and put a post on your calendar"],
          [box_words(page, n) for n in (1, 2, 4)])
     # records that can't be read: the page still comes
     for name in ("queue.json", "posting.json"):
@@ -674,7 +679,7 @@ def check_browser(c, w, table):
     case("a wide photo with its face near the top is cropped toward the face, not on its middle", float(aims[0].split()[1].rstrip("%")) < 50 or float(aims[0].split()[0].rstrip("%")) < 50, aims)
     case("... a photo with no faces known is centered, and every photo is zoomed in 1.22x toward the faces' middle", aims[1] in ("50% 50%", "50.0% 50.0%") and aims[2] == "scale(1.22)", aims)
     case("the three cards by name in the page's order, not numbered (v38: back up, edit, then post)",
-         c.js("[...document.querySelectorAll('#s4 .n, .also .n')].map(x => x.textContent)") == ["Back up a card", "My editing queue", "My posting queue"]
+         c.js("[...document.querySelectorAll('#s4 .n, .also .n')].map(x => x.textContent)") == ["Back up a card", "My editing queue", "Your grid"]
          and c.count(".k") == 0)
     case("a card is in: Back up a card is marked live", c.js("document.getElementById('s1').classList.contains('live')") is True)
     case("the pictures in the boxes are there (today's post)", c.js("[...document.querySelectorAll('.now img')].map(i => i.naturalWidth > 0)") == [True])

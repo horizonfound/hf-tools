@@ -573,9 +573,10 @@ async function iaCopy(){
   try { const a = document.createElement('textarea'); a.value = line; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.focus(); a.select(); ok = document.execCommand('copy'); a.remove(); } catch (e) { ok = false; }
   if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(line); ok = true; } catch (e) { ok = false; } }
   if (!ok) { const r = document.createRange(); r.selectNodeContents($('nkbIaLine')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-    $('nkbIaCp').textContent = W.ia_by_hand; }                      // copied by hand: the line is selected
+    $('nkbIaCp').textContent = /Mac/i.test(navigator.platform || navigator.userAgent) ? W.ia_by_hand : W.ia_by_hand.replace('Command', 'Ctrl');
+    return; }                      // ours (v39 fix): copied by hand: the line stays selected, and nothing says Copied
   ia.stage = 'copied'; ia.again = false; ia.asked = Date.now(); ia.sentAsk = false;      // round 18: "look" waits for the chat
-  setTimeout(() => { if (S && S.ia === ia) iaDraw(); }, ok ? 0 : 1600);
+  if (S && S.ia === ia) iaDraw();
   iaAsk();
 }
 function iaAsk(){ const ia = S.ia; if (!ia || ia.sentAsk || !ia.kit || ia.stage !== 'copied') return; ia.sentAsk = true; post('/ideas', {action: 'asked', what: 'ideas', kit: ia.kit}); }

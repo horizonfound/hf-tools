@@ -778,7 +778,7 @@ def grid_now(st=None):
     out = []
     for p in near:
         u = p.get("thumb") if not p.get("film") else None
-        if u and u.startswith("/") and u not in out:
+        if u and u.startswith("/") and ".." not in u.split("/") and u not in out:     # ours (v39 fix): never an address that climbs out
             out.append(u)
     for u in st.get("feed_all") or []:
         if u not in out:
@@ -885,7 +885,7 @@ def facts(force_year=False, start=False):
         nx = next((x for x in st["posts"] if x["id"] == st.get("next")), None)
         if nx:
             f["posting"]["next"] = {"title": nx["title"], "date": nx["date"], "stage": nx["stage"],
-                                    "thumb": nx["thumb"] if not nx.get("film") else None}
+                                    "thumb": nx["thumb"] if not nx.get("film") and ".." not in str(nx["thumb"]).split("/") else None}
         f["grid"] = grid_now(st)
     except (Exception, SystemExit):  # noqa: BLE001
         pass
@@ -1581,7 +1581,7 @@ const MK = (function(){
 })();
 // Reload when anything changes (a card goes in, a backup lands, a queue moves).
 const STAMP = document.body.dataset.stamp;
-if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
+if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD || window.AY_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
 """
 
 
@@ -1750,7 +1750,7 @@ def _calendar_bar():
         if 0 <= d <= 13 and x.get("stage") != "posted":
             soon.append((d, x))
     soon.sort(key=lambda z: (z[0], z[1].get("id", "")))
-    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/")][:3]
+    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/") and ".." not in x["thumb"].split("/")][:3]     # ours (v39 fix), as grid_now
     fan = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in pics)
     if soon:
         d, nx = soon[0]

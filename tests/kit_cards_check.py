@@ -56,8 +56,8 @@ KQ = quote(KIT)
 EMPTY_NAME = "Quiet morning"
 OPEN_WORDS = rpc.OPEN_WORDS
 REACH = "I can't reach this shoot right now. Check that the photo drive is plugged in, then reload."
-LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it "   # her v36 (Dec 1)
-        "to your posting queue. Nothing gets posted for you.")
+LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then put it "   # her v39 (Dec 7: one set of dates)
+        "on your posting calendar. Nothing gets posted for you.")
 
 # every request a page makes to open a folder is answered inside the page (no folder is ever opened), and every copy
 # the page makes is noted, so a test can say what was copied
@@ -118,9 +118,17 @@ def check_words(s):
     else:
         t += "\n" + k.KIT_WORDS["lede"] + "\n" + k.KIT_WORDS["reel_sub"]
         print("SKIP  her v36 practice copy of kit.py is not on this computer: its two lines are checked against our own", flush=True)
-    missing = [key for key, v in k.KIT_WORDS.items() if not (key.startswith("preview_") and "design_preview" not in t)
+    # her v39 (Dec 7, one set of dates): her own kit.py has the calendar's words; read as text only, never run
+    f39 = next((f for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools"))
+                for f in sorted((base / "reference-private").glob("nicole-handoff-v39-*/*/*/Changed files/skills/studio-manager/scripts/kit.py"))), None)
+    if f39 is not None:
+        t += "\n" + re.sub(r'"\s*\n\s*"', "", f39.read_text(encoding="utf-8")).replace("\\'", "'")
+    else:
+        t += "\n" + "\n".join(v for v in k.KIT_WORDS.values() if isinstance(v, str))
+        print("SKIP  her v39 kit.py is not on this computer: its lines are checked against our own", flush=True)
+    missing = [key for key, w in k.KIT_WORDS.items() for v in (w.values() if isinstance(w, dict) else (w,)) if not (key.startswith("preview_") and "design_preview" not in t)
                and any(frag.strip() and frag not in t for frag in re.split(r"\{\w+\}", v))]
-    case("every word in kit.KIT_WORDS is in her pages/post-kit.html (or her v36 kit.py), word for word", not missing, missing)
+    case("every word in kit.KIT_WORDS is in her pages/post-kit.html (or her v36 or v39 kit.py), word for word", not missing, missing)
     for frag in ("slides saved in the Carousel folder", "saved design", "no slides saved yet", "saved in the Stories folder", "'story' : 'stories'",
                  "no stories saved yet", "Create another reel", "Create my reels", "+${order.length - 7}", "slice(0, 7)", "slice(0, 6)"):
         case("her page has %r (our status lines and strips follow it)" % frag, frag in t)
@@ -161,8 +169,18 @@ def page(s, name=KIT):
 
 def card(text, piece):
     # v38 section 16: the ideas for this shoot (<section id='ideas'>) come right after the cards, before the rest of the page
-    m = re.search(r"<a class='piece' data-piece='%s' href='([^']*)'>(.*?)</a><(?:a class='piece'|/div>(?:<section id='ideas'>|<div class='also'))" % piece, text, re.S)
+    m = re.search(r"<a class='piece' data-piece='%s' href='([^']*)'>(.*?)</a><(?:a class='piece'|/div>(?:<div class='ic-bar' id='icBar' hidden></div>)?(?:<section id='ideas'>|<div class='also'))" % piece, text, re.S)
     return (html.unescape(m.group(1)), m.group(2)) if m else ("", "")
+
+
+def as_served(s, kit_name, saved):
+    """The saved copy as the page server sends it (v39): with her one top bar put in, and her note in the corner."""
+    kit_module(s)
+    import ideas_page
+    import topnav
+    out = topnav.page("/content/%s/Post kit.html" % kit_name, "", saved.encode("utf-8"))
+    at = out.rfind(b"</body>")
+    return (out[:at] + ideas_page.note_tag().encode("utf-8") + out[at:]).decode("utf-8")
 
 
 def plain(fragment):
@@ -234,19 +252,19 @@ def check_empty_kit(s):
          "Create my reels →" in plain(r) and "Design my carousel →" in plain(c) and "Make my stories →" in plain(t))
     case("nothing made: 'No slides yet.' and 'No stories yet.', each 'Not made yet'",
          "No slides yet." in plain(c) and "No stories yet." in plain(t) and status_of(c) == "Not made yet" and status_of(t) == "Not made yet")
-    case("nothing made: the Reel and Carousel cards have two steps since v36 (Make it, Add to my queue); the Stories card has none",
-         steps(r) == ["1 Make it", "2 Add to my queue"] and steps(c) == ["1 Make it", "2 Add to my queue"]
+    case("nothing made: the Reel and Carousel cards have two steps (v36: Make it; v39: Put it on my calendar); the Stories card has none",
+         steps(r) == ["1 Make it", "2 Put it on my calendar"] and steps(c) == ["1 Make it", "2 Put it on my calendar"]
          and steps(t) == [] and "class='w" not in t, (steps(r), steps(c), steps(t)))
-    case("nothing made: no words box on either card (v36), and both queue steps locked",
+    case("nothing made: no words box on either card (v36), and both calendar steps locked",
          "Not written yet" not in plain(r) + plain(c) and "data-box='words-" not in r + c
-         and "Make your reel first. Then add it" in plain(r) and "Make your carousel first. Then add it" in plain(c)
+         and "Make your reel first. Then put it" in plain(r) and "Make your carousel first. Then put it" in plain(c)
          and "write its caption" not in plain(r) + plain(c))
     case("nothing made: no Open in CapCut on a kit with no reel", "id='capcut'" not in text)
     also = text[text.index("<div class='also'>"):]
     head = text[text.index("<header class='head'>"):text.index("</header>")]
-    case("nothing made: her buttons at the top, Open the kit folder, Open the Photos folder and My posting queue →, and an empty quiet line (no Singles, no Covers folder yet)",
+    case("nothing made: her buttons at the top, Open the kit folder, Open the Photos folder and My posting calendar →, and an empty quiet line (no Singles, no Covers folder yet)",
          re.findall(r"data-sub='([^']*)'", head) == ["", "Photos"] and "Open the kit folder" in head and "Open the Photos folder" in head
-         and "<a class='go' id='queueLink' href='/posting.html'>My posting queue &rarr;</a>" in head
+         and "<a class='go' id='queueLink' href='/calendar'>My posting calendar &rarr;</a>" in head
          and re.findall(r"data-sub='([^']*)'", also) == [], (re.findall(r"data-sub='([^']*)'", head), re.findall(r"data-sub='([^']*)'", also)))
     return k
 
@@ -321,8 +339,8 @@ def check_page_fresh(s):
     # the saved copy (kit.py page) is the page the server builds
     code, out = s.cmd("kit.py", "page", KIT)
     code2, text = page(s)
-    case("the saved copy kit.py page writes is the same page as the one served",
-         code == 0 and (k / ".kit" / "Post kit.html").read_text(encoding="utf-8") == text, (code, out[-200:]))
+    case("the saved copy kit.py page writes is the same page as the one served (which has the top bar put in, v39)",
+         code == 0 and as_served(s, k.name, (k / ".kit" / "Post kit.html").read_text(encoding="utf-8")) == text, (code, out[-200:]))
 
     # a laid-out carousel (this check's own record, as a Save slides in the designer leaves it)
     car = k / "Carousel"
@@ -485,7 +503,7 @@ def check_preview(s):
     case("...the button beside a preview is her 'Open my carousel →' (hers never says 'Design my carousel' beside a picture of one), though the assistant's own design is still not counted",
          "Open my carousel →" in plain(c) and "Design my carousel" not in plain(c) and "saved design" not in plain(c), plain(c)[-200:])
     case("...the piece is still not made: its queue step is locked",
-         "Make your carousel first. Then add it" in plain(c) and "data-add=" not in c, plain(c)[-200:])
+         "Make your carousel first. Then put it" in plain(c) and "data-put=" not in c, plain(c)[-200:])
     case("...the Stories card is as it was ('No stories yet.', 'Not made yet')", "No stories yet." in plain(t) and status_of(t) == "Not made yet" and "class='dprev'" not in t, status_of(t))
     case("...no path in the page, and nothing from the internet", not re.search(r"/private/|/Users/|\.kit/|kit\.json|https?://", text))
 
@@ -579,7 +597,7 @@ def check_preview(s):
          and not (k / "Carousel").exists() and not (k / "Stories").exists())
     code, out = s.cmd("kit.py", "page", k.name)
     code2, text = page(s, k.name)
-    case("the saved copy kit.py page writes is the same page as the one served, preview and all", code == 0 and "class='dprev'" in text and (k / ".kit" / "Post kit.html").read_text(encoding="utf-8") == text, (code, out[-200:]))
+    case("the saved copy kit.py page writes is the same page as the one served (which has the top bar put in, v39), preview and all", code == 0 and "class='dprev'" in text and as_served(s, k.name, (k / ".kit" / "Post kit.html").read_text(encoding="utf-8")) == text, (code, out[-200:]))
 
     # saved slides still win (this check's own pictures, as kit.py build or Save slides would leave them)
     (k / "Carousel").mkdir()
@@ -671,31 +689,12 @@ def check_unplugged(s):
 
 # ---------- the page in a hidden Chrome ----------
 
-def answer_ideas_popup(c, s, url):
-    """v38 (Nicole, Dec 3): a post kit made in the last day, with no ideas yet, opens with her "ideas for this shoot"
-    pop-up over the page, 400 ms after the page loads, until it is answered. This test's kit was made just now, so the
-    pop-up is due: a press on a card while it is up lands on the pop-up (GitHub's slow Mac, Dec 3: the Stories card's
-    press hit "I'll create the posts myself"). So it is answered here first, the way a photographer would, and then
-    must not come back; every press after this reaches the cards."""
-    try:
-        c.wait_for("!document.getElementById('kp').hidden", 15)
-        shown = True
-    except chrome_drive.Timeout:
-        shown = False
-    case("in a browser: a kit made just now opens with her ideas pop-up over the page (v38)", shown,
-         c.js("document.getElementById('kp') ? document.getElementById('kp').hidden : 'no #kp'"))
-    if shown:
-        c.click("#kpMine")
-    rec = s.kit / ".kit" / "ideas.json"
-    end = time.time() + 20
-    while time.time() < end and not (rec.exists() and '"popup"' in rec.read_text(encoding="utf-8")):
-        time.sleep(0.2)
-    case("... and \"I'll create the posts myself\" closes it and the Assistant keeps the answer", shown and c.js("document.getElementById('kp').hidden") is True
-         and rec.exists() and '"popup"' in rec.read_text(encoding="utf-8"), rec.exists())
-    c.open(url)
-    c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
-    time.sleep(1.5)                                   # well past the pop-up's 400 ms, even on a slow Mac
-    case("... and it does not come back when the page is opened again", c.js("document.getElementById('kp').hidden") is True)
+def no_ideas_popup(c, s):
+    """v39 (Nicole, Dec 7): the New post kit box asks about ideas now, so a post kit made just now no longer opens with
+    the ideas pop-up over its page (v38's)."""
+    time.sleep(1.5)                                   # well past the 400 ms the pop-up took, even on a slow Mac
+    case("in a browser: a kit made just now opens with nothing over its cards (v39: the New post kit box asks about ideas)",
+         c.js("!document.getElementById('kp') || document.getElementById('kp').hidden") is True)
 
 
 def check_browser(c, s):
@@ -703,36 +702,30 @@ def check_browser(c, s):
     url = s.url("/content/%s/Post%%20kit.html" % KQ)
     c.open(url)
     c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
-    answer_ideas_popup(c, s, url)                     # v38: her pop-up comes first on a kit made just now
+    no_ideas_popup(c, s)
     cards = c.js("Array.from(document.querySelectorAll('a.piece')).map(function(a){return [a.dataset.piece, a.querySelector('h2').firstChild.textContent, a.querySelector('.cta').textContent, a.getAttribute('href')]})")
     case("in a browser: the three cards, her headings and CTAs, each a link to its page", cards == [
         ["reel", "Reels", "Create another reel →", "/reel.html?kit=" + KQ],
         ["carousel", "Carousel", "Open my carousel →", "/design.html?kit=" + KQ],
         ["stories", "Stories", "Open my stories →", "/design.html?kit=%s&kind=stories" % KQ]], cards)
     case("in a browser: her lede, word for word", c.text(".lede") == LEDE)
-    steps = c.js("Array.from(document.querySelectorAll('.bar nav.crumbs > *')).map(function(n){ return [n.tagName, n.textContent, n.getAttribute('href'), n.getAttribute('aria-current')]; })")
-    case("in a browser: her v27 path at the top, Home › Fake beach post kit; Home a pill (her rule), the kit's crumb where you are",
-         steps == [["A", "Home", "/home", None], ["SPAN", "›", None, None], ["SPAN", "Fake beach post kit", None, "page"]]
-         and c.js("getComputedStyle(document.querySelector('.bar nav.crumbs a')).borderRadius") == "999px", steps)
-    case("in a browser: the path's links can be pressed on the live page; on a saved copy (no .live on the body) they are plain words",
-         c.js("getComputedStyle(document.querySelector('.bar nav.crumbs a')).pointerEvents") == "auto"
-         and c.js("(function(){ document.body.classList.remove('live'); var a = document.querySelector('.bar nav.crumbs a'), s = getComputedStyle(a);"
-                  " var out = [s.pointerEvents, s.backgroundColor, getComputedStyle(document.querySelector('.bar .homelink')).display]; document.body.classList.add('live'); return out; })()")
-         == ["none", "rgba(0, 0, 0, 0)", "none"] and "body:not(.live) .crumbs a{pointer-events:none" in c.js("document.querySelector('style').textContent"))
-    case("in a browser: the Back to home pill is not drawn, the path sits before the brand and the date stays at the right",
-         c.js("getComputedStyle(document.querySelector('.bar .homelink')).display") == "none"
-         and c.rect(".bar nav.crumbs")["x"] < c.rect(".bar .brand")["x"] < c.rect(".bar .when")["x"] and c.rect(".bar .when")["right"] > c.rect(".bar .brand")["right"] + 100)
+    nv = c.js("Array.from(document.querySelectorAll('.nv-links a')).map(function(a){ return [a.textContent, a.getAttribute('href'), a.className]; })")
+    case("in a browser: her v39 top bar, Post kits underlined, each a link to its page",
+         nv == [["Home", "/home", ""], ["Post kits", "/make-posts", "on"], ["Single posts", "/single-posts", ""], ["Calendar", "/calendar", ""],
+                ["Grid", "/calendar?view=grid", ""], ["Library", "/library", ""]], nv)
+    case("in a browser: the page's own old bar (the path, the brand, the date) is not drawn under it; no shoot row on a post kit page",
+         c.js("[getComputedStyle(document.querySelector('.bar')).display, document.querySelectorAll('.nv').length, document.querySelectorAll('.nv-shoot').length]") == ["none", 1, 0])
     c.phone(375, 812)
     try:
         c.open(url)
         c.wait_for("document.querySelectorAll('a.piece').length === 3", 10)
-        wide = c.js("[document.documentElement.scrollWidth - document.documentElement.clientWidth, window.innerWidth, document.querySelector('.bar').getBoundingClientRect().right <= window.innerWidth + 0.5]")
-        case("at 375 px (a small phone) the bar with its path fits: no sideways scroll, the bar inside the screen", wide[0] <= 0 and wide[1] == 375 and wide[2] is True, wide)
+        wide = c.js("[document.documentElement.scrollWidth - document.documentElement.clientWidth, window.innerWidth, document.querySelector('.nv').getBoundingClientRect().right <= window.innerWidth + 0.5]")
+        case("at 375 px (a small phone) the top bar fits: no sideways scroll, the bar inside the screen", wide[0] <= 0 and wide[1] == 375 and wide[2] is True, wide)
     finally:
         c.desktop()
     c.open(url)
     c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('a.piece').length === 3", 10)
-    c.click(".bar nav.crumbs a")
+    c.click(".nv-links a[href='/home']")
     c.wait_for("location.pathname === '/home'", 10)
     case("a press on Home opens the home page on this server", c.js("location.pathname") == "/home", c.js("location.href"))
     c.open(url)
@@ -801,14 +794,10 @@ def check_browser(c, s):
     case("nothing was asked of the internet by the kit page", not outside, outside[:3])
     case("no error on the page", c.page_errors() == [], c.page_errors()[:3])
 
-    # the posting page's grid names the single post
-    c.open(s.url("/posting.html"))
-    try:
-        c.wait_for("!!document.querySelector('#grid .tile.mine .k')", 10)
-        label = c.js("Array.from(document.querySelectorAll('#grid .tile.mine .k')).map(function(k){return k.textContent})")
-    except chrome_drive.Timeout:
-        label = None
-    case("the posting page's grid labels the one-slide set 'Single post' (it said Carousel)", label and any("Single post" in x for x in label) and not any("Carousel" in x for x in label), label)
+    # the calendar names the single post (v39: the posting page is the calendar's grid)
+    code, st, _ = s.http("GET", "/calendar-state")
+    named = [x.get("title") for x in ((st or {}).get("posts") or []) + ((st or {}).get("loose") or []) if str(x.get("queue") or x.get("id") or "").endswith("-carousel")]
+    case("the calendar and its grid call the one-slide set a single post (not a carousel)", code == 200 and len(named) == 1 and "single" in named[0] and "carousel" not in named[0], (code, named))
 
     # at a phone's width
     c.phone(390, 844)
@@ -839,8 +828,8 @@ def check_unplugged_browser(c, s):
 
 
 def main():
-    # ours (v16 fix): this test checks the ideas pop-up itself, so the tests' switch that keeps it off (GitHub's check sets
-    # STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
+    # this test holds that no pop-up covers a new post kit, so the tests' switch that keeps pop-ups off (GitHub's check
+    # sets STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
     os.environ.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work", required=True, help="a folder under /private/tmp for this run (made if missing)")

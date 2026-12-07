@@ -77,7 +77,11 @@ def tree(folder):
             out[(rp / d).relative_to(folder).as_posix() + "/"] = "dir"
         for f in files:
             p = rp / f
-            out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            try:
+                out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except FileNotFoundError:
+                if not f.startswith("."):       # a hidden scratch file put in its place while we looked is not a file that was there
+                    raise
     return out
 
 
@@ -163,6 +167,8 @@ class Run:
                         continue                # a copy the kit's own maker made, in its own folder
                     if f not in a and f == ".kit/previews/":
                         continue                # that folder itself, made by the kit's own maker for its first copy
+                    if f not in b and f.startswith(".kit/previews/."):
+                        continue                # a maker's scratch file that happened to be there when the kits were noted: it has gone, as it should
                     if words_too and (f.startswith(".kit/photo-words") or f.startswith(".kit/.photo-words")):
                         continue                # the tag run's words, and its job note's scratch file while it is written
                     scratch = scratch or f.startswith(".kit/previews/.")

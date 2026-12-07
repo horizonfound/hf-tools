@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -381,7 +382,7 @@ def check_standing_pages(w, src):
          [x["id"] for x in ds.get("designs", [])] == [did] and ds.get("single_post") is True, ds.get("designs"))
     c_p, dpage = w.http("GET", "/design.html?kit=" + q + "&design=" + did)
     case("... its page is marked so (nothing on it starts another design) and carries the box", c_p == 200 and b"data-single='1'" in dpage and b"nkbPop" in dpage
-         and b"<script src=" not in dpage and b"#new-design{display:none" in dpage, c_p)
+         and b"<script src=" not in re.sub(rb"(?s)<script>.*?</script>", b"", dpage) and b"#new-design{display:none" in dpage, c_p)   # (v39: one of the inline scripts speaks of a script tag in a comment)
     c_o, opage = w.http("GET", "/design.html?kit=" + quote(nb.A))
     case("... a shoot's own designer is as it was", c_o == 200 and b"data-single=" not in opage and b"nkbPop" not in opage, c_o)
     # ---- 9: + Add photos from the single post's designer
@@ -433,8 +434,10 @@ def check_standing_pages(w, src):
     vers = {v["id"]: v["name"] for v in (w.get_json("/reel-state?kit=" + q)[1] or {}).get("versions", [])}
     case("a rename on the Single posts page reaches the reel's own name and the posting queue", code == 200 and (dr or {}).get("ok")
          and vers.get(P["photos"]["reel"]) == "Garcia teaser" and [x.get("reel_name") for x in mine] == ["Garcia teaser"], (vers, [x.get("reel_name") for x in mine]))
-    c_q, qpage = w.http("GET", "/posting.html")
-    case("... so the posting page says the name they gave it", c_q == 200 and b"Garcia teaser" in qpage, c_q)
+    # (v39: the posting page is the calendar's Grid view; a post is there once it has a day)
+    c_p, d_p = post(w, "/ideas", {"action": "put", "kit": kit.name, "what": "reel", "reel": P["photos"]["reel"]})
+    c_q, qstate = w.http("GET", "/calendar-state")
+    case("... so the posting page says the name they gave it", c_q == 200 and b"Garcia teaser" in qstate, (c_q, qstate[:300]))
 
 
 def main():

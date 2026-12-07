@@ -126,12 +126,21 @@ def _archive_path():
     return Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / ARCHIVE
 
 
+def _archive():
+    """ours (v39 fix): the archive list as ideas.py keeps a record (a damaged one set aside, the version before used).
+    Trouble when it is there and can't be read right now: never taken for an empty list."""
+    import ideas
+    try:
+        d = ideas._read(_archive_path(), {"ids": []})
+    except (ideas.Unreadable, OSError):
+        raise Trouble(OUR_WORDS["unread"])
+    return {i for i in d.get("ids") or [] if isinstance(i, str)}
+
+
 def archived_ids():
     try:
-        d = json.loads(_archive_path().read_text(encoding="utf-8"))
-        ids = d.get("ids") if isinstance(d, dict) else None
-        return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
-    except (OSError, ValueError):
+        return _archive()
+    except Trouble:
         return set()
 
 
@@ -141,10 +150,11 @@ def set_archived(pid, on):
     if not any(p["id"] == pid for p in all_posts()):
         return False
     import arrange
-    ids = archived_ids()
-    (ids.add if on else ids.discard)(pid)
-    _archive_path().parent.mkdir(parents=True, exist_ok=True)
-    arrange.write_whole(_archive_path(), {"ids": sorted(ids)})
+    import ideas
+    with arrange.locked(_archive_path().with_suffix(".lock")):     # ours (v39 fix): one press at a time, the version before kept
+        ids = _archive()
+        (ids.add if on else ids.discard)(pid)
+        ideas._write(_archive_path(), {"ids": sorted(ids)})
     return True
 
 
@@ -1552,7 +1562,10 @@ def handle_post(handler, path, query):
         if path == "/single-archive":           # round 35: the Archived tab
             if set(body) != {"id", "on"} or not isinstance(body["on"], bool):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            ok = set_archived(body["id"], body["on"])
+            try:
+                ok = set_archived(body["id"], body["on"])
+            except Trouble as ex:
+                return _send(handler, {"ok": False, "words": str(ex)}, 409)
             return _send(handler, {"ok": True} if ok else {"ok": False, "words": OUR_WORDS["gone"]})
         if path == "/single-rename":
             if set(body) != {"id", "name"} or not isinstance(body["name"], str) or len(body["name"]) > 200:

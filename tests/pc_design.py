@@ -1328,8 +1328,10 @@ def v26_checks(kit):
               res == "problem" and bool(words) and no_path(words)[0] and design.design_path(kit, A, "stories").read_bytes() == kept, (res, words))
     res, words, _ = design.story_fill(kit, [1, 2], B)
     db = design.load_design(kit, B, "stories")
-    check("v26: on a set with nothing on it the pick becomes one story for each photo", res == "done" and db["state"]["slides"] == 2
-          and [(b["n"], b["x"], b["w"], b["h"]) for b in db["state"]["blocks"]] == [(1, 0, 1080, 1920), (2, 1080, 1080, 1920)], (res, words))
+    # (v39, round 9: the Assistant's fill is laid out with the designer's own layouts, never one flat photo after another)
+    check("v39: on a set with nothing on it the pick is laid out with the designer's layouts, every photo once, none over the edge", res == "done"
+          and sorted(b["n"] for b in db["state"]["blocks"]) == [1, 2] and 1 <= db["state"]["slides"] <= 2 and "layouts" in words
+          and all(0 <= b["x"] and b["x"] + b["w"] <= 1080 * db["state"]["slides"] and 0 <= b["y"] and b["y"] + b["h"] <= 1920 for b in db["state"]["blocks"]), (res, words, db["state"]))
     # the review round: safe to run twice, and the set they pressed Copy on
     kept_a, kept_b = design.design_path(kit, A, "stories").read_bytes(), design.design_path(kit, B, "stories").read_bytes()
     r1, _, _ = design.story_fill(kit, [2, 3], A)

@@ -1349,7 +1349,7 @@ def check_server(work, port, photos):
                                    ("a piece that has no page (stories)", f"/arrange.html?kit={KQ}&piece=stories", "That didn&#x27;t arrive the way it should have."),
                                    ("no piece", f"/arrange.html?kit={KQ}", "That didn&#x27;t arrive the way it should have.")):
             code, h, data = ask(P, "GET", path)
-            t = data.decode()
+            t = data.decode().replace("<script src='/ideas-note.js' defer></script>", "")      # v38's note, on every page the server hands out
             case(f"a small plain page, never an error page, for {label}", code == 200 and words in t and "Back to home" in t and "<script" not in t
                  and "make posts from this shoot" not in t, (code, t[-200:]))
 
@@ -2153,8 +2153,8 @@ def check_carousel(work, port):
         code, h, data = ask(P, "GET", html.unescape(links[0]) + "&kind=photos") if len(links) == 2 else (0, {}, b"")
         case("...and a kind chosen (Just photos) is her reel maker, with its step Choose your photos", code == 200 and "Choose your photos".encode() in data, code)
         opened = tree_print(kit)
-        case("opening the reel page added only its own lock to the kit (an empty file every writer of its record holds)",
-             sorted(set(opened) - set(after)) == [".kit/reel-page.lock"] and all(opened[k] == v for k, v in after.items()), sorted(set(opened) ^ set(after)))
+        case("opening the reel page added at most its own lock to the kit (an empty file every writer of its record holds; v39: the assistant's pick has made it already)",
+             set(opened) - set(after) <= {".kit/reel-page.lock"} and (kit / ".kit" / "reel-page.lock").exists() and all(opened[k] == v for k, v in after.items()), (sorted(set(opened) ^ set(after)), [k for k in after if opened.get(k) != after[k]]))
         after = opened
         code, h, data = ask(P, "GET", f"/content/{KQ}/Carousel/{quote(wanted[0])}")
         case("and the kit page's pictures of the new slides load", code == 200 and jpeg_size(data) == (1080, 1350), code)

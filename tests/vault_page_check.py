@@ -283,8 +283,8 @@ def check_vault_page(s):
     case("the three cards lead to the reel page, the designer and the stories designer, for the vault",
          html_mod.unescape(hrefs.get("reel", "")).startswith("/reel.html?kit=" + kq) and html_mod.unescape(hrefs.get("carousel", "")).startswith("/design.html?kit=" + kq)
          and "kind=stories" in hrefs.get("stories", "") and kq in hrefs.get("stories", ""), hrefs)
-    case("everything else is the kit page's own: Make it, Create my reels, Design my carousel, Make my stories, Not made yet, Add to my queue",
-         all(t in markup for t in ("Make it", "Create my reels", "Design my carousel", "Make my stories", "Not made yet", "Add to my queue")))
+    case("everything else is the kit page's own: Make it, Create my reels, Design my carousel, Make my stories, Not made yet, Put it on my calendar (v39)",
+         all(t in markup for t in ("Make it", "Create my reels", "Design my carousel", "Make my stories", "Not made yet", "Put it on my calendar")))
     case("no path on the vault's page", not s.no_path(page), s.no_path(page))
     for kit in (A, B, C):
         code, raw = s.page("/content/" + quote(kit, safe="") + "/Post%20kit.html")
@@ -329,7 +329,7 @@ def check_her_words(s):
     import home_base
     import kit as kit_mod
     import vault_page
-    pages = {"vault": (d / "vault-kit-preview.html", s.page(s.vault_page())[1], list(vault_page.WORDS.values()) + list(kit_mod.KIT_WORDS.values()) + ["My post kits", "See everything in it →"])}
+    pages = {"vault": (d / "vault-kit-preview.html", s.page(s.vault_page())[1], list(vault_page.WORDS.values()) + [v for v in kit_mod.KIT_WORDS.values() if isinstance(v, str)] + ["My post kits", "See everything in it →"])}
     seen_left = set()
     for key, (f, ours_page, ours_words) in pages.items():
         raw = nicole_nov22.read(f)   # Nicole, Nov 22: everything is the Assistant
@@ -549,12 +549,12 @@ def check_browser_vault(c, s):
     c.wait_for("!!document.getElementById('inv') && document.body.classList.contains('live')", 15)
     q = c.js("""(() => { const inv = document.getElementById('inv'), acts = inv.querySelector('.acts').getBoundingClientRect(), went = document.getElementById('invWent');
       return {chips: [...document.querySelectorAll('#invShoots span')].map(x => x.textContent), count: document.getElementById('invCount').textContent,
-        btns: [...inv.querySelectorAll('button, a')].map(b => b.textContent.trim()), crumbs: document.querySelector('.crumbs').innerText.replace(/\\s+/g, ' '),
+        btns: [...inv.querySelectorAll('button, a')].map(b => b.textContent.trim()), on: [...document.querySelectorAll('.nv-links a.on')].map(a => a.textContent),
         cards: [...document.querySelectorAll('a.piece')].map(a => a.dataset.piece), ask: document.querySelector("a.piece[data-piece='reel'] .ask").innerText.replace(/\\s+/g, ' '),
         folders: document.querySelectorAll('.folders').length, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
     case("the strip shows the three shoots, the count, its two buttons and See everything in it", len(q["chips"]) == 3 and set(q["chips"]) == {"Fake beach", "Other farm", "Third hill"}
          and re.fullmatch(r"\d+ photos · 0 clips", q["count"]) and q["btns"] == ["+ Add a shoot", "+ Add clips", "See everything in it →"], q)
-    case("the path reads Home › My post kits › My vault, and the box on the Reels card is hers", q["crumbs"] == "Home › My post kits › My vault" and q["ask"].upper().startswith("TELL THE ASSISTANT WHAT THIS REEL IS") and "Moms laughing, from any shoot" in q["ask"], q)
+    case("Library is underlined in her top bar (v39), and the box on the Reels card is hers", q["on"] == ["Library"] and q["ask"].upper().startswith("TELL THE ASSISTANT WHAT THIS REEL IS") and "Moms laughing, from any shoot" in q["ask"], q)
     case("the three cards, and no sideways scroll", q["cards"] == ["reel", "carousel", "stories"] and q["sw"] <= q["cw"], q)
     before = int(q["count"].split(" ")[0])
     # + Add clips: the line shows inside the strip, right under the buttons
@@ -584,11 +584,11 @@ def check_browser_vault(c, s):
         case(f"the {piece} card opens {want} for the vault" + (" (stories)" if piece == "stories" else ""),
              q["kit"] == "My vault" and (piece != "stories" or q["kind"] == "stories") and "can't reach" not in q["text"].lower(), {k: q[k] for k in ("kit", "kind")})
     c.open(here + "?fan=0")
-    c.wait_for("!!document.querySelector('.crumbs a[href=\"/make-posts#kits\"]')", 15)
-    c.click(".crumbs a[href='/make-posts#kits']")
+    c.wait_for("!!document.querySelector('.nv-links a[href=\"/make-posts\"]')", 15)
+    c.click(".nv-links a[href='/make-posts']")
     c.wait_for("location.pathname === '/make-posts' && !document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
     q = c.js("({small: document.querySelector('#vSmall').textContent, n: document.querySelectorAll('#grid .kit').length})")
-    case("the path leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and clip from every shoot, plus anything you add · \d+ photos", q["small"]) and q["n"] == 3, q)
+    case("the top bar leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and clip from every shoot, plus anything you add · \d+ photos", q["small"]) and q["n"] == 3, q)
     case("no error on any of these pages", not c.errors, c.errors[:3])
 
 

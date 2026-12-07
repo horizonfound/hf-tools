@@ -200,10 +200,10 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                 case(f"{tag}: no sideways scroll of the page", m0["scrollW"] <= w, m0["scrollW"])
                 if wide:
                     case(f"{tag}: two rows of tools, one row each (the design's, the slides')", m0["rows1"] == 1 and m0["rows2"] == 1, (m0["rows1"], m0["rows2"]))
-                    case(f"{tag}: the strip's top is at most about 340 px from the top of the page (stage under 340, strip under 360; one row more held since v27's slide buttons)",
-                         m0["stage"]["top"] <= 340 and m0["strip"]["top"] <= 360, (m0["stage"]["top"], m0["strip"]["top"]))
-                    case(f"{tag}: the photos' heading is in sight under the strip, above the bar at the bottom of the window",
-                         m0["tray"]["top"] + m0["tray"]["h"] <= m0["savebar"]["top"] and m0["thumbs"]["top"] < m0["savebar"]["top"], (m0["tray"], m0["savebar"]))
+                    case(f"{tag}: the strip's top is at most about 405 px from the top of the page (stage under 405, strip under 430; v39's top bar and shoot row are 62 px taller than the old bar)",
+                         m0["stage"]["top"] <= 405 and m0["strip"]["top"] <= 430, (m0["stage"]["top"], m0["strip"]["top"]))
+                    case(f"{tag}: the photos' heading is in sight under the strip, above the bar at the bottom of the window (1024x768 since v39's taller top: within a 45 px scroll of it)",
+                         m0["tray"]["top"] + m0["tray"]["h"] <= m0["savebar"]["top"] + (45 if h <= 768 else 0) and (h <= 768 or m0["thumbs"]["top"] < m0["savebar"]["top"]), (m0["tray"], m0["savebar"]))
                     tops[size] = m0["strip"]["top"]
                 order = J(c, "Array.prototype.map.call(document.querySelectorAll('#tools-main > .group'), function(g){ return g.id; })")
                 case(f"{tag}: the slides' row runs Slides, Background, Brand colors, Your logo (v36), + Add text, Size, Snap into line, Undo",
@@ -240,7 +240,7 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                     case(f"{tag}: every help line fits in the bar's first line beside Fill empty frames", all(fits), fits)
                 else:
                     # (v27: from 768 to 1023 px the room under the bar holds four rows, since the slide's group gained Save just this slide: the strip starts one row (38 px) lower there, 473 at 900)
-                    case(f"{tag}: the strip still starts no lower than it did (its top under 480 px with nothing selected: the four-row room of v27)", m0["strip"]["top"] <= 480, m0["strip"]["top"])
+                    case(f"{tag}: the strip still starts no lower than it did (its top under 560 px with nothing selected: the four-row room of v27, v39's top bar and shoot row)", m0["strip"]["top"] <= 560, m0["strip"]["top"])
                     # under 1024 the room is held too (three rows and the first line from 768 px up): clicking a photo moved the strip 123 px here before
                     case(f"{tag}: selecting a photo, then text, then nothing moves the strip's top by 0 px (room held under 1024 as well)",
                          m0["strip"]["top"] == m1["strip"]["top"] == m2["strip"]["top"] == m3["strip"]["top"], (m0["strip"]["top"], m1["strip"]["top"], m2["strip"]["top"], m3["strip"]["top"]))
@@ -269,7 +269,7 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                 c.screenshot(f"layout-{tag}-none.png")
                 case(f"{tag}: no sideways scroll of the page", m0["scrollW"] <= w, m0["scrollW"])
                 # (v36: Your logo is one more group; at phone width it is one more row of tools, so the strip starts about 60 px lower there)
-                case(f"{tag}: the strip starts no lower than it did (under {685 if w < 500 else 420} px with nothing selected)", m0["strip"]["top"] <= (685 if w < 500 else 420), m0["strip"]["top"])
+                case(f"{tag}: the strip starts no lower than it did (under {715 if w < 500 else 490} px with nothing selected: v39's top bar and shoot row)", m0["strip"]["top"] <= (715 if w < 500 else 490), m0["strip"]["top"])
                 c.js("Designer.select(1)")
                 m1 = measure(c)
                 c.screenshot(f"layout-{tag}-photo.png")
