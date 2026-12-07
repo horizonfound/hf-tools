@@ -332,7 +332,13 @@ def _find_speech():
     if t is not None:
         p = str(t.get("speech") or "")
         return p if p and os.path.isfile(p) else ""
-    return _own_file(SPEECH[0], lambda f: f.name.lower() in ("sherpa-onnx-offline.exe", "sherpa-onnx-offline"))
+    p = _own_file(SPEECH[0], lambda f: f.name.lower() in ("sherpa-onnx-offline.exe", "sherpa-onnx-offline"))
+    # its other half has to be there too, beside it: without it the program still starts (on a much older one of the
+    # same name that Windows has), says it is well, and falls over on the first talk
+    if p and this_computer.WINDOWS and not _own_file(SPEECH_PARTS, lambda f: f.name.lower() == "onnxruntime.dll"
+                                                     and os.path.dirname(os.path.abspath(str(f.locate()))) == os.path.dirname(p)):
+        return ""
+    return p
 
 
 def speech_exe():
