@@ -269,7 +269,7 @@ def check_text():
          "home.py url" in step6 and "posting_queue.py serve" not in step6, step6[:200])
     single = designer[designer.find("**A single post"):][:2500]
     case("text: a single post says it takes the carousel's place on the kit page and in the posting queue, and that saving the carousel brings it back",
-         "in place of your carousel" in single and "saving the carousel again brings it back" in single and "Dustin and Nicole" in single, single[:200])
+         "in place of your carousel" in single and "saving the carousel again brings it back" in single and "never promise both" in single, single[:200])
     case("text: \"Singles have no page\" now says which singles", "The plain singles `kit.py build` makes" in arrange)
     bare = [ln[:100] for f in reel_files for ln in f.read_text(encoding="utf-8").splitlines() if re.search(r"python3 scripts/|`\.\./|\(\.\./|\"\.\./", ln)]
     case("text: the reel skill writes every path from one base (no bare scripts/ or ../)", not bare and "${CLAUDE_SKILL_DIR}/scripts" in reel and "<assistant scripts>/kit.py" in reel, bare[:3])
