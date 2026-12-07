@@ -219,7 +219,7 @@ DESIGN_SAVE_JS = r"""
       await wait(named ? 300 : WAIT);
     }
   }
-  // ours (v39 fix): while "Put it on your calendar?" is over the page, the strip's keys are left alone (Delete, the
+  // ours (v39 fix): while "Put it on your calendar?" is over the page, the strip's keys are left alone (Backspace, the
   // arrows and Escape acted on the selected photo behind it)
   D.quiet.push(function(){ var p = document.querySelector('.pdwrap'); return !!p && !p.hidden; });
   function finished(res, fell){
