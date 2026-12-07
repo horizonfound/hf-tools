@@ -16,7 +16,7 @@ are drawn), so it runs on a Mac and on a PC:
     the closer look (kept as it goes), ideas' cards (no dead end), ideas.py look --notes and proof;
   * a queue record of one odd piece never empties the calendar; Your grid never shows an address that climbs out;
   * with --chrome, the real pages in a hidden Chrome: words typed on a question are kept when a link in the top bar is
-    pressed at once, and the question they left half said opens again; home's pop-up closes with Escape and home does not
+    pressed at once, and the question they left half said opens again (never over an answer given elsewhere meanwhile); home's pop-up closes with Escape and home does not
     reload under it; the top bar on a narrow phone; the New post kit box's Copy when copying fails.
 
 Every line says PASS or FAIL; it ends with "N of M passed." and exits 1 when anything FAILED. Never the real ~/.studio,
@@ -93,7 +93,7 @@ class World:
         self.content = self.home / "Your Content"
         self.n = 0
         self.env = dict(os.environ, STUDIO_HOME=str(self.studio), STUDIO_NO_WINDOWS_FOR_TESTS="1", PYTHONIOENCODING="utf-8",
-                        PYTHONDONTWRITEBYTECODE="1", STUDIO_CARD_FOR_TESTS="none", STUDIO_SAMPLES_FOR_TESTS=str(self.work / "no-samples"))
+                        PYTHONDONTWRITEBYTECODE="1", STUDIO_PICK_FOLDER_FOR_TESTS=str(self.work / "Garden morning"), STUDIO_CARD_FOR_TESTS="none", STUDIO_SAMPLES_FOR_TESTS=str(self.work / "no-samples"))
         self.env.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)        # this test presses the pop-up itself
 
     def run(self, script, *args):
@@ -126,6 +126,9 @@ class World:
         if code != 0:
             raise RuntimeError("posts.py setup: " + out[-400:])
         self.content.mkdir(parents=True, exist_ok=True)
+        (self.work / "Garden morning").mkdir()                   # what "Choose a folder" chooses (--chrome): real pictures
+        for p in sorted((SCRIPTS.parent / "samples").glob("*.jpg"))[:3]:
+            shutil.copyfile(str(p), str(self.work / "Garden morning" / p.name))
         self.a = self.kit(KIT_A, NAME_A)
         self.b = self.kit(KIT_B, NAME_B, shown_name="Sunny Beach")
 
@@ -508,6 +511,21 @@ def check_home(w):
         {"id": "p1", "shoot_name": "Hannah", "kind": "reel", "status": "green", "slot": 1, "date": today, "thumb": "../studio.json"}, "odd", {"id": "no status"}]}), encoding="utf-8")
     got = [p["title"] for p in ideas.calendar_state()["posts"]]
     case("one odd record in the posting queue never empties the calendar", got == ["Hannah reel"], got)
+    q = json.loads((w.studio / "posting.json").read_text(encoding="utf-8"))
+    good, bad = q["pieces"][0], []
+    for odd in ({"status": "green"}, {"status": "red"}, {"status": "posted", "posted_at": today}, {"id": 5, "status": "green", "date": today}, {"id": "q", "status": ["green"]},
+                {"id": "q", "status": "green", "date": 5}, {"id": "q", "status": "green", "date": "soon"}, {"id": "q", "status": "green", "date": "2026-13-45"},
+                {"id": "q", "status": "green", "slot": "first"}, {"id": "q", "status": "posted", "posted_at": 5}, {"id": "q", "status": "posted", "posted_at": "2026-13-45"}):
+        (w.studio / "posting.json").write_text(json.dumps(dict(q, pieces=[good, odd])), encoding="utf-8")
+        try:
+            got = [p["title"] for p in ideas.calendar_state()["posts"]]
+        except (Exception, SystemExit) as ex:  # noqa: BLE001
+            got = repr(ex)
+        codes = [w.http("GET", p)[0] for p in ("/calendar", "/calendar?view=grid", "/home")]
+        if got != ["Hannah reel"] or codes != [200, 200, 200]:
+            bad.append((odd, got, codes))
+    case("... whatever is odd about it (no id, no day that is one, a place in line that isn't a number): the calendar, Your grid and home still open with the good one", not bad, bad)
+    (w.studio / "posting.json").write_text(json.dumps(q), encoding="utf-8")
     code, _, page = w.http("GET", "/home")
     case("... and home says what is next up", code == 200 and b"Next up: Hannah reel" in page, code)
     case("a picture's address that climbs out of the Assistant's folder is never on the page", b"studio.json" not in page)
@@ -560,6 +578,81 @@ def check_browser(w, c):
     while time.time() < end and js(f)["answers"].get("where") != "The coast":
         time.sleep(0.2)
     case("words typed and left there are saved by themselves, with no press", js(f)["answers"].get("where") == "The coast", js(f)["answers"])
+    # left half said, answered in another window meanwhile, then opened again
+    c.open(w.url("/library"))
+    time.sleep(1)                                    # the questions page saves as it is left
+    for p in list(w.studio.glob("about-you*")):
+        p.unlink()
+
+    def leave(words):
+        """Typed here and left at once; the words are on disk when this returns."""
+        c.open(w.url("/library"))
+        c.js("sessionStorage.clear()")
+        c.open(w.url("/about-you"))
+        c.wait_for("!!document.getElementById('ayT')", 15)
+        c.click("#ayT")
+        c.js("document.getElementById('ayT').select()")
+        c.type_text(words)
+        c.click(".nv-links a[href='/library']")
+        c.wait_for("location.pathname === '/library'", 15)
+        end = time.time() + 8
+        while time.time() < end and not (f.exists() and js(f)["answers"].get("type") == words):
+            time.sleep(0.2)
+
+    def back():
+        c.open(w.url("/about-you"))
+        c.wait_for("!!document.getElementById('ayT')", 15)
+        time.sleep(1.5)
+        return js(f)
+    leave("Old half words of mine")
+    w.http("POST", "/about-you-save", {"id": "type", "text": "The new, finished answer.", "was": "Old half words of mine", "page": "two", "n": 1})
+    d = back()
+    case("left half said, then answered in another window: opening the questions again never puts the older words over the newer answer",
+         d["answers"].get("type") == "The new, finished answer.", d)
+    case("... and the half-said words are kept beside it", "Old half words of mine" in [x["words"] for x in (d.get("earlier") or {}).get("type", [])], d.get("earlier"))
+    n = len((d.get("earlier") or {}).get("type", []))
+    case("... once, however often it is opened", back()["answers"] == d["answers"] and len((js(f).get("earlier") or {}).get("type", [])) == n, js(f))
+    # the save that went out as they left never arrived: nothing newer is there, so their words are sent again
+    c.open(w.url("/library"))
+    time.sleep(1)
+    for p in list(w.studio.glob("about-you*")):
+        p.unlink()
+    leave("Families at home")
+    for p in list(w.studio.glob("about-you*")):
+        p.unlink()                                    # as if that save had never arrived
+    c.open(w.url("/about-you"))
+    c.wait_for("!!document.getElementById('ayT')", 15)
+    end = time.time() + 6
+    while time.time() < end and not f.exists():
+        time.sleep(0.2)
+    case("a save that never arrived as they left is sent again when the questions are opened", f.exists() and js(f)["answers"].get("type") == "Families at home", f.read_text(encoding="utf-8") if f.exists() else "nothing")
+    case("no error on the page", not c.page_errors(), c.page_errors()[:2])
+    # the New post kit box's Copy, where copying is refused
+    c.open(w.url("/make-posts"))
+    c.wait_for("typeof open_new_kit_box === 'function'", 15)
+    c.js("open_new_kit_box({mode: 'kit'}), 1")
+    c.wait_for("(() => { const b = document.getElementById('nkbPickFolder'); return !!b && !b.disabled && b.getClientRects().length > 0; })()", 15)
+    c.click("#nkbPickFolder")
+    c.wait_for("!document.getElementById('nkbGo').disabled && document.getElementById('nkbNm').value === 'Garden morning'", 30)
+    c.click("#nkbGo")
+    c.wait_for("!!document.getElementById('nkbIaCp') && !!document.querySelector('#nkbMkSay .nkb-done')", 90)
+    c.js("document.execCommand = () => false; Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true}); 1")
+    line = c.text("#nkbIaLine")
+    c.click("#nkbIaCp")
+    look = ("(() => { const b = document.getElementById('nkbIa'), l = document.getElementById('nkbIaLine'); return {sel: String(getSelection()), line: l && l.textContent,"
+            " btn: (document.getElementById('nkbIaCp') || {}).textContent, said: !!b.querySelector('.said'), looking: !!b.querySelector('.look')}; })()")
+    want = {"sel": line, "line": line, "btn": "Press Command-C" if sys.platform == "darwin" else "Press Ctrl-C", "said": False, "looking": False}
+    got = c.js(look)
+    time.sleep(4)                                    # the box's own look at the kit comes round every 3 s
+    case("the New post kit box, where copying is refused: the line is selected, the button says how to copy it, nothing says Copied, and it stays so",
+         line.startswith("Give me ideas for ") and got == want and c.js(look) == want, (got, c.js(look)))
+    import ideas
+    kit = next(k for k in [k for k in w.content.iterdir() if k.is_dir()] if "Garden morning" in k.name)
+    asked = ideas.load_asked()["ideas"].get(kit.name)
+    case("... the chat isn't waited on for a line that was never copied", asked is None, asked)
+    ideas.note_started("ideas", kit)
+    c.wait_for("!!document.querySelector('#nkbIa .look')", 15)
+    case("... and when they paste it and the chat starts, the box moves on by itself", True)
     case("no error on the page", not c.page_errors(), c.page_errors()[:2])
     # the top bar on a narrow phone
     c.phone(336, 700)

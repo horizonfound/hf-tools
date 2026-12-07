@@ -176,6 +176,11 @@ def _keep_earlier(d, qid, text, was):
     unseen = was is not None and was.strip() != old
     if not old or old in text or not (unseen or len(text) * 2 < len(old)):
         return
+    _aside(d, qid, old)
+
+
+def _aside(d, qid, old):
+    """Keep these words of theirs beside the answer, once."""
     here = d.setdefault("earlier", {}).get(qid)
     here = [x for x in here if isinstance(x, dict)] if isinstance(here, list) else []
     if not any(x.get("words") == old for x in here):
@@ -353,7 +358,7 @@ PAGE_JS = r"""
   function leaving(){
     if (!box || !box.typed) return; var v = box.t.value.trim();
     clearTimeout(timer);
-    try { sessionStorage.setItem('ayBox', JSON.stringify({id: box.id, v: v})); } catch (e) {}
+    try { sessionStorage.setItem('ayBox', JSON.stringify({id: box.id, v: v, was: (A[box.id] || '').trim()})); } catch (e) {}
     if (v && !same(box.id, v)) send(box.id, v);
   }
   addEventListener('pagehide', leaving);
@@ -396,10 +401,12 @@ PAGE_JS = r"""
   if (left && typeof left.v === 'string') {
     var at = Q.map(function(x){ return x.id; }).indexOf(left.id);
     settled();
-    if (at >= 0) { if (!D.told) i = at; if (left.v && !same(left.id, left.v)) {
-      var had = A[left.id] || '';
+    if (at >= 0) { if (!D.told) i = at; var had = (A[left.id] || '').trim(); if (left.v && !same(left.id, left.v)) {
+      // ours (v39 fix): an answer given somewhere else meanwhile (neither the one this page knew nor the start of these words) stays:
+      // the half-said words are kept beside it
+      if (had !== left.was && left.v.indexOf(had) < 0) post('/about-you-save', {id: left.id, text: left.v, aside: true}); else {
       line = send(left.id, left.v).then(function(good){ if (!good) { A[left.id] = had; oops(true); } return good; });
-      A[left.id] = left.v;
+      A[left.id] = left.v; }
     } }
   }
   if (D.told) told(); else draw();
@@ -487,7 +494,8 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
         if path == "/about-you-save":
             qid, text, was, page, k = body.get("id"), body.get("text"), body.get("was"), body.get("page"), body.get("n", 0)
-            if (set(body) - {"id", "text", "was", "page", "n"} or qid not in IDS or not isinstance(text, str) or len(text) > MAX_WORDS_CHARS
+            aside = body.get("aside", False)         # ours (v39 fix): words left half said, when a newer answer is there: kept beside it
+            if (set(body) - {"id", "text", "was", "page", "n", "aside"} or not isinstance(aside, bool) or qid not in IDS or not isinstance(text, str) or len(text) > MAX_WORDS_CHARS
                     or not (was is None or isinstance(was, str)) or not (page is None or (isinstance(page, str) and len(page) <= 40))
                     or type(k) is not int):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
@@ -498,7 +506,13 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": False}, 404)
         with lock():                     # ours (v39 fix): read, changed and saved in one go
             d = load()
-            if path == "/about-you-save":
+            if path == "/about-you-save" and aside:
+                had = json.dumps(d.get("earlier"))
+                if text.strip() and text.strip() not in d["answers"].get(qid, ""):
+                    _aside(d, qid, text.strip())
+                if json.dumps(d.get("earlier")) == had:
+                    return _send(handler, {"ok": True, "status": status(d), "answered": answered(d)})
+            elif path == "/about-you-save":
                 if not set_answer(d, qid, text, was, page, k):
                     return _send(handler, {"ok": True, "status": status(d), "answered": answered(d)})
             elif path == "/about-you-later":

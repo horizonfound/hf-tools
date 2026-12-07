@@ -1126,6 +1126,22 @@ def holiday_map(first, last):
     return out
 
 
+def _sound_piece(x):
+    """ours (v39 fix): a queue record the calendar can show: an id and a status in words, a place in line that is a number,
+    days that are days. posting.json itself is left as it is."""
+    if not (isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"] and isinstance(x.get("status"), str)
+            and isinstance(x.get("slot", 0), (int, float))):
+        return False
+    try:
+        if x.get("date"):
+            date.fromisoformat(x["date"])
+        if x.get("posted_at"):
+            date.fromisoformat(x["posted_at"][:10])
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def queue_posts():
     """The posting queue's posts that have a day: ready to post (green, its date) and posted (the day it was
     marked posted), as calendar posts. Never raises: a queue that can't be read gives none.
@@ -1134,7 +1150,7 @@ def queue_posts():
     try:
         import posting_queue as pq
         p = pq.load()
-        p["pieces"] = [x for x in p["pieces"] if isinstance(x, dict) and "status" in x]     # ours (v39 fix): one odd record never empties the calendar
+        p["pieces"] = [x for x in p["pieces"] if _sound_piece(x)]     # ours (v39 fix): one odd record never empties the calendar
         pq.schedule(p)
     except (Exception, SystemExit):  # noqa: BLE001
         return []
@@ -1163,7 +1179,7 @@ def loose_pieces():
     try:
         import posting_queue as pq
         p = pq.load()
-        p["pieces"] = [x for x in p["pieces"] if isinstance(x, dict) and "status" in x]     # ours (v39 fix): one odd record never empties the calendar
+        p["pieces"] = [x for x in p["pieces"] if _sound_piece(x)]     # ours (v39 fix): one odd record never empties the calendar
         pq.schedule(p)
     except (Exception, SystemExit):  # noqa: BLE001
         return []
