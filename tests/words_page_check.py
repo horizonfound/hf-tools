@@ -686,16 +686,17 @@ def check_page(c, s, wp):
     case("her v27 path at the top: Home › %s post kit › Captions, Home and the kit links to this server, Captions where you are" % SHORT,
          steps == [["A", "Home", "/home", None], ["SPAN", "›", None, None], ["A", SHORT + " post kit", "/content/" + quote(KIT, safe="") + "/Post%20kit.html", None],
                    ["SPAN", "›", None, None], ["SPAN", "Captions", None, "page"]], steps)
-    case("...the pill is hidden and the path shows, in the bar before the brand",
-         c.js("getComputedStyle(document.getElementById('back')).display") == "none" and c.js("getComputedStyle(document.querySelector('.bar nav.crumbs')).display") == "flex"
-         and c.rect(".bar nav.crumbs")["x"] < c.rect(".bar .brand")["x"] and c.count(".bar nav.crumbs") == 1)
+    # v39 (her one top bar): the page's own row is kept and hidden; the bar over it is the way back
+    case("...the page's own row is hidden: the one top bar is over it, Post kits underlined",
+         c.js("getComputedStyle(document.querySelector('.bar')).display") == "none" and c.count(".bar nav.crumbs") == 1 and c.count(".nv") == 1
+         and c.js("Array.from(document.querySelectorAll('.nv-links a.on')).map(function(a){ return a.textContent; })") == ["Post kits"], c.text(".nv"))
     case("...the kit's crumb is a pill that can be pressed (her rule; this page is never a saved copy, so no rule makes its path plain words)",
          c.js("getComputedStyle(document.querySelector('.bar nav.crumbs a')).borderRadius") == "999px"
          and c.js("Array.from(document.querySelectorAll('.bar nav.crumbs a')).map(function(a){ return getComputedStyle(a).pointerEvents; })") == ["auto", "auto"]
          and c.js("getComputedStyle(document.querySelector('.bar nav.crumbs')).flexWrap") == "wrap" and "not(.live)" not in c.js("document.querySelector('style').textContent"))
-    c.click(".bar nav.crumbs a:nth-of-type(2)")
-    c.wait_for("location.pathname.indexOf('/content/') === 0 && location.pathname.indexOf('Post%20kit.html') > 0", 10)
-    case("a press on the kit's crumb opens this kit's own page", c.js("decodeURIComponent(location.pathname)") == "/content/" + KIT + "/Post kit.html", c.js("location.href"))
+    c.click(".nv-links a.on")
+    c.wait_for("location.pathname === '/make-posts'", 10)
+    case("a press on Post kits in the top bar opens the post kits", c.js("location.pathname") == "/make-posts", c.js("location.href"))
     open_page(c, s, "reel")
     case("two tabs, Reel and Carousel, and Reel is on", c.js("Array.from(document.querySelectorAll('#pieces a')).map(function(a){ return a.textContent + (a.classList.contains('on') ? '*' : ''); })") == ["Reel*", "Carousel"])
     case("the shoot's name shows as text, never as a tag", c.count("h1 b") == 0 and c.count(".line b") == 0 and c.js("window.pwned") is None)
@@ -828,9 +829,9 @@ def check_page(c, s, wp):
     c.click("[data-iv]", nth=2)
     c.wait_for("!!document.getElementById('seeFeed')", 8)
     case("3 a week: it's added, and the step says the day", c.js(STEPS)[3][1] == "It's in your queue, down for Wed, Nov 11. See how it looks in your grid before you post.", c.js(STEPS)[3])
-    case("...with 'See it in my feed →' to the posting queue", c.text("#seeFeed") == "See it in my feed →" and c.js("document.getElementById('seeFeed').getAttribute('href')") == "/posting.html")
+    case("...with 'See it in my feed →' to Your grid (v39)", c.text("#seeFeed") == "See it in my feed →" and c.js("document.getElementById('seeFeed').getAttribute('href')") == "/calendar?view=grid")
     case("...and the queue holds it, ready to post", (s.queue_piece("reel") or {}).get("status") == "green" and s.posting().get("interval") == 3.0)
-    case("the posting queue page opens from there", s.http("GET", "/posting.html")[0] == 200)
+    case("Your grid opens from there", s.http("GET", "/calendar?view=grid")[0] == 200)
 
     # the other piece: appears when the shoot has a carousel
     s.slides_made(3)
