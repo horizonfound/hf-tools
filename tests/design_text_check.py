@@ -135,7 +135,8 @@ def check_type_page(case, work):
     import design_page as dp
     import design_js_brand
     import design_js_text
-    page = dp.page_html("A kit")
+    import ideas_page
+    page = dp.page_html("A kit").replace(ideas_page.putday_tag(), "")     # v39: her Put it on your calendar box is its own (design_page_check)
     names = [n for n, _ in dp.SCRIPTS]
     src = {n: s for n, s in dp.SCRIPTS}
 

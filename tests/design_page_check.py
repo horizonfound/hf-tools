@@ -276,6 +276,11 @@ def check_page(case, work):
     sys.path.insert(0, str(SCRIPTS))
     import design_page as dp
     page = dp.page_html("A kit")
+    import ideas_page
+    day = ideas_page.putday_tag()      # v39: her "Put it on your calendar?" box, carried whole by every page that makes a post
+    case("designer page: her Put it on your calendar box is on it once (v39), from the one place, and every name it draws is escaped",
+         day and page.count(day) == 1 and not re.search(r"\$\{x\.(label|long|title|taken|thumb|k)\}", day), len(day))
+    page = page.replace(day, "")       # what follows is about the designer's own page
     plain = dp.plain_page("I can't find that shoot's posts. Is the drive plugged in?")
     names = [n for n, _ in dp.SCRIPTS]
     src = {n: s for n, s in dp.SCRIPTS}
