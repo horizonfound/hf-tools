@@ -531,6 +531,7 @@ def check_fixes_browser(case, work, port, make_kit, Server, post, get_json, jpeg
     try:
         with cd.Chrome(work=work / "chrome-fixes", size=(1280, 900)) as c:
             c.init_script(design_save_check.NO_FINDER_JS)
+            c.init_script(design_save_check.NO_DAY_JS)
 
             def J(expr):
                 return json.loads(c.js("JSON.stringify(" + expr + ")"))

@@ -1113,10 +1113,12 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
                 case("phone width (390): the page does not scroll sideways (the strip scrolls inside its own box)", wide["inner"] == 390 and wide["doc"] <= 390 and wide["body"] <= 390, wide)
                 case("phone width: the strip's box is narrower than the strip and scrolls by itself", c.js("(function(){ var s = document.getElementById('stage'); return s.scrollWidth > s.clientWidth + 50 && s.clientWidth <= 390; })()"))
                 n_before = len(st()["blocks"])
-                c.tap(tile(2))
+                in_it = {b.get("n") for b in st()["blocks"]}
+                fresh_n = next(n for n in (2, 3, 4, 5, 6, 7, 8, 9, 10) if n not in in_it)      # v39: a tap on one that is in the design takes it out
+                c.tap(tile(fresh_n))
                 c.wait_for("Designer.st.blocks.length === " + str(n_before + 1), 3)
                 case("phone width: a finger's tap on a tray photo adds it, after the 230 ms wait (a finger never lifts one: it scrolls the page)",
-                     len(st()["blocks"]) == n_before + 1 and st()["blocks"][-1]["n"] == 2, st()["blocks"][-1])
+                     len(st()["blocks"]) == n_before + 1 and st()["blocks"][-1]["n"] == fresh_n, st()["blocks"][-1])
                 c.wait_for("Designer.save.idle()", 8)
                 # (the new slide's picture is still arriving: let it land before the page is left, so no request is cut off)
                 c.wait_for("Array.from(document.querySelectorAll('#strip .blk img')).every(function(i){ return i.complete; })", 10)
@@ -1172,7 +1174,8 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
             # (/look-font: the page's own DM Sans, every page's font since Nov 7, from the posting server itself)
             # (/design-preview: since v24 the page sends a small picture of the design for the post kit, by itself, after a save)
             case("every request it made was for the page, its state, a made copy of a photo, its own font, a save, or the post kit's small picture of the design",
-                 set(asked) <= {"/design.html", "/design-state", "/kit-photo", "/design", "/design-font-file", "/look-font", "/favicon.ico", "/design-preview"}, asked)
+                 set(asked) <= {"/design.html", "/design-state", "/kit-photo", "/design", "/design-font-file", "/look-font", "/favicon.ico", "/design-preview",
+                                "/ideas-ready", "/kit-cover"}, asked)             # v39: the ideas note, and the shoot row's picture
             case("the Finder was never asked for (/open was not requested)", not any("/open" in r["url"] for r in c.requests))
     finally:
         srv.stop()

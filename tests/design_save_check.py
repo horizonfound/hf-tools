@@ -372,6 +372,7 @@ def ink_box(im, limit=128):
 
 # Run in every page before its own scripts: the ONE request that would open Finder (GET /open) never leaves
 # the page. It is written down, and answered as the Assistant would answer it.
+NO_DAY_JS = "window.putOnCalendar = 'off';"      # her "Put it on your calendar?" box (v39) stays shut: it would cover what is pressed next
 NO_FINDER_JS = r"""
 (function(){
   var real = window.fetch;
@@ -466,6 +467,7 @@ def check_designs_browser(case, work, port, make_kit, Server, post, get_json):
     try:
         with cd.Chrome(work=work / "chrome-designs", size=(1280, 900)) as c:
             c.init_script(NO_FINDER_JS)
+            c.init_script(NO_DAY_JS)
 
             def J(expr):
                 return json.loads(c.js("JSON.stringify(" + expr + ")"))
@@ -1117,12 +1119,24 @@ def check_designs_browser(case, work, port, make_kit, Server, post, get_json):
                 c2.click("#save-slides")
                 c2.wait_for("!Designer.saver.busy()", 60)
                 line = c2.text("#save-line")
+                # v39: saved, her "Put it on your calendar?" box asks; the strip behind it is left alone by the keys
+                c2.wait_for("!!document.querySelector('.pdwrap') && !document.querySelector('.pdwrap').hidden", 15)
+                c2.js("Designer.select(Designer.st.blocks[0].id)")
+                was = c2.js("JSON.stringify(Designer.st)")
+                c2.key("Backspace")
+                c2.key("ArrowRight")
+                case("saved: her Put it on your calendar box asks for the day, and Delete and the arrows do nothing to the slides behind it",
+                     c2.text("#pdH") == "Put it on your calendar?" and c2.js("JSON.stringify(Designer.st)") == was)
+                c2.key("Escape")
+                c2.wait_for("document.querySelector('.pdwrap').hidden", 5)
+                case("... Escape closes it (as Not now does), and the selected thing stays selected", c2.js("Designer.sel === Designer.st.blocks[0].id") is True)
                 errs2 = c2.page_errors()
             if lean:
                 # the helpers above all use "c", so the fresh Chrome is given that name
                 c = cd.Chrome(work=work / "chrome-designs-again", size=(1280, 900)).start()
                 again.append(c)
                 c.init_script(NO_FINDER_JS)
+                c.init_script(NO_DAY_JS)
             if case("words: saved (from a second window, drawn at twice the size so the screen can be measured)", line.startswith("Saved 3 slides") and errs2 == [], (line, errs2)):
                 label = {0: "a font the Assistant carries (Inter)", 1: "a carried font in italics, set left, with letter spacing (Cormorant Garamond)", 2: "a Google font in bold, set right (Lora)"}
                 for k in range(len(blocks)):

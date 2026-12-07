@@ -40,6 +40,8 @@ CSS = """
 @media (max-width:700px){.nv-top{grid-template-columns:1fr auto;row-gap:8px}.nv-links{grid-column:1/-1;grid-row:2;justify-content:flex-start;overflow-x:auto;scrollbar-width:none;gap:20px}
 .nv-links::-webkit-scrollbar,.nv-shoot::-webkit-scrollbar{display:none}.nv-shoot{justify-content:flex-start;overflow-x:auto;scrollbar-width:none;gap:20px}}
 @media (max-width:700px){.nv-top{flex-wrap:wrap;gap:8px 16px}.nv-links{order:3;flex-basis:100%;gap:16px}.nv-date{margin-left:auto}}
+/* ours (v39 fix): a window (or the app's pane) a little wider than that still has no room for one row: the links go under it */
+@media (min-width:701px) and (max-width:860px){.nv-top{grid-template-columns:1fr auto;row-gap:8px}.nv-links{grid-column:1/-1;grid-row:2;justify-content:flex-start}}
 /* ours (v39 fix): on a narrow phone a long date wraps, so no page slides sideways */
 @media (max-width:480px){.nv-top{grid-template-columns:auto minmax(0,1fr)}.nv-date{white-space:normal}}
 .nv+.bar,.nv+.top,.nv+.top+.crumb,.nv+.bar+nav.crumbs{display:none!important}

@@ -922,7 +922,8 @@ def check_type_browser(case, work, port, make_kit, Server, post, get_json):
                  [u for u in c.outside_requests() if "gstatic" not in u][:3])
             asked = sorted(set(re.sub(r"\?.*", "", re.sub(r"^https?://[^/]+", "", r["url"])) for r in c.requests if "127.0.0.1" in r["url"]))
             case("every request to the Assistant was for the page, its state, a made copy of a photo, a font file, the page's own font, a save, a brand color or a kept font",
-                 set(asked) <= {"/design.html", "/design-state", "/kit-photo", "/design", "/design-font-file", "/look-font", "/design-brand", "/design-font", "/favicon.ico"}, asked)
+                 set(asked) <= {"/design.html", "/design-state", "/kit-photo", "/design", "/design-font-file", "/look-font", "/design-brand", "/design-font", "/favicon.ico",
+                                "/ideas-ready", "/kit-cover"}, asked)             # v39: the ideas note every page carries, and the shoot row's picture
             case("the Finder was never asked for (/open was not requested)", not any("/open" in r["url"] for r in c.requests))
             case("nothing is kept in the browser's own storage", c.js("localStorage.length + sessionStorage.length") == 0 and c.js("document.cookie") == "")
     finally:

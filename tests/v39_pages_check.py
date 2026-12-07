@@ -569,6 +569,13 @@ def check_browser(w, c):
         c.js("document.querySelector('.nv-date').textContent = 'Wednesday, September 30'")
         wide = c.js("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         case("a narrow phone, the longest date of the year: the top bar does not push the page sideways", wide[0] <= wide[1], wide)
+        for width in (720, 780, 840, 860):
+            c.phone(width, 800, scale=1, touch=False)
+            c.open(w.url("/make-posts"))
+            c.wait_for("!!document.querySelector('.nv')", 10)
+            c.js("document.querySelector('.nv-date').textContent = 'Wednesday, September 30'")
+            wide = c.js("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+            case("... nor in a window (or the app's pane) %d wide" % width, wide[0] <= wide[1], wide)
     finally:
         c.desktop()
 
