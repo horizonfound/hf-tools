@@ -1252,6 +1252,38 @@ def native(p):
     return str(p).replace("\\", "/") if os.name == "nt" else str(p)
 
 
+def _pc_iphone_photos(plan, part, dest):
+    """On a PC, an iPhone photo (HEIC) goes to CapCut as a full-size JPEG of it, made into the project's own folder
+    (`part`, which becomes `dest`): whether CapCut for Windows opens a HEIC is not known, and Windows itself often
+    can't. The photo is only read. One that can't be made into a JPEG here (the add-on isn't there) goes as it is. A
+    Mac: the plan exactly as it came."""
+    if not this_computer.WINDOWS:
+        return plan
+    made = {}
+
+    def one(ph):
+        src = str(ph.get("path") or "")
+        if ph.get("clip") or Path(src).suffix.lower() not in pictures.HEIC or not pictures.heic_ok():
+            return ph
+        if src not in made:
+            stem = this_computer.safe_name(Path(src).stem, fallback="photo")
+            name, n = stem + ".jpg", 1
+            while (part / name).exists():
+                n += 1
+                name = f"{stem} {n}.jpg"
+            made[src] = name if pictures.make_jpeg(src, part / name, 20000, quality=95) else ""
+        if not made[src]:
+            return ph
+        w, h = (ph["w"], ph["h"]) if ph.get("w") and ph.get("h") else photo_size(src)
+        return dict(ph, path=native(dest / made[src]), w=w, h=h)
+
+    plan = dict(plan, photos=[one(p) for p in plan.get("photos") or []])
+    if plan.get("shots"):
+        plan["shots"] = [dict(s, photos=[one(p) for p in s["photos"]]) if isinstance(s.get("photos"), list) else s
+                         for s in plan["shots"]]
+    return plan
+
+
 def write(plan, store, ignore_open=False, builder=None):
     """Returns (project folder, draft). `builder` makes the project from the plan (build, a photo reel, when
     none is given; build_talking for a talking reel). A plan may also name every other file its project points
@@ -1312,6 +1344,9 @@ def write(plan, store, ignore_open=False, builder=None):
             say("STOP: the song's copy inside the CapCut project didn't match the original, so I made nothing. Try again.")
             sys.exit(2)
         plan = dict(plan, song=dict(song, path=native(dest / src.name), name=song.get("name") or src.name, original=str(src)))
+    # the cover is a photo, never a video: the one the plan names, else the reel's first photo
+    first = plan.get("cover") or next((p["path"] for p in plan["photos"] if not p.get("clip")), None)
+    plan = _pc_iphone_photos(plan, part, dest)
     try:
         draft, meta = (builder or build)(plan, load_parts(), their_platform(store))
         draft["name"] = meta["draft_name"] = fold
@@ -1329,8 +1364,6 @@ def write(plan, store, ignore_open=False, builder=None):
         encoding="utf-8")
     cover = dest / "draft_cover.jpg"           # where it will be; it is made in the hidden folder
     made_cover = part / "draft_cover.jpg"
-    # the cover is a photo, never a video: the one the plan names, else the reel's first photo
-    first = plan.get("cover") or next((p["path"] for p in plan["photos"] if not p.get("clip")), None)
     if first and pictures.use_sips():
         subprocess.run(["sips", "-Z", "720", "-s", "format", "jpeg", first, "--out", str(made_cover)], capture_output=True)  # pc-ok: Mac branch
     elif first and pictures.make_jpeg(first, made_cover, 720):
