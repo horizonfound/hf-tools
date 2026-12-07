@@ -757,8 +757,11 @@ def decode(path, rate=11025, video=False):
                 a, got = _read_wav(tmp.name)
                 return _resample(a, got, rate), "afconvert"  # pc-ok: the name of the route, in the Mac branch
         for exe, how in _ffmpegs():
-            r = _run([exe, "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", str(rate),
-                      "-c:a", "pcm_s16le", tmp.name])
+            try:
+                r = _run([exe, "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", str(rate),
+                          "-c:a", "pcm_s16le", tmp.name])
+            except (OSError, subprocess.TimeoutExpired):
+                continue                             # it can't start here (Windows won't let it), or hangs: the next way
             if r.returncode == 0 and os.path.getsize(tmp.name) > 44:
                 a, got = _read_wav(tmp.name)
                 return _resample(a, got, rate), how
@@ -1052,8 +1055,8 @@ def extract_audio(video, out, timeout=600):
         if saving:                                   # nor here: Windows heard it, the file couldn't be saved
             return None, f"I heard the sound in that video but couldn't save it as a file ({why})."
         return None, ("I couldn't pull the sound out of that video on this PC (" + why + "). One free add-on "
-                      "would do it: imageio-ffmpeg (the command is: python -m pip install imageio-ffmpeg). Or use "
-                      "the song itself as a file (mp3, m4a or wav).")
+                      "would do it: tell the Assistant \"set up my PC\". Or use the song itself as a file (mp3, m4a "
+                      "or wav).")
     # (a Mac always has afconvert; this is a computer with neither it nor ffmpeg)
     if detail or _afconvert_ok():
         return None, "I couldn't read any sound in that video. " + detail
@@ -1657,8 +1660,8 @@ def _mf_read_pcm(path, longest, on_chunk=None):
     return raw[:cap], layout, channels, rate
 
 
-_PC_WAYS = ("The same song saved as a .wav file would work, or one free add-on reads every kind: imageio-ffmpeg "
-            "(the command is: python -m pip install imageio-ffmpeg)")
+_PC_WAYS = ("The same song saved as a .wav file would work, or one free add-on reads every kind: tell the Assistant "
+            "\"set up my PC\"")
 
 
 def _named_right(path, kind, work):

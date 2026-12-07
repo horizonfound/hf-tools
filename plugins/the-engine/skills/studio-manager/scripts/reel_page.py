@@ -1080,7 +1080,7 @@ OUR_WORDS = {
     "not_listed": "Open CapCut. If your reel isn't at the top of your projects, {quit} CapCut and open it again.",
     # decision 26: her trim tip names QuickTime Player, which a PC hasn't got (a draft, for Nicole)
     "trim_pc": "On a PC, open it in the Photos app and choose Trim.",
-    # (a PC can't show stills or play a video that needs the small copy yet, video.py's named gap, decision 11:
+    # (a PC without its add-on can't show stills or play a video that needs the small copy:
     # this_computer.NO_PREVIEW and HEVC_HELP come with the video from the server, in place of her "Getting ready";
     # a video that plays as it is plays there, with no strip of stills. The PC's own lines for step 1 are
     # this_computer's NO_LOOK_PC, WATCH_PC_HTML, NOT_LOOKED_PC_HTML and MOMENTS_PC: decision 26, drafts for Nicole)
@@ -1089,13 +1089,13 @@ OUR_WORDS = {
     # Trim (v25): her one line under the player is for a preview "still being made"; a video whose preview will never
     # come (a failed copy, no room, a PC that can't play it) gets ours, so the panel never promises one
     "trim_stuck": "This video can't be played here. You can still trim it with the timeline.",
-    # a PC takes no stills from a video yet (video.py's named gap), so the timeline in the Trim panel has no pictures
-    "trim_no_stills_pc": "On a PC the timeline has no pictures along it yet. The handles, the arrows and the times work the same.",
+    # a PC without its add-on takes no stills from a video, so the timeline in the Trim panel has no pictures
+    "trim_no_stills_pc": "The timeline has no pictures along it on this PC yet. The handles, the arrows and the times work the same.",
     # the Assistant's own check of a trim (her page can't send one outside 1 to 15 seconds; hers would quietly bend it)
     "trim_length": "A clip is 1 to 15 seconds long.",
-    # the footage editor on a PC (v27): no stills are taken from a video there yet (video.py's named gap), so the
-    # timeline draws without pictures; the trim, its ends and the times work the same (a draft, for Nicole)
-    "editor_no_stills_pc": "On a PC the timeline has no pictures along it yet. The trim, its ends and the times work the same.",
+    # the footage editor on a PC without its add-on (v27): no stills are taken from a video there, so the timeline
+    # draws without pictures; the trim, its ends and the times work the same (a draft, for Nicole)
+    "editor_no_stills_pc": "The timeline has no pictures along it on this PC yet. The trim, its ends and the times work the same.",
     "coming_small": "still copying in",
     # Remove this song posts to /reel-song-remove (Lane E's route); a page served by an older server that has no
     # such route is told so in plain words, and nothing is moved
@@ -3144,8 +3144,8 @@ def _prev_ready(kit, key, rec, f):
     """Is the preview as preview.json says, on disk: the strip's stills there, and the copy when one is needed?"""
     if rec.get("state") != "ready":
         return False
-    if rec.get("no_strip"):            # a PC: it plays as it is, with no strip of stills (video.py's named gap)
-        return not _video().avfoundation_here() and bool((f or {}).get("plays_as_is"))
+    if rec.get("no_strip"):            # a PC without its add-on: it plays as it is, with no strip of stills
+        return not _video().can_look() and bool((f or {}).get("plays_as_is"))
     strip = _prev_dir(kit, key) / str(rec.get("strip") or "")
     if not rec.get("strip") or not strip.is_dir() or not rec.get("stills"):
         return False
@@ -3178,21 +3178,21 @@ def _make_preview_now(kit, v):
         return
     if _prev_ready(kit, key, rec, f):
         return                         # made meanwhile, by another server in its turn
-    if not vm.avfoundation_here() and f.get("plays_as_is"):
-        # a PC: no stills yet (video.py's named gap, decision 11), but the page plays the original as it is, so it
-        # is ready with no strip under the player, and Use this moment works on it (v19 review, Nov 7)
+    if not vm.can_look() and f.get("plays_as_is"):
+        # a PC without its add-on: no stills, but the page plays the original as it is, so it is ready with no strip
+        # under the player, and its clips can be made (v19 review, Nov 7). Made again, with a strip, once the add-on is here
         _prev_write(kit, key, {"state": "ready", "strip": "", "stills": [], "no_strip": True, "t": time.time()})
         return
     rec.pop("no_strip", None)
     rec.update(state="making", t=time.time())
     _prev_write(kit, key, rec)
     if not (rec.get("strip") and (d / rec["strip"]).is_dir() and rec.get("stills")):
-        if vm.avfoundation_here() and not vm.space_ok(d, 50e6):
+        if vm.can_look() and not vm.space_ok(d, 50e6):
             _prev_write(kit, key, {"state": "lowspace", "words": WORDS["vid_lowspace"]})
             return
         n = max(1, int(math.ceil(float(f.get("length") or 0) / STRIP_EVERY - 1e-6)))
         times = [round(i * STRIP_EVERY, 1) for i in range(n)]
-        r = vm.stills(v["path"], times, d, name="strip", f=f, deadline=time.time() + 60 + 2 * n)
+        r = vm.stills(v["path"], times, d, name="strip", f=f, deadline=time.time() + 60 + max(2, vm.still_secs()) * n)
         if not r.get("ok"):
             st = r.get("state") if r.get("state") in ("pc", "hevc_pc") else "failed"
             _prev_write(kit, key, {"state": st, "words": r.get("words") if st != "failed" else WORDS["vid_failed"]})
@@ -3243,11 +3243,24 @@ def _preview_worker():
                 pass
 
 
+_PREV_COULD = [None]         # whether this computer could take stills, the last time it was asked
+
+
+def _look_changed():
+    """A PC's add-on can be added while this server is running: what was tried without it is then tried again."""
+    can = bool(_video().can_look())
+    with _PREV_LOCK:
+        if _PREV_COULD[0] is False and can:
+            _PREV_TRIED.clear()
+        _PREV_COULD[0] = can
+
+
 def preview_state(kit, v):
     """(state, words) of a video's preview. A preview not made yet (or left part way by a server that stopped)
     is handed to this server's one worker, once."""
     key = v["key"]
     rec = _prev_rec(kit, key)
+    _look_changed()
     if _prev_ready(kit, key, rec, v["facts"]):
         return "ready", None
     tag = (str(kit), key)
@@ -3409,13 +3422,13 @@ def mmss(t):
 
 
 def _moment_still(kit, mid, v, at, wait=MOMENT_WAIT):
-    """The still on a moment's card (hers: one frame from its middle, 360 px), in a folder of its own. A PC has
-    none yet (the card shows the strip's still nearest it, or none). It waits up to `wait` seconds for this
+    """The still on a moment's card (hers: one frame from its middle, 360 px), in a folder of its own. A PC without
+    its add-on has none (the card shows the strip's still nearest it, or none). It waits up to `wait` seconds for this
     computer's one video turn; when that isn't long enough (a long copy is being made), the still is left to the
     preview worker, which makes it in its turn, and the card shows the strip's nearest still meanwhile."""
     try:
         vm = _video()
-        if not vm.avfoundation_here():
+        if not vm.can_look():
             return
         d = foot_work(kit) / "moments" / mid
         if d.is_dir() and any(x.lower().endswith(".jpg") for x in _listing(d)):
@@ -3776,7 +3789,7 @@ def vault_still_file(kit, from_kit, from_id):
     tag = (str(kit), name)
     if tag not in _VSTILL_ASKED:
         v = video_by_name(kit, vname)
-        if v is not None and not v["facts"].get("refused") and _video().avfoundation_here():
+        if v is not None and not v["facts"].get("refused") and _video().can_look():
             _VSTILL_ASKED.add(tag)
             _queue(("still", kit, name, v, (float(src["start"]) + float(src["end"])) / 2))
     return None
@@ -6348,7 +6361,15 @@ EDITOR_CSS = r"""
 # Her steps, in her order (BUILD.md section 5: "This order is final"). Each is (her section's id, the
 # function that writes it, or None while that step is not built yet). A step left out is simply not on the page.
 def pc_footage():
-    """True where the footage look and the stills can't run (a PC: video.py's named gap)."""
+    """True where the footage look and the stills can't run (a PC without its add-on: video.can_look)."""
+    try:
+        return not _video().can_look()
+    except Exception:  # noqa: BLE001
+        return this_computer.WINDOWS
+
+
+def no_saved_video():
+    """True where Save my video can't make a finished video (any PC: a Mac's AVFoundation makes it)."""
     try:
         return not _video().avfoundation_here()
     except Exception:  # noqa: BLE001
@@ -6366,8 +6387,8 @@ def _footage_section(w, num, kind="bts"):
     it: Add my footage, the videos (folded into one drop-down), Good to know, the ask box, the line to copy, the
     moment cards, and the player with its strip. Since her v27 the kind of reel is chosen on the chooser, so the
     old yes/no cards are gone and the step is hidden on a just-photos page. Her v27 hides "How should it feel?"
-    (its row is written, hidden: a feel saved before still counts). On a PC (pc_footage()), where Claude can't
-    look through footage and there are no stills: Good to know (about how long the look takes) and the line to
+    (its row is written, hidden: a feel saved before still counts). On a PC without its add-on (pc_footage()), where
+    Claude can't look through footage and there are no stills: Good to know (about how long the look takes) and the line to
     copy are left out, with this_computer.NO_LOOK_PC in place of the line (decision 26; v19 review, Nov 7)."""
     e = html.escape
     pc = pc_footage()
@@ -6402,8 +6423,8 @@ def editor_html(w, pc=False):
     """Her footage editor (reel-maker.html, "the footage editor", v27; screenshots 13 to 16), under the line to
     copy in step 1: the player on the left (a big ▶ when paused; ↶ 1s, ▶, 1s ↷ and the time under it), on the
     right the Footage drop-down, Make a clip, Your clips and a picked clip's box, and below the ruler, the strip
-    of stills with the clips and the trim on it, Zoom in / Show the whole video and her tip. On a PC (no stills
-    from a video yet) the line under the heading is ours and says so. The scripts fill it on load."""
+    of stills with the clips and the trim on it, Zoom in / Show the whole video and her tip. On a PC without its add-on (no stills
+    from a video) the line under the heading is ours and says so. The scripts fill it on load."""
     e = html.escape
     return (
         "<h3 class='mh'>" + e(w["ed_h3"]) + "</h3>"
@@ -6573,7 +6594,7 @@ def _watch_section(w, num, kind="photos"):
     finished MP4 with the song and the words, saved into the shoot's Reels folder (save_video_from_page)."""
     e = html.escape
     broll = kind == BROLL_STYLE
-    no_video = broll and pc_footage()          # a PC: no Save my video; said up front, and CapCut is the main button
+    no_video = broll and no_saved_video()      # a PC: no Save my video; said up front, and CapCut is the main button
     chips = lambda attr, keys, word: "".join("<button type='button' data-" + attr + "='" + k + "'>" + e(w[word % k]) + "</button>" for k in keys)  # noqa: E731
     pace = ("" if broll else
             "<span class='wl'>" + e(w["pv_pace"]) + "</span>"
@@ -6707,7 +6728,7 @@ def chooser_section(w, kit_name, single=False, use=""):
 
     def card(kid, kind):
         pc = ("<span class='pcnote' id='kBrollPc'>" + e(OUR_WORDS["broll_card_pc"]) + "</span>"
-              if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
+              if kind == BROLL_STYLE and no_saved_video() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
         href = kind_address(kit_name, kind) + ("&use=" + quote(use, safe="") if use and kind in USE_KINDS else "")
         if _standing(kit_name):
             href += "&card=1"          # (v36 fix round) a card pressed here, told from Back to a post's own address
@@ -6875,7 +6896,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
     w.update(FEEDBACK_WORDS)
     w.update(WATCH_WORDS)
     w.update(ONSCREEN_WORDS)
-    if pc_footage():                   # decision 26 (v19 review, Nov 7): no footage look on a PC, so no "I find"
+    if pc_footage():                   # decision 26 (v19 review, Nov 7): no footage look there, so no "I find"
         w["clips_empty"] = this_computer.MOMENTS_PC
         w["not_looked_h3"] = w["clips_need_h3"]
         w["not_looked_html"] = this_computer.NOT_LOOKED_PC_HTML

@@ -59,12 +59,11 @@ Where Nicole's differs, on purpose (the Assistant's rules):
   * "order" (her claude_bts) must be the same photos as the reel's photo pick (SELECTS rule 6). Without it the
     page uses that pick, which is the same thing.
 
-On a PC (decision 11, video.py's named gap): stills can't be taken from a video yet, so scan prints each
-video's facts, the loud moments and the photos taken while it recorded, makes no sheets, and ends with exit 3
-and plain words. close does the same. moments works on a PC as on a Mac (the cards then have no still).
+On a PC without its add-on (video.can_look): stills can't be taken from a video, so scan prints each video's facts, the loud moments and the photos taken while it recorded, makes no sheets, and ends with exit 3
+and plain words. close does the same. moments works all the same (the cards then have no still).
 
 Exit codes: 0 done; 1 stopped (it says why, nothing written); 2 the record was busy, try again; 3 no sheets on
-this computer (a PC).
+this computer (a PC without its add-on).
 
 Python 3.9, standard library only.
 """
@@ -355,7 +354,7 @@ def take_stills(vm, v, times, into, name, shape):
     """Stills of one video at these times, fitted to the sheet's cells, in a new folder. (cells, answer)."""
     f = v["facts"]
     edge = fit_edge(f.get("w"), f.get("h"), shape[1], shape[2])
-    r = vm.stills(v["path"], times, into, name=name, edge=edge, f=f, deadline=time.time() + 60 + 1.0 * len(times))
+    r = vm.stills(v["path"], times, into, name=name, edge=edge, f=f, deadline=time.time() + 60 + vm.still_secs() * len(times))
     if not r.get("ok"):
         return None, r
     folder = Path(r["folder"])
@@ -438,7 +437,7 @@ def cmd_scan(kit, every=None, reel=None):
     if own:
         say("Their own moments, already on the page (they stay first; don't save the same ones again): "
             + "; ".join(f"{m['video']} {mmss(m['start'])} to {mmss(m['end'])}" for m in own))
-    can = vm.avfoundation_here()
+    can = vm.can_look()
     ok_pics, why_pics = pictures.ready()
     look = vm.fresh_folder(looks_dir(kit), "look")
     times_of = photo_times(kit)
@@ -523,7 +522,7 @@ def cmd_scan(kit, every=None, reel=None):
     say(f"\nDone in {round(time.time() - t_all, 1)} s.")
     if not n_sheets:
         say("NOTE: no sheets were made, so there is nothing to look through on this computer. "
-            + ("Stills can't be taken from a video on a PC yet." if not can else ""))
+            + ("Stills can't be taken from a video on this PC yet: its free add-on does that." if not can else ""))
         return EXIT_NO_SHEETS
     say(f"Next: read each sheet once ({n_sheets} in all). Then a close look only at the promising stretches, a handful at most: "
         f"footage.py close \"{kit.name}\" <key> <from> <to> (add --photo N for The reveal). Then save: "
@@ -574,7 +573,7 @@ def cmd_close(kit, given, a, b, every=CLOSE_EVERY, photo=None):
         if p is None:
             return stop(f"photo {photo} can't be read right now. Is the drive plugged in?")
         first = {"label": f"PHOTO {photo}", "file": str(p), "photo": photo}
-    if not vm.avfoundation_here():
+    if not vm.can_look():
         say("NOTE: " + this_computer.NO_LOOK_CHAT + " So there is no close look here.")
         return EXIT_NO_SHEETS
     cols, cw, ch, per = layout(f.get("w") or 0, f.get("h") or 0)
@@ -797,7 +796,7 @@ def cmd_moments(kit, file, reel=None):
             if v is not None:
                 stills.append((m["id"], v, (m["start"] + m["end"]) / 2))
     made = 0
-    if reel_page._video().avfoundation_here():
+    if reel_page._video().can_look():
         for mid, v, at in stills:
             d_ = reel_page.foot_work(kit) / "moments" / mid
             if d_.is_dir() and any(x.lower().endswith(".jpg") for x in os.listdir(d_)):
@@ -854,7 +853,7 @@ def cmd_picks(kit, all_of_them=False):
     if not todo:
         say("Every clip they picked has a name.")
         return 0
-    if not vm.avfoundation_here():
+    if not vm.can_look():
         say("NOTE: " + this_computer.NO_NAMES_PC)
         return EXIT_NO_SHEETS
     vids = reel_page.list_videos(kit)

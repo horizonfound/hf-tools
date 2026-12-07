@@ -271,8 +271,8 @@ def _grab(video, src, f, times, scratch, name, edge):
 def still(src, dst, edge=1000):
     """One still of a clip for the report and the contact sheet, saved as dst (a JPEG): a good moment, standing
     upright. True when it was made. The clip is only read and never changed. Never writes over a file: a dst that
-    is there is left and counts as made. False on a PC, for a video the Mac cannot read, or when anything at all
-    goes wrong (a picture is a nicety, never a stop).
+    is there is left and counts as made. False on a PC without its add-on (video.can_look), for a video that cannot be
+    read, or when anything at all goes wrong (a picture is a nicety, never a stop).
 
     A good moment (Dustin, Nov 11: the middle of one clip was someone looking down behind a cup, "not flattering
     at all"): nine moments across the clip are looked at small, and the one where the face makes the best picture
@@ -290,7 +290,8 @@ def still(src, dst, edge=1000):
         scratch = dst.parent / ".stills"
         name = dst.stem[:40] or "clip"
         times = [length * m for m in MOMENTS] if length >= 3 else [length / 2]
-        small, sfolder = _grab(video, src, f, times, scratch, name + " moments", 480)
+        # (only a Mac has Vision to judge them by: a PC keeps the middle one)
+        small, sfolder = _grab(video, src, f, times, scratch, name + " moments", 480) if this_computer.MAC else ([], None)
         have = [(t, q) for t, q in zip(times, small) if q]
         turn, sure, how, score, at = 0, False, "nobody to go by", 0.0, (times[len(times) // 2])
         if have:
@@ -362,18 +363,21 @@ def _three(video, src, into, name):
 
 def sheets(night):
     """Make the clip pages for a backup: <records>/clip-sheets/clips-p1.png ... and clip-sheets.json (which
-    numbered row is which clip). 0 done, 2 nothing to make (no group of only clips, or a PC), 1 a problem."""
+    numbered row is which clip). 0 done, 2 nothing to make (no group of only clips, or a PC without its add-on), 1 a
+    problem."""
     from where import locate
     import sheet
     root, records = locate(night)
     groups = json.loads((records / "groups.json").read_text(encoding="utf-8"))["groups"]
     only = [g for g in groups if g.get("files") and all(is_clip(f) for f in g["files"])]
-    if not only or not this_computer.MAC:
+    if not only:
         return 2
     try:
         video = _video()
     except Exception:  # noqa: BLE001
         return 1
+    if not (this_computer.MAC or video.can_look()):
+        return 2
     out_dir = records / "clip-sheets"
     out_dir.mkdir(exist_ok=True)
     per_group = max(2, SHEET_CLIPS_MOST // len(only))
