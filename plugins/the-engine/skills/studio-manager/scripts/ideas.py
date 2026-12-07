@@ -521,7 +521,7 @@ def check_idea(x, rows, given_titles, seen_titles):
         raise ValueError("each idea is a {...} with kind, feel, title, why and photos")
     nowords = set(k.casefold() for k in x) & NO_WORDS_FIELDS
     if nowords:
-        raise ValueError(f"\"{sorted(nowords)[0]}\": no captions, hooks or hashtags are ever written (Nicole, Dec 1)")
+        raise ValueError(f"\"{sorted(nowords)[0]}\": no captions, hooks or hashtags are ever written")   # ours (v39 fix)
     extra = set(x) - IDEA_FIELDS
     if extra:
         raise ValueError(f"unknown field \"{sorted(extra)[0]}\" (an idea has: {', '.join(sorted(IDEA_FIELDS))})")
@@ -767,7 +767,7 @@ def save_from_file(kit, path):
     have = {x["kind"] for x in every if x.get("whole")}
     missing = [KINDS[k]["tag"] for k in WHOLE_KINDS if k not in have]
     warn = ("\nWARNING: the whole shoot, told in full, is missing as: " + ", ".join(missing)
-            + " (Nicole, Dec 2: every shoot always has the full story as a Photo reel, a Carousel and Stories, marked \"whole\": true,"
+            + " (every shoot always has the full story as a Photo reel, a Carousel and Stories, marked \"whole\": true,"
               " besides the detail ideas). Add them with another save.") if missing else ""
     # round 27 (Nicole, Dec 5): both film groups in every shoot's ideas, and stories that vary (not a poll every time)
     allk = {x["kind"] for x in every}
@@ -801,7 +801,7 @@ def check_trends(data):
                 raise ValueError("each trend is a {...}")
             extra = set(x) - TREND_FIELDS
             if extra:
-                raise ValueError(f"unknown field \"{sorted(extra)[0]}\" (no example photos on a trend: Nicole)")
+                raise ValueError(f"unknown field \"{sorted(extra)[0]}\" (no example photos on a trend)")   # ours (v39 fix)
             t = {}
             t["title"] = _text(x.get("title"), TITLE_MOST, "title")
             t["what"] = _text(x.get("what"), 40, "what", need=False) or "Trend"
@@ -3142,7 +3142,7 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         return False, ((f"the design chosen with the idea no longer fits ({saved_why}). " if saved_why else "")
                        + f"\"{idea['title']}\" is {'a set of stories' if kind0 == 'stories' else 'a carousel'}: its draft is designed with "
                        f"the designer's own layouts, never one flat photo after another. ideas.py layouts --kind {kind0} lists them; "
-                       f"then ideas.py draft \"{kit.name}\" --idea {idea_id} --design '[{{\"layout\": \"...\", \"photos\": [...]}}, ...]'.")
+                       f"then ideas.py draft \"{kit.name}\" --idea {idea_id} --design <file> (a UTF-8 JSON list: [{{\"layout\": \"...\", \"photos\": [...]}}, ...]).")
     moments = None
     if moments_file:
         try:
@@ -4088,15 +4088,15 @@ def cmd_drafts(kit):
         say(f"  {x['id']}  {c['date']}  {k}: {x['title']}" + (f"  · feeling: {x['feel']}" if x.get("feel") else ""))
         say(f"        example photos: {x.get('marks') or ','.join(str(n) for n in x.get('photos') or [])}"
             + (f"  · layouts chosen with the idea: {', '.join(p_['layout'] for p_ in x['design'])}" if isinstance(x.get("design"), list) and x["design"] else ""))
-    say("FOR EACH, by its kind (Nicole, Dec 2: drafts must be good enough to keep, never basic):")
+    say("FOR EACH, by its kind (good enough to keep, never basic):")   # ours (v39 fix): no names or rounds in what is printed, and a design is always a file
     say("  PHOTO REEL: pick and order the photos (read the sheets; the reel skill's marks, + Longer, - Quicker), then")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-,4\"")
-    say("  BEHIND THE SCENES / B-ROLL: no footage look (round 10): the draft is made with its photos and waits at \"Draft · add your"
+    say("  BEHIND THE SCENES / B-ROLL: no footage look: the draft is made with its photos and waits at \"Draft · add your"
         " video\"; the reel page's own \"Look through my footage\" line is how they ask for one, when they open it.")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-\"   (B-roll: no photos; its clips come later)")
     say("  CAROUSEL / STORIES: designed with the designer's own layouts (ideas.py layouts --kind carousel|stories): choose the"
         " layouts that fit the idea and the photos, a wide photo in a wide frame, an opener that stops the scroll, variety, a closer, then")
-    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --design '[{{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}}, ...]'")
+    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --design <file>   (UTF-8 JSON: [{{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}}, ...])")
     say("  TALKING / VOICEOVER: no order needed (they record first): ideas.py draft ... --idea <id> --photos \"the photos to lay over\".")
     return 0
 

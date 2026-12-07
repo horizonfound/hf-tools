@@ -74,9 +74,9 @@ When they paste "Find my clips in my vault" (or ask in their own words: "find me
 
 When they paste "Edit my reel for <shoot>" (with or without a reel's name and ", and follow my direction"), read `${CLAUDE_SKILL_DIR}/edit-my-reel.md` and `${CLAUDE_SKILL_DIR}/picking.md` in full and follow them.
 
-## "Fix the timing on my reel for <shoot>", and "Here's what I'd change about ..."
+## Fix the timing: "Fix the timing on my reel for <shoot>[, <reel>][, and follow my note]"
 
-The reel page's two lines under the player. Timing: `<reel scripts>/timing_fix.py hear "<shoot>" [--reel "<reel's name>"]`. The photos (a carousel's or stories' too): `<assistant scripts>/style_notes.py add "<shoot>" --format reel|carousel|stories [--reel "<reel's name>"]`. Do what it prints.
+When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel" (or about my carousel or stories): `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel|carousel|stories [--reel "<name>"]`, and do what it prints.
 
 ## Step 3: the song (on the page)
 
@@ -88,7 +88,7 @@ When they bring up the song (where to get one, Remove this song, a recording the
 
 The page asks it too: "Pick the vibe", with **On every beat** (recommended), **A little of everything**, **Calm** and **Build**. You never ask it in the chat and never pick for them. How it works, if they ask:
 
-- **Every cut on a whole beat, every photo at least one beat.** No half-beat cuts, ever: Quicker is the shortest, one beat; no photo is on screen for less than about half a second ("about" is the word: never promise the half second to the frame), except the counts of a count-in, or where the song itself is really busy on On every beat or A little of everything. No rule makes the first photo longer, and the last one plays to the end. **Never write your own script to cut faster or on half beats.** Every cut comes from `reel.py make`, which the page runs.
+- **Every cut on a beat of their song, every photo at least one beat.** Quicker is the shortest, one beat; a photo goes quicker only where the song itself is busy (or counts in: "1, 2, 3, go"); otherwise no photo is on screen for less than about half a second (never promise the half second to the frame). **Never write your own script to cut faster or on half beats.** Every cut comes from `reel.py make`, which the page runs.
 
 The rest of how it works (hits you can hear, On every beat's rhythm, the paces, another mix, "too slow", a short song, and watching the reel before it's made: "can I see it first?", "I don't like how it flows"): read `${CLAUDE_SKILL_DIR}/song-and-vibe.md`, "Step 4", when they bring any of it up.
 

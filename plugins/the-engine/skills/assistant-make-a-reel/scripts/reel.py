@@ -908,7 +908,7 @@ def cmd_make(a):
             r = subprocess.run([sys.executable, str(pq), "made", f"{a.shoot} reel", "--where", dest.name],
                                capture_output=True, encoding="utf-8", errors="replace", timeout=20)
             if r.returncode == 0:
-                say("It's in your posting queue as in progress; say \"the reel is ready\" when it's exported.")
+                say("It's in your posting queue as in progress.")   # ours (v39 fix): its day is the calendar's (Put it on my calendar)
     except Exception:
         pass
 

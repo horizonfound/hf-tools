@@ -19,7 +19,7 @@ This is the second moment: their edited photos, never the backup's raw files.
 
 Most of the time a photographer sits down with finished photos, not a card. The kit is what they get: one folder per shoot in **The Assistant / Your Content**, and one page that walks the reel and the carousel through two steps each (make it, put it on your calendar; there is no words step and no captions anywhere), with the stories beside them. **The photographer chooses; you pick only when asked.** Making a kit, "make my posts" included, only brings the photos in and opens the post kit: no reel order, no carousel, no singles, no stories and no captions are made in the chat, and nothing is asked about the shoot. They choose on the pages, and when they want your pick they paste the line a page gives them ("Pick my reel photos for <shoot>": `parts/reel-page.md`). No caption, hook or other words for a post are ever written or offered, in the chat or on a page (step 4 below).
 
-**"What's a post kit?"** Answer in Nicole's words from the post kits page, whole: "One place for everything you'll post from a shoot. Inside it you make your reels, design your carousels and stories, and when a piece is ready it goes on your posting calendar. Nothing is ever posted for you."
+**"What's a post kit?"** Answer in the post kits page's words, whole: "One place for everything you'll post from a shoot. Inside it you make your reels, design your carousels and stories, and when a piece is ready it goes on your posting calendar. Nothing is ever posted for you."
 
 **Three ways a kit starts:**
 - **"I'm done with the beach shoot"** (above): `kit.py start --night "<backup>" --shoot s1`.

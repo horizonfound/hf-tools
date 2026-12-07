@@ -271,19 +271,20 @@ def check_guides():
         where = [n for n, t in (("the Mac guide", mac), ("the PC guide", pc)) if re.search(pat, t)]
         case("neither guide still describes %s" % what, not where, where)
     case("the Mac guide names the home base's cards, the four photo tiles and the two screens of their own",
-         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**Post kits**", "**My posting queue**", "screen of their own",
-                                "**Reels**", "**+ Single post**", "**+ A new shoot**")) and "click **Make posts from a shoot**" not in mac
+         all(w in mac for w in ("**Back up a card**", "**My editing queue**", "**Post kits**", "**Your grid**", "**Your posting calendar**", "screen of their own",
+                                "**Reels**", "**+ New single post**", "**+ Build a new post kit**")) and "My posting queue" not in mac + pc and "click **Make posts from a shoot**" not in mac
          and "Also in your Assistant" not in mac and "click **Make posts from a shoot**" not in pc)
     case("the Mac guide's first posts: the Make posts screen, the folder picker, make my posts, then the post kit and nothing picked until they ask",
          all(w in mac for w in ("It opens a screen of its own", "**+ New post kit**", "**Make my post kit**", "**make my posts**",
                                 "makes the shoot's post kit and opens it", "it doesn't pick photos or write anything until you ask",
-                                "**Reel**, **Carousel** and **Stories**", "it's optional: **Add to my queue** works once a piece is made")))
+                                "**Reels**, **Carousel** and **Stories**", "**Put it on my calendar** lets you pick the day", "doesn't write captions"))
+         and not any(w in mac + pc for w in ("Add to my queue", "words page", "drag your photos", "a note to your client", "a few quick questions", "a few setup questions")))
     case("the Mac guide: each shoot on the report has Open this folder, and See the report is on the Back up a card screen",
-         "its own **Open this folder** button" in mac and "**Back up a card** opens a screen that lists every backup" in mac and "**See the report** under it" in mac)
+         "its own **Open this folder** button" in mac and "**See all my backups**, on the Back up a card card, opens a list of every shoot" in mac and "**See the report** and **Open folder**" in mac)
     case("the Mac guide tells delivered apart from done editing", "**the beach gallery is delivered**" in mac and "opens that shoot's post kit" in mac)
     case("the PC guide: Make posts is a screen of its own, the assistant stops at the post kit, and the report has Open this folder",
          all(w in pc for w in ("It opens a screen of its own", "and stops there", "it picks only when you ask", "its own **Open this folder** button",
-                               "**Back up a card** screen lists every backup")))
+                               "**See all my backups**, on the home page's Back up a card card")))
     for name, t in (("the Mac guide", mac), ("the PC guide", pc)):
         case("%s: no long dash in the lines changed" % name, not re.search(r"screen of (?:its|their) own[^.]*—", t))
 
