@@ -100,17 +100,17 @@ That's the setup. You never do it again.
 
 ## Part 2: Opening the Assistant, and your first backup
 
-**Opening the Assistant.** Click the Assistant in the left column, start a new chat, and just say **hi**. **[check: whether typing /assistant also works from an installed copy; the docs suggest it shows up as /the-engine:assistant, so "hi" is the one to teach]** The first time, the Assistant introduces itself and opens its home page beside the chat; once you've done a few things together it answers with the day instead (what's due, what's queued to post, whether it sees a card). You don't need a memory card to start: if you have photos you've already finished, you can begin with posts. The home page is your home base (since Nov 22, in Nicole's new look): a hello on one of your own photos, then **Turn your shoots into posts** with four photo tiles, **Reels**, **Carousels**, **Stories** and **Post kits**; then **My posting queue**, with **Back up a card** and **My editing queue** beside it; **Open my Assistant folder** is at the top right. You can start with any of them. Back up a card and Post kits each open a screen of their own. That's the whole interface. Say what you want, in your own words, the way you'd say it to a person.
+**Opening the Assistant.** Click the Assistant in the left column, start a new chat, and just say **hi**. **[check: whether typing /assistant also works from an installed copy; the docs suggest it shows up as /the-engine:assistant, so "hi" is the one to teach]** The first time, the Assistant introduces itself and opens its home page beside the chat; after that it just says hello. The first time you click something on that page, a "get to know you" pop-up opens instead, offering eleven questions about you and your work: **Let's start**, or **I'll do it later** and they wait as a card there. Then click again. You don't need a memory card to start: if you have photos you've already finished, you can begin with posts. The home page is your home base: a hello on one of your own photos, then **Turn your shoots into posts** with four photo tiles, **Post kits**, **Reels**, **Carousels** and **Stories**; then **Back up a card** and **My editing queue**, with **Your grid** (how your Instagram will look) beside them; then **Your posting calendar**. **Open my Assistant folder** is at the top right. You can start with any of them. Back up a card opens a box right there; Post kits, Your grid and Your posting calendar each open a screen of their own. That's the whole interface. Say what you want, in your own words, the way you'd say it to a person.
 
 **The very first time, on a newer Mac: one free piece from Apple.** The Assistant runs on a small piece of software that Apple supplies but doesn't put on every Mac ahead of time. If yours doesn't have it yet, a window from Apple pops up the first time you say hi, asking to install "command line developer tools." Click **Install**, then **Agree**. It takes five to ten minutes. When it says it's done, tell the Assistant "done" and it picks up where it left off. You never see this again. **[check on a Mac that has never had it: the window's exact words, and how long it takes]** **[shot]**
 
 **Your first posts (no memory card needed).**
 
-1. The quickest way: on the home page, click **Reels**, **Carousels** or **Stories**, then **+ A new shoot**, and pick the folder you exported from Lightroom. The Assistant copies the finished photos in it (your originals aren't moved or changed), makes the shoot's post kit and opens the page you clicked, with nothing to paste. **[check: on a Mac other than Dustin's, that the folder window comes up in front of Claude]** Got just one video, or a few photos that aren't a whole shoot? That's a **single post**: on the post kits screen press **+ Single post**, add the files, and say what you want to make. The other way: click the **Post kits** tile. It opens a screen of its own: **Your post kits**, with one orange **+ New post kit** button, and under it your post kits, once you have some (the first time it also says what a post kit is and how to make the first one).
+1. The quickest way: on the home page, click **Reels**, **Carousels** or **Stories**, then **+ Build a new post kit**, and choose the photos (or the folder) you exported from Lightroom. The Assistant copies them (your originals aren't moved or changed), makes the shoot's post kit and opens the page you clicked, with nothing to paste. **[check: on a Mac other than Dustin's, that the folder window comes up in front of Claude]** Got just one video, or a few photos that aren't a whole shoot? That's a **single post**: on the post kits screen press **+ New single post**, say what you want to make, and add the files. The other way: click the **Post kits** tile. It opens a screen of its own: **Your post kits**, with one orange **+ New post kit** button, and under it your post kits, once you have some (the first time it also says what a post kit is and how to make the first one).
 2. The first time, there is no Assistant folder yet, and the screen says so when you press the button. Type **set up my Assistant folder** in the chat. The Assistant asks where your posts should be kept (your photo drive is the usual answer) and makes one folder there, called The Assistant, with Your Content inside it.
-3. Back on the post kits screen, click **+ New post kit**. A box opens: drag your photos and videos in, or **Choose photos** (one, ten or all of them, from anywhere), or **Choose a folder** (everything in it is ticked; untick what you don't want). The name fills in from the folder; change it if you like. Press **Make my post kit**. The Assistant makes its own copies; your originals aren't moved or changed.
-4. The Assistant makes the shoot's post kit and opens it. That is all it does by itself: it doesn't pick photos or write anything until you ask. (A folder holding several shoots? Type **make my posts** in the chat and the Assistant sorts them out with you.)
-5. The post kit is one page with three cards: **Reel**, **Carousel** and **Stories**. You choose the photos for each on its own page. If you'd like the Assistant to pick for you, the page gives you a line to copy into the chat. On the reel page you add your song, pick the vibe and press **Make my reel**; the reel is then a project waiting in CapCut, cut to the beat, for you to style and export. The carousel and the stories each have a designer for your own layouts and words (a carousel of one slide is a single post). A caption is written from what you tell the Assistant, on each piece's words page, and it's optional: **Add to my queue** works once a piece is made. **[check: on a Mac other than Dustin's, with that Mac's CapCut]**
+3. Back on the post kits screen, click **+ New post kit**. A box opens: **Choose photos** (one, ten or all of them, from anywhere), or **Choose a folder** (everything in it is ticked; untick what you don't want). The name fills in from the folder; change it if you like. Press **Make my post kit**. The Assistant makes its own copies; your originals aren't moved or changed.
+4. The Assistant makes the shoot's post kit and opens it. That is all it does by itself: it doesn't pick photos or write anything until you ask. While the photos come in, it asks if you'd like ideas for what to post, and gives you a line to copy into the chat. (A folder holding several shoots? Type **make my posts** in the chat and the Assistant sorts them out with you.)
+5. The post kit is one page with three cards: **Reels**, **Carousel** and **Stories**. You choose the photos for each on its own page. If you'd like the Assistant to pick for you, the page gives you a line to copy into the chat. On the reel page you add your song, pick the vibe and press **Make my reel**; the reel is then a project waiting in CapCut, cut to the beat, for you to style and export. The carousel and the stories each have a designer for your own layouts and words (a carousel of one slide is a single post). When a piece is made, **Put it on my calendar** lets you pick the day you want it to go out. The Assistant doesn't write captions: you write yours in Instagram. **[check: on a Mac other than Dustin's, with that Mac's CapCut]**
 
 Nothing is ever posted for you. The kit is yours to post from. Every post kit you make is listed on the post kits screen (the Post kits tile), newest first; click a kit to open it, and use the ⋯ on its card to rename or archive it.
 
@@ -118,39 +118,27 @@ Nothing is ever posted for you. The kit is yours to post from. Every post kit yo
 
 1. Put your memory card in.
 2. In the Code message box, type **backup now** and press Return. (You can also press the microphone key on your keyboard and say it. **[check: which dictation to point to; Claude's own `/voice` is documented for the terminal only]**)
-3. The first time, the Assistant tells you it has a few quick questions, only this once, and asks them one at a time, with buttons:
-   - Which drive your shoots go on.
-   - Right on that drive, or inside a folder.
-   - Whether you copy shoots to a second drive too.
-   - How you like a shoot folder named.
-   - How you write to clients, so it can draft notes in your voice.
-   - How often you like to post.
-4. Then two questions it asks every time: how many cards for this shoot, and what's on the card. Say what's on it however you'd say it ("Smith family, beach session, Sarah's the mom, due in two weeks"), or skip.
-5. Then it says:
+3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks that. (Or start from the home page: **Back up a card**, pick the drive and the folder the first time, then **Start the backup**.)
+4. Then it says:
 
    **You can walk away. I'll have the report ready when you're back.**
 
-From then on, "backup now" asks only those two quick questions.
-
 ### When you come back
 
-Your phone has tapped you, and the last thing in the chat is a button: **Show the report**. Click it. (If you were away a long while, the page beside the chat may have gone blank. That's normal; the button brings the report back.) Top to bottom: every photo backed up and checked, byte for byte, and the card is safe to format; what's on the card, one block per shoot, each with its own **Open this folder** button and six sneak peeks picked to edit first; a note to your client, ready to copy; and, at the bottom, what to do next: open your folder to start editing, and come back to your home base when your edits are done.
+Your phone has tapped you, and the last thing in the chat is a button: **Show the report**. Click it. (If you were away a long while, the page beside the chat may have gone blank. That's normal; the button brings the report back.) Top to bottom: every photo backed up and checked, byte for byte, and the card is safe to format; what's on the card, one block per shoot, each with its own **Open this folder** button and a first look at its photos; and, at the bottom, what to do next: open your folder to start editing, and come back to your home base when your edits are done.
 
 On each shoot:
 
 - **Click any photo** to see it big.
-- **The name box:** click in it, type a better name, press **Rename**. The folder and every photo in it are renamed to match.
-- **The six sneak peeks** are a first pass, to get you rolling. **Pick again** lets you say what you'd rather see. **Show me more** lets you choose your own: drag a photo onto one of the six numbered spots, or click any photo to see it big and place it from there.
+- **Folder name:** click in the box, type a better name, press **Rename**. The folder is renamed; the photos in it keep their names.
+- **File names:** shows how that shoot's photos are named now; **Rename** there renames the photos, and nothing changes until you press Save.
 - **Add to my editing queue:** click, pick a date on the calendar, Save. **Show my editing queue** opens your list of shoots to edit.
-- **Copy the note** puts the client note on your clipboard, ready to paste into an email. Nothing is ever sent from the Assistant.
 
-In Lightroom, the sneak peeks are one filter away: the keyword **sneak peek**.
-
-**Getting around.** Every page has a **Back to home** button at the top left. On the home page, **Back up a card** opens a screen that lists every backup you've made, newest first; each shoot there has **Open this folder** with **See the report** under it, so you can always get back to a report to rename a shoot or change its sneak peeks.
+**Getting around.** Every page has a way home at the top (**Home**, or **Back to home**). On the home page, **See all my backups**, on the Back up a card card, opens a list of every shoot you've backed up, newest first, each with **See the report** and **Open folder**, so you can always get back to a report.
 
 ### Things to say to the Assistant
 
-- **show me the report** · **show my shoots** · **what's in my queue**
+- **show me the report** · **what's in my queue** · **show my calendar** · **show my grid**
 - **the first one is the Garcia family** (names a shoot)
 - **I'm done with the beach shoot** (opens that shoot's post kit, where you make the reel, the carousel and the stories)
 - **the beach gallery is delivered** (takes it off your editing queue)

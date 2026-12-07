@@ -28,7 +28,7 @@ Ways of thinking, not rules. **Find the feeling of the shoot** and keep it from 
 
 ## How to choose, step by step
 
-1. **See the whole shoot at once, every photo big:** the closer sheets (`ideas.py closer "<kit>"`, once per shoot; after that `ideas.py look`). Never open photos one by one to start with.
+1. **See the whole shoot at once, every photo big:** the closer sheets (`ideas.py closer "<kit>"`, once per shoot; after that `ideas.py look "<kit>" --notes`; plain `look` is only for ideas, since the pages then say ideas are being made). Past about 150 photos give `closer` a 10-minute timeout or run it in the background; cut off, the same command carries on. Never open photos one by one to start with.
 2. **Find the stories in the shoot:** the threads that run through it, for example the day itself, one person's little moment, two people together, a child busy with something. A good set tells one or more of them from start to finish.
 3. **Shortlist the strongest frames for each story:** real expressions and real reactions, plus the most beautiful one to open on.
 4. **Settle the close calls side by side.** Put each group of near-similar frames next to each other and choose the strongest: the peak of the expression, the sharpest frame, the cleanest frame. For a reel, `reel.py strip` with just the group as its picks (`--picks 7,8,9`) draws them in a row; open a photo larger only when the strip can't settle it. This is the one place to look closer: a handful of comparisons, never photo by photo.

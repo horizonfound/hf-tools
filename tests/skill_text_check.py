@@ -216,7 +216,8 @@ def check_search():
          line.startswith("Reel: the pick is saved; the reel is made on the reel page") and "not here" in line
          and not re.search(r'say\("Reel: run reel\.py make', kit) and kit.count("say(REEL_LINE + ") == 2, line[:200])
     home = read(SCRIPTS / "home.py")
-    case("the home page names no reel picker", not re.search(r"\bpicker", home.split("# ---------- the page ----------", 1)[-1].split("def _in_address", 1)[0], re.I)
+    # (v39: the missed post's own "day picker" is on this page; no REEL picker is named)
+    case("the home page names no reel picker", not re.search(r"\breel(?:'s)? picker", home.split("# ---------- the page ----------", 1)[-1].split("def _in_address", 1)[0], re.I)
          and not re.search(r"reel picker", read(SCRIPTS / "home_base.py"), re.I))
 
 
@@ -282,7 +283,7 @@ def check_table():
                      ("## Edit my reel", "../assistant-make-a-reel/edit-my-reel.md"),
                      ("## Step 2: when they ask for your pick", "../assistant-make-a-reel/picking.md"),
                      ("## The vault's reel page", "parts/reel-page-vault-and-single.md"),
-                     ("## Your library", "parts/library.md"), ("## Describing photos so they can be found", "parts/describing-photos.md"),
+                     ("## Your library", "parts/library.md"), ("## Shoot notes", "parts/describing-photos.md"), ("## What a line may say", "parts/describing-photos.md"),
                      ("## A single post: one thing with no shoot", "parts/single-posts.md"),
                      ('## "Bring my old reels over"', "parts/bring-older.md"), ('## "Bring my old stories and carousels over"', "parts/bring-older.md")):
         case(f"{f} has the section {title!r}", title in read((SM / f).resolve()))
@@ -315,15 +316,15 @@ def check_curating():
     case("... what goes in: the photos are the point, the best photos on their own merit",
          "The photos are the point" in what and "Choose the best photos" in what and all(
              x in what for x in ("stop the scroll", "the best story", "variety", "emotion", "the story the photographer is trying to tell")))
-    case("... similar photos are allowed when they tell a story; the same expression a fraction of a second later is out",
-         "Similar photos are allowed when together they tell a story" in what and "the same expression a fraction of a second later" in what)
+    case("... similar photos are allowed when they tell a story; the same pose and expression a moment apart is out (v39: only the best of twins)",
+         "Similar is welcome when together they tell a story" in what and "of the same pose and expression a moment apart, only the best goes in" in what)
     case("... '8 to 14' is a guide, not a rule", "8 to 14" in t and "a guide, not a rule" in t and "Pick 8 to 14" not in t)
     steps = _secs(t, "## How to choose, step by step")
     case("... her method: the whole shoot at once, the stories in it, a shortlist each, close calls side by side",
          all(x in steps for x in ("See the whole shoot at once", "Find the stories in the shoot", "Shortlist the strongest frames for each story",
                                   "Settle the close calls side by side", "Keep sequences that tell a story")))
-    case("... the order: the emotion builds and comes back down, the scroll-stopper opens, a quiet frame closes",
-         "Let the emotion build, then come back down" in order and "Open on the scroll-stopper" in order and "quiet, final frame" in order)
+    case("... the order: the most beautiful photo opens, the emotion builds, it ends strong on one of the best (v39)",
+         "Let the emotion build" in order and "Open on the most beautiful photo" in order and "end strong, on one of the best" in order)
     case("... how a feel turns into picks is labelled Claude's judgment, not a rule",
          "**your judgment, not a rule**" in t and "When it's unclear, ask them." in t)
     case("... never turn one of her comments into a rule she didn't say",
@@ -359,16 +360,18 @@ def check_reel_skill():
     case("... stories in the shoot, a shortlist each, close calls side by side with the strip, a handful of larger looks at most",
          all(x in step2 for x in ("Find the stories in the shoot", "shortlist the strongest frames for each", "settle the close calls side by side",
                                   "`--picks 7,8,9`, draws them in a row", "a handful at most")))
-    case("... the order is the Assistant's flow rules, the emotion builds and comes back down, tall photos first",
-         "The order is the Assistant's flow rules" in step2 and "let the emotion build, then come back down" in step2 and "tall photos first" in step2)
+    case("... the order is the Assistant's flow rules, opening on the most beautiful, ending strong, tall photos first (v39)",
+         "The order is the Assistant's flow rules" in step2 and "open on the most beautiful photo" in step2 and "end strong, on one of the best" in step2 and "tall photos first" in step2)
     case("... about 8 to 14 is a guide, not a rule", "About 8 to 14 photos is a guide, not a rule" in step2 and "Pick 8 to 14" not in t)
+    # (v39: what gets Longer and Quicker is told once, in curating.md's step 7; check_curating holds it there)
     case("... every reel is marked fully (Nicole, Nov 10): about a third Longer, about a quarter Quicker, the rest plain",
-         "**Mark every reel's rhythm, fully.**" in step2 and "on about a third of the photos" in step2
-         and "on about a quarter" in step2 and "**The rest plain.**" in step2 and "Most photos get no mark" not in t)
-    case("... what gets Longer and what gets Quicker, in her words; never three of a kind in a row; not frames of one laugh",
-         all(x in step2 for x in ("the scroll-stopper you open on", "the emotional peaks", "a wide frame with a lot to take in", "and the closer",
-                                  "details (shoes, hands)", "quick fun bursts", "the middle of a fast run",
-                                  "never three Longers or three Quickers in a row", "a Longer comes after a few quick ones"))
+         "**Mark every reel's rhythm, fully,** as curating.md's step 7 sets out: Longer on about a third, Quicker on about a quarter, the rest plain." in step2
+         and "Most photos get no mark" not in t)
+    case("... what gets Longer and what gets Quicker, in her words, in curating.md's step 7; never three of a kind in a row; not frames of one laugh",
+         all(x in _secs(read(PLUGIN / "shared" / "curating.md"), "## How to choose, step by step")
+             for x in ("the photo you open on", "the emotional peaks", "a wide frame with a lot to take in", "and the closer",
+                       "details (shoes, hands)", "quick fun bursts", "the middle of a fast run",
+                       "never three Longers or three Quickers in a row", "a Longer comes after a few quick ones"))
          and "frames of one laugh" not in t)
     step4 = _secs(t, "## Step 4")
     case("Step 4: On every beat has rhythm (her v22): Longer about three beats, Quicker one, plain one or two, never one beat each",
@@ -386,10 +389,10 @@ def check_reel_skill():
          and "cuts still keep off the marks where the song doesn't hit" in t
          and "never promise the half second to the frame" in t)
     alike = "When the photos are much alike, keep it fast."
-    case("photos that are much alike (her v25 pacing note): the opener plain, few Longers, more Quickers, in the reel skill's "
-         "Step 2 and in curating.md's step 7, in her words",
-         all(alike in x and "a first photo that is not long" in x and "leave the opener plain" in x
-             for x in (_secs(t, "## Step 2"), read(PLUGIN / "shared" / "curating.md"))))
+    case("photos that are much alike (her v25 pacing note): the opener plain, few Longers, more Quickers, in curating.md's step 7, "
+         "in her words, and the reel skill's Step 2 sends them there",
+         all(x in read(PLUGIN / "shared" / "curating.md") for x in (alike, "a first photo that is not long", "leave the opener plain"))
+         and "as curating.md's step 7 sets out" in _secs(t, "## Step 2"))
     case("parts/arrange.md: whichever vibe, the cuts land on beats you can hear",
          "the cuts land on beats you can hear in their song" in read(PLUGIN / "skills" / "studio-manager" / "parts" / "arrange.md"))
     # The made reel does not always keep the plan (same in her engine: the song's hits and the bar can pull a plain
@@ -397,17 +400,21 @@ def check_reel_skill():
     case("... and those lengths are aims, not promises: a Longer or the opener can land on one beat, one-beat photos can fall together",
          "**Those are aims, not promises.**" in step4 and "a Longer photo or a plain opener lands on one beat" in step4
          and "three or four one-beat photos fall together" in step4 and "never tell them it can't happen" in step4
-         and "never three one-beat plain photos in a row" not in t and "(two to four, wherever the song hits)" not in t)
+         and "never three one-beat plain photos in a row" not in t and "(two to four, wherever the song hits)" not in t
+         and "at least two beats" not in step4 and "opener two" not in step4)   # (v39: no opener rule, and the last photo plays to the end)
     case("... a reel pick is fully marked whenever it is saved (and \"make my posts\" is no longer where one is saved: v25)",
          "**This holds whenever a reel pick is saved** with `kit.py picks --reel`" in step2
          and "`--reel 7+,2,11-,4,9+`" in step2 and "is where most reel picks are first saved" not in t)
-    case("... their own order is kept on the page", "Their own order is always kept on the page; yours never replaces it." in step2)
+    case("... their own order is kept on the page (v39: your pick shows, theirs is one press away)", "Their own order is always kept." in step2
+         and 'An order of their own is kept, one press of "I\'ll drag them in myself" away' in step2)
     foot = _secs(t, "## Behind-the-scenes footage")
     case("her footage rules 4 to 6: never a photo because of a clip, never limited to the footage's setting, the same picks with or without",
          "Never choose, leave out or move a photo because of a clip" in foot and "never limit the photos to the setting the footage shows" in foot
          and "the same with footage or without" in foot)
-    case("the rules: nothing is ever left out to fit, not a photo, not a clip",
-         "**Nothing is ever left out to fit**: not a photo, not a clip." in t)
+    # (v37, v39: on too short a song the last photos wait, and the page says so; a clip never does)
+    case("the rules: a clip is never left out, a photo only when the song is too short, and nothing still says otherwise",
+         "**A clip is never left out; a photo only when the song is too short" in t and "I left out your last 2 photos" in t
+         and "Nothing is ever left out to fit" not in t and "Nothing is left out to fit" not in t and "nothing is left out to fit" not in t)
 
 
 # ---------- 6. the hello, the home page, the kit and Canva ----------
@@ -417,11 +424,10 @@ def check_doors():
     case("the hello's Make posts explanation names the reel page and the two designers",
          "the reel is made on its own page beside the chat" in hello and "the carousel and the stories each have a designer" in hello)
     arr = read(SM / "parts" / "arrange.md")
-    case("arrange.md: a reel pick goes to the page fully marked (Nicole, Nov 10), and the page keeps the marks that are on it",
-         "about a third Longer, about a quarter Quicker, the rest plain, never three Longers or three Quickers in a row" in arr
-         and "**Your marks and theirs.**" in arr and "the page keeps what is on it, marks and all" in arr)
+    case("arrange.md: a reel pick goes to the page fully marked (Nicole, Nov 10), and the page keeps the marks that are theirs",
+         "Every reel you pick goes to the page fully marked" in arr and "**Your marks and theirs.**" in arr and "keeps theirs**, marks and all" in arr)
     case("arrange.md: fresh marks show on an order they never changed, and never over marks they set (the whole-build fix round)",
-         "**An order they never changed takes your new marks**" in arr and "**An order they marked themselves keeps theirs**" in arr
+         "**an order they never changed takes your new marks**" in arr and "**an order they marked themselves keeps theirs**" in arr
          and "reel_earlier" in read(SCRIPTS / "kit.py") and "claude_earlier" in read(SCRIPTS / "reel_page.py"))
     case("arrange.md: On every beat's lengths are aims, not promises (the song's hits still decide)",
          "a Longer photo aims for about three beats" in arr and "Those are aims, not promises" in arr
@@ -430,14 +436,16 @@ def check_doors():
     case("post-kit.md: plain stories are the kit's, the stories designer is theirs from the Stories card",
          "plain stories (one photo each" in kitp and "they make in the stories designer, from the kit page's Stories card" in kitp)
     case("post-kit.md: 'show my post kit' loads the kit page in the pane through home.py url", '## "Show my post kit"' in kitp and "home.py url" in kitp.split('## "Show my post kit"', 1)[1])
-    case("post-kit.md: the kit's reel and carousel counts are guides", "about 8 to 14, a guide, not a rule" in kitp and "about 5 to 8, a guide" in kitp)
+    case("post-kit.md: the kit's reel count is a guide, and the carousel's is carousels.md's (v39)", "about 8 to 14, a guide, not a rule" in kitp
+         and "how many and in what order: `../../shared/carousels.md`" in kitp and "15 to 20 slides when the shoot has variety" in read(PLUGIN / "shared" / "carousels.md")
+         and "5 to 8" not in kitp)
     # the design preview on the kit's cards (Nicole's v24, section 7; the stage G fix round): the assistant is told
     # what the picture is, in the kit page's own two lines
     kitsrc = read(SCRIPTS / "kit.py")
     flatk, flata = re.sub(r"\s+", " ", kitp), re.sub(r"\s+", " ", arr)
     pv = tuple(re.search(r'"%s": "([^"]+)"' % k, kitsrc).group(1).replace("{name}", "<name>") for k in ("preview_of", "preview_stories"))
-    case("post-kit.md says what the small picture on a card is before anything is saved, in the kit page's own two lines, and that Add to my queue stays locked",
-         all(('"' + x + '"') in re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md")) for x in pv) and "Add to my queue stays locked until they press Save slides (Save stories)" in flatk, pv)
+    case("post-kit.md says what the small picture on a card is before anything is saved, in the kit page's own two lines, and that Put it on my calendar stays locked",
+         all(('"' + x + '"') in re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md")) for x in pv) and "Put it on my calendar stays locked until they press Save slides (Save stories)" in flatk, pv)
     case("arrange.md says the same where it says which slides count as the carousel",
          all(('"' + x + '"') in re.sub(r"\s+", " ", tour(SM / "parts" / "arrange.md")) for x in pv) and "nothing to queue until Save slides" in flata)
     photos = read(SM / "parts" / "photos-in.md")
@@ -495,13 +503,13 @@ def check_words_v36():
     case("post-kit.md step 4: no words anywhere, in her words, and what to say when asked", "4. **No words, anywhere.**" in kitp
          and "doesn't write captions any more" in kitp and "Don't run `words.py` or open a words page" in kitp and "never read back, never shown" in kitp)
     kitt = re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md"))      # the kit page's own wording is in its look-up file
-    case("post-kit.md: the kit has two steps per piece and no words step", "two steps each (make it, add it to your posting queue" in kitp
-         and "each have two numbered steps" in kitt and "**2 Add to my queue:**" in kitt and "**2 Your words:**" not in kitp and "**3 Add to my queue:**" not in kitp)
-    case("post-kit.md: Add to my queue asks nothing first, and the voice question is retired", "no caption question: there are no captions" in kitt and "(it asks nothing first)" in kitp
+    case("post-kit.md: the kit has two steps per piece (make it, put it on your calendar: v39) and no words step", "two steps each (make it, put it on your calendar" in kitp
+         and "each have two numbered steps" in kitt and "**2 Put it on my calendar:**" in kitt and "**2 Your words:**" not in kitp and "Add to my queue" not in kitt)
+    case("post-kit.md: Put it on my calendar asks nothing about a caption, and the voice question is retired", "no caption question: there are no captions" in kitt
          and "**The voice question is retired with the captions.**" in kitp and "**The voice, asked once" not in kitp)
     case("post-kit.md never promises a caption or offers one after a piece is made", "I'll write your" not in kitp and "Write my words" not in kitp and "Open my words" not in kitp)
     post = re.sub(r"\s+", " ", read(SM / "parts" / "posting-queue.md"))
-    case("posting-queue.md: no words on the panel, none in a reminder, none from the chat", "**No words on the panel:**" in post
+    case("posting-queue.md: no words on Selected post, none in a reminder, none from the chat", "not on Selected post, not in its reminder, not from you" in post
          and "**No words anywhere.**" in post and "No caption and no hook go in" in post and "caption or not" not in post
          and "Write my caption" not in post and "words.md" not in post)
     hello = re.sub(r"\s+", " ", read(SM / "parts" / "hello.md"))
@@ -521,7 +529,7 @@ def check_words_v36():
          and "out[\"words\"] = panel_words(" not in pq)
     import kit
     K = kit.KIT_WORDS
-    case("kit.py: the lede, the two steps, no caption question", K["lede"].startswith("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add")
+    case("kit.py: the lede, the two steps, no caption question", K["lede"].startswith("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then put it on your posting calendar.")
          and kit.QUEUE_STEP == 2 and "caption" not in K["ready_nocap"] and "reels_words_box(" not in read(SCRIPTS / "kit.py").split("def steps_col", 1)[1].split("reel_sub, car_sub", 1)[0]
          and "function askNoCaption" not in read(SCRIPTS / "kit.py"))
     import reminders as R
@@ -721,7 +729,7 @@ def check_posting():
     case("reminders.py has the command that changes the calendar, and the part tells it: the names, their choice, then the command",
          "calendar" in have["reminders.py"] and "**Changing the calendar**" in flat and 'reminders.py calendar "<the name, exactly as listed>"' in flat
          and "never choose for them" in flat and "Changing the calendar afterwards is not built" not in flat and "I can't change which calendar yet" not in flat)
-    case("the part says the chat cannot set one, and where the button is", "The chat cannot set one." in flat and "Click the beach reel in your grid" in flat and "Set a reminder to post" in flat)
+    case("the part says the chat cannot set one, and where the button is", "The chat cannot set one." in flat and "Tap the beach reel in your grid" in flat and "Set a reminder to post" in flat)
     case("reminders are offered, never assumed, each post its own time", "Offered, never assumed." in flat and "each post gets its own" in flat)
     case("never say a reminder is set before status says so", "Don't say a reminder is set until `reminders.py status` says so." in flat)
     case("the Mac's permission question: say yes, and where to turn it back on",
@@ -732,8 +740,8 @@ def check_posting():
     case("a calendar that is gone sends them to choosing another, not to a dead end", "they choose another" in flat and "there is no way to choose another yet" not in flat)
     case("the page still never offers the calendar question once one is chosen (else the part's line is wrong)",
          "mode==='cal'||(mode==='time'&&!pc&&!R.calendar)" in page and page.count("'cal')") == 0)
-    case('"reminders not updated": the queue is right, do not run the command again, then status and sync',
-         "(reminders not updated: ...)" in flat and "Don't run the queue command again" in flat and "reminders.py sync" in flat
+    case('"reminders not updated": the days are right, do not run the command again, then status and sync',
+         "(reminders not updated: ...)" in flat and "Don't run the command again. It worked." in flat and "reminders.py sync" in flat
          and "(reminders not updated: " in page and "(reminders not updated: " in rem)
     case("a PC: a calendar file they add themselves, and never 'your reminder is set'",
          "a calendar file" in flat and 'Never tell a PC photographer "your reminder is set"' in flat and "None of it has been tried on a real PC yet." in flat)
@@ -742,10 +750,14 @@ def check_posting():
          "waiting to be opened in your calendar app. Nothing changes on your calendar until then." in flat
          and "waiting to be opened in your calendar app. Nothing changes on your calendar until then." in page
          and "Nothing is waiting to be opened." in flat and "Nothing is waiting to be opened." in rem)
-    case("ready to post normally comes from Add to my queue, which asks nothing first (v36: no caption question)",
-         "Add to my queue" in flat and "it asks nothing first" in flat and "never a word about a caption or a hook" in flat)
-    case("two shoots with nearly the same name: both can be in the queue, never guess",
-         "Both can be in the posting queue" in flat and "Never guess which of the two" in flat
+    # v39: one set of dates. Put it on my calendar is the way; from the chat, `ready` keeps the calendar's own day, and a
+    # shoot the queue doesn't know needs add --kit first (dropped by the import, put back)
+    case("ready to post normally comes from Put it on my calendar; from the chat the calendar's day is kept, add --kit first; never a caption",
+         "point them at **Put it on my calendar**" in flat and "keeps the day it has on the calendar" in flat
+         and 'a shoot it doesn\'t know yet: `posting_queue.py add --kit "<kit>"` first' in flat
+         and "Never a word about a caption or a hook" in flat and 'never "Add to my queue"' not in flat)
+    case("two shoots with nearly the same name: kept apart, never guess",
+         "Each kit's pieces are kept apart" in flat and "Never guess." in flat
          and "could mean more than one" in flat and "could mean more than one" in page and "def kit_sid" in page)
     case("the old refusal line is nowhere in the scripts (else the part must say what to do about it)",
          not any("nearly the same name" in read(f) for f in SCRIPTS.glob("*.py")))
@@ -977,7 +989,7 @@ def check_talking():
         ("the assistant never clicks a system box", ("You never click it, and you never use computer control on any system box or on System Settings", "The Mac never asks twice".lower())),
         ("an empty cut is a cut", ('{"cut": [], "why": []}',)),
         ("cut first, then place", ("Cut first, all the way through to its Saved line, then place", "Do the whole cut first")),
-        ("what is not proven yet", ("## Not proven yet, honestly", "has run on one Mac only", "Three talking reels have been made and opened in CapCut", "Slow zoom looked smooth to Dustin's eye on a steady clip", "Any language but English")),
+        ("what is not proven yet", ("## Not proven yet, honestly", "has run on one Mac only", "Three talking reels have been made and opened in CapCut", "Slow zoom looked smooth on a steady clip", "Any language but English")),
         ("Make it in CapCut is theirs, on the page", ("You have no command to press it for them", "A project already in CapCut is never changed")),
         ("several clips at once is theirs to press, and rule 3 stands",
          ("Holding Command (Ctrl on a PC) and clicking another adds it", "holding Shift and clicking picks every clip from the one clicked last to that one",
@@ -985,9 +997,9 @@ def check_talking():
           "rule 3 stands, and you still have no command for a zoom or a speed", "tell them how to make them one",
           "nobody has yet pressed it by hand or opened a joined zoom in CapCut")),
         ("Speed and Zoom are a small menu each (Dustin, Nov 13), and no line still speaks of chips on the timeline",
-         ("Speed and Zoom are a small menu each", "To take a zoom off a clip they pick the clip and choose None there", "Both are grey until a clip is picked")),
+         ("Speed and Zoom are a small menu each", "To take a zoom off, they choose None.", "Both are grey until a clip is picked")),
         ("How much and How fast (Dustin, Nov 13) are theirs to press too: the rows are said in the page's own words, no command sets them, and nobody has watched an eased zoom in CapCut",
-         ("**How much** (Subtle, Medium, Strong)", "**How fast**", "Quick push", "Whole clip", "the menu stays open so they can set both",
+         ("**How much** (Subtle, Medium, Strong)", "**How fast**", "Quick push", "Whole clip", "the menu stays open for both",
           "these are theirs to press: you have no command for them (rule 3)", "nobody has watched an eased zoom in a real CapCut project yet")),
     ):
         look = flat_t if what.startswith(("several clips", "Speed and Zoom", "How much")) else flat   # the page's own words are in the look-up file
@@ -1051,7 +1063,7 @@ def check_talking():
     pcflat = re.sub(r"\s+", " ", pc)
     guide = read(ROOT / "docs" / "SETUP-GUIDE-PC.md")
     case("the PC line is this_computer's own, in the PC part and in the talking part", this_computer.NO_TALKING_PC in pcflat and this_computer.NO_TALKING_PC in flat)
-    cant = pc[pc.index('## "What can\'t you do on a PC?"'):pc.index("## The words page and posting-day reminders")]
+    cant = pc[pc.index('## "What can\'t you do on a PC?"'):pc.index("## Your grid and posting-day reminders")]
     case("\"What can't you do on a PC?\" lists talking reels, with the page's PC line whole (plan 2b.5)",
          ("\n> - Talking reels. " + this_computer.NO_TALKING_PC + "\n") in cant + "\n", [ln for ln in cant.splitlines() if "Talking reels" in ln])
     not_yet = guide[guide.index("### Not on a PC yet"):]
@@ -1152,17 +1164,17 @@ def check_carousel_v27():
     case("carousel v27: the page's line and its button are named as the page has them",
          '**"Pick my carousel photos for <shoot>"** (and "..., and follow my note")' in part and '**"Let the Assistant choose the photos"**' in part
          and 'ASK_LINE_CAROUSEL = "Pick my carousel photos"' in page and 'ASK_BUTTON = "Let the Assistant choose the photos"' in page)
-    case("carousel v27: the five steps mirror the stories' (note, one look at the sheet with curating.md, the shape each frame wants, fill in the frames' order, the page shows it by itself)",
-         "1. `design.py note \"<kit>\"`" in part and "2. `kit.py sheet \"<kit>\"`" in part and "shared/curating.md" in part and "3. Give each frame a photo of the shape it wants" in part
-         and "4. `design.py fill \"<kit>\" --photos N,N,N --design <id>`" in part and "5. The open page shows your pick by itself within a few seconds" in part)
-    case("carousel v27: choosing is the assistant's job, the note is theirs and comes first, an opener and a closer in an order that flows, never pretend",
-         "Choosing and ordering the photos is your job (rule 11); the note is theirs and outranks your taste" in flat and "an opener that stops the scroll, variety, no near-twins side by side, a closer" in flat
+    case("carousel v27: the five steps mirror the stories' (note, the closer look with curating.md, the shape each frame wants, fill in the frames' order, the page shows it by itself)",
+         "1. `design.py note \"<kit>\"`" in part and "2. `kit.py sheet \"<kit>\"`, then `ideas.py closer \"<kit>\"`" in part and "shared/carousels.md" in part and "3. Give each frame a photo of the shape it wants" in part
+         and "4. `design.py fill \"<kit>\" --photos N,N,N --design <id>`" in part and "The open page shows your pick by itself" in part)
+    case("carousel v27: choosing is the assistant's job, the note is theirs and comes first, never pretend (v39: the order is carousels.md's and curating.md's)",
+         "Choosing and ordering the photos is your job (rule 11); the note is theirs and outranks your taste" in flat and "the way `../../shared/carousels.md` and `curating.md` say" in flat
          and "never pretend" in flat)
-    case("carousel v27: with no empty frame the assistant adds no slides and names what to press; --replace only when they asked; the words are theirs",
-         "**With no empty frame**" in part and "you add no slides and replace nothing by yourself" in flat and "Press Empty frame on a slide" in flat and "+ Add slides" in flat
+    case("carousel v27: with no empty frame a laid-out design is left alone and the assistant names what to press; --replace only when they asked; the words are theirs",
+         "**With no empty frame**" in part and "one with its own layout you leave alone, adding no slides and replacing nothing" in flat and "Press Empty frame on a slide" in flat and "+ Add slides" in flat
          and "that is `--replace`" in flat and "`fill` changes photos only: it never adds, changes or removes a text box" in flat)
     case("carousel v27: a rerun is harmless and the design before is kept, as design.py has it",
-         "Running the very same command again is harmless: it answers `SAME:`" in flat and "The design as it was before your pick is kept beside it; nothing is deleted." in flat and "def _pick_there(" in design)
+         "the very same command again answers `SAME:`" in flat and "the design before your pick is kept beside it" in flat and "changes nothing then" in flat and "def _pick_there(" in design)
     case("carousel v27: where-things-live names the three fields on a carousel design's record and the two commands",
          "A carousel design's record (`designs/<id>.json`) may hold the same three (`ask`, `asked`, `filled_by`; read with `design.py note`, filled with `design.py fill`)." in " ".join(where.split()))
     case("carousel v27: the stories' section says its two commands are the same two with --kind stories",
@@ -1196,8 +1208,8 @@ def check_carousel_v27():
                        ("Save just this slide", "saveOne: 'Save just this slide'"), ("Save just one slide", "saveOneAny: 'Save just one slide'")):
         case(f"carousel v27: the part names the page's button as the page has it: {words}", f"**{words}**" in para or f'"{words}"' in para, words)
         case(f"carousel v27: ... and the page has it: {words}", src in core_js + save_js + crop_js + view_js, src)
-    case("carousel v27: the part says a single slide's name and that nothing else changes (not the kit page, the queue or the design), with no line to the assistant, as design.py has it",
-         '"Beach carousel 1 - slide 03 updated.jpg"' in para and '"... updated 2.jpg"' in para and "not which set the kit page and the posting queue show, not the design" in para and "No line comes to you from a one-slide save" in para
+    case("carousel v27: the part says a single slide's name and that nothing else changes (not the kit page, the queue or the design), as design.py has it, which sends no line to the assistant",
+         '"Beach carousel 1 - slide 03 updated.jpg"' in para and '"... updated 2.jpg"' in para and "not which set the kit page and the posting queue show, not the design" in para
          and 'ONE_NAME = "{base} - slide {i:02d} updated.jpg"' in design and "add_waiting" not in design.split("def _finish_one(")[1].split("def _one_words(")[0])
     case("carousel v27: the part tells the assistant what to say for \"I just want to save number 3\" (Nicole, Nov 15), naming the button",
          "then press Save just slide 3 beside Save slides" in para and "Slide 3 on its own" in para and "on its own:" in design)
@@ -1231,17 +1243,17 @@ def check_stories_v26():
          'design.py story-note "<kit>" [--design <id>]' in part and 'design.py story-fill "<kit>" --photos 3,8,12 [--design <id>] [--replace]' in part
          and 'sub.add_parser("story-note"' in design and 'sub.add_parser("story-fill"' in design and '"--replace"' in design)
     case("stories: the part says which set a command takes (Copy pressed, or changed, last), that a rerun is harmless, and the record's name for it; design.py has all three",
-         "the set they pressed Copy on, or changed, last" in part and "Running the very same command again is harmless: it answers `SAME:`" in part
-         and "a photo that is already in the set" in part and "`asked`, the time they last pressed Copy there" in read(SM / "parts" / "where-things-live.md")
+         "the set they pressed Copy on, or changed, last" in part and "the very same command again answers `SAME:`" in part
+         and "already in the set" in part and "`asked`, the time they last pressed Copy there" in read(SM / "parts" / "where-things-live.md")
          and "def _post_asked(" in design and "def _pick_there(" in design and '"/design-asked"' in design)
     case("stories: the page's line and its button are named as the page has them",
          '"Pick my story photos for <shoot>"' in part and '"..., and follow my note"' in part and '"Let the Assistant choose the photos"' in part
          and 'ASK_BUTTON = "Let the Assistant choose the photos"' in page and 'ASK_LINE = "Pick my story photos"' in page)
-    case("stories: choosing is the assistant's job, the note is theirs and comes first, one look at the sheet",
-         "Choosing and ordering the photos is your job (rule 11); the note is theirs and outranks your taste" in flat and "One look at the sheet, never photo by photo" in flat
+    case("stories: choosing is the assistant's job, the note is theirs and comes first, the closer sheets and never photo by photo",
+         "Choosing and ordering the photos is your job (rule 11); the note is theirs and outranks your taste" in flat and "Never photo by photo" in flat and "once per shoot" in flat
          and "never pretend" in flat)
     case("stories: --replace only when they asked; a refusal changes nothing; the set before is kept",
-         "use it only when they asked you to choose again" in flat and "changes nothing when it refuses" in flat and "The set as it was before your pick is kept beside it; nothing is deleted." in flat)
+         "only when they asked you to choose again" in flat and "changes nothing then" in flat and "the set before your pick is kept beside it" in flat)
     case("stories: the assistant never touches the words (rule 11), also when the note asks for words",
          "**You never touch the words.**" in part and "it never adds, changes or removes a text box, and neither do you" in flat and "The words are yours" in flat
          and "**The words on a story are theirs.**" in part)
@@ -1267,7 +1279,7 @@ def check_stories_v26():
          and "**that post's own photos**" in whole and "**From your library** under the tray" in whole and "the one kit allowed an empty numbered list" in whole)
     case("stories: Save stories names a set after the set, and the kit shows the set saved last",
          "named after the set" in flat and "shows the set that was saved last as the stories" in flat)
-    case("stories: an open page takes the pick by itself; otherwise open that set by its id", "The open page shows your pick by itself within a few seconds" in flat
+    case("stories: an open page takes the pick by itself; otherwise open that set by its id", "The open page shows your pick by itself" in flat
          and 'design.py open "<kit>" --kind stories --design <id>' in flat)
     case("where-things-live.md: the note and who filled a set are named, and a saved set is named after the set",
          "`ask`, the note they wrote for you" in read(SM / "parts" / "where-things-live.md") and "`filled_by`" in read(SM / "parts" / "where-things-live.md")
@@ -1299,12 +1311,12 @@ def check_several_reels():
     case("several reels: a pasted line that names a reel is checked against the reel open on the page first",
          "run `reel_page.py note \"<kit>\" --reel \"Kitchen\"` first: it checks that the reel named is the one open on the page" in flat
          and "say which reel your pick went to" in flat and 'sub.add_parser("note"' in rp)
-    case("several reels: a new reel has no pick until they ask, and a pick waits under Let the Assistant choose",
-         "Pick for it only when they ask." in flat and 'your pick waits under "Let the Assistant choose": tell them to press it' in flat)
+    case("several reels: a new reel has no pick until they ask, and a pick puts it on Let the Assistant choose (v39)",
+         "Pick for it only when they ask" in flat and 'saving your pick puts it on "Let the Assistant choose"' in flat and "tell them to press it" not in flat)
     case("several reels: a reel is never removed, said plainly; two reels never share a name (the scripts refuse it)",
          "**A reel can never be removed** (nothing is deleted)" in part and "Two reels of one shoot never share a name" in flat and "NAME_TAKEN" in read(SCRIPTS / "reels.py"))
-    case("several reels: CapCut's projects are named for the shoot, not the reel; each reel's mixes are its own",
-         'the first one made is "<shoot> reel", the next "<shoot> reel 2", whichever reel on the page it came from' in flat and "gives the next mix of that reel" in flat
+    case("several reels: CapCut's projects are named for the shoot and the reel (v38); each reel's mixes are its own",
+         'a project is named for the shoot and the reel ("Beach · Kitchen", then "Beach · Kitchen (2)")' in flat and 'the first one made is "<shoot> reel"' not in flat
          and "def mix_number(" in rp)
     reel = read(REEL / "SKILL.md")
     case("several reels: the reel skill says so in a paragraph and sends to the part",
@@ -1465,9 +1477,10 @@ def check_songs_v25():
          "SHORT_SONG_FROM_TOP = 40 " in rp and all(x in read(REEL / "scripts" / "sound.py") for x in ("LEAD_NOISE_DB = -50.0", "LEAD_GAP = 0.3 ", "LEAD_WITHIN = 12.0")))
     arr_t, reel_t = " ".join(tour(SM / "parts" / "arrange.md").split()), " ".join(tour(REEL / "SKILL.md").split())   # with the look-up files
     for name, t, t_t in (("arrange.md", arr, arr_t), ("the reel skill", reel, reel_t)):
-        case(f"{name}: a song under 40 seconds starts after the last silent gap in its first 12 seconds, on the first 1 of a bar; no gap, the top",
-             "For a song under 40 seconds" in t and "after the last silent gap in the song's first 12 seconds, on the first 1 of a bar after it" in t
-             and ("with no gap it starts at the top" in t or "with no gap, at the top" in t) and '"starting the song 4 seconds in"' in t)
+        # (v37, v39: no automatic start any more, a song plays from its very beginning; Trim takes a glitchy opening off)
+        case(f"{name}: a song starts at its very beginning, and Trim takes a glitch or a silence off (the page picks no start by itself)",
+             "starts at the song's very beginning" in t and ("**Trim this song**" in t or "**✂ Trim** beside the song" in t)
+             and "silent gap" not in t and rp.count("short_song_start(") == 1)
         case(f"{name}: a replaced recording's sound is taken again as \"<name> sound 2.m4a\", the first never written over, the recording listed once",
              '"<name> sound 2.m4a"' in t and "never written over" in t and "shows the recording once" in t)
         # (v37, Dec 2: Remove this song only takes the song off the post kit's list; nothing goes to the Trash; Undo right after)
@@ -1513,24 +1526,24 @@ def check_queue_v25():
     for name, t in (("posting-queue.md", post), ("post-kit.md", kitp)):
         case(f"{name} no longer says Add to my queue needs a caption, or asks about one (v36: no captions)", "only works once the piece is made and has its caption" not in t
              and "once it is made and has its caption" not in t and "write its caption first" not in t and K["nocap_title"].format(piece="reel") not in t)
-    case("post-kit.md: step 2 is locked only until the piece is made, in the page's own words", "Make your reel first..." in kitp_t
-         and '"' + K["ready"] + '"' in kitp_t and "Its caption can come later" not in kitp)
+    case("post-kit.md: step 2 is locked only until the piece is made, in the page's own words (v39: Put it on my calendar)", ('"' + K["need_made"].format(piece="reel") + K["locked"] + '"') in kitp_t
+         and '"' + K["ready"] + '"' in kitp_t and "**" + K["step_queue"] + "**" in kitp_t and "Its caption can come later" not in kitp)
     case("the chat's ready can name which reel, and the command takes it", '`posting_queue.py ready "beach reel" --reel "White Backdrop"`' in post
          and 'sp.add_argument("--reel"' in pq and "def reel_piece_for(" in pq)
-    case("posting-queue.md: a reel that isn't made is refused, a name that fits none lists the reels, and never pick one for them",
-         "is refused with nothing changed" in post and "lists the shoot's reels" in post and "never pick one for them" in post
+    case("posting-queue.md: from the chat a reel that isn't made is refused (the page takes it as a Draft), and never pick one for them",
+         "A reel not made in CapCut yet is refused there (on the page it can go on the calendar unmade, as a Draft)" in post and "never pick one for them" in post
          and "isn't made in CapCut yet" in pq)
-    case("posting-queue.md: the page's and the chat's name for a reel's post", '"<shoot> reel · <reel name>"' in post and '"<shoot> reel (<reel name>)"' in post
-         and "' · '+esc(x.reel_name)" in pq and "({p['reel_name']})" in pq)
-    case("posting-queue.md and post-kit.md: the kit page's question and each reel's place, in the page's own words",
-         all(('"' + K["which_title"] + '"') in t for t in (post_t, kitp_t)) and all(K[k] in post_t for k in ("r_made", "r_not", "r_in", "r_posted", "reel_empty")))
+    case("posting-queue.md: the chat's name for a reel's post", '"<shoot> reel (<reel name>)"' in post and "({p['reel_name']})" in pq)
+    case("posting-queue.md and post-kit.md: step 2's rows and each reel's place, in the page's own words (v39: the calendar's)",
+         all("Ready · on your calendar Fri, Dec 18" in t for t in (post_t, kitp_t)) and K["c_on"].format(day="Fri, Dec 18") == "on your calendar Fri, Dec 18"
+         and all(K[k] in post_t for k in ("c_made_not", "r_not", "c_put")) and K["which_title"] not in post_t + kitp_t)
     case("posting-queue.md: the reel cover picker in her words", all(x in post_t for x in ('"From your reel, in the order it plays"', "**+ Use a different photo**",
                                                                                          '"Any other photo from the shoot"', "**Hide the other photos**"))
          and all(("'" + x + "'") in pq for x in ("From your reel, in the order it plays", "+ Use a different photo", "Any other photo from the shoot", "Hide the other photos")))
     case("posting-queue.md says what a reminder's notes hold (v36: the cover line only, no caption), as reminders.py writes it",
          "its notes hold only the cover to choose" in post and "No caption and no hook go in" in post and "NO_CAPTION" not in rem.split("def notes", 1)[1].split("def signature", 1)[0])
-    case("posting-queue.md: the first reel keeps its place, nothing is renamed; no reel has words (v36)",
-         "nothing already in the queue is renamed or moved" in post and "one caption and one set of hooks for the shoot's reels" not in post
+    case("posting-queue.md: each reel is its own post with its own day; no reel has words (v36)",
+         "Each is its own post on the calendar, with its own day, grid photo and reminder" in post and "one caption and one set of hooks for the shoot's reels" not in post
          and "**No words anywhere.**" in post)
     case("arrange.md points a second reel at its own place in the queue", '`posting_queue.py ready "<shoot> reel" --reel "<name>"`' in arr)
     case("where-things-live.md names what a reel's piece carries", "`version`" in where and "`reel_name`" in where and "`...-reel-v2`" in where
@@ -1618,8 +1631,8 @@ def check_instructions_v27_lane_a():
          "Pick the kind of reel you want (Just photos, Behind the scenes, B-roll or Talking to camera)" in reel
          and arr.count("Pick the kind of reel you want (Just photos, Behind the scenes, B-roll or Talking to camera)") == 1 and "Pick Just photos (or Behind the scenes, with your footage)" in arr
          and "Choose Just photos (or add your footage)" not in reel + arr)
-    case("arrange.md says the path at the top is the way back (Reels is the chooser), not the old link",
-         "The path at the top of every reel page (Home › <shoot> post kit › Reels › B-roll) is the way back." in arr and "goes back to the chooser" not in arr)
+    case("arrange.md says the shoot's row at the top is the way back (v39: no path), not the old link",
+         "The shoot's row at the top (Post kit, Ideas, Reels, Carousel, Stories) is the way back." in arr and "The path at the top" not in arr and "goes back to the chooser" not in arr)
     for line in ('"Name my clips for <shoot>"', '"Edit my reel for <shoot>[, <reel>], and follow my direction"', '"Pick my reel photos for <shoot>"', '"Look through my footage for <shoot>"'):
         case("her line %s is in the reel skill and in the core's table (the core's rows say it in their own case)" % line, line in reel and line.lower() in core.lower())
     case("the core's table sends \"save my video\" and \"where did my B-roll video go\" to the reel skill",
@@ -1664,20 +1677,18 @@ def check_posted_and_path_v27():
     where = " ".join(read(SM / "parts" / "where-things-live.md").split())
     arr = " ".join(read(SM / "parts" / "arrange.md").split())
     rows = table_rows(read(SM / "SKILL.md"))
-    # --- the switch and the posted post, in the page's own words ---
-    said = {"Not posted": r"not_posted:'([^']+)'", "Posted": r"\bposted:'([^']+)'", "the posted post's line": r"in_feed:'([^']+)'",
-            "the posted tile's tip": r"posted_tip:'([^']+)'", "Back in your queue": r"back_in_queue:'([^']+)'", "the Posted toast": r"posted_toast:'([^']+)'"}
+    # --- the switch and the posted post, in the page's own words (v39: on Your grid, ideas_page.py; the old posting page only leads there) ---
+    grid = read(SCRIPTS / "ideas_page.py").replace("’", "'")
+    said = {"Not posted": r'"not_posted": "([^"]+)"', "Posted": r'"posted1": "([^"]+)"'}
     for what, pat in said.items():
-        m = re.search(pat, pq)
-        case(f"the posting page still says: {what}", bool(m))
+        m = re.search(pat, grid)
+        case(f"Your grid still says: {what}", bool(m))
         if m:
-            case(f"... and posting-queue.md says it the same way: {m.group(1)[:50]}", m.group(1) in post_t, m.group(1))
+            case(f"... and posting-queue.md says it the same way: {m.group(1)[:50]}", f"**{m.group(1)}**" in post_t, m.group(1))
     sect = re.search(r"\*\*Posted, on the post itself.*?(?=- \*\*|## )", post)
-    tsect = " ".join(tour_sec(SM / "parts" / "posting-queue.md", "## Posted, on the post itself").split())
-    if sect:   # the part's bullet, with the look-up file's section of the same name (the page's own wording)
-        sect = re.search(r".*", sect.group(0) + " " + tsect)
-    case("posting-queue.md has the Posted-on-the-post section: the switch beside Done, no date and no posted-on label, read my Instagram grid, the switch only",
-         bool(sect) and all(x in sect.group(0) for x in ("**Not posted** switch beside **Done**", 'no "posted on" label', '"read my Instagram grid"', "the switch and Done only", "no photo strip, no words and no reminder")))
+    case("posting-queue.md has the Posted-on-the-post bullet: the switch on Selected post, the same as posted and unposted, no posted-on day, until the real grid is read again",
+         bool(sect) and all(x in sect.group(0) for x in ("Selected post on Your grid has a **Not posted** / **Posted** switch", "is the same as `posted`", 'no "posted on" day',
+                                                         "until the real grid is read again", "is the same as `unposted`")))
     case("... and that section never says Claude (the pages say the Assistant)", bool(sect) and "Claude" not in sect.group(0))
     case("the page draws posted posts from the server's list, never filtering by read_at itself (so the part's rule is the server's)",
          "S.posted" in pq and "def posted_in_grid" in pq or ("S.posted" in pq and "POSTED_DAYS" in pq))
@@ -1685,7 +1696,8 @@ def check_posted_and_path_v27():
     have = set(re.findall(r'add_parser\("([a-z-]+)"\)', pq))
     case("posting_queue.py has the unposted command and the part names it with its line", "unposted" in have
          and '`posting_queue.py unposted "beach reel"`' in post and "That one didn\'t go out after all" in post)
-    case("the part quotes what unposted prints, as the script prints it", "back in your queue, ready to post" in post
+    case("the part says where an unposted post goes (v39: a queue post a new day at their rhythm, a calendar post keeps its day)",
+         "A queue post goes back on the calendar on a new day at their rhythm; a calendar post keeps its day." in post and "ideas.py posted <post id> --off" in post
          and 'back in your queue, ready to post" + (f", down for' in pq)
     case("the part says unposted looks only among the posted pieces (so the shoot's other reel in line is never taken)",
          "looks only among the posted pieces" in post and 'find(p, a.piece, statuses=("posted",))' in pq)
@@ -1702,29 +1714,23 @@ def check_posted_and_path_v27():
              and f'"{kit.REEL_CREATE} \u2192"' in t and f'"{kit.REEL_AGAIN} \u2192"' in t and "once any reel of the shoot is made" in t)
     stale = [f"{rel(q)}:{i}" for q in instruction_files() for i, ln in enumerate(read(q).splitlines(), 1) if re.search(r"\bReel card\b|\(Reel, Carousel", ln)]
     case("no instruction still calls it the Reel card", not stale, stale)
-    # --- the path at the top: look.py's words, told in the kit part and the words part ---
-    C = look.CRUMB_WORDS
-    kitcrumb = C["post_kit"].format(shoot="Beach")
-    path_kit = f"{C['home']} {C['sep']} {kitcrumb}"
-    case("post-kit.md tells the path on the kit page in look.py's own words (v36: no words page is named)",
-         f"**{path_kit}** on the kit page" in kitp_t and "on the words page" not in kitp and "Press Home at the top of the page" in kitp)
-    case("post-kit.md says the kit's own crumb is not a link and Home is (as look.crumbs draws them)",
-         "it is where they are, so it is not a link here" in kitp_t and "Home is a link to the home base" in kitp_t
-         and "aria-current='page'" in read(SCRIPTS / "look.py") and look.HOME_PATH == "/home")
-    # (v36: words.md is a stub; the words page's path is no longer told anywhere)
-    case("the posting queue page still keeps Back to home, as the kit part says", "keeps its Back to home" in kitp_t and "Back to home</span>" in pq)
+    # --- the bar at the top (v39, topnav.py): one bar on every page but home, and the shoot's own row; no path, no Back pills ---
+    topnav = read(SCRIPTS / "topnav.py")
+    case("the kit part's look-up names the bar's links and the shoot's row as topnav.py has them",
+         "**Home · Post kits · Single posts · Calendar · Grid · Library**" in kitp_t and "**Post kit · Ideas · Reels · Carousel · Stories**" in kitp_t
+         and all(f'"{w}"' in topnav for w in ("Home", "Post kits", "Single posts", "Calendar", "Grid", "Library", "Post kit", "Ideas", "Reels", "Carousel", "Stories")))
+    case("post-kit.md says the way back is the bar: Home, or Post kit in the shoot's row, and tells no path (v36: no words page is named)",
+         "Press Home at the top of the page" in kitp and "Press Post kit in the row with Beach's name" in kitp and "There are no Back pills" in kitp_t
+         and " › " not in kitp_t and "on the words page" not in kitp)
     case("the kit page's and the words page's bars are built by look.crumbs (else the parts' path is a story)",
          "trail if trail is not None else [(here, None)]" in read(SCRIPTS / "kit.py") and "look.crumbs(trail)" in read(SCRIPTS / "kit.py") and "look.crumbs(look.kit_trail(kit_name) + [(w[\"crumb_captions\"], None)])" in read(SCRIPTS / "words_page.py"))
     # --- "What's a post kit?": her Make posts paragraph, whole ---
-    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in Nicole\'s words from the post kits page, whole: "([^"]+)"', kitp)
+    m = re.search(r'\*\*"What\'s a post kit\?"\*\* Answer in the post kits page\'s words, whole: "([^"]+)"', kitp)
     case("post-kit.md answers \"What's a post kit?\" with one quoted paragraph", bool(m))
-    hers = [f for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools"))     # a worktree looks beside the main checkout, as the kit tests do
-            for f in sorted((base / "reference-private").glob("nicole-handoff-v35-*/*/mock-ups/post-kits.html"), reverse=True)]
-    if m and hers:
-        page = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", read(hers[0]))).split())
-        case(f"... and it is her paragraph, word for word ({hers[0].parent.parent.parent.name})", m.group(1) in page, m.group(1))
-    else:
-        case("... (her v27 pack is not on this computer, so the paragraph is not compared)", True)
+    # (v39: the paragraph ends on the posting calendar now, so it is held to the page itself, post_kits.py)
+    if m:
+        page = " ".join(re.sub(r'"\s*\n\s*"', "", read(SCRIPTS / "post_kits.py")).split()).replace("’", "'")
+        case("... and it is the post kits page's own paragraph, word for word", m.group(1).replace("’", "'") in page, m.group(1))
     # --- where things live ---
     case("where-things-live.md says what posted_at, feed.json and read_at decide, with the script's 30 days",
          all(x in where for x in ("`posted_at`", "`feed.json`", "`read_at`", "last 30 days", "(`unposted`)")) and re.search(r"^POSTED_DAYS = 30\b", pq, re.M))
@@ -2005,41 +2011,41 @@ def check_vault_search():
     kitp, where, core, pcp = read(SM / "parts" / "post-kit.md"), read(SM / "parts" / "where-things-live.md"), read(SM / "SKILL.md"), read(SM / "parts" / "on-a-pc.md")
     src, vsrc, tc = read(SM / "scripts" / "photo_words.py"), read(SM / "scripts" / "vault.py"), read(SM / "scripts" / "this_computer.py")
     guide = read(ROOT / "docs" / "SETUP-GUIDE-PC.md")
-    case("post-kit.md has the section", "\n## Describing photos so they can be found\n" in kitp)
-    sec = _secs(kitp, "## Describing photos so they can be found")
-    case("it says no photo is ever renamed or changed, in her words", "**No photo is ever renamed or changed for this**" in sec)
+    # v39: lines and shoot notes are written once per shoot, when its ideas are written (or in a library pick); nothing describes in the background
+    sec = read(SM / "parts" / "describing-photos.md")
+    case("describing-photos.md has its four sections", all(("\n" + h + "\n") in sec for h in ("## Two kinds of words", "## Shoot notes", "## What a line may say", '## "Find ... in my library"')))
+    case("it says no photo is ever renamed or changed, in her words", "**No photo is ever renamed or changed for this.**" in sec)
     case("her progress line is in the part and in the code, whole", "Getting your photos ready to search: 40 of 72." in sec and '"getting": "Getting your photos ready to search: {done} of {total}."' in src)
     # v36 section 3: the quiet line is off the post kit page; the chat's own describe command stays
-    case("the quiet line is off the page (MORE_ON_PAGE False), and the part says so", "MORE_ON_PAGE = False" in src and "(Nothing on a page points at the chat for this.)" in sec
-         and '"line": "Describe my photos for {shoot}"' in src and "\"Describe my photos for <shoot>\"" in sec)
-    case("descriptions: when they ask, or the core's once-a-conversation step, never a whole library because a kit was opened",
-         "**Descriptions, from you.** Two ways" in sec and "Never describe a whole library because a kit was opened or made" in sec
-         and "I read 60 more of your library's photos for search while we talked." in core and "describe up to 60 of them this conversation" in core)
+    case("the quiet line is off the page (MORE_ON_PAGE False), and the part offers no describing ask", "MORE_ON_PAGE = False" in src and 'no "Describe my photos" ask' in sec)
+    case("lines and notes are written once per shoot, with its ideas; never in the background, and never at the start of a conversation",
+         "**Lines and shoot notes, from you, written once per shoot.**" in sec and "**no describing in the background" in sec
+         and "describe up to 60 of them this conversation" not in core and "for search while we talked" not in core)
     case("smiles (v36 section 8): the part names the tag and the five words, as the code has them", '**"smiling"**' in sec and "laughing, smile, happy, grin or joy" in sec
          and 'SMILE_TAG = "smiling"' in src and 'SMILE_WORDS = ("laugh", "smil", "happy", "grin", "joy")' in vsrc and '`python3 <scripts>/photo_words.py smiles "My vault"`' in sec and '"smiles"' in src)
     case("smiles for photos tagged before v36 come by themselves (the job, no chat), the command only when asked (review, Dec 2)",
-         "are looked at for smiles by the same job, by itself" in sec and '"smile_only"' in src and "smiles_at" in src)
-    for cmd in ("status", "sheets", "describe"):
-        case(f"the part names `photo_words.py {cmd}`, a command the script has", f"python3 <scripts>/photo_words.py {cmd} " in sec and (f'"{cmd}"' in src))
-    case("the limits the part names are the script's: 140 letters, 2,000 photos a file, about 300 before asking, 48 to a sheet",
-         "up to 140 letters" in sec and "WORDS_MAX = 140" in src and "at most 2,000 photos a file" in sec and "FILE_MOST = 2000" in src
-         and "More than about 300" in sec and "ASK_ABOVE = 300" in src and "48 photos to a sheet" in sec)
-    case("from the sheets, never photo by photo (rule 6)", "Read the sheets, never photo by photo (rule 6)" in sec)
-    case("what a description may say, and never a person's name unless the photographer said it",
-         "**What a description may say.**" in sec and "**Never a person's name unless the photographer said it**" in sec and "never guess who someone is" in sec)
-    case("descriptions are for finding photos only, never a fact in a note or in what is said of the day (rule 11; v36: no captions to name)",
-         "**Descriptions are for finding photos only (rule 11).**" in sec and "as a fact in a note to a client or in anything you say about the day" in sec)
-    case("the library: described in the post kit each photo came from; the total said first", "**\"Describe the photos in my library\"**" in sec
-         and "described in the post kit each one came from" in sec and '`photo_words.py status "My vault"`' in sec and "Say the total first and ask before more than about 300" in sec)
+         "does the smile check at once, if they ask" in sec and "You start nothing and say nothing" in sec and '"smile_only"' in src and "smiles_at" in src)
+    for cmd in ("status", "sheets", "notes"):
+        case(f"the part names `photo_words.py {cmd}`, a command the script has", f"photo_words.py {cmd} " in sec and (f'"{cmd}"' in src))
+    case("the shoot notes' file is as the script takes it: every photo a line, the paragraph, the best frames, twins and blinks, only what is missing written",
+         all(f'"{k}"' in sec for k in ("about", "best", "twins", "blinks", "photos")) and "**Only what is missing is written:**" in sec and "more than a quarter is refused" in sec
+         and "BEST_SHARE = 0.25" in src and "WORDS_MAX = 140" in src)
+    case("looking uses their plan: at most one shoot with no notes a request, ask before about 300 photos, never the whole library (dropped by the v39 import, put back)",
+         "**Looking uses their plan.**" in sec and "no more than ONE shoot with no notes per request" in sec and "**More than about 300 photos in it: say the number and ask before you start.**" in sec
+         and "Never the whole library at once." in sec and "ASK_ABOVE = 300" in src)
+    case("what a line may say, and never a person's name unless the photographer said it",
+         "## What a line may say" in sec and "**Never a person's name unless the photographer said it**" in sec and "never guess who someone is" in sec)
+    case("lines and notes are for finding photos only, never a fact in a note or in what is said of the day (rule 11; v36: no captions to name)",
+         "**Lines and notes are for finding photos only (rule 11).**" in sec and "as a fact in a note to a client or in anything you say about the day" in sec)
     lib = read(SM / "scripts" / "library_page.py")
     case("find in my library: `library_page.py find`, a command it has, with --photos and --clips (vault.py find still there)", '`python3 <scripts>/library_page.py find "<their words>"`' in sec
          and 'add_parser("find")' in lib and '"--photos"' in lib and '"--clips"' in lib and 'add_parser("find"' in vsrc)
     case("the search rule the part tells is the code's: everyday words ignored, every other word must match, tags, descriptions and the shoot's name",
          "Everyday words (me, my, the, with, on...) are ignored and every other word has to match" in sec
          and 'EVERYDAY = frozenset("me my on the a an of with at in and i to".split())' in vsrc and 'frozenset("find every clip clips from any".split())' in vsrc)
-    case("the core's table sends the two pasted lines and find in my vault to that section",
-         '"Describe my photos for <shoot>", "Describe the photos in my library" (or "in my vault")' in core and '"find ... in my library"' in core
-         and '| `parts/describing-photos.md`, "Describing photos so they can be found" |' in core)
+    case("the core's table sends find in my library and the Getting your photos ready line to that file",
+         '"find ... in my library"' in core and '| `parts/describing-photos.md` (lines and shoot notes, written once per shoot when its ideas are written) |' in core
+         and '"Describe my photos for <shoot>"' not in core)
     case("where-things-live names the store, the version before, its lock, its fields and its one writer",
          all(x in where for x in ("`.kit/photo-words.json`", "`photo-words.prev.json`", "`photo-words.lock`", "`key`", "`tags`", "`words`", "`words_key`", "`unread`", "`photo_words.py` is its one writer"))
          and all(x in src for x in ('STORE = "photo-words.json"', 'PREV = "photo-words.prev.json"', 'LOCK = "photo-words.lock"', '"words_key"', '"unread"')))
@@ -2050,8 +2056,10 @@ def check_vault_search():
     # (v36 fix round: since Dec 1 the page shows no line to copy on any computer, kit.py hides #pwMore; the PC part says so)
     case("the PC line is in this_computer, and the PC part says the page shows no line to copy", pc_line == "On a PC, search finds your photos by shoot name and by anything the Assistant has described. To have them described, copy this into the chat:"
          and pc_line not in pcp and "shows no line to copy either" in pcp and "## Finding photos by what is in them" in pcp)
-    first = "On a PC, search finds your photos by shoot name and by anything the Assistant has described."
-    case("the PC gap is on the PC part's list and the PC guide's list, in the same words", ("> - Photo tags for search. " + first) in pcp and ("- **Photo tags for search.** " + first) in guide)
+    first = "On a PC, search finds your photos by shoot name and by what "
+    case("the PC gap is on the PC part's list and the PC guide's list, saying the same (v39: by what was written when the shoot was looked at)",
+         ("> - Photo tags for search. " + first + "I wrote about them when I looked at that shoot.") in pcp
+         and ("- **Photo tags for search.** " + first + "the Assistant wrote about them when it looked at that shoot.") in guide)
 
 
 def check_vault_points():
@@ -2183,12 +2191,14 @@ def check_vault_reel_photos():
     case("the reel skill's Step 2 has the vault's line, the one the page hands out", '**In My vault the line is "Pick my reel photos from my vault"**' in step2
          and '"photo_for": "Pick my reel photos from my vault"' in page and '"photo_plain": "Pick my reel photos from my vault"' in page)
     case("the note first, with the command as it is", '`python3 <assistant scripts>/reel_page.py note "My vault" [--reel "<the reel\'s name>"]`' in step2 and "This is the vault:" in page)
-    case("narrow before looking: vault.py find with the note's own words, then sheets of the shortlist only, commands vault.py has",
-         '`python3 <assistant scripts>/vault.py find "<the note\'s own words>" --photos`' in step2 and '`python3 <assistant scripts>/vault.py relist --sheets --only "<the numbers find printed>"`' in step2
-         and '"--only"' in src and "def shortlist_sheets(" in src and "never search for something the note did not say" in step2 and "it is a shortlist, not the answer" in step2)
+    case("narrow before looking: the shoots' notes, then vault.py find with the note's own words, then sheets of the shortlist only, commands vault.py has",
+         "**Notes first, then narrow before you look** (never every sheet of the library)" in step2 and "library_page.py shoots" in step2
+         and '`python3 <assistant scripts>/vault.py find "<the note\'s own words>" --photos`' in step2 and '`python3 <assistant scripts>/vault.py relist --sheets --only "<the numbers find printed>"`' in step2
+         and '"--only"' in src and "def shortlist_sheets(" in src and "never search for something the note did not say" in step2 and "It is a shortlist, not the answer" in step2)
     case("48 to a sheet is the reel script's own number", "48 to a sheet" in step2 and "PER_SHEET = 48" in read(REEL / "scripts" / "reel.py"))
-    case("with no note: say how many photos first, then the whole vault's sheets", "**With no note, the whole vault:** say how many photos you are about to look through first" in step2
-         and "`python3 <assistant scripts>/vault.py relist --sheets` draws every photo" in step2)
+    case("with no note: the shoots' best frames; the whole vault's sheets only when they ask, saying how many photos first",
+         "**With no note:** the shoots' best frames are the shortlist" in step2 and "Only when they ask you to look through everything, say how many photos first" in step2
+         and "`vault.py relist --sheets` draws every photo" in step2)
     case("saved with kit.py picks under the vault's numbers, for that reel; the note decides what may go in",
          '`python3 <assistant scripts>/kit.py picks "My vault" --reel <vault numbers, in play order, marked> [--for-reel "<reel\'s name>"]`' in step2
          and "**The note decides what may go in**" in step2 and "never widen it" in step2)
@@ -2201,7 +2211,7 @@ def check_vault_reel_photos():
                                      '"vp_from": "From its post kit · {n} photos"'))
          and '"getting": "Getting your photos ready to search: {done} of {total}."' in read(SM / "scripts" / "photo_words.py"))
     case("it says search finds what is in a photo, and what to say while a shoot is still being looked at", "**The search finds what is in a photo**" in sec
-         and "tell them to give it a moment rather than that nothing matches" in sec and '"Describe the photos in my vault"' in sec)
+         and "tell them to give it a moment rather than that nothing matches" in sec and "`parts/describing-photos.md`" in sec)
     case("it points the pasted line at the reel skill's Step 2 with the same commands", '**The line to copy there is "Pick my reel photos from my vault"**' in sec
          and '`vault.py find "<the note\'s own words>" --photos`' in sec and '`vault.py relist --sheets --only "<those numbers>"`' in sec and "The note decides what may go in." in sec)
     case("the stage 9 line that the photos step is the plain one is gone", "the photos step in the vault is still the plain one" not in arr)
@@ -2283,7 +2293,7 @@ def check_chat_no_reminders():
          "## First thing, every time" in skill and not re.search(r"`python3 <scripts>/(?:edit|posting)_queue\.py reminders", first), first[:300])
     case("...and say the chat never opens with reminders, naming where they live and that a question is answered",
          "**The chat never opens with reminders" in first and "Don't run `edit_queue.py reminders` or `posting_queue.py reminders`" in first
-         and "My editing queue and My posting queue cards" in first and "answer it (`parts/editing-queue.md`, `parts/posting-queue.md`)" in first)
+         and "My editing queue and Your grid cards" in first and "answer it (`parts/editing-queue.md`, `parts/posting-queue.md`)" in first)
     case("...while the page check-offs, the update check, home.py pending and Pick again still run first",
          "`python3 <scripts>/edit_queue.py offers --mark`" in first and "updates.py check" in first
          and "home.py pending" in first and "peek_sheets.py asks" in first)
@@ -2315,9 +2325,10 @@ def check_chat_no_reminders():
          "See all my post kits or a tile may only be" not in skill and "a press on the Post kits tile may only be someone looking" in skill
          and "a press on See all my post kits may only be" not in skill   # (her v34, Nov 30: that button is the Post kits tile now)
          and "Back up a card or See all my post kits may only be someone looking" not in skill)
-    case("posting-queue.md says the grid shows up to 12 posts in four rows (not 12 to 15, not five rows)",
-         "12 to 15 posts" not in pq and "up to five rows" not in pq and "up to 12 posts show at once, four rows" in tour(SM / "parts" / "posting-queue.md")
-         and "up to four rows (12 posts)" in tour(SM / "parts" / "posting-queue.md"))
+    # (v39: the old posting page is Your grid; how many tiles it draws is the page's own, GRID_MOST, and the part claims no number)
+    case("posting-queue.md claims no number of posts for Your grid that the page could contradict",
+         "12 to 15 posts" not in pq and "up to five rows" not in pq and "const GRID_MOST = 12;" in read(SCRIPTS / "ideas_page.py")
+         and "three across" in tour(SM / "parts" / "posting-queue.md"))
     q = read(SM / "parts" / "editing-queue.md")
     case("asked, the chat still answers: \"what's due\" is in the core's table and opens the queue in editing-queue.md",
          any("\"what's due\"" in r and "parts/editing-queue.md" in r for r in table_rows(skill)) and "\"what's due?\"" in q)
@@ -2447,9 +2458,9 @@ def check_backup_box_nov23():
     sys.path.insert(0, str(SM / "scripts"))
     import backup_popup as bp
     hello_t = re.sub(r"\s+", " ", tour(SM / "parts" / "hello.md"))   # with its look-up file, where the page's own words are
-    case("hello.md: Back up a card opens a box on the home page; See all my backups opens Your backups, only the list, See the report first",
-         "**Back up a card opens a box on the home page itself" in hello and "opens **Your backups**, which is only the list" in hello_t
-         and "each shoot with **See the report** first" in hello_t and 'has the two steps (card in, paste "backup now")' not in hello)
+    case("hello.md: Back up a card opens a box on the home page; See all my backups opens Your backups, each shoot with See the report",
+         "**Back up a card opens a box on the home page itself" in hello and "opens **Your backups**, the list of every card they've backed up" in hello
+         and "each shoot with **See the report**" in hello and 'has the two steps (card in, paste "backup now")' not in hello)
     case("hello.md says the box's words as the page has them", bp.W("safe") in hello_t and bp.W("safety") in hello_t and bp.W("only_once").split(" After")[0] in hello_t
          and "Copying and checking (128 of 181)" in hello_t and bp.W("sorting") in hello_t and bp.OUR_WORDS["second_step"] in hello_t and bp.W("done_head") in hello_t
          and bp.W("no_wait") in hello_t and bp.W("second_add") in hello_t and bp.W("who_label") in hello_t)
@@ -2508,7 +2519,7 @@ def check_home_v34():
     case("a press on Post kits is kept as posts in the code, and hello.md and the core say so",
          'TILE_KITS_ITEM = "posts"' in home and "the Post kits tile as posts" in hello
          and "A press on the Post kits tile may only be someone looking" in hello)
-    case("photos-in.md and on-a-pc.md name the tiles as they are now", "Reels, Carousels or Stories; since Nov 30 there is no Captions tile" in photos
+    case("photos-in.md and on-a-pc.md name the tiles as they are now", "(Reels, Carousels or Stories; the Post kits tile opens the post kits screen and asks nothing)" in photos
          and "Reels, Carousels, Stories and Post kits" in pc)
     case("hello.md says the home photos are the ones they chose, a new set about every three hours, and that there is no picker on purpose",
          "the ones they already chose" in hello and "about every three hours" in hello and "SET_HOURS = 3" in hp and "There is no picker for these, on purpose" in hello
@@ -2581,8 +2592,8 @@ def check_v35_post_kits_page():
          'kit.py rename "<a few words of the kit>" --to "<the new name>"' in kitp and "**It changes only the name the Assistant shows.**" in kitp
          and "Never rename a kit's folder or their photo folder yourself" in kitp and "**Your library keeps its name.**" in kitp
          and 'sub.add_parser("rename"' in kit_py and "def set_shown_name(kit, name):" in kit_py)
-    case("... and it says honestly what keeps the earlier name (a piece already in the queue, the other pages' path, CapCut projects)",
-         "What keeps the earlier name: a piece already in the posting queue" in kitp and "CapCut projects already made" in kitp)
+    case("... and it says honestly what keeps the earlier name (a post already on the calendar, the headings inside the pages, CapCut projects)",
+         "What keeps the earlier name: a post already on the calendar (and its reminder)" in kitp and "CapCut projects already made" in kitp)
     case("... the name's cap in the part is the code's", "up to 60 letters" in kitp and re.search(r"^SHOWN_NAME_MAX = 60\b", read(SCRIPTS / "posts.py"), re.M))
     case("... the page's own cap for the kits shown at first is the code's", "Past 40 post kits" in re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md")) and re.search(r"^SHOWN_AT_FIRST = 40\b", read(SCRIPTS / "post_kits.py"), re.M))
     case("the core's table sends rename a post kit and show my post kits to that section",
