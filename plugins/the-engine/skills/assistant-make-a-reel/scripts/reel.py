@@ -555,7 +555,11 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     if song and song_length and len(cut_f) > 1:          # v37: the last photo plays to the end of the song (the reel used to
         end_f = int((float(song_length) - song_from) * FPS + 1e-6)   # stop at the last beat it heard, a second or so early)
         if end_f > cut_f[-1] and end_f - cut_f[-1] <= 3 * FPS:
-            cut_f[-1] = end_f
+            last = items[-1]
+            if last["kind"] == "clip":                   # ours (v39 fix): a clip that ends the reel never runs past its card
+                room = min(float(last["seconds"]) + timing.CLIP_OVERSHOOT, float(last["length"]) - float(last["src"]))   # or video
+                end_f = min(end_f, cut_f[-2] + int(room * FPS + 1e-6))
+            cut_f[-1] = max(cut_f[-1], end_f)
     out = []
     for x, a, b in zip(items, cut_f, cut_f[1:]):
         piece = {"path": x["path"], "w": x.get("w", 0), "h": x.get("h", 0), "start_f": a, "dur_f": b - a,
@@ -613,7 +617,8 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
              "kind_note": (f"I left out your last {'photo' if left_out == 1 else str(left_out) + ' photos'}: your song is "
                            f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
                           else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
-             "left_out": left_out}
+             "left_out": left_out,
+             "kept": got.get("kept")}                     # ours (v39 fix): the places that are in the reel, when some wait
     return out, facts
 
 
@@ -832,9 +837,12 @@ def cmd_make(a):
     # every piece as the reel page plays it before it is made (Nicole's v27, "Watch your reel before you make
     # it"): a photo by its number, a clip by its place in --clips (c1, c2...) and where it starts in its video;
     # never a path. The song's start and length go with them.
+    # ours (v39 fix): only what is really in the reel (photos that wait for a longer song are not), so a clip that plays
+    # after them is the clip, never the next photo
+    shown = [order[k] for k in facts["kept"]] if facts["kept"] is not None else order
     status_pieces = [dict({"kind": "photo", "n": picks[k]} if kind == "photo" else {"kind": "clip", "c": k + 1, "src": p["src"]},
                           start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)), **({"frame": p["frame"]} if p.get("frame") else {}))
-                     for (kind, k), p in zip(order, pieces)]
+                     for (kind, k), p in zip(shown, pieces)]
     status_song = ({"from": facts["song_from"], "length": plan["song"]["length"]} if song else None)
     when = ""
     if song:
