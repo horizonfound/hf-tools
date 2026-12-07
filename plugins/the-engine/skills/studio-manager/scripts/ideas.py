@@ -1457,6 +1457,7 @@ def calendar_state(first=None, weeks=None, month=None):
                       "feel": "", "film": False, "thumb": q["thumb"], "stage": "posted" if q["status"] == "posted" else "ready",
                       "words": "Posted" if q["status"] == "posted" else "Ready", "queue": q["qid"],
                       "reel": q.get("version"), "design": None, "posted_at": q.get("posted_at"),
+                      "qrole": q.get("role"),      # ours (v39 fix): a one-slide carousel is still its post kit's carousel
                       "remind_on": q.get("remind_on", False), "remind_time": q.get("remind_time"),
                       "who": who(q.get("shoot_name") or ""),
                       "open": f"/idea-open?kit={quote(kname)}&post={quote('q:' + q['qid'])}" if kname else "/calendar?view=grid"})
@@ -2640,7 +2641,7 @@ def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, tal
             return p
         if design and p.get("design") == design:
             return p
-        kit_car = p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and p["group"] == "carousel")
+        kit_car = p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel"))      # ours (v39 fix)
         if what == "carousel" and not design and (kit_car or p.get("piece") == "design"):
             return p          # the kit page's carousel is the one it shows: a carousel design of this kit put on counts
         if design and not stories and kit_car:

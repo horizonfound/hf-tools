@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The post kit's steps per piece (Nicole's v20: Make it, Your words, Add to my queue; since her v36, Dec 1, two:
-Make it, Add to my queue, no words anywhere), checked by request and on the real page in a HIDDEN Chrome.
+"""The post kit's steps per piece (since Nicole's v36 two, with no words anywhere; since v39, one set of dates: Make it,
+Put it on my calendar), checked by request and on the real page in a HIDDEN Chrome.
 
     python3 tests/kit_steps_check.py [--port 8880] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -8,14 +8,10 @@ What it does, on a pretend Assistant with one pretend kit it makes itself in a t
 check's own: a few tiny pictures; nothing of a client's, nothing of the real ~/.studio, no drive):
   * her words, word for word: every word in kit.KIT_WORDS against her own pages/post-kit.html (handoff v20), when
     her handoff is on this computer (it is never in the repository; without it that one part says SKIP);
-  * the top of the page: her new lede, her three buttons (Open the kit folder, Open the Photos folder, My posting
-    queue →) and the line under them;
-  * step 2, Your words, in each of her three states, for a reel (caption & hooks) and a carousel (caption only),
-    with "Write my words →" / "Open my words →", the whole box opening the words page for that piece;
-  * step 3, Add to my queue, in every state: her three not-ready wordings with a grey disabled button, ready, in
-    the queue with no date, "Down for <day>." with the pale green disabled "✓ Added to my queue" and "See it in my
-    feed →", and "Posted ✓" / "✓ Posted"; a reel never made, a kit with no carousel, a one-slide carousel (a
-    single post, whose words are the carousel's);
+  * the top of the page: her lede, her buttons (Open the kit folder, Open the Photos folder, My posting calendar →)
+    and the line under them;
+  * step 2, Put it on my calendar, in every state: not made (a grey disabled button), made ("It's ready! ..."), and on
+    the calendar ("Ready · on your calendar Wed, Nov 11", or Posted); a kit with no carousel, a one-slide carousel;
   * a piece whose only caption is the one they typed themselves: the button the page shows adds it;
   * a second shoot whose folder name shortens to the same queue name: never shown, or changed, as the first one's;
   * the Stories card: no words box, no queue step;
@@ -26,12 +22,10 @@ check's own: a few tiny pictures; nothing of a client's, nothing of the real ~/.
     `kit.py words` and `kit.py voice --hashtags` refused with nothing written, and an older kit's words.json and
     captions file left on the disk byte for byte, never shown;
   * that a shoot's name with <, &, quotes, an accent and an emoji only ever shows as text;
-  * the page itself (when there is a Chrome): the cards whole, a press on the words box opening the words page,
-    a press on a disabled button or anywhere in the queue box never opening the card's page, the five rhythm
-    chips the first time, the button changing in place with nothing else moving, "See it in my feed" on its own
-    line under it and opening the posting queue, "Adding it…" in the button itself with the box not growing, the
-    folder buttons, a phone's width with six slides (nothing wider than the page or hanging out of a card), no
-    error, nothing asked of the internet.
+  * the page itself (when there is a Chrome): the cards whole, a press on a disabled button or anywhere in step 2 never
+    opening the card's page, the "Put it on your calendar?" pop-up (the first free day picked, Not now changing
+    nothing, Escape, a day with a post never a button), the step changing in place with nothing else moving, the
+    folder buttons, a phone's width with six slides, no error, nothing asked of the internet.
 
 No folder is ever opened (the page's folder requests are answered inside the page) and CapCut is never started.
 The page server and the hidden Chrome are this test's own and are stopped at the end. Every line says PASS, FAIL
@@ -65,10 +59,11 @@ KIT, SHORT, PROJECT, HOOKS, WINDOWS = wpc.KIT, wpc.SHORT, wpc.PROJECT, wpc.HOOKS
 KQ = quote(KIT, safe="")
 JSQ = quote(KIT, safe="!~*'()")              # as the page's own encodeURIComponent writes it
 PAGE = "/content/%s/Post%%20kit.html" % KQ
-LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it "
-        "to your posting queue. Nothing gets posted for you.")   # her v36 (section 4: no words to write)
-LOCK_TAIL = " first. Then add it to your posting queue to see it in your feed and give it a date."
-READY = "It's ready! Add it to your posting queue so you can see it in your feed and give it a date."
+LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then put it "
+        "on your posting calendar. Nothing gets posted for you.")   # v39 (her v36, section 4: no words to write)
+LOCK_TAIL = " first. Then put it on your calendar to give it a day."
+READY = "It's ready! Put it on your calendar to give it a day."
+PUT = "Put it on my calendar"
 READY_NOCAP = "Add it to your posting queue so you can see it in your feed and give it a date. Its caption can come later, or not at all."
 RHYTHMS = ["Every day", "Every other day", "3 a week", "Twice a week", "Once a week"]
 OLD_WORDS = {"hooks": ["An older hook"], "caption": "An older caption", "short": "Old short one", "stories": ["An old story line"],
@@ -115,6 +110,15 @@ def her_page():
         for h in sorted((base / "reference-private").glob("nicole-handoff-v2[0-9]-*"), reverse=True):
             f = h / "Carousel designer and reel picker" / "pages" / "post-kit.html"
             if f.is_file() and "Add to my queue" in f.read_text(encoding="utf-8"):
+                return f
+    return None
+
+
+def her_v39_kit():
+    """Her v39 kit.py (Dec 7): Put it on my calendar, the calendar's stage words. Read as text only, never run."""
+    for base in (ROOT, Path("/Users/dustindamron/Projects/hf-tools")):
+        for h in sorted((base / "reference-private").glob("nicole-handoff-v39-*"), reverse=True):
+            for f in h.rglob("Changed files*/skills/studio-manager/scripts/kit.py"):
                 return f
     return None
 
@@ -224,10 +228,13 @@ class Kit:
         return (b.find(class_="stepk")[0].text(), (b.find("p") or [None])[0].text(), b.find(class_="wl")[0].text(), b.attrs.get("data-href"))
 
     def queue(self, piece):
-        """(the line, the button's words, is it disabled, its classes, the feed link's words or None, locked)."""
+        """(the line, the button's words, is it disabled, its classes, the feed link's words or None, locked); on the
+        calendar (v39), its row of words alone: ("Reels: Ready · on your calendar Wed, Nov 11", None, ...)."""
         b = self.box("queue-" + piece)
         if b is None:
             return None
+        if b.find("ul", class_="qreels"):
+            return (b.find("ul", class_="qreels")[0].text(), None, None, None, None, False)
         btn = b.find("button")[0]
         link = b.find(class_="qlink")
         return (b.find("p", class_="ws")[0].text(), btn.text(), "disabled" in btn.attrs, btn.attrs.get("class"),
@@ -261,18 +268,22 @@ def digest(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def set_status(s, piece, status):
+def set_status(s, piece, status, **more):
     p = s.posting()
     for y in p["pieces"]:
         if y["id"].endswith("-" + piece):
             y["status"] = status
+            for a, b in more.items():
+                y[a] = b
+                if b is None:
+                    y.pop(a)
     s.write_posting(p)
 
 
 # ---------- 1. her words ----------
 
 def check_words(k):
-    case("the lede is her v36 one, word for word (section 4: no words to write)", k.KIT_WORDS["lede"] == LEDE)
+    case("the lede is hers, word for word (v39's; v36 section 4: no words to write)", k.KIT_WORDS["lede"] == LEDE)
     f = her_page()
     f36 = her_v36_kit()
     if f is None:
@@ -284,8 +295,17 @@ def check_words(k):
         else:
             skip("her v36 practice copy of kit.py isn't on this computer: its three lines are checked against our own")
             t += "\n" + "\n".join(k.KIT_WORDS[x] for x in ("lede", "reel_sub", "add_photos"))
+        f39 = her_v39_kit()
+        if f39 is not None:
+            t += "\n" + re.sub(r'"\s*\n\s*"', "", f39.read_text(encoding="utf-8")).replace("\\'", "'")     # v39: step 2 is the calendar's
+        else:
+            skip("her v39 kit.py isn't on this computer: the calendar's words are checked against our own")
+            t += "\n" + "\n".join(str(v) for v in k.KIT_WORDS.values())
         bad = []
         for key, v in k.KIT_WORDS.items():
+            if isinstance(v, dict):         # v39: the calendar's stage words
+                bad += [(key, x) for x in v.values() if x not in t]
+                continue
             if key.startswith("preview_") and "design_preview" not in t:
                 continue            # the design preview's two lines are hers from v24 on (tests/kit_cards_check.py has them)
             for frag in re.split(r"\{\w+\}", v):
@@ -319,16 +339,16 @@ def check_states(s, k):
     btns = [(b.text(), b.attrs.get("data-sub")) for b in top.find("button")]
     link = top.find("a")
     # (+ Add photos is ours, since the review of version 12: the box that adds photos, on this kit's own page)
-    case("her three buttons: Open the kit folder, Open the Photos folder, My posting queue →, and her v36 + Add photos and videos before the link",
+    case("her three buttons: Open the kit folder, Open the Photos folder, My posting calendar →, and her v36 + Add photos and videos before the link",
          btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos"), ("+ Add photos and videos", None)] and len(link) == 1
          and top.find("button")[2].attrs.get("id") == "kitAdd"
-         and link[0].text() == "My posting queue →" and link[0].attrs.get("href") == "/posting.html", (btns, [a.attrs for a in link]))
+         and link[0].text() == "My posting calendar →" and link[0].attrs.get("href") == "/calendar", (btns, [a.attrs for a in link]))
     case("...and the line under them that says what happened", [n.attrs.get("id") for n in p.root.find("p", class_="went") if n.parent.tag == "header"] == ["folderWent"])
     for piece in ("reel", "carousel"):
         c = p.card(piece)
         steps = [(n.find(class_="stepno")[0].text(), n.text()) for n in c.find(class_="stepk")]
-        case("the %s card: two numbered steps since v36 (section 4: no Your words), 1 Make it, 2 Add to my queue" % piece,
-             steps == [("1", "1Make it"), ("2", "2Add to my queue")], steps)
+        case("the %s card: two numbered steps since v36 (section 4: no Your words), 1 Make it, 2 Put it on my calendar (v39)" % piece,
+             steps == [("1", "1Make it"), ("2", "2" + PUT)], steps)
         case("...and no words box, no Write my words, no words page anywhere on the %s card" % piece,
              p.words(piece) is None and "Write my words" not in c.text() and "Your words" not in c.text() and "/words.html" not in p.raw, c.text()[:200])
     st = p.card("stories")
@@ -338,11 +358,11 @@ def check_states(s, k):
     case("v36 section 4: no caption, hook or 'your words' anywhere on the page", "caption" not in low and "hook" not in low and "your words" not in low)
 
     q = p.queue("reel")
-    case("step 2, a reel never made: 'Make your reel first. ...', locked, a grey disabled Add to my queue",
-         q == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True), q)
+    case("step 2, a reel never made: 'Make your reel first. ...', locked, a grey disabled Put it on my calendar",
+         q == ("Make your reel" + LOCK_TAIL, PUT, True, "qbtn", None, True), q)
     q = p.queue("carousel")
     case("step 2, no carousel: 'Make your carousel first. ...', locked",
-         q == ("Make your carousel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True), q)
+         q == ("Make your carousel" + LOCK_TAIL, PUT, True, "qbtn", None, True), q)
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel"})
     case("...and a piece that is not made is refused by the Assistant too, whatever the page shows", code == 409 and not s.posting(), (code, j))
     case("no carousel: 'No slides yet.' and 'Not made yet'; no reel: 'Not made yet' and no Open in CapCut",
@@ -360,7 +380,7 @@ def check_states(s, k):
     s.words("draft", "reel", {"caption": "MINI SESSIONS are coming to Laguna Beach on December 4th!!!", "hooks": HOOKS})
     p = look(s, "written, not made")
     case("a caption in an older record, the reel not made: 'Make your reel first. ...', still locked, and no 'Caption ready' (v36)",
-         p.queue("reel") == ("Make your reel" + LOCK_TAIL, "Add to my queue", True, "qbtn", None, True) and "Caption ready" not in p.raw, p.queue("reel"))
+         p.queue("reel") == ("Make your reel" + LOCK_TAIL, PUT, True, "qbtn", None, True) and "Caption ready" not in p.raw, p.queue("reel"))
     s.save("reel", picked=[2])
     p = look(s, "a hook picked")
     # v38: the ideas section's own script and its class 'ic-picked' (an idea picked for the calendar) are not the word "picked"
@@ -374,10 +394,10 @@ def check_states(s, k):
     p = look(s, "made, no caption")
     b = p.box("queue-reel")
     btn = b.find("button")[0]
-    case("step 2, made with no caption anywhere (v36: there are no captions): 'It's ready! Add it to your posting queue ...' "
-         "with a live Add to my queue that never asks (no data-nocap)",
-         b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
-         and btn.attrs.get("data-add") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"]
+    case("step 2, made with no caption anywhere (v36: there are no captions): 'It's ready! Put it on your calendar ...' "
+         "with a live Put it on my calendar that never asks about one",
+         b.find("p", class_="ws")[0].text() == READY and btn.text() == PUT and "disabled" not in btn.attrs
+         and btn.attrs.get("data-put") == "reel" and btn.attrs.get("data-reel") == "v1" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"]
          and READY_NOCAP not in html.unescape(p.raw) and "data-nocap" not in p.raw, b.text())
     case("...and showing that page added nothing", not s.posting())
     case("made: 'In CapCut: <project>' with Open in CapCut, a button", PROJECT in p.card("reel").text() and p.root.find("button", id="capcut")[0].text() == "Open in CapCut")
@@ -387,11 +407,10 @@ def check_states(s, k):
     p = look(s, "ready")
     b = p.box("queue-reel")
     btn = b.find("button")[0]
-    case("step 2, made (a caption in an older record changes nothing): 'It's ready! Add it to your posting queue ...' with a live Add to my queue",
-         b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs
-         and btn.attrs.get("data-add") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"] and not b.find(class_="qlink"), b.text())
-    case("no rhythm yet: the page knows to ask (and shows no chips until Add is pressed)",
-         p.root.find("body")[0].attrs.get("data-rhythm") == "" and not p.root.find(class_="qchips") and '"rhythms": ["Every day", "Every other day", "3 a week", "Twice a week", "Once a week"]' in p.raw)
+    case("step 2, made (a caption in an older record changes nothing): 'It's ready! Put it on your calendar ...' with a live Put it on my calendar",
+         b.find("p", class_="ws")[0].text() == READY and btn.text() == PUT and "disabled" not in btn.attrs
+         and btn.attrs.get("data-put") == "reel" and "data-nocap" not in btn.attrs and "locked" not in b.attrs["class"] and not b.find(class_="qlink"), b.text())
+    case("no chips about how often they post on the kit page (v39: the calendar asks)", not p.root.find(class_="qchips"))
     case("showing the kit page put nothing in the posting queue", not s.posting())
 
     # who may press
@@ -402,6 +421,10 @@ def check_states(s, k):
         c3 = s.http("POST", path, body, headers={"Host": "evil.example:%d" % port})[0]
         c4 = s.http("POST", path, json.dumps(body).encode("utf-8"), headers={"Content-Type": "text/plain"})[0]
         case("POST %s from another page's Origin, another host, or not as JSON: refused" % path, (c1, c2, c3) == (403, 403, 403) and c4 == 415, (c1, c2, c3, c4))
+    body = {"action": "put", "kit": KIT, "reel": "v1", "day": "2026-11-18"}
+    got = (s.http("POST", "/ideas", body, headers={"Origin": "http://evil.example"})[0], s.http("POST", "/ideas", body, headers={"Host": "evil.example:%d" % port})[0],
+           s.http("POST", "/ideas", json.dumps(body).encode("utf-8"), headers={"Content-Type": "text/plain"})[0])
+    case("Put it on my calendar (POST /ideas put) from another page's Origin, another host, or not as JSON: refused", got == (403, 403, 415) and not (s.studio / "calendar.json").exists(), got)
     case("...and nothing was queued and no rhythm set by them", not s.posting())
     case("a GET can't add (the kit page's requests are POSTs)", s.http("GET", "/words-queue?kit=%s&piece=reel" % KQ)[0] in (404, 405, 501) and not s.posting())
     c1 = s.http("GET", PAGE, headers={"Host": "evil.example:%d" % port})[0]
@@ -413,31 +436,23 @@ def check_states(s, k):
     # added before any rhythm is set (the page asks the rhythm first; the Assistant copes either way)
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel"}, headers={"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin"})
     p = look(s, "added, no date")
-    case("added with no rhythm set: 'In your posting queue.', the pale green disabled '✓ Added to my queue', 'See it in my feed →'",
-         code == 200 and p.queue("reel") == ("In your posting queue.", "✓ Added to my queue", True, "qbtn done", "See it in my feed →", False), (code, p.queue("reel")))
+    case("in the queue with no day (no rhythm set): the page still offers Put it on my calendar (v39: the calendar gives the day)",
+         code == 200 and p.queue("reel")[:3] == (READY, PUT, False), (code, p.queue("reel")))
     code, j, _ = s.http("POST", "/words-rhythm", {"text": "3 a week"})
     p = look(s, "added, dated")
-    case("with a rhythm: 'Down for Wed, Nov 11.' then '✓ Added to my queue' and 'See it in my feed →'",
-         code == 200 and p.queue("reel") == ("Down for Wed, Nov 11.", "✓ Added to my queue", True, "qbtn done", "See it in my feed →", False), p.queue("reel"))
-    b = p.box("queue-reel")
-    kinds = [n.tag for n in b.kids]
-    feed = b.find(class_="qlink")[0]
-    case("'See it in my feed' is a span with role=link, after the button's line, and goes to the posting queue on this server",
-         kinds == ["div", "p", "div", "span"] and feed.tag == "span" and feed.attrs.get("role") == "link" and feed.attrs.get("data-href") == "/posting.html"
-         and feed.attrs.get("tabindex") == "0", (kinds, feed.attrs))
-    case("the page knows the rhythm is set now", p.root.find("body")[0].attrs.get("data-rhythm") == "1")
+    case("with a day: 'Ready · on your calendar Wed, Nov 11', and no button", code == 200 and p.queue("reel")[:2] == ("Reels: Ready · on your calendar Wed, Nov 11", None)
+         and not p.box("queue-reel").find("button"), p.queue("reel"))
     x = s.queue_piece("reel") or {}
     case("decision 7: the piece is ready to post in the queue, with its date", x.get("status") == "green" and x.get("date") == "2026-11-11", x)
 
-    # in progress in the queue (made, added by the kit) is not "added": the button still shows
+    # in progress in the queue (made, added by the kit) is on no day: the button still shows
     set_status(s, "reel", "yellow")
     p = look(s, "in progress")
-    case("a piece the queue holds as in progress still shows 'It's ready!' and Add to my queue", p.queue("reel")[:3] == (READY, "Add to my queue", False), p.queue("reel"))
-    set_status(s, "reel", "posted")
+    case("a piece the queue holds as in progress still shows 'It's ready!' and Put it on my calendar", p.queue("reel")[:3] == (READY, PUT, False), p.queue("reel"))
+    set_status(s, "reel", "posted", posted_at="2026-11-09T10:00:00")
     p = look(s, "posted")
-    case("posted: 'Posted ✓' and a disabled '✓ Posted', with 'See it in my feed →'",
-         p.queue("reel") == ("Posted ✓", "✓ Posted", True, "qbtn done", "See it in my feed →", False), p.queue("reel"))
-    set_status(s, "reel", "green")
+    case("posted: 'Posted · on your calendar Mon, Nov 9', and no button", p.queue("reel")[:2] == ("Reels: Posted · on your calendar Mon, Nov 9", None), p.queue("reel"))
+    set_status(s, "reel", "green", posted_at=None)
 
     # their own caption, no draft: a caption all the same (hers)
     s.save("carousel", own="Hannah's boy turned one. We went to the beach.")
@@ -460,20 +475,20 @@ def check_states(s, k):
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "carousel"})
     x = s.queue_piece("carousel") or {}
     p2 = look(s, "own caption, added")
-    case("a made piece (whatever an older record's caption): the page says it's ready, and Add to my queue adds it (never 'write its caption')",
-         p.queue("carousel")[:3] == (READY, "Add to my queue", False) and code == 200 and x.get("status") == "green"
-         and p2.queue("carousel")[1] == "✓ Added to my queue", (p.queue("carousel"), code, j, p2.queue("carousel")))
+    case("a made piece (whatever an older record's caption): the page says it's ready, and it goes in the queue and on its day (never 'write its caption')",
+         p.queue("carousel")[:3] == (READY, PUT, False) and code == 200 and x.get("status") == "green"
+         and "Ready · on your calendar Fri, Nov 13" in p2.queue("carousel")[0], (p.queue("carousel"), code, j, p2.queue("carousel")))
     s.write_posting(kept)                     # as it was, for what follows
     s.words("draft", "carousel", {"caption": "Hannah's baby boy was just turning one..."})
     p = look(s, "one slide")
     case("a one-slide carousel: '1 slide saved in the Carousel folder', no words box (v36), and it is ready",
          "1 slide saved in the Carousel folder" in p.card("carousel").text() and p.words("carousel") is None
-         and p.queue("carousel")[:3] == (READY, "Add to my queue", False), p.queue("carousel"))
+         and p.queue("carousel")[:3] == (READY, PUT, False), p.queue("carousel"))
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "carousel"})
     p = look(s, "one slide, added")
     x = s.queue_piece("carousel") or {}
-    case("...added: the queue holds it as a single post, ready, dated after the reel; the page says 'Down for Fri, Nov 13.'",
-         code == 200 and x.get("kind") == "single" and x.get("status") == "green" and p.queue("carousel")[:2] == ("Down for Fri, Nov 13.", "✓ Added to my queue"), (x, p.queue("carousel")))
+    case("...added: the queue holds it as a single post, ready, dated after the reel; the page says so",
+         code == 200 and x.get("kind") == "single" and x.get("status") == "green" and "Ready · on your calendar Fri, Nov 13" in p.queue("carousel")[0], (x, p.queue("carousel")))
 
     # another shoot whose folder name comes out the same once the queue shortens it: never this one's pieces
     twin = KIT[:10] + "-" + KIT[11:]         # "2026-09-23-Zoë ...": a dash where the space was
@@ -485,8 +500,8 @@ def check_states(s, k):
         tw = Tree(raw_t.decode("utf-8", "replace")).root
         tb = {pc: tw.find(data_box="queue-" + pc)[0] for pc in ("reel", "carousel")} if code_t == 200 and tw.find(data_box="queue-reel") else {}
         lines = {pc: (b.find("p", class_="ws")[0].text(), b.find("button")[0].text()) for pc, b in tb.items()}
-        case("a second shoot whose folder name shortens to the same one ('%s'): its page never shows the first shoot's 'Added to my queue' or its date" % twin[:12],
-             lines == {"reel": (READY, "Add to my queue"), "carousel": (READY, "Add to my queue")}, (code_t, lines))
+        case("a second shoot whose folder name shortens to the same one ('%s'): its page never shows the first shoot's day" % twin[:12],
+             lines == {"reel": (READY, PUT), "carousel": (READY, PUT)}, (code_t, lines))
         code_a, j_a, _ = s.http("POST", "/words-queue", {"kit": twin, "piece": "reel"})
         first = json.loads(before).get("pieces", [])
         now_p = s.posting().get("pieces", [])
@@ -586,7 +601,7 @@ def check_browser(c, s):
          and c.text("#folderWent") == "Opened the folder in Finder." and c.js(here) is True, c.js("sessionStorage.getItem('__opens')"))
 
     # the carousel is not made: its queue box is locked, and no press there opens the designer
-    case("in a browser: the carousel's Add to my queue is grey and disabled until it is made", c.js("document.querySelector('[data-box=queue-carousel] .qbtn').disabled") is True
+    case("in a browser: the carousel's Put it on my calendar is grey and disabled until it is made", c.js("document.querySelector('[data-box=queue-carousel] .qbtn').disabled") is True
          and c.text("[data-box=queue-carousel] .ws") == "Make your carousel" + LOCK_TAIL)
     c.click("[data-box=queue-carousel] .qbtn", check=False)
     c.click("[data-box=queue-carousel] .ws")
@@ -594,96 +609,79 @@ def check_browser(c, s):
     time.sleep(0.5)
     case("a press on the disabled button, or anywhere in a locked queue box, never opens the card's page", c.js(here) is True, c.js("location.href"))
 
-    # the reel is ready: Add to my queue asks the rhythm the first time, in place
+    # the reel is ready: Put it on my calendar asks which day, in her pop-up
     c.js("window.__same = 1")
-    spot = c.rect("[data-box=queue-reel] [data-add]")
+    spot = c.rect("[data-box=queue-reel] [data-put]")
     c.mouse_move(spot["cx"], spot["cy"])          # the card lifts a little under the pointer: measured with the pointer already on it
     time.sleep(0.5)
     before = {k: c.rect(k) for k in ("a.piece[data-piece=reel]", "[data-piece=reel] .strip", "[data-piece=reel] .status", "a.piece[data-piece=carousel] h2")}
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
-    chips = c.js("Array.from(document.querySelectorAll('[data-box=queue-reel] .qchips button')).map(function(b){return b.textContent})")
-    case("the first add: 'How often do you want to post? I'll give each post a date.' and her five chips, in place of the button",
-         chips == RHYTHMS and c.text("[data-box=queue-reel] .qb .ws") == "How often do you want to post? I'll give each post a date."
-         and c.count("[data-box=queue-reel] [data-add]") == 0, chips)
-    case("...and nothing was added yet, and the card's page was not opened", not s.posting() and c.js(here) is True)
-    c.click("[data-box=queue-reel] .qb .ws")
-    time.sleep(0.3)
-    case("a press on the question itself does nothing", c.js(here) is True and c.count("[data-box=queue-reel] .qchips button") == 5)
-    c.click("[data-box=queue-reel] .qchips button:nth-child(3)")
+    c.click("[data-box=queue-reel] [data-put]")
+    c.wait_for("!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden", 10)
+    case("Put it on my calendar: her pop-up, two weeks from the coming Monday, the first free day picked, and the card's page not opened",
+         c.text("#pdH") == "Put it on your calendar?" and c.text("#pdGo") == "Put it on Mon, Nov 16" and c.count(".pdbox .mc") == 14
+         and c.js("Array.from(document.querySelectorAll('.pdbox .mc.free.on')).map(function(b){ return b.dataset.k; })") == ["2026-11-16"] and c.js(here) is True,
+         (c.text("#pdH"), c.text("#pdGo"), c.count(".pdbox .mc")))
+    case("...and nothing is on the calendar yet", not (s.studio / "calendar.json").exists())
+    c.click("#pdNo")
+    time.sleep(0.4)
+    case("Not now: nothing is on the calendar, the button is live again", not (s.studio / "calendar.json").exists() and c.js("document.querySelector('.pdwrap').hidden") is True
+         and c.js("document.querySelector('[data-box=queue-reel] [data-put]').disabled") is False)
+    c.click("[data-box=queue-reel] [data-put]")
+    c.wait_for("!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden", 10)
+    c.key("Escape")
+    case("Escape closes it too, nothing on the calendar", c.js("document.querySelector('.pdwrap').hidden") is True and not (s.studio / "calendar.json").exists())
+    c.click("[data-box=queue-reel] [data-put]")
+    c.wait_for("!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden", 10)
+    c.click(".pdbox .mc.free[data-k='2026-11-19']")
+    case("another day tapped: the button names it", c.text("#pdGo") == "Put it on Thu, Nov 19", c.text("#pdGo"))
+    c.click("#pdGo")
     try:
-        c.wait_for("!!document.querySelector('[data-box=queue-reel] .qbtn.done')", 10)
+        c.wait_for("document.querySelector('[data-box=queue-reel]').textContent.indexOf('on your calendar Thu, Nov 19') >= 0", 10)
         done = True
     except chrome_drive.Timeout:
         done = False
-    case("a press on '3 a week': the rhythm is saved, the reel is added, and the card's page is NOT opened",
-         done and s.posting().get("interval") == 3.0 and (s.queue_piece("reel") or {}).get("status") == "green" and c.js(here) is True, (s.posting().get("interval"), c.js("location.href")))
-    case("the button changed in place: 'Down for Wed, Nov 11.', a pale green disabled '✓ Added to my queue'",
-         done and c.text("[data-box=queue-reel] .ws") == "Down for Wed, Nov 11." and c.text("[data-box=queue-reel] .qbtn") == "✓ Added to my queue"
-         and c.js("(function(){var b=document.querySelector('[data-box=queue-reel] .qbtn');return b.disabled && getComputedStyle(b).backgroundColor})()") == "rgb(230, 242, 236)",
-         c.text("[data-box=queue-reel]"))
-    if done:
-        btn, feed = c.rect("[data-box=queue-reel] .qbtn"), c.rect("[data-box=queue-reel] .qlink")
-        case("'See it in my feed →' is on its own line under the button", c.text("[data-box=queue-reel] .qlink") == "See it in my feed →"
-             and feed["y"] >= btn["bottom"] and abs(feed["x"] - btn["x"]) < 3, (btn, feed))
+    cal = json.loads((s.studio / "calendar.json").read_text(encoding="utf-8"))["posts"] if (s.studio / "calendar.json").exists() else []
+    case("put on Thu, Nov 19: on the calendar, the step says 'Ready · on your calendar Thu, Nov 19' in place, and the card's page is NOT opened",
+         done and [(x.get("reel"), x["date"]) for x in cal] == [("v1", "2026-11-19")] and "Ready" in c.text("[data-box=queue-reel] .sw")
+         and c.count("[data-box=queue-reel] button") == 0 and c.js(here) is True, (cal, c.text("[data-box=queue-reel]")))
     after = {k: c.rect(k) for k in before}
     same = all(abs(before[k][d] - after[k][d]) < 0.5 for k in ("[data-piece=reel] .strip", "[data-piece=reel] .status") for d in ("x", "y", "w", "h"))
-    card_same = all(abs(before["a.piece[data-piece=reel]"][d] - after["a.piece[data-piece=reel]"][d]) < 0.5 for d in ("x", "y", "w"))
-    case("the page was drawn again without a reload and nothing jumped: the card, its photos and its status line are where they were",
-         c.js("window.__same") == 1 and same and card_same, [(k, d, before[k][d], after[k][d]) for k in before for d in ("x", "y", "w", "h") if abs(before[k][d] - after[k][d]) >= 0.5])
-    case("the card is still whole after the change (her broken card: three pieces)", c.js("document.querySelectorAll('#pieces > *').length === 3 && document.querySelectorAll('a a').length === 0"
-                                                                                      " && document.querySelector('a.piece[data-piece=reel]').contains(document.querySelector('[data-box=queue-reel]'))") is True)
-    c.click("[data-box=queue-reel] .qbtn", check=False)
-    c.click("[data-box=queue-reel] .ws")
+    case("the page was drawn again without a reload and nothing jumped: the photos and the status line are where they were",
+         c.js("window.__same") == 1 and same, [(k, d, before[k][d], after[k][d]) for k in before for d in ("x", "y", "w", "h") if abs(before[k][d] - after[k][d]) >= 0.5])
+    case("the card is still whole after the change", c.js("document.querySelectorAll('#pieces > *').length === 3 && document.querySelectorAll('a a').length === 0"
+                                                          " && document.querySelector('a.piece[data-piece=reel]').contains(document.querySelector('[data-box=queue-reel]'))") is True)
+    c.click("[data-box=queue-reel] li")
     time.sleep(0.4)
-    case("a press on '✓ Added to my queue' or beside it does nothing, and adds nothing twice", c.js(here) is True
-         and len([y for y in s.posting()["pieces"] if y["id"].endswith("-reel")]) == 1)
+    case("a press on the step's words does nothing", c.js(here) is True)
 
-    # the second piece: no rhythm question
+    # the second piece: the day the reel has is no button
     s.slides_made(3)
-    s.words("draft", "carousel", {"caption": "Hannah's baby boy was just turning one..."})
     c.open(url)
-    c.wait_for("!!document.querySelector('[data-box=queue-carousel] [data-add]')", 10)
-    h0 = c.rect("[data-box=queue-carousel]")["h"]
+    c.wait_for("!!document.querySelector('[data-box=queue-carousel] [data-put]')", 10)
     stories_y = c.rect("a.piece[data-piece=stories]")["y"]
-    # the answer held back a moment, so the page can be measured while it says "Adding it…"
-    c.js("(function(){var real=window.fetch;window.fetch=function(u,o){var a=arguments,me=this;if(String(u).indexOf('/words-queue')!==0)return real.apply(me,a);"
-         "return new Promise(function(ok){setTimeout(ok,1200)}).then(function(){return real.apply(me,a)})}})()")
-    c.click("[data-box=queue-carousel] [data-add]")
-    time.sleep(0.4)
-    mid = (c.text("[data-box=queue-carousel] .qbtn"), c.js("document.querySelector('[data-box=queue-carousel] .qbtn').disabled"),
-           c.text("[data-box=queue-carousel] .went"))
-    h1 = c.rect("[data-box=queue-carousel]")["h"]
+    c.click("[data-box=queue-carousel] [data-put]")
+    c.wait_for("!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden", 10)
+    case("the carousel's pop-up: the reel's day shows its post and is no button",
+         c.count(".pdbox .mc.free[data-k='2026-11-19']") == 0 and c.count(".pdbox .mc.taken") == 1, c.text(".pdbox"))
+    c.click("#pdGo")
     try:
-        c.wait_for("!!document.querySelector('[data-box=queue-carousel] .qbtn.done')", 10)
+        c.wait_for("document.querySelector('[data-box=queue-carousel]').textContent.indexOf('on your calendar') >= 0", 10)
         done = True
     except chrome_drive.Timeout:
         done = False
-    h2 = c.rect("[data-box=queue-carousel]")["h"]
-    case("while it is adding, the button itself says 'Adding it…' (disabled) and the box does not grow; once added it is within a few pixels, and the Stories card has not moved",
-         mid == ("Adding it…", True, "") and abs(h1 - h0) < 0.5 and abs(h2 - h0) < 6 and abs(c.rect("a.piece[data-piece=stories]")["y"] - stories_y) < 6, (mid, h0, h1, h2))
-    case("the carousel, added next: no rhythm question this time, 'Down for Fri, Nov 13.', the designer not opened",
-         done and c.text("[data-box=queue-carousel] .ws") == "Down for Fri, Nov 13." and c.js(here) is True and s.posting().get("interval") == 3.0, c.text("[data-box=queue-carousel]"))
+    case("put on: the step says its day, the designer not opened, the Stories card has not moved",
+         done and c.js(here) is True and abs(c.rect("a.piece[data-piece=stories]")["y"] - stories_y) < 30, (c.text("[data-box=queue-carousel]"), stories_y, c.rect("a.piece[data-piece=stories]")["y"]))
 
-    # (v36: there is no words box and no words page link anywhere on the page); See it in my feed opens the posting queue
+    # (v36: there is no words box and no words page link anywhere on the page)
     case("in a browser: no words box and no words page link on the page (v36)", c.count("[data-box^=words-]") == 0 and c.count("[data-href*='words.html']") == 0
          and c.js("document.documentElement.outerHTML.indexOf('/words.html')") == -1)
-    c.click("[data-box=queue-reel] .qlink")
-    try:
-        c.wait_for("location.pathname === '/posting.html'", 10)
-        went = True
-    except chrome_drive.Timeout:
-        went = False
-    case("'See it in my feed →' opens the posting queue (not the reel page)", went, c.js("location.href"))
-    c.open(url)
-    c.wait_for("document.querySelectorAll('a.piece').length === 3", 10)
     c.click("#queueLink")
     try:
-        c.wait_for("location.pathname === '/posting.html'", 10)
+        c.wait_for("location.pathname === '/calendar'", 10)
         went = True
     except chrome_drive.Timeout:
         went = False
-    case("'My posting queue →' at the top opens it too", went, c.js("location.href"))
+    case("'My posting calendar →' at the top opens it", went, c.js("location.href"))
 
     # the card itself still opens its page
     c.open(url)

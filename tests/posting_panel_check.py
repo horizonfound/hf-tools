@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The posting queue's panel for an upcoming post (Nicole's v20 section 5 and v21 section 2, stage 3 of the v21
-build): the photo a post shows in the grid, and its caption and hook to copy. Checked by request, in this
-program, and on the real page in a HIDDEN Chrome.
+"""The photo an upcoming post shows in the grid (Nicole's v20 section 5), checked by request, in this program, and on
+the real page in a HIDDEN Chrome. Since v39 (one set of dates) the posting queue's page is gone: its address opens
+Your grid (/calendar?view=grid), and the picker is in Your grid's Selected post panel. The routes are the same.
 
     python3 tests/posting_panel_check.py [--port 8950] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -17,20 +17,19 @@ pictures; nothing of a client's, nothing of the real ~/.studio, no drive, no cal
   * a pick: the cover saved on the piece, the tile under a new name with the earlier one kept, the reel's strip
     in reel order with the rest after, the carousel's slides numbered, the words page and the kit page showing it;
   * the words: the caption (or their own), the first picked hook, none picked, no caption;
-  * the page itself (when there is a Chrome): her words, the panel right under the clicked post's row across all
-    three columns, the outlined tile, a 5 px press opens it and a real drag moves the tile without opening it,
-    the panel staying open through a redraw, Copy caption / Copy my hook and their toasts, the carousel's
-    not-slide-1 warning, and a shoot's name or a caption with <, &, quotes and a script only ever shown as text.
+  * Your grid itself (when there is a Chrome): the posts newest first, a 5 px press selecting one, the photos its
+    reel shows with the one in use marked, a pick saved at once, a carousel's slides, a drag moving a post, a kit that
+    can't be reached, the keyboard, a phone, and a shoot's name with <, & and quotes only ever shown as text.
 
 The page server and the hidden Chrome are this test's own and are stopped at the end. Every line says PASS, FAIL
 or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only, a Mac or a PC.
 """
 import argparse
-import html
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -48,19 +47,13 @@ TWIN = KIT[:10] + "-" + KIT[11:]          # a dash where the space was: the same
 CAPTION = "MINI SESSIONS are coming to Laguna Beach on December 4th!!!\n\n" + NASTY
 OWN = "Their own caption, typed by hand."
 
-# her words, as v21 has them (UPDATE-v21.md section 2, UPDATE-v20.md section 5)
-HINT = "Click on a post to change the photo it shows in your grid."   # v36 (section 4): no caption to copy
-SENTENCE = ("Newest at the top, like Instagram. The outlined ones are your upcoming posts. Click one to pick the photo it shows. "
-            "Drag one to a different spot to change the order; the dates update to match.")
-TIP = "Click to change its photo · drag to move it"   # v36: no caption
+# her words, on Your grid since v39 (word for word the posting page's)
+GRID = "/calendar?view=grid"
 REEL_LINE = "Pick the photo your reel shows in your grid. When you post it, tap Edit cover and choose the same photo so your feed matches."
 CAR_LINE = "Instagram shows a carousel’s first slide in your grid, so pick the slide you want people to see first."
-WARN = "This isn’t your first slide, so your real grid will show slide 1 instead. To match, move this one to the front in the carousel designer."
 T_REEL = "Changed. Pick this one as the cover when you post."
 T_CAR = "Changed. That’s its photo in your grid now."
-T_CAPTION = "Copied your caption. Paste it into Instagram."
-T_HOOK = "Copied your hook. Paste it into Instagram."
-T_NO_HOOK = "Pick a hook on your words page first."
+T_DRAGGED = "Moved. The post that was there moved over a day."
 CANT = "I can’t find this post’s photos right now. Open its post kit once, then try again."
 
 
@@ -69,10 +62,14 @@ def skip(line):
 
 
 def page_state(s):
-    """What the posting page draws from, as the server hands it to the page."""
-    code, _, raw = s.http("GET", "/posting.html")
-    m = re.search(r"<script type='application/json' id='data'>(.*?)</script>", raw.decode("utf-8"), re.S)
-    return json.loads(m.group(1).replace("<\\/", "</")) if code == 200 and m else {}
+    """The queue's own state (posting_queue.state), as a page server of this test's would hand it out. Until v39 it was
+    read off the posting queue's page, which is gone (its address opens Your grid)."""
+    r = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, %r)\nimport posting_queue as pq\nprint(json.dumps(pq.state(pq.load())))" % str(wpc.SCRIPTS)],
+                       capture_output=True, text=True, encoding="utf-8", env=s.env, timeout=60)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {}
 
 
 def green(s, pid):
@@ -199,8 +196,9 @@ def check_routes(s):
     # an older posting.json, as a photographer's may be: the kit's reel with no folder kept
     s.write_posting({"pieces": [{"id": rid, "shoot_id": legacy_sid, "shoot_name": SHORT, "kind": "reel", "status": "yellow", "thumb": None,
                                  "added": "2026-11-01T10:00:00", "made_at": "2026-11-01T10:00:00"}], "interval": 3.0, "reminded": {}})
-    code, _, raw = s.http("GET", "/posting.html")
-    case("an older posting.json still loads: the posting page opens", code == 200 and b"id='pick'" in raw, code)
+    code, _, raw = s.http("GET", GRID)
+    case("an older posting.json still loads: Your grid opens", code == 200 and b"id='g3'" in raw, code)
+    case("...and the posting queue's old address opens it too (v39: one set of dates)", s.http("GET", "/posting.html")[0] == 302)
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel"})
     code2, j2, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "carousel"})
     x, y = piece(s, rid), piece(s, cid)
@@ -222,7 +220,7 @@ def check_routes(s):
 
     # the state the page draws from
     g = green(s, rid) or {}
-    raw_state = json.dumps(page_state(s))
+    raw_state = json.dumps(page_state(s)) + s.http("GET", "/calendar-state")[2].decode("utf-8")
     case("the page's state names a post's kit by its folder's name, says a click opens its panel, and holds no path",
          g.get("folder") == KIT and g.get("role") == "reel" and g.get("cover") is None and (green(s, tid) or {}).get("folder") == TWIN
          and str(s.work) not in raw_state and "Your Content" not in raw_state, g)
@@ -318,10 +316,10 @@ def check_routes(s):
 
     # decision 8: the kit follows it
     q = s.state()["queue"]
-    kq = quote(KIT, safe="")
-    page = s.http("GET", "/content/%s/Post%%20kit.html" % kq)[2].decode("utf-8")
+    cal = {x["id"]: x for x in s.http("GET", "/calendar-state")[1]["posts"]}
     case("the words page's Post it step is handed the picked photo (the queue's own tile)", q["cover"] is True and q["thumb"] == "/" + quote(new_thumb, safe="/"), q)
-    case("the kit page's queue step shows the picked photo", ("class='qpic' src='%s'" % html.escape("/" + quote(new_thumb, safe="/"))) in page, re.findall(r"<img class='qpic'[^>]*>", page))
+    # (v39: step 2 of the post kit is Put it on my calendar, a row of words; the picked photo is on the calendar and the grid)
+    case("the calendar and Your grid show the picked photo", cal.get("q:" + rid, {}).get("thumb") == "/" + new_thumb, cal.get("q:" + rid))
     code, j, _ = cover(s, cid, "Carousel/Slide 03 (beach-003).jpg")
     q = s.http("GET", "/words-state" + s.q("carousel"))[1]["queue"]
     case("a carousel's pick is kept as 'Carousel/<the slide's file>', and the words page knows it is slide 3",
@@ -354,23 +352,16 @@ def check_routes(s):
     return rid, cid, tid, lid
 
 
-# ---------- 3. the page ----------
+# ---------- 3. Your grid ----------
 
-PANEL = "document.getElementById('pick')"
-OPEN = "(function(){ var p = %s; return !!p && !p.hidden && !!p.parentNode && p.parentNode.id === 'grid'; })()" % PANEL
-OPEN_ID = "(function(){ var p = %s; return p && !p.hidden ? (p.dataset.id || '') : ''; })()" % PANEL
-TOAST = "(function(){ var t = document.getElementById('toast'); return t.classList.contains('on') ? t.textContent : ''; })()"
-READY = "(function(){ var p = %s; return !!p && !p.hidden && !p.querySelector('.strip .empty') && p.querySelectorAll('.strip .c').length > 0; })()" % PANEL
-WHERE = ("(function(){ var p = %s, g = document.getElementById('grid'), kids = Array.from(g.children), tiles = kids.filter(function(c){ return c !== p; });"
-         " return {at: kids.indexOf(p), before: p.previousElementSibling ? tiles.indexOf(p.previousElementSibling) : -1, tiles: tiles.length,"
-         " w: p.getBoundingClientRect().width, gw: g.getBoundingClientRect().width, picking: Array.from(g.querySelectorAll('.tile.picking')).map(function(t){ return t.dataset.id; })}; })()" % PANEL)
-ORDER = "Array.from(document.querySelectorAll('#grid .tile.mine')).map(function(t){ return t.dataset.id; })"
-STUB_COPY = ("window.__copied = []; document.execCommand = function(c){ var a = document.activeElement;"
-             " window.__copied.push([c, a && a.value]); return true; };")
+TOAST = "(function(){ var t = document.getElementById('toast'); return t && t.style.display === 'block' ? t.textContent : ''; })()"
+ORDER = "Array.from(document.querySelectorAll('#g3 .gt.up')).map(function(t){ return t.dataset.id; })"
+SEL = "(function(){ var t = document.querySelector('#g3 .gt.sel'); return t ? t.dataset.id : ''; })()"
+PICKS = "Array.from(document.querySelectorAll('#xCover .sm, #xCover .cv, #xCover .ghost')).map(function(e){ return e.classList.contains('cv') ? e.dataset.k + (e.classList.contains('on') ? ' ON' : '') : e.tagName + ':' + e.textContent; })"
 
 
 def tile(pid):
-    return "#grid .tile.mine[data-id=%s]" % json.dumps(pid)
+    return "#g3 .gt[data-id=%s]" % json.dumps("q:" + pid)
 
 
 def press_small(c, selector, dx):
@@ -383,10 +374,23 @@ def press_small(c, selector, dx):
     c.mouse_release()
 
 
-def open_panel(c, pid):
-    if c.js(OPEN_ID) != pid:
+def open_grid(c, s, n):
+    c.open(s.url(GRID))
+    c.wait_for("document.querySelectorAll('#g3 .gt.up').length === %d" % n, 10)
+
+
+def select(c, pid):
+    """Tap a post in Your grid: it is the Selected post."""
+    if c.js(SEL) != "q:" + pid:
         press_small(c, tile(pid), 0)
-    c.wait_for("%s === %s && %s" % (OPEN_ID, json.dumps(pid), READY), 10)
+    c.wait_for("%s === %s" % (SEL, json.dumps("q:" + pid)), 5)
+
+
+def open_cover(c, pid):
+    select(c, pid)
+    if c.js("document.getElementById('aCover').getAttribute('aria-expanded')") != "true":
+        c.click("#aCover")
+    c.wait_for("document.querySelectorAll('#xCover .cv').length > 0", 10)
 
 
 def wait_toast(c, text):
@@ -399,177 +403,92 @@ def wait_toast(c, text):
 
 def check_page(c, s, ids):
     rid, cid, tid, lid = ids
-    # five upcoming posts, so the grid has a second row: the long-named kit's two go ready as well
+    # five upcoming posts: the long-named kit's two go ready as well
     lcar = (of_kit(s, LONG, "carousel") or {}).get("id", "")
     for pid in (lid, lcar):
         s.http("POST", "/posting", {"action": "ready", "id": pid})
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 5", 10)
-    order = c.js(ORDER)                      # newest first: the last in line is top-left
-    case("the grid shows the five upcoming posts, the next one to post last", len(order) == 5 and order[-1] == rid, order)
-    case("her note above the grid, in coral, with its pencil", c.text("#pickhint") == HINT and c.js("!document.getElementById('pickhint').hidden")
-         and c.js("getComputedStyle(document.getElementById('pickhint'), ':before').content") in ('"✎"', "'✎'")
-         and c.js("getComputedStyle(document.getElementById('pickhint')).color") == "rgb(212, 100, 63)",
-         (c.text("#pickhint"), c.js("getComputedStyle(document.getElementById('pickhint')).color")))
-    case("the section's sentence, hers", SENTENCE in c.js("document.body.textContent"))
-    case("an upcoming tile's tooltip, hers", c.js("document.querySelector(%s).title" % json.dumps(tile(rid))) == TIP)
-    case("nothing is open until a post is clicked", c.js(OPEN) is False and c.js("%s.hidden" % PANEL) is True)
+    open_grid(c, s, 5)
+    order = c.js(ORDER)                      # newest first: the last to go out is top-left
+    case("Your grid shows the five upcoming posts newest first, the next one to post last and marked Next up",
+         len(order) == 5 and order[-1] == "q:" + rid and "Next up" in (c.text(tile(rid) + " .nx") or "") and c.count("#g3 .nx") == 1, order)
+    case("the next one up is the Selected post until another is tapped", c.js(SEL) == "q:" + rid)
 
-    # a click: a press that moves less than 6 px
-    row1, row2 = order[0], order[3]          # a post in the first row of three, and one in the second
-    press_small(c, tile(row2), 5)
-    c.wait_for("%s === %s && %s" % (OPEN_ID, json.dumps(row2), READY), 10)
-    w = c.js(WHERE)
-    case("a press that moves 5 px opens the post's panel, and the order is as it was", c.js(ORDER) == order, c.js(ORDER))
-    case("the panel is right under that post's row (after the sixth tile, before the next row), across all three columns",
-         w["before"] == 5 and w["at"] == 6 and abs(w["w"] - w["gw"]) <= 10, w)
-    try:                                      # the outline eases in (the tile's own .35 s)
-        c.wait_for("getComputedStyle(document.querySelector(%s)).boxShadow.indexOf(' 4px inset') >= 0" % json.dumps(tile(row2)), 10)
-    except Exception:  # noqa: BLE001
-        pass
-    shadow = c.js("getComputedStyle(document.querySelector(%s)).boxShadow" % json.dumps(tile(row2)))
-    case("the clicked tile is outlined 4 px in the dark coral, and only that one", w["picking"] == [row2] and "rgb(212, 100, 63)" in shadow and " 4px inset" in shadow, (w["picking"], shadow))
-    press_small(c, tile(row2), 0)
-    c.wait_for("%s === ''" % OPEN_ID, 5)
-    case("clicking the same post again closes it, and the outline goes", c.js("%s.hidden" % PANEL) is True and c.count(".tile.picking") == 0)
-    press_small(c, tile(row1), 2)
-    c.wait_for("%s === %s && %s" % (OPEN_ID, json.dumps(row1), READY), 10)
-    w = c.js(WHERE)
-    case("a post in the first row: the panel sits after the third tile", w["before"] == 2 and w["at"] == 3 and w["picking"] == [row1], w)
-    c.click("#pick .x")
-    case("Done closes it", c.js("%s.hidden" % PANEL) is True and c.text("#pick .x") is None and c.count(".tile.picking") == 0)
+    # a tap: a press that moves less than 6 px
+    other = order[0][2:]
+    press_small(c, tile(other), 5)
+    c.wait_for("%s === %s" % (SEL, json.dumps(order[0])), 5)
+    case("a press that moves 5 px selects the post, and the order is as it was", c.js(ORDER) == order, c.js(ORDER))
 
-    # a drag still moves the tile, and opens nothing
-    a, b = order[0], order[1]
-    c.drag(tile(a), tile(b), steps=14)
-    c.wait_for("JSON.stringify(%s) !== %s" % (ORDER, json.dumps(json.dumps(order, separators=(",", ":")))), 10)
-    moved = c.js(ORDER)
-    case("a real drag moves the tile onto the other's place (only it gets a new day), and no panel opens",
-         moved[:2] == [b, a] and moved[2:] == order[2:] and c.js("%s.hidden" % PANEL) is True and wait_toast(c, "Moved. Every other post keeps its day.") is True, moved)
-    c.drag(tile(a), tile(b), steps=14)
-    c.wait_for("JSON.stringify(%s) === %s" % (ORDER, json.dumps(json.dumps(order, separators=(",", ":")))), 10)
+    # a drag moves the post
+    was = {x["id"]: x.get("date") for x in s.posting()["pieces"]}
+    c.drag("#g3 .gt[data-id=%s]" % json.dumps(order[0]), "#g3 .gt[data-id=%s]" % json.dumps(order[1]), steps=14)
+    said = wait_toast(c, T_DRAGGED)
+    now = {x["id"]: x.get("date") for x in s.posting()["pieces"]}
+    case("a real drag: the post takes the day of the one it was dropped on, that one moves over a day, the rest keep their days",
+         said is True and now[order[0][2:]] == was[order[1][2:]] and now[order[1][2:]] != was[order[1][2:]] and all(now[o[2:]] == was[o[2:]] for o in order[2:]), (said, was, now))
 
-    # the reel's panel
-    c.js(STUB_COPY)
-    open_panel(c, rid)
-    head = c.text("#pick .ph b")
-    case("the heading is 'Your <shoot> reel', the shoot's name shown as text (a tag in it is never a tag)",
-         head == "Your %s reel" % SHORT and c.count("#pick .ph b *") == 0, head)
-    case("the line under it, hers", c.text("#pick .ph p") == REEL_LINE, c.text("#pick .ph p"))
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return [e.tagName, e.textContent]; })")
-    case("v36: the row holds only Set a reminder to post (no Copy caption, no Copy my hook, no Open my words)", row == [["SPAN", "Set a reminder to post"]]
-         and c.count("#pick .pw button[data-c]") == 0 and c.count("#pick .pwl") == 0, row)
-    case("v27: the grey Not posted switch sits beside Done in the heading (role=switch, off), and the rest of the panel is as it was",
-         c.js("Array.from(document.querySelectorAll('#pick .ph .phr > *')).map(function(e){ return e.className.split(' ')[0] + ':' + e.textContent; })") == ["pswitch:Not posted", "x:Done"]
-         and c.js("document.querySelector('#pick .pswitch').getAttribute('aria-checked')") == "false" and c.js("document.querySelector('#pick .pswitch').getAttribute('role')") == "switch",
-         c.js("Array.from(document.querySelectorAll('#pick .ph .phr > *')).map(function(e){ return e.className + ':' + e.textContent; })"))
-    case("...it sits right under the heading and above the photos, with the reminder's place alone in it",
-         c.js("(function(){ var k = Array.from(%s.children).map(function(e){ return e.className; }); return k.join(' '); })()" % PANEL) == "ph pw pr pn ps warn"
-         and c.js("Array.from(document.querySelectorAll('#pick .pw > *')).map(function(e){ return e.className; }).join('|')") == "rslot"
-         and c.js("document.querySelector('#pick .rslot').dataset.remindSlot") == rid)
-    case("v36: no words page link anywhere in the panel or the page", c.js("document.documentElement.outerHTML.indexOf('/words.html')") == -1)
-    # v25: the reel's own photos first under "From your reel, in the order it plays", numbered; the rest under
-    # "Any other photo from the shoot", open already here because the photo in use is one of those
-    strip = c.js("Array.from(document.querySelectorAll('#pick .ps .sub, #pick .ps .c, #pick .ps .more')).map(function(e){ return e.classList.contains('c') ? e.dataset.rel + (e.classList.contains('on') ? ' ON' : '') : e.className.split(' ').pop().toUpperCase() + ':' + e.textContent; })")
-    case("the photos: 'From your reel, in the order it plays' in reel order, then 'Any other photo from the shoot' (open: the one in use is there), the one in use marked",
-         strip == ["SUB:From your reel, in the order it plays", "Photos/beach-003.jpg", "Photos/beach-001.jpg", "Photos/beach-002.jpg", "Photos/beach-004.jpg",
-                   "MORE:Hide the other photos", "SUB:Any other photo from the shoot", "Photos/beach-005.jpg ON", "Photos/beach-006.jpg"]
-         and c.js("document.querySelector('#pick .others').hidden") is False and c.count("#pick .sep") == 0, strip)
-    r = c.rect("#pick .c")
-    case("each photo is 96 px wide and 4:5, the one in use has its ✓; the reel's own photos are numbered in play order (v25), the others are not",
-         abs(r["w"] - 96) < 0.6 and abs(r["h"] - 120) < 0.6 and c.js("getComputedStyle(document.querySelector('#pick .c.on'), '::after').content") in ('"✓"', "'✓'")
-         and c.js("Array.from(document.querySelectorAll('#pick .ps > .strip .c .n')).map(function(n){ return n.textContent; }).join('')") == "1234"
-         and c.count("#pick .others .c .n") == 0, r)
-    case("the strip scrolls sideways inside the panel, never the page", c.js("getComputedStyle(document.querySelector('#pick .strip')).overflowX") == "auto"
-         and c.js("document.documentElement.scrollWidth <= window.innerWidth"))
-    case("every photo in the strip loaded", c.js("Array.from(document.querySelectorAll('#pick .c img')).every(function(i){ return i.complete && i.naturalWidth > 0; })"))
-
-    # a pick: saved at once, the tile changes, the panel stays
-    src0 = c.js("document.querySelector(%s + ' img').getAttribute('src')" % json.dumps(tile(rid)))
-    c.click("#pick .c[data-rel='Photos/beach-002.jpg']")
+    # the reel
+    select(c, rid)
+    case("the Selected post names the post as text (a tag in a shoot's name is never a tag)",
+         c.text("#selp .selb b") == "%s reel" % SHORT and c.count("#selp .selb b *") == 0, c.text("#selp .selb b"))
+    c.js("window.__t0 = document.querySelector(%s + ' img').getAttribute('src')" % json.dumps(tile(rid)))
+    open_cover(c, rid)
+    case("Change the photo it shows: her line for a reel", c.text("#xCover p") == REEL_LINE, c.text("#xCover p"))
+    strip = c.js(PICKS)
+    case("...'From your reel, in the order it plays' in reel order, then 'Any other photo from the shoot' (open: the one in use is there), the one in use marked",
+         strip == ["P:From your reel, in the order it plays", "Photos/beach-003.jpg", "Photos/beach-001.jpg", "Photos/beach-002.jpg", "Photos/beach-004.jpg",
+                   "BUTTON:Hide the other photos", "P:Any other photo from the shoot", "Photos/beach-005.jpg ON", "Photos/beach-006.jpg"], strip)
+    case("every photo in it loads", chrome_wait(c, "Array.from(document.querySelectorAll('#xCover .strip2:first-of-type img')).every(function(i){ return i.complete && i.naturalWidth > 0; })"))
+    c.click("#xCover .cv[data-k='Photos/beach-002.jpg']")
     said = wait_toast(c, T_REEL)
-    c.wait_for("document.querySelector(\"#pick .c[data-rel='Photos/beach-002.jpg']\").classList.contains('on')", 10)
-    src1 = c.js("document.querySelector(%s + ' img').getAttribute('src')" % json.dumps(tile(rid)))
-    case("clicking a photo saves it at once: her toast, the grid tile shows the new picture", said is True and src1 != src0 and piece(s, rid)["cover"] == "Photos/beach-002.jpg", (said, src0, src1))
-    w = c.js(WHERE)
-    case("the panel stays open through the redraw, under the same post's row, the tile still outlined, one ✓",
-         c.js(OPEN_ID) == rid and w["picking"] == [rid] and w["before"] == 5 and c.count("#pick .c.on") == 1, w)
-    # a change somewhere else on the page: the panel survives and is put back
-    c.click("#greens [data-a='unready'][data-id=%s]" % json.dumps(lcar))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 4", 10)
-    c.wait_for(READY, 10)
-    w = c.js(WHERE)
-    case("another post taken out of the line: the panel is still open, back under its own post's row",
-         c.js(OPEN_ID) == rid and w["picking"] == [rid] and w["before"] == 5 and w["at"] == 6 and c.js(OPEN), w)
+    moved = chrome_wait(c, "document.querySelector(%s + ' img').getAttribute('src') !== window.__t0" % json.dumps(tile(rid)))
+    case("a photo tapped is saved at once: her toast, the tile shows it, it is marked, and the panel stays open",
+         said is True and moved and piece(s, rid)["cover"] == "Photos/beach-002.jpg"
+         and chrome_wait(c, "!!document.querySelector(\"#xCover .cv.on[data-k='Photos/beach-002.jpg']\")") and c.count("#xCover .cv.on") == 1, said)
 
-    # v36: nothing to copy. The caption with a tag, quotes and a script in it (an older record's) is nowhere on the page
-    case("v36: a caption with a tag, quotes and a script in it never reaches the page at all: nothing ran, nothing was drawn, nothing copied",
-         c.js("window.pwned === undefined") and c.count("#pick img[src='x']") == 0 and NASTY not in c.js("%s.innerHTML" % PANEL)
-         and c.js("document.documentElement.outerHTML.indexOf('MINI SESSIONS')") == -1 and c.js("window.__copied") == [])
-    s.save("reel", picked=[])
-    c.click("#pick .x")
-    open_panel(c, rid)
-    case("...and with no hook picked, the same panel: no Copy my hook to press", c.count("#pick .pw [data-c=hook]") == 0)
-    s.save("reel", picked=[2, 0])
-
-    # the carousel's panel
-    press_small(c, tile(cid), 3)
-    c.wait_for("%s === %s && %s" % (OPEN_ID, json.dumps(cid), READY), 10)
-    case("another post clicked: the panel is that post's now, and only its tile is outlined", c.js(WHERE)["picking"] == [cid] and c.text("#pick .ph b") == "Your %s carousel" % SHORT)
-    case("the carousel's line, hers", c.text("#pick .ph p") == CAR_LINE)
-    nums = c.js("Array.from(document.querySelectorAll('#pick .c')).map(function(b){ return [b.querySelector('.n').textContent, b.title, b.classList.contains('on')]; })")
-    case("the slides are numbered 1 to 4, the first in use, no divider", nums == [["1", "Slide 1", True], ["2", "Slide 2", False], ["3", "Slide 3", False], ["4", "Slide 4", False]]
-         and c.count("#pick .sep") == 0, nums)
-    case("on the first slide there is no warning", c.text("#pick .warn") == "" and c.js("getComputedStyle(document.querySelector('#pick .warn')).display") == "none")
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("a carousel's row: Set a reminder to post alone (v36)", row == ["Set a reminder to post"] and c.count("#pick .pwl") == 0, row)
-    case("their own typed caption (an older record's) is nowhere in the panel", OWN not in c.js("%s.innerHTML" % PANEL))
-    c.click("#pick .c", nth=2)
+    # the carousel
+    select(c, cid)
+    open_cover(c, cid)
+    case("the carousel: her line, and its slides", c.text("#xCover p") == CAR_LINE and c.js(PICKS) == ["Carousel/Slide 01 (beach-001).jpg ON"] + ["Carousel/Slide %02d (beach-%03d).jpg" % (n, n) for n in (2, 3, 4)], c.js(PICKS))
+    c.click("#xCover .cv[data-k^='Carousel/Slide 03']")
     said = wait_toast(c, T_CAR)
-    c.wait_for("document.querySelectorAll('#pick .c')[2].classList.contains('on')", 10)
-    case("picking slide 3: her toast, and the pale orange box says it isn't the first slide, in her words",
-         said is True and c.text("#pick .warn") == WARN and c.js("getComputedStyle(document.querySelector('#pick .warn')).backgroundColor") == "rgb(255, 244, 236)"
-         and piece(s, cid)["cover"] == "Carousel/Slide 03 (beach-003).jpg", (said, c.text("#pick .warn")))
-    c.click("#pick .c", nth=0)
-    c.wait_for("document.querySelectorAll('#pick .c')[0].classList.contains('on')", 10)
-    case("back on slide 1 the warning goes", c.text("#pick .warn") == "")
-    s.save("carousel", own="")
-    c.click("#pick .x")
-    open_panel(c, cid)
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return [e.tagName, e.textContent]; })")
-    case("no caption at all: the row is the same, Set a reminder to post alone, no 'No caption yet.' and no 'Write my words' (v36)",
-         row == [["SPAN", "Set a reminder to post"]] and c.count("#pick .pw button[data-c]") == 0, row)
-    s.save("carousel", own=OWN)
+    case("slide 3 tapped: her toast, and it is the carousel's photo", said is True and piece(s, cid)["cover"] == "Carousel/Slide 03 (beach-003).jpg", said)
 
-    # the post itself leaves the line: its panel closes
-    c.click("#greens [data-a='unready'][data-id=%s]" % json.dumps(cid))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 3", 10)
-    case("the open post marked 'Not ready yet': its panel closes with it", c.js("%s.hidden" % PANEL) is True and c.count(".tile.picking") == 0)
+    # v36: no captions. The caption with a tag, quotes and a script in it (an older record's) is nowhere on the page
+    case("an older record's captions never reach the page: nothing ran, nothing was drawn",
+         c.js("window.pwned === undefined") and c.js("document.documentElement.outerHTML.indexOf('MINI SESSIONS')") == -1
+         and OWN not in c.js("document.documentElement.outerHTML") and c.js("document.documentElement.outerHTML.indexOf('/words.html')") == -1)
 
     # a kit that can't be reached: her line, and the page is fine
     away = s.content / (TWIN + " away")
     os.rename(str(s.content / TWIN), str(away))
     try:
-        press_small(c, tile(tid), 0)
-        c.wait_for("%s === %s && !!document.querySelector('#pick .strip .empty') && document.querySelector('#pick .strip .empty').textContent !== 'Finding the photos…'" % (OPEN_ID, json.dumps(tid)), 10)
-        case("a post whose kit can't be reached right now: her line, and no row of buttons", c.text("#pick .strip .empty") == CANT and c.count("#pick .pw > *") == 0, c.text("#pick .strip .empty"))
+        select(c, tid)
+        c.click("#aCover")
+        case("a post whose kit can't be reached right now: her line",
+             chrome_wait(c, "!!document.getElementById('xCover') && document.getElementById('xCover').textContent.indexOf(%s) >= 0" % json.dumps(CANT)), c.text("#xCover"))
     finally:
         os.rename(str(away), str(s.content / TWIN))
-    c.click("#pick .x")
 
     # the keyboard, a phone, and a clean page
     c.js("document.querySelector(%s).focus()" % json.dumps(tile(rid)))
     c.key("Enter")
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid)), 5)
-    case("Enter on a post's tile opens its panel too", c.js(OPEN_ID) == rid)
+    case("Enter on a post's tile selects it too", chrome_wait(c, "%s === %s" % (SEL, json.dumps("q:" + rid))))
     c.phone()
-    c.wait_for(READY, 10)
-    case("at a phone's width the open panel never makes the page scroll sideways", c.js("document.documentElement.scrollWidth <= window.innerWidth"),
+    case("at a phone's width the page never scrolls sideways", chrome_wait(c, "document.documentElement.scrollWidth <= window.innerWidth"),
          c.js("[document.documentElement.scrollWidth, window.innerWidth]"))
     c.desktop()
     errs = [e for e in c.page_errors() if "favicon" not in e]
     case("the page ran clean (no error), asked nothing of the internet, and nothing of theirs ran as code",
          not errs and not c.outside_requests() and c.js("window.pwned === undefined"), (errs, c.outside_requests()))
+
+
+def chrome_wait(c, cond, seconds=10):
+    try:
+        c.wait_for(cond, seconds)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def main():
@@ -613,7 +532,7 @@ def main():
             skip("the page in a browser: the routes did not run to their end")
         else:
             with chrome_drive.Chrome(work=str(work), size=(1280, 1500)) as c:
-                group("the page", check_page, c, s, ids)
+                group("Your grid", check_page, c, s, ids)
     finally:
         s.stop()
         chrome_drive.stop_all()
