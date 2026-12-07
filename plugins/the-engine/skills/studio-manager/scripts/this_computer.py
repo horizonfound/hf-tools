@@ -1280,38 +1280,38 @@ def run_curl(cmd, **kw):
 
 # ---------------------------------------------------------------- video: the Mac's own AVFoundation
 
-# Words a photographer sees on a PC about behind-the-scenes footage (decisions 11 and 26 of the v19 plan; drafts,
-# for Nicole). The reel's video helper (assistant-make-a-reel/scripts/video.py) has no stills and no small copy on a
-# PC yet: Media Foundation's source reader and sink writer are the Windows way, not built until they can be proven
-# on GitHub's Windows machines. So on a PC a video the page can play as it is (H.264, the iPhone's Most Compatible)
-# plays with no strip of stills under it, and Use this moment works on it; anything else can't be played, so it
-# can't give a moment there. Claude's footage look needs stills, so it can't run on a PC at all yet. Every line
-# below says only what is true on a PC today (v19 review, Nov 7: the first drafts promised moments that a PC can't
-# make). Nothing is asked for up front and nothing is installed by us.
-NO_PREVIEW = ("I can't play this video on this PC yet, so it can't give you a clip here. Videos an iPhone records in "
-              "Most Compatible (H.264) play here.")
+# Words a photographer sees on a PC about behind-the-scenes footage (drafts, for Nicole). A PC takes stills from a
+# video and makes the small copy a page plays with one free add-on (imageio-ffmpeg: addons.py, video.can_look()),
+# which the chat offers once and adds only on a yes. Every line below shows only while that add-on isn't there: a
+# video the page can play as it is (H.264, the iPhone's Most Compatible) then plays with no strip of stills under it
+# and gives clips; anything else can't be played, and the Assistant can't look through any of them.
+SET_UP_PC = "One free add-on fixes that. Tell the Assistant: set up my PC."
+NO_PREVIEW = ("I can't play this video on this PC yet, so it can't give you a clip here. " + SET_UP_PC)
 # An iPhone records in its High Efficiency format (HEVC) unless set to Most Compatible.
 HEVC_HELP = ("This video is in the iPhone's High Efficiency format (HEVC), which I can't play on this PC yet, so it "
-             "can't give you a clip here. For your next shoot, set the iPhone to Most Compatible (Settings, Camera, "
-             "Formats) and its videos will play here.")
+             "can't give you a clip here. " + SET_UP_PC)
+# The add-on is there and Windows itself won't let it start (its app control, or a virus checker)
+VIDEO_STOPPED_PC = ("Windows won't let the add-on that reads videos run, so I can't play this one or look through it "
+                    "here. A video saved in H.264 (an iPhone set to Most Compatible) plays without it.")
 # In place of the reel page's "copy this into the chat so I can look through it" line and its Copy button.
 # (Since her v27, Nov 17, the moments are made on the footage editor: Start here and End here on the timeline.)
-NO_LOOK_PC = ("On this PC I can't look through your videos for you yet. Find the moments yourself below: play a "
-              "video or drag along its timeline, then press Start here and End here.")
+NO_LOOK_PC = ("On this PC I can't look through your videos for you yet. " + SET_UP_PC + " Or find the moments yourself "
+              "below: play a video or drag along its timeline, then press Start here and End here.")
 # In place of her line under "Your footage" ("...use the ones your assistant found, or make your own with Start
-# here and End here."): nobody finds moments for them on a PC yet, and the timeline has no pictures along it
+# here and End here."): nobody finds moments for them there yet, and the timeline has no pictures along it
 WATCH_PC_HTML = ("Play your footage, or drag along the timeline to find a moment. Then make your clips with "
                  "<b>Start here</b> and <b>End here</b>, and press <b>Add clip</b>.")
 # In place of her "I haven't looked through your footage yet" box when Make my reel is pressed with no moments
 NOT_LOOKED_PC_HTML = ("Make your clips in step 1: play a video, press <b>Start here</b> and <b>End here</b>, then "
                       "<b>Add clip</b>. Or choose <b>Just photos</b>.")
-# In place of her "Your clips show up here: the moments I find, and the ones you add." (nobody finds moments for
-# them on a PC yet)
+# In place of her "Your clips show up here: the moments I find, and the ones you add."
 MOMENTS_PC = "Your clips show up here: the ones you add with Start here and End here."
 # The chat, asked to name their clips on a PC (footage.py picks needs stills)
-NO_NAMES_PC = "I can't take stills from a video on this PC yet, so I can't see your clips to name them here."
+NO_NAMES_PC = ("I can't take stills from a video on this PC yet, so I can't see your clips to name them here. One free "
+               "add-on fixes that: \"set up my PC\".")
 # What the chat's footage look says on a PC, where it can't take stills
-NO_LOOK_CHAT = "I can't take stills from a video on this PC yet, so I can't look through footage here."
+NO_LOOK_CHAT = ("I can't take stills from a video on this PC yet, so I can't look through footage here. One free add-on "
+                "fixes that: \"set up my PC\".")
 
 # Save my video (Nicole's v27, B-roll): the finished video is made by the Mac's own AVFoundation; nothing on a PC
 # can cut and join video with nothing installed, so the button answers with this and makes nothing. Ours (hers
@@ -1361,6 +1361,28 @@ def mac_javascript(script, args=(), timeout=120, pass_fds=()):
             p.wait()
             raise
         return p.returncode, out, err
+    finally:
+        with _SCRIPTS_LOCK:
+            _SCRIPTS.discard(p)
+
+
+def run_program(cmd, timeout, cwd=None):
+    """Run a program that reads or makes a video (a PC's add-on) and wait for it: (exit code, what it printed, as bytes,
+    its error lines, as text). Nothing is typed to it, no window shows, and on a PC it steps aside for whatever they
+    are doing. A run past `timeout` seconds is stopped and raises subprocess.TimeoutExpired. Known to stop_scripts()."""
+    kw = {"creationflags": 0x08000000 | 0x00004000} if WINDOWS else {}        # CREATE_NO_WINDOW, below-normal priority
+    p = subprocess.Popen([str(c) for c in cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         cwd=cwd, **kw)
+    with _SCRIPTS_LOCK:
+        _SCRIPTS.add(p)
+    try:
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except BaseException:
+            p.kill()
+            p.communicate()
+            raise
+        return p.returncode, out, (err or b"").decode("utf-8", "replace")
     finally:
         with _SCRIPTS_LOCK:
             _SCRIPTS.discard(p)
@@ -1607,6 +1629,10 @@ def main():
         print("  Pillow (pictures on a PC):", PIL.__version__)
     except ImportError:
         print("  Pillow (pictures on a PC): not here")
+    if WINDOWS:
+        import addons
+        for name, what in (("pillow-heif", "iPhone photos on a PC"), ("imageio-ffmpeg", "videos on a PC")):
+            print(f"  {name} ({what}): {addons.version(name) or 'not here'}")
     print("A name made safe:", safe_name('Card 10:30 / "aux". '), "|", safe_name("CON"))
 
 
