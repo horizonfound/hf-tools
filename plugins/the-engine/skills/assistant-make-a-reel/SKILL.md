@@ -1,6 +1,6 @@
 ---
 name: assistant-make-a-reel
-description: The Assistant by Horizon Found, the reel. Turns a photographer's edited, exported photos into a CapCut project cut on the beat of their song, with the photos they chose (or Claude's pick, when they ask for one), ready for them to style and export in CapCut. Use this whenever the person says make a reel, turn these into a reel, reel from the beach shoot, pick my reel photos for a shoot, look through my footage for a shoot, yes to "want a reel?", cut these to a song, or trial reels from this shoot, even if they do not name the Assistant. Also for the talking reel, where they talk to the camera about a shoot (cut my talking reel for a shoot, place the photos in my talking reel, cut my talking reel and place the photos, set up talking reels, make a talking reel).
+description: The Assistant by Horizon Found, the reel. Turns a photographer's edited, exported photos into a CapCut project cut on the beat of their song, with the photos they chose (or Claude's pick, when they ask for one), ready for them to style and export in CapCut. Use this whenever the person says make a reel, turn these into a reel, reel from the beach shoot, pick my reel photos for a shoot, look through my footage for a shoot, fix the timing on my reel, here's what I'd change about the photos in my reel (or my carousel or stories), yes to "want a reel?", cut these to a song, or trial reels from this shoot, even if they do not name the Assistant. Also for the talking reel, where they talk to the camera about a shoot (cut my talking reel for a shoot, place the photos in my talking reel, cut my talking reel and place the photos, set up talking reels, make a talking reel).
 ---
 
 # Make a reel
@@ -23,7 +23,7 @@ When they ask what something on the reel page does or says (the song step, Remov
 4. **CapCut can stay open** (on a Mac). If it is open, the script writes only the new project's folder and CapCut adds it to its projects by itself; if it is closed, the project is added to CapCut's list for next time. Never ask them to quit CapCut unless the new project doesn't show up. **On a PC, a reel made while CapCut is open waits** to be added to CapCut's list. If the output ends with "NOTE: once CapCut is closed, `capcut.py open` adds the waiting reel...", ask them to close CapCut, then run `python3 <reel scripts>/capcut.py open`, which adds the reel to CapCut's list and starts CapCut. (The same line can appear on either computer when CapCut's list couldn't be saved; the answer is the same.) `python3 <reel scripts>/capcut.py open` also just starts CapCut, on either computer, whenever they want it open.
 5. **One look at the sheet, not photo by photo.** The contact sheet is how you see the shoot and the strip is how you check the order. Open a single photo larger only to settle a close call, and never more than a handful.
 6. **Nothing posts, nothing sends.**
-7. **A clip is never left out; a photo only when the song is too short**: then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
+7. **A clip is never left out; a photo only when the song is too short:** then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
 
 ## A talking reel is its own thing
 
@@ -76,7 +76,7 @@ When they paste "Edit my reel for <shoot>" (with or without a reel's name and ",
 
 ## Fix the timing: "Fix the timing on my reel for <shoot>[, <reel>][, and follow my note]"
 
-When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel": `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel [--reel "<name>"]`, and do what it prints.
+When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel" (or about my carousel or stories): `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel|carousel|stories [--reel "<name>"]`, and do what it prints.
 
 ## Step 3: the song (on the page)
 
@@ -100,7 +100,7 @@ The page has neither, and you don't offer them. The words on the first photo are
 
 ## Step 6: make it
 
-**They press Make my reel on the page.** The page makes it there and then (a few seconds), shows "It's in CapCut: <project>" with an **Open CapCut** button, the plan in a line, and anything to know (a wide photo, a short song). The reel is named after the kit's folder ("2026-06-24 Beach reel"); a second one is "... reel 2". Nothing waits on you.
+**They press Make my reel on the page.** The page makes it there and then (a few seconds), shows "It's in CapCut: <project>" with an **Open CapCut** button, the plan in a line, and anything to know (a wide photo, a short song). The reel is named for the shoot and the reel ("Beach · Reel 1"); a second one is "... (2)". Nothing waits on you.
 
 **Making it from the chat**, only for what the page can't do (a song from CapCut's music, words on the first photo, a trial reel) or when the page says "Ask the Assistant to make the reel instead" or can't reach its server:
 
@@ -119,7 +119,7 @@ How the timing works, if they ask: `${CLAUDE_SKILL_DIR}/song-and-vibe.md`, "Step
 
 ## Step 7: after it's made
 
-The page has already told them it's in CapCut and given them the Open CapCut button, so don't say it again. When they next come back to the chat (or when you made it from the chat), check with `reel_page.py show "<kit>"` (its "Reels made" line; for a B-roll video saved on the page, its "Videos saved from the page" line) and record it once: `python3 <assistant scripts>/home.py did reel --note "made the beach reel"`. If you made it from the chat, two lines in their words: "It's in CapCut: 2026-06-24 Beach reel, 10 photos, 12.4 seconds, cut on the beat of Golden Hour. Open it, add your look, and export." and, if the script named wide photos, "Photo 4 is wide, so it's zoomed to fill the screen; slide it in CapCut if anything important is cut off." (With clips the script counts by place in the reel, clips included: "The 5th one in the reel is wide...".) A reel already in CapCut is never changed: a new order or a new vibe always makes a new project beside it.
+The page has already told them it's in CapCut and given them the Open CapCut button, so don't say it again. When they next come back to the chat (or when you made it from the chat), check with `reel_page.py show "<kit>"` (its "Reels made" line; for a B-roll video saved on the page, its "Videos saved from the page" line) and record it once: `python3 <assistant scripts>/home.py did reel --note "made the beach reel"`. If you made it from the chat, two lines in their words: "It's in CapCut: Beach · Reel 1, 10 photos, 12.4 seconds, cut on the beat of Golden Hour. Open it, add your look, and export." and, if the script named wide photos, "Photo 4 is wide, so it's zoomed to fill the screen; slide it in CapCut if anything important is cut off." (With clips the script counts by place in the reel, clips included: "The 5th one in the reel is wide...".) A reel already in CapCut is never changed: a new order or a new vibe always makes a new project beside it.
 
 ## Untested, honestly
 

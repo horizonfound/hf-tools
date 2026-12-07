@@ -314,12 +314,10 @@ def run_page(c, s):
     code, out = run(s, "kit.py", "picks", kit, "--reel", "3+,1,2-")
     c.js("window.Reel.followNow()")
     c.wait_for("document.getElementById('claudeWords').textContent !== %s" % json.dumps(NOT_PICKED), 10)
-    case("the Assistant's pick arrives: her line gives way to what Let the Assistant choose does, and their own (empty) order stays on the screen",
-         code == 0 and c.text("#claudeWords") == rp.WORDS["claude_words"] and c.count("#reel .tile") == 0
-         and c.js("document.getElementById('useMine').classList.contains('on')"), (out, c.text("#claudeWords")))
-    c.click("#useClaude")
-    c.wait_for("document.querySelectorAll('#reel .tile').length === 3", 5)
-    case("...and pressing Let the Assistant choose shows the pick", c.js("Array.from(document.querySelectorAll('#reel .tile')).map(function(x){ return +x.dataset.n; })") == [3, 1, 2])
+    c.wait_for("document.querySelectorAll('#reel .tile').length === 3", 10)
+    case("the Assistant's pick arrives (v39, round 29): the reel goes on Let the Assistant choose by itself and shows it",
+         code == 0 and c.text("#claudeWords") == rp.WORDS["claude_words"] and c.js("document.getElementById('useClaude').classList.contains('on')")
+         and c.js("Array.from(document.querySelectorAll('#reel .tile')).map(function(x){ return +x.dataset.n; })") == [3, 1, 2], (out, c.text("#claudeWords")))
     # a note written in another window shows when the box is not under their hand
     chrome_drive.wait_until(lambda: (reel_rec(s, kit)["saved"].get("mine") is False), 8, what="the choice saved")
     save(s, kit, {"photo_ask": "from the other window"}, page="otherpage1")

@@ -467,7 +467,7 @@ def words():
     check("the reel skill no longer says no half-beat cuts ever", "No half-beat cuts" not in sk)
     core = read("studio-manager", "SKILL.md")
     check("the reel skill and the core both say what to do with \"Fix the timing on my reel\", and for which reel",
-          'timing_fix.py hear "<kit>" [--reel "<name>"]' in sk and 'timing_fix.py hear "<kit>" [--reel "<name>"]' in core)
+          all(re.search(r'timing_fix\.py hear "<(kit|shoot)>" \[--reel "', t) for t in (sk, core)))
     src = (REEL / "timing_fix.py").read_text(encoding="utf-8")
     check("timing_fix.py never reaches for a bare ffmpeg", '["ffmpeg"' not in src and "_ffmpegs()" in src)
 
