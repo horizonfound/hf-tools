@@ -94,8 +94,8 @@ def main():
         # (Dec 1) a sixth, mac-page-v35, for the pages of her v35
         # (Dec 1, evening) mac-two: the second half of the mac job, so a slow Mac still finishes inside an hour
         # version 13 (Dec 2) a seventh page job, mac-page-v36, for the pages of her v36
-        check("it has its twelve jobs: windows, windows-page, mac, mac-two, mac-talking, and the seven page jobs on the Mac",
-              sorted(jobs) == ["mac", "mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-vault", "mac-talking", "mac-two", "windows", "windows-page"], sorted(jobs))
+        check("it has its thirteen jobs: windows, windows-addons, windows-page, mac, mac-two, mac-talking, and the seven page jobs on the Mac",
+              sorted(jobs) == ["mac", "mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-vault", "mac-talking", "mac-two", "windows", "windows-addons", "windows-page"], sorted(jobs))
         check("every page job on the Mac may fail without failing the check, and has a time limit of its own",
               all(isinstance(jobs.get(j), dict) and jobs[j].get("continue-on-error") is True and isinstance(jobs[j].get("timeout-minutes"), int)
                   for j in ("mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-vault")))

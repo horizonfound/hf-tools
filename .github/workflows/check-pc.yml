@@ -748,8 +748,8 @@ jobs:
       - name: What is missing, before
         shell: bash
         run: code=0; python "$ADDONS" check || code=$?; test $code = 3
-      - name: The add-ons, really added with addons.py (Pillow, pillow-heif, imageio-ffmpeg)
-        id: add
+      - id: add
+        name: The add-ons, really added with addons.py (Pillow, pillow-heif, imageio-ffmpeg)
         run: python ${{ env.ADDONS }} add basics
       - name: Nothing is missing after it, and a second add changes nothing
         shell: bash
