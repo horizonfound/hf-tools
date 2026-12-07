@@ -384,6 +384,7 @@ def run_page(c, s):
          rec()["cut"] == [[0, 1], [4, 4]] and len(e) == 1 and (e[0]["w"], e[0]["side"]) == (3, "b") and abs(e[0]["t"] - (1.05 + out_s)) < 0.02
          and toast() == W["edge_more"].replace("{s}", "%.2f" % (e[0]["t"] - 1.05)), (rec()["cut"], e, toast()))
     c.wait_for("document.querySelectorAll('#tlClips .tl-clip').length === 2", 10)
+    time.sleep(0.5)                                        # what came after is still gliding over (her mock-up's 0.28 s)
     ps = s.state(KIT)["pieces"]
     p1 = ps[1]
     r = c.rect('#tlClips .tl-clip[data-w="%d"] .tl-clip-h.r' % p1["words"][0])
