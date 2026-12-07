@@ -82,6 +82,7 @@ function showVideos(){
            {video: rec.video, n: rec.words.length, dur: T.secs((rec.info || {}).dur || 0), after: T.secs(T.total())});
   else if (troubled) { s.textContent = troubled; s.classList.add('bad'); }
   else s.textContent = '';
+  var ps = $('pcSetup'); if (ps) ps.hidden = s.textContent !== W.job_pc_addons;       // a PC: the words to say, with Copy
 }
 
 function showMode(){
@@ -171,6 +172,7 @@ $('startBtn').addEventListener('click', function(){
     return T.poll(true);
   }, function(){ pressed = false; T.toast(W.cant_reach); showVideos(); });
 });
+if ($('copySetup')) $('copySetup').addEventListener('click', function(){ T.copy($('pcSetup').querySelector('b').textContent); });
 T.step1 = {show: showVideos, chosen: function(){ return chosen; }};
 // v37: a library photo dropped onto a sentence of the script goes with that sentence's kept words
 (function(){

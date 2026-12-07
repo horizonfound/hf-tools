@@ -6781,8 +6781,8 @@ def talk_card(w, kit_name, use=""):
     """The chooser's Talking to camera card (her v27 reel-maker.html: <a class="kind" id="kTalk">; her v23 had it as
     step 1's third card): a plain link to the talking reel's page for the same shoot, written here on the server
     so it works before any script runs. It is a link and nothing more: it saves nothing and leaves this page's
-    record as it was. A PC gets the same card: the talking page opens there and says in its own words what a PC
-    can't do yet (this_computer.NO_TALKING_PC)."""
+    record as it was. A PC gets the same card: the talking page opens there and says in its own words when a free
+    add-on is needed first (this_computer.TALKING_SETUP_PC)."""
     e = html.escape
     href = "/talking.html?kit=" + quote(kit_name) + ("&use=" + quote(use, safe="") if use else "")   # v36 section 12: a vault clip as the talking video
     return ("<a class='kind' id='kTalk' href='" + e(href, quote=True) + "'><b>"

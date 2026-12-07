@@ -914,6 +914,11 @@ def _ffmpeg():
     return addons.ffmpeg_exe()
 
 
+def stopped_by_windows():
+    """True when Windows itself (its app control, a virus checker) wouldn't let the PC's video program start just now."""
+    return time.time() - _STOPPED[0] < FF_STOPPED_FOR
+
+
 def can_look():
     """True when this computer can take stills from a video and make its small copy: a Mac, or a PC with its add-on.
     Asked afresh each time (an add-on can arrive while a page is open); quick."""
@@ -1013,7 +1018,7 @@ def _av_now(args, timeout, fds):
 
 def _pc_gap(f):
     """What a PC says in place of a still or a player (decision 11: HEVC gets its own words)."""
-    if time.time() - _STOPPED[0] < FF_STOPPED_FOR:
+    if stopped_by_windows():
         return {"ok": False, "state": "pc", "words": this_computer.VIDEO_STOPPED_PC}
     if f and f.get("codec") in HEVC and this_computer.WINDOWS:
         return {"ok": False, "state": "hevc_pc", "words": this_computer.HEVC_HELP}

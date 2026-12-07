@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Talking reels on a PC (and on a Mac told to answer as one): turning talking into words is a named gap there,
-so Edit my video answers with the PC line at once and makes nothing.
+"""Talking reels on a PC whose add-ons aren't there (and on a Mac pretending to be one): Edit my video says what is
+needed and what to say in the chat, at once, and makes nothing; setup only ever says what is missing; and how the PC's
+own transcriber cuts a talk up and reads what the speech program answers, with a pretend program.
 
     python3 tests/pc_talking.py
 
-On a Mac this sets ASSISTANT_NO_AVFOUNDATION=1 (video.py's switch), so the Mac answers the way a PC does. No clip
-is made on either computer: the one video is the tiny tests/fixtures/loud-tone-3s.mp4, copied into a pretend
+Everywhere this is a pretend PC (STUDIO_ADDONS_FOR_TESTS), so nothing is ever installed or downloaded; on a Mac also
+ASSISTANT_NO_AVFOUNDATION=1 (video.py's switch). No clip is made on either computer: the one video is the tiny tests/fixtures/loud-tone-3s.mp4, copied into a pretend
 shoot's Talking folder and only ever read by its header. STUDIO_HOME is a scratch folder; the real app is never
 built or started (TALKING_NO_REAL=1). Starts no server.
 
@@ -41,6 +42,9 @@ os.environ["STUDIO_HOME"] = str(STUDIO)
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["ASSISTANT_NO_AVFOUNDATION"] = "1"
 os.environ["TALKING_NO_REAL"] = "1"
+PC = TMP / "pretend-pc.json"
+PC.write_text(json.dumps({"windows": True, "have": {"pillow": "13.0.0"}}), encoding="utf-8")
+os.environ["STUDIO_ADDONS_FOR_TESTS"] = str(PC)
 for k in ("TALKING_TRANSCRIBER", "TALKING_PRETEND"):
     os.environ.pop(k, None)
 
@@ -86,7 +90,13 @@ try:
 
     check("this computer answers as a PC", T.as_pc())
     tr = T.pick(TR.TALK_HOME)
-    check("picked by itself, the transcriber is nobody, and its reason is \"pc\"", tr.name == "none" and tr.why() == "pc", (tr.name,))
+    check("picked by itself, the transcriber is the PC's own, and what stops it is the add-ons", tr.name == "pc-speech" and tr.cant_start() == "pc_addons"
+          and tr.needs_setup(), (tr.name, tr.cant_start()))
+    try:
+        tr.setup(time.time() + 5, None)
+        check("its setup adds nothing: it only says the add-ons are missing", False)
+    except T.TalkProblem as e:
+        check("its setup adds nothing: it only says the add-ons are missing", e.state == "pc_addons" and not TR.TALK_HOME.exists(), e.state)
     check("the Mac's own Speech Recognition says it is not available here", T.MacSpeech(TR.TALK_HOME).available() is False)
     os.environ["TALKING_TRANSCRIBER"] = "mac-speech"
     try:
@@ -100,15 +110,20 @@ try:
     t0 = time.time()
     code, ans = TR.start(KIT, "talk.mp4")
     took = time.time() - t0
-    check("Edit my video answers the PC line at once", ans == {"ok": False, "why": "pc", "words": this_computer.NO_TALKING_PC} and took < 2, (code, ans, took))
-    check("the PC line is the plan's, and says what does work here",
-          this_computer.NO_TALKING_PC == "Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. "
-                                         "Your photo reel, carousel and stories all work here.")
+    check("Edit my video says at once what is needed and what to say in the chat",
+          ans == {"ok": False, "why": "pc_addons", "words": this_computer.TALKING_SETUP_PC} and took < 2, (code, ans, took))
+    check("...in plain words: free, how big, once, and the very words to say",
+          all(x in this_computer.TALKING_SETUP_PC for x in ("free", "about 500 MB", "just once", "Tell the Assistant: set up talking reels.")))
     time.sleep(0.5)
     check("...and makes nothing: no record, no job, no small copy, no scratch", tree(KIT) == before_kit and tree(STUDIO) == before_studio
           and not TR.job_running(KIT), (tree(KIT), tree(STUDIO)))
     code, ans = TR.start(KIT, "not-there.mp4")
-    check("the PC line comes before anything else is looked at", ans.get("why") == "pc")
+    check("that comes before anything else is looked at", ans.get("why") == "pc_addons")
+    PC.write_text(json.dumps({"windows": True, "bits": 32}), encoding="utf-8")
+    code, ans = TR.start(KIT, "talk.mp4")
+    check("a 32-bit PC: said plainly, with what does work there", ans == {"ok": False, "why": "pc", "words": this_computer.NO_TALKING_PC}
+          and "Your photo reel, carousel and stories all work here." in this_computer.NO_TALKING_PC, ans)
+    PC.write_text(json.dumps({"windows": True, "have": {"pillow": "13.0.0"}}), encoding="utf-8")
 
     st = TR.state_for_page(KIT)
     check("the page's state still opens: the video is listed, nothing is working, no script",
@@ -117,10 +132,11 @@ try:
 
     env = dict(os.environ)
     r = subprocess.run([sys.executable, str(SCRIPTS / "talking_rec.py"), "setup", "--check"], capture_output=True, text=True, encoding="utf-8", env=env)
-    check("setup --check says it is not possible here, with the PC line, and no Python error",
-          r.returncode == 1 and this_computer.NO_TALKING_PC in r.stdout and "Traceback" not in r.stdout + r.stderr, r.stdout + r.stderr)
+    check("setup --check says what is missing and the question to ask, adds nothing, and no Python error",
+          r.returncode == 3 and "MISSING for talking" in r.stdout and "ASK (once, in the chat" in r.stdout and "Traceback" not in r.stdout + r.stderr, r.stdout + r.stderr)
     r = subprocess.run([sys.executable, str(SCRIPTS / "talking_rec.py"), "setup"], capture_output=True, text=True, encoding="utf-8", env=env)
-    check("setup itself says the same and sets nothing up", r.returncode == 1 and this_computer.NO_TALKING_PC in r.stdout and not TR.TALK_HOME.exists(), r.stdout + r.stderr)
+    check("setup itself says the same and adds nothing", r.returncode == 3 and "MISSING for talking" in r.stdout and not TR.TALK_HOME.exists()
+          and not (STUDIO / "addons.lock").exists(), r.stdout + r.stderr)
     r = subprocess.run([sys.executable, str(SCRIPTS / "talking_rec.py"), "status", SHOOT], capture_output=True, text=True, encoding="utf-8", env=env)
     check("the chat's status command still works here", r.returncode == 0 and "talk.mp4" in r.stdout, r.stdout + r.stderr)
 
@@ -165,13 +181,104 @@ try:
           and pw["add_photos_cant"] == tp.WORDS["add_photos_cant"] == "Could not open the folder. Is the photo drive plugged in?"
           and pw["add_photos"] == "+ Add more photos", pc_lines)
 
-    if not this_computer.MAC:
-        got = sound.speech_wav(str(KIT / "Talking" / "talk.mp4"), TMP / "speech.wav")
-        check("off a Mac the talking's sound file is not made, in plain words", got[0] is None and not (TMP / "speech.wav").exists() and "Mac" in got[1], got)
-        check("a job started by hand on a PC stops with the PC line too",
-              TR.line_for(T.Nobody(TR.TALK_HOME).why()) == this_computer.NO_TALKING_PC)
-    else:
-        print("SKIP  off a Mac the talking's sound file is not made   [this is a Mac: afconvert is here; GitHub's Windows machine runs it]")
+    got = sound.speech_wav(str(KIT / "Talking" / "talk.mp4"), TMP / "speech.wav")
+    check("without the add-on the talking's sound file is not made, and the page's line is the same one",
+          got == (None, sound.NEEDS_ADDON) and not (TMP / "speech.wav").exists() and TR.line_for(TR.sound_code(got[1])) == this_computer.TALKING_SETUP_PC, got)
+    check("each thing a small copy can say on a PC has its line: no add-on, and Windows not letting it run",
+          TR.copy_code({"state": "pc", "words": this_computer.NO_PREVIEW}) == "pc_addons" and TR.copy_code({"state": "hevc_pc", "words": this_computer.HEVC_HELP}) == "pc_addons"
+          and TR.copy_code({"state": "pc", "words": this_computer.VIDEO_STOPPED_PC}) == "pc_blocked" and TR.copy_code({"state": "failed", "detail": "it took too long"}) == "too_long"
+          and TR.sound_code(sound.ADDON_STOPPED) == "pc_blocked" and TR.sound_code(sound._NO_SOUND) == "no_talking")
+
+    # ---- the PC's own transcriber, with a pretend speech program
+    check("a short talk is one piece", T.pc_pieces(9.0, [], None) == [(0.0, 9.0)])
+    got = T.pc_pieces(40.0, [(9.0, 9.4), (11.0, 12.0), (24.0, 24.2)], lambda a, b: a + 1)
+    check("a longer one is cut in the middle of its longest pause, and at its softest moment where there is no pause",
+          got == [(0.0, 11.5), (11.5, 24.1), (24.1, 32.6), (32.6, 40.0)] or all(b - a <= T.PC_PIECE for a, b in got) and got[0] == (0.0, 11.5) and abs(got[1][1] - 24.1) < 0.01, got)
+    got = T.pc_pieces(60.0, [(10.0, 50.0)], lambda a, b: a)
+    check("a piece that is all pause is left out", all(not (a >= 10.0 and b <= 50.0) for a, b in got) and got[0][0] == 0.0 and got[-1][1] == 60.0, got)
+    ws = T.pc_words([" O", "kay", ",", " so", " ", "20", "25", " I", "'", "m", "<unk>", "."], [0.5, 0.6, 0.7, 1.0, 1.2, 1.3, 1.4, 2.0, 2.0, 2.1, 2.1, 2.2], [0.0] * 12, 10.0)
+    check("the program's pieces of words become words, marks with the word before them", [w[0] for w in ws] == ["Okay,", "so", "2025", "I'm."]
+          and [round(w[1], 2) for w in ws] == [10.5, 11.0, 11.3, 12.0], ws)
+    st = T.pc_settle([["one", 1.2, 1.2, 1.0], ["two", 1.5, 1.6, 1.0], ["three", 3.3, 3.4, 1.0]], [(0.0, 0.9), (1.6, 3.0)], 4.0)
+    check("a word after a pause starts where the pause ends, one before it ends where it begins, and none runs over the next",
+          st[0]["start"] == 0.9 and abs(st[1]["end"] - 1.6) < 0.01 and st[2]["start"] == 3.0 and all(a["end"] <= b["start"] + 1e-9 for a, b in zip(st, st[1:])), st)
+
+    def sent(*rows):
+        return [w["w"] for w in T.pc_sentences([{"w": w, "start": a, "end": b} for w, a, b in rows])]
+    check("a comma with a real pause after it becomes the end of a sentence; a short pause, an um or a word that runs on doesn't",
+          sent(("test,", 0, 1), ("let", 1.7, 2), ("over,", 2, 2.5), ("hi,", 2.7, 3)) == ["test.", "Let", "over,", "hi,"]
+          and sent(("um,", 0, 1), ("the", 2, 3)) == ["um,", "the"] and sent(("and,", 0, 1), ("then", 2, 3)) == ["and,", "then"]
+          and sent(("beach", 0, 1), ("But", 2, 3)) == ["beach.", "But"] and sent(("beach", 0, 1), ("I'm", 2, 3)) == ["beach", "I'm"]
+          and sent(("done.", 0, 1), ("next", 3, 4)) == ["done.", "next"])
+    check("a word is never changed by it, only its mark and a first letter", [x.lower().strip(",.") for x in sent(("test,", 0, 1), ("let", 1.7, 2))] == ["test", "let"])
+
+    model = TR.TALK_HOME / "parakeet-unified-en"
+    model.mkdir(parents=True)
+    for n in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+        (model / n).write_bytes(b"x")
+    prog, seen = TMP / ("speech.exe" if os.name == "nt" else "speech"), []
+    prog.write_bytes(b"x")
+    PC.write_text(json.dumps({"windows": True, "speech": str(prog), "ffmpeg": str(prog)}), encoding="utf-8")
+    real_run, real_free = this_computer.run_program, this_computer.memory_free
+    this_computer.memory_free = lambda: None
+    say_how = {"mode": "ok"}
+
+    def pretend_run(cmd, timeout, cwd=None):
+        wavs = [c for c in cmd[1:] if not c.startswith("--")]
+        seen.append((wavs, [c for c in cmd[1:] if c.startswith("--")], cwd, [(Path(cwd) / w).is_file() for w in wavs]))
+        m = say_how["mode"]
+        if m == "slow":
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if m in (4551, 225, 5):
+            e = OSError("no")
+            e.winerror = m
+            raise e
+        if m == "missing":
+            raise FileNotFoundError("gone")
+        out = "".join('{"lang": "", "tokens": [" word"], "timestamps": [1.0], "ys_log_probs": [-0.1]}\n' for _ in wavs)
+        return {"ok": (0, out.encode(), ""), "alloc": (3, b"", "std::bad_alloc"), "crash": (3221225477, b"", "boom"),
+                "refused": (0xC0E90002, b"", ""), "short": (0, b"", "")}[m]
+    this_computer.run_program = pretend_run
+    import wave
+    job = TR.TALK_HOME / "work" / "0123456789ab"
+    job.mkdir(parents=True)
+    with wave.open(str(job / "sound.wav"), "wb") as f:
+        f.setnchannels(1), f.setsampwidth(2), f.setframerate(16000)
+        f.writeframes((b"\x10\x27\xf0\xd8" * 8) * 1000 * 70)
+    try:
+        tr = T.pick(TR.TALK_HOME)
+        check("with the add-ons there nothing stops it", tr.cant_start() == "" and not tr.needs_setup(), tr.cant_start())
+        this_computer.memory_free = lambda: 900_000_000
+        check("a PC low on memory says so before anything starts", tr.cant_start() == "pc_memory" and "memory" in TR.line_for("pc_memory"))
+        this_computer.memory_free = lambda: None
+        got = tr.run(job / "sound.wav", "en-US", time.time() + 60)
+        n = sum(len(s[0]) for s in seen)
+        check("never more than two short pieces are handed over at once (a whole talk at once takes 15 GB)", n >= 5 and all(1 <= len(s[0]) <= 2 for s in seen), [s[0] for s in seen])
+        check("every piece is there when it is asked for, under a plain short name, from inside the Assistant's own folder",
+              all(all(s[3]) and Path(s[2]) == TR.TALK_HOME and all(w.isascii() and "\\" not in w and not os.path.isabs(w) for w in s[0]) for s in seen)
+              and all(a.split("=", 1)[-1].isascii() and not os.path.isabs(a.split("=", 1)[-1]) for s in seen for a in s[1]), seen[:1])
+        check("and each is cleared once it is read; the words are in order, on this computer", sorted(p.name for p in job.iterdir()) == ["sound.wav"]
+              and len(got["words"]) == n and got["how"] == "pc-speech" and got["ondevice"] is True
+              and all(a["start"] < b["start"] for a, b in zip(got["words"], got["words"][1:])), got)
+        for mode, want in (("slow", "too_long"), (4551, "pc_blocked"), (225, "pc_blocked"), ("refused", "pc_blocked"), ("missing", "failed"),
+                           ("alloc", "pc_memory"), ("crash", "failed"), ("short", "failed")):
+            say_how["mode"] = mode
+            try:
+                tr.run(job / "sound.wav", "en-US", time.time() + 60)
+                check(f"the speech program, {mode}: {want}", False)
+            except T.TalkProblem as e:
+                check(f"the speech program, {mode}: {want}, and a plain line for it", e.state == want and len(TR.line_for(want)) > 30, (e.state, e.detail))
+        os.environ["STUDIO_ADDONS_FOR_TESTS"] = ""
+        try:
+            tr.run(job / "sound.wav", "en-US", time.time() + 60)
+            check("a test that forgets its pretend PC can never start the real one", False)
+        except RuntimeError as e:
+            check("a test that forgets its pretend PC can never start the real one", "TALKING_NO_REAL" in str(e))
+        except T.TalkProblem as e:
+            check("a test that forgets its pretend PC can never start the real one", False, e.state)
+    finally:
+        os.environ["STUDIO_ADDONS_FOR_TESTS"] = str(PC)
+        this_computer.run_program, this_computer.memory_free = real_run, real_free
     check("the real Assistant folder on this computer was not touched", real_listing() == REAL_BEFORE)
 except Exception as e:  # noqa: BLE001
     import traceback

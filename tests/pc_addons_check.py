@@ -220,6 +220,11 @@ def a_model():
     pc = Pc("full", **dict(base, archive=str(arc), model=good, room=10 ** 18))
     code, out = pc.run("add", "talking")
     check("a disk too full for it: said before anything is downloaded", code == 1 and "too full" in out and not list((pc.home / "talking" / "get").iterdir()), (code, out))
+    stop = {"have": dict(ALL), "pip": {addons.SPEECH[0]: "[WinError 4551] An Application Control policy has blocked this file"}}
+    pc = Pc("no speech program", **dict(base, **stop, speech="", archive=str(arc), model=good))
+    code, out = pc.run("add", "talking")
+    check("a speech program that couldn't be added: its model (500 MB, no use without it) isn't downloaded either",
+          code == 1 and out.count("COULDN'T ADD") == 2 and "Windows stopped it" in out and not (pc.home / "talking").exists(), (code, out))
 
 
 def a_words():

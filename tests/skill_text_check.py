@@ -886,7 +886,7 @@ def check_talking():
         case(f'exactly one row answers the page\'s line "{said}"', len(hit) == 1, len(hit))
         if hit:
             named = re.findall(r"`([^`]+\.md)`", hit[0].split(" | ", 1)[1])
-            case("... and it sends Claude to parts/talking-reel.md and nowhere else (on a PC, to its PC file instead)", named == ["parts/talking-reel.md", "parts/on-a-pc/talking-reel.md"], named)
+            case("... and it sends Claude to parts/talking-reel.md and nowhere else (on a PC, to its PC file as well)", named == ["parts/talking-reel.md", "parts/on-a-pc/talking-reel.md"], named)
         case(f'the part names the line "{said}"', ('"' + said + '"') in part)
     hit = [r for r in rows if '"set up talking reels"' in r.split(" | ")[0]]
     case('the line the page tells them to say when the Mac needs setting up ("set up talking reels") has its row too',
@@ -1034,7 +1034,7 @@ def check_talking():
          re.findall(r".{20}nothing leaves.{20}", flat))
     case("the replace-my-cuts question never uses \"mine\" for two people: [Keep my cuts], not [Keep mine]", "[Keep my cuts] [Replace them]" in flat and "[Keep mine]" not in flat)
     case("the part goes by the line, not the exit number, and names setup's and open's own exits as the scripts give them",
-         "Go by the line, not the exit number" in flat and "`setup` has exits of its own: 3 with its STOP" in flat and "1 with \"Not possible here\" on a PC" in flat
+         "Go by the line, not the exit number" in flat and "`setup` has exits of its own: 3 with its STOP" in flat and "1 with \"Not possible here\"" in flat
          and "it also answers 1 with a STOP when the shoot isn't in Your Content" in flat and "never read that 1 as \"more than one shoot\"" in flat
          and re.search(r"being turned into a script right now.*?return 3", src, re.S) and re.search(r"Not possible here.*?\n\s+return 1", src)
          and "Exit 1: the words fit more than one shoot" not in flat)
@@ -1058,18 +1058,28 @@ def check_talking():
          ('"' + reel_page.KIND_WORDS["kind_talk_b"] + '"') in arr and ('"' + reel_page.KIND_WORDS["kind_talk_s"] + '"') in arr
          and "is a link, not a choice" in arr and "changes nothing on the reel page" in arr and "`parts/talking-reel.md`" in arr)
 
-    # the PC: a named gap, in the same words everywhere
+    # the PC: they work there with one add-on, asked for once; off both "can't" lists
     pc = read(SM / "parts" / "on-a-pc.md")
     pcflat = re.sub(r"\s+", " ", pc)
     guide = read(ROOT / "docs" / "SETUP-GUIDE-PC.md")
-    case("the PC line is this_computer's own, in the PC part and in the talking part", this_computer.NO_TALKING_PC in pcflat and this_computer.NO_TALKING_PC in flat)
+    pctalk = read(SM / "parts" / "on-a-pc" / "talking-reel.md")
+    pctflat = re.sub(r"\s+", " ", pctalk)
+    case("on a PC, the talking part's own file: the page's line whole, the question only through addons.py, adding only on their yes, in the background",
+         this_computer.TALKING_SETUP_PC in pctflat and "addons.py\" check talking" in pctflat and "addons.py\" add talking" in pctflat
+         and pctflat.index("check talking") < pctflat.index("On yes") < pctflat.index("add talking") and "[Yes, add it (recommended)] [Not now]" in pctflat
+         and "Never run anything until they have said yes" in pctflat and "pip install" not in pctflat)
+    case("... Windows' own protection is never to be switched off for it, and `setup` there never adds anything",
+         "never suggest switching off anything of Windows' own protection" in pctflat and "they never add anything" in pctflat)
+    case("... each line the page can stop with on a PC is answered there, and nothing anywhere still says talking reels aren't on a PC",
+         all(x in pctflat for x in (this_computer.TALKING_STOPPED_PC[:27], this_computer.TALKING_MEMORY_PC[:36], "That took too long"))
+         and not [p.name for p in list((SM / "parts").rglob("*.md")) + [SM / "SKILL.md", ROOT / "docs" / "SETUP-GUIDE-PC.md"]
+                  if re.search(r"(?i)talking reels aren.t on a PC", read(p))])
     cant = pc[pc.index('## "What can\'t you do on a PC?"'):pc.index("## Your grid and posting-day reminders")]
-    case("\"What can't you do on a PC?\" lists talking reels, with the page's PC line whole (plan 2b.5)",
-         ("\n> - Talking reels. " + this_computer.NO_TALKING_PC + "\n") in cant + "\n", [ln for ln in cant.splitlines() if "Talking reels" in ln])
+    case("\"What can't you do on a PC?\" no longer lists talking reels, and says they work with an add-on",
+         "\n> - Talking reels" not in cant and "Talking reels work too, with an add-on of their own (`parts/on-a-pc/talking-reel.md`)" in cant)
     not_yet = guide[guide.index("### Not on a PC yet"):]
     not_yet = not_yet[:not_yet.index("\n> ")]
-    case("the PC guide's \"Not on a PC yet\" lists talking reels, marked as wording still theirs", ("- **Talking reels.** " + this_computer.NO_TALKING_PC + " **[") in not_yet
-         and "wording is Dustin and Nicole's" in not_yet.split("**Talking reels.**")[1])
+    case("the PC guide's \"Not on a PC yet\" no longer lists talking reels", "Talking reels" not in not_yet)
     said = re.findall(r"(?m)^> - ([^.]+)\.", cant)
     listed = re.findall(r"(?m)^- \*\*([^*]+?)\.?\*\*", not_yet)
     case("the two lists name the same gaps, in the same order", [re.sub(r"\W+", " ", x).lower().strip()[:18] for x in said] == [re.sub(r"\W+", " ", x).lower().strip()[:18] for x in listed], (said, listed))
@@ -1656,7 +1666,7 @@ def check_instructions_v27_lane_a():
     cannot = raw.split('## "What can\'t you do on a PC?"')[1].split("\n## ")[0]
     listed = [ln for ln in cannot.splitlines() if ln.startswith("> - ")]
     case("what works with the add-ons is off both \"can't\" lists (iPhone photos and videos, looking through footage, naming clips)",
-         len(listed) == 4 and not any(x in " ".join(listed) for x in ("HEIC", "High Efficiency", "Looking through", "naming the clips"))
+         len(listed) == 3 and not any(x in " ".join(listed) for x in ("HEIC", "High Efficiency", "Looking through", "naming the clips"))
          and not any(x in read(ROOT / "docs" / "SETUP-GUIDE-PC.md").split("### Not on a PC yet")[1].split("\n> ")[0] for x in ("HEIC", "High Efficiency", "Looking through")), listed)
     case("the PC part's \"What can't you do on a PC?\" box and the PC guide's list both name it, in this_computer's words", ("> - Saving a B-roll reel as a finished video. " + this_computer.NO_VIDEO_PC) in read(SM / "parts" / "on-a-pc.md")
          and ("- **Saving a B-roll reel as a finished video.** " + this_computer.NO_VIDEO_PC) in read(ROOT / "docs" / "SETUP-GUIDE-PC.md"))

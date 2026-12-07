@@ -100,6 +100,11 @@ def sixty_four():
     return (int(t.get("bits") or 64) == 64) if t is not None else sys.maxsize > 2 ** 32
 
 
+def talking_possible():
+    """Can talking reels be made on this computer at all (a Mac, or a 64-bit PC)? Not whether they are set up."""
+    return not needed() or sixty_four()
+
+
 def studio_home():
     return Path(os.environ.get("STUDIO_HOME") or (Path.home() / ".studio"))
 
@@ -364,8 +369,42 @@ PROVE = {"pillow": "from PIL import Image; Image.new('RGB', (2, 2)).tobytes()",
                            " stdout=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode)"}
 
 
+def _prove_speech():
+    """Does the speech program start on this PC? Raises Couldnt. (Asked again before its model, which is ten times as
+    big and no use without it.)"""
+    _FOUND.pop("speech", None)
+    exe = speech_exe()
+    if not exe:
+        raise Couldnt("the speech program it goes with isn't on this PC yet")
+    if pretend() is not None and not (pretend() or {}).get("prove"):
+        return
+    try:
+        code, _out, err = this_computer.run_program([exe, "--help"], 90)
+    except subprocess.TimeoutExpired:
+        raise Couldnt("the speech program doesn't start on this PC")
+    except OSError as e:
+        log(f"the speech program doesn't start: {e!r}")
+        raise Couldnt("Windows won't let the speech program run" if getattr(e, "winerror", None) in STOPPED_BY_WINDOWS
+                      else "the speech program doesn't start on this PC")
+    if code is not None and (code < 0 or code > 255):      # Windows stopped it as it started (a wrong word gives 1 or 255)
+        log(f"the speech program ended with {code}: {err[-800:]}")
+        raise Couldnt("Windows won't let the speech program run" if stopped_code(code) else
+                      "the speech program doesn't start on this PC")
+
+
+# what Windows' own app control, a refused file or a bad signature end a program with
+STOPPED_CODES = (0xC0E90002, 0xC0000022, 0xC0000428)
+
+
+def stopped_code(code):
+    """Did Windows itself end the program that gave this exit code?"""
+    return code is not None and (code & 0xFFFFFFFF) in STOPPED_CODES
+
+
 def prove(name):
     """Does it really run? Asked in a Python of its own, so what was just added is seen. Raises Couldnt."""
+    if name == SPEECH[0]:
+        return _prove_speech()
     if name not in PROVE or pretend() is not None:
         return
     kw = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}
@@ -516,6 +555,7 @@ def add(which, out=say):
                 shown = NAMES.get(n, n)
                 try:
                     if n == "model":
+                        _prove_speech()
                         add_model(out)
                     else:
                         out(f"Adding {shown}...")

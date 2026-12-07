@@ -472,6 +472,27 @@ def stop_tree(pid):
         return False
 
 
+def memory_free():
+    """A PC: how many bytes of memory are free for one more program right now (the less of what is really free and what
+    Windows will still hand out). None on a Mac, and when Windows won't say."""
+    if not WINDOWS:
+        return None
+    try:
+        import ctypes
+
+        class _Status(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+                (n, ctypes.c_uint64) for n in ("total", "free", "commit_total", "commit_free", "virtual_total", "virtual_free", "more")]
+
+        s = _Status()
+        s.dwLength = ctypes.sizeof(s)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+            return None
+        return int(min(s.free, s.commit_free))
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 _PC_HOUSEKEEPING ={"thumbs.db", "ehthumbs.db", "ehthumbs_vista.db", "desktop.ini"}
 
 
@@ -1319,11 +1340,17 @@ NO_LOOK_CHAT = ("I can't take stills from a video on this PC yet, so I can't loo
 NO_VIDEO_PC = ("Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in "
                "CapCut works here, and your words go with it.")
 
-# Talking reels (v24). Nothing on a PC can turn talking into words with nothing installed, and a PC makes no small
-# copy of a video, so Edit my video answers with this at once and makes nothing. Ours (hers has no PC): a draft
-# for Nicole to reword.
-NO_TALKING_PC = ("Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. "
-                 "Your photo reel, carousel and stories all work here.")
+# Talking reels on a PC need free add-ons (addons.py: the basics, a speech program and its model), offered once in the
+# chat and added only on a yes. The first line is the one PC where they can't be made at all (32-bit); the others are
+# what Edit my video answers while something is missing or in the way. Ours (hers has no PC): drafts for Nicole.
+NO_TALKING_PC = ("Talking reels need a 64-bit PC, and this one (or its Python) is 32-bit. Your photo reel, carousel and "
+                 "stories all work here.")
+TALKING_SETUP_PC = ("Turning your talking into a script needs a free add-on on this PC first (about 500 MB, just once). "
+                    "Tell the Assistant: set up talking reels.")
+TALKING_SETUP_SAY = "Set up talking reels"       # what the page's Copy button copies
+TALKING_STOPPED_PC = ("Windows won't let the add-on that turns talking into words run on this PC, so I can't make a script "
+                      "here. Your photo reel, carousel and stories all work.")
+TALKING_MEMORY_PC = ("This PC is low on memory just now. Close a few programs, then press Edit my video again.")
 
 # Photo tags (v29): a Mac's own Vision says what is in a photo ("outdoor", "people", "beach"), so search finds it.
 # A PC has no such part, so there are no tags there: search goes by the shoot's name and by what your assistant

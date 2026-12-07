@@ -59,6 +59,9 @@ name: Check it on a Windows PC
 #                            in "windows-addons", which really adds them with addons.py: an iPhone's kind of video
 #                            played from its small copy, stills upright at their true times, the footage look's sheets,
 #                            an iPhone photo, and the reel page seeing an add-on arrive while it is open
+#   tests/pc_talking_real.py  in "windows-addons", on one Python, after "addons.py add talking": a made-up talk read by
+#                            Windows' own voice, in an iPhone's kind of video, through the talking page in a hidden
+#                            Chrome to a script with its first cut, and into a CapCut project's files
 #   tests/pc_pictures.py    made-up RAW files from six camera makers, junk and damaged files
 #   tests/backup_safety.py   never write over a file, never mix two cards, carry on a cut-off backup,
 #                            never copy a card onto itself
@@ -766,6 +769,21 @@ jobs:
       - name: The reel's sound, with them there
         if: ${{ !cancelled() && steps.add.outcome == 'success' }}
         run: python tests/fixtures/check_sound.py
+      - id: model
+        name: The speech model from the last run, if it is still there (500 MB)
+        if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.STUDIO_HOME }}/talking/parakeet-unified-en
+          key: parakeet-unified-en-99f63605b3a85a54
+      - id: talking
+        name: The talking add-ons, really added with addons.py
+        if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
+        run: python ${{ env.ADDONS }} add talking
+      - name: A talking reel for real (Windows' own voice, an iPhone's kind of video, Edit my video, Make it in CapCut)
+        if: ${{ !cancelled() && steps.talking.outcome == 'success' }}
+        timeout-minutes: 5
+        run: python tests/pc_talking_real.py --must --page
   windows-page:
     # The designer's real page in a hidden Chrome on Windows. A job of its own that may fail without failing the
     # check: nobody here has seen this page in a browser on Windows yet, and a flaky first run must never block a

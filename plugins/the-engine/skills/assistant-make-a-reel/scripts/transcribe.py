@@ -15,7 +15,7 @@ kept with the page's other words, in talking_rec.py) and a `detail` (the real er
 `say(code)` is told what is happening when the photographer should know: "setup" (something is being set up,
 just this once), "asking" (the Mac is asking them a question).
 
-Three to start:
+Four of them:
   MacSpeech   the Mac's own Speech Recognition, inside a small app built on this Mac the first time (from
               transcriber/transcribe.swift and transcriber/Info.plist beside this file). FIRST BUILT AND RUN
               Nov 12, 2026, by Dustin's own hand: his Mac, macOS 27.2; the build took 4 s; two real videos (a
@@ -24,10 +24,12 @@ Three to start:
               tried: Don't Allow and the way back, nobody answering, a Mac that can't do it by itself, a Mac
               without Apple's tools, an older macOS, a long video, a silent video, a second Mac. Every test
               still uses pretend ones.
+  PcSpeech    a 64-bit PC, with the free add-ons they said yes to (addons.py): NVIDIA's speech model run by its own
+              small program, on their PC, nothing sent anywhere.
   Pretend     answers from the JSON file named in TALKING_PRETEND. Every test uses this one; it is only ever
               picked by name, never by itself.
-  Nobody      a PC, or a Mac older than macOS 13: says so, makes nothing.
-TALKING_TRANSCRIBER=pretend|none|mac-speech picks one by name; otherwise the first that is available.
+  Nobody      a 32-bit PC, or a Mac older than macOS 13: says so, makes nothing.
+TALKING_TRANSCRIBER=pretend|none|mac-speech|pc-speech picks one by name; otherwise the first that is available.
 TALKING_NO_REAL=1 (every test sets it) makes the real app impossible to build or start, whatever else is asked.
 And a second belt, for the test that forgets: when STUDIO_HOME is set (the Assistant's own folder moved somewhere
 else, which only a test or the hand step ever does; a photographer's computer never sets it) the real app is
@@ -53,8 +55,14 @@ MacSpeech, and the rules it keeps:
     says so ("servers").
   * English only for now (en-US, hers).
 
-A PC: nothing here can turn talking into words on a PC with nothing installed. pick() gives Nobody there, which
-says so (state "pc"); every Mac-only line is in a Mac branch.
+PcSpeech, and the rules it keeps:
+  * It NEVER installs or downloads anything: with an add-on missing it says so ("pc_addons") and makes nothing. The
+    one way in is `addons.py add talking`, after their yes in the chat.
+  * Never more than PC_AT_ONCE short pieces in one run of the program: it reads everything it is handed as one batch,
+    and a whole talk at once took 14.7 GB where two 15-second pieces take about 1.1.
+  * The program is run from inside the Assistant's own talking folder and handed only plain short names, so an accent
+    in the person's user name never reaches it.
+Every Mac-only line is in a Mac branch.
 
 Python 3.9, standard library only.
 """
@@ -72,6 +80,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent.parent / "studio-manager" / "scripts"))
+import addons  # noqa: E402  (a PC's free add-ons)
 import this_computer  # noqa: E402
 
 SOURCE = HERE / "transcriber" / "transcribe.swift"
@@ -98,7 +107,7 @@ APP_CODES = {"denied": "refused", "restricted": "restricted", "not_asked": "no_a
              "servers": "servers", "no_words": "no_talking", "deadline": "too_long", "language": "failed",
              "failed": "failed", "stopped": "failed", "args": "failed"}
 STATES = ("pc", "old_mac", "no_tools", "old_tools", "licence", "setup_failed", "no_answer", "refused", "restricted",
-          "dictation_off", "servers", "no_talking", "too_long", "failed")
+          "dictation_off", "servers", "no_talking", "too_long", "failed", "pc_addons", "pc_blocked", "pc_memory")
 
 
 class TalkProblem(Exception):
@@ -193,6 +202,10 @@ class Transcriber:
 
     def needs_setup(self):
         return False
+
+    def cant_start(self):
+        """A state that stops it right now, before anything is made ("" when nothing does)."""
+        return ""
 
     def setup(self, deadline, say=None):
         return None
@@ -638,6 +651,223 @@ class MacSpeech(Transcriber):
         return out
 
 
+# ---------------------------------------------------------------- a PC
+
+PC_PIECE = 15.0              # seconds: the longest piece handed over
+PC_PIECE_LEAST = 7.5         # a piece is cut somewhere between these two, in a pause when there is one
+PC_AT_ONCE = 2               # pieces in one run of the program (see the rules above)
+PC_PAD = 0.5                 # seconds of silence put round each piece, so its first and last words are heard whole
+PC_LATE = 0.26               # the model marks a word about this long after it starts (measured on real talks)
+PC_MEMORY = 1_200_000_000    # bytes of memory free before it starts
+PC_GAP = 0.6                 # a pause this long at a comma is the end of a sentence
+PC_FILLER = ("um", "umm", "uh", "uhh", "uhm", "erm", "hm", "hmm")
+PC_RUNS_ON = ("for", "the", "a", "an", "to", "and", "of", "with", "at", "in", "on", "my", "her", "his", "their", "our",
+              "your", "i", "we", "so", "but", "or", "is", "was", "were", "that", "this", "like", "because")
+
+
+def pc_pieces(length, quiet, softest):
+    """Where to cut a talk of `length` seconds into pieces of at most PC_PIECE: [(start, end), ...]. In the middle of the
+    longest pause that reaches into the second half of a piece, else at softest(from, to). A piece that is all pause
+    is left out (a model listening to nothing makes words up)."""
+    out, a = [], 0.0
+    while length - a > PC_PIECE:
+        lo, hi = a + PC_PIECE_LEAST, a + PC_PIECE
+        c = [(min(y, hi) - max(x, lo), (min(y, hi) + max(x, lo)) / 2) for x, y in quiet if min(y, hi) > max(x, lo)]
+        b = max(c)[1] if c else min(hi, max(lo, float(softest(lo, hi))))
+        out.append((a, b))
+        a = b
+    out.append((a, length))
+    return [(a, b) for a, b in out if b - a > 0.05 and not any(x <= a + 0.02 and y >= b - 0.02 for x, y in quiet)]
+
+
+def pc_words(tokens, times, probs, shift):
+    """One piece's answer as words: [text, when it starts, when its last letters start, how sure (0 to 1)]. A token that
+    begins with a space begins a word; a mark with no letter in it belongs to the word before."""
+    out, fresh = [], True
+    for k, (t, s) in enumerate(zip(tokens, times)):
+        t, s = str(t), float(s) + shift
+        if t.startswith("<") and t.endswith(">"):
+            continue
+        p = float(probs[k]) if k < len(probs) else 0.0
+        spaced = t.startswith((" ", "\u2581"))
+        text = t.strip(" \u2581")
+        letters = any(c.isalnum() for c in text)
+        if (spaced or fresh) and (letters or not text):
+            out.append([text, s, s, [p]])
+        elif out:
+            out[-1][0] += text
+            if letters:
+                if not any(c.isalnum() for c in out[-1][0][:-len(text)]):
+                    out[-1][1] = s
+                out[-1][2] = s
+            out[-1][3].append(p)
+        else:
+            continue
+        fresh = False
+    import math
+    return [[w, a, b, math.exp(min(0.0, sum(ps) / len(ps)))] for w, a, b, ps in out if any(c.isalnum() for c in w)]
+
+
+def pc_settle(words, quiet, length):
+    """The model's rough marks as real times: moved back by how late it marks a word, a word after a pause starts where
+    the pause ends, a word before one ends where it begins. In order, none over the next. The record's own shape."""
+    rows = [[w, max(0.0, a - PC_LATE), max(0.0, b - PC_LATE), c] for w, a, b, c in words]
+    starts = []
+    for i, (_w, a, _b, _c) in enumerate(rows):
+        before = rows[i - 1][2] if i else -1.0
+        ends = [q[1] for q in quiet if before < q[1] <= a + 0.12 and a - q[1] < 0.6]
+        a = max(ends) if ends else a
+        starts.append(min(max(a, (starts[-1] + 0.04) if starts else 0.0), max(0.0, length - 0.06)))
+    out = []
+    for i, (w, _a, b, c) in enumerate(rows):
+        nxt = starts[i + 1] if i + 1 < len(rows) else length
+        stops = [q[0] for q in quiet if b - 0.05 < q[0] < min(nxt, b + 0.8) and q[0] > starts[i]]
+        end = min(min(stops) if stops else b + 0.32, nxt)
+        out.append({"w": w, "start": starts[i], "end": max(end, min(starts[i] + 0.06, max(nxt, starts[i] + 0.04))), "conf": c})
+    return out
+
+
+def pc_sentences(words):
+    """The model joins whole sentences with commas. A comma with a real pause after it becomes a full stop (and so does
+    a bare word when the model itself begins the next with a capital), which is what the script's sentences, and the
+    first cut's warm-up, go by. Only the mark and the next word's first letter are touched; never a word."""
+    for i in range(len(words) - 1):
+        w, nxt = words[i]["w"], words[i + 1]["w"]
+        if nxt and words[i + 1]["start"] - words[i]["end"] >= PC_GAP - 1e-6:
+            plain = w.strip(" ,.!?;:").lower()
+            if plain in PC_FILLER or plain in PC_RUNS_ON:
+                continue
+            capital = nxt[:1].isupper() and nxt.split("'")[0].split("\u2019")[0].strip(",.!?") != "I"
+            if w.endswith(",") or (w[-1:].isalnum() and capital):
+                words[i]["w"] = w.rstrip(",") + "."
+                words[i + 1]["w"] = nxt[:1].upper() + nxt[1:]
+    return words
+
+
+class PcSpeech(Transcriber):
+    """A 64-bit PC with its talking add-ons (addons.py): sherpa-onnx's program and NVIDIA's Parakeet model."""
+    name = "pc-speech"
+
+    def available(self):
+        return addons.needed() and addons.sixty_four()
+
+    def needs_setup(self):
+        return not addons.speech_exe() or addons.model_dir() is None or not addons.ffmpeg_exe()
+
+    def cant_start(self):
+        if self.needs_setup():
+            return "pc_addons"
+        free = this_computer.memory_free()
+        return "pc_memory" if free is not None and free < PC_MEMORY else ""
+
+    def setup(self, deadline, say=None):
+        """Never installs: it only says what is missing."""
+        if self.needs_setup():
+            raise TalkProblem("pc_addons", detail="missing: " + ", ".join(addons.missing("talking")))
+
+    def report(self):
+        return {"how": self.name, "available": True, "missing": addons.missing("talking")}
+
+    @staticmethod
+    def _softest(f, rate):
+        """softest(from, to) for pc_pieces: the middle of the quietest fifth of a second there."""
+        from array import array
+
+        def find(lo, hi):
+            f.setpos(min(f.getnframes(), int(lo * rate)))
+            a = array("h")
+            a.frombytes(f.readframes(int((hi - lo) * rate)))
+            step = max(1, rate // 50)
+            loud = [sum(abs(v) for v in a[i:i + step]) for i in range(0, len(a) - step, step)]
+            n = 10
+            if len(loud) <= n:
+                return hi
+            k = min(range(len(loud) - n), key=lambda i: sum(loud[i:i + n]))
+            return lo + (k + n / 2.0) * step / float(rate)
+        return find
+
+    def _run(self, exe, model, names, deadline, cwd):
+        """One run of the program on one or two pieces: each piece's answer, in order."""
+        left = float(deadline) - time.time()
+        if left <= 0:
+            raise TalkProblem("too_long", detail="the words took longer than their limit")
+        folder = model.name
+        cmd = [exe, f"--tokens={folder}/tokens.txt", f"--encoder={folder}/encoder.int8.onnx",
+               f"--decoder={folder}/decoder.int8.onnx", f"--joiner={folder}/joiner.int8.onnx", "--model-type=nemo_transducer",
+               f"--num-threads={min(4, max(1, (os.cpu_count() or 2) // 2))}", *names]
+        try:
+            code, out, err = this_computer.run_program(cmd, left, cwd=str(cwd))
+        except subprocess.TimeoutExpired:
+            raise TalkProblem("too_long", detail="the words took longer than their limit")
+        except OSError as e:
+            raise TalkProblem("pc_blocked" if getattr(e, "winerror", None) in addons.STOPPED_BY_WINDOWS else "failed",
+                              detail=f"the speech program didn't start: {e!r}")
+        got = []
+        for line in out.decode("utf-8", "replace").splitlines():
+            if line.lstrip().startswith('{"lang'):
+                try:
+                    got.append(json.loads(line))
+                except ValueError:
+                    pass
+        if code == 0 and len(got) == len(names):
+            return got
+        detail = f"the speech program ended with {code}, {len(got)} of {len(names)} answers: {err[-900:]}"
+        low = err.lower()
+        free = this_computer.memory_free()
+        if addons.stopped_code(code):
+            raise TalkProblem("pc_blocked", detail=detail)
+        if "bad_alloc" in low or "bad allocation" in low or "allocate memory" in low or (free is not None and free < PC_MEMORY / 2):
+            raise TalkProblem("pc_memory", detail=detail)
+        raise TalkProblem("failed", detail=detail)
+
+    def run(self, wav, lang, deadline, say=None):
+        if addons.pretend() is None:
+            _never_real("the speech program")
+        exe, model = addons.speech_exe(), addons.model_dir()
+        if not exe or model is None:
+            raise TalkProblem("pc_addons", detail="missing: " + ", ".join(addons.missing("talking")))
+        import sound
+        import video
+        import wave
+        wav = Path(wav)
+        base = model.parent
+        try:
+            inside = wav.parent.resolve().relative_to(base.resolve()).as_posix()
+        except ValueError:
+            raise TalkProblem("failed", detail="the sound isn't inside the Assistant's own talking folder")
+        heard = sound.quiet_stretches(wav) or {}
+        quiet = [tuple(q) for q in heard.get("quiet") or []]
+        words = []
+        with wave.open(str(wav), "rb") as f:
+            rate = f.getframerate()
+            if f.getsampwidth() != 2 or f.getnchannels() != 1 or rate <= 0:
+                raise TalkProblem("failed", detail="the sound isn't in the shape it should be")
+            length = f.getnframes() / float(rate)
+            pieces = pc_pieces(length, quiet, self._softest(f, rate))
+            for at in range(0, len(pieces), PC_AT_ONCE):
+                these, names = pieces[at:at + PC_AT_ONCE], []
+                for k, (a, b) in enumerate(these):
+                    p = wav.parent / f"p{at + k:03d}.wav"
+                    f.setpos(int(a * rate))
+                    still = b"\0\0" * int(PC_PAD * rate)
+                    with wave.open(str(p), "wb") as o:
+                        o.setnchannels(1)
+                        o.setsampwidth(2)
+                        o.setframerate(rate)
+                        o.writeframes(still + f.readframes(int((b - a) * rate)) + still)
+                    names.append(p.name if inside == "." else f"{inside}/{p.name}")
+                with video.turn(60):                           # one memory-hungry thing at a time on this computer
+                    got = self._run(exe, model, names, deadline, base)
+                for (a, _b), n, g in zip(these, names, got):
+                    words += pc_words(g.get("tokens") or [], g.get("timestamps") or [], g.get("ys_log_probs") or [], a - PC_PAD)
+                    try:
+                        (base / n).unlink()                    # ours: a piece of the job's own scratch sound
+                    except OSError:
+                        pass
+        return {"words": tidy(pc_sentences(pc_settle(words, quiet, length))), "how": self.name, "ondevice": True}
+
+
 register("mac-speech", MacSpeech)
+register("pc-speech", PcSpeech)
 register("pretend", Pretend, auto=False)
 register("none", Nobody)

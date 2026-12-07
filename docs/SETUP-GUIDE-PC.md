@@ -138,6 +138,7 @@ That's the setup. Now meet the Assistant.
 | What you see | What to do |
 |---|---|
 | "Your PC needs one free piece from Microsoft" | Python isn't on yet. Do Step 1, quit Claude (right-click its icon near the clock, Quit), open it again from the Start menu, say **hi**. Still says it? Restart your PC and say hi again. |
+| "To turn your talking into a script, your PC needs a free speech program" | The first time you make a talking reel. Click **Yes, add it**: about 500 MB, once. Your video and your voice stay on your PC. **[new: not in the PDF yet; wording is Dustin and Nicole's]** |
 | "It's called Pillow, and I can add it now" | At your first hi. Click **Yes, add it**: a minute or two, once. Said Not now? It asks again the first time you make posts or back up a card. **[check on a PC: how long, and whether Auto lets the install run without asking] [Dustin and Nicole to decide: the Assistant adds it, or the guide has them do it]** |
 | A Windows Security box about Python and networks | Leave **Private networks** ticked and click **Allow access**. It's for the Assistant's own pages, which run on this PC only. **[check on a PC: whether the box comes up at all]** |
 | You said hi and no page opened beside the chat | Click **+ New** (top of the left column), check the folder under the message box says **Assistant**, say hi again. Still nothing? Screenshot to **[ADDRESS: to decide]**. |
@@ -214,7 +215,6 @@ Windows gives each drive and memory card a letter when it's plugged in, and a dr
 ### Not on a PC yet
 
 - **Posting-day reminders don't reach your calendar by themselves.** The Assistant makes a calendar file, and you add it to your calendar yourself, and again after any change. Check that it has an alert. **[New Nov 11: not in the PDF yet; wording is Dustin and Nicole's]**
-- **Talking reels.** Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here. **[New Nov 12: not in the PDF yet; wording is Dustin and Nicole's]**
 - **Saving a B-roll reel as a finished video.** Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
 - **Photo tags for search.** On a PC, search finds your photos by shoot name and by what the Assistant wrote about them when it looked at that shoot. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet. **[New Nov 19: not in the PDF yet; wording is Dustin and Nicole's]**
 
@@ -222,6 +222,7 @@ Windows gives each drive and memory card a letter when it's plugged in, and a dr
 >
 > - **Nothing in this guide has been tried on a PC.** The first PC walk-through is the test of every step.
 > - **CapCut for Windows.** Nobody has seen it open a project the Assistant made; some versions may lock their project files. A reel made while CapCut is open waits, and is added when CapCut is closed and **Open CapCut** is pressed on the reel page.
+> - **Talking reels.** They work on GitHub's Windows machines with the free add-on (a made-up talk in an iPhone's kind of video, to a script, to a CapCut project's files). Never on a photographer's PC: whether Windows' own protection lets the speech program run there, how long a real talk takes, and CapCut for Windows opening the project are all untried.
 > - **Songs.** MP3 and M4A are read with Windows' own sound reader: right to 0.1 ms on GitHub's Windows machines, never on a photographer's PC. A WAV works anywhere. The sound from a screen recording may not work on a PC yet.
 > - **RAW from Nikon, Sony, Fuji, Olympus, Panasonic and Pentax.** The previews are written for them but never tried on a real file (Canon CR2 and CR3 and a DJI DNG have been, on a Mac set up to work the way a PC does).
 > - **Older shoots after a drive's letter changes.** Their Open photo folder buttons may not find their folders until the drive is back on its old letter.

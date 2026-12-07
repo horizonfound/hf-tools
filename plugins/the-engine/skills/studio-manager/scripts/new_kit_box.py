@@ -101,6 +101,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import posts  # noqa: E402
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -1526,7 +1527,7 @@ def box_facts(tray):
     accent word, the kit's name escaped), the lede, the button."""
     import html
     mode = tray["mode"]
-    out = {"talking_ok": not this_computer.WINDOWS, "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
+    out = {"talking_ok": addons.talking_possible(), "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
     if mode == "add":
         import kit as kit_mod
         kit = _existing_kit(tray.get("kit"))
@@ -1869,7 +1870,7 @@ def handle_post(handler, path, query):
                 if not new_shoot.typed_name(name or ""):
                     return _send(handler, {"ok": False, "state": "taken", "words": OUR_WORDS["name_first"]})
             if mode == "single":
-                if kind == "talking" and this_computer.WINDOWS:
+                if kind == "talking" and not addons.talking_possible():
                     return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
                 # files from Your library that can't go in this kind wait in the library (her lines): left out here
                 lib = [it for it in items if it.get("from") == "library"]
@@ -1982,7 +1983,7 @@ def cmd_new(name, paths, make=None):
 
 def cmd_single(kind, paths):
     """new_kit_box.py single <kind> <files...>: a single post, from the chat (Single posts, her v35 section 3)."""
-    if kind == "talking" and this_computer.WINDOWS:
+    if kind == "talking" and not addons.talking_possible():
         say("STOP: " + this_computer.NO_TALKING_PC)
         return 1
     tray = _tray_from_paths("single", None, paths)
