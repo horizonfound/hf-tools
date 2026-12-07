@@ -97,4 +97,4 @@ The settings, what each one is now and the command that changes it ("what are my
 
 **How they write to clients is never asked.** No note to a client is written with a backup, so there is nothing to set up. An answer already in the Studio File stays there, unused.
 
-**How often they post** is the post kit's own question: the rhythm buttons show the first time they press Add to my queue on a post kit. If they tell you in the chat instead ("I post three times a week"), save it with `posting_queue.py interval "<their words>"`.
+**How often they post** is set with **Change** on the posting calendar ("You post about every other day. Change"). If they tell you in the chat instead ("I post three times a week"), save it with `posting_queue.py interval "<their words>"`.

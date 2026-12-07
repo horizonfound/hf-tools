@@ -37,7 +37,8 @@ them go. The last clicked keeps the handles and the selected-thing bar's buttons
 See a photo big (hers, v27): every tray tile has a small button (⤢) that opens the photo in the view part's window
 (design_js_view.py, Designer.big.open); a double-click on the tile does the same, and a single click puts the photo in
 only after 230 ms, so a double-click does not also put it in. Designer.tile(p) builds one tile; Designer.clickPhoto(n)
-is what a click does.
+is what a click does. Tap again to take it out (hers, v39): a tap (or Return) on a tray photo already in the design
+empties the frame it was put in last, as Take the photo out does, one Undo step; a drag never counts as a tap.
 
 Slides as things (hers, v27; stories since v26): every slide's label has + (a blank slide after it) and x (remove
 it); "Add a slide before", "Add a slide after" and "Remove this slide" work on the slide the selected thing is on
@@ -811,7 +812,7 @@ DESIGN_EDIT_JS = r"""
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); D.redo(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // a tray photo reached with the Tab key is put in with Return, so nothing here needs a mouse
-    if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('th')) { e.preventDefault(); clickPhoto(Number(t.dataset.n)); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('th')) { e.preventDefault(); tapPhoto(Number(t.dataset.n)); return; }
     var b = D.selected();
     if (!b || D.blocked) return;
     // several selected (hers, v27): Escape lets the several go (the last clicked stays selected; a second Escape lets
@@ -886,16 +887,41 @@ DESIGN_EDIT_JS = r"""
     if (r.why) { lines('tray', why(r)); return; }
     var added = D.sel == null || r.sel !== D.sel;
     if (!D.setState(r.st, {sel: added && !CLICK_ADD_SELECTS ? null : r.sel})) lines('', '');
+    else putAt(n, r.sel);
     reveal(r.sel);
   }
   D.clickPhoto = clickPhoto;
+  // Tap again to take it out (hers, v39). put = where each tray photo went, newest last, so a photo that is in the
+  // design twice comes out of the frame it went into last (else the newest frame holding it).
+  var put = [];
+  function putAt(n, id){ if (id != null) put.push({n: n, id: id}); if (put.length > 200) put.shift(); }
+  D.on('design', function(){ put = []; });
+  function placedFrame(n){
+    for (var i = put.length - 1; i >= 0; i--) {
+      var b = M.find(D.st, put[i].id);
+      if (put[i].n === n && M.isFrame(b) && b.n === n) return b.id;
+    }
+    var last = null;
+    D.st.blocks.forEach(function(b){ if (M.isFrame(b) && b.n === n && (last == null || b.id > last)) last = b.id; });
+    return last;
+  }
+  // A tap on a tray photo: in the design already, it comes out (the frame left empty, as Take the photo out leaves
+  // it, and selected, so a tap on another photo fills it); else it goes in, as ever (clickPhoto).
+  function tapPhoto(n){
+    if (!D.st || D.blocked || !D.by[n]) return;
+    var id = placedFrame(n);
+    if (id == null) { clickPhoto(n); return; }
+    var r = M.act(D.st, id, 'empty');
+    if (!D.setState(r.st, {sel: id, adjust: false})) { lines('', ''); return; }
+    reveal(id);
+  }
   // A click on a tray photo puts it in a moment later (hers, v27: 230 ms), so that a double-click, which shows the photo
   // big, does not also put it in. The second click of a double-click cancels the first's wait. Return on a tile reached
   // with the Tab key puts the photo in at once, as it did.
   var CLICK_WAIT = 230, clickT = null;
   function clickLater(n){
     clearTimeout(clickT);
-    clickT = setTimeout(function(){ clickT = null; clickPhoto(n); }, CLICK_WAIT);
+    clickT = setTimeout(function(){ clickT = null; tapPhoto(n); }, CLICK_WAIT);
   }
   function seeBig(n){ clearTimeout(clickT); clickT = null; if (D.big) D.big.open(n); }
   thumbs.addEventListener('dblclick', function(e){
@@ -955,11 +981,12 @@ DESIGN_EDIT_JS = r"""
         if (target.kind === 'frame') {
           // onto a frame: that frame's photo is swapped for this one, its crop back to the middle
           if (!D.setState(function(st){ return M.swapPhoto(st, target.id, n); })) D.render();
+          else putAt(n, target.id);
           return;
         }
         var r = M.addPhoto(D.st, n, target.i);
         if (r.why) { lines('tray', why(r)); D.render(); return; }
-        D.setState(r.st, {sel: r.sel});
+        if (D.setState(r.st, {sel: r.sel})) putAt(n, r.sel);
       }
     });
   });

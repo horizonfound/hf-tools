@@ -255,6 +255,10 @@ h1{margin:0;font:600 clamp(22px,2.6vw,30px)/1.1 var(--sans);letter-spacing:-.03e
 .tl-x:hover{background:var(--coral-2)}
 .tl-clip-h{position:absolute;top:0;bottom:0;left:0;width:8px;cursor:ew-resize;background:rgba(212,100,63,.45);z-index:2;opacity:0;transition:opacity .15s}
 .tl-clip-h.r{left:auto;right:0}
+.tl-new{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,rgba(212,100,63,.28) 0 5px,rgba(255,255,255,.55) 5px 10px);box-shadow:inset 0 0 0 1.5px var(--coral-2);border-radius:6px;pointer-events:none}
+.tl-gap{position:absolute;top:3px;bottom:3px;border:1.5px dashed var(--coral-2);border-radius:7px;background:rgba(255,255,255,.6);pointer-events:none;z-index:1;box-sizing:border-box}
+.tl-tip{position:fixed;z-index:95;background:#1F2430;color:#fff;font:600 12.5px/1.3 var(--sans);padding:6px 10px;border-radius:8px;white-space:nowrap;pointer-events:none;transform:translate(-50%,-100%)}
+.tl-tip[hidden]{display:none}.tl-clip.held{z-index:3}.tl-tip small{display:block;font-weight:400;opacity:.8}
 .tl-clip:hover .tl-clip-h{opacity:1}.tl-clip-h:hover{background:var(--coral-2)}
 .tl-clip .bd{display:inline-block;font:700 9.5px/1 var(--sans);background:rgba(31,36,48,.75);color:#fff;border-radius:4px;padding:2px 4px;margin:0 3px 3px 0}
 .tl-clip.fast{background:repeating-linear-gradient(135deg,#DDEBF2 0 6px,#EAF3F7 6px 12px);box-shadow:inset 0 0 0 1px rgba(47,111,143,.35)}

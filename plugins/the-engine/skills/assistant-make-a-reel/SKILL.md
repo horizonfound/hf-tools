@@ -23,7 +23,7 @@ When they ask what something on the reel page does or says (the song step, Remov
 4. **CapCut can stay open** (on a Mac). If it is open, the script writes only the new project's folder and CapCut adds it to its projects by itself; if it is closed, the project is added to CapCut's list for next time. Never ask them to quit CapCut unless the new project doesn't show up. **On a PC, a reel made while CapCut is open waits** to be added to CapCut's list. If the output ends with "NOTE: once CapCut is closed, `capcut.py open` adds the waiting reel...", ask them to close CapCut, then run `python3 <reel scripts>/capcut.py open`, which adds the reel to CapCut's list and starts CapCut. (The same line can appear on either computer when CapCut's list couldn't be saved; the answer is the same.) `python3 <reel scripts>/capcut.py open` also just starts CapCut, on either computer, whenever they want it open.
 5. **One look at the sheet, not photo by photo.** The contact sheet is how you see the shoot and the strip is how you check the order. Open a single photo larger only to settle a close call, and never more than a handful.
 6. **Nothing posts, nothing sends.**
-7. **Nothing is ever left out to fit**: not a photo, not a clip. A vibe bends to fit the song; the photos and clips don't. When even the quickest timing can't fit, nothing is made and the page says exactly why.
+7. **A clip is never left out; a photo only when the song is too short** (Dec 2): then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
 
 ## A talking reel is its own thing
 

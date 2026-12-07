@@ -194,7 +194,7 @@ def kit_shown(kit_name):
             h = posts.home()
             if h:
                 rec = json.loads((Path(h) / posts.CONTENT_NAME / kit_name / ".kit" / "kit.json").read_text(encoding="utf-8"))
-                if isinstance(rec, dict) and posts.clean_shown_name(rec.get("shown_name")):
+                if isinstance(rec, dict):         # round 21: the name it was made under too, never the folder's
                     return posts.shown_name(rec, short_name(kit_name))
     except Exception:  # noqa: BLE001  (a path at the top never stops a page)
         pass

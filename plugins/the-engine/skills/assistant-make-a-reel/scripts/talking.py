@@ -141,7 +141,8 @@ PHOTO_RULES = """How to place photos in a talking reel (Nicole, Nov 12): choosin
   frames, in a flow that changes one thing at a time (the curating rules). Leave the first line on them talking, so
   people meet them before the photos start. Mostly "pip" (full screen, them small in the corner) so they stay in the
   reel, with a few "full" where a photo should land on its own, and "center" now and then for a calmer beat.
-  Several photos flashing through ("ns" with 3 to 6) suit a list, a quick run of moments, or a longer stretch.
+  Anything named that you can see (toes, hands, paper boats) gets its own short stretch and one photo, starting on
+  its word. Flash several ("ns", 3–6) only where nothing is named. Hold the last photo a moment.
   Never the same photo twice in a row, and don't use every photo. Cover kept words only, and no two stretches overlap.
   Then tell them in one line what you did, and that they can click any photo on the page to change it."""
 
@@ -463,7 +464,62 @@ def pieces(rec, gap=None, pad_in=0.08, pad_out=0.14):
             at += (b - a) / sp
     if tight:
         res = _close_inside(res, words, quiet_list(rec.get("quiet")), pad_in + QUIET_PAD, pad_out + QUIET_PAD)
-    return res
+    return _move_edges(res, _words(rec), edges(rec), rec)
+
+
+# ---------- a clip's end moved by time (ours, Nicole's fine-tune mock-up, Dec 3) ----------
+# "If you wanted to make tiny little micro adjustments, you would do that in the timeline." A talking clip's end
+# dragged on the timeline goes by TIME, not to the nearest word: a split second in, or out to bring back a closed
+# pause or a sound the speech-to-text missed. The record keeps it as "edges": [{"w", "side", "t"}]: the clip that
+# starts ("a") or ends ("b") on word w starts or ends at t seconds in the video. It counts in word numbers, so it
+# belongs to one script (an EDIT_FIELD). A record without it plays exactly as before. An edge whose word no longer
+# starts or ends a clip, or whose time has wandered away from its word, is simply not used.
+
+EDGE_REACH = 5.0           # a moved end sits within this of its own word (a pause brought back, a missed sound)
+EDGE_LEAST = 0.05          # and always keeps at least this much of that word
+
+
+def edges(rec):
+    """The moved ends: {(word, "a" | "b"): seconds in the video}. Anything that can't be read is left out."""
+    out = {}
+    for x in _list(_d(rec), "edges"):
+        if isinstance(x, dict) and x.get("side") in ("a", "b"):
+            w, t = _whole(x.get("w")), _num(x.get("t"))
+            if w is not None and w >= 0 and t is not None and t >= 0:
+                out[(w, x["side"])] = float(t)
+    return out
+
+
+def _move_edges(res, words, eds, rec=None):
+    """The pieces with their moved ends laid on (see above), each "at" and "dur" worked out again. Never before
+    the video's start or past its end, never into the piece before or after it (no moment plays twice), and never
+    a piece under 0.05 s (then it keeps its own ends). `words`: the heard times. No edges: the pieces as they are."""
+    if not eds or not res:
+        return res
+    info = (rec or {}).get("info") if isinstance((rec or {}).get("info"), dict) else {}
+    length = _num(info.get("dur"))
+    out = []
+    for k, p in enumerate(res):
+        q = dict(p)
+        first, last = p["words"][0], p["words"][-1]
+        lo = out[-1]["to"] if out else 0.0
+        hi = res[k + 1]["from"] if k + 1 < len(res) else (length if length else None)
+        a, b = eds.get((first, "a")), eds.get((last, "b"))
+        if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST:
+            q["from"] = round(a, 3)
+        if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST <= b <= words[last]["end"] + EDGE_REACH:
+            q["to"] = round(b, 3)
+        q["from"] = round(max(q["from"], lo), 3)
+        if hi is not None and q["to"] > hi:
+            q["to"] = round(max(hi, p["to"]), 3)
+        if q["to"] - q["from"] < 0.05:
+            q["from"], q["to"] = round(max(p["from"], lo), 3), p["to"]
+        out.append(q)
+    at = 0.0
+    for q in out:
+        q["at"], q["dur"] = round(at, 3), round((q["to"] - q["from"]) / q["speed"], 3)
+        at += (q["to"] - q["from"]) / q["speed"]
+    return out
 
 
 # ---------- closing the pauses by the sound (her v34, section 5) ----------

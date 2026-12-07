@@ -1,36 +1,40 @@
-# Describing photos so they can be found
+# Finding photos by what is in them: tags, lines and shoot notes
 
-Part of the Assistant's instructions: describing photos so search can find them (the first-thing step in SKILL.md, "Describe my photos for <shoot>", and what a description may say). The first-thing checks, the rules and how you talk are in SKILL.md and apply here too. When they ask what something on the Your library page does or says, read `parts/pages/library.md`.
+Part of the Assistant's instructions: how search and a library pick find photos (the Mac's tags, the lines and shoot notes you write once per shoot, what a line may say). The first-thing checks, the rules and how you talk are in SKILL.md and apply here too. When they ask what something on the Your library page does or says, read `parts/pages/library.md`.
 
-On a Windows PC, what a PC changes for search and describing photos is in `parts/on-a-pc/library.md`: read it when you reach it.
+On a Windows PC, what a PC changes for search is in `parts/on-a-pc/library.md`: read it when you reach it.
 
-## Describing photos so they can be found
+## Two kinds of words
 
-**What it is.** Search has to find what is in a photo, not just its shoot's name: "laughing", "a kiss", "a green backdrop". So every photo in a post kit has a few words kept beside the kit. **No photo is ever renamed or changed for this**; the words live in the kit's hidden folder.
+Search has to find what is in a photo, not just its shoot's name: "laughing", "a kiss", "a green backdrop". So every photo in a post kit has a few words kept beside the kit (`.kit/photo-words.json`; the shoot's notes in `.kit/shoot-notes.json`). **No photo is ever renamed or changed for this.**
 
-**Two kinds of words.**
-- **Tags, by themselves.** On a Mac, the Mac's own Vision looks at each photo once (a small copy, never the original; nothing leaves the computer) when a post kit's page is opened, a kit is made, or something is added to the library, and keeps plain tags: "outdoor", "sky", "people", "one person"; the Mac's own face finder also adds **"smiling"** when it sees a smile, and a search for laughing, smile, happy, grin or joy finds those photos (the library page, `vault.py find` and `library_page.py find` all know the rule). While it runs, the post kit page says "Getting your photos ready to search: 40 of 72." (the library page: "Getting your library ready to search: 40 of 120.") and everything else on the page works. Photos tagged before the smile check existed are looked at for smiles by the same job, by itself (their other tags stay as they are), and the page says it is still reading until that is done; `python3 <scripts>/photo_words.py smiles "My vault"` does the same at once from the chat, if they ask. You start nothing and say nothing; if they ask what the line is, say it is a one-time look at the photos already in this post kit so search can find them, and it takes about a second for a dozen photos. These tags are things and places. They will not know "laughing" or "a kiss".
-- **Descriptions, from you.** Two ways, and no others. (1) When they ask: "Describe my photos for <shoot>", "describe my photos", "make my photos searchable". (Nothing on a page points at the chat for this.) (2) By yourself, a little at a time: the first-thing step in the core instructions describes up to 60 of the library's photos that have none per conversation and says so in one line, so search works without anyone asking. Never describe a whole library because a kit was opened or made, and never more than that step says without their ask.
+- **Tags, by themselves.** On a Mac, the Mac's own Vision looks at each photo once (a small copy, never the original; nothing leaves the computer) when a post kit's page is opened, a kit is made, or something is added to the library, and keeps plain tags: "outdoor", "sky", "people", "one person"; its face finder adds **"smiling"**, and a search for laughing, smile, happy, grin or joy finds those photos. While it runs, the post kit page says "Getting your photos ready to search: 40 of 72." and everything else works; `python3 <scripts>/photo_words.py smiles "My vault"` does the smile check at once, if they ask. You start nothing and say nothing; asked about the line, it is a one-time look so search can find them, about a second for a dozen photos. Tags are things and places, never "laughing" or "a kiss". They cost nothing and keep running.
+- **Lines and shoot notes, from you, written once per shoot.** When you write a shoot's ideas you have just read all of its sheets, so you save its notes then ("Shoot notes", below). A library pick also saves a line for a photo it looked at that had none (`parts/library.md`). There is no other describing: **no describing in the background, and no "Describe my photos" ask.** If they ask why search doesn't find something in an older shoot, say its photos get their words the next time you look at that shoot, and offer to write its notes now; that is the one time you run `photo_words.py sheets "<kit>"` and `notes` on their ask.
 
-**"Describe my photos for <shoot>".**
+## Shoot notes
+
+One UTF-8 file, then `python3 <scripts>/photo_words.py notes "<kit>" --file <that file>`:
 
 ```
-python3 <scripts>/photo_words.py status "<kit words>"        how many photos have no description (draws nothing)
-python3 <scripts>/photo_words.py sheets "<kit words>"        the numbered contact sheets, and the numbers with none
-python3 <scripts>/photo_words.py describe "<kit words>" --file words.json
+{"about": "A film maternity session on a sunny afternoon at a park basketball court ...",
+ "best": [1, 2, 11, 19, 21, 26, 38, 49, 50, 53, 59],
+ "twins": [[12, 11], [41, 42]], "blinks": [23],
+ "photos": {"1": {"words": "Pregnant mom laughing on a blue bench by the basketball court"}, "2": {"words": "..."}}}
 ```
+- **`photos`:** a line for every photo that has none yet (`photo_words.py status "<kit>"` lists them; `notes` refuses until every photo has one).
+- **`about`:** one short paragraph for the whole shoot, about 100 to 150 words: the sets, the moments, the light, the people, the details, what changes through it.
+- **`best`:** the strongest frames, the `shared/curating.md` way, about the top 10 to 15% (more than a quarter is refused).
+- **`twins` and `blinks`:** from the closer look (`ideas.py closer`): identical pairs, the keeper first, and in-between blinks (not eyes closed on purpose). Later ideas leave them out without looking again.
+- It is checked whole first. **Only what is missing is written:** a line already there stays, a shoot's paragraph and best frames stay (`--again` replaces your own, never the photographer's). Twice writes nothing. Say nothing about it unless they ask.
 
-1. `status` first. Say how many photos there are. **More than about 300: say the number and ask before you start** ("That's 640 photos. Want me to describe them all, or just one shoot?"). It uses their plan.
-2. `sheets` prints the kit's numbered sheets (48 photos to a sheet). Read the sheets, never photo by photo (rule 6). Describe only the numbers it lists as having none, plus any it says were described before the photo was exported again.
-3. Write the file: `{"photos": {"12": {"words": "Mom laughing with the kids at the water"}, "13": {"words": "Close-up of the ring"}}}`. One plain line each, up to 140 letters, no other field, at most 2,000 photos a file. The whole file is checked before anything is saved; a wrong number, two lines, a slash or an extra field saves nothing and says why. Running it twice writes nothing.
-4. One line back: "Done. 72 photos described; search will find them now." Nothing about files.
+`python3 <scripts>/library_page.py shoots` prints every shoot's notes for the whole library (photo count, lines, paragraph, best frames as `p12`), and "NO NOTES YET" with what to run.
 
-**What a description may say.** Who is in it in plain terms (a mom, two kids, a couple, a bride, a baby), what they are doing (laughing, a kiss, walking away, looking at the camera), the setting and the colours (at the water, a green backdrop, golden light, a close-up of the ring). Write what search would be asked for. **Never a person's name unless the photographer said it** in this conversation or it is the shoot's own name; never guess who someone is, their age, or how they are related beyond what is plain to see. Nothing unkind about anyone's looks.
+## What a line may say
 
-**Descriptions are for finding photos only (rule 11).** They are your reading of a small picture, not the photographer's story. Never use a description, or a tag, as a fact in a note to a client or in anything you say about the day, and never read one back as what happened that day. Those words come only from what the photographer says.
+Who is in it in plain terms (a mom, two kids, a couple, a bride, a baby, her little one), what they are doing (laughing, a kiss, walking away), the setting and the colours (at the water, a green backdrop, golden light). Write what search would be asked for. **Never a person's name unless the photographer said it** or it is the shoot's own name; never guess who someone is, their age, their gender ("her little one", never "her son") or how they are related beyond what is plain to see. Nothing unkind about anyone's looks. The same for a shoot's paragraph.
 
-**"Describe the photos in my library"** (or "in my vault"). The library's photos are described in the post kit each one came from (one description serves the shoot and the library). `photo_words.py status "My vault"` says how many have no description, shoot by shoot, with the `sheets` command for each. Say the total first and ask before more than about 300; then go one post kit at a time. The photos added to the library itself are described with `sheets "My vault"` and their library numbers; a shoot's photo given there is refused and the answer names the kit and number to use.
+**Lines and notes are for finding photos only (rule 11).** They are your reading of a small picture, not the photographer's story. Never use a line, a paragraph or a tag as a fact in a note to a client or in anything you say about the day. Those words come only from what the photographer says.
 
-**"Find ... in my library"** ("find me on the computer", "every photo of someone laughing", "clips at the beach"): `python3 <scripts>/library_page.py find "<their words>"` (add `--photos` or `--clips` for one kind; `vault.py find` is the same search with the library's own numbers). It prints the photos that match, by shoot and id, and the clips, by name and shoot; it never looks at a picture. Everyday words (me, my, the, with, on...) are ignored and every other word has to match what is in the photo (its tags, your description) or its shoot's name; a clip matches by its name and its shoot's name, and a clip with no name yet only by its shoot. Tell them what came up in plain words ("Six photos from Hannah's shoot and two clips"); never read out numbers unless they ask. Nothing found is usually photos with no description yet (or still being read, which `find` says): say so, and offer to describe that shoot. The library page has the same search.
+## "Find ... in my library"
 
-**On a PC** there are no tags (no Vision there), so search goes by shoot name and by your descriptions; the page says so and shows the same line to copy. Everything above about describing works the same.
+("find me on the computer", "every photo of someone laughing", "clips at the beach"): `python3 <scripts>/library_page.py find "<their words>"` (add `--photos` or `--clips`; `vault.py find` is the same search with the library's own numbers). It prints the photos that match, by shoot and id, and the clips, by name and shoot; it never looks at a picture. Everyday words (me, my, the, with, on...) are ignored and every other word has to match what is in the photo (its tags, its line) or its shoot's name; a clip matches by its name and its shoot's name. Tell them what came up in plain words ("Six photos from Hannah's shoot and two clips"); never read out numbers unless they ask. Nothing found is usually a shoot with no lines yet (`library_page.py shoots` shows which): say so.

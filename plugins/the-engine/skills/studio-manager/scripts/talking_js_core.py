@@ -168,7 +168,7 @@ function clone(x){ return JSON.parse(JSON.stringify(x)); }
 function fixesNow(){ var o = {}; (T.REC.words || []).forEach(function(w, i){ if (w.w0 != null) o[i] = w.w; }); return o; }
 function snap(){
   var r = T.REC;
-  return clone({fixes: fixesNow(), cut: r.cut || [], splits: r.splits || [], speeds: r.speeds || [], zooms: T.ZL,
+  return clone({fixes: fixesNow(), cut: r.cut || [], edges: r.edges || [], splits: r.splits || [], speeds: r.speeds || [], zooms: T.ZL,
                 shots: T.SH.map(function(x){ return {a: x.a, b: x.b, ns: x.ns || [], v: x.v || null, from: x.from || 0, spot: x.spot, pos: x.pos || null, me: x.me || null}; }),
                 cap_pos: r.cap_pos || null, cap_size: r.cap_size || 1, captions: r.captions !== false});
 }

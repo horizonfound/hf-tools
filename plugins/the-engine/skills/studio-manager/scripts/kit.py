@@ -702,6 +702,13 @@ def cmd_picks(kit, a):
         v is not None for v in (a.singles, a.stories, a.carousel, reel, a.cover)) else load_rec(kit).get("picks", {})
     shown = {k: len(v) for k, v in p.items() if v and not (later and k == "reel")}
     line = ", ".join(f"{k} {n}" for k, n in shown.items())
+    if a.reel is not None and not later:
+        try:                                   # round 29: the first reel goes on "Let the Assistant choose" too
+            import reel_page
+            reel_page.assistant_picked(kit, "v1")
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the pick itself is saved in kit.json either way)
+            say(f"  (The reel page could not be set to the Assistant's pick just now: {e.__class__.__name__}. "
+                "Pressing \"Let the Assistant choose\" on the page shows it.)")
     if later:
         import reel_page
         try:
@@ -1916,11 +1923,11 @@ def words_status(kit):
 
 KIT_WORDS = {
     "eyebrow": "Post kit",
-    "lede": "Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add "
-            "it to your posting queue. Nothing gets posted for you.",   # v36 section 4 (Nicole, Dec 1): no captions
+    "lede": "Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then put "
+            "it on your posting calendar. Nothing gets posted for you.",   # Dec 3 (one set of dates; v36 section 4: no captions)
     "open_kit": "Open the kit folder",
     "open_photos": "Open the Photos folder",
-    "my_queue": "My posting queue",
+    "my_queue": "My posting calendar",          # Dec 3 (one set of dates): was "My posting queue"
     "reach": "I can't reach this shoot right now. Check that the photo drive is plugged in, then reload.",
     "reel": "Reels",                 # v27: the Reels card (four kinds of reel behind its door)
     "reel_sub": "Create as many reels as you like from this shoot: just photos, behind the scenes, B-roll or talking to camera. Each one is cut on the beat of your song and opens in CapCut, ready for your look.",   # v36 section 6: her order of the kinds
@@ -1954,13 +1961,13 @@ KIT_WORDS = {
     "not_written": "Not written yet. Tell me about it and I'll help with your {what}.",
     "open_words": "Open my words",
     "write_words": "Write my words",
-    "step_queue": "Add to my queue",
+    "step_queue": "Put it on my calendar",      # Dec 3 (Nicole): every "Add to my queue" becomes Put it on my calendar
     "need_made": "Make your {piece}",
-    "locked": " first. Then add it to your posting queue to see it in your feed and give it a date.",
-    "ready": "It's ready! Add it to your posting queue so you can see it in your feed and give it a date.",
+    "locked": " first. Then put it on your calendar to give it a day.",                 # Dec 3
+    "ready": "It's ready! Put it on your calendar to give it a day.",                   # Dec 3
     # v25: captions are optional ("Add to my queue works once the piece is made, caption or not"); without one
     # the button asks first, in a box on the page, never a browser pop-up
-    "ready_nocap": "Add it to your posting queue so you can see it in your feed and give it a date.",   # v36: no caption said
+    "ready_nocap": "Put it on your calendar to give it a day.",   # Dec 3 (v36: no caption said)
     "nocap_title": "You haven't written a caption for your {piece} yet",
     "nocap_text": "That's okay. Do you still want to add it to your posting queue, or write your caption first?",
     "nocap_add": "Add it to my queue",
@@ -1976,6 +1983,13 @@ KIT_WORDS = {
     "r_in": "in your posting queue",
     "r_made": "made, not in your queue yet",
     "r_not": "not made yet",
+    # Dec 3 (one set of dates, her approved mock-up): each piece as the calendar says it
+    "c_on": "on your calendar {day}",           # "<name>: <stage> · on your calendar Fri, Dec 11"
+    "c_strip": "on your calendar",              # under a reel's strip: "<stage> · Fri, Dec 11 on your calendar"
+    "c_made_not": "made, not on your calendar yet",     # ours: a made reel that isn't on the calendar
+    "c_put": "Put it on my calendar",
+    "c_putting": "Putting it on…",
+    "c_stage": {"idea": "Draft", "draft": "Draft", "ready": "Ready", "posted": "Posted"},   # round 13: on the calendar, a draft
     "how_often": "How often do you want to post?",
     "how_often_b": " I'll give each post a date.",
     "down_for": "Down for {day}.",
@@ -2010,6 +2024,12 @@ REELS_STYLE = """.onereel{margin:.7rem 0 0}.onereel .rn{font:600 12.5px/1.2 var(
 .qreels{margin:.35rem 0 0;padding:0;list-style:none;font-size:13.5px;color:var(--ink-2)}.qreels li{margin:.15rem 0}.qreels b{color:var(--ink);font-weight:600}
 .nocap .x{float:right;border:0;background:none;font-size:20px;line-height:1;color:var(--ink-2);cursor:pointer;margin:-.4rem -.3rem 0 0}"""
 # Ours, for her box: a long reel name in a button wraps inside the box, and the box never grows past a phone's width
+# Dec 3 (one set of dates): her mock-up's stage chip and small Put it on my calendar button, as written
+CAL_STYLE = """.sw{display:inline-block;font:700 11px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif;padding:1px 6px;border:1.5px solid #16161A;background:#fff;color:#16161A}
+.sw-ready{border-color:#2F7D4F;color:#2F7D4F}
+.sw-draft{border-style:solid;opacity:.85}
+.putit{margin-left:6px;font:700 12px "Helvetica Neue",Helvetica,Arial,sans-serif;background:#16161A;color:#fff;border:0;padding:5px 9px;border-radius:12px;cursor:pointer}
+.putit[disabled]{opacity:.6;cursor:default}"""
 OUR_REELS_STYLE = """.nocap .row button{max-width:100%;overflow-wrap:anywhere}
 .nocap h3,.qreels li,.onereel .rn{overflow-wrap:anywhere}"""
 # Ours, with the reason for each: the quiet line under the cards is decision 12 of v19 (the Singles and Covers the
@@ -2204,7 +2224,7 @@ body:not(.live) #queueLink{display:none}
 .qchips button{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:999px;padding:.45rem .8rem;font:600 13px/1 var(--sans);cursor:pointer}
 .qchips button:hover{border-color:var(--coral);color:var(--coral-2)}
 .qchips button[disabled]{opacity:.6;cursor:default}
-""" + REELS_STYLE + "\n" + OUR_REELS_STYLE + """
+""" + REELS_STYLE + "\n" + OUR_REELS_STYLE + "\n" + CAL_STYLE + """
 .also{margin-top:1.6rem;font-size:13.5px;color:var(--ink-2)}
 .also p{margin:0}
 .also .line{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.1rem}
@@ -2307,6 +2327,21 @@ function add(piece, reel){
     return redraw().then(function(){ busy = false; }, function(){ busy = false; location.reload(); });
   }, function(){ failed(W.cant_add); });
 }
+// Put it on my calendar (round 4, Nicole): the "Put it on your calendar?" pop-up (put-day.js) asks which day; then the
+// page is drawn again with the calendar's stage and day. Not now leaves everything as it was.
+function putIt(b){
+  if (busy || b.disabled) return;
+  const piece = b.dataset.put === 'carousel' ? 'carousel' : 'reel';
+  if (!live) { say(piece, W.saved_copy); return; }
+  if (typeof window.putOnCalendar !== 'function') { say(piece, W.cant_add); return; }
+  busy = true;
+  const o = {kit: KIT, onDone: function(res){
+    busy = false;
+    if (res && (res.day || res.already)) redraw().catch(function(){ location.reload(); });
+  }};
+  if (b.dataset.reel) o.reel = b.dataset.reel; else o.what = 'carousel';
+  window.putOnCalendar(o).then(function(shown){ if (!shown) busy = false; }, function(){ busy = false; });
+}
 function askRhythm(piece, reel){
   const qb = box(piece).querySelector('.qb');
   qb.textContent = '';
@@ -2338,6 +2373,8 @@ function rhythm(chip){
 document.addEventListener('click', function(e){
   const t = e.target.closest ? e.target : e.target.parentElement;
   if (!t) return;
+  const pu = t.closest('[data-put]');
+  if (pu) { stop(e); putIt(pu); return; }
   const a = t.closest('[data-add]');
   if (a) { stop(e); press(a); return; }
   const c = t.closest('[data-iv]');
@@ -2605,7 +2642,7 @@ def queue_box(piece, made, has_caption, q):
     K = KIT_WORDS
     head = _step(QUEUE_STEP, K["step_queue"])
     open_ = f"<div class='w q{{cls}}' data-box='queue-{piece}'>"
-    feed = f"<span class='qlink' role='link' tabindex='0' data-href='/posting.html'>{html.escape(K['feed'])} &rarr;</span>"
+    feed = f"<span class='qlink' role='link' tabindex='0' data-href='/calendar?view=grid'>{html.escape(K['feed'])} &rarr;</span>"
 
     def button(text, done=True):
         return f"<div class='qb'><button class='qbtn{' done' if done else ''}' type='button' disabled>{html.escape(text)}</button></div>"
@@ -2665,7 +2702,7 @@ def reels_queue_box(reel_list, has_caption, queues):
     can = [dict({"id": r["id"], "name": r["name"]}, **({} if has_cap(r) else {"nocap": True}))
            for r in reel_list if r["made"] and not in_q(r)]
     any_in = any(in_q(r) for r in reel_list)
-    feed = (f"<span class='qlink' role='link' tabindex='0' data-href='/posting.html'>{html.escape(K['feed'])} &rarr;</span>" if any_in else "")
+    feed = (f"<span class='qlink' role='link' tabindex='0' data-href='/calendar?view=grid'>{html.escape(K['feed'])} &rarr;</span>" if any_in else "")
     if can:
         nocap = "" if any(has_cap(r) for r in reel_list if r["made"] and not in_q(r)) else " data-nocap='1'"
         btn = (f"<button class='qbtn' type='button' data-add='reel' data-multi='1'{nocap} "
@@ -2675,6 +2712,98 @@ def reels_queue_box(reel_list, has_caption, queues):
                f"{html.escape(K['added'] if any_in else K['step_queue'])}</button>")
     return (f"<div class='w q' data-box='queue-reel'>{head}<ul class='qreels'>{''.join(rows)}</ul>"
             f"<div class='qb'>{btn}</div><p class='went'></p>{feed}</div>")
+
+
+# ---------- Dec 3 (Nicole, one set of dates: "the posting calendar owns all dates") ----------
+# Step 2 of each card is "Put it on my calendar": each piece as the calendar says it ("<name>: Draft · on your calendar
+# Fri, Dec 11"), or "not made yet" and a small Put it on my calendar button (ideas.put_piece: the first free day by
+# the calendar's spacing). The words and days are the calendar's own (ideas.calendar_state), so the kit and the
+# calendar always agree.
+
+def _putday():
+    """round 4: the "Put it on your calendar?" pop-up (ideas_page.putday_tag), or nothing when it can't be loaded."""
+    try:
+        import ideas_page
+        return ideas_page.putday_tag()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
+def kit_calendar(kit):
+    """This kit's posts on the posting calendar: {"reels": {reel id: post}, "designs": {design id: post}, "carousel":
+    post or None}. A post is ideas.calendar_state's (stage, date, title). Never raises: {} parts when it can't be read."""
+    out = {"reels": {}, "designs": {}, "carousel": None}
+    try:
+        import ideas
+        st = ideas.calendar_state()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return out
+    for p in st["posts"]:
+        if p.get("kit") != kit.name:
+            continue
+        if p.get("reel") and p["group"] in ("reel", "trend"):
+            have = out["reels"].get(p["reel"])
+            if have is None or (have["stage"] == "posted" and p["stage"] != "posted"):
+                out["reels"][p["reel"]] = p
+        if p.get("design"):
+            out["designs"][p["design"]] = p
+        if p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and p["group"] == "carousel"):
+            out["carousel"] = p
+    return out
+
+
+def cal_words(p):
+    """("Draft", "Fri, Dec 11") for a calendar post."""
+    return KIT_WORDS["c_stage"].get(p.get("stage"), ""), nice_day(p.get("date"))
+
+
+def cal_row(name, p, put_attrs=None, made=False):
+    """One row of step 2: "<b>name</b>: <chip>Draft</chip> · on your calendar Fri, Dec 11", or "not made yet" and the
+    small Put it on my calendar button (put_attrs: its data- attributes) for a piece that isn't on the calendar."""
+    e = html.escape
+    if p is not None:
+        st, day = cal_words(p)
+        return (f"<li><b>{e(name)}</b>: <span class='sw sw-{e(p.get('stage') or '')}'>{e(st)}</span> · "
+                f"{e(KIT_WORDS['c_on'].format(day=day))}</li>")
+    btn = (f" <button class='putit' type='button' {put_attrs}>{e(KIT_WORDS['c_put'])}</button>" if put_attrs else "")
+    return f"<li><b>{e(name)}</b>: {e(KIT_WORDS['c_made_not'] if made else KIT_WORDS['r_not'])}{btn}</li>"
+
+
+def cal_reels_box(reel_list, cal):
+    """Step 2 of the Reels card (Dec 3, her mock-up): every reel of the shoot as the calendar says it."""
+    rows = []
+    for r in reel_list:
+        p = cal["reels"].get(r["id"])
+        rows.append(cal_row(r["name"], p, f"data-put='reel' data-reel='{html.escape(r['id'])}'", made=bool(r.get("made"))))
+    return (f"<div class='w q' data-box='queue-reel'>{_step(QUEUE_STEP, KIT_WORDS['step_queue'])}<ul class='qreels'>{''.join(rows)}</ul>"
+            "<p class='went'></p></div>")
+
+
+def cal_piece_box(piece, made, cal, name=None, design=None, reel_id=None):
+    """Step 2 of a card with one piece (the carousel, or a shoot's only reel), Dec 3: the piece as the calendar says
+    it when it's on the calendar (a carousel design that is a calendar idea's counts: `design`); else her locked line
+    until it is made ("Make your carousel first. Then put it on your calendar to give it a day."), then Put it on
+    my calendar."""
+    e = html.escape
+    head = _step(QUEUE_STEP, KIT_WORDS["step_queue"])
+    p = (cal["reels"].get(reel_id or "v1") if piece == "reel" else
+         (cal["designs"].get(design) if design else None) or cal["carousel"])
+    if p is not None:
+        label = name or p.get("title") or piece.capitalize()
+        return f"<div class='w q' data-box='queue-{piece}'>{head}<ul class='qreels'>{cal_row(label, p)}</ul><p class='went'></p></div>"
+    if not made:
+        return (f"<div class='w q locked' data-box='queue-{piece}'>{head}<p class='ws'>{e(KIT_WORDS['need_made'].format(piece=piece) + KIT_WORDS['locked'])}</p>"
+                f"<div class='qb'><button class='qbtn' type='button' disabled>{e(KIT_WORDS['step_queue'])}</button></div></div>")
+    attrs = "data-put='reel' data-reel='" + e(reel_id or "v1") + "'" if piece == "reel" else "data-put='carousel'"
+    return (f"<div class='w q' data-box='queue-{piece}'>{head}<p class='ws'>{e(KIT_WORDS['ready'])}</p>"
+            f"<div class='qb'><button class='qbtn' type='button' {attrs}>{e(KIT_WORDS['step_queue'])}</button></div><p class='went'></p></div>")
+
+
+def cal_strip_status(p):
+    """Under a reel's strip (Dec 3, her mock-up): "<chip>Draft · Fri, Dec 11</chip> on your calendar"."""
+    st, day = cal_words(p)
+    return (f"<div class='status'><span class='sw sw-{html.escape(p.get('stage') or '')}'>{html.escape(st + ' · ' + day)}</span> "
+            f"{html.escape(KIT_WORDS['c_strip'])}</div>")
 
 
 def _strip(srcs, most, tall=False, again=False):
@@ -2883,6 +3012,7 @@ def build_page(kit):
         when_words = when
     f = card_facts(kit, rec)
     steps = steps_facts(kit, f)
+    cal = kit_calendar(kit)                      # Dec 3: the calendar's words and days for this kit's pieces
     kq = quote(kit.name)
 
     # the Reels card
@@ -2897,7 +3027,8 @@ def build_page(kit):
                            capcut_button if f.get("reel_project") else "")
                    if f["reel"] and f.get("reel_video")           # v27: a B-roll video saved from the page (ours: hers has no words for it on this card)
                    else _status(f"{html.escape(KIT_WORDS['in_capcut'])} <b>{html.escape(f['reel'])}</b>", True, capcut_button)
-                   if f["reel"] else _status(html.escape(KIT_WORDS["not_made"]), False))
+                   if f["reel"] else cal_strip_status(cal["reels"]["v1"]) if cal["reels"].get("v1")      # Dec 3
+                   else _status(html.escape(KIT_WORDS["not_made"]), False))
     # v25: several reels from one shoot: a preview of each one, by name (hers: up to 7 photos, then "+N"; "In
     # CapCut: <its newest project>" or "Not made yet"), and one Open in CapCut under them when any is made
     several = f.get("reels") or []
@@ -2914,6 +3045,7 @@ def build_page(kit):
             in_capcut = r["project"] and r["project"] != r.get("video")
             made = (_status(f"{html.escape(KIT_WORDS['in_capcut'])} <b>{html.escape(r['project'])}</b>", True) if in_capcut
                     else _status(f"{html.escape(OUR_KIT_WORDS['saved_video'])} <b>{html.escape(r['project'])}</b>", True) if r["project"]
+                    else cal_strip_status(cal["reels"][r["id"]]) if cal["reels"].get(r["id"])      # Dec 3: the calendar's stage and day
                     else _status(html.escape(KIT_WORDS["not_made"]), False))
             parts.append(f"<div class='onereel' data-reel='{html.escape(r['id'])}' title='{html.escape(OUR_KIT_WORDS['open_this_reel'], quote=True)}'>"
                          f"<div class='rn'>{html.escape(r['name'])}</div>{st}{made}</div>")
@@ -2948,9 +3080,12 @@ def build_page(kit):
         """Step 2, hers since v36 (section 4: no captions): the queue box alone (locked until made), never a words
         box and never the caption question (has_caption True: the button adds at once). A shoot with several
         reels has her list of reels in the Reel card's queue box."""
+        # Dec 3 (one set of dates): "Put it on my calendar", in the calendar's own words (was the posting queue's box)
         if piece == "reel" and several:
-            return reels_queue_box(several, True, steps.get("reels") or {})
-        return queue_box(piece, made, True, steps["queue"][piece])
+            return cal_reels_box(several, cal)
+        if piece == "carousel":
+            return cal_piece_box("carousel", made, cal, name=(car_pv or {}).get("name"), design=(car_pv or {}).get("id"))
+        return cal_piece_box("reel", made, cal, name=KIT_WORDS["reel"], reel_id="v1")
 
     reel_sub, car_sub, sto_sub = KIT_WORDS["reel_sub"], KIT_WORDS["carousel_sub"], KIT_WORDS["stories_sub"]
     if vp is not None:
@@ -3019,7 +3154,7 @@ def build_page(kit):
     # her three buttons under the lede, and the line that says what happened; the queue is a page of this same server
     folders = (f"<p class='folders'><button class='go' type='button' data-sub=''>{html.escape(KIT_WORDS['open_kit'])}</button> "
                + ("" if bare else f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> ") +
-               f"<a class='go' id='queueLink' href='/posting.html'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
+               f"<a class='go' id='queueLink' href='/calendar'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
     add_tail = ""
@@ -3061,7 +3196,7 @@ def build_page(kit):
 
     import words_page
     page_words = {k: KIT_WORDS[k] for k in ("opening_capcut", "capcut_unreached", "how_often", "how_often_b", "adding", "cant_add", "not_saved",
-                                            "which_title", "which_text")}      # (v36: no nocap_* words reach the page)
+                                            "which_title", "which_text", "c_putting")}      # (v36: no nocap_* words reach the page)
     page_words.update({k: OUR_KIT_WORDS[k] for k in ("opening", "unreached")})
     page_words["saved_copy"] = OUR_KIT_WORDS["saved_copy"].format(name=name)
     page_words["rhythms"] = list(words_page.RHYTHMS)          # her five chips, the words page's own list
@@ -3105,7 +3240,8 @@ def build_page(kit):
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}{ideas_tail}<script>{REEL_OPEN_SCRIPT}</script></body></html>")
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}{ideas_tail}<script>{REEL_OPEN_SCRIPT}</script>"
+            f"{_putday()}</body></html>")       # round 4: the "Put it on your calendar?" pop-up
     return page, need_previews
 
 

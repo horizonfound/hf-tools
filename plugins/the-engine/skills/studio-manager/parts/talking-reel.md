@@ -92,11 +92,11 @@ The moment a script is made, the Assistant cuts it by rule, with nobody asked; n
 
 ## The pauses
 
-**The pauses are closed by listening to the sound,** as part of that first cut: a clip ends where their voice actually stops, not where the Mac's word time says it does (the Mac sometimes stretches a word over the quiet after it), and any quiet longer than about a third of a second closes. The preview and the CapCut project are worked out the same way. `status` says "its pauses closed by the sound". **So never cut a word to close a pause.** On the timeline a clip's end still moves by whole words: the quiet is simply no longer inside the clip.
+**The pauses are closed by listening to the sound,** as part of that first cut: a clip ends where their voice actually stops, not where the Mac's word time says it does (the Mac sometimes stretches a word over the quiet after it), and any quiet longer than about a third of a second closes. The preview and the CapCut project are worked out the same way. `status` says "its pauses closed by the sound". **So never cut a word to close a pause.** On the timeline a clip's end moves by time, a split second at a time (sound and picture together): out brings back a pause or a missed sound for that clip.
 
 A talking reel whose script was made before Nov 30 is exactly as it was (a pause over 0.45 s closes, by the word times). When they say there is still dead air in one of those ("there's too much space between words"), run `talking_rec.py listen "<shoot>"`: it measures the video's sound once and closes the pauses by it, with their cuts, photos and videos kept as they are, and says how long the reel was and is ("The reel was 199.0 seconds and is 187.5."). Tell them that in one line. A Mac only. Pressing Edit my video again would do it too, but starts the edit afresh: never suggest that for this.
 
-**The way back.** Words the Assistant cut come back with one press on the page; a pause the sound closed has no button. When they say a pause they meant is gone ("it rushes my punch line", "I wanted that beat of silence", "put the pauses back"), run `talking_rec.py listen "<shoot>" --off`: the pauses play again as the word times alone work them out (a pause over 0.45 s still closes), for the whole reel, with their cuts, photos and videos kept as they are, and it says how long the reel was and is. It is all or nothing: there is no way to bring back one pause and keep the others closed, so say that in one line and let them choose. `listen` without `--off` closes them by the sound again. Any computer. Safe to run twice.
+**The way back.** Words the Assistant cut come back with one press on the page; a pause the sound closed has no button. When they say a pause they meant is gone ("it rushes my punch line", "I wanted that beat of silence", "put the pauses back"), run `talking_rec.py listen "<shoot>" --off`: the pauses play again as the word times alone work them out (a pause over 0.45 s still closes), for the whole reel, with their cuts, photos and videos kept as they are, and it says how long the reel was and is. That is every pause; for one, they drag that clip's end out on the timeline. `listen` without `--off` closes them by the sound again. Any computer. Safe to run twice.
 
 **What the sound can and can't do, if they ask.** It closes a pause hidden inside one word's time too (a breath or a click in the middle of it no longer keeps the pause open). Where there is real sound on both sides of a quiet and no word to tell which side is theirs, that quiet is left to play: nothing they said is ever dropped to close a pause. One loud moment (a clap, a laugh, a door) does not change where soft speech is cut.
 
@@ -127,7 +127,7 @@ This is the closer cut, on top of the first cut by rule. Nobody has to ask for i
 5. `talking_rec.py cut "<shoot>" --file <cuts.json>`. It answers "Saved: 4 cuts. The reel is now 28.4 seconds of talking. The page shows it in a few seconds." Cuts that touch or overlap are joined.
 6. **One line to them:** what you took out, and that it's on the page to watch. "I took out the warm-up, one restart, a doubled 'when' and the sign-off: 65 seconds is now 28. It's on the page to watch, and you can bring any of it back there." (On the page they highlight cut words and press Bring back.) Use the seconds the command printed. Never a list of word numbers.
 
-**`STOP: they've already made their own cuts on the page.`** They cut or brought back words themselves since the first cut by rule, or since your last cut. (The first cut by rule, untouched, never stops you: it is the Assistant's own.) Nothing was saved. Ask, with buttons: "You've made your own cuts on the page. Replace them with mine?" [Keep my cuts] [Replace them]. Only on Replace them, run the same command again with `--replace`. What it replaces is kept in the record, not thrown away, but the page shows only the new cut, so ask every time. Your own last cut can be done again without `--replace`. Bringing back every word you cut is their own work too: a fresh cut after that stops the same way.
+**`STOP: they've already made their own cuts on the page.`** They cut or brought back words, or moved a clip's end, since the first cut by rule or your last cut. (The first cut by rule, untouched, never stops you: it is the Assistant's own.) Nothing was saved. Ask, with buttons: "You've made your own cuts on the page. Replace them with mine?" [Keep my cuts] [Replace them]. Only on Replace them, run the same command again with `--replace`. What it replaces is kept in the record, not thrown away, but the page shows only the new cut, so ask every time. Your own last cut can be done again without `--replace`. Bringing back every word you cut is their own work too: a fresh cut after that stops the same way.
 
 **An empty cut is a cut.** If nothing should come out, save `{"cut": [], "why": []}` and say "I wouldn't take anything out: it's clean as it is." The page then knows you have looked.
 
@@ -142,7 +142,8 @@ This is the closer cut, on top of the first cut by rule. Nobody has to ask for i
 > frames, in a flow that changes one thing at a time (the curating rules). Leave the first line on them talking, so
 > people meet them before the photos start. Mostly "pip" (full screen, them small in the corner) so they stay in the
 > reel, with a few "full" where a photo should land on its own, and "center" now and then for a calmer beat.
-> Several photos flashing through ("ns" with 3 to 6) suit a list, a quick run of moments, or a longer stretch.
+> Anything named that you can see (toes, hands, paper boats) gets its own short stretch and one photo, starting on
+> its word. Flash several ("ns", 3–6) only where nothing is named. Hold the last photo a moment.
 > Never the same photo twice in a row, and don't use every photo. Cover kept words only, and no two stretches overlap.
 > Then tell them in one line what you did, and that they can click any photo on the page to change it.
 
@@ -207,8 +208,8 @@ Picking the right photo for each line is not enough: a reel that flips between f
    Never flip between corner, full and center sentence by sentence.
 5. **Clips are the doing, photos are the results.** A behind-the-scenes clip when they talk about doing the work ("my photo shoot", "it was such
    a good shoot"); photos for what came out of it. A clip is best as a bridge: into the story, or out of it.
-6. **Rhythm builds.** Early: one photo held across a line. In the middle: quicker runs (3 to 6 photos) on lists and busy moments ("their little
-   toes, their little hands", "running around in circles"). Then a breath: one strong photo held, full screen, at the emotional peak.
+6. **Rhythm builds.** Early: one photo held across a line. In the middle: quicker, each named thing its own photo ("their little toes",
+   "their little hands"). Then a breath: one strong photo held, full screen, at the emotional peak.
 7. **Wide, then close.** Open the story on a wide (the place), then medium (the people), then close-ups and details. Don't use the same photo
    twice, and don't use every photo.
 8. **Moves on the face are motivated.** A punch in (instant) on the words that land; a slow zoom across a line that builds (the payoff). At most
@@ -226,7 +227,7 @@ There is no command for the face moves yet: until one is added, the practice cop
 
 **Open CapCut** is on the page too (beside Make it in CapCut once this talking reel has been made, and in the result box); it opens CapCut with the newest project at the top of its list. You have no command for that either; if they ask you to open CapCut, point them to the button. When CapCut isn't on the Mac, the page says so and that it's free from capcut.com.
 
-A talking reel is not in the posting queue and does not show on the post kit's Reels card; if they ask, say so and that they post it from CapCut's export like any reel. When they tell you it's made, record it once: `python3 <scripts>/home.py did reel --note "made the Hannah talking reel"`.
+Once it's made, the page asks which day it goes on their posting calendar ("Put it on your calendar?", `parts/posting-queue.md`); they post it from CapCut's export. When they tell you it's made, record it once: `python3 <scripts>/home.py did reel --note "made the Hannah talking reel"`.
 
 ## Not proven yet, honestly
 

@@ -533,6 +533,11 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     idx = [i0]
     for h in holds:
         idx.append(idx[-1] + h)
+    times = got.get("times")                              # round 24: every cut on one of the song's own hits, by time
+    if times:
+        beats = times
+        idx = list(range(len(times)))
+        i0 = 0
     from_f = int(beats[i0] * FPS + 1e-6)                  # the song starts on the frame at or before the first beat
     if n_build:                                           # v37: from the song's own start, the build-up flashes first
         from_f = int(float(build.get("start") or 0.0) * FPS + 1e-6)
@@ -577,6 +582,8 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
             piece.update(clip=True, src=round(src, 3), length=length)
         out.append(piece)
     steps = [h // 2 if h % 2 == 0 else h / 2 for h in holds]   # beats; v37: a flash is half a beat (0.5)
+    if times:                                             # round 24: beats each piece really stays, to the half beat
+        steps = [max(0.5, round(2 * (b - a) / grid.period) / 2) for a, b in zip(times, times[1:])]
     if n_build:                                           # v37: the build-up flashes, in beats (a small part of one)
         steps = [round((cut_f[1] - cut_f[0]) / FPS / grid.period, 2)] * n_build + steps
     words, shortest, longest = timing.describe(items, steps, grid.period, vibe)
@@ -600,8 +607,9 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
              "wide_clips": wide_clips, "clips": clips,
              "photo_count": photo_no,
              "beats_line": ((f"Build-up: {fl if n_build else 0} quick flashes, then {n_build - fl} held to the drop, then " if n_build else "")
-                            + timing.beats_line(items[n_build:], holds)), "hits_line": timing.hits_line(grid, i0, holds),
-             "real_hits_line": timing.real_hits_line(grid, i0, holds),
+                            + timing.beats_line(items[n_build:], holds)),
+             "hits_line": None if times else timing.hits_line(grid, i0, holds),
+             "real_hits_line": timing.real_hits_times(grid, times) if times else timing.real_hits_line(grid, i0, holds),
              "kind_note": (f"I left out your last {'photo' if left_out == 1 else str(left_out) + ' photos'}: your song is "
                            f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
                           else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
@@ -797,6 +805,9 @@ def cmd_make(a):
     if picked and picked.get("beats"):
         bp = (picked["beats"].get("ai_beats") or {}).get("beats_path")
         beat_file = bp if bp and Path(bp).is_file() else None
+    if beat_file is None and song and a.kit:           # round 26: the timing they picked for this song in this shoot (timing_fix.py keep)
+        kept = Path(a.kit).expanduser() / ".kit" / "song-beats" / (Path(song).name + ".json")
+        beat_file = str(kept) if kept.is_file() else None
     pieces, facts = plan_reel(pieces_in, song, a.pace, a.song_start, a.fit, piece_hints, a.variation, beat_file,
                               song_length=(picked["seconds"] if picked else None))
     if pieces is None:

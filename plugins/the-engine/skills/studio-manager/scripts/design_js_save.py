@@ -222,6 +222,11 @@ DESIGN_SAVE_JS = r"""
   function finished(res, fell){
     say(res.words || SW.already(res.base));
     showOpen(true);
+    // round 4 (Nicole, Dec 3): nothing goes on the calendar by itself. Saved: "Put it on your calendar?" (put-day.js),
+    // never asked when this design is on the calendar already (an idea's draft, or put there before)
+    if (D.design && typeof window.putOnCalendar === 'function') {
+      try { window.putOnCalendar({kit: D.KIT, design: D.design.id, what: STORY ? 'stories' : 'design', done: STORY ? 'stories' : 'carousel'}); } catch (e) {}
+    }
     if (D.design) {
       D.design.unfinished = false;
       D.design.set = {base: res.base, count: res.count, same: true, fell: (fell || []).slice(), words: SW.already(res.base)};

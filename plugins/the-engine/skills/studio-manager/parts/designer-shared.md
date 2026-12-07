@@ -10,6 +10,8 @@ Saved with nothing changed, the page says "Already saved as ..." and makes no fi
 
 **If the page says "Too many unfinished saves are waiting"** (it takes sixty presses of Save slides that were each stopped part way, with none finished in between), run `design.py tidy "<kit>"`. It clears the waiting slides of saves that were left alone for an hour or more; none of those ever reached the Carousel folder, and nothing in that folder is changed. Then say "That's cleared. Press Save slides again." The page also clears them by itself: after an hour when it is that full, and day-old ones each time the designer is opened or slides are saved.
 
+Beside Save, "Do you like the photos and layouts I picked?" (stories: "... for your stories?") opens a note and its line to copy (SKILL.md's table).
+
 ## More photos
 
 **+ Add photos** (beside "Let the Assistant choose the photos") opens the shoot's Photos folder; photos they drag in show up at the end of the tray with the next numbers, and every photo that was there keeps its number, so nothing on the slides, in a pick or in a reel moves. A photo taken out of the folder or renamed stops the page until Reload. The numbers are for good: after photos were added, `kit.py sheet "<kit>"` keeps every number and draws the sheets again with the new photos at the end, so run it before you pick from a shoot that grew, and never number a shoot's photos any other way.

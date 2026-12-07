@@ -31,6 +31,72 @@ of your photos (#168–170)." A photo gone or renamed still asks for a Reload, a
 Nothing is kept in the browser.
 """
 
+# Round 26 (Nicole's mock-up, feedback-boxes.html): "Do you like the photos and layouts I picked?" (stories: "Do you
+# like the photos I picked for your stories?") beside Save, at the right end of the bar: a button that opens a box above
+# the bar with their note and the line to copy ("Here's what I'd change about my <shoot> carousel" / "... stories").
+# The note rides on the design's save as "likes" (as "ask" does: never part of the layout); style_notes.py keeps it,
+# word for word, when the line comes into the chat. The words are written into the page by design_page.py.
+DESIGN_LIKES_CSS = """
+.sv-in>.lk-wrap{margin-left:auto;position:relative}
+.lk-btn{border:0!important;background:none!important;box-shadow:none!important;padding:6px 2px!important;color:var(--soft);font-weight:500;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.lk-btn:hover,.lk-btn[aria-expanded=true]{color:var(--ink)}
+.lk-btn::after{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+.lk-btn[aria-expanded=true]::after{transform:translateY(1px) rotate(-135deg)}
+.lk-box{position:absolute;right:0;bottom:calc(100% + 10px);width:min(460px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 10px 30px -10px rgba(31,36,48,.45);z-index:30}
+.lk-box[hidden]{display:none}
+.lk-box label{display:block;font-size:13.5px}
+.lk-box label b{font-weight:600}
+.lk-box .ask-ex{display:block;color:var(--soft);font-size:12.5px;margin-top:3px}
+.lk-box textarea{display:block;width:100%;box-sizing:border-box;margin:6px 0 8px;font:400 14px/1.4 var(--sans);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);resize:vertical}
+.lk-box textarea:focus{outline:2px solid var(--sel);outline-offset:-1px}
+"""
+
+DESIGN_LIKES_JS = r"""
+(function(){
+  'use strict';
+  var D = window.Designer, $ = D.$;
+  var btn = $('lk-btn'), box = $('lk-box');
+  if (!btn || !box) return;
+  var note = $('lk-note'), words = $('lk-words'), copyBtn = $('lk-copy');
+  var LINE = words.getAttribute('data-line'), COPY = copyBtn.textContent, MAX = Number(note.getAttribute('maxlength')) || 600;
+  function likes(){ return (D.design && typeof D.design.likes === 'string') ? D.design.likes : ''; }
+  function show(){ words.textContent = LINE.replace('{shoot}', (D.S && D.S.name) || 'this shoot'); }
+  D.save.fields.push(function(body){ if (D.design && typeof D.design.likes === 'string') body.likes = D.design.likes; });
+  btn.addEventListener('click', function(){
+    box.hidden = !box.hidden;
+    btn.setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
+    if (box.hidden) return;
+    note.value = likes(); show(); D.focus(note);
+  });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !box.hidden) { box.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+  note.addEventListener('input', function(){
+    if (!D.design || D.blocked) return;
+    var v = note.value.trim().slice(0, MAX);
+    if (v === likes()) return;
+    D.design.likes = v;
+    D.save.queue();
+  });
+  var first = true;
+  D.on('design', function(){
+    if (document.activeElement !== note) note.value = likes(); show();
+    if (first && likes()) { box.hidden = false; btn.setAttribute('aria-expanded', 'true'); }   // round 28: a note already there shows
+    first = false;
+  });
+  D.on('render', function(){ note.disabled = !!D.blocked; });
+  var backT = null;
+  copyBtn.addEventListener('click', function(){
+    try {
+      var a = document.createElement('textarea');
+      a.value = words.textContent; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+      document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove();
+    } catch (e) {}
+    copyBtn.textContent = 'Copied';
+    clearTimeout(backT); backT = setTimeout(function(){ copyBtn.textContent = COPY; }, 1500);
+  });
+  show();
+})();
+"""
+
 DESIGN_ASK_JS = r"""
 (function(){
   'use strict';

@@ -43,6 +43,6 @@ On top it reads "My vault · Reel", "Make my reel.", "From your vault: any clips
 
 ## A single post's reel page
 
-- The path's "Single posts" links to the Single posts page; it never reads "Single posts post kit". The kit's own chooser reads Home › Single posts › Reels.
+- The top bar underlines **Single posts**, which opens the Single posts page; there is no shoot row, and it never reads "Single posts post kit".
 - **From your library:** every shoot a fold, a search and a shoot drop-down, tick what you want, then **Add to my post**; the page opens again in the same place, the clips under Your clips for this reel and the photos at the end of "I'll drag them in myself".
 - Each post's page settles on an address naming its reel (`&reel=<id>`), so Back, a reload or a tab left open comes back to that post, even after another post was opened.

@@ -112,7 +112,40 @@ OUR_WORDS = {
     "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",
     "rename_aria": "Rename {name}",
     "open_aria": "Open {name}",
+    # round 35 (Nicole, Dec 7: "an archive tab that goes under the single posts... keep it clean"): her approved mock-up
+    "tab_all": "Your single posts", "tab_arch": "Archived", "more": "More",
+    "archive": "Archive", "unarchive": "Move back to Single posts",
+    "archived": "Archived. It’s in the Archived tab.", "unarchived": "Moved back to your single posts.",
+    "none_arch": "Nothing archived yet. Archive a post from its ⋯ menu once it’s posted, and it moves here.",
 }
+
+ARCHIVE = "single-archive.json"          # round 35: {"ids": [...]}, in the Assistant's own folder; nothing else moves
+
+
+def _archive_path():
+    return Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / ARCHIVE
+
+
+def archived_ids():
+    try:
+        d = json.loads(_archive_path().read_text(encoding="utf-8"))
+        ids = d.get("ids") if isinstance(d, dict) else None
+        return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def set_archived(pid, on):
+    """Round 35: put one single post in the Archived tab (on) or back (off). Only its id is kept; its files, record and
+    calendar day are untouched. False when no single post has that id."""
+    if not any(p["id"] == pid for p in all_posts()):
+        return False
+    import arrange
+    ids = archived_ids()
+    (ids.add if on else ids.discard)(pid)
+    _archive_path().parent.mkdir(parents=True, exist_ok=True)
+    arrange.write_whole(_archive_path(), {"ids": sorted(ids)})
+    return True
 
 
 class Trouble(Exception):
@@ -358,7 +391,7 @@ def _clip_moments(rec, clips, own_videos):
                      "keep": True, "named": bool(c.get("named")) and bool(label), "by": "you", "set": True})
 
 
-def _start_reel(kit, name, kind, nums, videos=(), clips=()):
+def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None):
     """A reel of the standing kit for this single post: started with its kind and, in order, its own photos (theirs:
     "I'll drag them in myself", so nothing is picked for them). The kit's first reel is used when nobody has
     touched it; otherwise a new one is started and the one that was open is kept as it is. Returns its id."""
@@ -399,7 +432,8 @@ def _start_reel(kit, name, kind, nums, videos=(), clips=()):
             _clip_moments(rec, clips, own)
         reel_page.start_as(saved, kind)
         on_sheet = {x["n"] for x in rows}
-        picks = [{"n": n, "h": ""} for n in nums if n in on_sheet][:reel_page.MAX_PICKS]
+        marks = marks or {}                # round 9: an idea's Longer (+) and Quicker (-), by the kit's number
+        picks = [{"n": n, "h": marks.get(n, "") if marks.get(n) in ("+", "-") else ""} for n in nums if n in on_sheet][:reel_page.MAX_PICKS]
         if kind != "broll":
             saved["picks"] = picks
             saved["mine"] = True
@@ -449,16 +483,32 @@ def _story_state(nums):
     return {"slides": max(1, len(nums)), "bg": "#ffffff", "blocks": blocks}
 
 
-def _start_design(kit, name, kind, nums, token):
+def _start_design(kit, name, kind, nums, token, layout=None):
     """A carousel design or a set of stories of the standing kit for this single post, its photos one to a slide.
-    The same token gives the same design back (design.new_design), so a second try never leaves two."""
+    The same token gives the same design back (design.new_design), so a second try never leaves two.
+    Round 9 (Nicole, Dec 3): when the Assistant chose the photos (a single post idea's Make this), `layout` is its plan:
+    a list of layouts with the kit's numbers (the idea's own design), or "auto" (the designer's sets and single slides
+    by rule, design.auto_layout): never one flat photo after another. Photos they dropped in themselves (no layout)
+    open one to a slide, as they always did."""
     import arrange
     import design
     import kit as kit_mod
     k = design.STORIES if kind == "stories" else design.CAROUSEL
     rows = arrange.sheet_rows(kit)
     rec = kit_mod.load_rec(kit)
-    state = _story_state(nums) if kind == "stories" else design.seed_state(rec, nums, rows)
+    state = None
+    if layout is not None:
+        parts = layout if isinstance(layout, list) else design.auto_layout(k, nums)
+        try:
+            state = design.layout_state(k, parts, rows) if parts else None
+        except ValueError as e:
+            arrange.log(f"single posts: the idea's layouts didn't fit ({e}); laid out by rule")
+            parts = design.auto_layout(k, nums)
+            state = design.layout_state(k, parts, rows) if parts else None
+        if state is not None and kind != "stories":
+            state["bg"] = design.kit_bg(rec) or state.get("bg")
+    if state is None:
+        state = _story_state(nums) if kind == "stories" else design.seed_state(rec, nums, rows)
     if design.validate_state(state, {x["n"] for x in rows}, kind=k)[0] is None:
         state = design.blank_story() if kind == "stories" else {"slides": design.SLIDES_MIN, "bg": design.kit_bg(rec), "blocks": []}
     dname = name if design.clean_name(name) == name else None
@@ -468,6 +518,44 @@ def _start_design(kit, name, kind, nums, token):
     if code != 200:
         raise Trouble(str(out.get("words") or OUR_WORDS["cant_open"]))
     return out["design"]["id"]
+
+
+def _plan_for(kit, run, done, nums, kind):
+    """Round 9: the plan a single post idea's Make this carried (tray ask "plan": {"order": [library ids], "marks":
+    {library id: "+"|"-"}, "design": [{"layout", "photos": [library ids]}] or "auto": true}), in the kit's own
+    numbers: (numbers in the idea's order, the layouts or "auto" or None, {number: mark}). No plan: as it was."""
+    plan = (run.get("ask") or {}).get("plan")
+    if not isinstance(plan, dict):
+        return nums, None, {}
+    num_of = {}
+    for m in done:
+        if m.get("into") != "Photos":
+            continue
+        got = _numbers(kit, [m["dst"]])
+        for i in m.get("lib") or []:
+            if got:
+                num_of[str(i)] = got[0]
+    order = [num_of[i] for i in (plan.get("order") or []) if i in num_of]
+    order = [n for k_, n in enumerate(order) if n in nums and n not in order[:k_]]
+    nums = order + [n for n in nums if n not in order]
+    marks = {num_of[i]: v for i, v in (plan.get("marks") or {}).items() if i in num_of and v in ("+", "-")}
+    layout = None
+    if kind in ("carousel", "stories"):
+        layout = "auto"
+        parts = plan.get("design")
+        if isinstance(parts, list) and parts:
+            mapped = []
+            for p_ in parts:
+                ph = [num_of.get(str(i)) for i in (p_.get("photos") or [])] if isinstance(p_, dict) else [None]
+                if None in ph:
+                    mapped = None
+                    break
+                mapped.append({"layout": p_.get("layout"), "photos": ph})
+            if mapped:
+                layout = mapped
+                flat = [n for p_ in mapped for n in p_["photos"]]
+                nums = flat + [n for n in nums if n not in flat]
+    return nums, layout, marks
 
 
 def finish(kit, run):
@@ -502,16 +590,18 @@ def finish(kit, run):
             if any(m.get("from") == "library" for m in done):
                 post["from_library"] = sorted({i for m in done for i in (m.get("lib") or [])})
             nums = _numbers(kit, photos)
+            nums, layout, marks = _plan_for(kit, run, done, nums, kind)     # round 9: an idea's order, layouts and marks
             if kind in REEL_KINDS:
-                post["reel"] = _start_reel(kit, name, kind, nums, videos, clips)
+                post["reel"] = _start_reel(kit, name, kind, nums, videos, clips, marks)
             elif kind == "talking":
                 if not videos:
                     raise Trouble(OUR_WORDS["cant_open"])
                 post["talk"] = _start_talk(kit, name, videos[0])
             else:
-                post["design"] = _start_design(kit, name, kind, nums, "single-" + run["id"])
+                post["design"] = _start_design(kit, name, kind, nums, "single-" + run["id"], layout)
             d["posts"].append(post)
             save_posts(kit, d)
+            _claim_day(kit, post)          # Dec 3, round 2: started from a day on the posting calendar
         elif _join(post, run):
             # the button pressed again (a file that could not be reached the first time has come in since): what is
             # in now joins THIS single post, so its pages show it; nothing of the piece it started is changed
@@ -557,7 +647,18 @@ def make_empty(kind):
             post["design"] = _start_design(kit, name, kind, [], "single-" + pid)
         d["posts"].append(post)
         save_posts(kit, d)
+        _claim_day(kit, post)              # Dec 3, round 2: started from a day on the posting calendar
     return page_for(kit, post)
+
+
+def _claim_day(kit, post):
+    """Dec 3, round 2 (Nicole's approved mock-up, add a post on an empty day): a single post started from the
+    calendar's "Add a post on <day>" goes on the calendar on that day (ideas.claim_single). Never raises."""
+    try:
+        import ideas
+        ideas.claim_single(kit, post)
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
 
 
 def post_of_piece(kit, piece):
@@ -1186,15 +1287,17 @@ def all_posts():
                     "what": OUR_WORDS["old_talk"] if s["as"] == "talking" else OUR_WORDS["old_clip"], "cover": None, "video": True,
                     "_made": (s.get("date") or "", -1)})
     out.sort(key=lambda x: x["_made"], reverse=True)
+    arch = archived_ids()
     for x in out:
         x.pop("_made")
+        x["archived"] = x["id"] in arch          # round 35: the Archived tab
     return out
 
 
 def row_facts():
     """For the post kits page's Single posts row (lane P draws it): how many, the line that says so in her words,
     up to three covers (None where a single post has no photo: the page draws its play mark), and the page."""
-    got = all_posts()
+    got = [x for x in all_posts() if not x.get("archived")]     # round 35: archived ones stay off the row
     n = len(got)
     count = "" if not n else (WORDS["row_post"] if n == 1 else WORDS["row_posts"].format(n=n))
     return {"count": n, "title": WORDS["h1_plain"], "small": WORDS["row_small"] + (" · " + count if count else ""),
@@ -1253,6 +1356,18 @@ h1 em{font-style:normal;color:var(--accent)}
 .libcard:hover{background:var(--ink);color:#fff}
 .find{display:block;margin-top:16px;width:100%;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid var(--line);background:#fff;border-radius:0}
 .find[hidden]{display:none}
+/* round 35: the Archived tab and the ... menu (her approved mock-up) */
+.sptabs{display:flex;gap:26px;border-bottom:1.5px solid var(--line);margin:18px 0 6px;font:600 15px/1 var(--sans)}
+.sptabs button{background:none;border:0;padding:0 0 11px;margin:0 0 -1.5px;font:inherit;color:var(--ink-2);cursor:pointer;border-bottom:2px solid transparent}
+.sptabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.sptabs i{font-style:normal;font-weight:400;opacity:.7}
+.kit .more{margin-left:auto;background:none;border:0;font-size:18px;line-height:1;color:var(--ink-2);cursor:pointer;padding:2px 4px}
+.kit .more:hover{color:var(--ink)}
+.spmenu{position:absolute;right:6px;top:calc(100% - 4px);background:#fff;box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:30;min-width:170px}
+.spmenu button{display:block;width:100%;background:none;border:0;padding:10px 14px;font:14px/1.2 var(--sans);text-align:left;cursor:pointer}
+.spmenu button:hover{background:var(--paper)}
+.kit .nm{position:relative}
+.sptoast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;font-size:14px;display:none;z-index:60}
 """
 
 FIND_FROM = 9                           # ours: the search shows once there are this many single posts (hers: "a search once there are many")
@@ -1275,12 +1390,14 @@ function card(p){
   if (p.video || !p.cover) im.textContent = '▶';   // v38: a video keeps its play mark on its still
   const meta = [niceDay(p.date), p.files == null ? '' : (p.files === 1 ? W.file : fill(W.files, {n: p.files}))].filter(Boolean).join(' · ');
   const tx = document.createElement('div'); tx.className = 'tx';
-  tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
+  tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button><button class="more" type="button" aria-haspopup="menu" aria-label="${esc(W.more)}">⋯</button></div>
     <div class="meta">${esc(meta)}</div><div class="made"><span>${esc(p.what)}</span>${p.note ? '<span>' + esc(p.note) + '</span>' : ''}</div><p class="note" role="status"></p>`;
   el.append(im, tx);
   const open = async () => { const d = await post('/single-open', {id: p.id});
     if (d && d.ok && d.url) { location.href = d.url; return; } tx.querySelector('.note').textContent = (d && d.words) || W.didnt; };
-  el.onclick = e => { if (e.target.closest('.pen')) { e.stopPropagation(); rename(el, p); return; } if (e.target.closest('input')) return; open(); };
+  el.onclick = e => { if (e.target.closest('.pen')) { e.stopPropagation(); rename(el, p); return; }
+    if (e.target.closest('.more')) { e.stopPropagation(); menu(el, p); return; }
+    if (e.target.closest('.spmenu') || e.target.closest('input')) return; open(); };
   el.onkeydown = e => { if (e.key === 'Enter' && e.target === el) open(); };
   return el;
 }
@@ -1295,13 +1412,33 @@ function rename(el, p){
     draw(); };
   inp.onkeydown = e => { if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true); inp.onclick = e => e.stopPropagation();
 }
+let TAB = 'all';      // round 35: 'all' (Your single posts) or 'arch' (Archived)
+function say(s){ const t = $('spToast'); t.textContent = s; t.style.display = 'block'; clearTimeout(say.t); say.t = setTimeout(() => t.style.display = 'none', 2400); }
+function menu(el, p){
+  document.querySelectorAll('.spmenu').forEach(x => x.remove());
+  const box = document.createElement('div'); box.className = 'spmenu'; box.setAttribute('role', 'menu');
+  box.innerHTML = `<button type="button" role="menuitem" data-r>${esc(W.rename)}</button><button type="button" role="menuitem" data-a>${esc(p.archived ? W.unarchive : W.archive)}</button>`;
+  el.querySelector('.nm').append(box);
+  box.querySelector('[data-r]').onclick = e => { e.stopPropagation(); box.remove(); rename(el, p); };
+  box.querySelector('[data-a]').onclick = async e => { e.stopPropagation(); box.remove();
+    const on = !p.archived, d = await post('/single-archive', {id: p.id, on});
+    if (d && d.ok) { p.archived = on; draw(); say(on ? W.archived : W.unarchived); }
+    else { const c = el.querySelector('.note'); if (c) c.textContent = (d && d.words) || W.didnt; } };
+}
+document.addEventListener('click', () => document.querySelectorAll('.spmenu').forEach(x => x.remove()));
+document.querySelectorAll('.sptabs button').forEach(b => b.onclick = () => { TAB = b.dataset.t; draw(); });
 function draw(){
   // newest first; a search once there are many (her section 13: "people are going to have hundreds of single posts")
   $('find').hidden = POSTS.length < FIND_FROM;
   const q = $('find').value.trim().toLowerCase();
-  const list = POSTS.filter(p => !q || String(p.name).toLowerCase().includes(q) || String(p.what).toLowerCase().includes(q));
+  const nArch = POSTS.filter(p => p.archived).length;
+  $('nAll').textContent = '(' + (POSTS.length - nArch) + ')'; $('nArch').textContent = '(' + nArch + ')';
+  document.querySelectorAll('.sptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === TAB));
+  const list = POSTS.filter(p => (TAB === 'arch') === !!p.archived)
+    .filter(p => !q || String(p.name).toLowerCase().includes(q) || String(p.what).toLowerCase().includes(q));
   const g = $('grid'); g.innerHTML = ''; list.forEach(p => g.append(card(p)));
   $('empty').hidden = POSTS.length > 0;
+  $('noArch').hidden = !(TAB === 'arch' && nArch === 0);
   $('noMatch').textContent = (q && !list.length) ? fill(W.no_match, {q}) : '';
 }
 $('find').oninput = () => draw();
@@ -1321,7 +1458,7 @@ def page_html():
     import home_base
     e = html.escape
     words = {k: WORDS[k] for k in ("files", "file", "rename")}
-    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match")})
+    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match", "more", "archive", "unarchive", "archived", "unarchived")})
     import new_kit_box
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(WORDS['h1_plain']))}</title><style>{home.HOME_LOOK}{LOOK}</style></head><body>"
@@ -1333,6 +1470,9 @@ def page_html():
             f"<a class='libcard' href='/library'>{e(WORDS['library_link'])}</a>"
             f"<input class='find' id='find' type='search' placeholder='{e(WORDS['find'], quote=True)}' aria-label='{e(WORDS['find'], quote=True)}' hidden>"
             f"<p class='say' id='pageSay' role='status'></p>"
+            f"<div class='sptabs' role='tablist'><button type='button' class='on' data-t='all'>{e(OUR_WORDS['tab_all'])} <i id='nAll'></i></button>"
+            f"<button type='button' data-t='arch'>{e(OUR_WORDS['tab_arch'])} <i id='nArch'></i></button></div>"
+            f"<p class='empty' id='noArch' hidden>{e(OUR_WORDS['none_arch'])}</p><div class='sptoast' id='spToast' role='status'></div>"
             f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p><p class='say' id='noMatch'></p></div>"
             f"{new_kit_box.script_tag()}"
             f"<script>const W = {home._json_for_script(words)};const FIND_FROM = {FIND_FROM};{PAGE_JS}</script></body></html>")
@@ -1343,9 +1483,39 @@ def _send(handler, obj, code=200):
     return new_kit_box._send(handler, obj, code)
 
 
+def talk_cover_bytes(kit_name, vid):
+    """Round 30 (Dec 6, Nicole: talking to camera posts show on the calendar): GET /talk-cover?kit=&talk=, a small
+    JPEG of the start of one of a kit's talking reels' video (half a second in, as every video single post's cover),
+    made once in that kit's own hidden folder (.kit/single-covers; the video is only read). The kit is found by its
+    exact name in Your Content and the video through the talking reel's own record; nothing a page sends is ever
+    part of a path. None when there is no video yet (the tile keeps its plain look)."""
+    import arrange
+    import talking_rec
+    try:
+        kit = arrange.kit_by_name(kit_name)
+        if kit is None or not isinstance(vid, str) or not 1 <= len(vid) <= 40:
+            return None
+        if vid not in {v["id"] for v in talking_rec.reel_info(kit)["versions"]}:
+            return None
+        name = talking_rec.load(kit, reel=vid).get("video")
+        talk = talking_rec.talk_by_name(kit, name) if isinstance(name, str) and name else None
+        p = Path(talk["path"]) if talk and talk.get("path") else None
+        if p is None or p.is_symlink() or not p.is_file():
+            return None
+        return _video_cover_bytes(kit, {"id": "talk-" + vid}, ("video", p))
+    except (Exception, SystemExit):  # noqa: BLE001  (a picture is a nicety, never a stop)
+        return None
+
+
 def handle_get(handler, path, q):
     """new_kit_box.handle_get has checked who is asking (this server's own name, never another website)."""
     import new_kit_box
+    if path == "/talk-cover":
+        k, v = q.get("kit", [""]), q.get("talk", [""])
+        data = talk_cover_bytes(k[0] if k else "", v[0] if v else "")
+        if data is None:
+            return _send(handler, {"ok": False}, 404)
+        return new_kit_box._send_bytes(handler, data, "image/jpeg", cache="private, max-age=600")
     if path == "/single-posts":
         return new_kit_box._send_bytes(handler, page_html().encode("utf-8"), "text/html; charset=utf-8")
     if path == "/single-cover":
@@ -1379,6 +1549,11 @@ def handle_post(handler, path, query):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
             ok, got = open_post(body["id"])
             return _send(handler, {"ok": True, "url": got} if ok else {"ok": False, "words": got})
+        if path == "/single-archive":           # round 35: the Archived tab
+            if set(body) != {"id", "on"} or not isinstance(body["on"], bool):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            ok = set_archived(body["id"], body["on"])
+            return _send(handler, {"ok": True} if ok else {"ok": False, "words": OUR_WORDS["gone"]})
         if path == "/single-rename":
             if set(body) != {"id", "name"} or not isinstance(body["name"], str) or len(body["name"]) > 200:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)

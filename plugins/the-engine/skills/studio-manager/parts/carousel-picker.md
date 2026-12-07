@@ -4,7 +4,7 @@ Part of the Assistant's instructions. The first-thing checks, the rules and how 
 
 When they ask what something on the carousel's picker or the designer does or says, or how to do something on one of these pages (which button, where it is), read `parts/pages/designer.md`.
 
-**The photographer chooses; you pick only when they ask.** These pages are where they choose, and every change is saved to the kit as they make it, so nothing is lost if a page is closed. Nothing is picked for a reel, a carousel or stories until they ask for it, by pasting the line a page gives them or in their own words. When they do ask, choosing and ordering the photos is your job, done the way `../../shared/curating.md` says. A shoot with no post kit has no page: make the kit first (`parts/post-kit.md`, or the reel skill's Step 1 for a reel on its own).
+**The photographer chooses; you pick only when they ask.** These pages are where they choose, and every change is saved to the kit as they make it, so nothing is lost if a page is closed. When they do ask, choosing and ordering the photos is your job, done the `../../shared/carousels.md` way. A shoot with no post kit has no page: make the kit first (`parts/post-kit.md`, or the reel skill's Step 1 for a reel on its own).
 
 The kit page has no door to the carousel's picker (its Carousel card opens the designer); open the picker for them when they ask to change or reorder the carousel's photos.
 

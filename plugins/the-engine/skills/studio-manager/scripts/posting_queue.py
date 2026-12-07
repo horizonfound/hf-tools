@@ -1150,7 +1150,10 @@ def tile_bytes(t, why=None):
     return None
 
 
-def import_feed(tiles, handle=None):
+FEED_PROFILE = "_profile.jpg"   # Dec 3: their profile photo, in the feed folder, when the last read could get it
+
+
+def import_feed(tiles, handle=None, avatar=None):
     """The last posts as the browser saw them: [{href, src (the full-size picture's address) or data (a jpeg data
     URL), w, h, reel, carousel, pinned}]. Fetches or decodes one jpeg per post into the feed folder and replaces
     feed.json whole. Returns the feed. Nothing but a jpeg is ever written into the folder; the addresses are
@@ -1181,11 +1184,24 @@ def import_feed(tiles, handle=None):
         raise ValueError("no usable tiles" + (f"; the first picture couldn't be fetched: {why[0]}" if why else ""))
     old = load_feed()
     for p_ in FEED_THUMBS.glob("*.jpg"):      # the old grid's tiles, no longer shown: set aside, not deleted
-        if p_.stem not in seen:
+        if p_.stem not in seen and not p_.name.startswith("_"):
             keep = FEED_THUMBS / "older"
             keep.mkdir(exist_ok=True)
             this_computer.replace(p_, keep / p_.name)   # on a PC, waits a moment if the page is showing it right then
     f = {"handle": (handle or old.get("handle") or "").lstrip("@") or None, "read_at": now(), "posts": posts}
+    # Dec 3 (Nicole: the Grid view's circle): their profile photo, when the snippet found it on their profile page
+    # ("avatar", the picture's address on Instagram's own picture server, fetched like a tile). Kept under a new
+    # name each time (the one before is left where it is); none at all when it couldn't be had: the page then
+    # shows a plain grey circle, never one made up.
+    f["profile"] = None
+    if isinstance(avatar, str) and avatar:
+        try:
+            raw = fetch_tile(avatar)
+            name = "_profile-" + hashlib.sha1(raw).hexdigest()[:10] + ".jpg"
+            (FEED_THUMBS / name).write_bytes(raw)
+            f["profile"] = f"feed/{name}"
+        except (OSError, ValueError) as e:
+            say(f"(your profile photo couldn't be fetched: {' '.join(str(e).split())[:120]})")
     save_feed(f)
     return f
 
@@ -1207,13 +1223,16 @@ def grab_script(port=None, handle=None):
       .map(x => ({u: x[0], w: parseInt(x[1]) || 0})).sort((a, b) => b.w - a.w);
     return c.length ? c[0].u : (img.currentSrc || img.src);
   };
+  // Dec 3: their profile photo (the round picture at the top of their profile), when the page shows one
+  const av = document.querySelector('header img[alt*="profile picture" i]') || document.querySelector('header img');
+  const avatar = av ? best(av) : null;
   const tiles = links.map(a => {
     const img = a.querySelector('img');
     const href = a.getAttribute('href').split('?')[0];
     return {href, src: best(img), reel: href.includes('/reel/'),
       carousel: !!a.querySelector('svg[aria-label="Carousel"]'), pinned: !!a.querySelector('svg[aria-label="Pinned post icon"]')};
   });
-  return JSON.stringify({handle, tiles});
+  return JSON.stringify({handle, avatar, tiles});
 })()""" % FEED_MAX
 
 
@@ -1448,6 +1467,116 @@ def _remind_keep(res):
         pass
 
 
+CAL_REMIND = "cal:"      # Dec 3: a calendar post's reminder, as reminders.py sees it: a piece named "cal:<calendar post id>"
+
+
+class CalAndQueueLock:
+    """Dec 3: the calendar's lock (ideas.home_lock) and then the queue's, the one order ideas.py takes them in, for a
+    reminders round that reads and saves both. Each `with` takes both afresh; never entered twice at once by a thread."""
+
+    def __init__(self):
+        self._held = threading.local()
+
+    def __enter__(self):
+        import arrange
+        import ideas
+        a = arrange.locked(ideas.home_lock())
+        a.__enter__()
+        try:
+            q = queue_lock()
+            q.__enter__()
+        except BaseException:
+            a.__exit__(*sys.exc_info())
+            raise
+        self._held.cms = (a, q)
+        return self
+
+    def __exit__(self, *exc):
+        a, q = self._held.cms
+        self._held.cms = None
+        try:
+            q.__exit__(*exc)
+        finally:
+            a.__exit__(*exc)
+        return False
+
+
+CAL_AND_QUEUE_LOCK = CalAndQueueLock()
+
+
+def _cal_remind_pieces(p):
+    """Dec 3: the calendar's posts that have a reminder of their own (set on the Grid view: ideas.set_remind), as the
+    pieces reminders.py reads ({id: "cal:<id>", shoot_name, kind, status, date, kit, remind_on, remind_time, event_*}).
+    A post whose reel is in the queue, ready to post, is reminded through that piece instead: its own event, if it
+    had one, is turned off here so it is taken away. Never raises: a calendar that can't be read gives none."""
+    try:
+        import ideas
+        cal = ideas.load_cal()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+    out = []
+    for c in cal["posts"]:
+        if not (c.get("remind_on") or c.get("event_uid")):
+            continue
+        try:
+            kit = ideas.kit_dir_of(c)
+            x = ideas._linked_piece(p, c) if kit is not None else None
+            kind = "reel"
+            if c.get("idea") and kit is not None:
+                idea = next((i for i in ideas.load_ideas(kit)["ideas"] if i["id"] == c["idea"]), None) or {}
+                kind = {"reel": "reel", "trend": "reel", "carousel": "carousel", "stories": "stories"}.get(ideas.group_of(idea), "post") if idea else "post"
+            elif c.get("piece") == "carousel":
+                kind = "carousel"
+            name = ideas.shown(kit) if kit is not None else ""
+        except (Exception, SystemExit):  # noqa: BLE001
+            x, kind, name, kit = None, "post", "", None
+        on = bool(c.get("remind_on")) and not (x is not None and x.get("status") == "green")
+        y = {"id": CAL_REMIND + c["id"], "shoot_name": name, "kind": kind, "status": "posted" if c.get("posted_at") else "green",
+             "date": c.get("date"), "remind_on": on, "remind_time": c.get("remind_time")}
+        if kit is not None:
+            y["kit"] = str(kit)
+        for k in ("event_uid", "event_sig", "event_cal"):
+            if c.get(k):
+                y[k] = c[k]
+        out.append(y)
+    return out
+
+
+def _remind_load():
+    """Dec 3: the queue, with the calendar's reminded posts added as "cal:" pieces, for one reminders round."""
+    p = load()
+    p["pieces"] = [x for x in p.get("pieces") or [] if not str((x or {}).get("id", "")).startswith(CAL_REMIND)] + _cal_remind_pieces(p)
+    return p
+
+
+def _remind_save(p):
+    """Dec 3: a round's save: the queue's own pieces to posting.json (as ever), and the "cal:" pieces' event fields
+    (event_uid, event_sig, event_cal: all a round ever changes) onto their calendar posts in calendar.json. Called
+    under CAL_AND_QUEUE_LOCK."""
+    mine = [x for x in p.get("pieces") or [] if str((x or {}).get("id", "")).startswith(CAL_REMIND)]
+    p["pieces"] = [x for x in p.get("pieces") or [] if not str((x or {}).get("id", "")).startswith(CAL_REMIND)]
+    save(p)
+    if not mine:
+        return
+    import ideas
+    cal = ideas.load_cal()
+    by = {x["id"][len(CAL_REMIND):]: x for x in mine}
+    changed = False
+    for c in cal["posts"]:
+        y = by.get(c["id"])
+        if y is None:
+            continue
+        for k in ("event_uid", "event_sig", "event_cal"):
+            if y.get(k) is None and k in c:
+                del c[k]
+                changed = True
+            elif y.get(k) is not None and c.get(k) != y[k]:
+                c[k] = y[k]
+                changed = True
+    if changed:
+        ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))     # not save_cal: that would start another round
+
+
 def remind_once(wait=0):
     """One reminders round, to its end: read the queue, talk to the calendar with the lock let go, merge the few
     fields back (reminders.run). When another program's round is at work, try again for up to `wait` seconds.
@@ -1457,7 +1586,9 @@ def remind_once(wait=0):
     while True:
         _IN_ROUND.on = True
         try:
-            res = posting_reminders.run(load, save, QUEUE_LOCK)   # (v38 fix) across programs too
+            # Dec 3 (one set of dates): the calendar's own posts get reminders too ("cal:<id>", _remind_load), so the
+            # round reads and saves through the calendar and the queue together, the calendar's lock first
+            res = posting_reminders.run(_remind_load, _remind_save, CAL_AND_QUEUE_LOCK)   # (v38 fix) across programs too
         except BaseException as e:  # noqa: BLE001  (run never raises; if it ever did, the queue is still as it was)
             res = {"changed": False, "changes": {}, "did": [], "problem": posting_reminders.STOPPED_HERE,
                    "detail": f"{e.__class__.__name__}: {str(e)[:160]}", "note": None, "to_open": []}
@@ -2320,7 +2451,79 @@ def thumb_wanted(path):
 OPEN_WORDS = {"Carousel": "Your Carousel folder is open in {app}.", "Stories": "Your Stories folder is open in {app}."}
 
 
+class _PageWriter:
+    """Round 13 (Nicole's flow mock-up, Dec 4): the note "Your ideas are ready" sits in the corner of EVERY page. Every
+    whole page this server sends (text/html with a </body>) gets ideas_page.note_tag() put in before its </body>, here in
+    one place, its Content-Length made right. Everything else passes straight through, byte for byte, as it was."""
+
+    def __init__(self, real, owner):
+        self.real, self.owner, self.buf = real, owner, None
+
+    def write(self, b):
+        if not getattr(self.owner, "_page", False):
+            return self.real.write(b)
+        if self.buf is None:
+            self.buf = bytearray()
+        self.buf += b
+        return len(b)
+
+    def flush(self):
+        if self.buf is None:
+            try:
+                self.real.flush()
+            except (OSError, ValueError):
+                pass
+
+    def done(self):
+        if self.buf is None:
+            return
+        data, self.buf = bytes(self.buf), None
+        try:
+            head, sep, body = data.partition(b"\r\n\r\n")
+            if sep and re.search(rb"(?im)^HTTP/\S+ 200", head):
+                # round 15 (her approved "One top bar" mock-up, Dec 4): the bar on every page but home (topnav.py)
+                import topnav
+                u = urlsplit(getattr(self.owner, "path", "") or "")
+                body = topnav.page(unquote(u.path), u.query, body)
+            at = body.rfind(b"</body>")
+            # a page with its own Content-Security-Policy (the designer's: inline scripts only) gets the script inline,
+            # its CSP untouched; one whose CSP allows no inline script gets no note
+            csp = re.search(rb"(?im)^content-security-policy:\s*(.*)$", head)
+            src = re.search(rb"script-src([^;]*)", csp.group(1)) if csp else None
+            inline = bool(csp)
+            if sep and at >= 0 and not (src and b"'unsafe-inline'" not in src.group(1)):
+                import ideas_page
+                tag = ideas_page.note_tag(inline=inline).encode("utf-8")
+                body = body[:at] + tag + body[at:]
+            if sep:
+                head = re.sub(rb"(?im)^(content-length:\s*)\d+", lambda m: m.group(1) + str(len(body)).encode(), head)
+                data = head + sep + body
+        except Exception:  # noqa: BLE001  (the page goes out as it was)
+            pass
+        try:
+            self.real.write(data)
+            self.real.flush()
+        except (OSError, ValueError):
+            pass
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def send_header(self, keyword, value):
+        # round 13: a whole page (GET or HEAD aside, only GET) is held back a moment for the note's tag (_PageWriter)
+        if keyword.lower() == "content-type" and self.command == "GET" and str(value).lower().startswith("text/html"):
+            self._page = True
+        super().send_header(keyword, value)
+
+    def handle_one_request(self):
+        self._page = False
+        real = self.wfile
+        w = self.wfile = _PageWriter(real, self)
+        try:
+            super().handle_one_request()
+        finally:
+            self.wfile = real
+            w.done()
+
     def ours(self):
         """Was this request sent to this server by its own name (127.0.0.1 or localhost, and this port)?
         Every page here is opened that way. A web page on another site that has been pointed at this computer by
@@ -2363,10 +2566,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/home")
             self.end_headers()
             return
-        if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar"):
+        if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar", "/calendar-cover",   # Dec 3: + the grid's photo picker
+                    "/put-day.js", "/put-day-state", "/made-posts",                                # round 4: the day picker
+                    "/shoot-ideas", "/ideas-ready", "/ideas-note.js"):                             # round 13: the big ideas page, the note
             # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
             import ideas
             return ideas.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/single-ideas", "/single-ideas-state"):
+            # round 5 (Nicole, Dec 3): Ideas for a single post (single_ideas.py)
+            import single_ideas
+            return single_ideas.handle_get(self, path, urlsplit(self.path).query)
         if path == "/posting/panel":
             return self.posting_panel(urlsplit(self.path).query)
         if path == "/posting/calendars":
@@ -2376,13 +2585,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.answer({"ok": False}, HTTPStatus.FORBIDDEN)
             return self.answer(remind_state())
         if path == "/posting.html":
+            # Dec 3 (Nicole, one set of dates): the posting queue page is retired. It is the posting calendar's Grid
+            # view now ("Your grid"), so its address opens that. (page_html is kept as code nothing links to.)
             remind_soon()          # anything changed since (a grid photo picked): the reminders follow (in the background)
-            body = page_html(load()).encode()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/calendar?view=grid")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
             return
         if path == "/home-state":
             import home
@@ -2479,7 +2688,11 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots, the page after a backup (Nicole's v31, section 6): name_shoots.py's to answer
             import name_shoots
             return name_shoots.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover"):
+        if path == "/about-you":
+            # round 33: getting to know the photographer (Nicole's mock-ups, Dec 6 to 7): about_you.py's to answer
+            import about_you
+            return about_you.handle_get(self, path, urlsplit(self.path).query)
+        if path in ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover", "/talk-cover"):   # round 30: /talk-cover
             # + New post kit, the one box that adds photos anywhere, and Single posts (Nicole's v35): new_kit_box.py's to answer
             import new_kit_box
             return new_kit_box.handle_get(self, path, urlsplit(self.path).query)
@@ -2946,12 +3159,20 @@ class Handler(SimpleHTTPRequestHandler):
             # Name your shoots: Save the names (Nicole's v31, section 6). name_shoots.py checks it the way arrange.py does
             import name_shoots
             return name_shoots.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/single-ideas":
+            # round 5 (Nicole, Dec 3): Make this / Remove on Ideas for a single post. single_ideas.py checks it
+            import single_ideas
+            return single_ideas.handle_post(self, path, urlsplit(self.path).query)
         if path in ("/library-make", "/single-library-add", "/single-empty"):   # v36 L
             # Your library: Make a single post with these, From your library on a single post's own page (Nicole's v36,
             # section 13). library_page.py checks each the way arrange.py does
             import library_page
             return library_page.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/box-library"):   # v36 L
+        if path in ("/about-you-save", "/about-you-later", "/about-you-done"):
+            # round 33: the get-to-know-you answers; about_you.py checks each the way arrange.py does
+            import about_you
+            return about_you.handle_post(self, path, urlsplit(self.path).query)
+        if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/single-archive", "/box-library"):   # v36 L; round 35: /single-archive
             # + New post kit and Single posts (Nicole's v35). new_kit_box.py checks each the way arrange.py does
             import new_kit_box
             return new_kit_box.handle_post(self, path, urlsplit(self.path).query)
@@ -3110,7 +3331,7 @@ class Handler(SimpleHTTPRequestHandler):
             if n > 6_000_000:
                 raise ValueError("too big")
             body = json.loads(self.rfile.read(n) or b"{}")
-            f = import_feed(body.get("tiles"), handle=body.get("handle"))
+            f = import_feed(body.get("tiles"), handle=body.get("handle"), avatar=body.get("avatar"))
             write_page(load())
             out = {"ok": True, "posts": len(f["posts"]), "handle": f.get("handle")}
         except (ValueError, TypeError, KeyError, AttributeError) as e:   # AttributeError: a body that isn't {handle, tiles}
@@ -3282,7 +3503,8 @@ def main():
                 return 1
             tiles = body.get("tiles") if isinstance(body, dict) else body
             try:
-                f = import_feed(tiles, handle=a.handle or (body.get("handle") if isinstance(body, dict) else None))
+                f = import_feed(tiles, handle=a.handle or (body.get("handle") if isinstance(body, dict) else None),
+                                avatar=body.get("avatar") if isinstance(body, dict) else None)    # Dec 3: their profile photo
             except ValueError as e:
                 say(f"STOP: nothing usable in that file ({e}).")
                 return 1

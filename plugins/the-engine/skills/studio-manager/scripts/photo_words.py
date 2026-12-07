@@ -39,6 +39,23 @@ Two writers, two fields:
                                                                     writes nothing
     A description is for FINDING a photo only. It is never used as a fact in a caption, a note or a hook.
 
+Shoot notes (round 7, Nicole, Dec 3: searching the whole library must cost a fraction of the plan). Written ONCE per
+shoot, while your assistant is already reading its sheets for its ideas ("Give me ideas for <shoot>"):
+
+    <kit>/.kit/shoot-notes.json         {"v": 1, "about": a short paragraph about the whole shoot (about 100 to 150
+                                         words), "about_by": "assistant", "about_at": when,
+                                         "best": [the strongest photos' numbers, about the top 10 to 15%],
+                                         "best_at": when}
+    <kit>/.kit/shoot-notes.prev.json    the version before, kept on every change
+
+        python3 photo_words.py notes "<kit words>" --file notes.json
+            {"about": "...", "best": [12, 30, 41], "photos": {"12": {"words": "..."}, ...}}: the whole file is checked
+            before anything is saved. Only what is MISSING is written: a photo that already has its line keeps it,
+            and a shoot that already has its paragraph or best frames keeps them (--again replaces your assistant's
+            own paragraph and best frames, never one the photographer wrote). Every photo of the shoot must have a
+            line once it is saved. Twice writes nothing.
+    library_page.py shoots prints every shoot's notes for the whole library at once.
+
 Tests: PHOTO_WORDS_PRETEND is a JSON file {"<photo's file name>": ["tag", ...] | {"tags": [...], "faces": 2} | null}
 (a name not in it: looked at, nothing found; null: could not be read), or "none" for a computer with no classifier;
 a file that can't be read is a classifier that does not answer. Nothing is run then. And nothing starts by itself
@@ -965,6 +982,8 @@ def describe(kit, file):
             key = keys.get(k) or e.get("key") or ""
             if e.get("words") == text and (not keys.get(k) or e.get("words_key") == keys[k]):
                 continue
+            if e.get("words") and str(e.get("words_by") or "assistant") != "assistant":
+                continue                        # round 7: a line the photographer wrote is never replaced
             if not e.get("key"):
                 e["key"] = key
             e.update(words=text, words_by="assistant", words_at=at, words_key=key)
@@ -981,6 +1000,240 @@ def describe(kit, file):
     same = len(words) - len(changed)
     return 0, [f"Saved {_s(len(changed), 'description', 'descriptions')}" + (f" ({same} already the same)" if same else "")
                + ". No photo was touched or renamed. Search finds them now."]
+
+
+# ---------- shoot notes (round 7) ----------
+
+NOTES = "shoot-notes.json"
+NOTES_PREV = "shoot-notes.prev.json"
+NOTES_LOCK = "shoot-notes.lock"
+ABOUT_WORDS = (60, 230)                 # a short paragraph: about 100 to 150 words, a little either way
+ABOUT_MAX = 1600                        # letters
+BEST_SHARE = 0.25                       # best frames: about the top 10 to 15%, never more than a quarter of the shoot
+
+
+def notes_path(kit):
+    return Path(kit) / ".kit" / NOTES
+
+
+def read_notes(kit):
+    """A shoot's notes: {"about", "about_by", "about_at", "best", "best_at"}, the parts it has. {} when it has none
+    or the file can't be read (for READERS; save_notes reads it again under its lock)."""
+    try:
+        d = json.loads(notes_path(kit).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    if isinstance(d.get("about"), str) and d["about"].strip():
+        out.update(about=d["about"], about_by=str(d.get("about_by") or "assistant"), about_at=str(d.get("about_at") or ""))
+    if isinstance(d.get("best"), list) and d["best"] and all(type(n) is int for n in d["best"]):
+        out.update(best=list(d["best"]), best_at=str(d.get("best_at") or ""))
+    if d.get("closer_at"):          # round 16: what the closer look saw (twins as [keep, leave out], in-between blinks)
+        out.update(twins=[list(t) for t in d.get("twins") or [] if isinstance(t, list) and len(t) == 2],
+                   blinks=[n for n in d.get("blinks") or [] if type(n) is int], closer_at=str(d["closer_at"]))
+    return out
+
+
+def _plain(text, what):
+    if "/" in text or "\\" in text or any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise Wrong(f"{what} has a slash or a mark that isn't plain words. Plain words only, never a file's name or place.")
+    return text
+
+
+def check_notes(d, own, others=None, need_about=True):
+    """The notes file, checked whole before a byte is written -> (about or None, best or None, {"<number>": words}).
+    The photos' lines are checked exactly as describe checks them (check_words)."""
+    others = others or {}
+    if not isinstance(d, dict) or not d or set(d) - {"about", "best", "photos", "twins", "blinks"}:
+        raise Wrong('the file needs {"about": "a short paragraph about the shoot", "best": [12, 30, 41], '
+                    '"photos": {"<photo number>": {"words": "..."}}}, and after a closer look "twins": [[12, 11]] '
+                    'and "blinks": [23], and nothing else.')
+    about = d.get("about")
+    if about is None or (isinstance(about, str) and not about.strip()):
+        if need_about:
+            raise Wrong("the shoot needs its paragraph (\"about\"): about 100 to 150 words on the whole shoot.")
+        about = None
+    else:
+        if not isinstance(about, str):
+            raise Wrong("\"about\" is the shoot's paragraph, in words.")
+        if re.search(r"\n\s*\n", about.strip()):
+            raise Wrong("\"about\" is one short paragraph, not several.")
+        about = " ".join(about.split())
+        _plain(about, "the shoot's paragraph")
+        n = len(about.split())
+        if not ABOUT_WORDS[0] <= n <= ABOUT_WORDS[1] or len(about) > ABOUT_MAX:
+            raise Wrong(f"the shoot's paragraph is {n} words; keep it to about 100 to 150 (the sets, the moments, the light, "
+                        "the people, the details, what changes through it).")
+    known = {row["n"] for row in own}
+    elsewhere = {row["n"]: (member, row.get("src")) for member, rows in others.items() for row in rows}
+    best = d.get("best")
+    if best is None:
+        if need_about:
+            raise Wrong("the shoot needs its best frames (\"best\"): the strongest photos' numbers, about the top 10 to 15%.")
+    else:
+        if not isinstance(best, list) or not best:
+            raise Wrong("\"best\" is a list of the strongest photos' numbers, like [12, 30, 41].")
+        out = []
+        for b in best:
+            if isinstance(b, str) and re.fullmatch(r"[1-9][0-9]{0,6}", b.strip()):
+                b = int(b.strip())
+            if type(b) is not int:
+                raise Wrong(f"\"{str(b)[:40]}\" in best isn't a photo number (the numbers on the sheet, like 12).")
+            if b in elsewhere:
+                member, src = elsewhere[b]
+                raise Wrong(f"photo {b} is in the post kit \"{member}\" (its number there is {src}): mark it best there.")
+            if b not in known:
+                raise Wrong(f"there is no photo numbered {b} on this kit's list. Run sheets again and use the numbers it shows.")
+            if b in out:
+                raise Wrong(f"photo {b} is in best twice.")
+            out.append(b)
+        most = max(3, -(-int(len(known) * BEST_SHARE * 100) // 100))
+        if len(out) > most:
+            raise Wrong(f"{len(out)} best frames out of {_s(len(known))}: the best are about the top 10 to 15% "
+                        f"(here about {max(1, round(len(known) * 0.1))} to {max(1, round(len(known) * 0.15))}), never more than {most}.")
+        best = out
+    words = {}
+    if d.get("photos") not in (None, {}):
+        words = check_words({"photos": d["photos"]}, own, others)
+    closer = None
+    if "twins" in d or "blinks" in d:       # round 16: the closer look's twins ([keep, leave out]) and in-between blinks
+        tw, bl = d.get("twins") or [], d.get("blinks") or []
+        if not isinstance(tw, list) or not all(isinstance(t, list) and len(t) == 2 and all(type(n) is int for n in t) and t[0] != t[1] for t in tw):
+            raise Wrong("\"twins\" is a list of pairs, the one to keep first: [[12, 11], [42, 41]].")
+        if not isinstance(bl, list) or not all(type(n) is int for n in bl):
+            raise Wrong("\"blinks\" is a list of photo numbers caught mid-blink: [23, 40].")
+        for n in [n for t in tw for n in t] + bl:
+            if n not in known:
+                raise Wrong(f"there is no photo numbered {n} on this kit's list (in twins or blinks).")
+        closer = {"twins": tw, "blinks": sorted(set(bl))}
+    return about, best, words, closer
+
+
+def save_notes(kit, file, again=False):
+    """Save a shoot's notes from a file: its photos' missing lines (photo-words.json, through update()), then its
+    paragraph and best frames (shoot-notes.json, the version before kept). Only what is missing is written; --again
+    replaces your assistant's own paragraph and best frames, never the photographer's. (exit code, lines to say)."""
+    arrange = _arrange()
+    kit = Path(kit)
+    try:
+        d = json.loads(Path(file).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        return 2, [f"STOP: couldn't read the file ({e.__class__.__name__}). Nothing was saved."]
+    own, others = _own_rows(kit)
+    if not own:
+        return 2, ["STOP: this shoot's photos aren't numbered yet (kit.py sheet first). Nothing was saved."]
+    notes = read_notes(kit)
+    need = not (notes.get("about") and notes.get("best"))
+    try:
+        about, best, words, closer = check_notes(d, own, others, need_about=need or again)
+    except Wrong as e:
+        return 2, [f"STOP: {e} Nothing was saved."]
+    try:
+        cur = _entries(store_path(kit).read_bytes()) or {}
+    except FileNotFoundError:
+        cur = {}
+    except OSError as e:
+        return 2, [f"STOP: couldn't read this shoot's photo lines ({e.__class__.__name__}). Nothing was saved."]
+    have = {k for k, e in cur.items() if e.get("words")}
+    left = [row["n"] for row in own if str(row["n"]) not in have and str(row["n"]) not in words]
+    if left:
+        return 2, [f"STOP: every photo of the shoot needs its line, and {_s(len(left))} still {'has' if len(left) == 1 else 'have'} "
+                   f"none ({spans(left)}). Add them to \"photos\". Nothing was saved."]
+    rec = _kit().load_rec(kit)
+    keys = {}
+    for row in own:
+        k = str(row["n"])
+        if k in words and k not in have:
+            src = arrange.photo_path(kit, rec, row)
+            try:
+                keys[k] = arrange._key(src) if src is not None else ""
+            except OSError:
+                keys[k] = ""
+    at = now_iso()
+    added, kept = [], [k for k in words if k in have]
+
+    def change(photos):
+        added[:] = []
+        for k, text in words.items():
+            e = dict(photos.get(k) or {})
+            if e.get("words"):
+                continue                        # a line already there is never replaced, whoever wrote it
+            key = keys.get(k) or e.get("key") or ""
+            if not e.get("key"):
+                e["key"] = key
+            e.update(words=text, words_by="assistant", words_at=at, words_key=key)
+            photos[k] = e
+            added.append(int(k))
+    try:
+        if any(k not in have for k in words):
+            update(kit, change)
+    except arrange.Busy:
+        return 2, ["STOP: this shoot's photo lines are being written right now. Try again in a moment. Nothing was saved."]
+    except OSError as e:
+        return 2, [f"STOP: couldn't save ({e.__class__.__name__}). Is the drive plugged in? Nothing was saved."]
+    said = []
+    try:
+        with arrange.locked(kit / ".kit" / NOTES_LOCK):
+            p = notes_path(kit)
+            try:
+                was = p.read_bytes()
+            except FileNotFoundError:
+                was = None
+            try:
+                old = json.loads(was.decode("utf-8")) if was is not None else {}
+                if not isinstance(old, dict):
+                    raise ValueError
+            except (ValueError, UnicodeDecodeError):
+                return 2, [f"STOP: this shoot's notes file can't be read as it is; nothing was changed in it."
+                           + (f" ({_s(len(added), 'photo line', 'photo lines')} were saved.)" if added else "")]
+            new = dict(old)
+            mine = str(old.get("about_by") or "assistant") == "assistant"
+            if about and (not old.get("about") or (again and mine)):
+                if old.get("about") != about:
+                    new.update(about=about, about_by="assistant", about_at=at)
+                    said.append("its paragraph")
+            elif about and old.get("about") and old.get("about") != about:
+                said.append("KEPT: the paragraph already saved" + ("" if mine else " (the photographer's own)"))
+            if best and (not old.get("best") or (again and mine)):
+                if old.get("best") != best:
+                    new.update(best=best, best_at=at)
+                    said.append(f"{_s(len(best), 'best frame', 'best frames')}")
+            elif best and old.get("best") and old.get("best") != best:
+                said.append("KEPT: the best frames already saved")
+            if closer is not None and (not old.get("closer_at") or (again and mine)):
+                if (old.get("twins"), old.get("blinks")) != (closer["twins"], closer["blinks"]) or not old.get("closer_at"):
+                    new.update(closer, closer_at=at)
+                    said.append("what the closer look saw (" + _s(len(closer["twins"]), "twin", "twins") + ", "
+                                + _s(len(closer["blinks"]), "blink", "blinks") + ")")
+            elif closer is not None and (old.get("twins"), old.get("blinks")) != (closer["twins"], closer["blinks"]):
+                said.append("KEPT: the closer look already saved")
+            if new != old:
+                new["v"] = 1
+                if was is not None:
+                    prev = p.with_name(NOTES_PREV)
+                    tmp = prev.with_name(f".{prev.name}.{os.getpid()}.tmp")
+                    tmp.write_bytes(was)
+                    this_computer.replace(tmp, prev)
+                arrange.write_whole(p, {k: new[k] for k in ("v", "about", "about_by", "about_at", "best", "best_at", "twins", "blinks", "closer_at") if k in new})
+    except arrange.Busy:
+        return 2, ["STOP: this shoot's notes are being written right now. Try again in a moment."
+                   + (f" ({_s(len(added), 'photo line', 'photo lines')} were saved.)" if added else "")]
+    except OSError as e:
+        return 2, [f"STOP: couldn't save the shoot's notes ({e.__class__.__name__})."
+                   + (f" ({_s(len(added), 'photo line', 'photo lines')} were saved.)" if added else "")]
+    wrote = [x for x in said if not x.startswith("KEPT")]
+    lines = []
+    if added or wrote:
+        lines.append("Saved " + ", ".join(([_s(len(added), 'photo line', 'photo lines')] if added else []) + wrote)
+                     + " for this shoot. " + ("Its one photo has" if len(own) == 1 else f"Every one of its {_s(len(own))} has") + " a line now. No photo was touched or renamed.")
+    else:
+        lines.append("This shoot already has all of these notes. Nothing was written.")
+    if kept:
+        lines.append(f"Kept {_s(len(kept), 'line', 'lines')} already saved for photo{'s' if len(kept) != 1 else ''} {spans([int(k) for k in kept])} (never replaced).")
+    lines += [x for x in said if x.startswith("KEPT")]
+    return 0, lines
 
 
 def smiles_again(kit):
@@ -1094,6 +1347,10 @@ def main():
     de = sub.add_parser("describe")
     de.add_argument("words")
     de.add_argument("--file", required=True)
+    no = sub.add_parser("notes")                        # round 7: a shoot's notes, written once at idea time
+    no.add_argument("words")
+    no.add_argument("--file", required=True)
+    no.add_argument("--again", action="store_true")
     sub.add_parser("job").add_argument("kit")           # the Assistant's own: started by a page or a list being made
     a = ap.parse_args()
     if a.cmd == "job":
@@ -1160,6 +1417,11 @@ def main():
             + kit.name + "\" --file words.json   ({\"photos\": {\"12\": {\"words\": \"...\"}}}, one plain line each, up to "
             + str(WORDS_MAX) + " letters)")
         return 0
+    if a.cmd == "notes":
+        code, lines = save_notes(kit, a.file, again=a.again)
+        for line in lines:
+            say(line)
+        return code
     if a.cmd == "describe":
         code, lines = describe(kit, a.file)
         for line in lines:

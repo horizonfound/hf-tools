@@ -1350,10 +1350,11 @@ def main(argv=None):
     if a.cmd == "calendar":
         return choose_calendar(a.name, backend, queue)
     if a.cmd == "status":
-        for line in status_lines(queue.load(), backend):
+        for line in status_lines(queue._remind_load(), backend):      # Dec 3: the calendar's reminded posts too
             say(line)
         return 0
-    res = run(queue.load, queue.save, queue.QUEUE_LOCK, backend, force=a.all)   # (v38 fix) a fresh queue_lock() each time
+    # Dec 3 (one set of dates): the calendar's reminded posts ride along as "cal:" pieces, as in the page server's round
+    res = run(queue._remind_load, queue._remind_save, queue.CAL_AND_QUEUE_LOCK, backend, force=a.all)   # (v38 fix) a fresh lock each time
     if res.get("busy"):
         say("Another reminders check is running right now. Nothing else was done.")
         return 0

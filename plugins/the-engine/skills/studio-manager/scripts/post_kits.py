@@ -70,7 +70,7 @@ WORDS = {
     "h1": "Your <em>post kits</em>",
     "sub": "Everything you make from a shoot lives in its post kit.",
     "what": "What's a post kit?",
-    "what_p": "One place for everything you'll post from a shoot. Inside it you make your reels, design your carousels and stories, and when a piece is ready it goes to your posting queue. Nothing is ever posted for you.",
+    "what_p": "One place for everything you'll post from a shoot. Inside it you make your reels, design your carousels and stories, and when a piece is ready it goes on your posting calendar. Nothing is ever posted for you.",   # Dec 3: one set of dates
     "new": "+ New post kit",
     "first_p": "When your editing is done, start here. Each shoot gets its own post kit: one place to make its reels, carousels and stories.",
     "first_1": "Add your finished photos and videos.",
@@ -109,6 +109,7 @@ WORDS = {
 
 # Ours, where hers has none. Each is a draft for Dustin and Nicole.
 OUR_WORDS = {
+    "sp_ideas": "Not sure what to post? Get ideas →",     # round 5 (ours, from her box's card): the link to Ideas for a single post
     "count_one": "1 post kit, newest first",
     "v_small_one": "Every photo and clip from every shoot, plus anything you add · 1 photo",   # her v_small, for one (v36)
     "v_opening": "Opening your library…",                                                      # v36: the vault is Your library
@@ -227,6 +228,9 @@ body.empty .tools,body.empty #grid,body.empty .archived,body.empty .sub,body.emp
 @media(max-width:600px){.head{margin-top:22px}.new{width:100%;justify-content:center}.said{text-align:left}.count{display:none}
  .rowc{grid-template-columns:auto minmax(0,1fr)}.rowc .go{grid-column:1/-1;width:100%}.bar .when{display:none}}
 @media(prefers-reduced-motion:reduce){.toast,.kit{transition:none}}
+
+/* round 5: Not sure what to post? Get ideas → on the Single posts card */
+.spideas{display:block;width:fit-content;margin-top:4px;font:700 12.5px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#D9603A;text-decoration:underline;text-underline-offset:2px}
 """
 # the few tokens her mock-up has that the home page's block does not (same family: her own values)
 CSS_TOKENS = ":root{--accent-dark:#c4532f;--accent-pale:#e4c3b5;--edge:#d8d3cb;--dash:#bdb7ae}"
@@ -384,7 +388,8 @@ $('whatBtn').onclick = () => { const w = $('what'); w.hidden = !w.hidden; $('wha
 $('newBtn').onclick = newKit; $('firstBtn').onclick = newKit;
 $('vault').onclick = openVault;
 $('vault').onkeydown = e => { if (e.key === 'Enter' && e.target === $('vault')) openVault(); };
-$('single').onclick = e => { if (e.target.closest('#spBtn')) { e.stopPropagation(); newSingle(); return; } openSingles(); };
+$('single').onclick = e => { if (e.target.closest('#spIdeas')) { e.stopPropagation(); return; }      // round 5: its own link
+  if (e.target.closest('#spBtn')) { e.stopPropagation(); newSingle(); return; } openSingles(); };
 $('single').onkeydown = e => { if (e.key === 'Enter' && e.target === $('single')) openSingles(); };
 document.addEventListener('click', e => { if (!e.target.closest('.kit')) closeMenus(); });
 load().then(d => watch(d && d.stamp, load));
@@ -424,7 +429,9 @@ def page_html():
         f"<div><b>{e(W('v_name'))}</b><small id='vSmall'></small></div>"
         f"<button class='go' type='button' id='vGo'>{e(W('v_open'))}</button></div><p class='rowsaid' id='vSay' role='status'></p>"
         f"<div class='rowc' id='single' tabindex='0' role='button' aria-expanded='false' aria-label='{e(W('sp_row_aria'), quote=True)}'><div class='ims' id='spIms'></div>"
-        f"<div><b>{e(W('sp_name'))}</b><small id='spSmall'>{e(W('sp_small'))}</small></div>"
+        f"<div><b>{e(W('sp_name'))}</b><small id='spSmall'>{e(W('sp_small'))}</small>"
+        # round 5 (Nicole, Dec 3): the way to Ideas for a single post from here too
+        f"<a class='spideas' id='spIdeas' href='/single-ideas'>{e(W('sp_ideas'))}</a></div>"
         f"<button class='go' type='button' id='spBtn'>{e(W('sp_add'))}</button></div>"
         f"<p class='rowsaid' id='spSay' role='status'></p>"
         f"<div class='tools'><input class='find' id='find' type='search' placeholder='{e(W('find'), quote=True)}' aria-label='{e(W('find'), quote=True)}'>"

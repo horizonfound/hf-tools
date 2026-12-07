@@ -110,8 +110,8 @@ What a PC changes for one kind of request is in a file of its own in `parts/on-a
 - For post kits on a PC (the kit page's cards, the pieces, a kit folder too deep), read `parts/on-a-pc/post-kit.md` when you reach it.
 - For ideas, Your posting calendar and the drafts on a PC, read `parts/on-a-pc/ideas.md` when you reach it.
 - For the carousel and stories designers on a PC, read `parts/on-a-pc/designer.md` when you reach it.
-- For finding photos by what is in them on a PC (search, Your library, single posts, describing photos), read `parts/on-a-pc/library.md` when you reach it.
-- For the posting queue's panel and posting-day reminders on a PC, read `parts/on-a-pc/posting-queue.md` when you reach it.
+- For finding photos by what is in them on a PC (search, Your library, single posts, lines and shoot notes), read `parts/on-a-pc/library.md` when you reach it.
+- For Your grid and posting-day reminders on a PC, read `parts/on-a-pc/posting-queue.md` when you reach it.
 
 ## "What can't you do on a PC?"
 
@@ -124,7 +124,7 @@ When they ask what doesn't work on a PC (or "is there anything I'm missing?"), s
 > - Posting-day reminders don't reach your calendar by themselves. I make a calendar file for it, and you add it to your calendar yourself, and again after any change. Check that it has an alert.
 > - Talking reels. Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here.
 > - Saving a B-roll reel as a finished video. Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
-> - Photo tags for search. On a PC, search finds your photos by shoot name and by anything the Assistant has described. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet, so ask me to describe a shoot's photos and search will find them.
+> - Photo tags for search. On a PC, search finds your photos by shoot name and by what I wrote about them when I looked at that shoot. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet.
 >
 > And you're one of the first to use me on a PC, so the rest is new here too, CapCut for Windows most of all. If anything looks off, tell me.
 
