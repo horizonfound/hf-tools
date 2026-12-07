@@ -1348,7 +1348,9 @@ def assistant_picked(kit, vid):
     too (to_assistant_pick), in this record, under its lock, the counter moved on so an open page takes it."""
     st = state(kit, vid)                       # the first reel's pick is kit.json's: state() reads it as the page does
     claude = [{"n": x["n"], "h": x.get("h") or ""} for x in (st or {}).get("claude") or []]
-    if not claude:
+    # ours (v39 fix): a reel nothing is saved for yet already shows the Assistant's pick, so nothing is written; a record
+    # made here made a reel nobody started look like one (bringing the older reels over then gave an extra one)
+    if not claude or not isinstance(st.get("saved"), dict):
         return False
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)

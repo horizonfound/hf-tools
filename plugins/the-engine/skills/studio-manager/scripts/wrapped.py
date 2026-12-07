@@ -339,9 +339,18 @@ def _posting():
     """(the days of the posts marked posted, how many are ready, and for each posted piece (day, its shoot))."""
     pieces = _json(HOME / "posting.json").get("pieces")
     pieces = [p for p in (pieces if isinstance(pieces, list) else []) if isinstance(p, dict)]
-    done = sorted(((d, _piece_shoot(p)) for d, p in ((_day(p.get("posted_at")), p) for p in pieces if p.get("status") == "posted") if d),
-                  key=lambda x: x[0])
-    return [d for d, _ in done], sum(1 for p in pieces if p.get("status") == "green"), done
+    done = [(d, _piece_shoot(p)) for d, p in ((_day(p.get("posted_at")), p) for p in pieces if p.get("status") == "posted") if d]
+    ready = sum(1 for p in pieces if p.get("status") == "green")
+    try:
+        # ours (v39 fix): and the posts that are on the posting calendar only (Put it on my calendar makes no piece of
+        # the queue's), each post once
+        import ideas
+        done += [(d, (unicodedata.normalize("NFC", kit), "")) for d, kit in ((_day(at), kit) for at, _, kit in ideas.posted_posts()) if d and kit]
+        ready += ideas.ready_posts()
+    except (Exception, SystemExit):  # noqa: BLE001  (a calendar that can't be read right now: the queue's alone)
+        pass
+    done.sort(key=lambda x: x[0])
+    return [d for d, _ in done], ready, done
 
 
 def _backups():

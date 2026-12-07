@@ -2747,7 +2747,7 @@ def kit_calendar(kit):
                 out["reels"][p["reel"]] = p
         if p.get("design"):
             out["designs"][p["design"]] = p
-        if p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and p["group"] == "carousel"):
+        if p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel")):      # ours (v39 fix)
             out["carousel"] = p
     return out
 

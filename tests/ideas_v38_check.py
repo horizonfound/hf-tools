@@ -210,7 +210,9 @@ def check_save(e):
         ("an unknown field (\"mood\")", dict(ONE_GOOD, title="With a mood", mood="happy"), "unknown field"),
         ("a photo twice", dict(ONE_GOOD, title="Photo twice", photos=[3, 3]), "twice"),
         ("a why too short", dict(ONE_GOOD, title="Short why", why="Nice."), "too short"),
-        ("photos that are not numbers", dict(ONE_GOOD, title="Words for photos", photos=["1", "2"]), "photos is a list"),
+        # (v39) "12" and "12+" are numbers now; a word is not, and a Longer or Quicker mark is a Photo reel's only
+        ("photos that are not numbers", dict(ONE_GOOD, title="Words for photos", photos=["one", "two"]), "photos is a list"),
+        ("a Longer mark on a carousel's photo", dict(ONE_GOOD, title="Marked slides", photos=["13+", 14]), "a Photo reel's photos"),
         ("\"whole\" on a talking reel", {"kind": "Talking reel", "title": "Whole talking", "why": WHY, "photos": [1], "whole": True}, "whole"),
         ("21 photos in a carousel", dict(ONE_GOOD, title="Too many slides", photos=list(range(1, 22))), "20 at the most"),
     ]
@@ -481,7 +483,7 @@ def check_unreadable(e):
 
     group("(v38 fix round 2) a DAMAGED ideas.json is set aside and the version before is used")
     code, _ = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex on film")]}))
-    code2, _ = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex in the dark room")]}))
+    code2, _ = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex in the dark room", photos=[3, 4])]}))
     prev = rd(rec(e.d).with_name("ideas.prev.json"))
     bad = json.dumps([{"id": "i1", "kind": "photos", "title": "An idea in a list", "photos": [1]}]).encode("utf-8")
     rec(e.d).write_bytes(bad)
@@ -493,11 +495,11 @@ def check_unreadable(e):
     case("...and the version before is back in its place, byte for byte", prev is not None and rd(rec(e.d)) == prev)
     code, out = e.ideas("show", "Lex")
     case("...said once: the next show reads the record as it is, and says nothing of damage", code == 0 and "damaged" not in out, out)
-    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex after the mend")]}))
+    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex after the mend", photos=[5, 6])]}))
     case("...and a save works again, the version before is the mended record", code == 0 and rd(rec(e.d).with_name("ideas.prev.json")) == prev, out)
     rec(e.d).write_text("{\"v\": 1, \"ideas\": [{\"id\": \"i1\", ", encoding="utf-8")      # cut off half way
     keep_prev = rd(rec(e.d).with_name("ideas.prev.json"))
-    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex once more")]}))
+    code, out = e.ideas("save", "Lex", "--file", e.file({"ideas": [dict(ONE_GOOD, title="Lex once more", photos=[7, 8])]}))
     case("a record cut off half way: the save goes on from the version before, the cut-off one kept, the version before not written over by it",
          code == 0 and len(damaged_beside(rec(e.d))) == 2 and rd(rec(e.d).with_name("ideas.prev.json")) == keep_prev
          and [x["title"] for x in js(rec(e.d))["ideas"]][-1] == "Lex once more", out)
@@ -652,7 +654,9 @@ def check_server(e, port):
         case("/calendar: the posting calendar page", code == 200 and b"Your posting calendar" in b and b"<html" in b.lower(), (code, b[:120]))
         code, j, _ = s.http("GET", "/calendar-state")
         ids = sorted(p["id"] for p in (j or {}).get("posts", []))
-        case("/calendar-state: the 8 calendar posts, from this Monday", code == 200 and j["first"] == TODAY and ids == sorted("c%d" % i for i in range(1, 9)), (code, ids))
+        # (v39) the calendar opens on the whole month, from the Monday on or before its 1st
+        case("/calendar-state: the 8 calendar posts, the whole month of December from Monday Nov 30",
+             code == 200 and j["first"] == "2026-11-30" and j["month"] == "2026-12" and ids == sorted("c%d" % i for i in range(1, 9)), (code, ids))
         code, j, _ = s.http("GET", "/calendar-state?first=" + "2026-12-14")
         case("/calendar-state?first= starts there", code == 200 and j["first"] == "2026-12-14")
 
@@ -785,8 +789,9 @@ def check_round2(work, port):
         (kf / ".kit" / "kit.json").write_text(json.dumps(kr), encoding="utf-8")
         with blocked(e.studio / "calendar.json"):
             code, j, _ = s.http("GET", "/ideas-state?kit=" + quote(kf.name))
-        case("/ideas-state with calendar.json unreadable: 'calendar' said, and the new kit's pop-up still due",
-             code == 200 and j and j.get("unreadable") == "calendar" and j.get("popup") is True, (code, j and {k: j.get(k) for k in ("unreadable", "popup")}))
+        # (v39) the New post kit box asks about ideas now; the post kit page never shows the pop-up by itself
+        case("/ideas-state with calendar.json unreadable: 'calendar' said (the ideas are still answered), and no pop-up",
+             code == 200 and j and j.get("unreadable") == "calendar" and j.get("ideas") == [] and j.get("popup") is False, (code, j and {k: j.get(k) for k in ("unreadable", "popup")}))
         code, j, _ = s.http("POST", "/ideas", {"action": "popup", "kit": kf.name, "how": "mine"})
         code2, j2, _ = s.http("POST", "/ideas", {"action": "popup", "kit": kf.name, "how": "copy"})
         asked = js(e.studio / "ideas-asked.json") if (e.studio / "ideas-asked.json").exists() else {}
@@ -853,20 +858,22 @@ def check_round2(work, port):
          all("with pq._POSTING_LOCK" not in v and "with PQ._POSTING_LOCK" not in v and "with queue._POSTING_LOCK" not in v for v in srcs.values())
          and srcs["words_page.py"].count("pq.queue_lock()") == 2 and "pq.queue_lock()" in srcs["single_posts.py"]
          and "PQ.queue_lock()" in srcs["bring_older.py"] and "queue.queue_lock()" in srcs["reminders.py"]
-         and "queue.QUEUE_LOCK" in srcs["reminders.py"] and "run(load, save, QUEUE_LOCK)" in srcs["posting_queue.py"])
+         # (v39) a reminders round holds the calendar's lock and then the queue's, since calendar posts have reminders too
+         and "queue.CAL_AND_QUEUE_LOCK" in srcs["reminders.py"] and "run(_remind_load, _remind_save, CAL_AND_QUEUE_LOCK)" in srcs["posting_queue.py"])
     rk = srcs["posting_queue.py"].split("def refresh_kit_carousel(", 1)[1].split("\ndef ", 1)[0]
     case("...and the posting queue's own refresh of a kit's carousel picture saves under queue_lock() too", "with queue_lock():" in rk)
     code, out = snippet(e, "import posting_queue as pq, reminders as r\n"
                            "for _ in range(3):\n    with pq.QUEUE_LOCK:\n        pass\n"
                            "res = r.run(pq.load, pq.save, pq.QUEUE_LOCK, backend=None)\n"
+                           "res = r.run(pq._remind_load, pq._remind_save, pq.CAL_AND_QUEUE_LOCK, backend=None)\n"
                            "with pq.queue_lock():\n    pass\nprint('OK', sorted(res))")
     case("QUEUE_LOCK can be taken again and again (reminders.run's several `with lock:`), and is let go each time", code == 0 and "OK" in out, out[-300:])
 
     group("(v38 fix round 2) 4. an earlier try's reel is used again only while untouched")
     code, out = e.ideas("save", "Beach", "--file", e.file({"ideas": [
         {"kind": "Photo reel", "feel": "warm", "title": "Untouched reel try", "why": WHY, "photos": [1, 2, 3]},
-        {"kind": "Photo reel", "feel": "warm", "title": "Touched reel try", "why": WHY, "photos": [1, 2, 3]},
-        {"kind": "Photo reel", "feel": "warm", "title": "Song reel try", "why": WHY, "photos": [1, 2, 3]}]}))
+        {"kind": "Photo reel", "feel": "warm", "title": "Touched reel try", "why": WHY, "photos": [4, 5, 6]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Song reel try", "why": WHY, "photos": [7, 8, 9]}]}))
     mk = ("import reel_page, ideas, arrange\nfrom pathlib import Path\nkit = arrange.kit_by_name(sys.argv[1])\n"
           "code, out = reel_page.version_from_page({'op': 'new', 'name': sys.argv[3], 'kind': 'photos', 'kit': kit.name})\n"
           "vid = out['current']\nrev = int(reel_page.load(kit).get('rev') or 0)\n"
@@ -974,8 +981,8 @@ def check_round3(work, port):
     group("(v38 fix round 3) 2. an earlier try's reel is told untouched by its own data, not the record's counter")
     code, out = e.ideas("save", "Beach", "--file", e.file({"ideas": [
         {"kind": "Photo reel", "feel": "warm", "title": "Their clip try", "why": WHY, "photos": [1, 2, 3]},
-        {"kind": "Photo reel", "feel": "warm", "title": "Other reel saved try", "why": WHY, "photos": [1, 2, 3]},
-        {"kind": "Photo reel", "feel": "warm", "title": "Own data changed try", "why": WHY, "photos": [1, 2, 3]}]}))
+        {"kind": "Photo reel", "feel": "warm", "title": "Other reel saved try", "why": WHY, "photos": [4, 5, 6]},
+        {"kind": "Photo reel", "feel": "warm", "title": "Own data changed try", "why": WHY, "photos": [7, 8, 9]}]}))
     mk = ("import reel_page, ideas, arrange\nkit = arrange.kit_by_name(sys.argv[1])\n"
           "code, out = reel_page.version_from_page({'op': 'new', 'name': sys.argv[3], 'kind': 'photos', 'kit': kit.name})\n"
           "vid = out['current']\nrev = int(reel_page.load(kit).get('rev') or 0)\n"
@@ -1048,9 +1055,9 @@ def check_round4(work, port):  # ours (v38 fix)
     group("(v38 fix round 4) 1. an earlier try's talking reel is used again only while nothing has touched it")  # ours (v38 fix)
     code, out = e.ideas("save", "Beach", "--file", e.file({"ideas": [  # ours (v38 fix)
         {"kind": "Talking reel", "feel": "warm", "title": "Touched talk try", "why": WHY, "photos": [1, 2, 3]},  # ours (v38 fix)
-        {"kind": "Talking reel", "feel": "warm", "title": "Old claim talk try", "why": WHY, "photos": [1, 2, 3]},  # ours (v38 fix)
-        {"kind": "Talking reel", "feel": "warm", "title": "Untouched talk try", "why": WHY, "photos": [1, 2, 3]},  # ours (v38 fix)
-        {"kind": "Talking reel", "feel": "warm", "title": "Video talk try", "why": WHY, "photos": [1, 2, 3]}]}))  # ours (v38 fix)
+        {"kind": "Talking reel", "feel": "warm", "title": "Old claim talk try", "why": WHY, "photos": [4, 5, 6]},  # ours (v38 fix)
+        {"kind": "Talking reel", "feel": "warm", "title": "Untouched talk try", "why": WHY, "photos": [7, 8, 9]},  # ours (v38 fix)
+        {"kind": "Talking reel", "feel": "warm", "title": "Video talk try", "why": WHY, "photos": [10, 11, 12]}]}))  # ours (v38 fix)
     mk = ("import talking_rec as TR, ideas, arrange\nkit = arrange.kit_by_name(sys.argv[1])\n"  # ours (v38 fix)
           "code, out = TR.version_op(kit, {'op': 'new', 'name': sys.argv[3]})\nvid = out['current']\n"  # ours (v38 fix)
           "fp = getattr(ideas, '_talk_print', lambda k, v: None)(kit, vid)\n"  # ours (v38 fix)
@@ -1370,16 +1377,16 @@ def check_page_source():
          and "if (!(await copyText(W.trend_line))) { byHand(b, W.trend_line); return; }" not in src
          and src.index("post({action: 'popup', how: 'copy'})") < src.index("byHand($('kpCp'), code.textContent, code)"))
     case("(round 3) 5. the trends' copy-by-hand line under the row hides itself once the trends arrive, as the ideas' line does",
-         "const bt = $('icTr').nextElementSibling; if (bt && bt.classList.contains('byhand')) bt.hidden = !S.making_trends || !!S.trends.length;" in src)
+         "const bt = $('icTr').nextElementSibling; if (bt && bt.classList.contains('byhand')) bt.hidden = (!S.making_trends && !S.copied_trends) || !!S.trends.length;" in src)
     case("9. a calendar post on a touch screen: not pan-y alone (a held press or a sideways move drags across weeks; a quick vertical swipe scrolls)",
          ".post[data-move='1']{touch-action:pan-y" not in src and "HOLD_MS" in src and "window.scrollBy(0, D.ly - e.clientY)" in src)
 
 
-def check_popup_switch(work, port, chrome=False):  # ours (v16 fix)
-    """ours (v16 fix) the tests' switch STUDIO_IDEAS_POPUP_FOR_TESTS=off (GitHub's check sets it for every job, so a
-    test pressing a button on a post kit page is never covered by the pop-up on a slow Mac): with it off a page server
-    offers no pop-up for a fresh kit; unset, the very same kit still gets it. In a hidden Chrome too with --chrome."""
-    group("(v16 fix) the tests' switch: STUDIO_IDEAS_POPUP_FOR_TESTS=off keeps the ideas pop-up away; unset it comes")
+def check_popup_switch(work, port, chrome=False):  # ours (v16 fix), brought to v39
+    """(v39) the New post kit box asks about ideas, so a post kit's page never shows the ideas pop-up by itself, with the
+    tests' switch STUDIO_IDEAS_POPUP_FOR_TESTS=off or without it; a fresh kit's page has the card with the line to copy
+    instead. In a hidden Chrome too with --chrome."""
+    group("(v39) a fresh post kit's page: no ideas pop-up by itself, the card with the line to copy instead")
     out = {}
     for mode in ("off", "unset"):
         e = Env(Path(work) / ("switch-" + mode))
@@ -1397,7 +1404,7 @@ def check_popup_switch(work, port, chrome=False):  # ours (v16 fix)
         try:
             code, j, _ = s.http("GET", "/ideas-state?kit=" + quote(kf.name))
             out[mode] = {"code": code, "popup": j and j.get("popup")}
-            if chrome:
+            if chrome and mode == "unset":
                 sys.path.insert(0, str(HERE))
                 import chrome_drive
                 if not chrome_drive.find_chrome():
@@ -1407,34 +1414,17 @@ def check_popup_switch(work, port, chrome=False):  # ours (v16 fix)
                     with chrome_drive.Chrome(work=str(Path(work) / ("switch-profile-" + mode)), size=(1280, 900)) as c:
                         c.open(url)
                         c.wait_for("!!document.getElementById('kp')", 15)
-                        if mode == "unset":
-                            try:
-                                c.wait_for("!document.getElementById('kp').hidden", 15)
-                            except chrome_drive.Timeout:
-                                pass
-                        else:
-                            time.sleep(2.0)        # five times the page's 400 ms: long enough for it to have shown
+                        time.sleep(2.0)            # five times the 400 ms it used to come after
                         out[mode]["shown"] = bool(c.js("!document.getElementById('kp').hidden"))
+                        out[mode]["card"] = bool(c.js("!document.getElementById('askIdeas').hidden"))
                         out[mode]["errors"] = c.page_errors()
-                        if mode == "off":       # ?ask=ideas still shows it on any kit, switch or not
-                            c.open(url + "?ask=ideas")
-                            try:
-                                c.wait_for("!document.getElementById('kp').hidden", 15)
-                                out[mode]["asked"] = True
-                            except chrome_drive.Timeout:
-                                out[mode]["asked"] = False
         finally:
             s.stop()
-    case("switch off: /ideas-state says no pop-up for a kit made just now",
-         out["off"]["code"] == 200 and out["off"]["popup"] is False, out["off"])
-    case("switch unset: the same fresh kit still gets the pop-up (popup true)",
-         out["unset"]["code"] == 200 and out["unset"]["popup"] is True, out["unset"])
-    if chrome and "shown" in out["off"]:
-        case("switch off, in a hidden Chrome: no pop-up on the post kit page after two seconds, and no page error",
-             out["off"]["shown"] is False and not out["off"]["errors"], out["off"])
-        case("switch off: ?ask=ideas still shows the pop-up (the page's own way to look at it)", out["off"].get("asked") is True, out["off"])
-        case("switch unset, in a hidden Chrome: the pop-up shows on the post kit page, no page error",
-             out["unset"]["shown"] is True and not out["unset"]["errors"], out["unset"])
+    case("with the tests' switch off and without it: /ideas-state says no pop-up for a kit made just now",
+         all(out[m]["code"] == 200 and out[m]["popup"] is False for m in out), out)
+    if chrome and "shown" in out["unset"]:
+        case("in a hidden Chrome: no pop-up after two seconds, the card with the line to copy is there, no page error",
+             out["unset"]["shown"] is False and out["unset"]["card"] is True and not out["unset"]["errors"], out["unset"])
 
 
 def check_chrome(work, port):
@@ -1463,23 +1453,23 @@ def check_chrome(work, port):
                 c.open(kit_url)
                 c.wait_for("!!document.getElementById('icUnread')", 15)
                 time.sleep(0.6)
-                r = c.js("({line: document.getElementById('icUnread').hidden, kp: !document.getElementById('kp').hidden})")
-            case("6. calendar.json can't be read: no 'can't be read' line on the post kit, and the pop-up still comes", r == {"line": True, "kp": True}, r)
+                r = c.js("({line: document.getElementById('icUnread').hidden, card: !document.getElementById('askIdeas').hidden})")
+            # (v39) the pop-up is gone (the New post kit box asks): the card under Stories has the line to copy
+            case("6. calendar.json can't be read: no 'can't be read' line on the post kit, and the ideas card still there", r == {"line": True, "card": True}, r)
             c.init_script("document.execCommand = function(){ return false; };"
                           "try { Object.defineProperty(navigator, 'clipboard', {value: {writeText: function(){ return Promise.reject(new Error('no')); }}}); } catch (e) {}")
             c.open(kit_url)
-            c.wait_for("!document.getElementById('kp').hidden", 15)
-            c.js("document.getElementById('kpCp').click()")
+            c.wait_for("!!document.getElementById('askIdeas') && !document.getElementById('askIdeas').hidden", 15)
+            c.js("document.querySelector('[data-copy=\"askLine\"]').click()")
             try:
-                c.wait_for("!!document.querySelector('#kp .byhand')", 10)
+                c.wait_for("(function(){ var b = document.querySelector('#mkIdeas + .byhand'); return !!b && !b.hidden; })()", 10)
                 shown = True
             except chrome_drive.Timeout:
                 shown = False
             time.sleep(1.0)
             asked = js(e.studio / "ideas-asked.json") if (e.studio / "ideas-asked.json").exists() else {}
-            pop = (js(rec(kf)) if rec(kf).exists() else {}).get("popup") or {}
-            case("7. Copy in the pop-up that didn't work: the line to copy by hand, the pop-up still open, and it counts as answered (popup copy, the sign started)",
-                 shown and c.js("!document.getElementById('kp').hidden") and pop.get("how") == "copy" and kf.name in (asked.get("ideas") or {}), (shown, pop, asked))
+            case("7. Copy on the ideas card that didn't work: the line to copy by hand shows, the button doesn't say Copied, and it is noted as asked",
+                 shown and c.js("document.querySelector('[data-copy=\"askLine\"]').textContent") != "Copied" and kf.name in (asked.get("ideas") or {}), (shown, asked))
             # (round 3) 5. the trends' Copy didn't work: its copy-by-hand line goes once the trends arrive
             c.open(base + "/content/%s/Post%%20kit.html" % quote(e.a.name, safe=""))
             c.wait_for("!!document.getElementById('trCopy')", 15)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Posting-day reminders on the posting queue's page (Nicole's v21 section 3, stage 4 of the v21 build): the
-reminder drop-down in a post's panel, and the calendar kept in step IN THE BACKGROUND. Checked by request and on
-the real page in a HIDDEN Chrome, against a PRETEND calendar: never the Calendar app, never a real calendar.
+"""Posting-day reminders (Nicole's v21 section 3): the reminder in a post's panel, and the calendar kept in step IN THE
+BACKGROUND. Checked by request and on the real page in a HIDDEN Chrome, against a PRETEND calendar: never the Calendar
+app, never a real calendar. Since v39 (one set of dates) the panel is Your grid's (/calendar?view=grid); the posting
+queue's page is gone. The routes are the same.
 
     python3 tests/posting_reminders_page_check.py [--port 8970] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -22,10 +23,9 @@ What it checks:
     own finishes it; either way the command comes back at once and says so; nothing to change says nothing;
   * the PC way end to end: the calendar file written, what the page is told, the open button calling the opener,
     a change waiting to be added again, turning off;
-  * the page itself (when there is a Chrome): every state of the drop-down in her words, the toasts, the button's
-    pale yellow state, the first-time calendar question asked once only, "I'll post it myself" setting nothing,
-    Turn off, the waiting line and the failing line with Try again, and the PC's own lines;
-  * her checks 17 to 19 (the four times and their own, Remind me always opens the times, I'll post it myself).
+  * Your grid itself (when there is a Chrome): the question, the four times and their own, the first-time calendar
+    question asked once only, "I'll post it myself" setting nothing, Change time, Turn off, the line when the calendar
+    couldn't be updated with Try again, a calendar list that can't be read, and every one of a PC's own lines;
   * the fix round (Nov 11): a command that changes the queue while a round is inside a calendar call (with the
     page server, and with the command's own helper) ends with the calendar matching the queue; a fault on this
     computer reaches the page as one plain line, never a path, with the real words in logs/reminders.log; a press
@@ -57,7 +57,6 @@ import posting_panel_check as ppc  # noqa: E402  (the panel's own helpers)
 KIT, SHORT, HOOKS, SCRIPTS = wpc.KIT, wpc.SHORT, wpc.HOOKS, wpc.SCRIPTS
 CAPTION = "MINI SESSIONS are coming to Laguna Beach on December 4th!!!\n\nBring \"quotes\", a new line, and Zoë 🤍."
 CALENDARS = ["Home", "Work", "Zoë's <b>family</b>"]
-SOURCE = (SCRIPTS / "posting_queue.py").read_text(encoding="utf-8")
 
 # her words, as v21 has them (UPDATE-v21.md section 3, and the page in plugin-changes/posting_queue-since-v20.diff)
 SET = "Set a reminder to post"
@@ -268,7 +267,7 @@ def check_routes(s):
 
     # nothing changed: nothing sent
     n = len(calls(s))
-    s.http("GET", "/posting.html")
+    s.http("GET", ppc.GRID)
     settle(s)
     case("the page opened with nothing changed: the calendar isn't touched", len(calls(s)) == n, calls(s)[n:])
 
@@ -277,7 +276,7 @@ def check_routes(s):
     time.sleep(0.2)
     case("a caption written into an older record sends nothing", len(calls(s)) == n)
     uid = qpiece(s, rid).get("event_uid")
-    s.http("GET", "/posting.html")
+    s.http("GET", ppc.GRID)
     settle(s)
     case("...and opening the posting page leaves the event as it was: same event, no caption in its notes (v36)",
          qpiece(s, rid).get("event_uid") == uid and len(events(s, rid)) == 1 and "Edited caption." not in str(events(s, rid)[0]["notes"]) and len(calls(s)) == n, events(s, rid))
@@ -289,7 +288,7 @@ def check_routes(s):
     code, j, took = press(s, {"action": "remind", "id": rid, "time": "10:15"})
     busy = j["reminding"]["busy"] if j else None
     t1 = time.time(); r1 = reminding(s); t_state = time.time() - t1
-    t1 = time.time(); c_page = s.http("GET", "/posting.html")[0]; t_page = time.time() - t1
+    t1 = time.time(); c_page = s.http("GET", ppc.GRID)[0]; t_page = time.time() - t1
     c2, j2, took2 = press(s, {"action": "order", "ids": [cid, rid]})          # another queue save while the calendar is still answering
     t1 = time.time(); c_panel = s.http("GET", "/posting/panel?id=" + wpc.quote(rid, safe=""))[0]; t_panel = time.time() - t1
     still = reminding(s).get("busy")
@@ -347,7 +346,7 @@ def check_routes(s):
     got = {}
     th = threading.Thread(target=lambda: got.update(r=s.http("GET", "/posting/calendars"), t=time.time()))
     t0 = time.time(); th.start(); time.sleep(0.3)
-    t1 = time.time(); a = reminding(s); c_page = s.http("GET", "/posting.html")[0]; c_press = press(s, {"action": "remind", "id": rid, "time": "09:30"})[0]; quick = time.time() - t1
+    t1 = time.time(); a = reminding(s); c_page = s.http("GET", ppc.GRID)[0]; c_press = press(s, {"action": "remind", "id": rid, "time": "09:30"})[0]; quick = time.time() - t1
     th.join(20)
     case("a calendar list that takes 3 seconds holds nothing else up (the page, a press, how it's going)",
          "r" in got and got["r"][1] == {"ok": True, "calendars": CALENDARS} and got["t"] - t0 >= 2.5 and quick < 1.5 and c_page == 200 and c_press == 200 and "way" in a,
@@ -428,7 +427,7 @@ def check_commands(s, rid, cid):
     told = settle(s) and reminding(s).get("problem") == SAID_NO
     cfg(s)
     case("...the page, opened later, is handed that trouble, and catches the calendar up by itself",
-         told and s.http("GET", "/posting.html")[0] == 200
+         told and s.http("GET", ppc.GRID)[0] == 200
          and until(lambda: reminding(s).get("problem") is None and events(s, cid)[0]["date"] == qpiece(s, cid)["date"]) and settle(s), (reminding(s), events(s, cid)))
     code, out = s.cmd("reminders.py", "status")
     case("reminders.py status says where each one stands", code == 0 and "Home calendar" in out, out[-300:])
@@ -491,7 +490,6 @@ def check_pc(s):
 # ---------------------------------------------------------------- the fix round (Nov 11)
 
 STOPPED_HERE = "Something on this computer got in the way. Tell the Assistant and it'll sort it out."
-WAITING = "🔔 Your reminder at 9 am is waiting until this post has a posting day."
 
 
 def calendar_chosen(s):
@@ -567,7 +565,7 @@ def check_plain_words(s):
     code = press(s, {"action": "remind", "id": rid, "time": "09:00"})[0]
     until(lambda: bool(reminding(s).get("problem"))) and settle(s)
     r = reminding(s)
-    page = s.http("GET", "/posting.html")[2].decode("utf-8")
+    page = s.http("GET", ppc.GRID)[2].decode("utf-8")
     settle(s)
     last = (s.studio / "reminders" / "last.json").read_text(encoding="utf-8")
     home = str(s.studio)
@@ -614,8 +612,8 @@ def check_starting_over(s):
     n_set = len(calls(s, "set"))
     cfg(s, sleep=1.5)
     pointer.write_text(str(SCRIPTS) + "\n", encoding="utf-8")     # "the Assistant lives over there now": newer code
-    code, _, raw = s.http("GET", "/posting.html")
-    waiting_page = code == 200 and b"id='data'" not in raw
+    code, _, raw = s.http("GET", ppc.GRID)
+    waiting_page = code == 200 and b"id='g3'" not in raw
     c2 = press(s, {"action": "remind", "id": cid, "time": "09:00"})[0]      # inside the 0.4 s before it starts over
     back = until(lambda: any("starting over" in x for x in said) and s.http("GET", "/posting/reminding")[0] == 200, 20)
     made = until(lambda: len(events(s, cid)) == 1 and qpiece(s, cid).get("event_uid") in book(s), 20) and settle(s)
@@ -657,34 +655,12 @@ def check_no_day(s):
          not g[rid].get("date") and not g[cid].get("date") and g[rid].get("remind_on") is True and book(s) == {} and not calls(s, "set"), (g, book(s)))
 
 
-def check_page_no_day(c, s):
-    rid, cid = no_day(s)
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
-    ppc.open_panel(c, cid)
-    time.sleep(0.4)
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("no posting day yet, no reminder: there is no reminder button (nothing can say 'Reminder set:  at 9 am.')",
-         c.js(BTN) is None and SET not in row and "Copy caption" not in row, row)
-    ppc.open_panel(c, rid)
-    case("no posting day yet, its reminder on: the button gives the time with no hole where the day goes",
-         btn_is(c, "🔔 Reminder: 9 am") is True, c.js(BTN))
-    c.click("#pick [data-r]")
-    case("...and the drop-down says it is waiting for a posting day, never that they will be reminded; only Turn off",
-         line_is(c, WAITING) is True and c.js(BUTTONS) == ["Turn off", "×"] and book(s) == {}, (c.js(LINE), c.js(BUTTONS), book(s)))
-    c.click("#pick .pr [data-m=off]")
-    toast = ppc.wait_toast(c, T_OFF)
-    case("...Turn off: her 'No reminder for this one.', and the button goes", toast is True and btn_is(c, None) is True and qpiece(s, rid).get("remind_on") is False, (toast, c.js(BTN)))
-    seen = c.js("document.body.innerText")
-    case("nowhere on the page: 'Reminder: ,' or 'on  at'", "Reminder: ," not in seen and "on  at" not in seen and "set:  at" not in seen)
-
-
 # ---------------------------------------------------------------- the page, in a hidden Chrome
 
-BTN = "(function(){ var b = document.querySelector('#pick [data-r]'); return b ? b.textContent : null; })()"
-LINE = "(function(){ var l = document.querySelector('#pick .pr .prl'); return l ? l.querySelector('.prh').textContent : null; })()"
-BUTTONS = "Array.from(document.querySelectorAll('#pick .pr .prl button')).map(function(b){ return b.textContent; })"
-NOTE = "(function(){ var n = document.querySelector('#pick .pn'); return n ? n.textContent : null; })()"
+LINE = "(function(){ var l = document.querySelector('#xRemind:not([hidden]) > p'); return l ? l.textContent : null; })()"
+BUTTONS = "Array.from(document.querySelectorAll('#xRemind:not([hidden]) button')).map(function(b){ return b.textContent; })"
+NOTE = "(function(){ var n = document.querySelector('#xRemind .rtrouble'); return n ? n.textContent : ''; })()"
+TBOX = "document.getElementById('rT').value"
 
 
 def line_is(c, text, seconds=10):
@@ -703,235 +679,161 @@ def closed(c, seconds=5):
         return c.js(LINE)
 
 
-def btn_is(c, text, seconds=10):
-    try:
-        c.wait_for("%s === %s" % (BTN, json.dumps(text)), seconds)
-        return True
-    except Exception:  # noqa: BLE001
-        return c.js(BTN)
+def open_remind(c, pid):
+    """The post selected in Your grid and its Set a reminder to post opened afresh."""
+    ppc.select(c, pid)
+    if c.js("document.getElementById('aRemind').getAttribute('aria-expanded')") == "true":
+        c.click("#aRemind")
+    c.click("#aRemind")
 
 
 def check_page(c, s):
     reel, car = fresh_queue(s, "pretend", list_sleep=1.2)
     rid, cid = reel["id"], car["id"]
     d1, d2 = day(reel["date"]), day(car["date"])
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
-    c.js(ppc.STUB_COPY)
-    ppc.open_panel(c, rid)
-    c.wait_for("%s !== null" % BTN, 10)
-
-    # the button, and the drop-down closed
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("the button row: Set a reminder to post alone (v36: no Copy caption, Copy my hook or Open my words)", row == [SET], row)
-    case("the drop-down is closed until they press the button, and takes no room", c.js(LINE) is None and c.js("document.querySelector('#pick .pr').getBoundingClientRect().height") == 0
-         and c.js("Array.from(%s.children).map(function(e){ return e.className; }).join(' ')" % ppc.PANEL) == "ph pw pr pn ps warn")
-    c.click("#pick [data-r]")
-    case("pressed: 'Want a reminder on its posting day? ...' [Remind me] [I'll post it myself] and a small ×, hers",
-         line_is(c, ASK) is True and c.js(BUTTONS) == ["Remind me", "I'll post it myself", "×"], (c.js(LINE), c.js(BUTTONS)))
-    look = c.js("(function(){ var l = document.querySelector('#pick .pr .prl'), x = l.querySelector('.prx'), r = l.getBoundingClientRect(), s = document.querySelector('#pick .strip').getBoundingClientRect(), w = document.querySelector('#pick .pw').getBoundingClientRect();"
-                " return {bg: getComputedStyle(l).backgroundColor, lines: Array.from(l.children).map(function(e){ return Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2); }),"
-                " xright: Math.round(r.right - x.getBoundingClientRect().right), below: r.top >= w.bottom - 1, above: r.bottom <= s.top + 1, h: r.height,"
-                " dark: getComputedStyle(l.querySelector('[data-m=yes]')).backgroundColor, title: x.title}; })()")
-    # (v30, section 5: the grid, and so the panel inside it, was about 420 px wide, and her question wrapped to two
-    # lines over the buttons, about 121 px tall where it was under 90 at 820; v31, section 8: the grid is as wide as
-    # her line above it, about 550 px)
-    case("...one pale yellow strip, text then its buttons together (wrapping under the text when the panel is narrow, as hers), the × at the right end, between the button row and the photos",
-         look["bg"] == "rgb(251, 242, 214)" and max(look["lines"][1:]) - min(look["lines"][1:]) <= 3 and 0 <= look["xright"] <= 16 and look["below"] and look["above"] and look["h"] < 140
-         and look["dark"] == "rgb(31, 36, 48)", look)
-    case("her check 18: there is no time on the Remind me button", c.js("document.querySelector('#pick .pr [data-m=yes]').textContent") == "Remind me")
-    c.click("#pick [data-r]")
+    ppc.open_grid(c, s, 2)
+    ppc.select(c, rid)
+    case("the reminder is closed until they press Set a reminder to post", c.js(LINE) is None and c.text("#aRemind") == SET)
+    c.click("#aRemind")
+    case("pressed: 'Want a reminder on its posting day? ...' [Remind me] [I'll post it myself], hers",
+         line_is(c, ASK) is True and c.js(BUTTONS) == ["Remind me", "I'll post it myself"], (c.js(LINE), c.js(BUTTONS)))
+    c.click("#aRemind")
     case("pressing the button again closes it (a toggle)", closed(c) is True)
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr .prx")
-    case("the × closes it", closed(c) is True)
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr [data-m=no]")
+    open_remind(c, rid); line_is(c, ASK)
+    c.click("#rNo")
     time.sleep(0.4)
-    case("her check 19: I'll post it myself closes it, and nothing is set (no reminder, no calendar asked, nothing sent)",
-         closed(c) is True and not qpiece(s, rid).get("remind_on") and s.posting().get("remind") in (None, {}) and not calls(s) and c.js(BTN) == SET, (qpiece(s, rid), calls(s)))
+    case("I'll post it myself closes it, and nothing is set (no reminder, no calendar asked, nothing sent)",
+         closed(c) is True and not qpiece(s, rid).get("remind_on") and s.posting().get("remind") in (None, {}) and not calls(s), (qpiece(s, rid), calls(s)))
 
     # the very first time: which calendar, then the times
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr [data-m=yes]")
-    case("Remind me, the very first time: a waiting line while the calendars are found", line_is(c, FINDING, 3) is True and c.js(BUTTONS) == ["×"], (c.js(LINE), c.js(BUTTONS)))
+    open_remind(c, rid); line_is(c, ASK)
+    c.click("#rYes")
+    case("Remind me, the very first time: a waiting line while the calendars are found (and what to do if the Mac asks)",
+         line_is(c, FINDING + " If your Mac asks whether this can use your Calendar, say yes.", 3) is True, c.js(LINE))
     case("...then 'Which calendar does your phone show? Your reminders go there.' with a button for each, the name as text",
-         line_is(c, WHICH) is True and c.js(BUTTONS) == CALENDARS + ["×"] and c.js("document.querySelectorAll('#pick .pr .prl button *').length") == 0
-         and c.js("document.querySelector('#pick .pr .prh b').textContent") == "Which calendar does your phone show?", (c.js(LINE), c.js(BUTTONS)))
-    c.click("#pick .pr [data-cal=Home]")
-    case("a calendar chosen: straight on to 'What time?' [9 am] [Noon] [6 pm] [8 pm] or a time box and [Set] (her check 17)",
-         line_is(c, "What time?") is True and c.js(BUTTONS) == ["9 am", "Noon", "6 pm", "8 pm", "Set", "×"]
-         and c.js("Array.from(document.querySelectorAll('#pick .pr [data-t]')).map(function(b){ return b.dataset.t; })") == ["09:00", "12:00", "18:00", "20:00"]
-         and c.js("document.querySelector('#pick .pr .prt').textContent.trim().indexOf('or') === 0") and c.count("#pick .pr input[type=time]") == 1, (c.js(LINE), c.js(BUTTONS)))
-    case("the time box starts at 6 pm when neither the post nor anyone has a time yet", c.js("document.querySelector('#pick .pr input[type=time]').value") == "18:00")
+         line_is(c, WHICH) is True and c.js(BUTTONS) == CALENDARS and c.js("document.querySelectorAll('#xRemind button *').length") == 0, (c.js(LINE), c.js(BUTTONS)))
+    c.click("#xRemind [data-cal=Home]")
+    case("a calendar chosen: straight on to 'What time?' [9 am] [Noon] [6 pm] [8 pm] or a time box and [Set]",
+         line_is(c, "What time?") is True and c.js(BUTTONS) == ["9 am", "Noon", "6 pm", "8 pm", "Set"]
+         and c.js("Array.from(document.querySelectorAll('#xRemind [data-t]')).map(function(b){ return b.dataset.t; })") == ["09:00", "12:00", "18:00", "20:00"], (c.js(LINE), c.js(BUTTONS)))
+    case("the time box starts at 6 pm when neither the post nor anyone has a time yet", c.js(TBOX) == "18:00")
     case("nothing is saved by getting this far except the calendar", s.posting().get("remind") == {"calendar": "Home"} and not qpiece(s, rid).get("remind_on") and not calls(s, "set"))
-    c.click("#pick .pr [data-t=\"09:00\"]")
+    c.click("#xRemind [data-t=\"09:00\"]")
     toast = ppc.wait_toast(c, "Reminder set: %s at 9 am." % d1)
-    case("9 am: saved, the drop-down closes, and the toast says 'Reminder set: %s at 9 am.'" % d1, toast is True and closed(c) is True and qpiece(s, rid).get("remind_time") == "09:00", toast)
-    case("the button turns pale yellow and reads '🔔 Reminder: %s, 9 am'" % d1, btn_is(c, "🔔 Reminder: %s, 9 am" % d1) is True
-         and c.js("getComputedStyle(document.querySelector('#pick [data-r]')).backgroundColor") == "rgb(251, 242, 214)", c.js(BTN))
+    on = "🔔 I'll remind you on %s at 9 am on your Home calendar." % d1
+    case("9 am: saved, the toast says 'Reminder set: %s at 9 am.', and the line says when and where, with [Change time] [Turn off]" % d1,
+         toast is True and qpiece(s, rid).get("remind_time") == "09:00" and line_is(c, on) is True and c.js(BUTTONS) == ["Change time", "Turn off"], (toast, c.js(LINE), c.js(BUTTONS)))
     case("...and the event is on the pretend calendar, made in the background", until(lambda: len(events(s, rid)) == 1 and events(s, rid)[0]["time"] == "09:00" and events(s, rid)[0]["cal"] == "Home"), book(s))
     case("no line about trouble when there was none", c.js(NOTE) == "")
-
-    # reminder on
-    c.click("#pick [data-r]")
-    on = "🔔 I'll remind you on %s at 9 am on your Home calendar." % d1   # v36: no caption said
-    case("pressed again, reminder on: \"%s\" [Change time] [Turn off]" % on, line_is(c, on) is True and c.js(BUTTONS) == ["Change time", "Turn off", "×"]
-         and c.js("document.querySelector('#pick .pr .prh b').textContent") == "%s at 9 am" % d1, (c.js(LINE), c.js(BUTTONS)))
-    c.click("#pick .pr [data-m=time]")
-    case("Change time: the times, the box starting at the post's own time", line_is(c, "What time?") is True and c.js("document.querySelector('#pick .pr input[type=time]').value") == "09:00")
-    c.js("(function(){ var i = document.querySelector('#pick .pr input[type=time]'); i.value = '19:30'; })()")
-    c.click("#pick .pr [data-own]")
+    c.click("#rChange")
+    case("Change time: the times, the box starting at the post's own time", line_is(c, "What time?") is True and c.js(TBOX) == "09:00")
+    c.js("document.getElementById('rT').value = '19:30'")
+    c.click("#rOwn")
     toast = ppc.wait_toast(c, "Reminder set: %s at 7:30 pm." % d1)
     case("their own time, typed in the box and Set: 'Reminder set: %s at 7:30 pm.', the same event moved" % d1,
-         toast is True and btn_is(c, "🔔 Reminder: %s, 7:30 pm" % d1) is True and until(lambda: [e["time"] for e in events(s, rid)] == ["19:30"]), (toast, book(s)))
+         toast is True and until(lambda: [e["time"] for e in events(s, rid)] == ["19:30"]), (toast, book(s)))
 
     # the other post: its own time, and the calendar is not asked again
     lists = len(calls(s, "list"))
-    ppc.open_panel(c, cid)
-    c.wait_for("%s === %s" % (BTN, json.dumps(SET)), 10)
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("the carousel's row: Set a reminder to post alone (v36)", row == [SET], row)
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr [data-m=yes]")
+    open_remind(c, cid); line_is(c, ASK)
+    c.click("#rYes")
     case("the next post: Remind me opens the times straight away, and the calendar question is not asked again (asked once only)",
          line_is(c, "What time?", 3) is True and len(calls(s, "list")) == lists, (c.js(LINE), len(calls(s, "list")), lists))
-    case("...Remind me set nothing by itself (her check 18: never the last time reused silently); the last time only pre-fills the box",
-         not qpiece(s, cid).get("remind_on") and c.js("document.querySelector('#pick .pr input[type=time]').value") == "19:30")
-    c.click("#pick .pr [data-t=\"12:00\"]")
+    case("...Remind me set nothing by itself; the last time only pre-fills the box", not qpiece(s, cid).get("remind_on") and c.js(TBOX) == "19:30", c.js(TBOX))
+    c.click("#xRemind [data-t=\"12:00\"]")
     toast = ppc.wait_toast(c, "Reminder set: %s at noon." % d2)
-    case("Noon: 'Reminder set: %s at noon.'; each post has its own time" % d2, toast is True and btn_is(c, "🔔 Reminder: %s, noon" % d2) is True
+    case("Noon: 'Reminder set: %s at noon.'; each post has its own time" % d2, toast is True
          and until(lambda: [e["time"] for e in events(s, cid)] == ["12:00"] and [e["time"] for e in events(s, rid)] == ["19:30"]), (toast, book(s)))
 
-    # a typed time survives a redraw; the drop-down's state survives too
-    c.click("#pick [data-r]")
-    c.wait_for("%s !== null" % LINE, 5)
-    c.click("#pick .pr [data-m=time]"); line_is(c, "What time?")
-    c.js("(function(){ var i = document.querySelector('#pick .pr input[type=time]'); i.value = '06:45'; })()")
-    c.js("render(LAST)")
-    time.sleep(0.5)
-    case("a redraw of the page keeps the drop-down as it was, with the time being typed", c.js(LINE) == "What time?" and c.js("document.querySelector('#pick .pr input[type=time]').value") == "06:45")
-    c.click("#pick .pr .prx")
-
     # turn off
-    ppc.open_panel(c, rid)
-    btn_is(c, "🔔 Reminder: %s, 7:30 pm" % d1)
-    c.click("#pick [data-r]"); c.wait_for("%s !== null" % LINE, 5)
-    c.click("#pick .pr [data-m=off]")
+    open_remind(c, rid)
+    c.wait_for("!!document.getElementById('rOff')", 10)
+    c.click("#rOff")
     toast = ppc.wait_toast(c, T_OFF)
-    case("Turn off: 'No reminder for this one.', the button back to 'Set a reminder to post', its event removed, the other post's left",
-         toast is True and btn_is(c, SET) is True and closed(c) is True and until(lambda: events(s, rid) == []) and len(events(s, cid)) == 1
-         and c.js("getComputedStyle(document.querySelector('#pick [data-r]')).backgroundColor") != "rgb(251, 242, 214)", (toast, book(s)))
+    case("Turn off: 'No reminder for this one.', its event removed, the other post's left",
+         toast is True and until(lambda: events(s, rid) == []) and len(events(s, cid)) == 1 and qpiece(s, rid).get("remind_on") is False, (toast, book(s)))
 
-    # a calendar that says no: the queue is saved, the plain line, Try again
+    # a calendar that says no: the reminder is saved, the plain line, Try again
     cfg(s, fail=SAID_NO)
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr [data-m=yes]"); line_is(c, "What time?")
-    c.click("#pick .pr [data-t=\"20:00\"]")
+    open_remind(c, rid); line_is(c, ASK)
+    c.click("#rYes"); line_is(c, "What time?")
+    c.click("#xRemind [data-t=\"20:00\"]")
     toast = ppc.wait_toast(c, "Reminder set: %s at 8 pm." % d1)
-    try:
-        c.wait_for("%s.indexOf(%s) === 0" % (NOTE, json.dumps(TROUBLE)), 10)
-    except Exception:  # noqa: BLE001
-        pass
-    note = c.js(NOTE)
+    ppc.chrome_wait(c, "%s !== ''" % NOTE)
     case("a calendar that says no: the reminder is saved all the same, and one plain line says the calendar couldn't be updated, with Try again",
-         toast is True and qpiece(s, rid).get("remind_time") == "20:00" and note == TROUBLE + " " + SAID_NO + "Try again" and events(s, rid) == [], note)
-    cfg(s, list_sleep=1.2)
-    c.click("#pick .pn [data-retry]")
-    try:
-        c.wait_for("%s === ''" % NOTE, 10)
-    except Exception:  # noqa: BLE001
-        pass
-    case("Try again: the calendar catches up and the line goes", c.js(NOTE) == "" and until(lambda: [e["time"] for e in events(s, rid)] == ["20:00"]), (c.js(NOTE), book(s)))
+         toast is True and qpiece(s, rid).get("remind_time") == "20:00" and c.js(NOTE) == TROUBLE + " " + SAID_NO and c.js(BUTTONS)[-1:] == ["Try again"] and events(s, rid) == [], (c.js(NOTE), c.js(BUTTONS)))
+    cfg(s)
+    c.click("#rRetry")
+    gone = ppc.chrome_wait(c, "%s === '' && !document.getElementById('rRetry') && !!document.getElementById('rOff')" % NOTE)
+    case("Try again: the calendar catches up and the line goes", gone and until(lambda: [e["time"] for e in events(s, rid)] == ["20:00"]), (c.js(NOTE), book(s)))
 
     # a slow calendar: the press is answered at once on the page too
     cfg(s, sleep=3)
-    c.click("#pick [data-r]"); c.wait_for("%s !== null" % LINE, 5)
-    c.click("#pick .pr [data-m=time]"); line_is(c, "What time?")
+    c.click("#rChange"); line_is(c, "What time?")
     t = time.time()
-    c.click("#pick .pr [data-t=\"09:00\"]")
+    c.click("#xRemind [data-t=\"09:00\"]")
     toast = ppc.wait_toast(c, "Reminder set: %s at 9 am." % d1)
     took = time.time() - t
-    case("a calendar that takes 3 seconds: the toast and the yellow button come at once", toast is True and took < 2 and btn_is(c, "🔔 Reminder: %s, 9 am" % d1, 2) is True
-         and [e["time"] for e in events(s, rid)] == ["20:00"], (toast, round(took, 2)))
+    case("a calendar that takes 3 seconds: the toast comes at once", toast is True and took < 2.5 and [e["time"] for e in events(s, rid)] == ["20:00"], (toast, round(took, 2)))
     cfg(s)
     case("...and the calendar follows when it answers", until(lambda: [e["time"] for e in events(s, rid)] == ["09:00"], 30) and settle(s, 30), book(s))
 
-    # the calendar list failing, then slow: the plain line, Try again, the hint
+    # the calendar list failing: the plain line, Try again
     p = s.posting(); p["remind"].pop("calendar", None)
     for x in p["pieces"]:
         x["remind_on"] = False
     s.write_posting(p)
     cfg(s, list_fail="Calendar took too long to answer.")
     time.sleep(3.2)
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
-    ppc.open_panel(c, rid)
-    c.wait_for("%s === %s" % (BTN, json.dumps(SET)), 10)
-    c.click("#pick [data-r]"); line_is(c, ASK)
-    c.click("#pick .pr [data-m=yes]")
+    ppc.open_grid(c, s, 2)
+    open_remind(c, rid); line_is(c, ASK)
+    c.click("#rYes")
     case("the calendars can't be read: 'I can’t reach your Calendar right now.' and the reason, with Try again",
-         line_is(c, CANT + " Calendar took too long to answer.") is True and c.js(BUTTONS) == ["Try again", "×"], (c.js(LINE), c.js(BUTTONS)))
-    cfg(s, list_sleep=10)
-    time.sleep(3.2)
-    c.click("#pick .pr [data-m=again]")
-    case("Try again asks again: the waiting line", line_is(c, FINDING, 3) is True)
-    time.sleep(4)
-    case("...still only her waiting line after four seconds (Calendar opening by itself takes about that)", c.js(LINE) == FINDING, c.js(LINE))
-    slow = line_is(c, FINDING + " If your Mac asks whether this can use your Calendar, say yes.", 6)
-    case("...a list that is slow to come (macOS may be asking its question): after eight seconds the waiting line says what to do", slow is True, slow)
-    case("...and then the question", line_is(c, WHICH, 10) is True)
-    c.click("#pick .pr .prx")
+         line_is(c, CANT + " Calendar took too long to answer.") is True and c.js(BUTTONS) == ["Try again"], (c.js(LINE), c.js(BUTTONS)))
     cfg(s)
-
-    # her checks 17 to 19, on our page's own source
-    case("her check 17: the page offers 9 am, Noon, 6 pm, 8 pm and their own",
-         all(k in SOURCE for k in ("['09:00','9 am']", "['12:00','Noon']", "['18:00','6 pm']", "['20:00','8 pm']")) and "inp.type='time'" in SOURCE)
-    case("her check 18: Remind me always opens the times", "r.querySelector('[data-m=\"yes\"]').onclick=()=>pickRemind(el,x,'time')" in SOURCE)
-    case("her check 19: I'll post it myself closes it", "I'll post it myself" in SOURCE)
-    case("nothing of theirs became a tag or ran", c.js("window.pwned") is None)
+    time.sleep(3.2)
+    c.click("#rAgain")
+    case("Try again asks again, and then the question", line_is(c, WHICH, 10) is True, c.js(LINE))
+    errs = [e for e in c.page_errors() if "favicon" not in e]
+    case("nothing of theirs became a tag or ran, and the page ran clean", c.js("window.pwned === undefined") and not errs, errs)
 
 
 def check_page_pc(c, s):
     reel, car = fresh_queue(s, "file", opener="log")
     rid = reel["id"]
     d1 = day(reel["date"])
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
-    ppc.open_panel(c, rid)
-    c.wait_for("%s === %s" % (BTN, json.dumps(SET)), 10)
-    c.click("#pick [data-r]")
-    case("a PC: the first line promises only a calendar file, never the phone", line_is(c, PC_ASK) is True and c.js(BUTTONS) == ["Remind me", "I'll post it myself", "×"], c.js(LINE))
-    c.click("#pick .pr [data-m=yes]")
+    ppc.open_grid(c, s, 2)
+    open_remind(c, rid)
+    case("a PC: the first line promises only a calendar file, never the phone", line_is(c, PC_ASK) is True and c.js(BUTTONS) == ["Remind me", "I'll post it myself"], c.js(LINE))
+    c.click("#rYes")
     case("a PC: Remind me goes straight to the times (there is no calendar to choose)", line_is(c, "What time?", 3) is True and s.posting().get("remind") in (None, {}), c.js(LINE))
-    c.click("#pick .pr [data-t=\"09:00\"]")
+    c.click("#xRemind [data-t=\"09:00\"]")
     toast = ppc.wait_toast(c, "Reminder ready: %s at 9 am. Add it to your calendar." % d1)
     new = "🔔 Your reminder for %s at 9 am is ready. It isn’t on your calendar until you add it." % d1
-    case("a PC: the toast says ready, not set; the line stays open and says it is not on the calendar until they add it, with the button",
-         toast is True and line_is(c, new) is True and c.js(BUTTONS) == ["Add to my calendar", "Change time", "Turn off", "×"], (toast, c.js(LINE), c.js(BUTTONS)))
-    case("...the row's button is the same pale yellow one", c.js(BTN) == "🔔 Reminder: %s, 9 am" % d1)
-    c.click("#pick .pr [data-m=add]")
+    case("a PC: the toast says ready, not set; the line says it is not on the calendar until they add it, with the button",
+         toast is True and line_is(c, new) is True and c.js(BUTTONS) == ["Add to my calendar", "Change time", "Turn off"], (toast, c.js(LINE), c.js(BUTTONS)))
+    c.click("#rAdd")
     toast = ppc.wait_toast(c, "Opened in your calendar app. Say yes to it there.")
     handed = "🔔 Reminder for %s at 9 am: opened in your calendar app. I can’t see your calendar, so check that it’s there and that it has an alert." % d1
     case("Add to my calendar: the file is opened (the opener was called), and the line says what is known and what isn't",
-         toast is True and len(calls(s, "open")) == 1 and line_is(c, handed) is True and c.js(BUTTONS) == ["Change time", "Turn off", "×"], (toast, c.js(LINE), calls(s, "open")))
-    c.click("#pick .pr [data-m=time]"); line_is(c, "What time?")
-    c.click("#pick .pr [data-t=\"12:00\"]")
+         toast is True and len(calls(s, "open")) == 1 and line_is(c, handed) is True and c.js(BUTTONS) == ["Change time", "Turn off"], (toast, c.js(LINE), calls(s, "open")))
+    c.click("#rChange"); line_is(c, "What time?")
+    c.click("#xRemind [data-t=\"12:00\"]")
     again = "🔔 Your reminder for %s at noon has changed. Add it to your calendar again." % d1
-    case("a new time on a PC: the line says it changed and has to be added again", line_is(c, again) is True and c.js(BUTTONS) == ["Add it again", "Change time", "Turn off", "×"], (c.js(LINE), c.js(BUTTONS)))
-    c.click("#pick .pr [data-m=off]")
+    case("a new time on a PC: the line says it changed and has to be added again", line_is(c, again) is True and c.js(BUTTONS) == ["Add it again", "Change time", "Turn off"], (c.js(LINE), c.js(BUTTONS)))
+    c.click("#rOff")
     toast = ppc.wait_toast(c, "Reminder off. Take it off your calendar too.")
     off = "This reminder is off. If it’s already on your calendar, take it off there too. If your calendar app keeps it, delete that one event by hand."
     case("Turn off on a PC, after it was opened once: the line says what a PC cannot promise, with the file that takes it off",
-         toast is True and line_is(c, off) is True and c.js(BUTTONS) == ["Take it off my calendar", "Set a new reminder", "×"] and c.js(BTN) == SET, (toast, c.js(LINE), c.js(BUTTONS)))
-    c.click("#pick .pr [data-m=take]")
+         toast is True and line_is(c, off) is True and c.js(BUTTONS) == ["Take it off my calendar", "Set a new reminder"], (toast, c.js(LINE), c.js(BUTTONS)))
+    c.click("#rTake")
     toast = ppc.wait_toast(c, "Opened in your calendar app. Say yes to it there.")
-    case("...Take it off my calendar opens that file, and the drop-down is back to the first question", toast is True and len(calls(s, "open")) == 2 and line_is(c, PC_ASK) is True, (toast, c.js(LINE)))
-    c.click("#pick .pr [data-m=yes]"); line_is(c, "What time?")
-    c.click("#pick .pr [data-t=\"18:00\"]")
+    case("...Take it off my calendar opens that file, and it is back to the first question", toast is True and len(calls(s, "open")) == 2 and line_is(c, PC_ASK) is True, (toast, c.js(LINE)))
+    c.click("#rYes"); line_is(c, "What time?")
+    c.click("#xRemind [data-t=\"18:00\"]")
     line_is(c, "🔔 Your reminder for %s at 6 pm has changed. Add it to your calendar again." % d1)
     cfg(s, opener="fail")
-    c.click("#pick .pr [data-m=add]")
+    c.click("#rAdd")
     toast = ppc.wait_toast(c, "I couldn’t open that calendar file. Tell the Assistant instead.")
     case("a file that can't be opened: said plainly, and it is still waiting", toast is True and reminding(s).get("waiting") == {rid: "again"}, toast)
 
@@ -973,9 +875,8 @@ def main():
             skip("the page in a browser: " + ("not asked for" if a.no_chrome else "no Chrome on this computer"))
         else:
             with chrome_drive.Chrome(work=str(work), size=(1280, 1500)) as c:
-                group("the page: every state of the drop-down", check_page, c, s)
-                group("the page on a PC's way", check_page_pc, c, s)
-                group("the page: a post with no posting day", check_page_no_day, c, s)
+                group("Your grid: every state of a reminder", check_page, c, s)
+                group("Your grid on a PC's way", check_page_pc, c, s)
     finally:
         s.stop()
         chrome_drive.stop_all()

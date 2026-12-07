@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""The posting queue as Nicole's v36 (Dec 1) has it: the grid at least 564 px wide whatever her line above it says
-(section 19), and no caption, hook or words link anywhere (section 4): not on the page, not in a post's panel, not
-in a reminder's event or calendar file.
+"""No caption, hook or words link anywhere a post is planned (Nicole's v36, section 4): not on Your grid (the posting
+queue's page until v39, one set of dates), not in a post's panel, not in a reminder's event or calendar file.
 
     python3 tests/posting_v36_check.py [--port 9460] [--work <a folder to keep the run in>] [--no-chrome]
 
 On the words page check's pretend Assistant (one kit, tiny pictures, a scratch STUDIO_HOME, REMINDERS_BACKEND=file:
 never the real Calendar):
-  * the page's rule .gridbox{min-width:min(564px,100%)}; in a hidden Chrome the grid is 564 px wide at a desktop
-    width, however short her line, and no wider than the page at a phone's width;
-  * her line reads "Click on a post to change the photo it shows in your grid." and a tile's hint has no caption;
+  * the posting queue's old address opens Your grid (v39);
   * no caption, hook, Copy caption, Open my words, Write my words, "No caption yet." or words page link on the page,
     with a caption and hooks sitting in the kit's older record all the same;
   * /posting/panel answers "words": null;
@@ -43,7 +40,7 @@ import words_page_check as wpc  # noqa: E402
 
 KIT, HOOKS = wpc.KIT, wpc.HOOKS
 CAPTION = "MINI SESSIONS are coming to Laguna Beach on December 4th!!!"
-HINT = "Click on a post to change the photo it shows in your grid."
+GRID = "/calendar?view=grid"
 BAD = ("caption", "hook", "words.html", "open my words", "write my words", "your words page")
 
 
@@ -58,10 +55,7 @@ def summary():
     return 1 if bad else 0
 
 
-def page_state(s):
-    code, _, raw = s.http("GET", "/posting.html")
-    m = re.search(r"<script type='application/json' id='data'>(.*?)</script>", raw.decode("utf-8"), re.S)
-    return json.loads(m.group(1).replace("<\\/", "</")) if code == 200 and m else {}
+from posting_panel_check import page_state  # noqa: E402  (the queue's own state: its page is gone since v39)
 
 
 def ready(s):
@@ -106,13 +100,11 @@ def check_requests(s, pq, rem):
     reel, car = ready(s)
     rid, cid = reel["id"], car["id"]
     s.rid, s.cid = rid, cid
-    code, _, raw = s.http("GET", "/posting.html")
+    case("v39 (one set of dates): the posting queue's old address opens Your grid", s.http("GET", "/posting.html")[0] == 302)
+    code, _, raw = s.http("GET", GRID)
     page = raw.decode("utf-8")
     low = html.unescape(page).lower()
-    case("the page answers", code == 200 and "id='grid'" in page, code)
-    case("section 19: the grid's rule, min-width: min(564px, 100%)", ".gridbox{min-width:min(564px,100%)}" in page)
-    case("her line: \"%s\" (no 'or to copy its caption')" % HINT, (">%s<" % HINT) in page and "copy its caption" not in low)
-    case("a tile's hint: 'Click to change its photo · drag to move it'", "Click to change its photo · drag to move it" in page and "or copy its caption" not in page)
+    case("the page answers", code == 200 and "id='g3'" in page, code)
     # every line of the page that names a caption, a hook or the words page must be a note in the script (one that
     # names v36), never something the page shows
     def shown(b):
@@ -132,12 +124,10 @@ def check_requests(s, pq, rem):
     case("fix round: /posting/panel says \"reach\": a kit that is there with no photos to pick from is reached (its reminder stays); a kit not there is not",
          code == 200 and je.get("reach") is True and je["choices"] == [] and code2 == 200 and jg.get("reach") is False and jr.get("reach") is True, (je, jg))
     # the reminder's words and notes
-    ask = re.search(r"ask:'([^']*)'", page)
-    pc_ask = re.search(r"pc_ask:'([^']*)'", page)
-    on3 = re.search(r"on3:'([^']*)'", page)
+    import ideas_page
+    w = ideas_page.CAL_WORDS
     case("the reminder's lines on the page say nothing of a caption: the ask, the PC ask, the 'I'll remind you' tail",
-         ask and ask.group(1) == "Want a reminder on its posting day? Your phone will tell you when to post."
-         and pc_ask and "caption" not in pc_ask.group(1) and on3 and on3.group(1) == " calendar.", (ask and ask.group(1), pc_ask and pc_ask.group(1), on3 and on3.group(1)))
+         w["r_ask"] == "Want a reminder on its posting day? Your phone will tell you when to post." and "caption" not in w["r_pc_ask"] and w["r_on3"] == " calendar.", (w["r_ask"], w["r_pc_ask"], w["r_on3"]))
     piece_reel = {"kind": "reel", "cover": "Photos/beach-003.jpg", "id": rid}
     piece_car = {"kind": "carousel", "cover": "Carousel/Slide 03 (beach-003).jpg", "id": cid}
     old = {"caption": CAPTION, "hooks": HOOKS, "picked": [0]}
@@ -162,30 +152,15 @@ def check_requests(s, pq, rem):
 
 
 def check_browser(c, s):
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 4", 10)
-    m = c.js("(function(){ var g = document.getElementById('grid'), h = document.getElementById('pickhint'); var k = h.cloneNode(true); k.removeAttribute('id'); k.hidden = false;"
-             " k.style.cssText += ';position:absolute;left:0;top:0;width:max-content;visibility:hidden'; h.closest('.sec').appendChild(k); var lw = k.getBoundingClientRect().width; k.remove();"
-             " return {w: g.getBoundingClientRect().width, line: lw, vw: innerWidth, sw: document.documentElement.scrollWidth, hint: h.textContent}; })()")
-    case("at a desktop width the grid is 564 px wide (section 19), wider than her shorter line, and the page has no sideways scroll",
-         abs(m["w"] - 564) <= 1 and m["line"] < 560 and m["sw"] <= m["vw"] and m["hint"] == HINT, m)
-    c.click("#grid .tile.mine[data-id=%s]" % json.dumps(s.cid))     # the carousel (the reel's reminder is on: its button reads "Reminder: ...")
-    c.wait_for("!!document.getElementById('pick') && !document.getElementById('pick').hidden", 10)
-    c.wait_for("!!document.querySelector('#pick .rslot') && document.querySelector('#pick .rslot').textContent.trim().length > 0", 15)
-    row = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-    case("a post's panel: the row holds Set a reminder to post alone; no Copy caption, Copy my hook, Open my words", row == ["Set a reminder to post"]
-         and c.count("#pick .pw button[data-c]") == 0 and c.count("#pick .pwl") == 0, row)
-    # fix round, Dec 2: the reminder row is drawn because the kit can be reached, not because the strip has photos
-    for eid, want, why in (("kit:empty-broll-reel", ["Set a reminder to post"], "a kit that is there with no photos to pick from: the row still holds Set a reminder to post"),
-                           ("kit:gone-away-reel", [], "a kit that can't be reached right now: no row, as before")):
-        c.js("typeof closePick === 'function' && closePick()")
-        c.click("#grid .tile.mine[data-id=%s]" % json.dumps(eid))
-        c.wait_for("(function(){ var p = document.getElementById('pick'), e = p && p.querySelector('.strip .empty'); return !!p && !p.hidden && p.dataset.id === %s"
-                   " && (!!p.querySelector('.strip img') || (!!e && e.textContent.indexOf('Finding') < 0)); })()" % json.dumps(eid), 15)
-        time.sleep(0.3)
-        r = c.js("Array.from(document.querySelectorAll('#pick .pw > *')).filter(function(e){ return e.textContent; }).map(function(e){ return e.textContent; })")
-        case("fix round: " + why, r == want, r)
-    c.js("typeof closePick === 'function' && closePick()")
+    c.open(s.url(GRID))
+    c.wait_for("document.querySelectorAll('#g3 .gt.up').length === 4", 10)
+    # fix round, Dec 2: a post's reminder is there whether or not its kit has photos to pick from, or can be reached
+    for pid, why in ((s.cid, "the carousel"), ("kit:empty-broll-reel", "a kit that is there with no photos to pick from"), ("kit:gone-away-reel", "a kit that can't be reached right now")):
+        c.click("#g3 .gt[data-id=%s]" % json.dumps("q:" + pid))
+        c.wait_for("(function(){ var t = document.querySelector('#g3 .gt.sel'); return !!t && t.dataset.id === %s; })()" % json.dumps("q:" + pid), 5)
+        row = c.js("Array.from(document.querySelectorAll('#selp .acts button')).map(function(e){ return e.textContent; })")
+        case("%s: Set a reminder to post is there, and no Copy caption, Copy my hook or Open my words" % why,
+             "Set a reminder to post" in row and not any("caption" in r.lower() or "hook" in r.lower() or "words" in r.lower() for r in row), row)
     case("...and no caption, hook or words page link anywhere in the drawn page", c.js("(function(){ var t = document.body.innerText.toLowerCase(); return [t.indexOf('caption'), t.indexOf('hook'), document.documentElement.outerHTML.indexOf('/words.html')]; })()") == [-1, -1, -1])
     # fix round, Dec 2 (section 3): the kit page shows no "copy this into the chat" line, whatever the search says
     c.open(s.url("/content/%s/Post%%20kit.html" % quote(wpc.KIT, safe="")))
@@ -201,10 +176,10 @@ def check_browser(c, s):
     case("v38 section 8: the ideas for this shoot give their own line to copy, 'Give me ideas for <shoot>'", r["ideas"] is True, r)
     c.phone(390, 844)
     try:
-        c.open(s.url("/posting.html"))
-        c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 4", 10)
-        p = c.js("(function(){ var g = document.getElementById('grid'); return {w: g.getBoundingClientRect().width, vw: innerWidth, sw: document.documentElement.scrollWidth}; })()")
-        case("at a phone's width the grid is no wider than the page (min(564px, 100%)), no sideways scroll", p["w"] <= p["vw"] and p["sw"] <= p["vw"], p)
+        c.open(s.url(GRID))
+        c.wait_for("document.querySelectorAll('#g3 .gt.up').length === 4", 10)
+        p = c.js("(function(){ var g = document.getElementById('g3'); return {w: g.getBoundingClientRect().width, vw: innerWidth, sw: document.documentElement.scrollWidth}; })()")
+        case("at a phone's width the grid is no wider than the page, no sideways scroll", p["w"] <= p["vw"] and p["sw"] <= p["vw"], p)
     finally:
         c.desktop()
     case("no page errors, nothing asked of the internet", not c.page_errors() and not c.outside_requests(), (c.page_errors()[:2], c.outside_requests()[:2]))

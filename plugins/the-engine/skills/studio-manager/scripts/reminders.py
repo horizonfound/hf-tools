@@ -93,7 +93,7 @@ TIMEOUT = 120                      # seconds for one call to Calendar
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIELDS = ("event_uid", "event_sig", "event_cal")
-PIECE_KEYS = ("id", "shoot_name", "kind", "status", "date", "cover", "kit", "n", "remind_on", "remind_time") + FIELDS
+PIECE_KEYS = ("id", "shoot_name", "kind", "status", "date", "cover", "kit", "n", "remind_on", "remind_time", "away") + FIELDS   # away: ours (v39 fix)
 SKIP_CALENDARS = {"birthdays", "united states holidays", "us holidays", "holidays", "siri suggestions",
                   "scheduled reminders"}
 HEX_NAME = re.compile(r"[0-9a-f]{24,}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
@@ -383,6 +383,8 @@ def plan(p, need_calendar=True, words=None, made=None, force=False):
     acts = []
     for x in p.get("pieces") or []:
         pid, w = x["id"], want.get(x["id"])
+        if x.get("away"):            # ours (v39 fix): its shoot can't be reached right now: its event is left as it is
+            continue
         uid, cal_was = x.get("event_uid"), x.get("event_cal")
         note = made.get(pid) if isinstance(made.get(pid), dict) else {}
         if not uid and note.get("uid"):
@@ -1350,7 +1352,12 @@ def main(argv=None):
     if a.cmd == "calendar":
         return choose_calendar(a.name, backend, queue)
     if a.cmd == "status":
-        for line in status_lines(queue._remind_load(), backend):      # Dec 3: the calendar's reminded posts too
+        try:
+            p = queue._remind_load()                       # Dec 3: the calendar's reminded posts too
+        except Exception as e:  # noqa: BLE001  ours (v39 fix): the calendar can't be read this moment
+            say(f"(reminders not read: {e}. Try again in a moment.)")
+            return 1
+        for line in status_lines(p, backend):
             say(line)
         return 0
     # Dec 3 (one set of dates): the calendar's reminded posts ride along as "cal:" pieces, as in the page server's round

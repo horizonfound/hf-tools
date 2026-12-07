@@ -194,6 +194,11 @@ def posted_this_week(now):
         at = x.get("posted_at")
         if isinstance(at, str) and monday <= at[:10] and at[:19] <= upto:
             out.append((at, KIND_WORDS.get(x.get("kind"), "post")))
+    try:            # ours (v39 fix): and the posts marked posted that are on the posting calendar only
+        import ideas
+        out += [(at, KIND_WORDS.get(kind, "post")) for at, kind, _ in ideas.posted_posts(p) if monday <= at[:10] and at[:19] <= upto]
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
     out.sort(reverse=True)
     return [{"kind": k} for _, k in out]
 
