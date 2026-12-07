@@ -16,7 +16,6 @@ Nothing is reworded, merged or dropped; the same words for the same shoot and fo
 Exit codes: 0 done, 1 a problem, 2 nothing there.
 """
 import argparse
-import json
 import os
 import sys
 import time
@@ -29,8 +28,12 @@ FORMATS = ("reel", "carousel", "stories", "single")
 NEXT = {"reel": "Pick my reel photos", "carousel": "Pick my carousel photos", "stories": "Pick my story photos", "single": "Pick from my library"}
 
 
-def then(fmt, reel):
+def then(fmt, reel, kit=None):
     """What the Assistant does next, said after the words are kept (round 26)."""
+    if kit is not None:
+        import single_posts
+        if single_posts.is_standing_name(kit.name):      # ours (v39 fix): a single post is picked from the library
+            fmt = "single"
     return (f"Now pick this one {('reel' + (' (' + reel + ')' if reel else '')) if fmt == 'reel' else 'single post' if fmt == 'single' else fmt} again, "
             f"the way \"{NEXT[fmt]}\" is picked, with their words in mind; save it the same way, and tell them in one line what changed. "
             "From now on their words are weighed in every pick, never applied as a rule.")
@@ -38,11 +41,10 @@ NOTES = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / "style-no
 
 
 def load():
-    try:
-        d = json.loads(NOTES.read_text(encoding="utf-8"))
-        return [n for n in d.get("notes", []) if isinstance(n, dict) and isinstance(n.get("words"), str)]
-    except (OSError, ValueError, AttributeError):
-        return []
+    """The notes, oldest first. ours (v39 fix): read as ideas.py reads a record: there but not readable right now is
+    ideas.Unreadable, never an empty list; a damaged file is kept aside and the version before used."""
+    import ideas
+    return [n for n in ideas._read(NOTES, {"notes": []}).get("notes") or [] if isinstance(n, dict) and isinstance(n.get("words"), str)]
 
 
 def _from_page(kit, fmt, reel):
@@ -71,9 +73,10 @@ def _from_page(kit, fmt, reel):
 
 
 def cmd_add(a):
-    kit = arrange.kit_by_name(a.kit)
+    import ideas
+    kit = ideas.kit_by_words(a.kit)          # ours (v39 fix): the shown name in the line they paste, or a few words
     if kit is None:
-        print(f"STOP: there's no shoot called \"{a.kit}\" in Your Content. Nothing was saved.")
+        print("Nothing was saved.")
         return 1
     import look
     shoot = look.kit_shown(kit.name)
@@ -84,21 +87,33 @@ def cmd_add(a):
         if words is None:
             print(f"STOP: {extra} Ask them what they'd change, then add it with --words. Nothing was saved.")
             return 2
-    notes = load()
-    if any(n.get("words") == words and n.get("kit") == kit.name and n.get("format") == a.format for n in notes):
-        print(f"Already in their style notes ({shoot}, {a.format}), word for word:\n  {words}")
-        print(then(a.format, extra.get("reel")))
-        return 0
-    notes.append(dict({"date": time.strftime("%Y-%m-%d"), "shoot": shoot, "kit": kit.name, "format": a.format, "words": words}, **extra))
-    with arrange.locked(NOTES.with_name("style-notes.lock")):
-        arrange.write_whole(NOTES, {"notes": notes})
+    if not words:
+        print("STOP: there are no words to keep. Nothing was saved.")
+        return 1
+    try:
+        with arrange.locked(NOTES.with_name("style-notes.lock")):     # ours (v39 fix): read and saved in one go, the version before kept
+            notes = load()
+            if any(n.get("words") == words and n.get("kit") == kit.name and n.get("format") == a.format for n in notes):
+                print(f"Already in their style notes ({shoot}, {a.format}), word for word:\n  {words}")
+                print(then(a.format, extra.get("reel"), kit))
+                return 0
+            notes.append(dict({"date": time.strftime("%Y-%m-%d"), "shoot": shoot, "kit": kit.name, "format": a.format, "words": words}, **extra))
+            ideas._write(NOTES, {"notes": notes})
+    except (ideas.Unreadable, arrange.Busy, OSError):
+        print("STOP: their style notes couldn't be read or saved just now. Nothing was changed; try again in a moment.")
+        return 1
     print(f"Kept in their style notes ({shoot}, {a.format}{', ' + next(iter(extra.values())) if extra else ''}), word for word:\n  {words}")
-    print(then(a.format, extra.get("reel")))
+    print(then(a.format, extra.get("reel"), kit))
     return 0
 
 
 def cmd_show(_a):
-    notes = load()
+    import ideas
+    try:
+        notes = load()
+    except (ideas.Unreadable, OSError):
+        print("Their style notes can't be read right now. Try again in a moment.")
+        return 1
     if not notes:
         print("No style notes yet.")
         return 2

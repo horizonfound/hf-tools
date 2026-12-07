@@ -36,6 +36,7 @@ import sheet  # noqa: E402
 PER_SHEET, COLS, CELL, LABEL, PAD = 12, 4, 480, 30, 10
 TWIN_MOST = 12              # of 128: Naya (Dec 4) twins measured 0 to 9, the closest pair that isn't one 25
 BW_MOST = 6                 # average colour spread (0 to 255) at or under which a photo is black and white
+SAVE_EVERY, FACES_AT_ONCE = 25, 40      # ours (v39 fix): what is worked out is kept as it goes, so a run cut off carries on
 LOOK_V = 2                  # 2: the eye words changed (Dec 4)
 CORAL, GREY, RED, AMBER, GREEN = (240, 127, 90), (160, 160, 160), (235, 90, 80), (235, 190, 90), (150, 200, 150)
 
@@ -65,6 +66,17 @@ def _key(p):
     return f"{p.name}|{st.st_size}|{st.st_mtime_ns}"
 
 
+def _quick(kit, row, p):
+    """ours (v39 fix): the kit's own 1600 px copy of a photo when it is made already (many times quicker to read than a
+    full export), else the photo itself."""
+    try:
+        import arrange
+        c = arrange.preview_file(kit, row, arrange.SIZES["l"], p)
+        return c if c.is_file() else p
+    except Exception:  # noqa: BLE001
+        return p
+
+
 def _read_look(kit):
     try:
         d = json.loads((closer_dir(kit) / "look.json").read_text(encoding="utf-8"))
@@ -78,7 +90,8 @@ def _write_look(kit, d):
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f".look.json.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-    os.replace(tmp, f)
+    import this_computer
+    this_computer.replace(tmp, f)
 
 
 # ---------- the fingerprint ----------
@@ -118,30 +131,37 @@ def fingerprint(src):
 def _known(kit, rows, faces=False):
     """{n: {"hash", "bw", "wide", "eyes"?}} for every photo, worked out where not kept yet (and kept)."""
     look = _read_look(kit)
-    got, changed = {}, False
+    got, changed = {}, 0
     want_faces = []
-    for n, p, _ in rows:
+
+    def keep():
+        look["at"] = datetime.now().isoformat(timespec="seconds")
+        _write_look(kit, look)
+    for n, p, row in rows:
         k = _key(p)
         e = look["photos"].get(str(n))
         if not (isinstance(e, dict) and e.get("key") == k and e.get("hash")):
-            fp = fingerprint(p)
+            fp = fingerprint(_quick(kit, row, p))
             if fp is None:
                 continue
             e = {"key": k, "hash": fp[0], "bw": fp[1], "wide": fp[2]}
             look["photos"][str(n)] = e
-            changed = True
+            changed += 1
+            if changed % SAVE_EVERY == 0:
+                keep()
         got[n] = e
         if faces and "eyes" not in e:
-            want_faces.append((n, p))
-    if want_faces:
-        words = _face_words([p for _, p in want_faces], closer_dir(kit))
-        if words is not None:
-            for (n, _), w in zip(want_faces, words):
-                look["photos"][str(n)]["eyes"] = w
-                changed = True
+            want_faces.append((n, _quick(kit, row, p)))
     if changed:
-        look["at"] = datetime.now().isoformat(timespec="seconds")
-        _write_look(kit, look)
+        keep()
+    for s in range(0, len(want_faces), FACES_AT_ONCE):
+        some = want_faces[s:s + FACES_AT_ONCE]
+        words = _face_words([p for _, p in some], closer_dir(kit))
+        if words is None:
+            break                                # this computer can't ask (a PC, or Vision failing)
+        for (n, _), w in zip(some, words):
+            look["photos"][str(n)]["eyes"] = w
+        keep()
     return got
 
 
@@ -249,7 +269,7 @@ def closer(kit):
             W = COLS * (CELL + PAD) + PAD
             H = nrows * (CELL + LABEL + PAD) + PAD
             cv = sheet.Canvas(W, H, bg=(30, 30, 30))
-            for i, (n, p, _) in enumerate(chunk):
+            for i, (n, p, row) in enumerate(chunk):
                 x = PAD + (i % COLS) * (CELL + PAD)
                 y = PAD + (i // COLS) * (CELL + LABEL + PAD)
                 cv.rect(x, y, CELL, LABEL, (20, 20, 20))
@@ -268,7 +288,7 @@ def closer(kit):
                         break
                     cv.text(tx, y + 8, words, scale=2, color=color)
                     tx += len(words) * 12 + 14
-                t = pictures.thumb_rows(p, CELL, tmp)
+                t = pictures.thumb_rows(_quick(kit, row, p), CELL, tmp)
                 if t:
                     w, h, rws = t
                     cv.paste(x + (CELL - w) // 2, y + LABEL + (CELL - h) // 2, w, h, rws)

@@ -1552,7 +1552,7 @@ const BK = (function(){
     let v = null; try { v = await (await fetch('/backup-job', {cache: 'no-store'})).json(); } catch (e) {}
     if (v && v.ok) { const was = job; job = v;
       if (was && was.state === 'running' && v.state === 'done' && v.show) toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, [v.checked ? BW.toast_done_checked : '', v.backed || ''].filter(Boolean).join(' '));
-      if (v.show) paintCard(); else if (window.BK_PAINT) window.BK_PAINT(v); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD) { location.reload(); return; }
+      if (v.show) paintCard(); else if (window.BK_PAINT) window.BK_PAINT(v); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD && !window.AY_HOLD) { location.reload(); return; }
       if (!box.hidden && S) { const moved = !was || was.state !== v.state || was.step !== v.step || was.show !== v.show;
         if (moved) { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && box.contains(a)) || v.state === 'running') draw(); }
         else if (v.state === 'running' && $('bkProg')) $('bkProg').replaceWith(prog()); } }

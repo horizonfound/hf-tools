@@ -1581,7 +1581,7 @@ const MK = (function(){
 })();
 // Reload when anything changes (a card goes in, a backup lands, a queue moves).
 const STAMP = document.body.dataset.stamp;
-if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
+if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD || window.AY_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
 """
 
 

@@ -696,22 +696,27 @@ def card_photos(x):
 
 def card_clash(kit, ideas):
     """Round 19: why a batch can't be saved because two cards of this shoot would show the same photo (the batch
-    against itself and against the ideas already saved), or None."""
+    against itself and against the ideas already saved), or None. ours (v39 fix): only while another photo is free: once
+    every photo of the shoot is on a card, a card may show one again (never twice in one batch that could avoid it)."""
     try:
         before = [x for x in load_ideas(kit)["ideas"] if not x.get("removed")]
     except Unreadable:
         before = []
-    seen = {}
+    seen, batch = {}, {}
     for x in before:
         for n in card_photos(x):
             seen.setdefault(n, x.get("title") or x.get("id"))
+    cards = [n for x in ideas for n in card_photos(x)]
+    every = set(kit_rows(kit))
+    free = sorted(every - set(seen) - set(cards))
     for i, x in enumerate(ideas, 1):
         for n in card_photos(x):
-            if n in seen:
-                return (f"idea {i} (\"{x['title']}\") would show photo {n} on its card, the same as \"{seen[n]}\". Every card on"
+            if (n in batch and len(cards) <= len(every)) or (n in seen and n not in batch and free):
+                own = [m for m in x.get("photos") or [] if m in free] or free
+                return (f"idea {i} (\"{x['title']}\") would show photo {n} on its card, the same as \"{batch.get(n) or seen[n]}\". Every card on"
                         f" a shoot's ideas page shows a different photo: give it a \"cover\", another strong photo from its own"
-                        f" photos (it can still open on {n})")
-            seen[n] = x["title"]
+                        f" photos (it can still open on {n})" + (f"; not on a card yet: {', '.join(str(m) for m in own[:6])}" if own else ""))
+            batch[n] = x["title"]
     return None
 
 
@@ -3975,9 +3980,11 @@ def handle_post(handler, path, query):
 
 # ---------- the chat's commands ----------
 
-def cmd_look(kit):
+def cmd_look(kit, notes=False):
+    """notes: for a pick (a reel, a carousel, stories): the same look, with nothing on the pages saying ideas are coming."""
     try:
-        note_started("ideas", kit)     # round 13: the pages show "Looking through your photos" until the ideas are saved (round 18: started)
+        if not notes:                  # ours (v39 fix)
+            note_started("ideas", kit)     # round 13: the pages show "Looking through your photos" until the ideas are saved (round 18: started)
     except (Exception, SystemExit):  # noqa: BLE001
         pass
     rows = arrange.sheet_rows(kit)
@@ -3993,39 +4000,41 @@ def cmd_look(kit):
     if rows:
         say(f"WIDE PHOTOS: {', '.join(str(n) for n in wide) if wide else 'none'} (the rest are tall or square)")
     say(f"SHEETS: ideas.py closer \"{kit.name}\" draws every photo big, 12 to a sheet (round 16; kit.py sheet's 48 to a sheet are"
-        " too small to pick a carousel from). Ideas come only from what is really in the photos.")
+        " too small to pick a carousel from). Ideas come only from what is really in the photos."
+        + (" Give it a 10-minute timeout; run again, it carries on." if len(rows) > 150 else ""))
     say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
-    try:
-        rec = load_ideas(kit)
-        if rec["ideas"]:
-            say(f"ALREADY IN THIS POST KIT ({len(rec['ideas'])}):")
-            for x in rec["ideas"]:
-                say(f"  {x['id']}  {KINDS.get(x['kind'], {}).get('tag', x['kind'])}: {x['title']}")
-        g = load_given()["given"]
-        others = [x for x in g if isinstance(x, dict) and x.get("kit") != kit.name]
-        if others:
-            say(f"GIVEN BEFORE, OTHER SHOOTS ({len(others)}; never repeat one, say it differently and point it at what THIS shoot has):")
-            for x in others[-60:]:
-                say(f"  {x.get('shoot') or x.get('kit')}: {x.get('title')}")
-    except Unreadable as e:
-        say(f"(couldn't read {e} just now)")
-    fresh = fresh_trends()
-    say(f"TRENDS THIS WEEK: {len(fresh)}" + ("" if fresh else " (none saved: \"What's trending right now?\" finds them)"))
-    say("ALWAYS (Nicole, Dec 2): the whole shoot told in full three ways, the best, most engaging photos in an order that flows:"
-        " a Photo reel, a Carousel and Stories, each marked \"whole\": true, besides the detail and side ideas.")
-    say("WORDS: never assume anyone's gender: \"her little one\", \"her baby\", \"their kids\", unless the photographer has said who's who.")
-    # round 6 (Nicole, Dec 3: "if it's done, it's done"): a tap on the calendar makes the draft from the idea alone
-    say("READY TO BE THE DRAFT (a tap on the calendar makes the draft from the idea alone, so write it finished):")
-    say("  PHOTO REEL (and a behind the scenes reel's photos): the photos in the reel's order with the reel skill's marks,"
-        " + Longer on about a third, - Quicker on about a quarter, never three of one in a row, quicker when the photos"
-        " are alike: \"photos\": [\"12+\", 13, \"14-\", ...]")
-    say("  CAROUSEL / STORIES: a \"design\" too, chosen now. Run ideas.py layouts --kind carousel and ideas.py layouts --kind"
-        " stories once; fit a wide photo to a wide frame and a tall one to a tall frame; the design is made of the idea's"
-        " photos, every one once: \"design\": [{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}, ...]."
-        " Choose and build a carousel the shared/carousels.md way, and before you save, draw every design with"
-        " ideas.py proof \"" + kit.name + "\" --file <that file> and fix any cut face or seam.")
-    say("  BEHIND THE SCENES / B-ROLL clips: no footage look now; that comes when they open that reel and ask.")
-    say("THEN: write the ideas to a file (UTF-8 JSON, the shape in parts/ideas.md) and run: ideas.py save \"" + kit.name + "\" --file <that file>")
+    if not notes:                      # what only new ideas need
+        try:
+            rec = load_ideas(kit)
+            if rec["ideas"]:
+                say(f"ALREADY IN THIS POST KIT ({len(rec['ideas'])}):")
+                for x in rec["ideas"]:
+                    say(f"  {x['id']}  {KINDS.get(x['kind'], {}).get('tag', x['kind'])}: {x['title']}")
+            g = load_given()["given"]
+            others = [x for x in g if isinstance(x, dict) and x.get("kit") != kit.name]
+            if others:
+                say(f"GIVEN BEFORE, OTHER SHOOTS ({len(others)}; never repeat one, say it differently and point it at what THIS shoot has):")
+                for x in others[-60:]:
+                    say(f"  {x.get('shoot') or x.get('kit')}: {x.get('title')}")
+        except Unreadable as e:
+            say(f"(couldn't read {e} just now)")
+        fresh = fresh_trends()
+        say(f"TRENDS THIS WEEK: {len(fresh)}" + ("" if fresh else " (none saved: \"What's trending right now?\" finds them)"))
+        say("ALWAYS (Nicole, Dec 2): the whole shoot told in full three ways, the best, most engaging photos in an order that flows:"
+            " a Photo reel, a Carousel and Stories, each marked \"whole\": true, besides the detail and side ideas.")
+        say("WORDS: never assume anyone's gender: \"her little one\", \"her baby\", \"their kids\", unless the photographer has said who's who.")
+        # round 6 (Nicole, Dec 3: "if it's done, it's done"): a tap on the calendar makes the draft from the idea alone
+        say("READY TO BE THE DRAFT (a tap on the calendar makes the draft from the idea alone, so write it finished):")
+        say("  PHOTO REEL (and a behind the scenes reel's photos): the photos in the reel's order with the reel skill's marks,"
+            " + Longer on about a third, - Quicker on about a quarter, never three of one in a row, quicker when the photos"
+            " are alike: \"photos\": [\"12+\", 13, \"14-\", ...]")
+        say("  CAROUSEL / STORIES: a \"design\" too, chosen now. Run ideas.py layouts --kind carousel and ideas.py layouts --kind"
+            " stories once; fit a wide photo to a wide frame and a tall one to a tall frame; the design is made of the idea's"
+            " photos, every one once: \"design\": [{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}, ...]."
+            " Choose and build a carousel the shared/carousels.md way, and before you save, draw every design with"
+            " ideas.py proof \"" + kit.name + "\" --file <that file> and fix any cut face or seam.")
+        say("  BEHIND THE SCENES / B-ROLL clips: no footage look now; that comes when they open that reel and ask.")
+        say("THEN: write the ideas to a file (UTF-8 JSON, the shape in parts/ideas.md) and run: ideas.py save \"" + kit.name + "\" --file <that file>")
     # round 7 (Nicole, Dec 3): the shoot's notes, written once, while its sheets are read anyway
     try:
         import photo_words
@@ -4131,13 +4140,13 @@ def cmd_closer(kit, a):
         else:
             for i, x in enumerate((data.get("ideas") if isinstance(data, dict) else None) or [], 1):
                 if isinstance(x, dict) and isinstance(x.get("design"), list) and x["design"]:
-                    todo.append(("stories" if x.get("kind") == "Stories" else "carousel", x["design"], f"idea {i}"))
+                    todo.append(("stories" if kind_of(x.get("kind")) == "stories" else "carousel", x["design"], f"idea {i}"))     # ours (v39 fix): however it is written
     elif a.idea:
         x = next((y for y in load_ideas(kit)["ideas"] if y["id"] == a.idea), None)
         if x is None or not isinstance(x.get("design"), list) or not x["design"]:
             say(f"STOP: no idea {a.idea} with a design in this post kit (ideas.py show lists them).")
             return 1
-        todo.append(("stories" if x.get("kind") == "Stories" else "carousel", x["design"], f"idea {a.idea}"))
+        todo.append(("stories" if kind_of(x.get("kind")) == "stories" else "carousel", x["design"], f"idea {a.idea}"))     # ours (v39 fix)
     elif a.design:
         import design as dmod
         d = dmod.load_design(kit, a.design, dmod.STORIES if a.stories else dmod.CAROUSEL)
@@ -4152,6 +4161,7 @@ def cmd_closer(kit, a):
         say("Nothing to draw: no design in that file.")
         return 1
     import look_closer as lc
+    stopped = False
     for n, (kind, des, what) in enumerate(todo, 1):
         if isinstance(des, list):          # a single post idea's library numbers ("p12") are the library kit's own numbers
             des = [dict(pt, photos=[int(x[1:]) if isinstance(x, str) and re.fullmatch(r"p[1-9][0-9]*", x) else x
@@ -4160,6 +4170,7 @@ def cmd_closer(kit, a):
             st = des if isinstance(des, dict) else design_state(kind, des, rows)
         except ValueError as e:
             say(f"{what}: STOP: {e}")
+            stopped = True
             continue
         pages = lc.proof(kit, kind, st, lc.closer_dir(kit) / f"proof-{n}")
         say(f"{what} ({kind}, {st['slides']} {'stories' if kind == 'stories' else 'slides'}):")
@@ -4168,7 +4179,7 @@ def cmd_closer(kit, a):
     say("Look at every slide large: a face, a body or a hand cut by a frame's edge or a seam, a head too close to the edge,"
         " the photo that should lead a stack not in the middle. Fix the design (another layout, another order, two"
         " stacked in place of three) and draw it again before you save.")
-    return 0
+    return 1 if stopped else 0
 
 
 def cmd_calendar():
@@ -4198,6 +4209,8 @@ def main():
     for nm in ("look", "show", "drafts"):
         s = sub.add_parser(nm)
         s.add_argument("kit")
+        if nm == "look":
+            s.add_argument("--notes", action="store_true")
     s = sub.add_parser("save"); s.add_argument("kit"); s.add_argument("--file", required=True)
     sub.add_parser("given")
     s = sub.add_parser("trends"); s.add_argument("--file")
@@ -4293,7 +4306,7 @@ def main():
             say(f"STOP: no post kit matches \"{a.kit}\" (posts.py list names them).")
             return 1
         if a.cmd == "look":
-            return cmd_look(kit)
+            return cmd_look(kit, a.notes)
         if a.cmd == "show":
             return cmd_show(kit)
         if a.cmd == "drafts":

@@ -3700,7 +3700,7 @@ def auto_layout(kind, nums):
 def is_plain(st):
     """A design that is only full photos, one to a slide (the first example, or a single post as the box made it)."""
     k = None
-    fr = [b for b in (st.get("blocks") or []) if b.get("type") != "text"]
+    fr = [b for b in (st.get("blocks") or []) if b.get("type") not in NOT_FRAMES]     # ours (v39 fix): a logo is no frame
     if not fr:
         return False
     w = max(b["w"] for b in fr)
@@ -3761,11 +3761,12 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES, layouts=None):
             return "problem", (f"\"{d['name']}\" already has its frames ({len(frames)}). Fill them without --layouts, or add --replace to lay "
                                f"it out with your layouts in their place (its text boxes stay as they are). Nothing was changed."), None
         if new is not None:
-            texts = [b for b in st["blocks"] if b.get("type") == "text"]
+            # ours (v39 fix): their words AND their logo stay, on top of the new photos, in their own order
+            kept = [b for b in st["blocks"] if b.get("type") in NOT_FRAMES]
             fresh = not st["blocks"] and st["slides"] <= 1
             start = 0 if (fresh or frames) else st["slides"]
             if frames:
-                st["blocks"] = texts             # --replace: the photo frames give way to the layouts; words are never touched
+                st["blocks"] = kept              # --replace: the photo frames give way to the layouts; words are never touched
             if start + new["slides"] > k["slides"][1]:
                 holder = "a set holds" if kind == STORIES else "a carousel holds"
                 return "problem", (f"{holder} up to {k['slides'][1]} {units}, and these layouts need {new['slides']}"
@@ -3777,7 +3778,9 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES, layouts=None):
                 nb = dict(b, id=top + i + 1, slot=i + 1)
                 nb["x"] = b["x"] + start * w
                 st["blocks"].append(nb)
-            need = max([int((b["x"] + b["w"] - 1) // w) + 1 for b in texts] or [0])
+            if frames:
+                st["blocks"] = st["blocks"][len(kept):] + kept
+            need = max([int((b["x"] + b["w"] - 1) // w) + 1 for b in kept] or [0])
             st["slides"] = max(start + new["slides"], need if frames else 0, 1)
             if fresh and new.get("bg"):
                 st["bg"] = st.get("bg") or new["bg"]
