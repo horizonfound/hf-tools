@@ -905,10 +905,9 @@ def cmd_make(a):
     try:
         pq = HERE.parent.parent / "studio-manager" / "scripts" / "posting_queue.py"
         if pq.exists() and a.shoot:
-            r = subprocess.run([sys.executable, str(pq), "made", f"{a.shoot} reel", "--where", dest.name],
-                               capture_output=True, encoding="utf-8", errors="replace", timeout=20)
-            if r.returncode == 0:
-                say("It's in your posting queue as in progress.")   # ours (v39 fix): its day is the calendar's (Put it on my calendar)
+            # ours (v39 fix): said to nobody; a reel's day is the calendar's (Put it on my calendar, in its post kit)
+            subprocess.run([sys.executable, str(pq), "made", f"{a.shoot} reel", "--where", dest.name],
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=20)
     except Exception:
         pass
 

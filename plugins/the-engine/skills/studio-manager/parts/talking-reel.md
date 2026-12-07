@@ -218,7 +218,7 @@ Picking the right photo for each line is not enough: a reel that flips between f
 10. **Split a sentence when the picture should change mid-sentence** ("We put them in the water" / "and it was just a really great day"):
     stretches can start and end on any kept word.
 
-The face moves (8 and 9) are theirs to press on the page (rule 3 above): never write one into the record. Then one line to them on the shape you gave it.
+The face moves (in 2, 3, 8 and 9) are theirs to press on the page (your rule 3): never write one into the record. Then one line to them on the shape you gave it, and where a punch in would land.
 
 ## Make it in CapCut, and afterwards
 

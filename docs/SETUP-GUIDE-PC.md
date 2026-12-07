@@ -172,6 +172,8 @@ What each one does: the first lets the Assistant tap you when a backup finishes.
 
 You don't need a memory card to begin. Talk to the Assistant in your own words.
 
+The first time you click something on the home page, a "get to know you" pop-up opens instead, offering eleven questions about you and your work: **Let's start**, or **I'll do it later** and they wait as a card there. Then click again.
+
 ### Photos you've already finished
 
 Edited and exported, sitting in a folder.

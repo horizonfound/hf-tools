@@ -95,6 +95,7 @@ def dates():
     check("... and a shoot the queue doesn't know is added first", 'posting_queue.py add --kit "<kit>"' in q)
     check("a made reel no longer asks them to say it's ready (that gave it another day)",
           'say \\"the reel is ready\\"' not in flat(REEL / "scripts" / "reel.py"))
+    check("... and says nothing about a queue (to them there is only the calendar)", not re.search(r"say\([^)]*posting queue", flat(REEL / "scripts" / "reel.py")))
     check("how much content they have counts the calendar's posts", "`posting_queue.py tank` (it counts the calendar's posts too)" in q)
     check("an unmade reel on the calendar is a Draft, never an Idea", "as a Draft" in q and "as an Idea" not in q)
     check("the grid check stops when the photos can't be read, and writes no notes", "a STOP means the photos couldn't be read" in q)
@@ -124,7 +125,11 @@ def choosing():
         check(f"{f.name}: it keeps to that cap", "Looking uses their plan" in t or "one such shoot" in t or "ONE shoot" in t)
     check("a carousel's length is carousels.md's (15 to 20 with variety), and no part still says 5 to 8",
           "15 to 20 slides" in flat(PLUGIN / "shared" / "carousels.md") and not any("5 to 8" in flat(p) for p in sorted(PARTS.rglob("*.md"))))
+    rules = flat(REEL / "SKILL.md")
     check("a reel pick reads the closer sheets, not the small numbered ones", "read the numbered sheets once" not in flat(PARTS / "reel-page.md"))
+    check("... and no rule above that step says one look at the one small sheet is enough",
+          "The closer sheets (Step 2) are how you see the shoot" in rules and "contact sheet is how you see the shoot" not in rules
+          and not re.search(r"one look at the sheet", rules + flat(REEL / "footage.md"), re.I) and "the one contact sheet" not in flat(SM / "SKILL.md"))
     p = flat(PARTS / "reel-page.md")
     check("the Assistant's pick shows on the page, and an order of their own is one press away",
           'saving your pick puts it on "Let the Assistant choose"' in p and 'one press of "I\'ll drag them in myself" away' in p)
@@ -138,6 +143,8 @@ def timing():
     check("nothing promises that no photo is ever left out", not re.search(r"nothing is (?:ever )?left out to fit", allr, re.I))
     check("a short song: the last photos wait, and it is said in the page's words", "I left out your last 2 photos" in allr and "lip is never left out" in allr)
     check("nothing promises a longer opener, or two beats at the end", "opener two" not in allr and "at least two beats" not in allr)
+    sv = flat(REEL / "song-and-vibe.md")
+    check("half a beat where the song is busy: the same file never promises a whole beat", "half a beat" in sv and "whole beat" not in sv)
     check("a song starts at its very beginning; Trim takes a glitch off (the page picks no start by itself)",
           "song's very beginning" in allr and "silent gap" not in allr)
     check("a CapCut project is named for the shoot and the reel", "· Kitchen" in allr and '"<shoot> reel 2"' not in allr and "2026-06-24 Beach reel" not in allr)
@@ -154,13 +161,19 @@ def guides():
     if not mac:
         print("skip  the guides are not beside this copy")
         return
+    n = len(re.findall(r'^    \("[a-z]+", \d, "', (SCRIPTS / "about_you.py").read_text(encoding="utf-8"), re.M))
+    asked = {11: "eleven"}.get(n, n)
     for name, t in (("the Mac guide", mac), ("the PC guide", pc)):
         old = [w for w in ("My posting queue", "Add to my queue", "words page", "drag your photos and videos in", "a few quick questions", "a few setup questions", "sneak peek", "Select the folder button",
                            "caption is optional", "with your caption") if w in t]
         check(f"{name} teaches nothing that is gone", not old, old)
         check(f"{name} names the calendar, Your grid and Put it on my calendar, and says captions are theirs",
               all(w in t for w in ("**Put it on my calendar**", "**Your posting calendar**", "**Your grid**")) and "doesn't write captions" in t)
-    check("the Mac guide names the get-to-know-you pop-up", "get to know you" in mac and "**I'll do it later**" in mac)
+        check(f"{name} says the first click opens the get-to-know-you pop-up, how many questions it offers, and to click again",
+              "The first time you click something on" in t and f'a "get to know you" pop-up opens instead, offering {asked} questions' in t
+              and "**Let's start**" in t and "**I'll do it later**" in t and "Then click again." in t)
+    check("the way home is named as the pages have it (the report and the editing queue say Back to home)", "a way home at the top (**Home**, or **Back to home**)" in mac
+          and all("Back to home" in flat(SCRIPTS / f) for f in ("report_page.py", "edit_queue.py")))
 
 
 # ---------- nothing a customer's Claude could repeat (INS-14) ----------
@@ -183,6 +196,10 @@ def no_history():
     check("no part names Nicole or Dustin, a date a thing was said, or the practice copy", not bad, bad)
     t = flat(PARTS / "talking-reel.md")
     check("the talking part never has the Assistant write zooms into the record", 'rec["zooms"]' not in t and "You never add a zoom" in t)
+    moves = re.findall(r"(?<!\S)(\d+)\. \*\*", t[t.find("## Editing it like an editor"):])
+    named = [n for n in moves if re.search(r"punch in|slow zoom", re.search(rf"(?<!\S){n}\. \*\*.*?(?=(?<!\S)\d+\. \*\*|The face moves)", t[t.find("## Editing it like an editor"):]).group(0))]
+    said = re.search(r"The face moves \(in ([\d, and]+)\) are theirs to press", t)
+    check("... every editor rule that speaks of a punch in or a zoom is named as theirs to press", bool(named) and said and re.findall(r"\d+", said.group(1)) == named, named)
     check("the single posts page's tour never calls the photographer she", not re.search(r"\b(?:she|her|hers)\b", flat(PARTS / "pages" / "single-posts.md"), re.I))
     src = (SCRIPTS / "ideas.py").read_text(encoding="utf-8")
     said = [ln.strip() for ln in src.splitlines() if re.match(r"\s*(?:raise ValueError\(|say\(\"FOR EACH|say\(\"  BEHIND|\+ \" \()", ln) and re.search(r"Nicole|round \d", ln.split("   #")[0])]
