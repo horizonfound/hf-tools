@@ -13,9 +13,9 @@ From nothing (a PC that has never run the Assistant), the first conversation goe
 1. **Read this part** (done, if you are reading it). It needs no Python.
 2. **Python.** Find it, or ask them to add it ("Python, the PC's one missing piece" below). If it isn't there, that is the whole conversation: the Store, then they close Claude and come back.
 3. **Python's first run.** The first time anything runs Python, Python downloads and sets itself up, which can take a few minutes. That happens inside step 2's first command; nothing to say about it unless it fails.
-4. **What kind of computer:** `python3 "<scripts>/this_computer.py"` (below). It says whether the pictures add-on (Pillow) is there.
+4. **What kind of computer:** `python3 "<scripts>/this_computer.py"` (below). It says whether the pictures add-on (Pillow) and its two helpers are there.
 5. **The first-thing checks** from SKILL.md (`edit_queue.py offers --mark`, `updates.py check`, `home.py pending`; never the reminders, which the chat no longer opens with).
-6. **Pillow, on a yes,** only when step 4 said "Pillow (pictures on a PC): not here" and this is their very first hello: `python3 "<scripts>/home.py" hello` (without `--mark`; it only reads) says `"stage": "first"`. Ask it now, before the hello, in the first-hello words ("Pictures: one more free add-on" below has the words and the buttons), so their setup is finished in one sitting while they have the guide open. The setup guide's Step 6 tells them this question comes right after hi. If they say "Not now", don't ask again at a later hello; it is asked again before the first step that needs pictures, as that section says.
+6. **Pillow, on a yes,** only when step 4 said "Pillow (pictures on a PC): not here" and this is their very first hello: `python3 "<scripts>/home.py" hello` (without `--mark`; it only reads) says `"stage": "first"`. Ask it now, before the hello, in the first-hello words ("Pictures: one more free add-on" below has the words and the buttons), so their setup is finished in one sitting while they have the guide open (the one yes covers Pillow and its two helpers). The setup guide's Step 6 tells them this question comes right after hi. If they say "Not now", don't ask again at a later hello; it is asked again before the first step that needs pictures, as that section says.
 7. **The hello,** as `parts/hello.md` says: the home page in the pane, then `home.py hello --mark` and its words.
 
 If what they first said was not "hi" ("backup now", "make my posts"), steps 1 to 5 are the same, step 7 is what they asked for, and the Pillow question comes when that needs pictures (a backup and posts both do), as "Pictures: one more free add-on" says.
@@ -77,18 +77,22 @@ Every command in the parts is written the way a Mac's command line reads it. **O
 
 ## Pictures: one more free add-on
 
-On a Mac, previews, contact sheets and the first-look photos are made with the Mac's own picture tool. A PC has none, so there they need one free add-on called Pillow. For camera RAW files the Assistant uses the small JPEG every camera tucks inside the RAW (what the back of the camera shows); the RAW itself is only ever read.
+On a Mac, previews, contact sheets and the first-look photos are made with the Mac's own picture tool. A PC has none, so there they need one free add-on called Pillow. For camera RAW files the Assistant uses the small JPEG every camera tucks inside the RAW (what the back of the camera shows); the RAW itself is only ever read. Two small free helpers go with Pillow: one opens iPhone photos (pillow-heif), and one plays iPhone videos and takes stills from a video (imageio-ffmpeg). `addons.py` knows which are there and adds what is missing, from Python's own library and nowhere else. **Nothing is ever added without their yes,** and everything that doesn't need them works without them.
 
-**When to ask.** At their very first hello, before it, when `this_computer.py` says it isn't there (step 6 of "The first conversation on a PC"). And before the first backup, drop, post kit, reel page, carousel or story designer in any conversation: run `python3 "<scripts>/pictures.py"` first.
+**When to ask.** At their very first hello, before it, when `this_computer.py` says Pillow isn't there (step 6 of "The first conversation on a PC"). And before the first backup, drop, post kit, reel page, carousel or story designer in any conversation: run `python3 "<scripts>/addons.py" check` first. It changes nothing.
 
-- "Small pictures are made with: Pillow": carry on. (The backup's preflight, `night.py --check`, says the same thing as a STOP when the add-on is missing: answer it the same way, below. So do the pages and `kit.py build` when it is missing: their words say this PC "needs one free add-on" (Pillow).)
-- It says the add-on is missing (or `this_computer.py` said "not here"): ask, with the question tool, in these words or close to them. At their very first hello, before you have introduced yourself: "Before we start: your PC needs one more free piece so I can work with your photos. It's called Pillow, and I can add it now. It takes about a minute. OK?" Any other time: "Your PC needs one more free piece before I can show you your photos. It's called Pillow, and I can add it now. It takes about a minute. OK?" Either way [Yes, add it (recommended)] [Not now].
-- **On "Yes, add it":** run `python3 -m pip install pillow` (with the name for Python that answered above, `py -m pip install pillow` if that was `py`), with a five-minute wait (a timeout of 300000 ms), then `pictures.py` again, and carry on with what was next, without a line about it. It needs the internet. Notes pip prints about a newer pip, or about a folder not on PATH, are harmless: never act on them, and never upgrade pip. An older Python (3.9 or 3.10) gets an older Pillow, which works the same.
-- **On "Not now", or if the install fails, or pip itself is missing** ("No module named pip"): say in one plain line that photos can't be shown on this PC until it is added, and that you'll ask again when a step needs it; then carry on with anything that doesn't need pictures (the hello, the queues), and stop before anything that does. Never download anything else, and never work around it.
+- "READY": carry on. (The backup's preflight, `night.py --check`, says the same thing as a STOP when Pillow is missing: answer it the same way, below. So do the pages and `kit.py build` when it is missing: their words say this PC "needs one free add-on" (Pillow).)
+- "MISSING", and Pillow is one of them: ask, with the question tool, in the words of its ASK line: "Your PC needs one more free piece so I can work with your photos. It's called Pillow, and I can add it now, with two small helpers for iPhone photos and videos (pillow-heif and imageio-ffmpeg). About 54 MB, a minute or two. OK?" At their very first hello, before you have introduced yourself, start it "Before we start: your PC needs...". Either way [Yes, add it (recommended)] [Not now].
+- "MISSING", and Pillow is there (a PC set up before the two helpers were part of it): say nothing yet, and carry on. Ask in the words of the ASK line only when something they want needs one: an iPhone photo that couldn't be read, a video the reel page can't play, "look through my footage", "name my clips", a song this PC can't read. Once; after a "Not now", only when they bring it up.
+- **On "Yes, add it":** run `python3 "<scripts>/addons.py" add basics` with the longest wait (a timeout of 600000 ms), and then carry on with what was next, without a line about it. Run it again if it is cut off: it adds only what is still missing. An open page sees it within seconds; reload the reel page if one is open.
+- **"COULDN'T ADD ...":** it needs the internet, most often. Say in one plain line which one and why, as it printed, and carry on with what works. When it says Windows stopped it or won't let it run, that is the end of it: say so, and never suggest switching off anything of Windows' own protection, and never try another way. Exit 2 means another conversation is adding them now: give it a few minutes.
+- **On "Not now", or when Pillow couldn't be added:** say in one plain line that photos can't be shown on this PC until it is added, and that you'll ask again when a step needs it; then carry on with anything that doesn't need pictures (the hello, the queues), and stop before anything that does. Never download anything else, and never work around it.
 
-What a PC can't read yet, and what to say:
+**"Set up my PC"** (they say it, because a page told them to): the same thing. Run `addons.py check`, ask its question, and add on their yes. READY already: "Your PC has everything it needs." and reload the page they were on.
 
-- **iPhone photos (HEIC).** They need a second add-on. When a step says a HEIC photo couldn't be read (its words name the add-on, `pillow-heif`): "On a PC I can't read iPhone photos (HEIC) yet. If you export them as JPEGs, I can use those." Never install that add-on yourself, and never offer to.
+What a PC may not read, and what to say:
+
+- **iPhone photos (HEIC).** With the helper they work like any photo (a reel on a PC takes them into CapCut as JPEG copies, in the CapCut project's own folder; the photo is never changed). Without it a step says the photo needs one free add-on (`pillow-heif`): ask, as above. On "Not now": "If you export them as JPEGs, I can use those."
 - **RAW from Nikon, Sony, Fuji, Olympus, Panasonic or Pentax.** If a step says a photo had no picture inside it, say which, plainly; never guess.
 
 ## Pages, the pane, folder windows
@@ -118,9 +122,6 @@ What a PC changes for one kind of request is in a file of its own in `parts/on-a
 When they ask what doesn't work on a PC (or "is there anything I'm missing?"), say it plainly, short, in these words or close to them. The list is the setup guide's own "Not on a PC yet" list:
 
 > A few things don't work on a PC yet:
-> - Looking through your videos for moments, and naming the clips you make. The reel page lists your videos and plays the usual kind (from most cameras, and from an iPhone set to Most Compatible), and you can make your own clips on its timeline with Start here and End here. I just can't look through them, pick moments for you, or see your clips to name them yet.
-> - iPhone videos in High Efficiency. They can't play on the reel page on a PC yet. For your next shoot, set the iPhone to Most Compatible (Settings, Camera, Formats).
-> - iPhone photos (HEIC). Export them as JPEGs first, and I can use those.
 > - Posting-day reminders don't reach your calendar by themselves. I make a calendar file for it, and you add it to your calendar yourself, and again after any change. Check that it has an alert.
 > - Talking reels. Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here.
 > - Saving a B-roll reel as a finished video. Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
@@ -128,7 +129,7 @@ When they ask what doesn't work on a PC (or "is there anything I'm missing?"), s
 >
 > And you're one of the first to use me on a PC, so the rest is new here too, CapCut for Windows most of all. If anything looks off, tell me.
 
-Say only what they asked about when they asked about one thing ("can you do my footage?": the first line only). Never promise when any of it will come. RAW files from cameras other than Canon and DJI (Nikon, Sony, Fuji and the rest) are written for and never tried on a real file; mention that only if they shoot one of those.
+Say only what they asked about when they asked about one thing ("can I make a talking reel?": that line only). iPhone photos, iPhone videos, looking through footage and naming clips all work on a PC once the free add-ons are there ("Pictures: one more free add-on"): when they ask about one of those, run `addons.py check`, and if something is missing offer it rather than saying it can't be done. Never promise when any of the list will come. RAW files from cameras other than Canon and DJI (Nikon, Sony, Fuji and the rest) are written for and never tried on a real file; mention that only if they shoot one of those.
 
 ## Everything else
 
