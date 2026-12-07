@@ -490,6 +490,11 @@ def words_rows(t):
     return out
 
 
+def put_buttons(t):
+    """Which reels have a Put it on my calendar of their own in step 2 of the kit page (v39)."""
+    return re.findall(r"<button class='putit' type='button' data-put='reel' data-reel='(v\d+)'>", t)
+
+
 def check_kit(work, port):
     # v36 (Nicole, Dec 1: "We're no longer doing captions at all"; Lane H's fix round, Dec 2): the post kit has no
     # Your words step at all, one reel or several, and Add to my queue never asks about a caption, for any reel
@@ -514,18 +519,8 @@ def check_kit(work, port):
         case("v36: three reels, one with a caption in the older record: no Your words rows, no words page link, no caption on the page",
              code == 200 and words_rows(t) == [] and "/words.html" not in t and "Second caption" not in t)
         case("a reel's name with a tag in it is only ever letters there", "<b>Backdrop" not in t.split("<script", 1)[0] and html.escape(SECOND) in t)
-        btn = krq.add_button(t)
-        can = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-        case("v36: Add to my queue offers each made reel by name and marks none as needing a caption",
-             can == [{"id": "v1", "name": "Reel 1"}, {"id": "v2", "name": SECOND}, {"id": "v3", "name": THIRD}] and "data-nocap" not in btn, (can, btn))
-        s.http("POST", "/words-rhythm", {"text": "3 a week"})
-        s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel", "reel": "v2"})
-        s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel", "reel": "v1"})
-        _, t = krq.look(s)
-        btn = krq.add_button(t)
-        can = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-        case("...with only the reel that has no caption left to add: still no mark, on the list or the button",
-             can == [{"id": "v3", "name": THIRD}] and "data-nocap" not in btn, (can, btn))
+        case("v39: each made reel has its own Put it on my calendar, by its id, and none is marked as needing a caption",
+             put_buttons(t) == ["v1", "v2", "v3"] and "data-nocap" not in t.split("<script", 1)[0], put_buttons(t))
         src = t.split("<script", 1)[1]
         case("v36: the page's script never asks about a caption (no askNoCaption) and never opens a words page", "askNoCaption" not in src and "/words.html" not in src)
     finally:
@@ -686,35 +681,30 @@ def check_page(c, work, port):
 
 
 def check_kit_page(c, work, port):
-    """The post kit's page in a browser, three reels made (v36: no captions): no Your words, and Add to my queue asks
-    only which reel, then adds it at once, whether or not the older record holds a caption for it."""
+    """The post kit's page in a browser, three reels made (v36: no captions; v39: each reel's own Put it on my
+    calendar): no Your words, and a press asks only which day, whether or not the older record holds a caption."""
     s = krq.fresh(work, "kitpage", port)
     three_reels(s)
     krq.set_made(s, "v3", krq.P3)
     chat(s, "draft", KIT, "reel", "--reel", SECOND, given={"caption": "Second caption", "hooks": HOOKS})
     s.start()
     try:
-        s.http("POST", "/words-rhythm", {"text": "3 a week"})
         c.init_script(krq.POPUPS)
         url = s.url(krq.PAGE)
-        live = "document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')"
         c.open(url)
-        c.wait_for(live, 10)
+        c.wait_for("document.body.classList.contains('live') && document.querySelectorAll('[data-box=queue-reel] [data-put=reel]').length === 3", 10)
         case("v36, in a browser: no Your words box", c.count("[data-box=words-reel]") == 0 and c.count(".wreels li") == 0)
-        for nth, ends in ((1, "-reel-v2"), (0, "-reel")):
-            c.open(url)
-            c.wait_for(live, 10)
-            c.click("[data-box=queue-reel] [data-add]")
-            c.wait_for(krq.BOX, 5)
-            case("Add to my queue asks which reel first", c.js(krq.BOX_SAYS)[0] == krq.WHICH_TITLE, c.js(krq.BOX_SAYS))
-            c.click("#nocapRow button", nth=nth)
-            try:
-                chrome_drive.wait_until(lambda: [x["status"] for i, x in krq.reel_pieces(s).items() if i.endswith(ends)] == ["green"], 10, what="the add")
-                added = True
-            except chrome_drive.Timeout:
-                added = False
-            case("...the reel picked goes in at once, no caption question (%s)" % ("it has a caption in the older record" if nth else "it has none"),
-                 added and c.js("window.__pop") == [] and c.js(krq.BOX) is False, krq.reel_pieces(s))
+        day = "!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden"
+        for n, vid in enumerate(("v2", "v1")):
+            c.click("[data-put=reel][data-reel=%s]" % vid)
+            c.wait_for(day, 10)
+            case("v39: Put it on my calendar asks which day, and nothing about a caption (%s)" % ("it has one in the older record" if vid == "v2" else "it has none"),
+                 c.js("window.__pop") == [] and "caption" not in c.text(".pdbox").lower(), c.text(".pdbox"))
+            c.click("#pdGo")
+            c.wait_for("!document.querySelector('[data-put=reel][data-reel=%s]')" % vid, 10)
+            f = s.studio / "calendar.json"
+            on = [x.get("reel") for x in json.loads(f.read_text(encoding="utf-8"))["posts"]] if f.exists() else []
+            case("...and that reel is on the calendar", len(on) == n + 1 and vid in on, on)
     finally:
         s.stop()
 

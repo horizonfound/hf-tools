@@ -505,6 +505,11 @@ def _move_edges(res, words, eds, rec=None):
         lo = out[-1]["to"] if out else 0.0
         hi = res[k + 1]["from"] if k + 1 < len(res) else (length if length else None)
         a, b = eds.get((first, "a")), eds.get((last, "b"))
+        if k + 1 < len(res):                                # ours (v39 fix): the clip after it begins later now (its
+            f2 = res[k + 1]["words"][0]                     # start was trimmed): this one may reach out that far, as the page lets it
+            a2 = eds.get((f2, "a"))
+            if a2 is not None and f2 < len(words) and words[f2]["start"] - EDGE_REACH <= a2 <= words[f2]["end"] - EDGE_LEAST:
+                hi = max(hi, round(a2, 3))
         if a is not None and first < len(words) and words[first]["start"] - EDGE_REACH <= a <= words[first]["end"] - EDGE_LEAST:
             q["from"] = round(a, 3)
         if b is not None and last < len(words) and words[last]["start"] + EDGE_LEAST <= b <= words[last]["end"] + EDGE_REACH:

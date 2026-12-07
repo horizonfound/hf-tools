@@ -472,49 +472,80 @@ def run_page(t, c, s):
          [p["words"] for p in P()][:2] == [[0], [1, 2]] and toast() == W["split_one_word"] and rev() == was and sorted(rec().get("splits")) == [1, 3], (toast(), rec().get("splits")))
     save_js({"splits": []})
 
-    # ================= a clip's ends: in cuts, out brings back =================
+    # ================= a clip's ends, by time (her v39: a split second at a time) =================
+    def edges():
+        return rec().get("edges") or []
+
+    def words_said(key, sec):
+        return toast() == W[key].replace("{s}", "%.2f" % abs(sec))
+
     ps = P()
-    p0 = ps[0]
-    pps0 = tl()["pps"]
-    r = drag_end(clip_sel(0) + " .tl-clip-h.r", tlx(rs(p0, 3)), release=False)
-    during = c.js("[window.Talk.quiet(), window.__tl().drag, parseFloat(document.querySelector('#tlClips .tl-clip[data-w=\"0\"]').style.width)]")
+    p0, pps0 = ps[0], tl()["pps"]
+    r = c.rect(clip_sel(0) + " .tl-clip-h.r")
+    to_x = tlx(rs(p0, 3))
+    want = p0["to"] + (to_x - r["cx"]) / pps0
+    drag_end(clip_sel(0) + " .tl-clip-h.r", to_x, release=False)
+    during = c.js("""(function(){ var b = document.querySelector('#tlClips .tl-clip[data-w="0"]'), g = document.querySelector('#tlClips .tl-gap'), n = document.getElementById('tlTip');
+      return {quiet: window.Talk.quiet(), drag: window.__tl().drag, w: parseFloat(b.style.width), gap: g ? parseFloat(g.style.width) : null,
+              tip: n.hidden ? '' : n.textContent, next: parseFloat(document.querySelector('#tlClips .tl-clip[data-w="6"]').style.left)}; })()""")
+    next_left = clips()[1]["left"]
     was = rev()
     c.mouse_release()
     moved(was)
-    case("a clip's end dragged in cuts to the nearest word edge, sound and picture: those words are cut, her toast says which; the look waited and the clip followed the hand meanwhile",
-         rec().get("cut") == [[3, 5]] and toast() == W["cut_said"].replace("{words}", "we were there.") and during[0] is False and during[1] is True
-         and near(during[2], max(4, (rs(p0, 3) - p0["at"]) * pps0), 2) and "cut" in c.js("window.Talk.wordEl(4).className"), (rec().get("cut"), toast(), during))
-    case("...and it is one Undo step", tools()["undo"] is False)
-    p0 = piece_of(0)
-    endx = tlx(p0["at"] + p0["dur"])
+    gone = [i for i in p0["words"] if WORDS[i]["start"] + 0.05 > want]
+    on = [i for i in p0["words"] if i not in gone][-1]
+    case("a clip's end held and dragged in: only that end moves, an empty outline shows what is trimmed, the tip says how much, and the look waits meanwhile",
+         during["quiet"] is False and during["drag"] is True and near(during["w"], p0["dur"] * pps0 + (want - p0["to"]) * pps0 - 2, 1.5) and near(during["gap"], (p0["to"] - want) * pps0, 1.5)
+         and during["tip"] == "\u2212%.2f s%s" % (p0["to"] - want, W["tl_trimmed"]) and near(during["next"], next_left, 0.5), (during, want))
+    case("let go: the end is kept by TIME, the words it passed wholly are cut with it, in one save, and the toast says how much",
+         len(edges()) == 1 and edges()[0]["w"] == on and edges()[0]["side"] == "b" and near(edges()[0]["t"], want, 0.02) and bool(gone)
+         and rec().get("cut") == [[gone[0], gone[-1]]] and near(P()[0]["to"], want, 0.02) and words_said("edge_trimmed", edges()[0]["t"] - p0["to"])
+         and "cut" in c.js("window.Talk.wordEl(%d).className" % gone[-1]), (edges(), rec().get("cut"), want, toast()))
+    case("...and everything after it moves up", near(P()[1]["at"], P()[0]["dur"], 0.01))
     was = rev()
-    drag_end(clip_sel(0) + " .tl-clip-h.r", endx + 8)
+    c.click("#tlUndo", check=False)
     moved(was)
-    case("the end dragged a little way out brings back only the cut words whose time falls within that distance (\"we were\")",
-         rec().get("cut") == [[5, 5]] and toast() == W["brought_back"].replace("{words}", "we were"), (rec().get("cut"), toast()))
+    case("...and one Undo takes back the trim and its cut words together", edges() == [] and rec().get("cut") == [] and near(P()[0]["to"], p0["to"], 0.001), (edges(), rec().get("cut")))
+    # out: what comes back plays, the cut words in it stay cut
+    save_js({"cut": [[3, 5]]})
     p0 = piece_of(0)
+    r, pps0 = c.rect(clip_sel(0) + " .tl-clip-h.r"), tl()["pps"]      # the zoom that fits changed with the cut
     was = rev()
-    drag_end(clip_sel(0) + " .tl-clip-h.r", tlx(p0["at"] + p0["dur"]) + 200)
+    drag_end(clip_sel(0) + " .tl-clip-h.r", r["cx"] + 0.2 * pps0, release=False)
+    during = c.js("(function(){ var n = document.querySelector('#tlClips .tl-clip[data-w=\"0\"] .tl-new'); return [n ? parseFloat(n.style.width) : null, document.getElementById('tlTip').textContent]; })()")
+    c.mouse_release()
     moved(was)
-    case("...and further out, the rest (\"there.\")", rec().get("cut") == [] and toast() == W["brought_back"].replace("{words}", "there."), (rec().get("cut"), toast()))
+    case("dragged out: what comes back shows striped, and plays; a cut word under it stays cut (no caption)",
+         near(during[0], 0.2 * pps0, 1.5) and during[1] == "+0.20 s" + W["tl_more"] and edges() == [{"w": 2, "side": "b", "t": round(edges()[0]["t"], 3)}] and near(edges()[0]["t"], p0["to"] + 0.2, 0.02)
+         and rec().get("cut") == [[3, 5]] and near(P()[0]["dur"], p0["dur"] + 0.2, 0.02) and words_said("edge_more", edges()[0]["t"] - p0["to"]), (during, edges(), toast()))
+    was = rev()
+    drag_end(clip_sel(0) + " .tl-clip-h.r", tlx(P()[0]["at"] + P()[0]["dur"]) + 900)
+    moved(was)
+    case("...dragged on and on it stops at the next clip: no moment ever plays twice", near(P()[0]["to"], P()[1]["from"], 0.002) and len(edges()) == 1, (P()[0]["to"], P()[1]["from"], edges()))
+    save_js({"cut": [], "edges": []})
     ps = P()
     last = ps[-1]
     was = rev()
-    drag_end(clip_sel(last["words"][0]) + " .tl-clip-h.r", tlx(last["at"] + last["dur"]) + 40)
-    time.sleep(0.3)
-    case("dragged out where nothing is cut: \"Nothing cut there to bring back\", nothing saved, the clip back at its size",
-         toast() == W["nothing_back"] and rev() == was and near(clips()[-1]["width"], max(3, last["dur"] * tl()["pps"] - 2), 0.5), (toast(), clips()[-1]["width"]))
+    drag_end(clip_sel(last["words"][0]) + " .tl-clip-h.r", tlx(last["at"] + last["dur"]) + 900)
+    moved(was)
+    case("the last clip's end dragged out stops at the video's own end", near(P()[-1]["to"], 3.0, 0.002) and rec().get("cut") == [], P()[-1])
+    save_js({"edges": []})
     p1 = piece_of(6)
+    r, pps0 = c.rect(clip_sel(6) + " .tl-clip-h"), tl()["pps"]
+    to_x = tlx(rs(p1, 8))
+    want = p1["from"] + (to_x - r["cx"]) / pps0
     was = rev()
-    drag_end(clip_sel(6) + " .tl-clip-h", tlx(rs(p1, 8)))
+    drag_end(clip_sel(6) + " .tl-clip-h", to_x)
     moved(was)
-    case("a clip's START dragged in cuts the words before the nearest word edge (\"It was\")",
-         rec().get("cut") == [[6, 7]] and toast() == W["cut_said"].replace("{words}", "It was") and [p["words"][0] for p in P()] == [0, 8, 13], (rec().get("cut"), toast()))
-    p1 = piece_of(8)
+    gone = [i for i in p1["words"] if WORDS[i]["end"] - 0.05 < want]
+    case("a clip's START dragged in goes by time too, the words it passed cut with it, the clip still the one picked",
+         gone == [6, 7] and rec().get("cut") == [[6, 7]] and len(edges()) == 1 and (edges()[0]["w"], edges()[0]["side"]) == (8, "a") and near(edges()[0]["t"], want, 0.02)
+         and [p["words"][0] for p in P()] == [0, 8, 13] and near(piece_of(8)["from"], want, 0.02) and tl()["selw"] == 8, (edges(), rec().get("cut"), want))
     was = rev()
-    drag_end(clip_sel(8) + " .tl-clip-h", tlx(p1["at"]) - 300)
+    drag_end(clip_sel(8) + " .tl-clip-h", tlx(piece_of(8)["at"]) - 900)
     moved(was)
-    case("...and dragged back out brings them back, in the order they are said", rec().get("cut") == [] and toast() == W["brought_back"].replace("{words}", "It was"), (rec().get("cut"), toast()))
+    case("...and dragged back out it stops at the clip before it, the cut words still cut", near(piece_of(8)["from"], P()[0]["to"], 0.002) and rec().get("cut") == [[6, 7]] and len(edges()) == 1, (edges(), P()[0]["to"]))
+    save_js({"cut": [], "edges": []})
     r = c.rect(clip_sel(0) + " .tl-clip-h.r")
     was = rev()
     c.mouse_move(r["cx"], r["cy"])
@@ -547,16 +578,13 @@ def run_page(t, c, s):
     case("the words under a sped-up clip sit where they are said on the REEL: a word's place and width are divided by the clip's speed",
          pf["speed"] == 2 and pf["words"] == [6, 7, 8] and near(left8, PAD + (pf["at"] + (WORDS[8]["start"] - pf["from"]) / 2) * g["pps"], 0.5)
          and near(wide8, max(6, (WORDS[8]["end"] - WORDS[8]["start"]) / 2 * g["pps"]), 0.5) and (WORDS[8]["start"] - pf["from"]) / 2 * g["pps"] > 20, (left8, wide8, pf))
-    # dragged out by a little over HALF the time to the last cut word: at 2x that reaches every cut word; counted
-    # at 1x it would stop one word short
-    reach = (WORDS[12]["start"] - pf["to"] + 0.02) / 2
     was = rev()
-    drag_end(clip_sel(6) + " .tl-clip-h.r", tlx(pf["at"] + pf["dur"]) + reach * g["pps"])
+    r = c.rect(clip_sel(6) + " .tl-clip-h.r")
+    drag_end(clip_sel(6) + " .tl-clip-h.r", r["cx"] + 0.1 * g["pps"])
     moved(was)
-    case("a sped-up clip's end dragged out brings back the cut words within the dragged distance x its speed (2x: twice as far along the talking)",
-         WORDS[11]["start"] <= pf["to"] + reach < WORDS[12]["start"] and reach * g["pps"] > 6 and rec().get("cut") == []
-         and toast() == W["brought_back"].replace("{words}", "and you 're in."), (rec().get("cut"), toast(), reach, g["pps"]))
-    save_js({"speeds": [], "cut": []})
+    case("a sped-up clip's end dragged out by a stretch of the timeline takes that stretch x its speed of the talking (2x: twice as much)",
+         len(edges()) == 1 and near(edges()[0]["t"], pf["to"] + 0.2, 0.02) and rec().get("cut") == [[9, 12]] and near(piece_of(6)["dur"], pf["dur"] + 0.1, 0.02), (edges(), pf))
+    save_js({"speeds": [], "cut": [], "edges": []})
 
     # ================= a new state that is not ready, with an end in the hand =================
     press(clip_sel(6), 0.5)
@@ -796,12 +824,22 @@ def run_page(t, c, s):
     save_js({"captions": False})
     n_undo, rev0 = tools()["n"], rev()
     bar_before = c.js("window.__result().bar")
+
+    def not_now(first=False):
+        """Her v39 (round 4): a talking reel just made asks "Put it on your calendar?" over the page; Not now closes it."""
+        c.wait_for("!!document.querySelector('.pdwrap') && !document.querySelector('.pdwrap').hidden", 10)
+        if first:
+            case("v39: a talking reel just made asks which day to put it on the calendar", c.text(".pdok") == "\u2713 Your talking reel is made"
+                 and c.text("#pdH") == "Put it on your calendar?" and c.text("#pdNo") == "Not now", c.text(".pdbox"))
+        c.click("#pdNo")
+        c.wait_for("document.querySelector('.pdwrap').hidden", 5)
     c.click("#makeBtn", check=False)
     first = c.js("window.__result().btn")
     c.wait_for("window.__result().h2 !== null || window.__result().ps.length > 0", 60, tell="JSON.stringify(window.__tl())")
     res = c.js("window.__result()")
     made = sorted(set(os.listdir(str(store))) - before)
     name = SHORT + " talking reel"
+    not_now(first=True)
     case("Make it in CapCut: the button reads \"Making it…\" and is off while the job works",
          first == [W["making"], True], first)
     say_line = W["made_say"].replace("{b}", "").replace("{eb}", "").replace("{project}", name)
@@ -866,6 +904,7 @@ def run_page(t, c, s):
     c.js("document.getElementById('result').textContent = ''; window.Talk.save({captions: true}); document.getElementById('makeBtn').click(); 1")
     c.wait_for("window.__result().h2 !== null || window.__result().ps.length > 0", 60, tell="JSON.stringify(window.__tl())")
     order, res = c.js("window.__order"), c.js("window.__result()")
+    not_now()
     name2 = name + " 2"
     case("a save still on its way when Make it in CapCut is pressed goes first, and is answered, before the make is asked for: what is made is what the page shows",
          order[:3] == ["save>", "save<", "make>"] and rec().get("captions") is True and res["h2"] == W["made_h2"], order)

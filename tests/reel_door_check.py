@@ -39,6 +39,7 @@ from chrome_drive import case, group  # noqa: E402
 import reel_page_check as rpc  # noqa: E402
 
 KIT = rpc.KIT
+PROJECT = "Fake beach · Reel 1"            # v38: a CapCut project is named for the shoot and the reel
 KQ = quote(KIT)
 ORDER = rpc.ORDER
 
@@ -195,17 +196,17 @@ def check_commands(s):
          code == 1 and "STOP: no song called" in out and not re.search(r"/private/|/Users/", out), out[-300:])
     code, out = s.cmd("reel_page.py", "make", KIT, "--no-song")
     projects = [p.name for p in s.store.iterdir() if p.is_dir()]
-    case("make --no-song: one CapCut project, named after the kit's folder, in the pretend CapCut folder only",
-         code == 0 and out.strip().splitlines()[-1] == "Made: %s reel" % KIT and projects == ["%s reel" % KIT], (out[-300:], projects))
+    case("make --no-song: one CapCut project, named for the shoot and the reel (v38), in the pretend CapCut folder only",
+         code == 0 and out.strip().splitlines()[-1] == "Made: " + PROJECT and projects == [PROJECT], (out[-300:], projects))
     rec = s.record() or {}
     made = rec.get("made") or []
     case("make: the reel is recorded on the reel page's record, with the order and the vibe it was made from",
          len(made) == len(rec_before.get("made") or []) + 1 and made[-1].get("picks") == "7,2,11+,4,9-" and made[-1].get("vibe") == "beat"
-         and made[-1].get("project") == "%s reel" % KIT, made[-1:] if made else rec)
+         and made[-1].get("project") == PROJECT, made[-1:] if made else rec)
     k = json.loads((s.kit / ".kit" / "kit.json").read_text(encoding="utf-8"))
-    case("make: and in the kit's own record, through kit.py reel-made", (k.get("reel") or {}).get("project") == "%s reel" % KIT, k.get("reel"))
+    case("make: and in the kit's own record, through kit.py reel-made", (k.get("reel") or {}).get("project") == PROJECT, k.get("reel"))
     code, out = s.cmd("reel_page.py", "show", KIT)
-    case("show: says how many reels were made, and the newest", "Reels made from the page: 1, the newest \"%s reel\"" % KIT in out, out[-300:])
+    case("show: says how many reels were made, and the newest", "Reels made from the page: 1, the newest \"%s\"" % PROJECT in out, out[-300:])
 
 
 def main():

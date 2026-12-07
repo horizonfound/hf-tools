@@ -2,7 +2,7 @@
 """A reel's timing (Nicole's v39) and what was mended in it. Runs on a Mac and on a PC, with nothing installed: no page
 server, no browser, no port.
 
-    python tests/v39_timing_check.py [--work <a scratch folder>] [--only engine|fix|marks|words]
+    python tests/v39_timing_check.py [--work <a scratch folder>] [--only engine|fix|marks|talking|words]
 
 In a scratch folder it makes itself (STUDIO_HOME and HOME point there; nothing else is touched). Every song, photo and
 post kit is made here.
@@ -16,6 +16,7 @@ post kit is made here.
            before kept; on a Mac a real test video, never over an earlier one, with no ffmpeg; with no way to make a
            video, plain words.
   marks    the Longer and Quicker a photographer set stay when the Assistant picks the same photos in the same order.
+  talking  a talking clip's end may reach out to where the next clip begins now, after its start was trimmed.
   words    the instructions say what the timing does now.
 
 Every line says PASS, FAIL or SKIP. Exit 1 only when something FAILED; the scratch folder is then kept.
@@ -56,7 +57,7 @@ def skip(what, why):
 
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--work", help="a scratch folder for this run (made if missing); else a temporary one")
-ap.add_argument("--only", choices=("engine", "fix", "marks", "words"))
+ap.add_argument("--only", choices=("engine", "fix", "marks", "talking", "words"))
 A = ap.parse_args()
 if A.work:
     Path(A.work).mkdir(parents=True, exist_ok=True)
@@ -455,6 +456,25 @@ def marks(kit):
     check("a shoot's second reel: the same", reel_page.current_picks(kit, vid) == "3+,2,1", (reel_page.current_picks(kit, vid), r.stdout))
 
 
+# ---------- the talking reel's ends by time ----------
+
+def talking_ends():
+    import talking
+    ws = [{"w": w, "start": a, "end": b} for w, a, b in (("One", 0.2, 0.6), ("two.", 0.6, 1.0), ("Three", 1.0, 1.6), ("four.", 1.6, 2.0))]
+    rec = {"words": ws, "sentences": [[0, 1], [2, 3]], "info": {"dur": 3.0}}
+    two = [(p["from"], p["to"]) for p in talking.pieces(rec)]
+    meet = two[0][1]
+    check("(two clips that meet)", len(two) == 2 and meet == two[1][0], two)
+    after = [(p["from"], p["to"]) for p in talking.pieces(dict(rec, edges=[{"w": 2, "side": "a", "t": meet + 0.3}]))]
+    check("the second clip's start trimmed by 0.3 s", after == [(two[0][0], meet), (round(meet + 0.3, 3), two[1][1])], after)
+    roll = [(p["from"], p["to"]) for p in talking.pieces(dict(rec, edges=[{"w": 2, "side": "a", "t": meet + 0.3}, {"w": 1, "side": "b", "t": meet + 0.25}]))]
+    check("then the first clip's end dragged out into that room stays where it was let go", roll[0][1] == round(meet + 0.25, 3) and roll[1][0] == round(meet + 0.3, 3), roll)
+    over = [(p["from"], p["to"]) for p in talking.pieces(dict(rec, edges=[{"w": 2, "side": "a", "t": meet + 0.3}, {"w": 1, "side": "b", "t": meet + 0.5}]))]
+    check("... and never into the second clip (no moment plays twice)", over[0][1] <= over[1][0], over)
+    alone = [(p["from"], p["to"]) for p in talking.pieces(dict(rec, edges=[{"w": 1, "side": "b", "t": meet + 0.25}]))]
+    check("... nor past where the second clip begins when its start was never moved", alone == two, alone)
+
+
 # ---------- words ----------
 
 def words():
@@ -487,6 +507,7 @@ if A.only in (None, "fix", "marks"):
         shutil.rmtree(the_kit / ".kit" / "reels", ignore_errors=True)
         (the_kit / ".kit" / "reel-page.json").unlink()
     part("fix", lambda: fix(the_kit))
+part("talking", talking_ends)
 part("words", words)
 bad = results.count(False)
 print(f"\n{len(results) - bad} of {len(results)} passed.")

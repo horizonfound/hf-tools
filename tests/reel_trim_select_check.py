@@ -283,14 +283,16 @@ def run_select(c, s):
     case("nothing is selected to begin with, and neither bar shows", c.js(PICKED) == [] and c.js(BAR + "('reelSel')")["hidden"] and c.js(BAR + "('allSel')")["hidden"])
     # click, Shift-click, Cmd-click, Ctrl-click, Escape
     c.click(tile(2))
-    case("a click on a photo selects it", c.js(PICKED) == [2], c.js(PICKED))
-    look = c.js("(function(){ var t = document.querySelector(\"#reel .tile[data-n='2'] .ph\"); var a = getComputedStyle(t, '::after'), o = getComputedStyle(t);"
-                " return [o.outlineStyle, o.outlineWidth, a.content, a.backgroundColor, getComputedStyle(document.documentElement).getPropertyValue('--coral-2').trim()]; })()")
-    case("...with her outline and her check mark", look[0] == "solid" and look[1] == "3px" and "✓" in look[2], look)
-    case("...one photo selected shows no bar (hers: 2 or more)", c.js(BAR + "('reelSel')")["hidden"])
+    # her v39 (round 28): a plain tap on a photo in the order selects nothing (it showed a check and did nothing);
+    # Shift-click still counts from the last one tapped
+    case("v39: a plain click on a photo in the order selects nothing", c.js(PICKED) == [], c.js(PICKED))
+    case("...and shows no bar (hers: 2 or more)", c.js(BAR + "('reelSel')")["hidden"])
     case("...and the order is as it was: a click moves nothing and saves nothing", c.js(ORDER) == list(range(1, 9)))
     c.click(tile(5), shift=True)
     case("Shift-click selects everything between it and the last one clicked", c.js(PICKED) == [2, 3, 4, 5], c.js(PICKED))
+    look = c.js("(function(){ var t = document.querySelector(\"#reel .tile[data-n='2'] .ph\"); var a = getComputedStyle(t, '::after'), o = getComputedStyle(t);"
+                " return [o.outlineStyle, o.outlineWidth, a.content, a.backgroundColor, getComputedStyle(document.documentElement).getPropertyValue('--coral-2').trim()]; })()")
+    case("...with her outline and her check mark", look[0] == "solid" and look[1] == "3px" and "✓" in look[2], look)
     bar = c.js(BAR + "('reelSel')")
     case("the bar: \"4 selected.\" in bold, her line, her five buttons in her order",
          not bar["hidden"] and bar["bold"] == "4 selected." and bar["text"].startswith("4 selected. Drag any of them and they all move together. ")
@@ -304,12 +306,13 @@ def run_select(c, s):
     case("Shift with Cmd adds the run to what is selected (hers)", c.js(PICKED) == [2, 3, 4, 5, 6, 7, 8], c.js(PICKED))
     c.key("Escape")
     case("Escape clears, and the bar goes", c.js(PICKED) == [] and c.js(BAR + "('reelSel')")["hidden"])
-    c.click(tile(4))
+    c.click(tile(4), meta=True)
     c.click(tile(4))
     case("a click on the one selected photo lets it go (hers)", c.js(PICKED) == [])
-    c.click(tile(4))
+    c.click(tile(4), meta=True)
     c.click(tile(6))
-    case("a plain click on another photo selects that one only", c.js(PICKED) == [6], c.js(PICKED))
+    case("v39: a plain click on another photo lets go of what was selected", c.js(PICKED) == [], c.js(PICKED))
+    c.click(tile(6), meta=True)
     c.click("#photoAskIn")
     c.key("Escape")
     case("Escape while typing in a box leaves the selection alone (hers)", c.js(PICKED) == [6], c.js(PICKED))
@@ -323,14 +326,16 @@ def run_select(c, s):
     c.wait_for("!document.querySelector('#reel .tile .wait') && document.querySelectorAll('#reel .tile img').length === 8", 60)
     c.js("(function(){ var ph = document.querySelector(\"%s\"); if (!ph.querySelector('.wait')) {"
          " var w = document.createElement('span'); w.className = 'wait'; ph.insertBefore(w, ph.firstChild); } })()" % tile(7))
+    c.click(tile(5))                            # v39: a plain click only counts as the one Shift-click starts from
     x, y = c.point(tile(7))
     under = c.js("(function(){ var e = document.elementFromPoint(%f, %f); return e ? e.className : ''; })()" % (x, y))
     c.mouse_move(x, y)
     c.mouse_press()
     c.js("document.querySelector(\"%s .wait\").remove()" % tile(7))
     c.mouse_release()
-    case("a click whose photo's \"Getting ready\" line goes between the press and the release still selects it",
-         under == "wait" and c.js(PICKED) == [7], [under, c.js(PICKED)])
+    c.click(tile(8), shift=True)
+    case("a click whose photo's \"Getting ready\" line goes between the press and the release still counts (Shift-click starts from it)",
+         under == "wait" and c.js(PICKED) == [7, 8], [under, c.js(PICKED)])
 
     # the bar's buttons: one save and one Undo each
     c.js("document.getElementById('reelwrap').scrollIntoView({block: 'center'})")
@@ -415,7 +420,7 @@ def run_select(c, s):
     c.click("#undoBtn")
     case("...one press of Undo brings them all back", c.js(ORDER) == [5, 1, 4, 7, 8, 2, 6], c.js(ORDER))
     c.tap(tile(7))
-    case("a finger's tap on a photo selects it too", c.js(PICKED) == [7], c.js(PICKED))
+    case("v39: a finger's tap on a photo in the order selects nothing either", c.js(PICKED) == [], c.js(PICKED))
     c.key("Escape")
 
     # All your photos
@@ -461,7 +466,7 @@ def run_select(c, s):
     c.click("#undoBtn")
     case("...one press of Undo takes all three back out", c.js(ORDER) == [5, 1, 4, 7, 8, 2, 6, 9], c.js(ORDER))
     r = rec(s, kit)
-    case("what is selected is the page's own: nothing of it is in the record", "picked" not in json.dumps(r) and set(r["saved"]) <= {"picks", "mine", "mine_picks", "song", "vibe", "footage", "style", "sel", "ask", "feel", "photo_ask", "kind", "updated", "direct", "onscreen"}, sorted(r["saved"]))
+    case("what is selected is the page's own: nothing of it is in the record", "picked" not in json.dumps(r) and set(r["saved"]) <= {"picks", "mine", "mine_picks", "song", "vibe", "footage", "style", "sel", "ask", "feel", "photo_ask", "kind", "updated", "direct", "onscreen", "timing_ask", "likes_ask"}, sorted(r["saved"]))
     many = c.js("(function(){ var M = window.ReelModel, l = [{n:1,h:''},{n:2,h:'+'},{n:3,h:''},{n:4,h:'-'}];"
                 " var f = function(x){ return x.map(function(r){ return r.n + r.h; }).join(' '); };"
                 " return [f(M.many(l, [2,4], 0)), f(M.many(l, [2,4], 4)), f(M.many(l, [2,4], 3)), M.many(l, [1,2], 0) === l, M.many(l, [2,3], 3) === l,"
