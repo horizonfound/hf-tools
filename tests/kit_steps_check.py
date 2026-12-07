@@ -644,6 +644,8 @@ def check_browser(c, s):
     case("put on Thu, Nov 19: on the calendar, the step says 'Ready · on your calendar Thu, Nov 19' in place, and the card's page is NOT opened",
          done and [(x.get("reel"), x["date"]) for x in cal] == [("v1", "2026-11-19")] and "Ready" in c.text("[data-box=queue-reel] .sw")
          and c.count("[data-box=queue-reel] button") == 0 and c.js(here) is True, (cal, c.text("[data-box=queue-reel]")))
+    c.mouse_move(spot["cx"], spot["cy"])          # (the pop-up's button had the pointer: back where it was measured, the card lifted)
+    time.sleep(0.5)
     after = {k: c.rect(k) for k in before}
     same = all(abs(before[k][d] - after[k][d]) < 0.5 for k in ("[data-piece=reel] .strip", "[data-piece=reel] .status") for d in ("x", "y", "w", "h"))
     case("the page was drawn again without a reload and nothing jumped: the photos and the status line are where they were",
@@ -665,7 +667,7 @@ def check_browser(c, s):
          c.count(".pdbox .mc.free[data-k='2026-11-19']") == 0 and c.count(".pdbox .mc.taken") == 1, c.text(".pdbox"))
     c.click("#pdGo")
     try:
-        c.wait_for("document.querySelector('[data-box=queue-carousel]').textContent.indexOf('on your calendar') >= 0", 10)
+        c.wait_for("document.querySelector('[data-box=queue-carousel]').textContent.indexOf('on your calendar Mon, Nov 16') >= 0", 10)
         done = True
     except chrome_drive.Timeout:
         done = False

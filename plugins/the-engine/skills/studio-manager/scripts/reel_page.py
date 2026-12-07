@@ -1355,10 +1355,10 @@ def assistant_picked(kit, vid):
         if not rows:
             return False
         with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
-            sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
-            changed = to_assistant_pick(sv, claude)
-            if changed:
-                rec["saved"] = sv
+            # ours (v39 fix): a reel nothing is saved for yet already shows the Assistant's pick, so nothing is written; a
+            # record made here made a reel nobody started look like one (bringing the older reels over gave an extra one).
+            sv = rec.get("saved")
+            changed = isinstance(sv, dict) and to_assistant_pick(sv, claude)
         if not changed:
             return False
         rec["rev"] = int(rec.get("rev") or 0) + 1

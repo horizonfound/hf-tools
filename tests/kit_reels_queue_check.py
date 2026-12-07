@@ -9,11 +9,11 @@ What it does, on pretend Assistants it makes itself in a throwaway folder (the w
 few tiny pictures; nothing of a client's, nothing of the real ~/.studio, no drive, never the real Calendar):
   * her words: every new line on the kit page and in the cover picker against her own v25 page and her own
     posting queue changes, when her handoff is on this computer (it is never in the repository; else SKIP);
-  * captions are optional: Add to my queue works once the piece is made, caption or not; without a caption the
-    button carries the mark that makes the page ask first; a piece that is not made is still refused;
+  * captions are optional: Put it on my calendar (step 2 since v39) works once the piece is made, and nothing is
+    asked about a caption; a piece that is not made is still refused;
   * a shoot with more than one reel: a preview of each reel by name on the Reel card (up to 7 photos, "In CapCut:
-    <newest project>" or "Not made yet", "No photos picked yet."), each reel's place in the queue in step 3, in
-    her words, and the reels Add to my queue may offer (made, not in the queue yet);
+    <newest project>" or "Not made yet", "No photos picked yet."), and each reel in step 2 as the calendar says it
+    ("Ready · on your calendar Wed, Nov 11"), with a Put it on my calendar button of its own when it isn't on it;
   * each reel its own piece: the first keeps the kit's existing reel piece (no id renamed, its date and place
     kept), every other gets one of its own under the kit's own collision-proof name; pieces carry which reel and
     its name; a reel renamed is shown by its new name; a shoot with ONE reel is in the queue with the very same
@@ -25,12 +25,11 @@ few tiny pictures; nothing of a client's, nothing of the real ~/.studio, no driv
   * reminders (a pretend calendar only): each reel's piece has its own event, and one with no caption says so in
     its notes;
   * who may press and what a press may say: a reel id that isn't one, another page's Origin, a field too many;
-  * the kit page itself (when there is a Chrome): the caption question in a box on the page (never a browser
-    pop-up), its two buttons, Escape and the x; "Which reel goes in your queue?" with a button per reel (a name
-    with a tag in it shown as letters), skipped when one is left; a phone's width;
-  * the posting page itself: "<shoot> reel · <name>" in the list and the panel's heading; "From your reel, in the
-    order it plays" numbered, "+ Use a different photo" opening "Any other photo from the shoot" (open already
-    when the cover is one of those); a carousel's panel as it was.
+  * the kit page itself (when there is a Chrome): each reel's own Put it on my calendar, which day in her pop-up, the
+    reel pressed is the one that goes on, a name with a tag in it shown as letters; a phone's width;
+  * Your grid (since v39 the posting queue's page is gone): each reel's own photos in the cover picker, in the order
+    it plays, "+ Use a different photo" opening "Any other photo from the shoot" (open already when the cover is
+    one of those); a carousel's slides.
 
 No folder is ever opened and CapCut is never started. The page servers and the hidden Chrome are this test's own
 and are stopped at the end. Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9,
@@ -68,12 +67,13 @@ SECOND = "White <b>Backdrop"                 # a reel's name is theirs: a tag in
 SECOND_FILE = "White b Backdrop" if wpc.WINDOWS else SECOND
 THIRD = "Zoë's 🌊 third"
 P1, P2, P3 = PROJECT, SHORT + " reel 4", SHORT + " reel 5"
-LOCK_TAIL = " first. Then add it to your posting queue to see it in your feed and give it a date."
-READY = "It's ready! Add it to your posting queue so you can see it in your feed and give it a date."
+LOCK_TAIL = " first. Then put it on your calendar to give it a day."
+READY = "It's ready! Put it on your calendar to give it a day."
+PUT = "Put it on my calendar"
+MADE_NOT = ": made, not on your calendar yet " + PUT        # a reel's row in step 2, with its button
+NOT_MADE = ": not made yet " + PUT
 NOCAP_TITLE = "You haven't written a caption for your %s yet"
 NOCAP_TEXT = "That's okay. Do you still want to add it to your posting queue, or write your caption first?"
-WHICH_TITLE = "Which reel goes in your queue?"
-WHICH_TEXT = "You have more than one reel from this shoot. Pick the one you're adding; each reel gets its own spot in your queue."
 FROM_REEL = "From your reel, in the order it plays"
 USE_OTHER = "+ Use a different photo"
 HIDE_OTHER = "Hide the other photos"
@@ -201,8 +201,13 @@ def text_of(fragment):
 
 
 def add_button(t, piece="reel"):
-    m = re.search(r"<button class='qbtn' type='button' data-add='%s'([^>]*)>" % piece, t)
+    m = re.search(r"<button class='qbtn' type='button' data-put='%s'([^>]*)>" % piece, t)
     return m.group(1) if m else None
+
+
+def put_buttons(t):
+    """Which reels have a Put it on my calendar of their own in step 2."""
+    return re.findall(r"<button class='putit' type='button' data-put='reel' data-reel='(v\d+)'>" + PUT + "</button>", t)
 
 
 def reel_rows(t):
@@ -239,24 +244,22 @@ def check_words(s):
     import kit as k
     import posting_queue as pq
     K = k.KIT_WORDS
-    case("the kit page's new lines are hers, word for word",
-         K["which_title"] == WHICH_TITLE
-         and K["which_text"] == WHICH_TEXT and K["reel_empty"] == "No photos picked yet."
-         and (K["r_posted"], K["r_down"], K["r_in"], K["r_made"], K["r_not"]) == ("posted ✓", "down for {day}", "in your posting queue", "made, not in your queue yet", "not made yet"))
+    case("the kit page's lines are hers, word for word",
+         K["reel_empty"] == "No photos picked yet." and (K["r_not"], K["c_made_not"], K["c_on"], K["c_put"]) == ("not made yet", "made, not on your calendar yet", "on your calendar {day}", PUT)
+         and K["ready"] == READY and K["locked"] == LOCK_TAIL)
     case("the two v24 lines that asked for a caption first are gone (captions are optional now)", "need_both" not in K and "need_caption" not in K
          and "write its caption" not in json.dumps(K).lower())
     case("no line of the page says Claude, and none has an em dash", not any("Claude" in v or "—" in v for v in K.values()))
-    src = pq.SCRIPT
-    for w in (FROM_REEL, USE_OTHER, HIDE_OTHER, ANY_OTHER, "Photo {n} in your reel"):
-        case("the cover picker says her %r" % w, ("'" + w + "'") in src)
-    case("the older 'More from the shoot' divider is gone from the picker", "More from the shoot" not in src)
+    import ideas_page as ipg
+    js = ipg.GRIDV_JS + json.dumps(ipg.CAL_WORDS, ensure_ascii=False)
+    for w in (FROM_REEL, USE_OTHER, HIDE_OTHER, ANY_OTHER):
+        case("Your grid's cover picker says her %r" % w, w in js)
     f = her("pages", "post-kit.html")
     if f is None:
         skip("her words against her own page (v25 or newer): her handoff (reference-private) isn't on this computer")
     else:
         t = html.unescape(f.read_text(encoding="utf-8")).replace("\\'", "'")
-        new = ("which_title", "which_text", "reel_empty",
-               "r_posted", "r_down", "r_in", "r_made", "r_not")
+        new = ("reel_empty", "r_not")
         bad = [(key, frag) for key in new for frag in re.split(r"\{\w+\}", K[key]) if frag.strip() and frag not in t]
         case("each of those %d lines is in her newest pages/post-kit.html (v25 or later)" % len(new), not bad, bad)
         raw = f.read_text(encoding="utf-8")
@@ -271,10 +274,8 @@ def check_words(s):
         skip("her posting queue changes: her handoff (reference-private) isn't on this computer")
     else:
         t = d.read_text(encoding="utf-8")
-        for w in (FROM_REEL, USE_OTHER, HIDE_OTHER, ANY_OTHER, "' in your reel'", "' · '+x.reel_name"):
+        for w in (FROM_REEL, USE_OTHER, HIDE_OTHER, ANY_OTHER):
             case("her posting queue has %r" % w, w in t)
-        css = [ln[1:] for ln in t.splitlines() if ln.startswith("+.pick ")]
-        case("her four style lines for the picker are in our posting page as she wrote them", len(css) == 4 and all(ln in pq.CSS for ln in css), css)
         case("her chat name for a reel's piece: '<shoot> reel (<reel name>)'", "(f\" ({p['reel_name']})\" if p.get(\"reel_name\") else \"\")" in t
              and pq.piece_name({"shoot_name": "Katie", "kind": "reel", "reel_name": "Fun Maternity"}) == "Katie reel (Fun Maternity)"
              and pq.piece_name({"shoot_name": "Katie", "kind": "reel"}) == "Katie reel"
@@ -293,7 +294,7 @@ def check_words(s):
 def check_optional(s):
     s.start()
     code, t = look(s)
-    case("nothing made: 'Make your reel first. ...', locked, for the reel and the carousel", code == 200
+    case("nothing made: 'Make your reel first. Then put it on your calendar ...', locked, for the reel and the carousel", code == 200
          and ("Make your reel" + LOCK_TAIL) in text_of(t) and ("Make your carousel" + LOCK_TAIL) in text_of(t) and add_button(t) is None)
     code, j = add(s)
     case("a reel that isn't made is refused, and nothing is written", code == 409 and j["ok"] is False and not s.posting(), (code, j))
@@ -302,10 +303,10 @@ def check_optional(s):
     code, t = look(s)
     case("made, no caption: 'It's ready! ...' all the same (v36 section 4: nothing is said about words)",
          text_of(box(t, "queue-reel")).count(READY) == 1 and "caption" not in text_of(box(t, "queue-reel")).lower(), text_of(box(t, "queue-reel")))
-    case("...the button is live and asks nothing first (no data-nocap on the reel or the carousel)", add_button(t) is not None
+    case("...Put it on my calendar is live and asks nothing first (no data-nocap on the reel or the carousel)", add_button(t) is not None
          and "data-nocap" not in add_button(t) and "data-nocap" not in add_button(t, "carousel") and "disabled" not in add_button(t))
     body = t.split("<script", 1)[0]                   # the page itself, before its words and its script
-    case("the question box (which reel) is on the page once, hidden, after the last card; the caption question's words are nowhere",
+    case("the page's question box is on it once, hidden, after the last card; the caption question's words are nowhere",
          body.count("id='nocap'") == 1 and "<div class='nocap' id='nocap' hidden" in body and body.index("id='nocap'") > body.rindex("</a>")
          and NOCAP_TEXT not in t and (NOCAP_TITLE % "reel") not in t, (body.count("id='nocap'"), NOCAP_TEXT in t))
     case("the page never asks with a browser pop-up", not re.search(r"\b(alert|confirm|prompt)\s*\(", t))
@@ -321,7 +322,7 @@ def check_optional(s):
     case("added twice: still one reel piece", code == 200 and len(reel_pieces(s)) == 1)
     st = ppc.page_state(s)
     g = next(x for x in st["greens"] if x["role"] == "reel")
-    case("the posting page is told no reel name for a shoot with one reel", g.get("reel_name") is None, g)
+    case("the queue's state holds no reel name for a shoot with one reel", g.get("reel_name") is None, g)
     code, p, _ = ppc.panel(s, g["id"])
     case("its panel: no words row at all (v36 section 4: no captions in the queue)", code == 200 and p.get("words") is None, p.get("words"))
     # with a caption the page says it's ready and asks nothing
@@ -335,7 +336,7 @@ def check_optional(s):
             y.pop("date", None)
     s2.write_posting(p_)
     code, t = look(s2)
-    case("with a caption: 'It's ready! ...' and a button that asks nothing", READY in text_of(box(t, "queue-reel")) and add_button(t) is not None
+    case("with a caption in an older record: 'It's ready! ...' and a button that asks nothing, just the same", READY in text_of(box(t, "queue-reel")) and add_button(t) is not None
          and "data-nocap" not in add_button(t), text_of(box(t, "queue-reel")))
     s.stop()
 
@@ -356,10 +357,9 @@ def check_reels(s):
     case("a reel's name with a tag in it is only ever letters", "<b>Backdrop" not in t and "White &lt;b&gt;Backdrop" in t)
     case("one Open in CapCut under the previews (a reel is made)", t.count("id='capcut'") == 1)
     rows = reel_rows(t)
-    case("step 3 lists each reel's place, in her words: 'Reel 1: down for Wed... / in your posting queue', '<second>: not made yet'",
-         rows == ["Reel 1: in your posting queue", SECOND + ": not made yet"], rows)
-    case("nothing can be added: the button is the pale green '✓ Added to my queue', disabled, and 'See it in my feed' is there",
-         add_button(t) is None and "<button class='qbtn done' type='button' disabled>✓ Added to my queue</button>" in t and "See it in my feed" in box(t, "queue-reel"))
+    case("step 2 lists each reel as the calendar says it, each with a Put it on my calendar of its own (neither has a day yet: no rhythm)",
+         rows == ["Reel 1" + MADE_NOT, SECOND + NOT_MADE] and put_buttons(t) == ["v1", "v2"], (rows, put_buttons(t)))
+    case("...and nothing on the card says queue or feed", add_button(t) is None and "queue" not in text_of(box(t, "queue-reel")).lower() and "feed" not in text_of(box(t, "queue-reel")).lower())
     x = s.queue_piece("reel")
     case("the first reel kept the kit's existing piece: the same id, the same place in line", x["id"] == was["id"] and x.get("slot") == was.get("slot")
          and x["status"] == "green" and len(reel_pieces(s)) == 1, (x["id"], was["id"]))
@@ -372,13 +372,9 @@ def check_reels(s):
     case("the kit added again from the chat: a reel nobody asked to queue gets no piece (hers: only when it goes in)",
          code == 0 and sorted(reel_pieces(s)) == [was["id"]], sorted(reel_pieces(s)))
     code, t = look(s)
-    case("the second reel made: 'In CapCut: <its own project>' under its own name, and 'made, not in your queue yet'",
+    case("the second reel made: 'In CapCut: <its own project>' under its own name, and 'made, not on your calendar yet'",
          previews(t)[1][4] == "In CapCut: " + P2 and previews(t)[0][4] == "In CapCut: " + P1
-         and reel_rows(t)[1] == SECOND + ": made, not in your queue yet", (previews(t), reel_rows(t)))
-    btn = add_button(t) or ""
-    offered = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1))) if "data-reels" in btn else None
-    case("Add to my queue offers the reels that are made and not in the queue yet: only the second", "data-multi='1'" in btn
-         and offered == [{"id": "v2", "name": SECOND}], (btn, offered))
+         and reel_rows(t)[1] == SECOND + MADE_NOT, (previews(t), reel_rows(t)))
     code, j = add(s, reel="v2")
     pcs = reel_pieces(s)
     v2 = pcs.get(was["id"] + "-v2") or {}
@@ -392,23 +388,27 @@ def check_reels(s):
     case("its tile is its own picture (the reel's own first photo), under its own name", isinstance(v2.get("thumb"), str) and v2["thumb"] != pcs[was["id"]].get("thumb")
          and (s.studio / v2["thumb"]).is_file(), v2.get("thumb"))
     code, t = look(s)
-    case("both in: the list says so, the button is done", reel_rows(t) == ["Reel 1: in your posting queue", SECOND + ": in your posting queue"]
-         and add_button(t) is None, reel_rows(t))
+    case("both in, and still with no day (no rhythm yet): neither is on the calendar, and each can be put on it",
+         reel_rows(t) == ["Reel 1" + MADE_NOT, SECOND + MADE_NOT] and put_buttons(t) == ["v1", "v2"], reel_rows(t))
     code, j = add(s, reel="v2")
     case("added twice: still two reel pieces", code == 200 and len(reel_pieces(s)) == 2)
     # a rhythm: each gets a date, and the list says the day
     s.http("POST", "/words-rhythm", {"text": "3 a week"})
     code, t = look(s)
-    case("with a rhythm the list says each reel's day: 'down for Wed, Nov 11' and 'down for Fri, Nov 13'",
-         reel_rows(t) == ["Reel 1: down for Wed, Nov 11", SECOND + ": down for Fri, Nov 13"], reel_rows(t))
+    case("with a rhythm the list says each reel's day: 'on your calendar Wed, Nov 11' and 'Fri, Nov 13', and no button is left",
+         reel_rows(t) == ["Reel 1: Ready · on your calendar Wed, Nov 11", SECOND + ": Ready · on your calendar Fri, Nov 13"] and not put_buttons(t), reel_rows(t))
+    code, j = s.http("POST", "/ideas", {"action": "put", "kit": KIT, "reel": "v2", "day": "2026-11-20"})[:2]
+    code2, t = look(s)
+    case("a reel that is on the calendar can't be put on it a second time: its day is as it was", reel_rows(t)[1] == SECOND + ": Ready · on your calendar Fri, Nov 13", (code, j, reel_rows(t)))
     p = s.posting()
     for y in p["pieces"]:
         if y["id"] == was["id"]:
             y["status"] = "posted"
+            y["posted_at"] = "2026-11-10T09:00:00"
             y.pop("slot", None)
     s.write_posting(p)
     code, t = look(s)
-    case("a reel that went out: 'posted ✓'", reel_rows(t)[0] == "Reel 1: posted ✓", reel_rows(t))
+    case("a reel that went out: 'Posted', on its day", reel_rows(t)[0].startswith("Reel 1: Posted · on your calendar "), reel_rows(t))
     # a third reel: seven photos and more, and no photos
     new_reel(s, THIRD)
     code, t = look(s)
@@ -419,13 +419,16 @@ def check_reels(s):
     case("its photos show once they are in", previews(t)[2][2] == 6 and previews(t)[2][5] is False, previews(t)[2])
     set_made(s, "v3", P3)
     code, t = look(s)
-    btn = add_button(t) or ""
-    offered = json.loads(html.unescape(re.search(r"data-reels='([^']*)'", btn).group(1)))
-    case("the third reel made: it is the only one offered (the others are in the queue or posted)", offered == [{"id": "v3", "name": THIRD}], offered)
+    case("the third reel made: it is the only one with a button (the others are on the calendar or posted)", put_buttons(t) == ["v3"] and reel_rows(t)[2] == THIRD + MADE_NOT, reel_rows(t))
+    code, j = s.http("POST", "/ideas", {"action": "put", "kit": KIT, "reel": "v3", "day": "2026-11-20"})[:2]
+    code2, t = look(s)
+    case("put on Fri, Nov 20: that reel, by its name, and no other", code == 200 and j.get("ok") and reel_rows(t)[2] == THIRD + ": Ready · on your calendar Fri, Nov 20"
+         and reel_rows(t)[1] == SECOND + ": Ready · on your calendar Fri, Nov 13" and not put_buttons(t), (code, j, reel_rows(t)))
     # the open reel when none is named (hers)
     code, j = add(s)
     case("a press that names no reel adds the one being worked on (hers)", code == 200 and (was["id"] + "-v3") in reel_pieces(s)
          and reel_pieces(s)[was["id"] + "-v3"]["reel_name"] == THIRD, sorted(reel_pieces(s)))
+    case("...and it keeps the day it was put on (one set of dates)", reel_pieces(s)[was["id"] + "-v3"].get("date") == "2026-11-20", reel_pieces(s)[was["id"] + "-v3"])
     # a reel renamed is shown by its new name
     code, out = s.cmd("reel_page.py", "reels", KIT, "--rename", THIRD, "--to", "Golden hour")
     code2, out2 = s.cmd("posting_queue.py", "add", "--kit", KIT)
@@ -460,8 +463,10 @@ def check_video(s):
          code == 200 and j.get("ok") and j["queue"]["status"] == "green" and x.get("status") == "green", (code, j))
     case("a shoot with one reel keeps the queue's same fields as ever", "version" not in x and "reel_name" not in x, sorted(x))
     code, t = look(s)
-    case("the page now says 'In your posting queue.' with her '✓ Added to my queue'", "In your posting queue." in text_of(box(t, "queue-reel"))
-         and "✓ Added to my queue" in text_of(box(t, "queue-reel")), text_of(box(t, "queue-reel"))[:300])
+    s.http("POST", "/ideas", {"action": "put", "kit": KIT, "reel": "v1", "day": "2026-11-12"})
+    code, t = look(s)
+    case("put on Thu, Nov 12: the page says so, Ready, and the queue's piece has that day", reel_rows(t) and reel_rows(t)[0].endswith(": Ready · on your calendar Thu, Nov 12")
+         and (s.queue_piece("reel") or {}).get("date") == "2026-11-12", (reel_rows(t), s.queue_piece("reel")))
     # a second reel, saved as a video too: each reel's own preview says so, and it can be added by its id
     new_reel(s, SECOND)
     set_picks(s, "v2", [6, 5])
@@ -515,12 +520,13 @@ def check_names(s):
     st = ppc.page_state(s)
     g = {x["id"]: x for x in st["greens"]}
     base = next(i for i in g if i.endswith("-reel"))
-    case("the posting page is told each reel's name, as text", g[base]["reel_name"] == "Reel 1" and g[base + "-v2"]["reel_name"] == SECOND
+    case("the queue's state holds each reel's name, as text", g[base]["reel_name"] == "Reel 1" and g[base + "-v2"]["reel_name"] == SECOND
          and g[base + "-v2"]["role"] == "reel" and g[base + "-v2"]["kind"] == "reel", [(i, x.get("reel_name")) for i, x in g.items()])
-    code, _, raw = s.http("GET", "/posting.html")
-    t = raw.decode("utf-8")
-    case("the page draws '<shoot> reel · <reel name>' in the lists and the panel's heading, through its text-only way",
-         "${x.reel_name?' · '+esc(x.reel_name):''}" in t and "+(x.reel_name?' · '+x.reel_name:'')" in t and "<b>Backdrop" not in t.split("id='data'")[0])
+    cal = s.http("GET", "/calendar-state")[1]
+    q = {x["id"]: x for x in cal["posts"]}
+    case("Your calendar and Your grid are told which reel each post is", (q.get("q:" + base) or {}).get("reel") == "v1" and (q.get("q:" + base + "-v2") or {}).get("reel") == "v2"
+         and SECOND in (q.get("q:" + base + "-v2") or {}).get("title", ""), [(i, x.get("reel"), x.get("title")) for i, x in q.items()])
+    st = [st, cal]
     case("no path in what the page is handed", str(s.kit) not in json.dumps(st) and str(s.work) not in json.dumps(st))
 
     # the cover picker: that reel's own photos, in the order it plays, whichever reel is open on the reel page
@@ -662,9 +668,23 @@ def check_guard(s):
 # ---------- 8. the kit page in a hidden Chrome ----------
 
 POPUPS = "window.__pop = []; ['alert','confirm','prompt'].forEach(function(k){ window[k] = function(){ window.__pop.push(k); return true; }; });"
-BOX = "(function(){ var b = document.getElementById('nocap'); return !!b && !b.hidden && getComputedStyle(b).display !== 'none'; })()"
-BOX_SAYS = ("(function(){ return [document.getElementById('nocapTitle').textContent, document.getElementById('nocapText').textContent,"
-            " Array.from(document.querySelectorAll('#nocapRow button')).map(function(b){ return b.textContent; })]; })()")
+PD = "(function(){ var b = document.querySelector('.pdwrap'); return !!b && !b.hidden && !!document.getElementById('pdGo'); })()"
+ROWS = "Array.from(document.querySelectorAll('.qreels li')).map(function(n){ return n.textContent; })"
+
+
+def put_on(c, selector, day=None):
+    """Press a Put it on my calendar, pick a day in her pop-up (the one it starts on when None), and put it on."""
+    c.click(selector)
+    c.wait_for(PD, 10)
+    if day:
+        c.click(".pdbox .mc.free[data-k='%s']" % day)
+    c.click("#pdGo")
+    c.wait_for("!%s" % PD, 10)
+
+
+def on_calendar(s):
+    f = s.studio / "calendar.json"
+    return sorted((x.get("reel") or x.get("piece"), x["date"]) for x in json.loads(f.read_text(encoding="utf-8"))["posts"]) if f.exists() else []
 
 
 def check_page(c, s):
@@ -675,29 +695,13 @@ def check_page(c, s):
     url = s.url(PAGE)
     here = "location.pathname.indexOf('/content/') === 0"
     c.open(url)
-    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')", 10)
-    case("in a browser: made, no caption: 'It's ready! ...' and a live Add to my queue; the box is not showing",
-         c.text("[data-box=queue-reel] .ws") == READY and c.js(BOX) is False)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
-    case("a press with no caption asks nothing about words (v36 section 4): no box, only how often they post, the first time; nothing added yet",
-         c.js(BOX) is False and not s.posting() and c.js("window.__pop") == [] and c.js(here) is True)
-    c.click("[data-box=queue-reel] .qchips button:nth-child(3)")
-    try:
-        c.wait_for("!!document.querySelector('[data-box=queue-reel] .qbtn.done')", 10)
-        done = True
-    except chrome_drive.Timeout:
-        done = False
-    case("...then it is added with no caption: 'Down for Wed, Nov 11.' and '✓ Added to my queue'", done and (s.queue_piece("reel") or {}).get("status") == "green"
-         and c.text("[data-box=queue-reel] .ws") == "Down for Wed, Nov 11." and c.js(here) is True, c.text("[data-box=queue-reel]"))
-    c.click("[data-box=queue-carousel] [data-add]")
-    try:
-        c.wait_for("!!document.querySelector('[data-box=queue-carousel] .qbtn.done')", 10)
-        done = True
-    except chrome_drive.Timeout:
-        done = False
-    case("the carousel, with no caption, is added at once: no box, no pop-up, no words page", done and c.js(BOX) is False and c.js("window.__pop") == []
-         and c.js(here) is True and (s.queue_piece("carousel") or {}).get("status") == "green", c.text("[data-box=queue-carousel]"))
+    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-put]')", 10)
+    case("in a browser: made, no caption: 'It's ready! ...' and a live Put it on my calendar; no pop-up is showing",
+         c.text("[data-box=queue-reel] .ws") == READY and c.js(PD) is False)
+    put_on(c, "[data-box=queue-reel] [data-put]", "2026-11-18")
+    c.wait_for("document.querySelector('[data-box=queue-reel]').textContent.indexOf('on your calendar Wed, Nov 18') >= 0", 10)
+    case("a press with no caption asks which day and nothing about words; then it is on the calendar, and the page is still the kit's",
+         on_calendar(s) == [("v1", "2026-11-18")] and c.js("window.__pop") == [] and c.js(here) is True, on_calendar(s))
 
     # ---- several reels
     new_reel(s, SECOND)
@@ -711,95 +715,48 @@ def check_page(c, s):
     names = c.js("Array.from(document.querySelectorAll('.onereel .rn')).map(function(n){ return n.textContent; })")
     case("in a browser: a preview of each reel by name, the names only ever letters", names == ["Reel 1", SECOND, THIRD]
          and c.js("document.querySelectorAll('.onereel b').length") == 3 and c.count(".onereel .rn *") == 0 and c.js("window.pwned === undefined") is True, names)
-    lines = c.js("Array.from(document.querySelectorAll('.qreels li')).map(function(n){ return n.textContent; })")
-    case("step 3 lists each reel: the first is down for its day, the others are 'made, not in your queue yet'",
-         lines == ["Reel 1: down for Wed, Nov 11", SECOND + ": made, not in your queue yet", THIRD + ": made, not in your queue yet"], lines)
+    lines = c.js(ROWS)
+    case("step 2 lists each reel: the first is on its day, the others are 'made, not on your calendar yet' with a button each",
+         lines == ["Reel 1: Ready · on your calendar Wed, Nov 18", SECOND + MADE_NOT, THIRD + MADE_NOT], lines)
     case("the card is whole: its previews and its steps inside one link, no link inside a link",
          c.js("document.querySelectorAll('#pieces > *').length === 3 && document.querySelectorAll('a a').length === 0"
               " && document.querySelector('a.piece[data-piece=reel]').contains(document.querySelector('.qreels'))") is True)
-    before = len(reel_pieces(s))
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    said = c.js(BOX_SAYS)
-    case("Add to my queue asks 'Which reel goes in your queue?' with a button for each reel that is made and not queued",
-         said == [WHICH_TITLE, WHICH_TEXT, [SECOND, THIRD]] and c.count("#nocapRow button *") == 0, said)
-    case("...nothing added yet, no pop-up", len(reel_pieces(s)) == before and c.js("window.__pop") == [])
-    case("the first button is the dark one and has the keyboard", c.js("document.activeElement === document.querySelector('#nocapRow button') && document.activeElement.className === 'main'") is True)
-    r = c.rect("#nocap .box")
-    case("the box sits over the page in the middle, at most 420 wide", r["w"] <= 420.5 and abs(r["cx"] - c.js("document.documentElement.clientWidth") / 2) < 2 and c.js("getComputedStyle(document.getElementById('nocap')).position") == "fixed", r)
+    c.click("[data-put=reel][data-reel=v3]")
+    c.wait_for(PD, 10)
+    case("the third reel's own button: her pop-up, over the page; the first reel's day is taken", c.count(".pdbox .mc.free[data-k='2026-11-18']") == 0 and c.count(".pdbox .mc.taken") == 1
+         and c.js("getComputedStyle(document.querySelector('.pdwrap')).position") == "fixed" and c.js(here) is True, c.text(".pdbox"))
     c.key("Escape")
     time.sleep(0.3)
-    case("Escape closes it with nothing done; the button it came from has the keyboard again", c.js(BOX) is False and len(reel_pieces(s)) == before
-         and c.js("document.activeElement === document.querySelector('[data-box=queue-reel] [data-add]')") is True)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    c.click("#nocapClose")
-    time.sleep(0.3)
-    case("the x closes it with nothing done", c.js(BOX) is False and len(reel_pieces(s)) == before and c.js(here) is True)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    c.click("#nocapRow button", nth=1)
-    c.wait_for("document.querySelectorAll('.qreels li')[2].textContent.indexOf('down for ') > 0", 10)
-    pcs = reel_pieces(s)
-    third = next((x for i, x in pcs.items() if i.endswith("-v3")), {})
-    lines = c.js("Array.from(document.querySelectorAll('.qreels li')).map(function(n){ return n.textContent; })")
-    case("the reel they picked is the one that went in: the third, by name, with its own spot",
-         third.get("status") == "green" and third.get("reel_name") == THIRD and not any(i.endswith("-v2") for i in pcs)
-         and lines[2].startswith(THIRD + ": down for ") and lines[1] == SECOND + ": made, not in your queue yet", (sorted(pcs), lines))
-    case("the page was drawn again in place: still on the kit page, the box closed", c.js(here) is True and c.js(BOX) is False)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for("!!document.querySelector('[data-box=queue-reel] .qbtn.done')", 10)
-    case("one reel left: the question is skipped and it goes straight in (no caption question since v36): all three have their own piece, the button is done", sorted(i[-3:] for i in reel_pieces(s) if re.search(r"-v\d$", i)) == ["-v2", "-v3"]
-         and len(reel_pieces(s)) == 3 and c.text("[data-box=queue-reel] .qbtn") == "✓ Added to my queue", sorted(reel_pieces(s)))
+    case("Escape closes it with nothing done", c.js(PD) is False and on_calendar(s) == [("v1", "2026-11-18")])
+    put_on(c, "[data-put=reel][data-reel=v3]", "2026-11-20")
+    c.wait_for("%s[2].indexOf('on your calendar') > 0 && !document.querySelector('[data-put=reel][data-reel=v3]')" % ROWS, 10)
+    lines = c.js(ROWS)
+    case("the reel whose button was pressed is the one that went on, by name; the one before it has not",
+         on_calendar(s) == [("v1", "2026-11-18"), ("v3", "2026-11-20")] and lines[2] == THIRD + ": Ready · on your calendar Fri, Nov 20" and lines[1] == SECOND + MADE_NOT, (on_calendar(s), lines))
+    case("the page was drawn again in place: still on the kit page", c.js(here) is True and c.js(PD) is False)
+    put_on(c, "[data-put=reel][data-reel=v2]")
+    c.wait_for("document.querySelectorAll('.qreels .putit').length === 0", 10)
+    case("the last one too, on the day it offered: every reel has its own day, no button is left", len(on_calendar(s)) == 3 and len({d for _, d in on_calendar(s)}) == 3, on_calendar(s))
     case("no error on the page, nothing asked of a browser pop-up", not c.page_errors() and c.js("window.__pop") == [], c.page_errors())
 
-    # ---- a phone's width: the box fits
-    p = s.posting()
-    for y in p["pieces"]:
-        if re.search(r"-reel-v\d$", y["id"]):
-            y["status"] = "yellow"
-            y.pop("slot", None)
-            y.pop("date", None)
-    s.write_posting(p)
+    # ---- a phone's width: the pop-up fits
+    (s.studio / "calendar.json").unlink()
     c.phone(375, 800)
     c.open(url)
-    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')", 10)
-    c.js("document.querySelector('[data-box=queue-reel] [data-add]').click()")
-    c.wait_for(BOX, 5)
-    r = c.rect("#nocap .box")
-    btns = [c.rect("#nocapRow button", nth=i) for i in range(2)]
-    case("at a phone's width the box and its buttons are inside the screen", r["x"] >= 0 and r["x"] + r["w"] <= 375.5
-         and all(b["x"] >= r["x"] and b["x"] + b["w"] <= r["x"] + r["w"] + 0.5 for b in btns), (r, btns))
+    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-put=reel][data-reel=v2]')", 10)
+    c.js("document.querySelector('[data-put=reel][data-reel=v2]').click()")
+    c.wait_for(PD, 10)
+    r, g = c.rect(".pdbox"), c.rect("#pdGo")
+    case("at a phone's width the pop-up and its button are inside the screen", r["x"] >= 0 and r["x"] + r["w"] <= 375.5 and g["x"] >= r["x"] and g["x"] + g["w"] <= r["x"] + r["w"] + 0.5, (r, g))
     case("...and the page is no wider than the phone", c.js("document.documentElement.scrollWidth") <= 375, c.js("document.documentElement.scrollWidth"))
     c.desktop()
     s.stop()
 
 
-def check_page_rhythm(c, s):
-    """The first add of all, on a shoot with two reels: which reel, how often (no caption question since v36), and the reel
-    they picked is still the one that goes in."""
-    two_reels(s)
-    s.start()
-    c.open(s.url(PAGE))
-    c.wait_for("document.body.classList.contains('live') && !!document.querySelector('[data-box=queue-reel] [data-add]')", 10)
-    c.click("[data-box=queue-reel] [data-add]")
-    c.wait_for(BOX, 5)
-    case("two reels, nothing queued yet: both are offered, in the order they were started", c.js(BOX_SAYS)[2] == ["Reel 1", SECOND], c.js(BOX_SAYS))
-    c.click("#nocapRow button", nth=0)                # Reel 1: NOT the reel open on the reel page (that is the second)
-    c.wait_for("document.querySelectorAll('[data-box=queue-reel] .qchips button').length === 5", 5)
-    case("no rhythm yet: 'How often do you want to post?' comes last, and nothing is added before it is answered", not s.posting())
-    c.click("[data-box=queue-reel] .qchips button:nth-child(3)")
-    c.wait_for("document.querySelectorAll('.qreels li').length === 2 && document.querySelector('.qreels').textContent.indexOf('down for ') > 0", 10)
-    pcs = reel_pieces(s)
-    lines = c.js("Array.from(document.querySelectorAll('.qreels li')).map(function(n){ return n.textContent; })")
-    case("after the rhythm, the reel they picked (the first, not the one open on the reel page) is the one in line; the other has no piece",
-         {i[-3:]: x["status"] for i, x in pcs.items()} == {"eel": "green"} and s.posting().get("interval") == 3.0
-         and lines == ["Reel 1: down for Wed, Nov 11", SECOND + ": made, not in your queue yet"], (sorted(pcs), lines))
-    case("no error on the page", not c.page_errors(), c.page_errors())
-    s.stop()
+# ---------- 9. Your grid in a hidden Chrome ----------
 
+SEEN = ppc.PICKS.replace(").map(", ").filter(function(e){ return e.offsetParent !== null; }).map(")       # only what is showing
 
-# ---------- 9. the posting page in a hidden Chrome ----------
 
 def check_posting(c, s):
     two_reels(s)
@@ -812,69 +769,38 @@ def check_posting(c, s):
     base = next(i for i in reel_pieces(s) if i.endswith("-reel"))
     v2 = base + "-v2"
     cid = base[:-5] + "-carousel"
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#greens .row').length === 3", 10)
-    rows = c.js("Array.from(document.querySelectorAll('#greens .row .name')).map(function(n){ return n.textContent; })")
-    case("the list shows '<shoot> reel · <reel name>' for each reel, and the carousel as ever",
-         rows == [SHORT + " reel · Reel 1", SHORT + " reel · " + SECOND, SHORT + " carousel"] and c.count("#greens .row .name *") == 0
-         and c.js("window.pwned === undefined") is True, rows)
-    ppc.open_panel(c, v2)
-    c.wait_for(ppc.READY, 10)
-    case("the panel's heading: 'Your <shoot> reel · <reel name>', as text", c.text("#pick .ph b") == "Your %s reel · %s" % (SHORT, SECOND) and c.count("#pick .ph b *") == 0, c.text("#pick .ph b"))
-    subs = c.js("Array.from(document.querySelectorAll('#pick .sub')).map(function(n){ return [n.textContent, n.offsetParent !== null]; })")
-    first = c.js("Array.from(document.querySelectorAll('#pick .ps > .strip .c')).map(function(b){ return [b.dataset.rel, b.querySelector('.n') ? b.querySelector('.n').textContent : '', b.title, b.classList.contains('on')]; })")
-    case("'From your reel, in the order it plays' first: this reel's own photos, numbered in play order, the one in use marked",
-         subs[0] == [FROM_REEL, True] and first == [["Photos/beach-006.jpg", "1", "Photo 1 in your reel", True], ["Photos/beach-005.jpg", "2", "Photo 2 in your reel", False]], (subs, first))
-    more = c.js("(function(){ var b = document.querySelector('#pick .more'), o = document.querySelector('#pick .others'); return [b.textContent, b.getAttribute('aria-expanded'), o.hidden, getComputedStyle(o).display]; })()")
-    case("'+ Use a different photo' under it, and 'Any other photo from the shoot' closed", more == [USE_OTHER, "false", True, "none"], more)
-    c.click("#pick .more")
-    time.sleep(0.4)
-    more = c.js("(function(){ var b = document.querySelector('#pick .more'), o = document.querySelector('#pick .others'); return [b.textContent, b.getAttribute('aria-expanded'), o.hidden, o.querySelector('.sub').textContent]; })()")
-    others = c.js("Array.from(document.querySelectorAll('#pick .others .c')).map(function(b){ return [b.dataset.rel, !!b.querySelector('.n')]; })")
-    case("a press opens it: 'Any other photo from the shoot', the rest of the shoot, not numbered; the button says 'Hide the other photos'",
-         more == [HIDE_OTHER, "true", False, ANY_OTHER] and others == [["Photos/beach-%03d.jpg" % n, False] for n in (1, 2, 3, 4)], (more, others))
-    c.click("#pick .others .c[data-rel='Photos/beach-003.jpg']")
-    c.wait_for("!!document.querySelector(\"#pick .others .c[data-rel='Photos/beach-003.jpg'].on\")", 10)
-    case("one of those picked: saved as that reel's cover, and the other photos are still open after the page drew again",
-         ppc.piece(s, v2).get("cover") == "Photos/beach-003.jpg" and c.js("document.querySelector('#pick .others').hidden") is False
-         and c.count("#pick .c.on") == 1 and "cover" not in ppc.piece(s, base), ppc.piece(s, v2).get("cover"))
-    c.click("#pick .ps > .strip .c[data-rel='Photos/beach-005.jpg']")
-    c.wait_for("!!document.querySelector(\"#pick .ps > .strip .c[data-rel='Photos/beach-005.jpg'].on\")", 10)
-    case("a photo of the reel picked while the others are open: they stay open, as they left them", c.js("document.querySelector('#pick .others').hidden") is False
-         and c.text("#pick .more") == HIDE_OTHER and ppc.piece(s, v2).get("cover") == "Photos/beach-005.jpg")
-    c.click("#pick .others .c[data-rel='Photos/beach-003.jpg']")
-    c.wait_for("!!document.querySelector(\"#pick .others .c[data-rel='Photos/beach-003.jpg'].on\")", 10)
-    c.click("#pick .more")
-    time.sleep(0.3)
-    case("a press hides them again", c.js("document.querySelector('#pick .others').hidden") is True and c.text("#pick .more") == USE_OTHER)
-    c.click("#pick .x")
-    time.sleep(0.3)
-    ppc.open_panel(c, v2)
-    c.wait_for(ppc.READY, 10)
-    c.wait_for("!!document.querySelector('#pick .others')", 5)
-    case("opened again: the cover is one of the other photos, so they are open already (hers)", c.js("document.querySelector('#pick .others').hidden") is False
-         and c.text("#pick .more") == HIDE_OTHER and c.js("!!document.querySelector(\"#pick .others .c[data-rel='Photos/beach-003.jpg'].on\")") is True)
-    c.click("#pick .x")
-    time.sleep(0.3)
-    ppc.open_panel(c, base)
-    c.wait_for(ppc.READY, 10)
-    first = c.js("Array.from(document.querySelectorAll('#pick .ps > .strip .c')).map(function(b){ return b.dataset.rel; })")
-    case("the first reel's panel shows ITS photos in ITS order, and its other photos closed", first == ["Photos/beach-%03d.jpg" % n for n in (1, 2, 3, 4)]
-         and c.js("document.querySelector('#pick .others').hidden") is True and c.text("#pick .ph b") == "Your %s reel · Reel 1" % SHORT, first)
-    c.click("#pick .x")
-    time.sleep(0.3)
-    ppc.open_panel(c, cid)
-    c.wait_for(ppc.READY, 10)
-    nums = c.js("Array.from(document.querySelectorAll('#pick .c')).map(function(b){ return [b.querySelector('.n').textContent, b.title]; })")
-    case("a carousel's panel is as it was: its slides numbered, no headings, no 'Use a different photo'", nums == [["1", "Slide 1"], ["2", "Slide 2"], ["3", "Slide 3"]]
-         and c.count("#pick .sub") == 0 and c.count("#pick .more") == 0 and c.text("#pick .ph b") == "Your %s carousel" % SHORT, nums)
+    ppc.open_grid(c, s, 3)
+    case("Your grid shows each reel and the carousel as a post of its own", sorted(c.js(ppc.ORDER)) == sorted("q:" + i for i in (base, v2, cid)), c.js(ppc.ORDER))
+    ppc.open_cover(c, v2)
+    case("the Selected post names the reel, as text", SECOND in c.text("#selp .selb") and c.count("#selp .selb b *") == 0 and c.js("window.pwned === undefined") is True, c.text("#selp .selb"))
+    strip = c.js(SEEN)
+    case("'From your reel, in the order it plays' first: this reel's own photos, the one in use marked; the rest of the shoot closed",
+         strip == ["P:" + FROM_REEL, "Photos/beach-006.jpg ON", "Photos/beach-005.jpg", "BUTTON:" + USE_OTHER], strip)
+    c.click("#xCover .ghost")
+    opened = ppc.chrome_wait(c, "%s.length === 9" % SEEN, 5)
+    strip = c.js(SEEN)
+    case("a press opens it: 'Any other photo from the shoot', the rest of the shoot; the button says 'Hide the other photos'",
+         opened and strip[3:] == ["BUTTON:" + HIDE_OTHER, "P:" + ANY_OTHER] + ["Photos/beach-%03d.jpg" % n for n in (1, 2, 3, 4)], strip)
+    c.click("#xCover .cv[data-k='Photos/beach-003.jpg']")
+    ok = ppc.chrome_wait(c, "!!document.querySelector(\"#xCover .cv.on[data-k='Photos/beach-003.jpg']\")")
+    case("one of those picked: saved as that reel's cover only, and the other photos are still open after the page drew again",
+         ok and ppc.piece(s, v2).get("cover") == "Photos/beach-003.jpg" and len(c.js(SEEN)) == 9 and c.count("#xCover .cv.on") == 1
+         and "cover" not in ppc.piece(s, base), ppc.piece(s, v2).get("cover"))
+    ppc.open_cover(c, base)
+    strip = c.js(SEEN)
+    case("the first reel's picker shows ITS photos in ITS order, and its other photos closed",
+         [x.replace(" ON", "") for x in strip[:5]] == ["P:" + FROM_REEL] + ["Photos/beach-%03d.jpg" % n for n in (1, 2, 3, 4)] and strip[5:] == ["BUTTON:" + USE_OTHER], strip)
+    c.open(s.url(ppc.GRID))
+    c.wait_for("document.querySelectorAll('#g3 .gt.up').length === 3", 10)
+    ppc.open_cover(c, v2)
+    case("opened again: the cover is one of the other photos, so they are open already (hers)",
+         ppc.chrome_wait(c, "!!document.querySelector(\"#xCover .cv.on[data-k='Photos/beach-003.jpg']\")", 5) and len(c.js(SEEN)) == 9 and ("BUTTON:" + HIDE_OTHER) in c.js(SEEN), c.js(SEEN))
+    ppc.open_cover(c, cid)
+    strip = [x.replace(" ON", "") for x in c.js(ppc.PICKS)]
+    case("a carousel's picker: its slides, no headings, no 'Use a different photo'", len(strip) == 3 and all(x.startswith("Carousel/Slide %02d" % n) for n, x in enumerate(strip, 1)), strip)
     case("no error on the page", not c.page_errors(), c.page_errors())
     c.phone(375, 800)
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#greens .row').length === 3", 10)
-    c.js("document.querySelector('.tile.mine[data-id=%s]').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))" % json.dumps(v2))
-    c.wait_for(ppc.READY, 10)
-    case("at a phone's width the page is no wider than the phone with a reel's panel open", c.js("document.documentElement.scrollWidth") <= 375, c.js("document.documentElement.scrollWidth"))
+    case("at a phone's width the page is no wider than the phone with a picker open", ppc.chrome_wait(c, "document.documentElement.scrollWidth <= 375", 5), c.js("document.documentElement.scrollWidth"))
     c.desktop()
     s.stop()
 
@@ -933,9 +859,8 @@ def main():
             with chrome_drive.Chrome(work=str(work), size=(1280, 1500)) as c:
                 if want("page"):
                     group("the kit page", check_page, c, one("page"))
-                    group("the kit page: the first add of all, with two reels", check_page_rhythm, c, one("rhythm"))
                 if want("posting"):
-                    group("the posting page", check_posting, c, one("posting"))
+                    group("Your grid", check_posting, c, one("posting"))
     finally:
         for s in made:
             s.stop()
