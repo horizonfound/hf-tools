@@ -769,12 +769,17 @@ jobs:
       - name: The reel's sound, with them there
         if: ${{ !cancelled() && steps.add.outcome == 'success' }}
         run: python tests/fixtures/check_sound.py
+      - id: home
+        name: Where the speech model goes, as a plain path (the cache takes no "..")
+        if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
+        shell: bash
+        run: python -c "import os; print('model=' + os.path.abspath(os.environ['STUDIO_HOME'] + '/talking/parakeet-unified-en'))" >> "$GITHUB_OUTPUT"
       - id: model
         name: The speech model from the last run, if it is still there (500 MB)
         if: ${{ !cancelled() && steps.add.outcome == 'success' && matrix.python == '3.14' }}
         uses: actions/cache@v5
         with:
-          path: ${{ env.STUDIO_HOME }}/talking/parakeet-unified-en
+          path: ${{ steps.home.outputs.model }}
           key: parakeet-unified-en-99f63605b3a85a54
       - id: talking
         name: The talking add-ons, really added with addons.py
