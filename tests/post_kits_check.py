@@ -62,7 +62,16 @@ def hers_v36():
                 except OSError:
                     pass
             if out:
-                return "\n".join(out)
+                break
+        # her v39 pack (Dec 7): the newest words of hers, her own finished scripts
+        for d in sorted(r.glob("nicole-handoff-v39-*/*/*/Changed files/skills/studio-manager/scripts")):
+            for f in d.glob("*.py"):
+                try:
+                    out.append(f.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+        if out:
+            return "\n".join(out)
     return ""
 
 def skip(line):
@@ -497,7 +506,7 @@ def check_words(pk):
                 continue
             if p not in re.sub(r"</?em>", "", hers_flat) and not (notes and p in notes) and p not in v36_flat:
                 missing.append((k, p))
-    case("every line of hers on the page is in her mock-up, her notes or her v36 practice file, word for word", not missing, missing[:4])
+    case("every line of hers on the page is in her mock-up, her notes or her v36 or v39 practice files, word for word", not missing, missing[:4])
     for word in ("3 reels", "2 carousels", "5 stories", "1 talking reel", "1 story"):
         if word not in hers_flat:
             missing.append(word)
@@ -626,9 +635,11 @@ def check_page(c, w):
     c.wait_for("document.querySelectorAll('#vIms img').length > 0 || !!document.querySelector('#vIms .plus')", 10)
     case("Your library, then Single posts, as two cards before the kits (v36)", c.js("(() => { const v = document.getElementById('vault').getBoundingClientRect(), s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return v.bottom <= s.top && s.bottom <= g.top; })()")
          and c.text("#vault b") == "Your library" and c.text("#single b") == "Single posts")
+    # (v39: the Single posts row has one more line, Not sure what to post? Get ideas, so it may be a little taller)
     case("the rows are cream, not black, and match", c.js("getComputedStyle(document.getElementById('vault')).backgroundColor") == "rgb(245, 243, 239)"
          and c.js("getComputedStyle(document.getElementById('single')).backgroundColor") == "rgb(245, 243, 239)"
-         and c.js("document.getElementById('vault').getBoundingClientRect().height") == c.js("document.getElementById('single').getBoundingClientRect().height"),
+         and 0 <= c.js("document.getElementById('single').getBoundingClientRect().height") - c.js("document.getElementById('vault').getBoundingClientRect().height") <= 20
+         and c.js("document.getElementById('spIdeas').getAttribute('href')") == "/single-ideas",
          (c.js("document.getElementById('vault').getBoundingClientRect().height"), c.js("document.getElementById('single').getBoundingClientRect().height")))
     case("the library's line is hers (v36), with its count", re.match(r"Every photo and clip from every shoot, plus anything you add · \d+ photos?$", c.text("#vSmall")), c.text("#vSmall"))
     case("the two buttons are the same size and line up: Open my library, + New single post (v36)",

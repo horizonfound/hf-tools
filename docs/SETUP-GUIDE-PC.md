@@ -172,19 +172,21 @@ What each one does: the first lets the Assistant tap you when a backup finishes.
 
 You don't need a memory card to begin. Talk to the Assistant in your own words.
 
+The first time you click something on the home page, a "get to know you" pop-up opens instead, offering eleven questions about you and your work: **Let's start**, or **I'll do it later** and they wait as a card there. Then click again.
+
 ### Photos you've already finished
 
 Edited and exported, sitting in a folder.
 
-1. On the home page, click the **Post kits** tile. It opens a screen of its own: **Your post kits**, with one orange **+ New post kit** button (the first time it also says what a post kit is and how to make the first one). **The first time only,** there is no Assistant folder yet, and the screen says so when you press the button: type **set up my Assistant folder** in the chat, press Enter, and answer its one question about where to keep your posts. The **Reels**, **Carousels** and **Stories** tiles on the home page also have **+ A new shoot**, which does steps 1 to 3 in one go; on a PC its folder window is untried, and if it doesn't open the box says to tell the Assistant which folder instead. **[New Nov 14: the home page is now Nicole's home base, and Make posts is a screen of its own; since Nov 22 the home page is in Nicole's new look; the PDF still shows the older box under the button. check on a PC: the screen follows within seconds once the folder is made]**
-2. Click **+ New post kit**. A box opens: drag your photos and videos in, or **Choose photos**, or **Choose a folder**. With a folder, a small window with a list of folders opens: click the little arrows to open **This PC** and your drive, click the folder with your exports, then **OK**; everything in it is ticked, and you untick what you don't want. Press **Make my post kit**. **[check on a PC: that the windows open in front of Claude; the folder one is Windows' classic "Browse For Folder" window, from `this_computer.pick_folder`; the Choose photos window has never opened on a PC]**
+1. On the home page, click the **Post kits** tile. It opens a screen of its own: **Your post kits**, with one orange **+ New post kit** button (the first time it also says what a post kit is and how to make the first one). **The first time only,** there is no Assistant folder yet, and the screen says so when you press the button: type **set up my Assistant folder** in the chat, press Enter, and answer its one question about where to keep your posts. The **Reels**, **Carousels** and **Stories** tiles on the home page also have **+ Build a new post kit**, which does steps 1 to 3 in one go; on a PC its windows are untried, and if one doesn't open the box says to tell the Assistant which folder instead. **[The PDF still shows an older home page. check on a PC: the screen follows within seconds once the folder is made]**
+2. Click **+ New post kit**. A box opens: **Choose photos**, or **Choose a folder**. With a folder, a small window with a list of folders opens: click the little arrows to open **This PC** and your drive, click the folder with your exports, then **OK**; everything in it is ticked, and you untick what you don't want. Press **Make my post kit**. **[check on a PC: that the windows open in front of Claude; the folder one is Windows' classic "Browse For Folder" window, from `this_computer.pick_folder`; the Choose photos window has never opened on a PC]**
 3. The Assistant makes the shoot's post kit and opens it. (A folder holding several shoots? Type **make my posts** in the chat and press Enter.)
 
-The Assistant brings your photos in and opens the shoot's post kit beside the chat, and stops there: you choose the photos for each piece on its own page, and it picks only when you ask (the page gives you a line to copy). From the post kit you make a carousel (or a single post) and stories sized for Instagram, and a reel on a page where you pick the song and the pace, then finish the reel in CapCut (you'll need the CapCut app). The Assistant works from its own copies; your originals aren't moved or changed. **Reels in CapCut are new on a PC:** if yours doesn't show up in CapCut, tell the Assistant.
+The Assistant brings your photos in and opens the shoot's post kit beside the chat, and stops there: you choose the photos for each piece on its own page, and it picks only when you ask (the page gives you a line to copy). From the post kit you make a carousel (or a single post) and stories sized for Instagram, and a reel on a page where you pick the song and the pace, then finish the reel in CapCut (you'll need the CapCut app). When a piece is made, **Put it on my calendar** lets you pick its day; **Your posting calendar** and **Your grid** are on the home page. The Assistant doesn't write captions: you write yours in Instagram. The Assistant works from its own copies; your originals aren't moved or changed. **Reels in CapCut are new on a PC:** if yours doesn't show up in CapCut, tell the Assistant.
 
-What's behind that line since Nicole's v19 (Nov 7) and v25 (Nov 13), for the walk-through: the post kit is three cards (Reel, Carousel, Stories); a carousel of one slide is a single post; a shoot can have several reels; a caption is optional before Add to my queue; the reel page has footage, photos (drag them in, or "Let the Assistant choose" with a note and a line to copy into the chat), the song (a Music folder inside the shoot, or a screen recording's sound), the style and the vibe, then **Make my reel**, which writes a CapCut project; the stories designer saves 9:16 stories into the kit's Stories folder. **[check on a PC: all of it; CapCut for Windows has never opened a project the Assistant wrote]**
+What's behind that line, for the walk-through: the post kit is three cards (Reels, Carousel, Stories); a carousel of one slide is a single post; a shoot can have several reels; the reel page has footage, photos (drag them in, or "Let the Assistant choose" with a note and a line to copy into the chat), the song (a Music folder inside the shoot, or a screen recording's sound), the style and the vibe, then **Make my reel**, which writes a CapCut project; the stories designer saves 9:16 stories into the kit's Stories folder. **[check on a PC: all of it; CapCut for Windows has never opened a project the Assistant wrote]**
 
-**Why not drag the folder in?** On a PC, dragging a folder into another folder on the same drive **moves** it rather than copying it, so the folder you dragged from ends up empty. Use the Select the folder button instead. Dragged one by mistake? Press **Ctrl + Z** in that File Explorer window right away and it comes back.
+**Why not drag the folder in?** On a PC, dragging a folder into another folder on the same drive **moves** it rather than copying it, so the folder you dragged from ends up empty. Use Choose photos or Choose a folder instead. Dragged one by mistake? Press **Ctrl + Z** in that File Explorer window right away and it comes back.
 
 ### A memory card with new photos
 
@@ -192,14 +194,12 @@ Straight out of the camera.
 
 1. Put the card in and plug in your drive. If Windows pops up a note asking what to do with the card, ignore it, or pick **Take no action**. **[check on a PC: the note's words]**
 2. Type **backup now** in the chat and press Enter.
-3. The first time, the Assistant asks a few setup questions, one at a time, with buttons. Your drives show with their letters, like **Big Kahuna (E:)**. After that, it's one quick screen each time.
+3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks. Your drives show with their letters, like **Big Kahuna (E:)**.
 4. When it says **You can walk away**, walk away. On a laptop, leave the lid open and the charger in.
 
-When you're back, click **Show the report** in the chat. Every photo is copied and checked, sorted into named shoots, each with its own **Open this folder** button and six sneak peeks picked to edit first. Later, the home page's **Back up a card** screen lists every backup, each shoot with **See the report** under it.
+When you're back, click **Show the report** in the chat. Every photo is copied and checked, sorted into named shoots, each with its own **Open this folder** button and a first look at its photos. Later, **See all my backups**, on the home page's Back up a card card, lists every shoot you've backed up, each with **See the report**.
 
 **Rather say it than type it?** Click in the message box, press the **Windows key + H**, and talk. That's Windows' own voice typing, and it needs the internet. **[check on a PC: that it types into Claude's message box and its question boxes]**
-
-(Not in the PDF, true on a PC as on a Mac: in Lightroom the sneak peeks are the keyword **sneak peek**; photos already in Lightroom Classic need Metadata > Read Metadata from Files.)
 
 ---
 
@@ -213,10 +213,10 @@ Windows gives each drive and memory card a letter when it's plugged in, and a dr
 
 ### Not on a PC yet
 
-- **Posting-day reminders don't reach your calendar by themselves.** The Assistant makes a calendar file with your caption in it, and you add it to your calendar yourself, and again after any change. Check that it has an alert. **[New Nov 11: not in the PDF yet; wording is Dustin and Nicole's]**
+- **Posting-day reminders don't reach your calendar by themselves.** The Assistant makes a calendar file, and you add it to your calendar yourself, and again after any change. Check that it has an alert. **[New Nov 11: not in the PDF yet; wording is Dustin and Nicole's]**
 - **Talking reels.** Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here. **[New Nov 12: not in the PDF yet; wording is Dustin and Nicole's]**
 - **Saving a B-roll reel as a finished video.** Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
-- **Photo tags for search.** On a PC, search finds your photos by shoot name and by anything the Assistant has described. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet, so ask the Assistant to describe a shoot's photos and search will find them. **[New Nov 19: not in the PDF yet; wording is Dustin and Nicole's]**
+- **Photo tags for search.** On a PC, search finds your photos by shoot name and by what the Assistant wrote about them when it looked at that shoot. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet. **[New Nov 19: not in the PDF yet; wording is Dustin and Nicole's]**
 
 > **Not in the PDF: what is new on a PC and untried. Be straight with the PC tester about this box.**
 >

@@ -887,9 +887,10 @@ def check_photo_page(c, s):
     c.open(s.url("/reel.html?kit=" + VQ + "&kind=photos"))
     c.wait_for("window.Reel && Reel.state() && Reel.vaultPhotos && Reel.vaultPhotos.look().ready", 40)
     case("the page is the Moms reel's, a Just photos reel in the vault: Choose your photos is step 1", c.text("#step1 h2").replace("1", "").strip() == "Choose your photos", c.text("#step1 h2"))
-    case("a new reel starts on I'll drag them in myself, with her line where its photos will be: The Assistant will pick these, or tap photos below to add your own.",
-         c.count("#reel .tile") == 0 and c.js("document.querySelector('#vpEmpty').hidden") is False and c.text("#vpEmpty").strip() == "The Assistant will pick these, or tap photos below to add your own."
-         and c.text("#vpCnt").strip() == "", c.text("#vpEmpty"))
+    # v39: a pick from the chat puts that reel on Let the Assistant choose by itself (it waited for that press before)
+    case("the Assistant's pick for this reel is in its row as the page opens (v39), with her line for an empty row put away",
+         c.count("#reel .tile") == 2 and c.js("document.querySelector('#vpEmpty').hidden") is True and c.text("#vpEmpty").strip() == "The Assistant will pick these, or tap photos below to add your own."
+         and c.js("document.getElementById('useClaude').getAttribute('aria-pressed') === 'true' || document.getElementById('useClaude').classList.contains('on') || document.getElementById('useClaude').classList.contains('sel')") is True, c.text("#vpEmpty"))
     c.click("#useClaude")
     c.wait_for("document.querySelectorAll('#reel .tile').length === 2", 5)
     case("Let the Assistant choose shows the assistant's pick for this reel under Your photos for this reel, counted \"2 added\"",
@@ -1342,12 +1343,14 @@ def check_empty_arrives(s, ids):
     s.fake(s.target, "Late shoot", 8)
     late = s.content / "2026-11-01 Late shoot"
     s.note()
+    # (v39: its own pick, made by the pretend kit, is already on its reel page: that record must stay as it is)
+    was = (late / ".kit" / "reel-page.json").read_bytes() if (late / ".kit" / "reel-page.json").exists() else None
     got = s.wait(lambda: (lambda st: st if st and len(st.get("photos") or []) == 8 else None)(s.state()), 40, 1.0)
     case("a shoot that arrives afterwards shows up on the vault's reel page by itself: 8 photos", bool(got), (s.state() or {}).get("photos"))
     code, out = s.cmd("reel_page.py", "reels", "My vault", "--open", "Clips only")
     st = s.state()
     case("...and the B-roll reel still has its two clips", code == 0 and [m["id"] for m in st.get("moments", [])] == ids and st.get("kind") == "broll", (out[-200:], st.get("kind")))
-    case("...the new shoot itself was only read", late.is_dir() and not (late / ".kit" / "reel-page.json").exists())
+    case("...the new shoot itself was only read", late.is_dir() and ((late / ".kit" / "reel-page.json").read_bytes() if (late / ".kit" / "reel-page.json").exists() else None) == was)
 
 
 def main_empty(a):

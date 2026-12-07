@@ -17,6 +17,7 @@ import re
 
 KEEP = (
     "Also in your Assistant",                                  # the old heading (gone since v30)
+    "type or talk to your Assistant.",                         # hers, v39: her How it works mock-up's own line
 )
 # Her self-introductions keep "your Assistant", the name with a capital A (her own Nov 22 line:
 # "Hi! I'm your Assistant, and I'm so glad you're here."), and so do ours ("Hi, I'm Sherman, your Assistant.").

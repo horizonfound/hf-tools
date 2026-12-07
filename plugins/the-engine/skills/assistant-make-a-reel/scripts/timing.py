@@ -56,6 +56,7 @@ every cut sits on a beat; the half points only carry the vibe's targets and how 
 Plain Python, the same on a Mac and a PC: the song is heard by beats_lite.py (sound.py underneath), nothing
 else is read or run here.
 """
+import copy
 import math
 import os
 import random
@@ -832,7 +833,11 @@ def plan(items, grid, vibe, song_start=None, variation=0, song_length=0.0, _j0=N
     if j0 is None:
         j0 = downbeat_at_or_after(grid, 0) or 0
     if song and getattr(grid, "cut_hits", None):       # round 24: every cut on one of the song's own hits
-        return _plan_whole_on_hits(items, grid, vibe, seed, j0, song_length, natural)
+        got = _plan_whole_on_hits(items, grid, vibe, seed, j0, song_length, natural)
+        if got["ok"]:
+            return got
+        # ours (v39 fix): a reel that can't be cut on its hits (a 1 s clip on a song felt in slow ones) is planned on the
+        # beat grid below, as version 19 did, and only a song that really is too short is ever called short.
     holds = plan_holds(items, grid, vibe, seed, j0, j_end) or []
     if not holds and song and _j0 is None:              # v37: after the drop, the reel starts at the drop, never earlier
         first_down = downbeat_at_or_after(grid, 0) or 0
@@ -979,8 +984,6 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
         aims = cand[i]
         hmax = max(h for h, _ in aims)
         dmax = hmax * half * AIM_STRETCH + 0.1
-        if gaps:
-            dmax = max(dmax, GAP_MOST)
         clip = x["kind"] == "clip"
         if clip:
             card = float(x["seconds"])
@@ -991,9 +994,16 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
         ci = getattr(grid, "countin", None)
         nxt = {}
         for a, (c0, _) in best.items():
+            far = dmax
+            if gaps and not clip:
+                # ours (v39 fix): longer than its vibe allows only across a stretch with no hit, and only to the first one
+                # after it. It was every photo at every point, so an opener sat for 7 s with beats to cut on (round 23).
+                near = next((T[b] - T[a] for b in range(a + 1, len(T)) if T[b] - T[a] >= MIN_SHOW - 1e-6
+                             and (last or not end_ok[b])), 0.0)
+                far = max(dmax, min(near + 1e-6, GAP_MOST))
             for b in range(a + 1, len(T)):
                 d = T[b] - T[a]
-                if d > dmax:
+                if d > far:
                     break
                 if end_ok[b] and not last:
                     continue
@@ -1025,6 +1035,19 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
     return [round(T[k], 4) for k in reversed(path)]
 
 
+def _with_quiet_start(grid, j0):
+    """ours (v39 fix): the grid with its beats before the first one you can hear as cut points too (strength 0, as a rest
+    later in the song already is), for a song that opens with silence longer than its first clip or photo may hold: a
+    screen recording of a song. None when there are none from the reel's start on."""
+    first = grid.cut_hits[0][0]
+    quiet = [(t, 0.0, q) for t, q in zip(grid.T, grid.P) if q and grid.T[j0] + 0.05 < t < first - 0.05]
+    if not quiet:
+        return None
+    g = copy.copy(grid)
+    g.cut_hits = quiet + list(grid.cut_hits)
+    return g
+
+
 def _plan_whole_on_hits(items, grid, vibe, seed, j0, song_length, natural):
     """Round 24: plan()'s answer for a song, every cut on a hit (plan_on_hits). Too short for every photo: the last photos
     in her order wait, one at a time, until the rest fit (v37); a clip is never dropped. "times" carries the real times."""
@@ -1032,6 +1055,11 @@ def _plan_whole_on_hits(items, grid, vibe, seed, j0, song_length, natural):
     t_end = min(dur, float(song_length)) if song_length else dur
     times = plan_on_hits(items, grid, vibe, seed, j0, t_end)
     kept, left = None, 0
+    if times is None:                                  # ours (v39 fix): a silent start is cut on its beats before any photo waits
+        quiet = _with_quiet_start(grid, j0)
+        if quiet is not None:
+            grid = quiet
+            times = plan_on_hits(items, grid, vibe, seed, j0, t_end)
     if times is None:
         kept = list(range(len(items)))
         while times is None:

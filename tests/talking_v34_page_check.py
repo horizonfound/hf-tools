@@ -376,20 +376,25 @@ def run_page(c, s):
     was = rev()
     c.drag((r["cx"], r["cy"]), (end_x + 0.3 * pps, r["cy"]), steps=6, check=False)
     moved(was)
-    # "It" starts at 1.70, 0.10 s past the END of "there."'s own time (1.60): a drag of 0.3 s reaches it, as it always
-    # would have. Measured from where the voice stops (1.05) it would have taken 0.65 s of dragging.
-    case("drag that clip's end OUT by 0.3 s: the cut word beside it comes back, the reach measured from the word's own time (not from where the voice stops)",
-         rec()["cut"] == [[0, 1]] and toast() == W["brought_back"].replace("{words}", "It"), (rec()["cut"], toast()))
+    # her v39 (Dec 3): a clip's end goes by time, from where the clip really ends (where the voice stops); the cut word
+    # it reaches stays cut, and what comes back plays
+    out_s = (end_x - r["cx"]) / pps + 0.3
+    e = rec().get("edges") or []
+    case("v39: drag that clip's end OUT by 0.3 s: that much more of the video plays, from where the voice stopped; the cut words stay cut",
+         rec()["cut"] == [[0, 1], [4, 4]] and len(e) == 1 and (e[0]["w"], e[0]["side"]) == (3, "b") and abs(e[0]["t"] - (1.05 + out_s)) < 0.02
+         and toast() == W["edge_more"].replace("{s}", "%.2f" % (e[0]["t"] - 1.05)), (rec()["cut"], e, toast()))
     c.wait_for("document.querySelectorAll('#tlClips .tl-clip').length === 2", 10)
+    time.sleep(0.5)                                        # what came after is still gliding over (her mock-up's 0.28 s)
     ps = s.state(KIT)["pieces"]
-    r = c.rect('#tlClips .tl-clip[data-w="4"] .tl-clip-h.r')
     p1 = ps[1]
+    r = c.rect('#tlClips .tl-clip[data-w="%d"] .tl-clip-h.r' % p1["words"][0])
     word6 = p1["at"] + (WORDS[6]["start"] - p1["from"])
     was = rev()
-    c.drag((r["cx"], r["cy"]), (c.js("window.__tlx(%r)" % word6), r["cy"]), steps=6, check=False)
+    c.drag((r["cx"], r["cy"]), (c.js("window.__tlx(%r)" % (word6 - 0.08)), r["cy"]), steps=6, check=False)
     moved(was)
-    case("drag a clip's end IN: it still cuts by whole words (the last word goes), sound and picture",
-         rec()["cut"] == [[0, 1], [6, 6]] and toast() == W["cut_said"].replace("{words}", "well."), (rec()["cut"], toast()))
+    e = [x for x in rec().get("edges") or [] if x["w"] != 3]
+    case("v39: drag a clip's end IN: by time, and the word it passed wholly (the last) is cut with it, sound and picture",
+         rec()["cut"] == [[0, 1], [4, 4], [6, 6]] and len(e) == 1 and (e[0]["w"], e[0]["side"]) == (5, "b") and toast().startswith("Trimmed "), (rec()["cut"], e, toast()))
     case("no browser pop-up, no page error, no part of the page failed, nothing asked of the internet",
          c.js("window.__dialogs") == 0 and not c.page_errors() and not c.js("window.Talk.faults.length") and not c.outside_requests(),
          (c.page_errors()[:3], c.js("window.Talk.faults"), c.outside_requests()[:3]))

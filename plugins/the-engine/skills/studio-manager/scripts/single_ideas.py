@@ -45,6 +45,7 @@ import html
 import json
 import re
 import sys
+import threading
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -341,13 +342,33 @@ def _day(at):
         return ""
 
 
+def _post_ids():
+    """ours (v39 fix): the id of every single post there is, or None when a list of them can't be read right now."""
+    import single_posts
+    out = set()
+    try:
+        for k in single_posts.standing_kits():
+            out.update(p["id"] for p in single_posts.load_posts(k)["posts"])
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    return out
+
+
+def _made(x, posts_):
+    """ours (v39 fix): an idea is made when its single post is really there (one whose copy stopped isn't), so it stays
+    under Make this until then. A list that can't be read right now: what the record says."""
+    m = x.get("made") if isinstance(x.get("made"), dict) else None
+    return m if m and (posts_ is None or m.get("post") in posts_) else None
+
+
 def state():
     """{ok, stamp, newest: {label, ideas} | None, older: [{label, ideas}], made: [idea]} (removed ideas left out)."""
     _, rows, _ = _vault()
     d = load()
+    there = _post_ids()
 
     def pub(x):
-        made = x.get("made") if isinstance(x.get("made"), dict) else None
+        made = _made(x, there)
         return {"id": x["id"], "kind": x["kind"], "kindname": KIND_NAMES.get(x["kind"], ""), "title": x["title"], "why": x["why"],
                 "thumbs": _thumbs(x["photos"], rows), "from": W["from"].format(src=_from(x["photos"], rows)) if x["photos"] else "",
                 "made": {"day": _day(made.get("at")), "post": made.get("post")} if made else None}
@@ -355,13 +376,13 @@ def state():
     newest = None
     if d["batches"]:
         b = d["batches"][-1]
-        newest = {"label": f"{_day(b['at'])} · {b['asked']}", "ideas": [pub(x) for x in b["ideas"] if not x.get("removed") and not x.get("made")]}
+        newest = {"label": f"{_day(b['at'])} · {b['asked']}", "ideas": [pub(x) for x in b["ideas"] if not x.get("removed") and not _made(x, there)]}
     older = []
     for b in reversed(d["batches"][:-1]):
-        ls = [pub(x) for x in b["ideas"] if not x.get("removed") and not x.get("made")]
+        ls = [pub(x) for x in b["ideas"] if not x.get("removed") and not _made(x, there)]
         if ls:
             older.append({"label": f"{_day(b['at'])} · {b['asked']}", "ideas": ls})
-    made = sorted((pub(x) | {"_at": x["made"].get("at", "")} for b in d["batches"] for x in b["ideas"] if x.get("made") and not x.get("removed")),
+    made = sorted((pub(x) | {"_at": x["made"].get("at", "")} for b in d["batches"] for x in b["ideas"] if _made(x, there) and not x.get("removed")),
                   key=lambda y: y["_at"], reverse=True)
     for m in made:
         m.pop("_at", None)
@@ -378,7 +399,47 @@ def _find(d, iid):
     return None
 
 
+_MAKING = threading.Lock()      # ours (v39 fix): one Make this at a time: a second press finds what the first began
+
+
 def make(iid):
+    with _MAKING:
+        return _make(iid)
+
+
+def _again(x):
+    """ours (v39 fix): Make this pressed on an idea that has been made, is being made, or whose copy stopped: its own
+    single post, the same copy followed, or that copy carried on. None: it has never been started."""
+    import new_kit_box as B
+    import single_posts
+    made = x.get("made") if isinstance(x.get("made"), dict) else None
+    tid = made.get("post") if made else None
+    if not isinstance(tid, str):
+        return None
+    there = _post_ids()
+    if there is None:
+        return 409, {"ok": False, "words": W["didnt"]}
+    if tid in there:
+        ok, got = single_posts.open_post(tid)
+        return 200, ({"ok": True, "go": got} if ok else {"ok": False, "words": got})
+    if not B.tray_ok(tid):
+        return None
+    if B.job(tid)["state"] == "working":
+        return 200, {"ok": True, "tray": tid}
+    with B._TRAY:
+        tray = B.tray_load(tid)
+        if tray is None or not isinstance(tray.get("ask"), dict):
+            return None
+        B.job_write(tid, state="working", words=B.OUR_WORDS["starting"], done=0, of=0, name="")
+        try:
+            B._start_job(tid)
+        except OSError:
+            B.job_write(tid, state="stopped", words=B.OUR_WORDS["didnt"])
+            return 200, {"ok": False, "words": W["didnt"]}
+    return 200, {"ok": True, "tray": tid}
+
+
+def _make(iid):
     """Make this: a single post of the idea's kind with its photos already in it (library_page.make), and the idea
     marked made with the post that job is making (its id is the job's tray id: single_posts.finish). A Talking to
     camera idea opens Your library for its video first and stays unmade. (status, answer)."""
@@ -391,6 +452,9 @@ def make(iid):
         return 404, {"ok": False, "words": W["didnt"]}
     if x["kind"] == "talking":
         return 200, {"ok": True, "go": "/library?for=talking"}
+    begun = _again(x)
+    if begun is not None:
+        return begun
     # round 9: the idea's own order, marks and layouts go with it (a carousel or stories idea with no design: laid out
     # by rule, never one flat photo a slide)
     plan = {"order": list(x["photos"])}
@@ -523,7 +587,7 @@ JS = r"""
     if ($('cp2')) wireCopy($('cp2'), $('moreLine'));
     el.querySelectorAll('.dd2').forEach(b => b.onclick = () => { OPEN[b.dataset.t] = !OPEN[b.dataset.t]; draw(); });
     el.querySelectorAll('[data-make]').forEach(b => b.onclick = () => makeIt(b));
-    el.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { b.disabled = true; if (await send({action: 'remove', id: b.dataset.rm})) refresh(true); else b.disabled = false; });
+    el.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { b.disabled = true; const j = await send({action: 'remove', id: b.dataset.rm}); if (j && j.ok) refresh(true); else { b.disabled = false; told(b, j && j.words); } });
     el.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
       try { const r = await fetch('/single-open', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: b.dataset.open})});
             const j = await r.json(); if (j && j.ok && typeof j.url === 'string' && j.url.charAt(0) === '/') location.href = j.url; else b.textContent = (j && j.words) || W.didnt; }
@@ -532,26 +596,36 @@ JS = r"""
   async function send(body){
     if (!live) return null;
     try { const r = await fetch('/single-ideas', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-          const j = await r.json(); return j && j.ok ? j : null; } catch (e) { return null; }
+          const j = await r.json(); return j && typeof j === 'object' ? j : null; } catch (e) { return null; }
   }
+  // ours (v39 fix): why a press didn't work, by the idea it was on
+  function told(b, s){
+    const x = b.closest('li').querySelector('.spx'); let m = x.querySelector('.sidesay');
+    if (!m) { m = document.createElement('small'); m.className = 'sidesay'; m.setAttribute('role', 'status'); x.appendChild(m); }
+    m.textContent = s || W.didnt;
+  }
+  let making = 0;           // a copy being followed: the list isn't drawn again under it
   // Make this: the library's own Make, followed to the new single post's page (as Your library does)
   async function makeIt(b){
     b.disabled = true; const was = b.textContent; b.textContent = W.making;
+    making++;
     const j = await send({action: 'make', id: b.dataset.make});
-    if (!j) { b.disabled = false; b.textContent = was; return; }
+    const stop = s => { making--; b.disabled = false; b.textContent = was; told(b, s); };
+    if (!j || !j.ok) { stop(j && j.words); return; }
     if (j.go) { location.href = j.go; return; }
     const tray = j.tray;
     const tick = async () => {
       let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(tray), {cache: 'no-store'})).json(); } catch (e) {}
       if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
-      if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { b.textContent = s.words || W.didnt; return; }
+      if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { stop(s.words); return; }
       setTimeout(tick, 600);
     };
     setTimeout(tick, 400);
   }
   async function refresh(force){
+    if (making) return;
     try { const r = await fetch('/single-ideas-state', {cache: 'no-store'}); if (!r.ok) return; const j = await r.json();
-          if (force || j.stamp !== S.stamp) { S = j; draw(); } } catch (e) {}
+          if (!making && (force || j.stamp !== S.stamp)) { S = j; draw(); } } catch (e) {}
   }
   line(); draw();
   if (live) setInterval(() => { if (!document.hidden) refresh(false); }, 4000);
@@ -659,13 +733,14 @@ def main():
     a = ap.parse_args()
     if a.cmd == "show":
         d = load()
+        there = _post_ids()
         if not d["batches"]:
             say("No ideas for a single post saved yet.")
             return 0
         for b in d["batches"]:
             say(f"{_day(b['at'])} · {b['asked']}  ({b['id']})")
             for x in b["ideas"]:
-                st = "removed" if x.get("removed") else f"made {_day(x['made'].get('at'))}" if x.get("made") else "not made"
+                st = "removed" if x.get("removed") else f"made {_day(x['made'].get('at'))}" if _made(x, there) else "not made"
                 say(f"  {x['id']}  {KIND_NAMES.get(x['kind'])}: {x['title']}  [{st}]  photos {', '.join(x['photos'][:8])}{'…' if len(x['photos']) > 8 else ''}")
         return 0
     try:

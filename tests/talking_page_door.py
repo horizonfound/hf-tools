@@ -165,9 +165,10 @@ def run_page(t, c, s):
     pill = c.js("(function(){ var b = document.getElementById('back'); return [getComputedStyle(b).display, b.getAttribute('href'), b.textContent]; })()")
     case("her Back to the post kit pill is there, hidden, still pointing at our post kit page for the same shoot (v27)",
          pill == ["none", "/content/" + quote(name) + "/Post%20kit.html", "\u2190 " + s.tp.WORDS["back_kit"]], pill)
-    c.click("nav.crumbs a[href^='/content/']")
+    # her v39 (round 15): the one top bar and the shoot's row under it are the way around; the path is hidden under them
+    c.click("nav.nv-shoot a[href^='/content/']")
     c.wait_for("location.pathname.indexOf('/content/') === 0", 15, tell="location.href")
-    case("the talking page's way back is the path at the top: our post kit page for the same shoot", unquote(c.js("location.pathname")) == "/content/" + name + "/Post kit.html", c.js("location.pathname"))
+    case("the talking page's way back is the shoot's row at the top (v39): our post kit page for the same shoot", unquote(c.js("location.pathname")) == "/content/" + name + "/Post kit.html", c.js("location.pathname"))
     case("no page errors on the way through", not c.page_errors(), c.page_errors()[:3])
     case("nothing asked of the internet", not c.outside_requests(), c.outside_requests()[:3])
 

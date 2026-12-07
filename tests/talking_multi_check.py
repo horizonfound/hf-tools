@@ -226,9 +226,9 @@ def run_requests(s):
     case("every word for several clips is OURS (in OUR_WORDS with its reason), none of them a key of hers, none says \"Claude\"",
          all(k in tp.OUR_WORDS and k not in tp.WORDS and len(tp.OUR_WORDS[k][1]) > 10 and "claude" not in tp.OUR_WORDS[k][0].lower() for k in ours),
          [k for k in ours if k not in tp.OUR_WORDS or k in tp.WORDS])
-    case("her help lines are word for word what they were",
-         tp.WORDS["tl_hint"] == "Drag to scrub · drag a clip's end to cut or bring back talking · a photo's ends only move the photo · spacebar plays · zoom in to see your words"
-         and tp.WORDS["tl_hint_words"].startswith("Drag a clip's end to cut or bring back talking (sound and picture together)")
+    case("her help lines are word for word hers (the two about a clip's end as her v39 has them)",
+         tp.WORDS["tl_hint"] == "Drag to scrub · drag a clip's end to fine-tune the cut, a split second at a time, and everything after it moves along · a photo's ends only move the photo · spacebar plays"
+         and tp.WORDS["tl_hint_words"].startswith("Drag a clip's end to fine-tune the cut (sound and picture together)")
          and tp.WORDS["delete_clip"] == "🗑 Delete clip" and tp.WORDS["delete_title"] == "Delete the clip you picked (or press Delete)"
          and tp.WORDS["cut_clip"] == "Cut. Undo brings it back, or find it crossed out in your script.")
     pw = tp.page_words()
@@ -248,7 +248,7 @@ def run_requests(s):
     page = raw.decode("utf-8")
     import html as _html
     case("the page carries our line under her help line, in an element of its own; hers is still first and whole",
-         code == 200 and ("<div class='tl-hint' id='tlHint'>" + _html.escape(pw["tl_hint"]) + "</div><div class='tl-hint more' id='tlMulti' aria-live='polite'>"
+         code == 200 and ("<div class='tl-hint' id='tlHint'>" + _html.escape(pw["tl_hint"]) + "</div><div class='tl-tip' id='tlTip' hidden></div><div class='tl-hint more' id='tlMulti' aria-live='polite'>"
                           + _html.escape(pw["multi_hint"]) + "</div>") in page, code)
 
     # the page is TOLD whether it is a PC (Ctrl-click adds there, Command-click on a Mac): the fact the server sends
@@ -800,10 +800,51 @@ def check_lines():
     v34_lines = ["function spotName(s){ return s === 'full' ? W.spot_full : s === 'pip' ? W.spot_pip : s === 'center' ? W.spot_center : s === 'corner' ? W.spot_corner : ''; }",
                  "    if (d.cedge === 'b') { for (j = p.words[n - 1] + 1; j < words.length && cs.has(j) && words[j].start <= p.to + extra; j++) take(j); }",
                  "    else { var back = []; for (j = p.words[0] - 1; j >= 0 && cs.has(j) && words[j].end >= p.from - extra; j--) back.unshift(j); back.forEach(take); }"]
-    named = CHANGED_LINES + MENU_LINES + zoom_set_lines + capcut_lines + v34_lines
+    # Dec 3, Nicole's v39: a clip's end goes by time (her fine-tune mock-up): the lines that went with the word edges.
+    v39_lines = [
+        "  - a clip's end dragged in cuts to the nearest word edge; dragged out it brings back the cut words touching the",
+        "    clip whose time falls within the dragged distance x the clip's speed. A photo block's end goes to the nearest",
+        "    KEPT word by the reel's time; it only ever changes which words the photo covers;",
+        '  if (d.cedge) {                                   // the talking: picture and sound together',
+        '    var p = pieceOf(d.w0); box = document.querySelector(\'#tlClips .tl-clip[data-w="\' + d.w0 + \'"]\');',
+        '    if (p && box) {',
+        "      if (d.cedge === 'a') { box.style.left = X(R) + 'px'; box.style.width = Math.max(4, (p.at + p.dur - R) * PPS) + 'px'; }",
+        "      else box.style.width = Math.max(4, (R - p.at) * PPS) + 'px';",
+        '    }',
+        '  }',
+        '  if (cancel === true) { renderTimeline(); return; }',
+        '  if (d.cedge) { trimClip(d, R); return; }',
+        "// The sound and the picture are one (Nicole, Nov 11). A clip's end dragged in cuts those words (both); dragged",
+        '// out it brings back the cut words next to it. Always to the nearest word.',
+        'function trimClip(d, R){',
+        '  if (!d.moved || !p) { renderTimeline(); return; }',
+        '  var words = T.REC.words || [], cs = T.cutSet(), end = p.at + p.dur, n = p.words.length, said = [], list = [], j, k;',
+        "  var rs = function(i){ return p.at + (Math.max(words[i].start, p.from) - p.from) / p.speed; };      // a word's start on the reel",
+        '  var take = function(i){ list.push(i); said.push(words[i].w); };',
+        "  if (d.cedge === 'b' && R < end) {                // in from the end: the words after the nearest gap",
+        '    k = n;',
+        '    for (j = 0; j < n; j++) if (Math.abs(rs(p.words[j]) - R) < Math.abs((k < n ? rs(p.words[k]) : end) - R)) k = j;',
+        '    p.words.slice(k).forEach(take);',
+        "  } else if (d.cedge === 'a' && R > p.at) {        // in from the start: the words before the nearest gap",
+        '    var bnd = function(q){ return q === 0 ? p.at : q < n ? rs(p.words[q]) : end; };',
+        '    k = 0;',
+        '    for (j = 1; j <= n; j++) if (Math.abs(bnd(j) - R) < Math.abs(bnd(k) - R)) k = j;',
+        '    p.words.slice(0, k).forEach(take);',
+        '  } else {                                         // out: the cut words right beside it',
+        "    var extra = (d.cedge === 'b' ? R - end : p.at - R) * p.speed;",
+        '    if (!list.length) { T.toast(W.nothing_back); renderTimeline(); return; }',
+        '    saveCut(list, false).then(function(ok){ if (ok !== true) renderTimeline(); });',
+        "    T.toast(T.fill(W.brought_back, {words: said.join(' ')}));",
+        '    return;',
+        '  }',
+        '  if (!list.length) { renderTimeline(); return; }',
+        '  saveCut(list, true).then(function(ok){ if (ok !== true) renderTimeline(); });',
+        "  T.toast(T.fill(W.cut_said, {words: said.join(' ')}));",
+    ]
+    named = CHANGED_LINES + MENU_LINES + zoom_set_lines + capcut_lines + v34_lines + v39_lines
     case("every line of the timeline's script as it was before several clips (%d lines) is still there, in order, but for the %d lines named in this test "
          "(%d changed for several clips, %d for the two small menus that took the chips' place, 1 for a zoom's amount and pace, 4 for Open CapCut, "
-         "3 for the circle's name and a tight reel's clip end)" % (len(old), len(named), len(CHANGED_LINES), len(MENU_LINES)),
+         "3 for the circle's name and a tight reel's clip end, %d for a clip's end by time, her v39)" % (len(old), len(named), len(CHANGED_LINES), len(MENU_LINES), len(v39_lines)),
          sorted(missing) == sorted(named), [x for x in missing if x not in named][:4] or [x for x in named if x not in missing][:4])
     src = "\n".join(new)
 

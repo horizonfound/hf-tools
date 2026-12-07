@@ -58,7 +58,9 @@ A, B = v28.A, v28.B
 # (also_h: gone in her v30. s3_p, s3_create and s3_see: her v34, Nov 30, changed the line under the heading to
 # "Turn your shoot into reels, carousels, and stories." and took the button under the tiles away, so those three are
 # no longer compared with her v29 page; V34_LINE and V34_GONE hold what her v34 says instead.)
-LAYOUT_KEYS = ("s3_n", "s4_n", "s4_p", "s4_go", "s1_n", "s1_p", "s2_n", "s2_p")
+# (s4_n, s4_p and s4_go: her v39, Dec 7, calls the posting queue's card Your grid; V39_GRID holds what it says.)
+V39_GRID = ["Your grid", "A quick look at your feed, and what's coming next.", "See your grid →"]
+LAYOUT_KEYS = ("s3_n", "s1_n", "s1_p", "s2_n", "s2_p")
 V34_LINE = "Turn your shoot into reels, carousels, and stories."
 V34_TILES = ["Post kits", "Reels", "Carousels", "Stories"]   # v36 section 16 (Nicole, Dec 1): Post kits first
 V34_GONE = ("See all my post kits", "Create your post kits", "captions.")
@@ -79,6 +81,10 @@ HERS_NOT_OURS = {
     "▶ Watch": "her v30 reads Watch",
     # her v34 (Nov 30): Captions is off the home page, and the button under the tiles went (the Post kits tile does its job)
     "Turn your shoot into reels, carousels, stories, and captions.": "her v34 reads: Turn your shoot into reels, carousels, and stories.",
+    # her v39 (Dec 7, one set of dates): the posting queue's card is Your grid
+    "My posting queue": "her v39 reads Your grid",
+    "Your posts ready to go, and how your grid will look.": "her v39 reads: A quick look at your feed, and what's coming next.",
+    "Open my posting queue →": "her v39 reads See your grid",
     "Create your post kits →": "gone in her v34 (the Post kits tile opens the post kits screen)",
 }
 
@@ -139,12 +145,12 @@ def check_layout(w, home):
     cards = page.split("id='s3'", 1)[1].split("id='pcal'", 1)[0]     # v38: the calendar bar follows the cards (the recap card is off home)
     case("no list of post kits on the home page: the other kit's name is on no card, and nothing links to a post kit",
          "Hannah" not in part(page, "id='s3'", "id='s4'") and "/content/" not in cards and "Post kit.html" not in cards and "Newest:" not in cards
-         and sorted(set(re.findall(r"href='([^']*)'", cards))) == ["/backups", "/make-posts", "/posting.html"], re.findall(r"href='([^']*)'", cards))
+         and sorted(set(re.findall(r"href='([^']*)'", cards))) == ["/backups", "/calendar?view=grid", "/make-posts"], re.findall(r"href='([^']*)'", cards))
     post = part(page, "<a class='pq' id='s4'", "</a>")
-    case("My posting queue, with her words, its box, its label and the little row of their grid",
-         flat("<" + post)[:2] == ["My posting queue", "Your posts ready to go, and how your grid will look."]
-         and "Open my posting queue →" in flat("<" + post) and flat("<" + post)[-1] == "Your grid, newest first"
-         and "data-item='posting' href='/posting.html'" in post and "id='n4'" in post, flat("<" + post))
+    case("Your grid (v39: the posting queue's card), with her words, its box, its label and the little row of their grid",
+         flat("<" + post)[:2] == V39_GRID[:2]
+         and V39_GRID[2] in flat("<" + post) and flat("<" + post)[-1] == "Your grid, newest first"
+         and "data-item='posting' href='/calendar?view=grid'" in post and "id='n4'" in post, flat("<" + post))
     also = part(page, "<div class='also'>", "</button></div>")
     words = flat(also)
     case("Back up a card and My editing queue with their same words and boxes (no heading over them: hers hides it)",
@@ -166,7 +172,7 @@ def check_layout(w, home):
          and "https://" not in page and "http://" not in page)
     case("her accent words are in the page's own font, her one accent colour, not italic", "h1.big em{font:inherit;font-style:normal;color:var(--accent)}" in page)
     case("now_boxes still gives the boxes in the order backup, editing queue, (none for posts since v30), posting queue",
-         [v28.box_words(page, n)[0][:6] for n in (1, 2, 4)] == ["A card", "2 shoo", "Today:"] and "id='n3'" not in page, [v28.box_words(page, n) for n in (1, 2, 4)])
+         [v28.box_words(page, n)[0][:6] for n in (1, 2, 4)] == ["A card", "2 shoo", "Next u"] and "id='n3'" not in page, [v28.box_words(page, n) for n in (1, 2, 4)])
     # no post kits
     with Kits(w):
         f0 = home.facts()
@@ -259,7 +265,7 @@ def check_browser(c, w):
     case("v38: Back up a card and My editing queue stacked on the left, My posting queue on the right (back up, edit, then post)",
          m["s4"]["t"] == m["s1"]["t"] and m["s4"]["l"] >= m["s1"]["l"] + m["s1"]["w"] and m["s2"]["t"] >= m["s1"]["t"] + m["s1"]["h"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1, (m["s4"], m["s1"], m["s2"]))
     sizes = c.js("['#s3 h1', '#s4 .n', '#s1 .n', '#s2 .n'].map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))")
-    case("the titles step down in size: Turn your shoots into posts, the posting queue, the two stacked cards", sizes[0] > sizes[1] > sizes[2] == sizes[3], sizes)
+    case("the titles: Turn your shoots into posts the biggest, the three cards the same size (v39)", sizes[0] > sizes[1] == sizes[2] == sizes[3], sizes)
     st = c.js("(() => { const b = getComputedStyle(document.querySelector('#kitsTile b')); const e = getComputedStyle(document.querySelector('#s3 h1 em')); return {fg: b.color, text: document.getElementById('kitsTile').textContent, btn: document.querySelectorAll('#kitsBtn, .go-row').length, font: e.fontFamily, style: e.fontStyle, color: e.color, k: document.querySelectorAll('.k').length}; })()")
     case("the fourth tile reads Post kits in white, and there is no button under the tiles (her v34)", st["text"] == "Post kits" and st["fg"] == "rgb(255, 255, 255)" and st["btn"] == 0, st)
     case("the accent words are in Helvetica (her v30), not italic, in her one accent; no numbers on the cards",
@@ -279,9 +285,9 @@ def check_browser(c, w):
     case("the Post kits tile opens the post kits screen (no 'which shoot?' box), and the press is recorded as posts", c.js("location.pathname") == "/make-posts" and clicks(w)[before:] == ["posts"], clicks(w)[before:])
     home_page()
     c.click("#s4")
-    c.wait_for("location.pathname === '/posting.html'", 15)
+    c.wait_for("location.pathname === '/calendar'", 15)
     chrome_drive.wait_until(lambda: clicks(w)[before:] == ["posts", "posting"], 10, what="the press recorded")
-    case("My posting queue opens the posting queue, recorded as posting", clicks(w)[before:] == ["posts", "posting"], clicks(w)[before:])
+    case("Your grid opens the calendar on its grid (v39), recorded as posting", c.js("location.search") == "?view=grid" and clicks(w)[before:] == ["posts", "posting"], clicks(w)[before:])
     home_page()
     # (the card itself opens the Back up a card box since her v31: tests/backup_popup_check.py presses it, on pretend
     # drives. Here only its link to the list, so this test never looks at the drives that are really plugged in.)

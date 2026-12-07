@@ -315,7 +315,8 @@ def main():
         for path in ("/home", "/posting.html"):
             code, body, _ = get(f"http://127.0.0.1:{pport}{path}")
             case("posting server: %s asks for no outside address, takes the shared look, no serif" % path,
-                 code == 200 and b"googleapis" not in body and b"<link" not in body and ("<style>" + look.head_css()).encode() in body
+                 code == 200 and b"googleapis" not in body and b"<link" not in body
+                 and ("<style>" + (look.head_css() if path == "/home" else look.font_css())).encode() in body       # v39: the posting page's address is her calendar's grid, on the same font
                  and not SERIF.search(sans_only(body.decode("utf-8"))), (code, SERIF.findall(sans_only(body.decode("utf-8", "replace")))[:3]))
     finally:
         for p in procs:

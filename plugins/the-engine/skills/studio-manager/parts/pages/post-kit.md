@@ -4,9 +4,9 @@ Look-up for `parts/post-kit.md`. Read this only when they ask what something on 
 
 ## The post kit page
 
-The page is Nicole's post kit. At the very top of every page but home, one bar: **THE ASSISTANT** by Horizon Found, **Home · Post kits · Single posts · Calendar · Grid · Library** (the page they are on underlined in coral; every page of a shoot underlines Post kits), and today's date. Inside a shoot (its ideas page, reel pages, carousel and stories designer; not the post kit page) a second row: the shoot's small cover and name, then **Post kit · Ideas · Reels · Carousel · Stories**. There are no Back pills. When they ask how to get back, say the bar: "Press Home at the top of the page", "Press Post kit in the row with Beach's name".
+At the very top of every page but home, one bar: **THE ASSISTANT** by Horizon Found, **Home · Post kits · Single posts · Calendar · Grid · Library** (the page they are on underlined in coral; every page of a shoot underlines Post kits), and today's date. Inside a shoot (its ideas page, reel pages, carousel and stories designer; not the post kit page) a second row: the shoot's small cover and name, then **Post kit · Ideas · Reels · Carousel · Stories**. There are no Back pills. When they ask how to get back, say the bar: "Press Home at the top of the page", "Press Post kit in the row with Beach's name".
 
-Under the path: **Open the kit folder**, **Open the Photos folder** and **My posting calendar →**. Then three cards.
+Under its name: **Open the kit folder**, **Open the Photos folder** and **My posting calendar →**. Then three cards.
 
 The **Reels** and **Carousel** cards each have two numbered steps.
 
@@ -16,7 +16,7 @@ The **Reels** and **Carousel** cards each have two numbered steps.
 
 **A shoot with more than one reel:** the Reels card shows a preview of each reel by name with "In CapCut: <its project>" or "Not made yet", and step 2 lists each reel as the calendar says it, each with its own **Put it on my calendar** (`parts/pages/posting-queue.md`).
 
-**Stories** shows the saved stories; the card ("Make my stories →", "Open my stories →") opens the stories designer; it has no queue step.
+**Stories** shows the saved stories; the card ("Make my stories →", "Open my stories →") opens the stories designer; it has no calendar step.
 
 **Ideas for this shoot** sit at the bottom (`parts/pages/ideas.md`), with **See all <N> ideas, big →**. While the Assistant looks, a bar under the header: "Looking through your 67 photos for ideas…"; then "✓ 8 ideas for Naya are ready", **See them big →** or "scroll down to the list".
 
@@ -24,6 +24,6 @@ Under the cards, when there are any, one quiet line: the single photos (Open the
 
 ## The post kits page
 
-Top to bottom: "Your post kits", Nicole's one line with a **What's a post kit?** link, ONE orange **+ New post kit** button, a search box and "4 post kits, newest first"; **Your library** and **Single posts** as two matching cream cards (up to three small previews each, or one small + spot when there is nothing in it; **Open my library**, **+ New single post**; Your library is not a post kit); then the post kits, five across. A click anywhere on a card opens that kit. Each card shows what was made from it, counted the way the recap counts, each reel once however many times Make was pressed ("3 reels", "1 talking reel", "2 carousels", "5 stories", or "Nothing made yet"). A kit with fewer than three photos shows one photo filling its card. At the bottom, "See archived (2)". The how-to (a paragraph, two steps, **+ Make my first post kit**) shows only to someone with no post kit at all. Past 40 post kits the newest 40 show, with a button for the rest.
+Top to bottom: "Your post kits", one line with a **What's a post kit?** link, ONE orange **+ New post kit** button, a search box and "4 post kits, newest first"; **Your library** and **Single posts** as two matching cream cards (up to three small previews each, or one small + spot when there is nothing in it; **Open my library**, **+ New single post**; Your library is not a post kit); then the post kits, five across. A click anywhere on a card opens that kit. Each card shows what was made from it, counted the way the recap counts, each reel once however many times Make was pressed ("3 reels", "1 talking reel", "2 carousels", "5 stories", or "Nothing made yet"). A kit with fewer than three photos shows one photo filling its card. At the bottom, "See archived (2)". The how-to (a paragraph, two steps, **+ Make my first post kit**) shows only to someone with no post kit at all. Past 40 post kits the newest 40 show, with a button for the rest.
 
 **+ New post kit** opens the one box that adds photos like Lightroom (**Choose photos**, **Choose a folder**, a name, **Make my post kit**; `parts/new-kit-box.md`), then asks about ideas while the photos come in.

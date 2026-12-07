@@ -361,7 +361,8 @@ def capcut_beats(beat_file):
         j = json.loads(open(beat_file, encoding="utf-8").read())
         times = [t / 1000.0 for t in j["time"]]
         pos = [int(v) for v in j.get("value") or []]
-        if len(times) < 8 or len(pos) != len(times) or min(pos) < 1:
+        # ours (v39 fix): a timing they picked (it has a bpm) may have few beats: a slow count on a short, trimmed song
+        if len(times) < (4 if j.get("bpm") else 8) or len(pos) != len(times) or min(pos) < 1:
             return None
         return times, pos, (float(j["bpm"]), float(j.get("one") or 0)) if j.get("bpm") else None
     except (OSError, ValueError, KeyError, TypeError):

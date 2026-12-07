@@ -138,7 +138,8 @@ def say_of(page):
 
 
 def crumbs_of(page):
-    m = re.search(r"<nav[^>]*>(.*?)</nav>", page, flags=re.S)
+    # her v39 (round 15): the one top bar is the page's first <nav>; the path is still in the page, under it, not shown
+    m = re.search(r"<nav[^>]*class=['\"][^'\"]*crumbs[^>]*>(.*?)</nav>", page, flags=re.S)
     return re.sub(r"<[^>]+>", "|", m.group(1)) if m else ""
 
 

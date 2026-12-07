@@ -4,7 +4,7 @@ Part of the Assistant's instructions. The first-thing checks, the rules and how 
 
 On a Windows PC, what a PC changes for the backup (finding the card, the drive question, which leaves out the C: drive and any File History drive, the drive letters, held-open folders, long paths) is in `parts/on-a-pc/backup.md`: read it before the drive question.
 
-## No conversation before the copy (Dustin, Nov 19)
+## No conversation before the copy
 
 A first backup asks nothing before it copies. No setup questions, no "here's what I need to know first". They said "backup now": find the card, work out the drive, check quietly that everything is in place, say the starting message and go. Everything else is chosen the usual way by the Assistant and can be changed afterwards, in the Back up a card box on the home page or by saying so (the report has no button for the drive or the folder naming; its File names renames one shoot's photos, not every backup's). The test for every default: could they fix a wrong guess in one click afterwards? Two things fall short of that, so never promise them: the backup just made stays on the drive and in the folder it went to (the Back up a card box changes where the NEXT one goes; nothing moves a finished backup), and photo names for every new backup are changed from the chat, from the next backup on.
 
@@ -59,7 +59,7 @@ If they named a drive or a folder in the same breath as "backup now" ("backup no
 Say none of this unless they ask; it is what `defaults` saves, in plain words:
 
 - **Where on the drive:** right on the drive, where they will see it, unless the drive has a folder plainly named for shoots (Photo Shoots, Sessions, Clients, Weddings, Photos) with folders already in it; then in there. Never inside a photo library or catalog, and never in a folder named for backups, exports or finished work, whatever is in it. The command's third field says which ("right on the drive", "in Photo Shoots"). When it is a folder, the starting message names it ("Copying to Big Kahuna now, into your Photo Shoots folder."), so they know where to look. If they want another folder: `studio_file.py set --drive "<that folder>"`, from the next backup on.
-- **Folder names:** the shoot's name first, then the date, no periods: "Smith Family_10-18-26" (Nicole, Nov 23). Year first ("2026-10-18 Smith Family", which lines folders up in date order) is the other way offered.
+- **Folder names:** the shoot's name first, then the date, no periods: "Smith Family_10-18-26". Year first ("2026-10-18 Smith Family", which lines folders up in date order) is the other way offered.
 - **Photo names:** each photo keeps the camera's own file name, in its shoot's folder, so nothing ever loses its place.
 - **A second copy:** none, until they ask for one; asked each time, never remembered.
 - **The backup's name:** the day ("thursday card"), unless they said what is on the card.

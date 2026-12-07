@@ -17,8 +17,12 @@ How it shows (Nicole):
     ("I want to update my answers"): open the questions page in the pane (`url`).
   * No skipping a question, no tap buttons, no limits. Their words, as they say them.
 
-Kept in <STUDIO_HOME>/about-you.json: {"v": 1, "answers": {id: words}, "later": bool, "done_at": iso or null, "updated"}.
-The page routes (the page server hands them here): GET /about-you, POST /about-you-save {id, text},
+Kept in <STUDIO_HOME>/about-you.json: {"v": 1, "answers": {id: words}, "later": bool, "done_at": iso or null, "updated",
+"earlier"?: {id: [{"words", "at"}]}}. ours (v39 fix): their words are never lost: every change is read, made and saved under
+about-you.lock, the version before is about-you.prev.json, a damaged file is kept beside it, and a file that can't be
+read right now stops the save (ideas.py's own reading and writing). "earlier" holds an answer that was replaced from
+another window, or mostly cleared: nothing shows it.
+The page routes (the page server hands them here): GET /about-you, POST /about-you-save {id, text[, was, page, n]},
 POST /about-you-later {}, POST /about-you-done {}.
 """
 import html
@@ -32,8 +36,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 FILE = "about-you.json"
-MAX_WORDS_CHARS = 20000
-POST_CAP = 64 * 1024
+MAX_WORDS_CHARS = 200000       # ours (v39 fix): "for as long as you like": a long dictation never meets it
+POST_CAP = 1024 * 1024
+EARLIER_MOST = 30             # ours (v39 fix): per question, the replaced answers kept beside the one in use
 
 PARTS = ("Your photography", "Your business", "Before we finish")
 
@@ -126,24 +131,78 @@ def _path():
     return HOME / FILE
 
 
+def _empty():
+    return {"v": 1, "answers": {}, "later": False, "done_at": None}
+
+
 def load():
+    """Their answers. None yet: empty. There but not readable this moment: ideas.Unreadable, never taken for empty."""
+    import ideas                         # ours (v39 fix): a record is read and kept as ideas.py's are
+    d = ideas._read(_path(), _empty())
+    if "answers" in d and not isinstance(d["answers"], dict):
+        raise ideas.Unreadable(FILE)
+    a, was = d.get("answers") or {}, d.get("earlier")
+    out = {"v": 1, "answers": {k: v for k, v in a.items() if isinstance(v, str)},
+           "later": bool(d.get("later")), "done_at": d.get("done_at") if isinstance(d.get("done_at"), str) else None,
+           "updated": d.get("updated")}
+    if isinstance(was, dict) and was:
+        out["earlier"] = was
+    return out
+
+
+def _load_or_none():
+    """ours (v39 fix): for a page that only shows something: None when the answers can't be read right now."""
     try:
-        d = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
-    a = d.get("answers") if isinstance(d.get("answers"), dict) else {}
-    return {"v": 1, "answers": {k: v for k, v in a.items() if k in IDS and isinstance(v, str)},
-            "later": bool(d.get("later")), "done_at": d.get("done_at") if isinstance(d.get("done_at"), str) else None,
-            "updated": d.get("updated")}
+        return load()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def lock():
+    import arrange
+    return arrange.locked(HOME / "about-you.lock")
 
 
 def save(d):
-    import arrange
+    import ideas
     d["updated"] = datetime.now().isoformat(timespec="seconds")
-    HOME.mkdir(parents=True, exist_ok=True)
-    arrange.write_whole(_path(), d)
+    ideas._write(_path(), d)
+
+
+def _keep_earlier(d, qid, text, was):
+    """ours (v39 fix): the answer about to be replaced is kept when these words came from a page that had not seen it
+    (two windows), or when most of it is gone."""
+    old = d["answers"].get(qid, "").strip()
+    unseen = was is not None and was.strip() != old
+    if not old or old in text or not (unseen or len(text) * 2 < len(old)):
+        return
+    _aside(d, qid, old)
+
+
+def _aside(d, qid, old):
+    """Keep these words of theirs beside the answer, once."""
+    here = d.setdefault("earlier", {}).get(qid)
+    here = [x for x in here if isinstance(x, dict)] if isinstance(here, list) else []
+    if not any(x.get("words") == old for x in here):
+        here.append({"words": old, "at": datetime.now().isoformat(timespec="seconds")})
+    d["earlier"][qid] = here[-EARLIER_MOST:]
+
+
+_SEEN = {}          # ours (v39 fix): (page, question) -> the newest save taken from it, so a slower, older one can't land last
+
+
+def set_answer(d, qid, text, was=None, page=None, n=0):
+    """Put one answer into d. False when this page has sent a newer one already (nothing to do)."""
+    if page is not None:
+        if n < _SEEN.get((page, qid), -1):
+            return False
+        if len(_SEEN) > 500:
+            _SEEN.clear()
+        _SEEN[(page, qid)] = n
+    text = text.strip()
+    _keep_earlier(d, qid, text, was)
+    d["answers"][qid] = text
+    return True
 
 
 def answered(d=None):
@@ -188,17 +247,20 @@ HOME_JS = r"""
 (function(){
   var pop = document.getElementById('ayPop'); if (!pop) return;
   var shown = false;
-  function open(){ pop.hidden = false; shown = true; var g = document.getElementById('ayGo'); if (g) g.focus(); }
+  // ours (v39 fix): home doesn't reload itself under it; Escape, or a save that fails, closes it for this visit
+  function shut(){ pop.hidden = true; window.AY_HOLD = false; }
+  function open(){ pop.hidden = false; shown = true; window.AY_HOLD = true; var g = document.getElementById('ayGo'); if (g) g.focus(); }
   // the first click anywhere on home opens it (never on load: Nicole, "this can't be the first thing people see")
   document.addEventListener('click', function(ev){
     if (shown || pop.contains(ev.target)) return;
     ev.preventDefault(); ev.stopImmediatePropagation(); open();
   }, true);
+  document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape' && !pop.hidden) shut(); });
   document.getElementById('ayLt').addEventListener('click', function(){
     var b = this; b.disabled = true;
     fetch('/about-you-later', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
-      .then(function(r){ return r.json(); }).then(function(j){ if (j && j.ok) location.reload(); else b.disabled = false; })
-      .catch(function(){ b.disabled = false; });
+      .then(function(r){ return r.json(); }).then(function(j){ if (j && j.ok) location.reload(); else shut(); })
+      .catch(shut);
   });
 })();
 """
@@ -206,8 +268,8 @@ HOME_JS = r"""
 
 def home_card(d=None):
     """The white card under Your posting calendar, while it's put off or unfinished; '' otherwise."""
-    d = d or load()
-    if status(d) != "later":
+    d = d or _load_or_none()
+    if d is None or status(d) != "later":
         return ""
     n, of = answered(d), len(IDS)
     count = WORDS["card_n"].format(n=n, of=of) if n else WORDS["card_0"].format(of=of)
@@ -219,8 +281,10 @@ def home_card(d=None):
 
 def home_popup(d=None):
     """The pop-up the first click on home opens, only before they've ever answered or put it off; '' otherwise."""
-    d = d or load()
-    if status(d) != "new":
+    d = d or _load_or_none()
+    # ours (v39 fix): the tests' switch for pop-ups also keeps this one out from under a test's first press on home
+    import ideas
+    if d is None or status(d) != "new" or ideas.popup_off_for_tests():
         return ""
     w = WORDS
     return (f"<div id='ayPop' hidden role='dialog' aria-modal='true' aria-labelledby='ayH'><div class='ayb'>"
@@ -275,9 +339,31 @@ PAGE_JS = r"""
   function show(id){ document.querySelectorAll('.screen').forEach(function(s){ s.classList.toggle('on', s.id === id); }); scrollTo(0, 0); }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function post(path, body){
-    return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    var t = JSON.stringify(body);
+    return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: t, keepalive: t.length < 15000})   // it outlives the page (a browser holds 64 KB for that)
       .then(function(r){ return r.json(); }).then(function(j){ return !!(j && j.ok); }).catch(function(){ return false; });
   }
+  // ours (v39 fix): their words are saved as they talk or type (a second after they stop) and as they leave the page,
+  // one question at a time, in order. An emptied box is not saved by itself. The box they left half said opens again.
+  var PAGE = String(Math.random()).slice(2), N = 0, line = Promise.resolve(true), box = null, timer = null;
+  function same(id, v){ return v === (A[id] || '').trim(); }
+  function send(id, v){ return post('/about-you-save', {id: id, text: v, was: A[id] || '', page: PAGE, n: ++N}).then(function(good){ if (good) A[id] = v; return good; }); }
+  function store(id, v){ line = line.then(function(){ return same(id, v) ? true : send(id, v); }); return line; }
+  function oops(bad){ var m = $('#ayErr'); if (m) { m.textContent = W.didnt; m.hidden = !bad; } }
+  function auto(){
+    clearTimeout(timer);
+    if (!box) return; var b = box, v = b.t.value.trim();
+    if (v && !same(b.id, v)) store(b.id, v).then(function(good){ if (box === b) oops(!good); });
+  }
+  function leaving(){
+    if (!box || !box.typed) return; var v = box.t.value.trim();
+    clearTimeout(timer);
+    try { sessionStorage.setItem('ayBox', JSON.stringify({id: box.id, v: v, was: (A[box.id] || '').trim()})); } catch (e) {}
+    if (v && !same(box.id, v)) send(box.id, v);
+  }
+  addEventListener('pagehide', leaving);
+  document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'hidden') leaving(); });
+  function settled(){ box = null; clearTimeout(timer); try { sessionStorage.removeItem('ayBox'); } catch (e) {} }
   function draw(){
     var x = Q[i], inPart = Q.filter(function(y){ return y.part === x.part; }), pos = inPart.indexOf(x);
     var bars = D.parts.map(function(_, k){ return '<i class="' + (k < x.part ? 'done' : k === x.part ? 'now' : '') + '" style="--p:' + ((pos + 1) / inPart.length * 100) + '%"></i>'; }).join('');
@@ -291,13 +377,11 @@ PAGE_JS = r"""
       + '<p class="small">' + W.stop + '</p>';
     var t = $('#ayT'), nx = $('#ayNext');
     function ok(){ nx.disabled = !t.value.trim(); }
-    ok(); t.oninput = ok; t.focus();
+    var me = box = {id: x.id, t: t, typed: false};
+    ok(); t.oninput = function(){ me.typed = true; ok(); clearTimeout(timer); timer = setTimeout(auto, 1000); }; t.focus();
     function keep(then){
-      var v = t.value.trim();
-      if (v === (A[x.id] || '').trim()) return then();
-      post('/about-you-save', {id: x.id, text: v}).then(function(good){
-        if (good) { A[x.id] = v; then(); } else { var m = $('#ayErr'); m.textContent = W.didnt; m.hidden = false; }
-      });
+      var v = t.value.trim(); clearTimeout(timer);
+      store(x.id, v).then(function(good){ if (box !== me) return; if (good) { settled(); then(); } else oops(true); });
     }
     nx.onclick = function(){ if (!t.value.trim()) return; keep(function(){ if (editing) { editing = false; told(); return; } i++; if (i >= Q.length) { i = Q.length - 1; told(); } else draw(); }); };
     var b = $('#ayBack'); if (b) b.onclick = function(){ keep(function(){ i--; draw(); }); };
@@ -311,8 +395,20 @@ PAGE_JS = r"""
     $('#aySecs').querySelectorAll('[data-q]').forEach(function(b){ b.onclick = function(){ i = +b.dataset.q; editing = true; draw(); }; });
     show('ayTold');
   }
-  $('#ayYes').onclick = function(){ var b = this; b.disabled = true;
-    post('/about-you-done', {}).then(function(good){ if (good) location.href = '/home'; else b.disabled = false; }); };
+  $('#ayYes').onclick = function(){ var b = this; b.disabled = true; $('#ayErr2').hidden = true;
+    post('/about-you-done', {}).then(function(good){ if (good) location.href = '/home'; else { b.disabled = false; $('#ayErr2').hidden = false; } }); };
+  var left = null; try { left = JSON.parse(sessionStorage.getItem('ayBox') || 'null'); } catch (e) {}
+  if (left && typeof left.v === 'string') {
+    var at = Q.map(function(x){ return x.id; }).indexOf(left.id);
+    settled();
+    if (at >= 0) { if (!D.told) i = at; var had = (A[left.id] || '').trim(); if (left.v && !same(left.id, left.v)) {
+      // ours (v39 fix): an answer given somewhere else meanwhile (neither the one this page knew nor the start of these words) stays:
+      // the half-said words are kept beside it
+      if (had !== left.was && left.v.indexOf(had) < 0) post('/about-you-save', {id: left.id, text: left.v, aside: true}); else {
+      line = send(left.id, left.v).then(function(good){ if (!good) { A[left.id] = had; oops(true); } return good; });
+      A[left.id] = left.v; }
+    } }
+  }
   if (D.told) told(); else draw();
 })();
 """
@@ -340,7 +436,8 @@ def page_html():
             "<section class='screen' id='ayQ'></section>"
             f"<section class='screen' id='ayTold'><p class='where' style='margin-top:18px'>{e(w['told_tag'])}</p><h1>{w['told_h']}</h1>"
             f"<p class='lede'>{e(w['told_lede'])}</p><div id='aySecs'></div>"
-            f"<div class='nav'><span class='sp'></span><button type='button' class='btn' id='ayYes'>{e(w['yes'])}</button></div></section>"
+            f"<div class='nav'><span class='sp'></span><button type='button' class='btn' id='ayYes'>{e(w['yes'])}</button></div>"
+            f"<p class='err' id='ayErr2' hidden>{e(w['didnt'])}</p></section>"
             f"</div><script type='application/json' id='ay-data'>{js_data}</script><script>{PAGE_JS}</script></body></html>")
 
 
@@ -395,27 +492,38 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
         if not isinstance(body, dict):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-        d = load()
         if path == "/about-you-save":
-            qid, text = body.get("id"), body.get("text")
-            if set(body) - {"id", "text"} or qid not in IDS or not isinstance(text, str) or len(text) > MAX_WORDS_CHARS:
+            qid, text, was, page, k = body.get("id"), body.get("text"), body.get("was"), body.get("page"), body.get("n", 0)
+            aside = body.get("aside", False)         # ours (v39 fix): words left half said, when a newer answer is there: kept beside it
+            if (set(body) - {"id", "text", "was", "page", "n", "aside"} or not isinstance(aside, bool) or qid not in IDS or not isinstance(text, str) or len(text) > MAX_WORDS_CHARS
+                    or not (was is None or isinstance(was, str)) or not (page is None or (isinstance(page, str) and len(page) <= 40))
+                    or type(k) is not int):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            d["answers"][qid] = text.strip()
-        elif path == "/about-you-later":
+        elif path in ("/about-you-later", "/about-you-done"):
             if body:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            d["later"] = True
-        elif path == "/about-you-done":
-            if body:
-                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            if answered(d) < len(IDS):
-                return _send(handler, {"ok": False, "words": WORDS["didnt"]}, 409)
-            d["done_at"] = datetime.now().isoformat(timespec="seconds")
         else:
             return _send(handler, {"ok": False}, 404)
-        save(d)
+        with lock():                     # ours (v39 fix): read, changed and saved in one go
+            d = load()
+            if path == "/about-you-save" and aside:
+                had = json.dumps(d.get("earlier"))
+                if text.strip() and text.strip() not in d["answers"].get(qid, ""):
+                    _aside(d, qid, text.strip())
+                if json.dumps(d.get("earlier")) == had:
+                    return _send(handler, {"ok": True, "status": status(d), "answered": answered(d)})
+            elif path == "/about-you-save":
+                if not set_answer(d, qid, text, was, page, k):
+                    return _send(handler, {"ok": True, "status": status(d), "answered": answered(d)})
+            elif path == "/about-you-later":
+                d["later"] = True
+            else:
+                if answered(d) < len(IDS):
+                    return _send(handler, {"ok": False, "words": WORDS["didnt"]}, 409)
+                d["done_at"] = datetime.now().isoformat(timespec="seconds")
+            save(d)
         return _send(handler, {"ok": True, "status": status(d), "answered": answered(d)})
-    except (Exception, SystemExit):  # noqa: BLE001
+    except (Exception, SystemExit):  # noqa: BLE001  (it couldn't be read or saved just now: nothing was changed)
         return _send(handler, {"ok": False, "words": WORDS["didnt"]}, 500)
 
 
@@ -426,7 +534,9 @@ POST_ROUTES = ("/about-you-save", "/about-you-later", "/about-you-done")
 # ---------- the chat's commands ----------
 
 def show_text(d=None):
-    d = d or load()
+    d = d or _load_or_none()
+    if d is None:                        # ours (v39 fix)
+        return "Getting to know you: their answers can't be read right now. Make things as usual."
     st = status(d)
     lines = [f"Getting to know you: {st}, {answered(d)} of {len(IDS)} answered."]
     if not answered(d):
@@ -442,19 +552,26 @@ def show_text(d=None):
 
 
 def main(argv):
+    import this_computer
+    this_computer.utf8_output()          # ours (v39 fix): their words, whatever letters they hold, on a PC too
     cmd = argv[1] if len(argv) > 1 else "show"
     if cmd == "show":
         print(show_text())
     elif cmd == "status":
-        d = load()
+        d = _load_or_none()
+        if d is None:
+            print("Their answers can't be read right now.")
+            return 1
         print(f"{status(d)} {answered(d)}/{len(IDS)}")
     elif cmd == "url":
-        try:
-            url = (HOME / "posting-url.txt").read_text(encoding="utf-8").strip()
-        except OSError:
-            url = ""
-        base = url.split("/posting")[0].rstrip("/") if url else ""
-        print((base or "http://127.0.0.1:<the page server's port>") + "/about-you")
+        import fresh
+        import home
+        fresh.announce()
+        base = home.url()                # ours (v39 fix): the page server, started if it isn't running
+        if not base:
+            print("STOP: the page couldn't be opened just now. Try again in a moment.")
+            return 1
+        print(base.rsplit("/", 1)[0] + "/about-you")
     else:
         print(__doc__)
         return 2

@@ -1,6 +1,6 @@
 # On a Windows PC: Your grid and posting-day reminders. Read with `parts/on-a-pc.md`, whose words, commands and `<scripts>` apply here.
 
-## The words page and posting-day reminders
+## Your grid and posting-day reminders
 
 Selected post on Your grid works on a PC as on a Mac. Posting-day reminders do not: a PC has no Calendar app the Assistant can talk to, so a reminder is a calendar file they open and accept themselves, and again after every change. Before you say anything about a reminder on a PC, read "On a PC: a calendar file they add themselves" below: the page's words there, the command that opens the waiting files, and the limits to say plainly (the alert may be dropped; the Assistant can't see their calendar, so never say "your reminder is set"). Everything else about reminders is in `parts/posting-reminders.md`.
 

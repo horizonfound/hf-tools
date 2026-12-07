@@ -43,8 +43,8 @@ import chrome_drive  # noqa: E402
 import vault_reel_check as vr  # noqa: E402
 from vault_core_check import A, B, case, group  # noqa: E402
 
-HERS = (ROOT / "reference-private" / "nicole-handoff-v37-2026-12-02" / "The Assistant - handoff v37"
-        / "Changed files" / "skills" / "studio-manager" / "scripts" / "library_page.py")    # v37: her newest
+HERS = (ROOT / "reference-private" / "nicole-handoff-v39-2026-12-07" / "x" / "The Assistant - handoff v39"
+        / "Changed files" / "skills" / "studio-manager" / "scripts" / "library_page.py")    # v39: her newest
 PY = r"""
 import json, sys
 sys.path.insert(0, %r)
@@ -392,24 +392,18 @@ def check_browser(c, s, d):
     case("her small tiles (section 9 and 13, half the size): at 1100 px wide 10 or more across, each under 110 px, the name on two lines at most",
          size and size[0] >= 10 and size[1] <= 110 and str(size[2]) == "2", size)
     case("the tabs carry her words with the counts", c.text("#tClips").startswith("Clips") and c.text("#tPhotos").startswith("Photos"), (c.text("#tClips"), c.text("#tPhotos")))
-    c.js("(() => { const q = document.getElementById('q'); q.value = 'laugh'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    c.wait_for("document.querySelectorAll('#grid .t').length === 1", 10)
-    case("search 'laugh' on Clips: A's clip alone", c.count("#grid .t") == 1 and "Laughing" in c.text("#grid .t b"), c.text("#grid .t b"))
+    # v39 (Nicole: "if the search bar is not going to work, there shouldn't be a search bar"): the shoot picker alone;
+    # finding something is the line to copy, and the chat's find (checked above) reads the same tags
+    case("v39: no search box on Your library, and nothing about searching", c.count("#q") == 0 and c.count("input[type=search]") == 0 and c.count("#reading") == 0)
     c.click("#tPhotos")
     c.wait_for("document.getElementById('tPhotos').classList.contains('on')", 5)
-    c.js("(() => { const q = document.getElementById('q'); q.value = 'laughing'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    _c, dd, _r = s.get("/library-data")
-    want = len([p for p in (dd or {}).get("photos", []) if "smiling" in p["text"] or "laugh" in p["text"]])
-    try:
-        c.wait_for("document.querySelectorAll('#grid .t').length === %d" % want, 15)
-    except chrome_drive.Timeout:
-        pass
-    case("search 'laughing' on Photos: every photo tagged smiling, and only those (the smile rule on the page)", want >= 1 and c.count("#grid .t") == want, (want, c.count("#grid .t")))
-    c.js("(() => { const q = document.getElementById('q'); q.value = 'zzzz'; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    c.wait_for("document.querySelectorAll('#grid .t').length === 0", 10)
-    case("nothing found once the photos are read: her plain line, not the still-reading one", "Nothing matches that yet." in c.text("#grid") and "still being read" not in c.text("#grid"), c.text("#grid"))
-    c.js("(() => { const q = document.getElementById('q'); q.value = ''; q.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    c.wait_for("document.querySelectorAll('#grid .t').length > 1", 10)
+    everything = c.count("#grid .t")
+    picked = c.js("(() => { const sel = document.querySelector('.tools select'); const o = [...sel.options].find(o => o.value); sel.value = o.value; sel.dispatchEvent(new Event('change', {bubbles: true})); return o.textContent; })()")
+    time.sleep(0.5)
+    mine = c.count("#grid .t")
+    case("the shoot picker shows that shoot alone", 0 < mine < everything, (picked, mine, everything))
+    c.js("(() => { const sel = document.querySelector('.tools select'); sel.value = sel.options[0].value; sel.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    c.wait_for("document.querySelectorAll('#grid .t').length === %d" % everything, 10)
     c.click("#selMode")
     c.wait_for("document.querySelectorAll('#grid .t .tick').length > 0", 5)
     tiles = c.count("#grid .t")

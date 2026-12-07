@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Posted, on the post itself (Nicole's v27 section 8, stage 3 of Lane D): the Not posted / Posted switch beside
-Done in a post's panel, a post marked Posted shown in the grid at once as an ordinary feed post with no date,
-and "unposted" (the switch back, and the chat's command) putting it back in line. Checked in this program, by
-request, from the command line, and on the real page in a HIDDEN Chrome.
+"""Posted, on the post itself (Nicole's v27 section 8): the Not posted / Posted switch, a post marked Posted shown in the
+grid as posted, and "unposted" (the switch back, and the chat's command) putting it back in line. Checked in this
+program, by request, from the command line, and on the real page in a HIDDEN Chrome. Since v39 (one set of dates) the
+switch is in Your grid's Selected post panel (/calendar?view=grid); the posting queue's page is gone.
 
     python3 tests/posting_posted_check.py [--port 8840] [--work <a folder to keep the run in>] [--no-chrome]
 
@@ -11,20 +11,16 @@ pictures; nothing of a client's, nothing of the real ~/.studio, no drive, no cal
   * state()["posted"], in this program: the posted pieces shown are those posted since the grid was last read,
     or in the last 30 days when it never was; newest first; a posted piece with no posted_at, or one whose
     posted_at is not a string, is left out and never crashes the page; each carries posted_at and its reel's name;
-  * her words both ways: every line of hers on the page, and (with her pack beside the project) only lines her
-    diff has;
+  * her words on Your grid;
   * the routes: POST /posting {action: "posted"} then {action: "unposted"}: green again, posted_at gone, the
     last slot, a new date (not the one that had passed), green_at set; the refusals (another Origin, another
     website's page, a body too big, no such post, a piece that is neither posted nor ready); a second press is
     harmless;
   * the command line: `unposted "<piece>"` on a posted reel found by its reel's name, its line, and the shoot's
     name alone stopping when two of its reels are posted;
-  * the page itself (when there is a Chrome): the switch beside Done on an upcoming post (role=switch, aria-checked
-    said plainly, the row of buttons and the photos still there); flipping it moves the tile after the upcoming
-    ones with no date and the small Reel mark, her toast, the panel staying open as the posted post's (her line,
-    the switch and Done only, nothing fetched); clicking the feed tile opens it; flipping back puts the tile in
-    line with its new date and her other toast; Enter on the tile opens it; the row's Posted button's new toast;
-    two posted posts newest first; a second reel's post saying "· <reel name>"; a phone's width; a clean page.
+  * Your grid itself (when there is a Chrome): the switch in the Selected post panel (role=switch, aria-checked said
+    plainly), flipping it marks the post Posted (her toast, the tile no longer an upcoming one, nothing left to set
+    on it), flipping it back puts it on its day again; a second reel's post by its name; a phone's width; a clean page.
 
 The page server and the hidden Chrome are this test's own and are stopped at the end. Every line says PASS, FAIL
 or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only, a Mac or a PC.
@@ -49,33 +45,18 @@ import words_page_check as wpc  # noqa: E402  (its pretend Assistant: kits, the 
 import posting_panel_check as ppc  # noqa: E402  (the panel's own helpers)
 
 KIT, SHORT, HOOKS, SCRIPTS = wpc.KIT, wpc.SHORT, wpc.HOOKS, wpc.SCRIPTS
-SOURCE = (SCRIPTS / "posting_queue.py").read_text(encoding="utf-8")
 CAPTION = "MINI SESSIONS are coming to Laguna Beach on December 4th!!!"
 SECOND = "White Backdrop"
 
-# her words, as v27 has them (UPDATE-v27.md section 8 and plugin-changes/posting_queue-since-v26.diff)
+# her words, on Your grid since v39
 NOT_POSTED = "Not posted"
 POSTED = "Posted"
-IN_FEED = "It’s in your feed. If it didn’t actually go out, switch it back to Not posted and it goes back in your queue."
-TIP = "Click if this one didn’t go out after all"
-T_BACK = "Back in your queue, ready to post."
+T_BACK = "Back on your calendar, not posted."
 T_POSTED = "Posted. Nice. It’s in your feed now."
-HERS = (NOT_POSTED, POSTED, IN_FEED, TIP, T_BACK, T_POSTED)
 
 
 def skip(line):
     print("SKIP  " + line, flush=True)
-
-
-def her_diff():
-    """Her v27 diff of posting_queue.py (plugin-changes/posting_queue-since-v26.diff), when her pack sits beside
-    the project or beside the main checkout (reference-private is not in git), or None."""
-    for base in (HERE.parent, Path("/Users/dustindamron/Projects/hf-tools")):
-        for h in sorted((base / "reference-private").glob("nicole-handoff-v27-*"), reverse=True):
-            f = h / "Carousel designer and reel picker" / "plugin-changes" / "posting_queue-since-v26.diff"
-            if f.is_file():
-                return f.read_text(encoding="utf-8")
-    return None
 
 
 def posted_ids(s):
@@ -148,28 +129,12 @@ def check_state(s, pq):
         case("unpost of a piece that is %s is refused in plain words, nothing changed" % st_, got == "not a posted post" and y["status"] == st_, got)
 
 
-# ---------- 2. her words, both ways ----------
+# ---------- 2. her words ----------
 
 def check_words():
-    missing = [w for w in HERS if w not in SOURCE]
-    case("every line of hers on the page: the switch's two words, her line in the posted post's panel, the tile's tooltip, the two toasts", not missing, missing)
-    diff = her_diff()
-    if diff is None:
-        skip("her v27 diff is not beside the project: her lines are not compared the other way")
-        return
-    not_hers = [w for w in HERS if w not in diff]
-    case("...and none of them is ours: each is in her v27 diff, word for word", not not_hers, not_hers)
-    case("her state() rule is ours: posted since the grid was read, else the last 30 days", "timedelta(days=30)" in diff and "POSTED_DAYS = 30" in SOURCE)
-    case("the action is hers by name: unposted", '"unposted"' in diff and 'act == "unposted"' in SOURCE)
-    case("her second filter on the page (by read_at again) is not copied: the page draws S.posted as the server hands it",
-         "x.posted_at>S.feed.read_at" in diff and "posted_at>S.feed" not in SOURCE and "(S.posted||[]).forEach" in SOURCE)
-    case("her innerHTML switch is not copied: ours is built as text, aria-checked said as 'true'/'false'",
-         "aria-checked=\"${done}\"" in diff and "setAttribute('aria-checked',on?'true':'false')" in SOURCE and "pswitch" in SOURCE and ".pswitch" in SOURCE)
-    case("her mouse-only posted tile has a keyboard and a focus ring here", ".tile.justposted:focus-visible" in SOURCE and "e.key==='Enter'||e.key===' '" in SOURCE
-         and "justposted:focus-visible" not in diff)
-    case("the page's colours are the look's names (her diff's var(--line), var(--green), var(--ink-2)), no hex of ours beyond her two greys",
-         all(v in SOURCE for v in (".pswitch.on i{background:var(--green)}", "border:1px solid var(--line)", "color:var(--ink-2)"))
-         and "#F1F0F4" in diff and "#C9C7D1" in diff)
+    import ideas_page
+    w = ideas_page.CAL_WORDS
+    case("her words on Your grid: Not posted, Posted, and the two toasts", (w["not_posted"], w["posted1"], w["posted_toast2"], w["back_toast"]) == (NOT_POSTED, POSTED, T_POSTED, T_BACK), w["back_toast"])
 
 
 # ---------- 3. the routes, and the command line ----------
@@ -259,20 +224,11 @@ def check_commands(s, rid, cid):
     s.cmd("posting_queue.py", "unposted", "boys reel")
 
 
-# ---------- 4. the page ----------
+# ---------- 4. Your grid ----------
 
-PANEL = ppc.PANEL
-OPEN_ID = ppc.OPEN_ID
-SWITCH = "(function(){ var b = document.querySelector('#pick .pswitch'); return b ? [b.getAttribute('role'), b.getAttribute('aria-checked'), b.textContent, b.classList.contains('on')] : null; })()"
-KIDS = "Array.from(%s.children).map(function(e){ return e.className; }).join(' ')" % PANEL
-PHR = "Array.from(document.querySelectorAll('#pick .phr > *')).map(function(e){ return e.tagName + ':' + e.className.split(' ')[0]; })"
-GRID = ("Array.from(document.querySelectorAll('#grid > .tile')).map(function(t){ return (t.classList.contains('mine') ? 'mine' : t.classList.contains('justposted') ? 'posted' : t.classList.contains('ghost') ? 'ghost' : 'real')"
-        " + (t.dataset.id ? ':' + t.dataset.id : '') + (t.querySelector('.d') ? ' d=' + t.querySelector('.d').textContent : '') + (t.querySelector('.rk') ? ' rk=' + t.querySelector('.rk').getAttribute('aria-label') : ''); })")
-WATCH = ("window.__got = []; (function(){ var f = window.fetch; window.fetch = function(u, o){ window.__got.push(String(u)); return f.apply(this, arguments); }; })()")
-
-
-def ptile(pid):
-    return "#grid .tile.justposted[data-id=%s]" % json.dumps(pid)
+SWITCH = "(function(){ var b = document.getElementById('sTg'); return b ? [b.getAttribute('role'), b.getAttribute('aria-checked'), b.textContent, b.classList.contains('on')] : null; })()"
+TILES = "Array.from(document.querySelectorAll('#g3 .gt[data-id]')).map(function(t){ return (t.classList.contains('up') ? 'up:' : 'posted:') + t.dataset.id + ' | ' + t.querySelector('.lb').textContent + (t.querySelector('.nx') ? ' | next' : ''); })"
+tile = ppc.tile
 
 
 def nice(iso):
@@ -281,97 +237,41 @@ def nice(iso):
 
 
 def check_page(c, s, ids):
-    rid, cid = ids
     reel, car = fresh_queue(s)
     rid, cid = reel["id"], car["id"]
-    c.open(s.url("/posting.html"))
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
-    c.js(WATCH)
-    grid = c.js(GRID)
-    case("to start: the two upcoming posts (the carousel top-left, the reel next up with its date), no posted one",
-         grid[0] == "mine:%s d=%s" % (cid, nice(car["date"])) and grid[1] == "mine:%s d=Next up · %s" % (rid, nice(reel["date"]))
-         and not any(g.startswith("posted") for g in grid), grid)
-
-    # the switch on an upcoming post's panel
-    ppc.open_panel(c, rid)
-    case("an upcoming post's panel: a grey switch beside Done, role=switch, aria-checked 'false', reading 'Not posted'",
-         c.js(SWITCH) == ["switch", "false", NOT_POSTED, False] and c.js(PHR) == ["BUTTON:pswitch", "BUTTON:x"], (c.js(SWITCH), c.js(PHR)))
-    case("...the rest of the panel is as it was: the header, the row of buttons, the reminder's place, the photos, the warning's place",
-         c.js(KIDS) == "ph pw pr pn ps warn" and c.text("#pick .ph p") == ppc.REEL_LINE and c.count("#pick .ps .c") > 0, c.js(KIDS))
-    look = c.js("(function(){ var b = document.querySelector('#pick .pswitch'), k = b.querySelector('i'), s = getComputedStyle(b), r = b.getBoundingClientRect(), d = document.querySelector('#pick .x').getBoundingClientRect();"
-                " return {grey: s.backgroundColor, knob: getComputedStyle(k).backgroundColor, round: s.borderRadius, left_of_done: r.right <= d.left, same_row: Math.abs((r.top + r.height / 2) - (d.top + d.height / 2)) < 4}; })()")
-    case("...hers: a grey pill with a grey knob, round, on the same row as Done and to its left",
-         look["grey"] == "rgb(241, 240, 244)" and look["knob"] == "rgb(201, 199, 209)" and look["round"] == "999px" and look["left_of_done"] and look["same_row"], look)
+    ppc.open_grid(c, s, 2)
+    got = c.js(TILES)
+    case("to start: the two upcoming posts, newest first, each with its day, the reel next up",
+         got == ["up:q:%s | %s · Ready" % (cid, nice(car["date"])), "up:q:%s | %s · Ready | next" % (rid, nice(reel["date"]))], got)
+    ppc.select(c, rid)
+    case("an upcoming post: the switch, role=switch, aria-checked 'false', reading 'Not posted'", c.js(SWITCH) == ["switch", "false", NOT_POSTED, False], c.js(SWITCH))
+    case("...with Open it, Change the photo it shows and Set a reminder to post under it",
+         c.js("Array.from(document.querySelectorAll('#selp .acts button')).map(function(b){ return b.textContent; })") == ["Open it", "Change the photo it shows", "Set a reminder to post"])
 
     # flip it: Posted
-    c.click("#pick .pswitch")
+    c.click("#sTg")
     toast = ppc.wait_toast(c, T_POSTED)
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 1", 10)
-    grid = c.js(GRID)
-    case("Posted: her toast, the tile leaves the upcoming ones and sits after them as a feed post with NO date and a small Reel mark",
-         toast is True and grid[0].startswith("mine:" + cid) and grid[1] == "posted:%s rk=Reel" % rid, (toast, grid))
-    case("...its tooltip is hers, it is dimmed like a real post, and it is not an upcoming tile (never dragged)",
-         c.js("document.querySelector(%s).title" % json.dumps(ptile(rid))) == TIP
-         and c.js("getComputedStyle(document.querySelector(%s + ' img')).filter" % json.dumps(ptile(rid))) == "saturate(0.85)"
-         and c.count(".tile.mine[data-id=%s]" % json.dumps(rid)) == 0, c.js("document.querySelector(%s).title" % json.dumps(ptile(rid))))
-    case("...the panel stays open as the posted post's: 'Your <shoot> reel', her line, the switch on and reading 'Posted', Done, and nothing else",
-         c.js(OPEN_ID) == rid and c.text("#pick .ph b") == "Your %s reel" % SHORT and c.text("#pick .ph p") == IN_FEED
-         and c.js(SWITCH) == ["switch", "true", POSTED, True] and c.js(KIDS) == "ph" and c.js(PHR) == ["BUTTON:pswitch", "BUTTON:x"], (c.text("#pick .ph p"), c.js(SWITCH), c.js(KIDS)))
-    case("...the switch turned green", c.js("getComputedStyle(document.querySelector('#pick .pswitch i')).backgroundColor") == "rgb(79, 178, 134)")
-    w = c.js(ppc.WHERE)
-    case("...under the posted tile's row, that tile outlined", w["before"] == 2 and w["picking"] == [rid], w)
-    case("...the queue: the reel posted, the carousel alone in line and next up", piece(s, rid)["status"] == "posted" and "Next up" in grid[0] and c.count("#greens .row") == 1)
-    c.click("#pick .x")
-    case("Done closes it", c.js("%s.hidden" % PANEL) is True and c.count(".tile.picking") == 0)
-
-    # the feed tile opens the posted post's panel, with nothing fetched
-    n = len([u for u in c.js("window.__got") if u.startswith("/posting/panel")])
-    c.click(ptile(rid))
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid)), 5)
-    case("clicking the feed tile: the posted post's panel, her line and the switch only, and nothing was asked of the server for it",
-         c.text("#pick .ph p") == IN_FEED and c.js(SWITCH) == ["switch", "true", POSTED, True] and c.js(KIDS) == "ph"
-         and len([u for u in c.js("window.__got") if u.startswith("/posting/panel")]) == n, c.js("window.__got"))
-    c.click(ptile(rid))
-    c.wait_for("%s === ''" % OPEN_ID, 5)
-    case("clicking it again closes it", c.js("%s.hidden" % PANEL) is True)
+    c.wait_for("document.querySelectorAll('#g3 .gt.up').length === 1", 10)
+    got = c.js(TILES)
+    case("Posted: her toast, the queue says posted, the tile is no longer an upcoming one and can't be dragged, the carousel is next up",
+         toast is True and piece(s, rid)["status"] == "posted" and any(g.startswith("posted:q:%s | " % rid) and g.endswith("· Posted") for g in got)
+         and c.js("document.querySelector(%s).dataset.move" % json.dumps(tile(rid))) == "" and any(g.startswith("up:q:" + cid) and g.endswith("next") for g in got), (toast, got))
+    case("...it stays the Selected post: the switch on and reading 'Posted', Open it alone under it",
+         c.js(ppc.SEL) == "q:" + rid and c.js(SWITCH) == ["switch", "true", POSTED, True]
+         and c.js("Array.from(document.querySelectorAll('#selp .acts button')).map(function(b){ return b.textContent; })") == ["Open it"], c.js(SWITCH))
 
     # flip it back: Not posted
-    c.click(ptile(rid))
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid)), 5)
-    c.click("#pick .pswitch")
+    c.click("#sTg")
     toast = ppc.wait_toast(c, T_BACK)
-    c.wait_for("document.querySelectorAll('#grid .tile.mine').length === 2", 10)
+    c.wait_for("document.querySelectorAll('#g3 .gt.up').length === 2", 10)
     x = piece(s, rid)
-    grid = c.js(GRID)
-    case("switched back: her toast, back in line at the END (so top-left, newest first) with its NEW date, the posted tile gone",
-         toast is True and x["status"] == "green" and x["slot"] == 2 and x["date"] > car["date"] and grid[0] == "mine:%s d=%s" % (rid, nice(x["date"]))
-         and grid[1].startswith("mine:" + cid) and not any(g.startswith("posted") for g in grid), (toast, grid, x))
-    c.wait_for("%s === %s && %s" % (OPEN_ID, json.dumps(rid), ppc.READY), 10)
-    case("...its panel is the upcoming post's again: the switch off, the photos and the row of buttons back",
-         c.js(SWITCH) == ["switch", "false", NOT_POSTED, False] and c.js(KIDS) == "ph pw pr pn ps warn" and c.count("#pick .ps .c") > 0, (c.js(SWITCH), c.js(KIDS)))
-    c.click("#pick .x")
+    case("switched back: her toast, ready to post again on a day still to come, the switch off",
+         toast is True and x["status"] == "green" and "posted_at" not in x and x.get("date", "") > wpc.TODAY and c.js(SWITCH) == ["switch", "false", NOT_POSTED, False], (toast, x))
 
-    # the keyboard: Enter on a posted tile
-    press(s, {"action": "posted", "id": rid})
-    c.reload()
-    c.wait_for("document.querySelectorAll('#grid .tile.justposted').length === 1", 10)
-    case("a posted tile can take the keyboard's focus (ours; hers is mouse-only)", c.js("document.querySelector(%s).tabIndex" % json.dumps(ptile(rid))) == 0)
-    c.js("document.querySelector(%s).focus()" % json.dumps(ptile(rid)))
-    c.key("Enter")
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid)), 5)
-    case("Enter on it opens its panel", c.js(OPEN_ID) == rid and c.js(SWITCH) == ["switch", "true", POSTED, True])
-    c.click("#pick .x")
-
-    # the row's Posted button: her new toast, two posted posts newest first
-    time.sleep(1.1)
-    c.click("#greens [data-a='posted'][data-id=%s]" % json.dumps(cid))
-    toast = ppc.wait_toast(c, T_POSTED)
-    c.wait_for("document.querySelectorAll('#grid .tile.justposted').length === 2", 10)
-    grid = c.js(GRID)
-    case("the row's Posted button says her new toast, and the two posted posts sit newest first, each with its mark, no date, no upcoming tile left",
-         toast is True and grid[0] == "posted:%s rk=Carousel" % cid and grid[1] == "posted:%s rk=Reel" % rid and c.count("#grid .tile.mine") == 0, (toast, grid))
-    case("...the rows: nothing ready to post, and the grid's rows are still whole (ghosts fill to a row of three)",
-         c.text("#greens .empty") == "Nothing ready to post yet." and c.js("document.querySelectorAll('#grid > .tile').length % 3") == 0, c.js(GRID))
+    # marked posted somewhere else (the chat): the open page follows
+    press(s, {"action": "posted", "id": cid})
+    followed = ppc.chrome_wait(c, "document.querySelectorAll('#g3 .gt.up').length === 1", 15)
+    case("a post marked posted from the chat: the open page shows it within a few seconds", followed, c.js(TILES))
 
     # a second reel's post says its name
     p = s.posting()
@@ -379,14 +279,12 @@ def check_page(c, s, ids):
     p["pieces"].append(second)
     s.write_posting(p)
     c.reload()
-    c.wait_for("document.querySelectorAll('#grid .tile.justposted').length === 3", 10)
-    c.click(ptile(rid + "-v2"))
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid + "-v2")), 5)
-    case("a second reel's post, posted: its panel says 'Your <shoot> reel · <reel name>', the name as text",
-         c.text("#pick .ph b") == "Your %s reel · %s" % (SHORT, SECOND) and c.count("#pick .ph b *") == 0, c.text("#pick .ph b"))
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(tile(rid + "-v2")), 10)
+    ppc.select(c, rid + "-v2")
+    case("a second reel's post, posted: '<shoot> reel · <reel name>', the name as text",
+         c.text("#selp .selb b") == "%s reel · %s" % (SHORT, SECOND) and c.count("#selp .selb b *") == 0, c.text("#selp .selb b"))
     c.phone()
-    c.wait_for("%s === %s" % (OPEN_ID, json.dumps(rid + "-v2")), 5)
-    case("at a phone's width the posted post's panel never makes the page scroll sideways", c.js("document.documentElement.scrollWidth <= window.innerWidth"),
+    case("at a phone's width the page never scrolls sideways", ppc.chrome_wait(c, "document.documentElement.scrollWidth <= window.innerWidth"),
          c.js("[document.documentElement.scrollWidth, window.innerWidth]"))
     c.desktop()
     errs = [e for e in c.page_errors() if "favicon" not in e]

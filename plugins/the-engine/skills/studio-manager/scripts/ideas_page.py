@@ -519,6 +519,16 @@ CAL_WORDS = {
     "r_pc_ask": "Want a reminder on its posting day? I’ll make a calendar file to add to your calendar.",
     "r_pc_new1": "🔔 Your reminder for ", "r_pc_new2": " is ready. It isn’t on your calendar until you add it.",
     "r_pc_add": "Add to my calendar",
+    # ours (v39 fix): what the posting page said when a reminder isn't where it should be, word for word
+    "r_trouble": "I couldn’t update your calendar just now.", "r_pc_trouble": "I couldn’t make your calendar file just now.",
+    "r_pc_again2": " has changed. Add it to your calendar again.", "r_pc_add_again": "Add it again",
+    "r_pc_handed1": "🔔 Reminder for ", "r_pc_handed2": ": opened in your calendar app. I can’t see your calendar, so check that it’s there and that it has an alert.",
+    "r_pc_notyet2": " isn’t ready to add yet. Give it a moment.",
+    "r_pc_off": "This reminder is off. If it’s already on your calendar, take it off there too. If your calendar app keeps it, delete that one event by hand.",
+    "r_pc_take": "Take it off my calendar", "r_pc_new_one": "Set a new reminder",
+    "r_pc_set_toast": "Reminder ready: {when}. Add it to your calendar.", "r_pc_off_toast": "Reminder off. Take it off your calendar too.",
+    "r_pc_opened": "Opened in your calendar app. Say yes to it there.", "r_pc_opened_n": "Opened {n} reminders in your calendar app. Say yes to each one there.",
+    "r_pc_open_cant": "I couldn’t open that calendar file. Tell the Assistant instead.",
     "r_none": "Reminders can't be set on this computer.",      # ours: no calendar here at all
     "posted_toast2": "Posted. Nice. It’s in your feed now.", "back_toast": "Back on your calendar, not posted.",
     # ---- Dec 3, round 2: add a post on an empty day (her approved mock-up add-day.html), word for word ----
@@ -636,7 +646,9 @@ CAL_JS = r"""
   const DAYNAME = k => pday(k).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
   // round 32 (Nicole, Dec 7): one whole month at a time; MONTH null is "this month" (next month in its last week)
   let MONTH = null;
-  if (/^\d{4}-\d\d-\d\d$/.test(Q.get('first') || '') && Q.get('first').slice(0, 7) !== C.month) { MONTH = Q.get('first').slice(0, 7); setTimeout(() => refresh(true), 0); }
+  // ours (v39 fix): a first post already among the days shown changes nothing (the last week of a month shows next month too)
+  const shownDay = k => k >= C.first && k < key(addDays(pday(C.first), C.days));
+  if (/^\d{4}-\d\d-\d\d$/.test(Q.get('first') || '') && !shownDay(Q.get('first')) && Q.get('first').slice(0, 7) !== C.month) { MONTH = Q.get('first').slice(0, 7); setTimeout(() => refresh(true), 0); }
   const stepMonth = (mo, n) => { const [y, m] = mo.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const prev = {};
   C.posts.forEach(p => prev[p.id] = p.stage + '|' + p.words);
@@ -1110,19 +1122,27 @@ GRIDV_JS = r"""
   function wireTile(t){
     t.addEventListener('dragstart', e => e.preventDefault());
     t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(t.dataset.id); } });
+    t.addEventListener('contextmenu', e => { if (D.t) e.preventDefault(); });      // ours (v39 fix): a held press is a drag, not a menu
     t.addEventListener('pointerdown', e => { if (e.button !== 0) return; D.t = t; D.sx = e.clientX; D.sy = e.clientY; D.on = false;
+      D.t0 = Date.now(); D.touch = e.pointerType === 'touch'; D.scroll = false; D.ly = e.clientY;   // ours (v39 fix)
       const r = t.getBoundingClientRect(); D.ox = e.clientX - r.left; D.oy = e.clientY - r.top; D.w = r.width; D.h = r.height;
       try { t.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); });
   }
   function overTile(x, y){ if (D.lift) D.lift.style.display = 'none'; const el = document.elementFromPoint(x, y); if (D.lift) D.lift.style.display = '';
     const g = el && el.closest ? el.closest('.gt[data-id]') : null; return g && g !== D.t && g.dataset.move === '1' ? g : null; }
+  const HOLD_MS = 300;      // ours (v39 fix): as the calendar's posts: held this long before moving drags, a quicker vertical swipe scrolls
   document.addEventListener('pointermove', e => { if (!D.t || D.t.dataset.move !== '1') return;
-    if (!D.on) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 6) return; D.on = true;
+    if (D.scroll) { window.scrollBy(0, D.ly - e.clientY); D.ly = e.clientY; return; }      // ours (v39 fix)
+    if (!D.on) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 6) return;
+      if (D.touch && Date.now() - D.t0 < HOLD_MS && Math.abs(e.clientY - D.sy) > Math.abs(e.clientX - D.sx)) {   // ours (v39 fix)
+        D.scroll = true; window.scrollBy(0, D.ly - e.clientY); D.ly = e.clientY; return; }                      // ours (v39 fix)
+      D.on = true;
       D.lift = D.t.cloneNode(true); D.lift.classList.add('lift'); D.lift.classList.remove('sel'); D.lift.style.width = D.w + 'px'; D.lift.style.height = D.h + 'px';
       document.body.appendChild(D.lift); D.t.classList.add('dragging'); }
     D.lift.style.left = (e.clientX - D.ox) + 'px'; D.lift.style.top = (e.clientY - D.oy) + 'px';
     const o = overTile(e.clientX, e.clientY); document.querySelectorAll('.gt.over').forEach(x => { if (x !== o) x.classList.remove('over'); }); if (o) o.classList.add('over'); });
   document.addEventListener('pointerup', async e => { const t = D.t; if (!t) return; D.t = null; const was = D.on;
+    if (D.scroll) { D.scroll = false; return; }      // ours (v39 fix): a swipe that scrolled the page picks nothing
     const o = was ? overTile(e.clientX, e.clientY) : null;
     if (D.lift) { D.lift.remove(); D.lift = null; } t.classList.remove('dragging'); document.querySelectorAll('.gt.over').forEach(x => x.classList.remove('over'));
     if (!was) { select(t.dataset.id); return; }
@@ -1131,7 +1151,7 @@ GRIDV_JS = r"""
     tiles.splice(a, 1); tiles.splice(b, 0, t);
     const j = await K.send({action: 'reorder', ids: tiles.map(x => x.dataset.id), moved: t.dataset.id, onto: o.dataset.id});   // Dec 4: it takes the day of the post it was dropped on
     if (j) { K.C = Object.assign(j.cal, {first: C().first, days: C().days, month: C().month}); K.drawAll(); K.toast(W.dragged); } else K.refresh(true); });
-  document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.t) D.t.classList.remove('dragging'); D.t = null; });
+  document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.t) D.t.classList.remove('dragging'); D.t = null; D.scroll = false; });
   // ---- the Selected post panel ----
   function panel(){
     const el = $('selp'), p = C().posts.find(x => x.id === SEL);
@@ -1143,7 +1163,7 @@ GRIDV_JS = r"""
       + `<button type="button" class="tg${posted ? ' on' : ''}" role="switch" aria-checked="${posted}" id="sTg"><span class="sw2"></span><span>${esc(posted ? W.posted1 : W.not_posted)}</span></button></div></div>`
       + `<ul class="acts"><li><button type="button" id="aOpen">${svg(SVG.open)}${esc(W.open_it)}</button></li>`
       + (p.idea && p.kit ? `<li><button type="button" id="aIdeas">${svg(SVG.open)}${esc(fmt(W.see_all_shoot, {short: p.shoot}))}</button></li>` : '')
-      + (posted ? '' : `<li><button type="button" id="aCover" aria-expanded="${OPEN === 'cover'}">${svg(SVG.photo)}${esc(W.change_photo)}</button><div class="exb" id="xCover"${OPEN === 'cover' ? '' : ' hidden'}></div></li>`
+      + (posted ? '' : (noCover(p) ? '' : `<li><button type="button" id="aCover" aria-expanded="${OPEN === 'cover'}">${svg(SVG.photo)}${esc(W.change_photo)}</button><div class="exb" id="xCover"${OPEN === 'cover' ? '' : ' hidden'}></div></li>`)
       + `<li><button type="button" id="aRemind" aria-expanded="${OPEN === 'remind'}">${svg(SVG.remind)}${esc(W.set_remind)}</button><div class="exb" id="xRemind"${OPEN === 'remind' ? '' : ' hidden'}></div></li>`)
       + `</ul><p class="tip">${esc(W.tip)}</p>`;
     $('aOpen').onclick = () => { location.href = p.open; };
@@ -1151,28 +1171,31 @@ GRIDV_JS = r"""
     $('sTg').onclick = async () => { const on = !posted; const j = await K.send({action: on ? 'posted' : 'unposted', id: p.id});
       if (j) { K.C = Object.assign(j.cal, {first: C().first, days: C().days, month: C().month}); K.drawAll(); K.toast(on ? W.posted_toast2 : W.back_toast); } };
     if (posted) return;
-    $('aCover').onclick = () => { OPEN = OPEN === 'cover' ? null : 'cover'; panel(); };
-    $('aRemind').onclick = () => { OPEN = OPEN === 'remind' ? null : 'remind'; RMODE = OPEN === 'remind' ? (p.remind_on ? 'on' : 'ask') : null; panel(); };
-    if (OPEN === 'cover') cover(p);
+    if ($('aCover')) $('aCover').onclick = () => { OPEN = OPEN === 'cover' ? null : 'cover'; panel(); };
+    $('aRemind').onclick = () => { OPEN = OPEN === 'remind' ? null : 'remind'; REM = null; RMODE = OPEN === 'remind' ? (p.remind_on ? 'on' : 'ask') : null; panel(); };
+    if (OPEN === 'cover' && $('xCover')) cover(p);
     if (OPEN === 'remind') remind(p);
   }
   // Change the photo it shows: the queue page's own picker (its words and its strip), for every post. A post with a
   // queue piece ready to post picks through the queue (/posting/panel, POST /posting cover), as before; any other
   // calendar post picks its idea's cover (/calendar-cover, POST /ideas cover).
+  // ours (v39 fix): the photo goes by cpiece (its piece is ready to post), the reminder by rpiece (whose reminder it is)
   const viaQueue = p => p.rpiece && !String(p.rpiece).startsWith('cal:');
+  const coverQ = p => p.cpiece && !String(p.cpiece).startsWith('cal:');
+  const noCover = p => !coverQ(p) && p.nocover;      // ours (v39 fix): no numbered photo at all to pick from
   function cover(p){
     const el = $('xCover'), reel = kindOf(p) === 'reel';
     if (!PICKS || PICKS.id !== p.id) {
       el.innerHTML = `<p>${esc(reel ? W.reel_line : W.carousel_line)}</p><p>${esc(W.finding)}</p>`;
       const seq = ++PSEQ;
-      const url = viaQueue(p) ? '/posting/panel?id=' + encodeURIComponent(p.rpiece) : '/calendar-cover?id=' + encodeURIComponent(p.id);
+      const url = coverQ(p) ? '/posting/panel?id=' + encodeURIComponent(p.cpiece) : '/calendar-cover?id=' + encodeURIComponent(p.id);
       fetch(url, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(P => {
         if (seq !== PSEQ || SEL !== p.id) return;
         PICKS = {id: p.id, P: P && P.ok ? P : {choices: [], cover: null}}; if (OPEN === 'cover') cover(p); });
       return;
     }
     const P = PICKS.P, ch = P.choices || [];
-    const key = c => viaQueue(p) ? c.rel : c.n;
+    const key = c => coverQ(p) ? c.rel : c.n;
     const cur = P.cover != null ? P.cover : (ch[0] ? key(ch[0]) : null);
     if (!ch.length) { el.innerHTML = `<p>${esc(reel ? W.reel_line : W.carousel_line)}</p><p>${esc(W.cant)}</p>`; return; }
     const inR = reel ? ch.filter(c => c.in_reel) : ch, others = reel ? ch.filter(c => !c.in_reel) : [];
@@ -1186,9 +1209,9 @@ GRIDV_JS = r"""
     el.querySelectorAll('.cv').forEach(b => b.onclick = async () => {
       const k = b.dataset.k; if (String(cur) === k) return;
       let ok = false;
-      if (viaQueue(p)) { ok = await postQueue({action: 'cover', id: p.rpiece, rel: k}); }
+      if (coverQ(p)) { ok = await postQueue({action: 'cover', id: p.cpiece, rel: k}); }
       else { const j = await K.send({action: 'cover', id: p.id, n: parseInt(k, 10)}); ok = !!j; }
-      if (ok) { P.cover = viaQueue(p) ? k : parseInt(k, 10); K.toast(reel ? W.changed_reel : W.changed_carousel); await K.refresh(true); cover(p); } });
+      if (ok) { P.cover = coverQ(p) ? k : parseInt(k, 10); K.toast(reel ? W.changed_reel : W.changed_carousel); await K.refresh(true); cover(p); } });
     const on = el.querySelector('.cv.on'); if (on) { const st = on.parentNode; st.scrollLeft = Math.max(0, on.offsetLeft - st.offsetLeft - (st.clientWidth - on.offsetWidth) / 2); }
   }
   async function postQueue(body){
@@ -1201,17 +1224,36 @@ GRIDV_JS = r"""
   // (POST /ideas remind): the same round puts both on their phone's calendar.
   const TIMES = [['09:00', '9 am'], ['12:00', 'Noon'], ['18:00', '6 pm'], ['20:00', '8 pm']];
   function hm(t){ if (!t) return ''; let [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return h === 12 && m === 0 && ap === 'pm' ? 'noon' : `${h}${m ? ':' + String(m).padStart(2, '0') : ''} ${ap}`; }
-  let REM = null;      // what the server says about reminders on this computer (/posting/reminding)
-  async function remState(){ try { REM = await fetch('/posting/reminding', {cache: 'no-store'}).then(r => r.ok ? r.json() : null); } catch (e) { REM = null; } return REM; }
+  let REM = null, RWATCH = null;      // what the server says about reminders on this computer (/posting/reminding)
+  async function remState(){ try { REM = await fetch('/posting/reminding', {cache: 'no-store'}).then(r => r.ok ? r.json() : null); } catch (e) { REM = null; }
+    if (!REM) REM = {gone: true}; return REM; }      // ours (v39 fix): no answer is said, never asked for again without end
+  // ours (v39 fix): the calendar work runs in the background on the server: while it's at work, ask how it went
+  function watchRem(p){ if (RWATCH || !K.live || !REM || !REM.busy) return;
+    RWATCH = setTimeout(async () => { RWATCH = null; const was = JSON.stringify(REM); await remState();
+      if (OPEN !== 'remind' || SEL !== p.id) return;
+      if (RMODE !== 'time' && RMODE !== 'cal' && JSON.stringify(REM) !== was) panel(); else watchRem(p); }, 600); }
   function remind(p){
     const el = $('xRemind'); if (!el) return;
     if (!REM) { el.innerHTML = `<p>${esc(W.r_finding)}</p>`; remState().then(() => { if (OPEN === 'remind' && SEL === p.id) remind(p); }); return; }
+    if (REM.gone) { el.innerHTML = `<p>${esc(W.r_cant)}</p><div class="two"><button type="button" class="ghost" id="rAgain">${esc(W.r_again)}</button></div>`;
+      $('rAgain').onclick = () => { REM = null; remind(p); }; return; }
     if (!REM.way) { el.innerHTML = `<p>${esc(W.r_none)}</p>`; return; }
     const cfg = C().remind_cfg || {}, pc = REM.way === 'file';
     const when = t => `${WK(p.date)} at ${hm(t)}`;
+    const waits = REM.waiting || {}, handed = (REM.handed || []).includes(p.rpiece);      // a PC's calendar files
+    const offFile = pc && !p.remind_on && [p.rpiece, 'cal:' + p.id].some(i => waits[i] === 'off');
     const setT = async t => {
+      const had = pc && (handed || waits[p.rpiece] === 'again');
       const ok = viaQueue(p) ? !!(await postQueue({action: 'remind', id: p.rpiece, time: t})) : !!(await K.send({action: 'remind', id: p.id, time: t}));
-      if (ok) { RMODE = t ? (pc ? 'pc' : 'on') : 'ask'; await K.refresh(true); K.toast(t ? fmt(W.r_set_toast, {when: when(t)}) : W.r_off_toast); REM = null; } };
+      if (ok) { RMODE = t ? 'on' : 'ask'; REM = null; await K.refresh(true);
+        K.toast(t ? fmt(pc ? W.r_pc_set_toast : W.r_set_toast, {when: when(t)}) : had ? W.r_pc_off_toast : W.r_off_toast); } };
+    const openFiles = async () => { const S = await postQueue({action: 'remind-open'}); if (!S) return;
+      K.toast(S.open_problem ? W.r_pc_open_cant : S.opened > 1 ? fmt(W.r_pc_opened_n, {n: S.opened}) : W.r_pc_opened); REM = null; remind(p); };
+    // ours (v39 fix): the calendar couldn't be brought into step: said plainly, with Try again, as the posting page did
+    const trouble = () => { if (!REM.problem || REM.busy) return;
+      el.insertAdjacentHTML('beforeend', `<p class="rtrouble" style="margin-top:8px">${esc((pc ? W.r_pc_trouble : W.r_trouble) + ' ' + REM.problem)}</p><div class="two"><button type="button" class="ghost" id="rRetry">${esc(W.r_again)}</button></div>`);
+      $('rRetry').onclick = async () => { if (await postQueue({action: 'remind-sync'})) { REM = null; remind(p); } }; };
+    watchRem(p);
     if (RMODE === 'cal' || (RMODE === 'time' && !pc && !cfg.calendar)) {
       if (!CALS) { CALS = {st: 'wait'}; const mine = CALS;
         fetch('/posting/calendars', {cache: 'no-store'}).then(z => z.json()).then(j => { if (CALS !== mine) return;
@@ -1233,18 +1275,30 @@ GRIDV_JS = r"""
       return;
     }
     if (p.remind_on) {
-      const t = p.remind_time || cfg.time;
-      el.innerHTML = pc ? `<p>${esc(W.r_pc_new1)}<b>${esc(when(t))}</b>${esc(W.r_pc_new2)}</p><div class="two"><button type="button" class="dark" id="rAdd">${esc(W.r_pc_add)}</button>`
-          : `<p>${esc(W.r_on1)}<b>${esc(when(t))}</b>${esc(W.r_on2 + (cfg.calendar || '') + W.r_on3)}</p><div class="two">`;
-      el.innerHTML += `<button type="button" class="ghost" id="rChange">${esc(W.r_change)}</button><button type="button" class="ghost" id="rOff">${esc(W.r_off)}</button></div>`;
-      const add = $('rAdd'); if (add) add.onclick = () => postQueue({action: 'remind-open'});
+      const t = p.remind_time || cfg.time, w = waits[p.rpiece], add = pc && (w === 'new' || w === 'again');
+      const line = !pc ? [W.r_on1, W.r_on2 + (cfg.calendar || '') + W.r_on3]
+          : w === 'again' ? [W.r_pc_new1, W.r_pc_again2] : add ? [W.r_pc_new1, W.r_pc_new2]
+          : handed ? [W.r_pc_handed1, W.r_pc_handed2] : [W.r_pc_new1, W.r_pc_notyet2];
+      el.innerHTML = `<p>${esc(line[0])}<b>${esc(when(t))}</b>${esc(line[1])}</p><div class="two">`
+          + (add ? `<button type="button" class="dark" id="rAdd">${esc(w === 'again' ? W.r_pc_add_again : W.r_pc_add)}</button>` : '')
+          + `<button type="button" class="ghost" id="rChange">${esc(W.r_change)}</button><button type="button" class="ghost" id="rOff">${esc(W.r_off)}</button></div>`;
+      if (add) $('rAdd').onclick = openFiles;
       $('rChange').onclick = () => { RMODE = 'time'; remind(p); };
       $('rOff').onclick = () => setT(null);
+      trouble();
+      return;
+    }
+    if (offFile) {      // ours (v39 fix): a PC: the file that takes it off their calendar is waiting to be opened
+      el.innerHTML = `<p>${esc(W.r_pc_off)}</p><div class="two"><button type="button" class="dark" id="rTake">${esc(W.r_pc_take)}</button><button type="button" class="ghost" id="rYes">${esc(W.r_pc_new_one)}</button></div>`;
+      $('rTake').onclick = openFiles;
+      $('rYes').onclick = () => { RMODE = 'time'; remind(p); };
+      trouble();
       return;
     }
     el.innerHTML = `<p>${esc(pc ? W.r_pc_ask : W.r_ask)}</p><div class="two"><button type="button" class="dark" id="rYes">${esc(W.r_yes)}</button><button type="button" class="ghost" id="rNo">${esc(W.r_no)}</button></div>`;
     $('rYes').onclick = () => { RMODE = 'time'; remind(p); };
     $('rNo').onclick = () => { OPEN = null; RMODE = null; panel(); };
+    trouble();
   }
   // ---- How your grid looks: Claude's notes, each with the posts it names ----
   function notes(){
