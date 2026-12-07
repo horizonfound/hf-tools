@@ -554,8 +554,8 @@ def pictures_checks(work):
             rows, size = pictures.thumb_rows(turned, 120), pictures.size_of(turned)
         finally:
             pictures._pillow = real
-        check("with no Pillow: plain words naming the add-on and its one command; nothing made, no crash",
-              not ok and "Pillow" in words and "pip install pillow" in words and not made and why == words
+        check("with no Pillow: plain words naming the add-on and what to say to add it; nothing made, no crash",
+              not ok and "Pillow" in words and "set up my PC" in words and not made and why == words
               and rows is None and size is None and not out.exists() and not list(d.glob("*.part")), words)
 
         if not pillow_here():
@@ -713,8 +713,8 @@ def no_pillow_check(card, drive, env):
         return
     before = sorted(os.listdir(drive))
     code, out = run_python(["-S", SCRIPTS / "night.py", "--source", card, "--check"], env=dict(env, ASSISTANT_NO_SIPS="1"))
-    check("the walk-away check stops before anything is copied, naming Pillow and its one command (exit 2)",
-          code == 2 and "Pillow" in out and "pip install pillow" in out and "Traceback" not in out
+    check("the walk-away check stops before anything is copied, naming Pillow and what to say to add it (exit 2)",
+          code == 2 and "Pillow" in out and "set up my PC" in out and "Traceback" not in out
           and sorted(os.listdir(drive)) == before, out[-500:])
 
 

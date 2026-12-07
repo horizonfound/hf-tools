@@ -207,7 +207,7 @@ def a_model():
     check("run again: nothing downloaded, nothing changed", code == 0 and "Downloading" not in out and stamp == {x.name: x.stat().st_mtime_ns for x in d.iterdir()}, out)
     for what, model in (("another file of the same size (its sha256 is wrong)", dict(good, sha256="0" * 64)),
                         ("a longer file than it should be", dict(good, bytes=good["bytes"] - 50))):
-        pc = Pc("wrong " + what[:8], **dict(base, archive=str(arc), model=model))
+        pc = Pc("wrong " + model["sha256"][:4] + str(model["bytes"]), **dict(base, archive=str(arc), model=model))
         code, out = pc.run("add", "talking")
         check(f"{what}: never opened, said so; exit 1", code == 1 and "isn't the file it should be, so I didn't open it" in out
               and not (pc.home / "talking" / addons.MODEL["folder"]).exists() and not list((pc.home / "talking" / "get").glob("*.part")), (code, out))
