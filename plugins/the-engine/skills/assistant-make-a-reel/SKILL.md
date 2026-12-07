@@ -23,7 +23,7 @@ When they ask what something on the reel page does or says (the song step, Remov
 4. **CapCut can stay open** (on a Mac). If it is open, the script writes only the new project's folder and CapCut adds it to its projects by itself; if it is closed, the project is added to CapCut's list for next time. Never ask them to quit CapCut unless the new project doesn't show up. **On a PC, a reel made while CapCut is open waits** to be added to CapCut's list. If the output ends with "NOTE: once CapCut is closed, `capcut.py open` adds the waiting reel...", ask them to close CapCut, then run `python3 <reel scripts>/capcut.py open`, which adds the reel to CapCut's list and starts CapCut. (The same line can appear on either computer when CapCut's list couldn't be saved; the answer is the same.) `python3 <reel scripts>/capcut.py open` also just starts CapCut, on either computer, whenever they want it open.
 5. **One look at the sheet, not photo by photo.** The contact sheet is how you see the shoot and the strip is how you check the order. Open a single photo larger only to settle a close call, and never more than a handful.
 6. **Nothing posts, nothing sends.**
-7. **A clip is never left out; a photo only when the song is too short** (Dec 2): then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
+7. **A clip is never left out; a photo only when the song is too short**: then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
 
 ## A talking reel is its own thing
 
@@ -74,6 +74,10 @@ When they paste "Find my clips in my vault" (or ask in their own words: "find me
 
 When they paste "Edit my reel for <shoot>" (with or without a reel's name and ", and follow my direction"), read `${CLAUDE_SKILL_DIR}/edit-my-reel.md` and `${CLAUDE_SKILL_DIR}/picking.md` in full and follow them.
 
+## Fix the timing: "Fix the timing on my reel for <shoot>[, <reel>][, and follow my note]"
+
+When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel": `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel [--reel "<name>"]`, and do what it prints.
+
 ## Step 3: the song (on the page)
 
 The page asks it ("Add your song"): they put a song, or a screen recording of a song playing, in the shoot's Music folder with **Add my music**, and the page takes the sound from a recording and sees a new file by itself; **No song** is there too. You don't ask which song, and you don't pick one.
@@ -84,7 +88,7 @@ When they bring up the song (where to get one, Remove this song, a recording the
 
 The page asks it too: "Pick the vibe", with **On every beat** (recommended), **A little of everything**, **Calm** and **Build**. You never ask it in the chat and never pick for them. How it works, if they ask:
 
-- **Every cut on a whole beat, every photo at least one beat.** No half-beat cuts, ever: Quicker is the shortest, one beat; no photo is on screen for less than about half a second (on a very fast song the shortest becomes two beats; "about" is the word: a beat that moved onto a hit you can hear can leave a one-beat photo a little under, so never promise the half second to the frame); the last photo always gets at least two beats. **Never write your own script to cut faster or on half beats.** Every cut comes from `reel.py make`, which the page runs.
+- **Every cut on a beat of their song, every photo at least one beat.** Quicker is the shortest, one beat; a photo goes quicker only where the song itself is busy (or counts in: "1, 2, 3, go"); otherwise no photo is on screen for less than about half a second (never promise the half second to the frame). **Never write your own script to cut faster or on half beats.** Every cut comes from `reel.py make`, which the page runs.
 
 The rest of how it works (hits you can hear, On every beat's rhythm, the paces, another mix, "too slow", a short song, and watching the reel before it's made: "can I see it first?", "I don't like how it flows"): read `${CLAUDE_SKILL_DIR}/song-and-vibe.md`, "Step 4", when they bring any of it up.
 

@@ -55,7 +55,7 @@ Your instructions come in parts, so each moment reads only what it needs (less t
 | "Name my clips for <shoot>" (the line under Your clips on the reel page), "name my clips", "what did I pick?" | the reel skill's "Name my clips" (`../assistant-make-a-reel/footage.md`) |
 | "Edit my reel for <shoot>[, <reel>], and follow my direction" (the line under "Would you like to direct this edit?" on the reel page), "edit my reel the way I said", "follow my direction" | the reel skill's "Edit my reel" (`../assistant-make-a-reel/edit-my-reel.md`, which sends you to its Step 2 in `../assistant-make-a-reel/picking.md`) |
 | "Here's what I'd change about the photos in my <shoot> reel" ("... about my <shoot> carousel", "... stories") | `style_notes.py add "<kit>" --format reel|carousel|stories`; do what it prints |
-| "Fix the timing on my reel for <shoot>" (a reel's name and ", and follow my note" may follow) | `../assistant-make-a-reel/scripts/timing_fix.py hear "<kit>"`; do what it prints |
+| "Fix the timing on my reel for <shoot>" (a reel's name and ", and follow my note" may follow) | `../assistant-make-a-reel/scripts/timing_fix.py hear "<kit>" [--reel "<name>"]`; do what it prints |
 | "update my answers", "redo my questions", the home page's get-to-know-you pop-up or card | `parts/about-you.md` |
 | "change the carousel", "reorder the slides", "let me move those around" | `parts/carousel-picker.md` |
 | "lay out my carousel", "design my carousel", "add text to my slides" | `parts/designer.md` |

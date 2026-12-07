@@ -810,9 +810,9 @@ def cmd_make(a):
     if picked and picked.get("beats"):
         bp = (picked["beats"].get("ai_beats") or {}).get("beats_path")
         beat_file = bp if bp and Path(bp).is_file() else None
-    if beat_file is None and song and a.kit:           # round 26: the timing they picked for this song in this shoot (timing_fix.py keep)
-        kept = Path(a.kit).expanduser() / ".kit" / "song-beats" / (Path(song).name + ".json")
-        beat_file = str(kept) if kept.is_file() else None
+    if beat_file is None and song and a.beats:         # round 26: the timing they picked for this song in this shoot (timing_fix.py keep)
+        # ours (v39 fix): handed over by the reel page, which knows the song, its trim and whether the file is still that song
+        beat_file = a.beats if Path(a.beats).is_file() else None
     pieces, facts = plan_reel(pieces_in, song, a.pace, a.song_start, a.fit, piece_hints, a.variation, beat_file,
                               song_length=(picked["seconds"] if picked else None))
     if pieces is None:
@@ -988,6 +988,7 @@ def main():
     m.add_argument("--kit", help="the post kit this reel is for: its working files go in the kit's hidden .kit/reels")
     m.add_argument("--status", help="write what happened here as a small JSON, for the reel page")
     m.add_argument("--frames", help="v37: a JSON file {photo number: {x, y, zoom}}: where each photo sits in the tall frame")
+    m.add_argument("--beats", help="round 26: a beat list to cut this song on (times in the song file given), from the reel page or timing_fix.py")
     m.add_argument("--work", help="a working folder of this run's own (the reel page's preview), in place of the kit's .kit/reels")
     s.add_argument("--kit", help="the post kit these photos are for: the sheet and photos.json go in its .kit/reels")
     s.add_argument("--before", help="the numbered list from last time (a kit's .kit/sheet.json): every photo on it keeps "

@@ -406,8 +406,8 @@ def check_reel_skill():
     case("her footage rules 4 to 6: never a photo because of a clip, never limited to the footage's setting, the same picks with or without",
          "Never choose, leave out or move a photo because of a clip" in foot and "never limit the photos to the setting the footage shows" in foot
          and "the same with footage or without" in foot)
-    case("the rules: nothing is ever left out to fit, not a photo, not a clip",
-         "**Nothing is ever left out to fit**: not a photo, not a clip." in t)
+    case("the rules: a clip is never left out, a photo only when the song is too short (v37)",
+         "**A clip is never left out; a photo only when the song is too short**" in t)
 
 
 # ---------- 6. the hello, the home page, the kit and Canva ----------
@@ -1465,9 +1465,9 @@ def check_songs_v25():
          "SHORT_SONG_FROM_TOP = 40 " in rp and all(x in read(REEL / "scripts" / "sound.py") for x in ("LEAD_NOISE_DB = -50.0", "LEAD_GAP = 0.3 ", "LEAD_WITHIN = 12.0")))
     arr_t, reel_t = " ".join(tour(SM / "parts" / "arrange.md").split()), " ".join(tour(REEL / "SKILL.md").split())   # with the look-up files
     for name, t, t_t in (("arrange.md", arr, arr_t), ("the reel skill", reel, reel_t)):
-        case(f"{name}: a song under 40 seconds starts after the last silent gap in its first 12 seconds, on the first 1 of a bar; no gap, the top",
-             "For a song under 40 seconds" in t and "after the last silent gap in the song's first 12 seconds, on the first 1 of a bar after it" in t
-             and ("with no gap it starts at the top" in t or "with no gap, at the top" in t) and '"starting the song 4 seconds in"' in t)
+        # (v37: no automatic start; the page's Trim takes a glitchy opening off)
+        case(f"{name}: a song that opens with a glitch or silence starts at its very beginning, and Trim on the page takes the opening off",
+             "A song that opens with a glitch or silence" in t and "starts at the song's very beginning" in t and "Trim" in t and "For a song under 40 seconds" not in t)
         case(f"{name}: a replaced recording's sound is taken again as \"<name> sound 2.m4a\", the first never written over, the recording listed once",
              '"<name> sound 2.m4a"' in t and "never written over" in t and "shows the recording once" in t)
         # (v37, Dec 2: Remove this song only takes the song off the post kit's list; nothing goes to the Trash; Undo right after)

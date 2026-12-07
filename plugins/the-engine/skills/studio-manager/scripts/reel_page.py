@@ -1324,19 +1324,25 @@ def _order_text(lst):
     return ",".join(f"{x['n']}{x.get('h') or ''}" for x in lst or [])
 
 
-def to_assistant_pick(saved, order):
+def to_assistant_pick(saved, order, earlier=None):
     """Round 29 (Nicole): a pick from the Assistant (kit.py picks, an idea's draft) puts the reel on "Let the Assistant
     choose", so the page shows that pick and asks "Do you like the photos I picked?". An order of the photographer's own
     is never lost: it is kept as their own order (mine_picks), one press of "I'll drag them in myself" away, as the
-    page's own button keeps it. `saved` is that reel's saved choices, changed in place; True when anything changed."""
+    page's own button keeps it. `saved` is that reel's saved choices, changed in place; True when anything changed.
+    earlier (ours, v39 fix): the Assistant's earlier picks of this reel. With them, the same photos in the same order
+    keep the Longer and Quicker the photographer set on them (as _order_used does); marks that are still exactly an
+    earlier pick's were never theirs and are replaced."""
     order = [{"n": x["n"], "h": x.get("h") or ""} for x in order or [] if isinstance(x, dict) and type(x.get("n")) is int]
     if not order:
         return False
     before = copy.deepcopy(saved)
     if saved.get("mine") and saved.get("picks"):
         saved["mine_picks"] = copy.deepcopy(saved["picks"])
+    mine = saved.get("picks") if earlier is not None and not saved.get("mine") and isinstance(saved.get("picks"), list) else None
+    theirs = bool(mine) and [x.get("n") for x in mine] == [x["n"] for x in order] and not any(_marked(mine) == _marked(e) for e in earlier)
     saved["mine"] = False
-    saved["picks"] = copy.deepcopy(order)
+    if not theirs:
+        saved["picks"] = copy.deepcopy(order)
     if saved != before:
         saved["updated"] = time.time()
         return True
@@ -1356,7 +1362,7 @@ def assistant_picked(kit, vid):
             return False
         with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
             sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
-            changed = to_assistant_pick(sv, claude)
+            changed = to_assistant_pick(sv, claude, st.get("claude_earlier") or [])
             if changed:
                 rec["saved"] = sv
         if not changed:
@@ -1395,7 +1401,8 @@ def set_assistant_pick(kit, vid, text):
             with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
                 old = _clean_order(rec.get("claude"))
                 sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
-                chose = to_assistant_pick(sv, new)          # round 29: the reel goes on "Let the Assistant choose"
+                before = _lines_as_orders(rec.get("claude_earlier")) + ([old] if old else [])
+                chose = to_assistant_pick(sv, new, before)   # round 29: the reel goes on "Let the Assistant choose"
                 if chose:
                     rec["saved"] = sv
                 if old == new and not chose:
@@ -2283,6 +2290,68 @@ def song_for_reel(kit, sid, path):
     if not t:
         return path
     return trimmed_file(kit, sid, path, t[0], t[1]) or path
+
+
+# The timing they picked for a song in this shoot (round 26, timing_fix.py keep). ours (v39 fix): kept by the page's own
+# song id, in the WHOLE song's seconds, with what tells this song from another of the same name; a trimmed song's reel
+# gets it counted from the trim's start, and a recording's reel gets it at all.
+
+BEATS_LEAST = 4                    # beats a kept timing needs inside the part of the song a reel uses (beats_lite.capcut_beats)
+
+
+def song_beats_path(kit, sid):
+    return kit / ".kit" / "song-beats" / (sid + ".json")
+
+
+def _beats_files(kit, s):
+    """Where a song's kept timing may be: by its id, else (kept before it was kept by id) by its file name."""
+    return [song_beats_path(kit, s["id"]), kit / ".kit" / "song-beats" / (Path(s["path"]).name + ".json")]
+
+
+def song_beats(kit, s):
+    """The timing kept for this song in this shoot ({time, value, bpm, one, meter...}, the whole song's seconds), or
+    None: none kept, one that can't be read, or one kept for another song that had this name."""
+    for p in _beats_files(kit, s):
+        d = _read_json(p)
+        if not isinstance(d, dict) or not isinstance(d.get("time"), list) or not isinstance(d.get("value"), list) or len(d["time"]) != len(d["value"]):
+            continue
+        if isinstance(d.get("song"), dict) and not same_recording(d["song"], s["path"])[0]:
+            continue
+        return d
+    return None
+
+
+def keep_song_beats(kit, s, d=None):
+    """Keep this timing for the song, or (d None) go back to the song as it is heard. The one before is kept beside it
+    (<id>.prev.json); nothing is lost. True when anything changed."""
+    p = song_beats_path(kit, s["id"])
+    with arrange.locked(kit / ".kit" / "song-beats.lock"):
+        there = [x for x in _beats_files(kit, s) if x.is_file()]
+        if d is None and not there:
+            return False
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if there:
+            this_computer.replace(there[0], p.with_name(s["id"] + ".prev.json"))
+            for x in there[1:]:
+                this_computer.replace(x, x.with_name(x.name + ".prev"))
+        if d is not None:
+            arrange.write_whole(p, dict(d, song=recording_print(s["path"])))
+    return True
+
+
+def beats_from(d, start=0.0, end=None):
+    """A kept timing as a file that begins `start` seconds into the song (and stops at `end`) counts it."""
+    start = float(start or 0)
+    got = [(int(round(t - start * 1000)), v) for t, v in zip(d.get("time") or [], d.get("value") or [])
+           if t >= start * 1000 - 1 and (end is None or t <= end * 1000)]
+    return dict({k: d[k] for k in ("bpm", "meter") if k in d}, one=round(float(d.get("one") or 0) - start, 3),
+                time=[max(0, t) for t, _ in got], value=[v for _, v in got])
+
+
+def _cut_of(kit, sid, src, path):
+    """(from, to) of the trim when `path` is really the trimmed part of `src`, else (0, None)."""
+    t = song_trim(kit, sid)
+    return t if t and Path(path) != Path(src) else (0.0, None)
 
 
 def song_wave(kit, sid):
@@ -4493,7 +4562,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     photos = kit_mod.photos_dir(kit, rec_kit)
     short = short_name(kit.name)
     known = [kit, photos]          # paths whose last name means something to them; anything else is never shown
-    song, song_name = None, ""
+    song, song_name, beats = None, "", None
     if ask.get("capcut_song"):
         song_name = ask["capcut_song"]          # Claude's make only (decision 2): CapCut's own music is never on the page
     elif ask.get("song"):
@@ -4508,8 +4577,13 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
             song = got
         else:
             song = s["path"]
-        song = song_for_reel(kit, ask["song"], song)     # v37: only the trimmed part, when it has a trim
+        src, song = song, song_for_reel(kit, ask["song"], song)     # v37: only the trimmed part, when it has a trim
         known += [song]
+        # ours (v39 fix): the timing they picked for this song (or the one being tried), as this file counts it
+        beats = ask["beats"] if isinstance(ask.get("beats"), dict) else song_beats(kit, s)
+        if beats:
+            beats = beats_from(beats, *_cut_of(kit, ask["song"], src, song))
+            beats = beats if len(beats["time"]) >= BEATS_LEAST else None
     reel = _reel_module("reel")
     capcut = _reel_module("capcut")
     picks = ask["picks"]
@@ -4566,6 +4640,9 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
            "--variation", str(variation), "--name", ask.get("name") or project_name(kit), "--status", str(status)]
     if preview:
         cmd += ["--work", str(work)]
+    if beats:
+        arrange.write_whole(work / "beats.json", beats)
+        cmd += ["--beats", str(work / "beats.json")]
     try:                                           # v37: where each photo sits (theirs, or on its faces)
         nums = [int(t.rstrip("+-")) for t in tokens.split(",") if t and t[0].isdigit()]
         fr = photo_frames(kit, nums, rows)
