@@ -105,7 +105,7 @@ WORDS = {
     "m_h1": "Turn your shoots <em>into posts.</em>",
     "m_lede": "When your editing is done, start here. For each shoot you'd like to make posts from, we'll build you a <b>post kit</b>, and together we'll create your reels, carousels, single photos, stories and captions. Whatever you need to support your social media.",
     "m_what_h": "What's a post kit?",
-    "m_what_p": "It's one place for everything you'll post from a shoot. Inside your post kit is where you make it all: build your reels, design your carousels and stories, and write your captions. When a piece is ready, it goes to your posting queue. Nothing is ever posted for you.",
+    "m_what_p": "It's one place for everything you'll post from a shoot. Inside your post kit is where you make it all: build your reels, design your carousels and stories, and write your captions. When a piece is ready, it goes on your posting calendar. Nothing is ever posted for you.",   # Dec 3: one set of dates
     "m_steps": "How to make a post kit from a shoot",
     "m_s1": "<b>Choose the folder with your finished photos.</b>",
     "m_pick": "Select the folder with your finished photos",

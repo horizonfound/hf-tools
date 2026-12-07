@@ -454,6 +454,7 @@ DESIGN_CORE_JS = r"""
   function takeDesign(d){
     D.design = {id: d.id, name: d.name, set: d.set || null, unfinished: !!d.unfinished, dropped: d.dropped || 0};
     D.design.ask = typeof d.ask === 'string' ? d.ask : '';      // the note for the assistant, kept with the set or the design
+    D.design.likes = typeof d.likes === 'string' ? d.likes : '';    // round 26/28: what they'd change about the pick
     rev = d.rev;
     D.st = M.tidy(d.state);
     hist.clear(); fut = [];

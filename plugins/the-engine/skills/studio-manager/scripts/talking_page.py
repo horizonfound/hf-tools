@@ -57,8 +57,8 @@ camera', null]])): Home › <shoot> post kit › Reels › Talking to camera, bu
 CSS and her Home link), the two steps after the post kit this page's own (CRUMB_WORDS). Her Back pill stays in
 the bar, hidden, as on her page. Reels links to the reel page of the same shoot (the chooser, once that lands).
 
-A Mac and a PC: the page opens on both. On a PC Edit my video answers this_computer.NO_TALKING_PC at once (a named
-gap); "Finder" reads File Explorer and the two Undo tooltips name Ctrl.
+A Mac and a PC: the page opens on both. On a PC Edit my video needs the free add-ons: without them
+it says so at once, with the words to copy into the chat (#pcSetup); "Finder" reads File Explorer and the two Undo tooltips name Ctrl.
 """
 import html
 import json
@@ -76,6 +76,7 @@ import brand            # noqa: E402
 import look             # noqa: E402
 import reel_page        # noqa: E402
 import kit_ready        # noqa: E402
+import addons           # noqa: E402
 import this_computer    # noqa: E402
 import talking_rec as TR  # noqa: E402
 import talking_css      # noqa: E402
@@ -276,13 +277,14 @@ WORDS = {
     "zoom_out": "Zoom out",
     "zoom_tl": "Zoom the timeline",
     "zoom_in": "Zoom in",
-    "tl_hint": "Drag to scrub · drag a clip's end to cut or bring back talking · a photo's ends only move the photo · "
-               "spacebar plays · zoom in to see your words",
-    "tl_hint_words": "Drag a clip's end to cut or bring back talking (sound and picture together) · a photo's ends only "
+    # ours (Nicole's fine-tune mock-up, Dec 3): a clip's end goes by time
+    "tl_hint": "Drag to scrub · drag a clip's end to fine-tune the cut, a split second at a time, and everything after it "
+               "moves along · a photo's ends only move the photo · spacebar plays",
+    "tl_hint_words": "Drag a clip's end to fine-tune the cut (sound and picture together) · a photo's ends only "
                      "change which words it covers · Split cuts between two words",
     "tl_photo_title": "Drag either end to change which words this covers",
     "tl_photo_x": "Delete this photo",
-    "tl_clip_title": "{words} · drag an end to cut or bring back (sound and picture together)",
+    "tl_clip_title": "{words} · drag an end to fine-tune the cut (sound and picture together)",
     "tl_clip_x": "Delete this clip",
     "tl_photos": "{n} photos · {spot}",
     "tl_video": "{name} · {spot}",
@@ -291,9 +293,11 @@ WORDS = {
     "split_no_clip": "Move the line onto a clip to split it",
     "split_one_word": "That clip is one word, so it can't be split smaller",
     "split_before": "Split before “{word}”",
-    "nothing_back": "Nothing cut there to bring back",
-    "brought_back": "Brought back “{words}”",
-    "cut_said": "Cut “{words}”, sound and picture",
+    "tl_more": "more of your video here · let go and everything after moves over",
+    "tl_trimmed": "trimmed · let go and everything after moves up",
+    "tl_as_was": "as it was",
+    "edge_more": "{s} s more of your video, sound and picture",
+    "edge_trimmed": "Trimmed {s} s, sound and picture",
     "cut_clip": "Cut. Undo brings it back, or find it crossed out in your script.",
     # fixing a word the transcriber got wrong (her v27, Nov 17): the legend, the highlight bar's fourth group, the
     # small box, its hover line and its toasts
@@ -488,6 +492,15 @@ OUR_WORDS.update({"make_" + k: v for k, v in TR.OUR_MAKE_WORDS.items()})
 CANT_FIND = arrange.CANT_FIND
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
 
+
+
+def _putday():
+    """round 4: the "Put it on your calendar?" pop-up (ideas_page.putday_tag), or nothing when it can't be loaded."""
+    try:
+        import ideas_page
+        return ideas_page.putday_tag()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 def not_ready_words(kit):
     """What this page says for a post kit with no numbered photos: why it can't be used, or that its photos are
@@ -1146,6 +1159,8 @@ def _step1(w, short):
         "<textarea id='visNote' maxlength='400' placeholder='" + e(w["vis_ph"], quote=True) + "'></textarea></div></div>"
         "<div class='go'><button class='btn main' id='startBtn' type='button' disabled>" + e(w["edit_video"]) + "</button><small id='goSay'></small></div>"
         "<p class='status' id='status' role='status'></p>"
+        + ("<p class='pcsetup' id='pcSetup' hidden><b>" + e(this_computer.TALKING_SETUP_SAY) + "</b> <button class='btn' id='copySetup' "
+           "type='button'>" + e(w["copy"]) + "</button></p>" if addons.needed() else "") +
         "<div class='ready' id='ready' hidden><b id='readyB'></b><p id='readyP'></p><span class='go-chat' id='goChat' hidden>" + e(w["go_chat"]) + "</span></div>"
         # her copy lines, kept for nothing else to break; never shown since v37
         "<div hidden><div id='askCut'><span id='cutLine'></span><button id='copyCut' type='button'></button></div>"
@@ -1265,7 +1280,7 @@ def _dock(w):
         "<div class='tl-track' id='tlTrack'><div class='tl-inner' id='tlInner'><div class='tl-ruler' id='tlRuler'></div>"
         "<div class='tl-photos' id='tlPhotos'></div><div class='tl-clips' id='tlClips'></div>"
         "<div class='tl-words off' id='tlWords'></div><div class='tl-head' id='tlHead'></div></div></div>"
-        "<div class='tl-hint' id='tlHint'>" + e(w["tl_hint"]) + "</div>"
+        "<div class='tl-hint' id='tlHint'>" + e(w["tl_hint"]) + "</div><div class='tl-tip' id='tlTip' hidden></div>"
         "<div class='tl-hint more' id='tlMulti' aria-live='polite'>" + e(w["multi_hint"]) + "</div></div></div>"
         "<div class='make'><div class='in'><span class='sum' id='sum'>" + e(w["sum_empty"]) + "</span>"
         "<button class='btn' id='openCC' type='button' hidden>" + e(w["open_capcut"]) + "</button>"
@@ -1331,7 +1346,8 @@ def page_html(kit_name, idea=None):
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
         + ("<script src='/box.js'></script>" if single else "") +       # + Add more photos opens the one box, for this single post
         "<script>" + reel_page.REELS_JS + "</script>"
-        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script></body></html>")
+        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script>"
+        + _putday() + "</body></html>")       # round 4: "Put it on your calendar?" once it's made
 
 
 def _idea_step1(step1, say, photos):

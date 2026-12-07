@@ -33,7 +33,8 @@ import unicodedata
 
 ID = re.compile(r"v[1-9][0-9]{0,3}")
 FIRST_ID = "v1"
-NAME_MAX = 40            # hers: the box's maxlength, and her server's cut
+NAME_MAX = 60            # hers was 40 (the box's maxlength, and her server's cut); round 21 (Nicole, Dec 5): an idea's title
+                         # such as "One beach day, three looks, all four of them" (44) fits whole
 MOST = 99                # ours: the most reels one shoot keeps (nothing is ever removed)
 
 # Hers, word for word (server.py ver_op):
@@ -55,7 +56,24 @@ def clean_name(v):
         return ""
     v = unicodedata.normalize("NFC", v)
     v = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in v)
-    return re.sub(r"\s+", " ", v).strip()[:NAME_MAX].strip()
+    v = re.sub(r"\s+", " ", v).strip()
+    if len(v) <= NAME_MAX:
+        return v
+    return cut_name(v, NAME_MAX)
+
+
+SMALL_WORDS = {"a", "an", "the", "of", "and", "or", "to", "for", "with", "in", "on", "at", "by", "from", "into",
+               "her", "his", "their", "my", "your", "our", "its", "&"}
+
+
+def cut_name(v, most):
+    """Round 21: a name too long, cut at a whole word, never ending on a small word ("...all four of") or a comma."""
+    cut = v[:most + 1]
+    cut = cut[:cut.rfind(" ")] if " " in cut and len(v) > most else cut[:most]
+    words = cut.split(" ")
+    while len(words) > 1 and words[-1].strip(",;:-\u2013\u2014").casefold() in SMALL_WORDS | {""}:
+        words.pop()
+    return " ".join(words).rstrip(" ,;:-\u2013\u2014") or v[:most].strip()
 
 
 def _entries(rec):

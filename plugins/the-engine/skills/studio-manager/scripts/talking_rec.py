@@ -104,9 +104,8 @@ kept too ("replaced", the last 12).
 
 Exit: 0 done, 1 a problem with the kit, 2 STOP (nothing was saved).
 
-A Mac and a PC: every file is read and written as UTF-8. The record and the chat's commands need no Mac. Turning
-a video into words does (a named gap): on a PC, Edit my video answers this_computer.NO_TALKING_PC at once and makes
-nothing.
+A Mac and a PC: every file is read and written as UTF-8. Turning a video into words needs the free add-ons on a PC
+(addons.py, added only on their yes): without them Edit my video says so at once and makes nothing.
 """
 import argparse
 import hashlib
@@ -124,6 +123,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer   # noqa: E402
+import addons          # noqa: E402
 import arrange         # noqa: E402
 import fresh           # noqa: E402
 import kit as kitmod   # noqa: E402
@@ -154,14 +154,16 @@ WORD_FIELDS = ("words", "sentences", "info", "transcribed", "video_key", "how", 
 # Nov 17: words they typed over on the page) is {"<word number>": "the right words"}, laid over the words when
 # the record is read (_join); the words file itself is never rewritten.
 EDIT_FIELDS = ("cut", "claude_cut", "claude_why", "splits", "speeds", "zooms", "shots", "moves", "photos", "claude_shots",
-               "claude_placed", "fixes", "cut_by", "tight")
+               "claude_placed", "fixes", "cut_by", "tight", "edges")
 # "cut_by": "rule" while the cut on the record is the first cut the Assistant made by rule when the script was
 # made (her v33, section 2); gone once the chat's finer cut is saved. "tight": true when this edit's pauses are
 # closed by the sound (her v34, section 5); only ever set with a first cut or by `listen`, so an edit made before
 # Nov 30 is worked out as it always was. "tight": false is `listen --off` (the way back): it stays false through
 # a later first cut, until `listen` is run again or the edit is started afresh.
+# "edges" (ours, Nicole's fine-tune mock-up, Dec 3): a talking clip's end dragged on the timeline by time,
+# [{"w", "side": "a" | "b", "t"}] (talking.py, edges()). Their own work, like a cut: the chat's cut asks first.
 FIRST_CUT = True                          # the switch: the Assistant cuts by rule the moment a script is made
-KEPT_WHEN_REPLACED = ("cut", "shots", "zooms", "splits", "speeds", "fixes")
+KEPT_WHEN_REPLACED = ("cut", "shots", "zooms", "splits", "speeds", "fixes", "edges")
 FIX_MOST = 80                             # hers: the fix box's maxlength
 FIXED_COUNT = "  Words fixed on the page: {n}."   # ours, for the assistant (status): how many words they fixed, never which (rule 3)
 MADE_AGAIN = "made-again"                 # in "earlier": this video's words were made again while the record was on another
@@ -497,6 +499,8 @@ def keep_replaced(rec, why):
     now = {"cut": rec.get("cut") or [], "shots": eng.shots(rec), "zooms": eng.zooms(rec),
            "splits": rec.get("splits") or [], "speeds": rec.get("speeds") or [],
            "fixes": {str(k): v for k, v in sorted(fixes_of(rec).items())}}
+    if _lst(rec, "edges"):
+        now["edges"] = _lst(rec, "edges")                 # ours (Dec 3): the ends they moved by time
     if not any(now.values()):
         return False
     lst = [x for x in _lst(rec, "replaced") if isinstance(x, dict)]
@@ -845,6 +849,9 @@ OUR_JOB_WORDS = {
     "failed": ("I couldn't turn the talking into words just now. Press Edit my video to try again.",
                "hers shows the Mac's own error words in brackets; ours keeps those in the log"),
     "pc": (this_computer.NO_TALKING_PC, "hers has no PC"),
+    "pc_addons": (this_computer.TALKING_SETUP_PC, "hers has no PC"),
+    "pc_blocked": (this_computer.TALKING_STOPPED_PC, "hers has no PC"),
+    "pc_memory": (this_computer.TALKING_MEMORY_PC, "hers has no PC"),
 }
 # Ours, shown under the "asking" line while the Mac's box is up. The box carries Apple's fixed sentence about speech
 # data being sent to Apple; the app only ever asks the Mac to do it by itself (transcribe.swift: the "by itself?"
@@ -854,6 +861,23 @@ APPLE_NOTE = ("The box says speech data will be sent to Apple. Apple puts that s
               "ask your Mac to do it by itself, and I stop if it can't.")
 # What video.preview_copy says, as this page's own lines (its `words` are the footage page's, never passed on).
 COPY_STATES = {"lowspace": "lowspace", "failed": "unreadable", "busy": "waited", "pc": "pc", "hevc_pc": "pc"}
+
+
+def copy_code(r):
+    """What a small copy that couldn't be made means for the job (`r`: what video.preview_copy said)."""
+    if "too long" in str(r.get("detail") or ""):
+        return "too_long"
+    code = COPY_STATES.get(r.get("state"), "unreadable")
+    if code == "pc" and addons.needed() and addons.sixty_four():      # a PC: the add-on that reads videos isn't there, or won't run
+        return "pc_blocked" if r.get("words") == this_computer.VIDEO_STOPPED_PC else "pc_addons"
+    return code
+
+
+def sound_code(how):
+    """What a talking video's sound that couldn't be taken out means for the job (`how`: what speech_wav said)."""
+    s = _sound()
+    return {s._NO_SOUND: "no_talking", s.NEEDS_ADDON: "pc_addons", s.ADDON_STOPPED: "pc_blocked"}.get(
+        how, "too_long" if "too long" in str(how) else "unreadable")
 
 
 def line_for(code):
@@ -893,12 +917,12 @@ def limits(length):
     turn   waiting for the computer's one video turn AND for another shoot's talking job, ONE allowance shared
            by the two waits (the plan's 900 s): does not count against the work
     setup  the first-time setup;  ask  the Mac's own question, waiting for an answer
-    copy   the small copy: the larger of 120 s and 3 times the length
+    copy   the small copy: the larger of 120 s and 3 times the length (a PC makes its own more slowly: 300 s and 8)
     sound  the larger of 120 s and the length;  words  the larger of 5 minutes and 4 times the length
     grace  30 s;  spare  a minute;  ceiling  the whole job: their sum and the spare minute."""
     n = max(0.0, float(length or 0))
     d = {"turn": float(_vm().TURN_WAIT), "setup": SETUP_LIMIT, "ask": float(_transcribe().ASK_WAIT),
-         "copy": max(120.0, 3 * n), "sound": max(120.0, n), "words": max(300.0, 4 * n), "grace": JOB_GRACE, "spare": 60.0}
+         "copy": max(300.0, 8 * n) if addons.needed() else max(120.0, 3 * n), "sound": max(120.0, n), "words": max(300.0, 4 * n), "grace": JOB_GRACE, "spare": 60.0}
     t = os.environ.get(TEST_LIMITS)
     if t:
         try:
@@ -1301,11 +1325,13 @@ def start(kit, video):
     """Edit my video: turn `video` (its key as the page sends it, or its file name) into a script, in a job of
     its own. (status, answer): {"ok": True} when the job was started, else {"ok": False, "why", "words"} with the
     page's line and NOTHING made or changed.
-    On a PC (and on a Mac older than macOS 13) it answers at once with that computer's line."""
+    On a computer that can't (a Mac older than macOS 13, a PC without its add-ons) it answers at once with that
+    computer's line."""
     kit = Path(kit)
     tr = transcriber()
-    if tr.name == "none":
-        return 200, {"ok": False, "why": tr.why(), "words": line_for(tr.why())}
+    why = tr.why() if tr.name == "none" else tr.cant_start()
+    if why:
+        return 200, {"ok": False, "why": why, "words": line_for(why)}
     with _START:
         talks = list_talks(kit)
         talk = talk_by_key(kit, video, talks) or talk_by_name(kit, video, talks)
@@ -1590,17 +1616,16 @@ def _work(kit, j, work, lim):
                 _set_copy_aside(pv)               # there, and no video: never played, never deleted; made again
             r = vm.preview_copy(talk["path"], pv, f=f, timeout=lim["copy"], wait=0)
             if not r.get("ok"):
-                code = COPY_STATES.get(r.get("state"), "unreadable")
-                if "too long" in str(r.get("detail") or ""):
-                    code = "too_long"
-                raise JobProblem(code, f"the small copy: {r.get('state')} {r.get('detail') or ''}")
+                raise JobProblem(copy_code(r), f"the small copy: {r.get('state')} {r.get('detail') or ''}")
             _step(kit, name, JOB_WORDS["to_script"])
             wav, how = _sound().speech_wav(talk["path"], work / "sound.wav", timeout=lim["sound"])
             if wav is None:
-                code = "no_talking" if how == _sound()._NO_SOUND else ("too_long" if "too long" in str(how) else "unreadable")
-                raise JobProblem(code, f"the sound: {how}")
+                raise JobProblem(sound_code(how), f"the sound: {how}")
             heard = measure_quiet(wav, kit)                 # her v34: where the sound is quiet (never stops the job)
-        got = tr.run(wav, LANG, time.time() + lim["words"], say)
+            if tr.holds_turn:                               # a PC: nothing else of ours that is big runs beside it
+                got = tr.run(wav, LANG, time.time() + lim["words"], say)
+        if not tr.holds_turn:
+            got = tr.run(wav, LANG, time.time() + lim["words"], say)
     words = got.get("words") if isinstance(got, dict) else None
     if not words:
         raise JobProblem("no_talking", "the transcriber gave no words")
@@ -1711,6 +1736,8 @@ def cmd_setup(check=False):
     if tr.name == "none":
         say(f"  Not possible here: {line_for(tr.why())}")
         return 1
+    if tr.name == "pc-speech":                    # a PC: addons.py is the one way anything is added, after their yes
+        return addons.check("talking", out=lambda s: say("  " + s))
     tools = rep.get("tools")
     if isinstance(tools, dict):
         say("  Apple's tools: " + ("found" if tools.get("found") else f"NOT found ({tools.get('why')})"
@@ -1915,7 +1942,7 @@ def has_circle(shots):
 
 # ---------- what the page is given ----------
 
-PAGE_REC = ("cut", "splits", "speeds", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode", "visual_note",
+PAGE_REC = ("cut", "splits", "speeds", "edges", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode", "visual_note",
             "cap_pos", "cap_size", "captions", "updated")
 # ours, beside hers on a whole state (v34): rec.cut_by ("rule" while the cut is the first cut by rule), "tight"
 # (the pauses are closed by the sound) and "circle" (which square of the talking video a circle shows)
@@ -2008,7 +2035,8 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
     out["cut"] = [list(p) for p in (eng._pair(x) for x in _lst(rec, "cut")) if p]
     out["claude_cut"] = rec["claude_cut"] if isinstance(rec.get("claude_cut"), list) else None    # a list, even empty: cut
     out["captions"] = rec.get("captions") is not False
-    out["cut_by"] = eng.BY_RULE if rec.get("cut_by") == eng.BY_RULE and out["claude_cut"] == out["cut"] else ""
+    out["cut_by"] = eng.BY_RULE if rec.get("cut_by") == eng.BY_RULE and out["claude_cut"] == out["cut"] and not _lst(rec, "edges") else ""
+    out["edges"] = [{"w": w, "side": side, "t": t} for (w, side), t in sorted(eng.edges(rec).items())]   # ours (Dec 3)
     out["cap_size"] = eng._num(rec.get("cap_size")) or 1
     out["photo_mode"] = rec.get("photo_mode") if rec.get("photo_mode") in ("me", "assistant") else ""
     info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
@@ -2238,7 +2266,28 @@ def _f_fixes(v, ctx):
     return {str(i): text for i, text in sorted(out.items()) if text != ctx["heard"][i]}
 
 
+MAX_EDGES = 2000                          # ours (Dec 3): far more moved ends than any reel has clips
+
+
+def _f_edges(v, ctx):
+    """Ours (Dec 3): the ends they moved by time, [{"w", "side", "t"}]: a word number, "a" (the clip's start) or
+    "b" (its end), and a moment in the video (never before 0, never far past the video's end). One per end, in
+    order."""
+    if not isinstance(v, list) or len(v) > MAX_EDGES:
+        _no("edges")
+    out = {}
+    for r in v:
+        if not isinstance(r, dict) or set(r) != {"w", "side", "t"} or r["side"] not in ("a", "b"):
+            _no("edges")
+        w, t = _int(r["w"], "edges"), _number(r["t"], "edges")
+        if not (0 <= w < ctx["n"]) or not (0 <= t <= ctx["dur"] + 1):
+            _no("edges")
+        out[(w, r["side"])] = round(t, 3)
+    return [{"w": w, "side": side, "t": t} for (w, side), t in sorted(out.items())]
+
+
 SAVE_FIELDS = {
+    "edges": _f_edges,
     "cut": _f_cut, "splits": _f_splits, "speeds": _f_speeds, "zooms": _f_zooms, "shots": _f_shots,
     "cap_pos": _f_cap_pos, "cap_size": _f_cap_size, "fixes": _f_fixes,
     "captions": lambda v, ctx: v if type(v) is bool else _no("captions"),
@@ -2324,7 +2373,9 @@ def save_from_page(kit, body):
 
         seen = {}
         words = eng._words(rec)                            # with the fixes laid over: the heard word is w0 there
-        ctx = {"n": len(words), "heard": [w["w0"] if eng.heard(w) is not None else w["w"] for w in words],
+        info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
+        dur = eng._num(info.get("dur"))
+        ctx = {"dur": dur if dur else (max([w["end"] for w in words] or [0]) + 10), "n": len(words), "heard": [w["w0"] if eng.heard(w) is not None else w["w"] for w in words],
                "on_sheet": {x["n"] for x in arrange.sheet_rows(kit)}, "footage": footage,
                "stored_ns": {k for x in had for k in x["ns"]}, "stored_v": stored_v, "known": known,
                "foot_names": foot_names, "seen": seen, "stored_overlap": overlapping(had)}
@@ -2339,6 +2390,9 @@ def save_from_page(kit, body):
             result["newer"] = True
             return False
         for k, v in clean.items():
+            if k == "edges" and not v:
+                rec.pop("edges", None)                     # ours (Dec 3): none moved, as a record before them
+                continue
             rec[k] = v
             if k in CLEARS:
                 rec[CLEARS[k][0]] = dict(CLEARS[k][1])
@@ -2375,7 +2429,8 @@ def save_from_page(kit, body):
 
 def by_rule(rec):
     """Is the cut on this record still the first cut the Assistant made by rule (untouched since)?"""
-    return rec.get("cut_by") == _engine().BY_RULE and isinstance(rec.get("claude_cut"), list) and rec["claude_cut"] == _lst(rec, "cut")
+    return (rec.get("cut_by") == _engine().BY_RULE and isinstance(rec.get("claude_cut"), list) and rec["claude_cut"] == _lst(rec, "cut")
+            and not _lst(rec, "edges"))                    # ours (Dec 3): an end they moved by time is their own work
 
 
 def merge_ranges(pairs):
@@ -2423,13 +2478,15 @@ def save_cut(kit, given, replace=False, reel=None):
         # theirs: what is on the record is not the assistant's own last cut. That holds for an EMPTY list too:
         # after the assistant's cut, bringing every word back on the page is their own work (status says so)
         theirs = (bool(rec.get("cut")) or isinstance(rec.get("claude_cut"), list)) and rec.get("claude_cut") != _lst(rec, "cut")
+        theirs = theirs or bool(_lst(rec, "edges"))        # ours (Dec 3): ends they moved by time are theirs too
         if theirs and not replace:
             raise Stop(THEIR_CUTS)
         why = given.get("why")
         why = [str(w)[:WHY_LONG] for w in (why if isinstance(why, list) else [])][:WHY_MOST]
-        if theirs and rec.get("cut") != cuts:
+        if theirs and (rec.get("cut") != cuts or _lst(rec, "edges")):
             keep_replaced(rec, "cut --replace")
         rec["cut"], rec["claude_cut"], rec["claude_why"] = cuts, [list(c) for c in cuts], why
+        rec.pop("edges", None)                             # a new cut: the ends go back to the words
         rec.pop("cut_by", None)                            # the chat's own cut now, no longer the first cut by rule
         out["n"], out["secs"] = len(cuts), eng.reel_seconds(eng.pieces(rec))
     change(kit, fn, reel=reel)
@@ -3060,7 +3117,7 @@ def cmd_listen(kit, reel=None, off=False):
                 wav, how = _sound().speech_wav(talk["path"], work / "sound.wav")
                 if wav is None:
                     log(f"{kit.name}: listen could not get the sound ({how})")
-                    raise Stop(this_computer.NO_TALKING_PC if this_computer.WINDOWS else LISTEN_NO)
+                    raise Stop(line_for(sound_code(how)) if sound_code(how).startswith("pc_") else LISTEN_NO)
                 heard = measure_quiet(wav, kit)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -3120,7 +3177,7 @@ def cmd_status(kit, reel=None):
     cut = _lst(rec, "cut")
     cut_by = "not cut yet" if not isinstance(rec.get("claude_cut"), list) and not cut else (
         "the first cut, made by rule when the script was: yours to improve" if by_rule(rec) else
-        "your cut" if rec.get("claude_cut") == cut else "their own cuts (ask before replacing them)")
+        "your cut" if rec.get("claude_cut") == cut and not _lst(rec, "edges") else "their own cuts (ask before replacing them)")
     say(f"  Script: {len(words)} words, {sum(eng.kept(rec))} kept, {len(cut)} cuts ({cut_by}).")
     say(f"  The reel: {eng.reel_seconds(pcs):.1f} seconds in {len(pcs)} pieces"
         + (", its pauses closed by the sound." if eng.is_tight(rec) else "."))

@@ -533,6 +533,11 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     idx = [i0]
     for h in holds:
         idx.append(idx[-1] + h)
+    times = got.get("times")                              # round 24: every cut on one of the song's own hits, by time
+    if times:
+        beats = times
+        idx = list(range(len(times)))
+        i0 = 0
     from_f = int(beats[i0] * FPS + 1e-6)                  # the song starts on the frame at or before the first beat
     if n_build:                                           # v37: from the song's own start, the build-up flashes first
         from_f = int(float(build.get("start") or 0.0) * FPS + 1e-6)
@@ -550,7 +555,11 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     if song and song_length and len(cut_f) > 1:          # v37: the last photo plays to the end of the song (the reel used to
         end_f = int((float(song_length) - song_from) * FPS + 1e-6)   # stop at the last beat it heard, a second or so early)
         if end_f > cut_f[-1] and end_f - cut_f[-1] <= 3 * FPS:
-            cut_f[-1] = end_f
+            last = items[-1]
+            if last["kind"] == "clip":                   # ours (v39 fix): a clip that ends the reel never runs past its card
+                room = min(float(last["seconds"]) + timing.CLIP_OVERSHOOT, float(last["length"]) - float(last["src"]))   # or video
+                end_f = min(end_f, cut_f[-2] + int(room * FPS + 1e-6))
+            cut_f[-1] = max(cut_f[-1], end_f)
     out = []
     for x, a, b in zip(items, cut_f, cut_f[1:]):
         piece = {"path": x["path"], "w": x.get("w", 0), "h": x.get("h", 0), "start_f": a, "dur_f": b - a,
@@ -577,6 +586,8 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
             piece.update(clip=True, src=round(src, 3), length=length)
         out.append(piece)
     steps = [h // 2 if h % 2 == 0 else h / 2 for h in holds]   # beats; v37: a flash is half a beat (0.5)
+    if times:                                             # round 24: beats each piece really stays, to the half beat
+        steps = [max(0.5, round(2 * (b - a) / grid.period) / 2) for a, b in zip(times, times[1:])]
     if n_build:                                           # v37: the build-up flashes, in beats (a small part of one)
         steps = [round((cut_f[1] - cut_f[0]) / FPS / grid.period, 2)] * n_build + steps
     words, shortest, longest = timing.describe(items, steps, grid.period, vibe)
@@ -600,12 +611,14 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
              "wide_clips": wide_clips, "clips": clips,
              "photo_count": photo_no,
              "beats_line": ((f"Build-up: {fl if n_build else 0} quick flashes, then {n_build - fl} held to the drop, then " if n_build else "")
-                            + timing.beats_line(items[n_build:], holds)), "hits_line": timing.hits_line(grid, i0, holds),
-             "real_hits_line": timing.real_hits_line(grid, i0, holds),
+                            + timing.beats_line(items[n_build:], holds)),
+             "hits_line": None if times else timing.hits_line(grid, i0, holds),
+             "real_hits_line": timing.real_hits_times(grid, times) if times else timing.real_hits_line(grid, i0, holds),
              "kind_note": (f"I left out your last {'photo' if left_out == 1 else str(left_out) + ' photos'}: your song is "
                            f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
                           else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
-             "left_out": left_out}
+             "left_out": left_out,
+             "kept": got.get("kept")}                     # ours (v39 fix): the places that are in the reel, when some wait
     return out, facts
 
 
@@ -797,6 +810,9 @@ def cmd_make(a):
     if picked and picked.get("beats"):
         bp = (picked["beats"].get("ai_beats") or {}).get("beats_path")
         beat_file = bp if bp and Path(bp).is_file() else None
+    if beat_file is None and song and a.beats:         # round 26: the timing they picked for this song in this shoot (timing_fix.py keep)
+        # ours (v39 fix): handed over by the reel page, which knows the song, its trim and whether the file is still that song
+        beat_file = a.beats if Path(a.beats).is_file() else None
     pieces, facts = plan_reel(pieces_in, song, a.pace, a.song_start, a.fit, piece_hints, a.variation, beat_file,
                               song_length=(picked["seconds"] if picked else None))
     if pieces is None:
@@ -821,9 +837,12 @@ def cmd_make(a):
     # every piece as the reel page plays it before it is made (Nicole's v27, "Watch your reel before you make
     # it"): a photo by its number, a clip by its place in --clips (c1, c2...) and where it starts in its video;
     # never a path. The song's start and length go with them.
+    # ours (v39 fix): only what is really in the reel (photos that wait for a longer song are not), so a clip that plays
+    # after them is the clip, never the next photo
+    shown = [order[k] for k in facts["kept"]] if facts["kept"] is not None else order
     status_pieces = [dict({"kind": "photo", "n": picks[k]} if kind == "photo" else {"kind": "clip", "c": k + 1, "src": p["src"]},
                           start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)), **({"frame": p["frame"]} if p.get("frame") else {}))
-                     for (kind, k), p in zip(order, pieces)]
+                     for (kind, k), p in zip(shown, pieces)]
     status_song = ({"from": facts["song_from"], "length": plan["song"]["length"]} if song else None)
     when = ""
     if song:
@@ -894,10 +913,9 @@ def cmd_make(a):
     try:
         pq = HERE.parent.parent / "studio-manager" / "scripts" / "posting_queue.py"
         if pq.exists() and a.shoot:
-            r = subprocess.run([sys.executable, str(pq), "made", f"{a.shoot} reel", "--where", dest.name],
-                               capture_output=True, encoding="utf-8", errors="replace", timeout=20)
-            if r.returncode == 0:
-                say("It's in your posting queue as in progress; say \"the reel is ready\" when it's exported.")
+            # ours (v39 fix): said to nobody; a reel's day is the calendar's (Put it on my calendar, in its post kit)
+            subprocess.run([sys.executable, str(pq), "made", f"{a.shoot} reel", "--where", dest.name],
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=20)
     except Exception:
         pass
 
@@ -969,6 +987,7 @@ def main():
     m.add_argument("--kit", help="the post kit this reel is for: its working files go in the kit's hidden .kit/reels")
     m.add_argument("--status", help="write what happened here as a small JSON, for the reel page")
     m.add_argument("--frames", help="v37: a JSON file {photo number: {x, y, zoom}}: where each photo sits in the tall frame")
+    m.add_argument("--beats", help="round 26: a beat list to cut this song on (times in the song file given), from the reel page or timing_fix.py")
     m.add_argument("--work", help="a working folder of this run's own (the reel page's preview), in place of the kit's .kit/reels")
     s.add_argument("--kit", help="the post kit these photos are for: the sheet and photos.json go in its .kit/reels")
     s.add_argument("--before", help="the numbered list from last time (a kit's .kit/sheet.json): every photo on it keeps "

@@ -104,6 +104,37 @@ LOOK = r"""
 .nkb-th .nkb-from{position:absolute;left:3px;bottom:3px;font:700 9px/1 var(--nkb-sans);background:rgba(255,255,255,.92);color:var(--nkb-ink);padding:2px 4px;pointer-events:none}
 .nkb-th.lib .nkb-vid{left:auto;right:3px}
 @media(prefers-reduced-motion:reduce){.nkb-bar i{transition:none}}
+/* round 5 (Nicole, Dec 3, her mock-up single-ask.html): "Not sure what to post?" at the top of New single post */
+.spcard{display:flex;justify-content:space-between;align-items:center;gap:14px;background:#F5F3EF;border:1.5px solid #E4DFD6;padding:16px 18px;margin:14px 0 4px;text-decoration:none;color:#16161A;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.spcard[hidden],.spor[hidden]{display:none}
+.spcard:hover{border-color:#16161A}
+.spcard b{display:block;font-size:16px}.spcard small{display:block;font-size:13.5px;color:#55545A;margin-top:2px}
+.spgo{background:#D9603A;color:#fff;font-weight:700;font-size:14px;padding:10px 14px;white-space:nowrap}
+.spor{margin:16px 0 4px;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#55545A}
+/* round 13 (Nicole's flow mock-up, Dec 4, flow-1 to flow-3): the ideas card under "Making <name>" */
+.nkb-ia{margin-top:16px;background:#F5F3EF;padding:18px 20px;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
+.nkb-ia[hidden]{display:none}
+.nkb-bts{background:#fff;border:2px solid #D9603A;padding:14px 18px}.nkb-bts+.nkb-ia{margin-top:12px}
+.nkb-bts h3{font-size:18px!important;line-height:1.2!important}.nkb-bts p{margin-bottom:10px!important}
+.nkb-bts .btns{display:flex;gap:10px;flex-wrap:wrap}
+.nkb-bts .yes{background:#16161A;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14.5px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
+.nkb-bts .not{background:#fff;color:#16161A;border:1.5px solid #16161A;border-radius:999px;padding:9px 18px;font:700 14.5px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
+.nkb-bts .note{margin:10px 0 0!important;font-size:12.5px!important}
+.nkb-ia .ak{margin:0 0 6px;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#D9603A}
+.nkb-ia h3{margin:0 0 6px;font:700 22px/1.12 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em}.nkb-ia h3 span{color:#D9603A}
+.nkb-ia p{margin:0 0 12px;color:#55545A;font-size:14.5px;line-height:1.45}
+.nkb-ia .copyline{display:flex;gap:8px}.nkb-ia code{flex:1;background:#fff;border:1.5px solid #16161A;padding:11px 12px;font:15px "Helvetica Neue",Helvetica,Arial,sans-serif;user-select:all}
+.nkb-ia .btn{background:#D9603A;color:#fff;border:0;padding:12px 20px;font:700 15px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
+.nkb-ia .no{display:block;margin-top:10px;background:none;border:0;padding:0;font:13.5px "Helvetica Neue",Helvetica,Arial,sans-serif;color:#55545A;text-decoration:underline;cursor:pointer}
+.nkb-ia .said{margin:8px 0 0!important;font-size:13.5px}
+.nkb-ia .look{display:flex;gap:6px;margin:12px 0 4px}.nkb-ia .look img{width:46px;height:58px;object-fit:cover;opacity:.35;transition:opacity .3s}
+.nkb-ia .look img.on{opacity:1;outline:2px solid #D9603A;outline-offset:1px}
+.nkb-ia .dots::after{content:"";animation:nkbd 1.4s steps(4) infinite}@keyframes nkbd{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+.nkb-ia .ready{display:flex;gap:6px;margin:10px 0 14px}.nkb-ia .ready img{width:64px;height:80px;object-fit:cover}
+.nkb-ia .go{display:inline-block;background:#16161A;color:#fff;padding:12px 18px;font:700 15px "Helvetica Neue",Helvetica,Arial,sans-serif;text-decoration:none}
+.nkb-ia .sub{display:block;margin-top:10px;font-size:13.5px;color:#55545A}.nkb-ia .sub a,.nkb-ia .sub button{color:#16161A;background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
+.nkb-making .nkb-done{color:#2F7D4F;font-weight:700}
+@media(prefers-reduced-motion:reduce){.nkb-ia .dots::after{animation:none;content:"…"}.nkb-ia .look img{transition:none}}
 """
 
 MARKUP = r"""
@@ -111,6 +142,8 @@ MARKUP = r"""
   <button class="nkb-x" type="button" id="nkbX"></button>
   <button class="nkb-back" type="button" id="nkbBack" hidden></button>
   <h2 id="nkbT"></h2>
+  <a class="spcard" id="nkbIdeas" href="/single-ideas" hidden><span><b id="nkbIdeasB"></b><small id="nkbIdeasS"></small></span><span class="spgo" id="nkbIdeasGo"></span></a>
+  <div class="spor" id="nkbOr" hidden></div>
   <p class="nkb-lede" id="nkbLede"></p>
   <div class="nkb-form" id="nkbForm">
     <div class="nkb-row">
@@ -157,6 +190,8 @@ MARKUP = r"""
     <div class="nkb-kit"><div class="im" id="nkbMkIm"></div><div><b id="nkbMkName"></b><small id="nkbMkSay" role="status"></small>
       <div class="nkb-bar"><i id="nkbMkBar"></i></div></div></div>
     <p class="nkb-say" id="nkbMkNote"></p>
+    <div class="nkb-ia nkb-bts" id="nkbBts" hidden></div>
+    <div class="nkb-ia" id="nkbIa" hidden></div>
   </div>
 </div>
 """
@@ -253,6 +288,7 @@ function close(){
   if (!pop) return;
   dropEntry();
   pop.classList.remove('on');
+  if (window.__ideasHold) { window.__ideasHold = null; if (window.__ideasNoteLook) window.__ideasNoteLook(); }   // round 13: the corner note may show now
   if (S) { S.open = false; S.items.forEach(i => { if (i.url) { try { URL.revokeObjectURL(i.url); } catch (e) {} i.url = null; } });
     if (S.opts && typeof S.opts.onClose === 'function') { try { S.opts.onClose(); } catch (e) {} } }
 }
@@ -263,6 +299,10 @@ function setMode(m){
   $('nkbT').innerHTML = single ? W.single_title_new : kit ? W.kit_title : (f.title || W.kit_title);   // markup of ours (an <em>); a kit's name comes escaped
   $('nkbLede').textContent = single ? '' : kit ? W.kit_lede : (f.lede || ''); $('nkbLede').hidden = single;
   $('nkbNameRow').hidden = !kit; $('nkbMakeRow').hidden = !single;
+  // round 5: "Not sure what to post?" opens Ideas for a single post; "Or make your own" above the steps
+  $('nkbIdeas').hidden = !single; $('nkbOr').hidden = !single;
+  $('nkbIdeasB').textContent = W.ideas_b; $('nkbIdeasS').textContent = W.ideas_s; $('nkbIdeasGo').textContent = W.ideas_go; $('nkbOr').textContent = W.ideas_or;
+  $('nkbIdeas').onclick = e => { e.preventDefault(); leaveTo('/single-ideas'); };
   // a new single post (her mock-up): 1 · What do you want to make?  2 · Add your photos and videos (two ways)
   const form = $('nkbForm'), filesRow = $('nkbLab').parentNode, makeRow = $('nkbMakeRow');
   if (single && makeRow.nextElementSibling !== filesRow) form.insertBefore(makeRow, filesRow);
@@ -490,24 +530,127 @@ function told(d){
   else $('nkbSay').textContent = words;
   ready();
 }
+// ---- round 13 (Nicole's flow mock-up, Dec 4): "Want ideas for what to post from this shoot?" while the photos come in.
+// Only for + New post kit (not the Create a reel box, which opens its own page). The box does NOT jump to the post kit
+// when the photos are in: the question stays until they choose. Copy -> "Looking through your <n> photos…" (her
+// break words), then "✓ <N> ideas for <name> are ready" and See your ideas (the big ideas page). "No thanks" opens
+// the post kit (once the photos are in). It follows /ideas-state for the kit; a look that never came back (the sign's
+// 10 minutes ran out with no ideas) goes back to the question, with a plain line to ask again.
+function iaOn(){ return S && S.mode === 'kit' && !S.opts.make; }
+function iaPhotos(){ return ticked().filter(i => i.kind === 'photo' && i.id); }
+function iaName(){ return (S.ia && S.ia.short) || $('nkbNm').value.trim(); }
+function iaDraw(){
+  const ia = S.ia, box = $('nkbIa'); if (!ia) { box.hidden = true; return; }
+  box.hidden = false; clearInterval(ia.spin); ia.spin = null;
+  const n = ia.count || iaPhotos().length, name = iaName();
+  if (ia.stage === 'ready' && ia.ready) {
+    const r = ia.ready, k = encodeURIComponent(ia.kit).replace(/['()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    box.innerHTML = '<p class="ak">' + esc(W.ia_eyebrow) + '</p><h3>✓ <span>' + esc(fill(r.count === 1 ? W.ia_ready_n1 : W.ia_ready_n, {n: r.count})) + '</span> ' + esc(fill(r.count === 1 ? W.ia_ready_for1 : W.ia_ready_for, {name})) + '</h3>'
+      + '<div class="ready">' + r.covers.slice(0, 6).map(c => '<img src="/kit-photo?kit=' + k + '&n=' + c + '&size=s" alt="">').join('') + '</div>'
+      + '<a class="go" href="' + esc(ia.big) + '" id="nkbIaGo">' + esc(W.ia_see) + '</a><span class="sub">' + esc(fill(W.ia_saved, {name})) + '</span>';
+    window.__ideasHold = ia.kit;
+    return; }
+  if (ia.stage === 'look') {
+    const all = iaPhotos(), ph = all.length <= 10 ? all : Array.from({length: 10}, (_, i) => all[Math.round(i * (all.length - 1) / 9)]);   // spread through the shoot
+    box.innerHTML = '<p class="ak">' + esc(W.ia_eyebrow) + '</p><h3>' + esc(W.ia_look_a) + ' <span>' + esc(fill(W.ia_look_b, {n})) + '</span><span class="dots"></span></h3>'
+      + '<div class="look">' + ph.map(i => '<img src="/box-thumb?tray=' + S.tray + '&id=' + encodeURIComponent(i.id) + '" alt="">').join('') + '</div>'
+      + '<p>' + esc(W.ia_break) + '</p><span class="sub"><button type="button" id="nkbIaKit">' + esc(W.ia_to_kit) + '</button></span>';
+    const im = [].slice.call(box.querySelectorAll('.look img')); let i = 0;
+    if (im.length) { im[0].classList.add('on'); ia.spin = setInterval(() => { im.forEach(x => x.classList.remove('on')); im[++i % im.length].classList.add('on'); }, 450); }
+    $('nkbIaKit').onclick = iaMine;
+    return; }
+  box.innerHTML = '<p class="ak">' + esc(ia.done ? W.ia_in : W.ia_coming) + '</p><h3>' + esc(W.ia_h_a) + ' <span>' + esc(W.ia_h_b) + '</span></h3>'
+    + '<p>' + esc(fill(W.ia_say, {n})) + '</p>'
+    + '<div class="copyline"><code id="nkbIaLine">' + esc(fill(W.ia_line, {name})) + '</code><button class="btn" type="button" id="nkbIaCp">' + esc(W.ia_copy) + '</button></div>'
+    + (ia.stage === 'copied' ? '<p class="said">' + esc(W.ia_copied) + '</p>' : '')      // round 18: copied, the chat hasn't started yet
+    + (ia.again ? '<p class="said">' + esc(W.ia_again) + '</p>' : '') + (ia.mine ? '<p class="said">' + esc(W.ia_mine_wait) + '</p>' : '')
+    + '<button class="no" type="button" id="nkbIaNo">' + esc(W.ia_no) + '</button>';
+  $('nkbIaCp').onclick = iaCopy; $('nkbIaNo').onclick = iaMine;
+}
+async function iaCopy(){
+  const ia = S.ia, line = $('nkbIaLine').textContent;
+  let ok = false;
+  try { const a = document.createElement('textarea'); a.value = line; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.focus(); a.select(); ok = document.execCommand('copy'); a.remove(); } catch (e) { ok = false; }
+  if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(line); ok = true; } catch (e) { ok = false; } }
+  if (!ok) { const r = document.createRange(); r.selectNodeContents($('nkbIaLine')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    $('nkbIaCp').textContent = /Mac/i.test(navigator.platform || navigator.userAgent) ? W.ia_by_hand : W.ia_by_hand.replace('Command', 'Ctrl');
+    return; }                      // ours (v39 fix): copied by hand: the line stays selected, and nothing says Copied
+  ia.stage = 'copied'; ia.again = false; ia.asked = Date.now(); ia.sentAsk = false;      // round 18: "look" waits for the chat
+  if (S && S.ia === ia) iaDraw();
+  iaAsk();
+}
+function iaAsk(){ const ia = S.ia; if (!ia || ia.sentAsk || !ia.kit || ia.stage !== 'copied') return; ia.sentAsk = true; post('/ideas', {action: 'asked', what: 'ideas', kit: ia.kit}); }
+function iaMine(){
+  const ia = S.ia; ia.mine = true;
+  if (ia.done && ia.go) { leaveTo(ia.go); return; }
+  if (ia.stage === 'ask' || ia.stage === 'copied') iaDraw();
+}
+async function iaFollow(){
+  const ia = S && S.ia; if (!ia || !ia.kit) return;
+  let j = null; try { const r = await fetch('/ideas-state?kit=' + encodeURIComponent(ia.kit), {cache: 'no-store'}); if (r.ok) j = await r.json(); } catch (e) {}
+  if (!j || !S || S.ia !== ia) return;
+  ia.short = j.short || ia.short; ia.big = j.big; ia.count = j.photo_count || ia.count;
+  const was = ia.stage;
+  if (j.ready && (ia.stage === 'look' || ia.stage === 'copied' || ia.stage === 'ready')) { ia.stage = 'ready'; ia.ready = j.ready; }
+  else if (j.making_ideas && (ia.stage === 'copied' || ia.stage === 'ask')) { ia.stage = 'look'; ia.asked = Date.now(); }      // round 18: the chat started
+  else if (ia.stage === 'copied' && ia.sentAsk && !j.copied_ideas && Date.now() - ia.asked > 8000) { ia.stage = 'ask'; }      // round 18: never started: the plain box, quietly
+  else if (ia.stage === 'look' && !j.making_ideas && Date.now() - ia.asked > 8000) { ia.stage = 'ask'; ia.again = true; }
+  if (ia.stage !== was || ((ia.stage === 'ask' || ia.stage === 'copied') && !$('nkbIaLine'))) iaDraw();
+}
+// ---- round 27 (Nicole's mock-up bts-question.html): while the photos copy in, a new post kit with no videos is asked
+// "Do you have any behind the scenes videos from this shoot?", above the ideas offer. It only asks: nothing on the
+// computer is looked through. Yes, add my videos opens the post kit's own + Add photos and videos (videos go into its
+// Footage folder) as soon as the photos are in, then goes on to the post kit (or the ideas, when they are ready).
+function btsDraw(){
+  const b = S.bts, box = $('nkbBts'); if (!b || b.stage === 'off') { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<h3>' + esc(W.bts_h) + '</h3><p>' + esc(b.stage === 'wait' ? W.bts_wait : W.bts_say) + '</p>'
+    + (b.stage === 'ask' ? '<div class="btns"><button class="yes" type="button" id="nkbBtsYes">' + esc(W.bts_yes) + '</button><button class="not" type="button" id="nkbBtsNo">' + esc(W.bts_no) + '</button></div>' : '')
+    + '<p class="note">' + esc(W.bts_later) + '</p>';
+  if (b.stage === 'ask') { $('nkbBtsYes').onclick = btsYes; $('nkbBtsNo').onclick = () => { b.stage = 'off'; btsDraw(); }; }
+}
+function btsYes(){ const ia = S.ia; if (ia && ia.done && ia.kit) { btsOpen(); return; } S.bts.stage = 'wait'; btsDraw(); }
+function btsOpen(){
+  const ia = S.ia, go = (ia.stage === 'ready' && ia.big) || ia.go;
+  window.open_new_kit_box({mode: 'add', kit: ia.kit, onDone: () => { if (go) leaveTo(go); return false; }});
+}
 function follow(words){
   S.following = true; form(false);
+  if (iaOn()) { S.ia = {stage: 'ask', kit: null, short: '', done: false, go: null, mine: false, again: false, count: iaPhotos().length};
+    $('nkbLede').hidden = true; $('nkbMkNote').textContent = ''; iaDraw();
+    S.bts = ticked().some(i => i.kind === 'video') ? null : {stage: 'ask'}; btsDraw();      // round 27
+    $('nkbMkName').textContent = fill(W.ia_making, {name: $('nkbNm').value.trim()});
+    const me = S, every = setInterval(() => { if (S !== me || !me.ia) { clearInterval(every); return; } iaFollow(); }, 3000); }
+  else { $('nkbIa').hidden = true; S.bts = null; btsDraw(); }
   const first = ticked().find(i => i.kind === 'photo');
   $('nkbMkIm').style.backgroundImage = first && first.id ? 'url("/box-thumb?tray=' + S.tray + '&id=' + first.id + '")' : '';
   $('nkbMkName').textContent = S.mode === 'kit' ? $('nkbNm').value.trim() : S.mode === 'single' ? W['what_' + S.kind].replace(/^./, c => c.toUpperCase()) : ((S.facts && S.facts.go) || '');
-  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; $('nkbMkNote').textContent = W.bringing;
+  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) $('nkbMkNote').textContent = W.bringing;
   const mine = S;
   const tick = async () => {
     if (mine !== S) return;
     let j = null; try { j = await (await fetch('/box-status?tray=' + mine.tray, {cache: 'no-store'})).json(); } catch (e) {}
     if (mine !== S) return;
+    if (j && j.kit && mine.ia && !mine.ia.kit) { mine.ia.kit = j.kit; iaAsk(); }
+    if (j && j.state === 'done' && mine.ia) {         // round 13: the photos are in; the question stays until they choose
+      const ia = mine.ia; ia.done = true; ia.go = j.go || null; ia.kit = j.kit || ia.kit; mine.following = false;
+      if (j.name) $('nkbMkName').textContent = fill(W.ia_making, {name: j.name});
+      $('nkbMkBar').style.width = '100%';
+      const all = j.of && j.done >= j.of, vids = ticked().some(i => i.kind !== 'photo');
+      $('nkbMkSay').innerHTML = all ? '<span class="nkb-done">' + esc(fill(vids ? W.ia_all_in_v : W.ia_all_in, {n: j.of})) + '</span>' : esc(j.words || '');
+      iaAsk();
+      if (mine.bts && mine.bts.stage === 'wait' && mine.open) { btsOpen(); return; }      // round 27: Yes, add my videos
+      if (ia.mine && ia.go && mine.open) { leaveTo(ia.go); return; }
+      if (ia.stage === 'ask' || ia.stage === 'copied') iaDraw();
+      iaFollow();
+      return; }
     if (j && j.state === 'done') { $('nkbMkSay').textContent = j.words; $('nkbMkBar').style.width = '100%'; mine.following = false;
       if (typeof mine.opts.onDone === 'function') { let stay = true; try { stay = mine.opts.onDone(j); } catch (e) {} if (stay === false) { close(); return; } }
       if (!mine.open) return;                                 // they closed the box and kept working: the page stays where it is
       if (mine.mode === 'add' || (mine.mode === 'vault' && !mine.opts.make)) { if (mine.hist && history.state && history.state.box) { mine.hist = false; try { history.replaceState(null, ''); } catch (e) {} } location.reload(); return; }
       if (j.go) leaveTo(j.go + (mine.toLibrary ? (j.go.indexOf('?') > -1 ? '&' : '?') + 'library=1' : '')); return; }
     if (j && (j.state === 'taken' || j.state === 'stopped' || j.state === 'none')) { told(j.state === 'none' ? null : j); return; }
-    if (j) { $('nkbMkSay').textContent = j.words || ''; if (j.of) $('nkbMkBar').style.width = Math.round(100 * j.done / j.of) + '%'; if (j.name && mine.mode === 'kit') $('nkbMkName').textContent = j.name; }
+    if (j) { $('nkbMkSay').textContent = j.words || ''; if (j.of) $('nkbMkBar').style.width = Math.round(100 * j.done / j.of) + '%'; if (j.name && mine.mode === 'kit') $('nkbMkName').textContent = mine.ia ? fill(W.ia_making, {name: j.name}) : j.name; }
     setTimeout(tick, 600);
   };
   setTimeout(tick, 250);
@@ -556,12 +699,37 @@ def script():
     words.update({"single_title_new": "New single <em>post</em>", "step1": "1 · What do you want to make?",
                   "step2": "2 · Add your photos and videos", "drag_own": "Your own photos and videos",
                   "drag_own_small": "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again.",
-                  "lib_way": "Choose from your library", "lib_way_small": "Your post opens with your whole library beside it. Search or look through every shoot and tap what you want.",
+                  "lib_way": "Choose from your library", "lib_way_small": "Your post opens with your whole library beside it. Look through every shoot and tap what you want.",
                   "from_lib": "Library", "from_yours": "Yours", "make_it": "Make it",
                   "fit_photos": "Just photos uses only the photos, so the clips wait in your library.",
                   "fit_photo_kinds": "Carousels and stories hold photos, so the clips wait in your library.",
                   "fit_broll": "B-roll is only clips, so the photos wait in your library."})
     # ours (drafts for Nicole): her fit lines have no Talking to camera one; the Back button; a Make it with no kind
+    # round 5 (Nicole, Dec 3, her mock-up single-ask.html), word for word
+    words.update({"ideas_b": "Not sure what to post?",
+                  "ideas_s": "I can look through your whole library and come up with ideas made from your own photos.",
+                  "ideas_go": "Get ideas →", "ideas_or": "Or make your own"})
+    # round 13 (Nicole's flow mock-up, Dec 4: + New post kit to the ideas), word for word; ours: the copy-by-hand,
+    # "ask again" and "No thanks before the photos are in" lines
+    words.update({"ia_coming": "While your photos come in", "ia_making": "Making {name}", "ia_in": "Your photos are in",
+                  "ia_h_a": "Want ideas for what to", "ia_h_b": "post from this shoot?",
+                  "ia_say": "I'll look through all {n} photos and come up with ideas made from what you shot. Copy this into the chat:",
+                  "ia_line": "Give me ideas for {name}", "ia_copy": "Copy", "ia_no": "No thanks, I'll make the posts myself",
+                  "ia_eyebrow": "Ideas for this shoot", "ia_look_a": "Looking through your", "ia_look_b": "{n} photos",
+                  "ia_break": "This takes a few minutes, so it's the perfect time for a little break. Grab a coffee, stretch, take a breath. I'm using your chat box while I work, and I'll let you know the moment your ideas are ready.",
+                  "ia_to_kit": "Go to the post kit",
+                  "ia_ready_n": "{n} ideas", "ia_ready_n1": "1 idea", "ia_ready_for": "for {name} are ready", "ia_ready_for1": "for {name} is ready",
+                  "ia_see": "See your ideas →", "ia_saved": "They're saved in {name}'s post kit too.",
+                  "ia_all_in": "✓ All {n} photos are in, each one checked.", "ia_all_in_v": "✓ All {n} photos and videos are in, each one checked.",
+                  "ia_by_hand": "Press Command-C", "ia_again": "Nothing came back yet. Copy the line again to ask.",
+                  "ia_copied": "Copied. Paste it into the chat to start.",
+                  "ia_mine_wait": "Your post kit opens as soon as your photos are in."})
+    # round 27 (Nicole's mock-up bts-question.html), word for word; ours: the line while the photos are still copying
+    words.update({"bts_h": "Do you have any behind the scenes videos from this shoot?",
+                  "bts_say": "Clips of you shooting, the setup, the drive, the place before everyone arrived. They become behind the scenes reels, B-roll and voiceovers, and give you more ideas to post.",
+                  "bts_yes": "Yes, add my videos", "bts_no": "Not right now",
+                  "bts_later": "You can always add them later with + Add photos and videos on your post kit.",
+                  "bts_wait": "Your videos box opens as soon as your photos are in."})
     words.update({"fit_talking": "Talking to camera uses one video, so the other clips wait in your library.",
                   "back": "Back", "pick_kind": "Pick what you want to make first."})
     return (JS.replace("__WORDS__", json.dumps(words, ensure_ascii=False))

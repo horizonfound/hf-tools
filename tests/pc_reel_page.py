@@ -19,12 +19,12 @@ numbered list (sheet.json) written by hand, and the test beat WAV. In a scratch 
   6. a recording's sound made once beside it ("<name> sound.wav" on a PC with no ffmpeg, ".m4a" on a Mac), used
      again, never written over; one beside a recording that can't be read is left as it is, and a new one made
      beside it ("<name> sound 2..."). SKIP when this computer can't take the sound out of a video;
-  7. step 1, the footage: header-only videos listed by key; one that plays as it is (H.264) ready to play with no
+  7. step 1, the footage, on a PC without its add-on: header-only videos listed by key; one that plays as it is (H.264) ready to play with no
      strip, the PC's plain words where anything else would play (this_computer.NO_PREVIEW, HEVC_HELP for an
      iPhone's HEVC); two still being copied in, listed by name with nothing read or made; the page's PC lines;
      a moment added, changed, removed and put back, and a test make with a clip (Bookends, one clip in twice). On
      a Mac the PC's route is asked for.
-  8. the chat's footage look (footage.py) on a PC: scan and close make no sheets and stop with exit 3 in plain
+  8. the chat's footage look (footage.py) on a PC without its add-on: scan and close make no sheets and stop with exit 3 in plain
      words (still printing each video's key and facts); moments refused when wrong, written when right, their own
      moment kept first.
 Every line says PASS, FAIL or SKIP. Exit 1 only when something FAILED; the scratch folder is then kept (its place is
@@ -62,6 +62,7 @@ STUDIO.mkdir()
 os.environ["STUDIO_HOME"] = str(STUDIO)           # before arrange is imported: it reads STUDIO_HOME then
 os.environ["ASSISTANT_TEST_OPEN"] = "front"       # no folder is ever opened
 os.environ["ASSISTANT_TEST_CAPCUT"] = "1"         # CapCut is never started
+os.environ["ASSISTANT_NO_FFMPEG"] = "1"           # a PC without its video add-on (with it: tests/pc_addons_check.py)
 sys.path.insert(0, str(SCRIPTS))
 import this_computer  # noqa: E402
 import arrange  # noqa: E402
@@ -263,7 +264,7 @@ def sounds(kit):
     if job and job["state"] == "problem" and not made:
         skip("6: a recording's sound", "this computer can't take the sound out of a video here: " + str(job.get("problem")))
         return
-    want = "Rec sound.wav" if this_computer.WINDOWS and not shutil.which("ffmpeg") else "Rec sound.m4a"
+    want = "Rec sound.wav" if this_computer.WINDOWS else "Rec sound.m4a"
     check(f"a test make with a recording makes its sound once, beside it ({want})", job and job["state"] == "done"
           and made == [want], (job, made))
     if made != [want]:
@@ -366,8 +367,8 @@ def footage(kit):
 
 
 def footage_look(kit):
-    """The chat's footage look (footage.py) on a PC: no stills can be taken from a video there yet (video.py's named
-    gap), so scan and close make no sheets and stop with exit 3 in plain words, while the facts are still printed;
+    """The chat's footage look (footage.py) on a PC without its add-on: no stills can be taken from a video there,
+    so scan and close make no sheets and stop with exit 3 in plain words, while the facts are still printed;
     moments works as on a Mac (checked, written under the record's lock, their own moments kept first). On a Mac
     the PC's route is asked for. The videos are part 7's header-only ones."""
     import video

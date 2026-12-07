@@ -152,6 +152,76 @@ def tempo_period(o, lo_bpm=70, hi_bpm=180, prior_bpm=120.0):
     return float(L)
 
 
+# Round 25 (Nicole, Dec 5: Funky Golden Sun, read at 99.4, was "completely off"; its count-in "1, 2, 3, go" and its beat
+# are every 0.4 s, 150 a minute, and its kick plays off the beat). The beat you tap along to is checked against every
+# onset: for each tempo from PULSE_LO to PULSE_HI (PULSE_STEP apart) and each phase, the share of the onsets (the
+# stronger half of the peaks) that land within PULSE_TOL of a beat, over what chance would give, less half of those that
+# land halfway between. The tempo read stays unless the best pulse is outside its family (the same, double or half,
+# within PULSE_FAMILY) and scores at least PULSE_BETTER times the family's best; then the song gets that steady pulse,
+# at the best of its own family's tempos, from its own phase (carried back through a count-in).
+PULSE_LO, PULSE_HI, PULSE_STEP, PULSE_TOL = 60.0, 200.0, 0.5, 0.035
+PULSE_FAMILY, PULSE_BETTER = 0.025, 1.2
+# Round 31 (Nicole, Dec 6: Aurora's "new sound" landed perfectly on Dec 1 at 123, and Round 25 moved it to 162.5, "not
+# right"). A pulse only replaces the tempo read when it clearly fits: its score at least PULSE_FLOOR. Aurora's best was
+# 0.139, a near tie with many other tempos (a beat too faint to be sure of); Funky Golden Sun's is 0.299, minea's 0.222.
+PULSE_FLOOR = 0.18
+
+
+def _onset_events(o, frac=0.5):
+    pk = [(i, o[i]) for i in range(3, len(o) - 3) if o[i] > 0 and o[i] == max(o[i - 3:i + 4])]
+    if not pk:
+        return []
+    least = sorted(v for _, v in pk)[int(len(pk) * frac)]
+    return [(i / FPS, v) for i, v in pk if v >= least]
+
+
+def _pulse_score(ev, total, bpm):
+    """(score, phase in seconds) of the best steady grid at bpm against the onsets ev."""
+    P = 60.0 / bpm
+    chance = 2 * PULSE_TOL / P
+    best = None
+    for k in range(40):
+        ph = k * P / 40
+        on = off = 0.0
+        for t, v in ev:
+            r = (t - ph) % P
+            if r <= PULSE_TOL or P - r <= PULSE_TOL:
+                on += v
+            elif abs(r - P / 2) <= PULSE_TOL:
+                off += v
+        s = (on / total - chance) - 0.5 * (off / total - chance)
+        if best is None or s > best[0]:
+            best = (s, ph)
+    return best
+
+
+def steady_pulse(o, tempo):
+    """Round 25: (bpm, phase) of a steady pulse that fits the onsets clearly better than `tempo` and its double and half,
+    or None to keep the tempo read."""
+    ev = _onset_events(o)
+    total = sum(v for _, v in ev)
+    if len(ev) < 16 or total <= 0 or not tempo:
+        return None
+    scores = {}
+    bpm = PULSE_LO
+    while bpm <= PULSE_HI + 1e-9:
+        scores[round(bpm, 1)] = _pulse_score(ev, total, bpm)
+        bpm += PULSE_STEP
+
+    def family(b, of):
+        return any(abs(b / (of * m) - 1) <= PULSE_FAMILY for m in (0.5, 1.0, 2.0))
+    top = max(scores, key=lambda b: scores[b][0])
+    if scores[top][0] < PULSE_FLOOR:                  # round 31: not clear enough to override the tempo read
+        return None
+    if family(top, tempo):
+        return None
+    mine = [scores[b][0] for b in scores if family(b, tempo)]
+    if mine and scores[top][0] < PULSE_BETTER * max(max(mine), 1e-9):
+        return None
+    best = max((b for b in scores if family(b, top)), key=lambda b: scores[b][0])
+    return best, scores[best][1]
+
+
 def track(o, period, tightness=400.0):
     """Ellis's dynamic-programming beat tracker: beats sit on onsets, spaced close to the pulse."""
     n = len(o)
@@ -291,9 +361,10 @@ def capcut_beats(beat_file):
         j = json.loads(open(beat_file, encoding="utf-8").read())
         times = [t / 1000.0 for t in j["time"]]
         pos = [int(v) for v in j.get("value") or []]
-        if len(times) < 8 or len(pos) != len(times) or min(pos) < 1:
+        # ours (v39 fix): a timing they picked (it has a bpm) may have few beats: a slow count on a short, trimmed song
+        if len(times) < (4 if j.get("bpm") else 8) or len(pos) != len(times) or min(pos) < 1:
             return None
-        return times, pos
+        return times, pos, (float(j["bpm"]), float(j.get("one") or 0)) if j.get("bpm") else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -319,32 +390,47 @@ def analyze(path, beat_file=None, keep_onset=False):
                 "tempo": 0, "period": 0, "beats": [], "energy": [], "how": how}
     cap = capcut_beats(beat_file) if beat_file else None
     if cap:
-        times, pos = cap
+        times, pos, kept = cap
         hops = [t * FPS for t in times]
         gaps = sorted(times[i + 1] - times[i] for i in range(len(times) - 1))
         per_s = gaps[len(gaps) // 2]
         out = {"ok": True, "duration": round(dur, 3), "tempo": round(60 / per_s, 1), "period": round(per_s, 4),
                "beats": [round(t, 3) for t in times], "bar_pos": pos, "meter": max(pos),
                "energy": energy_per_beat(full, hops), "how": how, "beats_from": "capcut"}
+        if kept:                         # round 26: a steady beat they picked (timing_fix.py keep): its quiet beats are fair cuts
+            out["pulse"] = {"bpm": kept[0], "phase": kept[1], "was": None}
         if keep_onset:
             out["onset"] = o
+            out["onset_low"] = onset_strength(bands[:2])     # round 24: the kick and bass, for the song's own hits
         return out
-    tracked = track(smooth(o, period), period)
+    steady = steady_pulse(o, 60 * FPS / period)       # round 25: the beat you tap along to, when the tempo read is off
+    if steady:
+        bpm_, ph = steady
+        per_h = 60 * FPS / bpm_
+        tracked = []
+        h = ph * FPS
+        while h < len(o):
+            tracked.append(int(round(h)))
+            h += per_h
+    else:
+        tracked = track(smooth(o, period), period)
     if len(tracked) < 4:
         return {"ok": False, "reason": "no steady beat (the song may be too quiet or too free-form)",
                 "duration": round(dur, 3), "tempo": 0, "period": 0, "beats": [], "energy": [], "how": how}
     gaps = sorted(tracked[i + 1] - tracked[i] for i in range(len(tracked) - 1))
-    per = gaps[len(gaps) // 2]
-    hops = fill_gaps(tracked, per, len(o))
+    per = gaps[len(gaps) // 2] if not steady else 60 * FPS / steady[0]
+    hops = fill_gaps(tracked, per, len(o)) if not steady else [steady[1] * FPS + k * per for k in range(int((len(o) - steady[1] * FPS) / per) + 1)]
     beats = [round(h / FPS, 3) for h in hops]
     o_low = onset_strength(bands[:2])
     m, one = meter_and_one(accents(o_low, o, hops))
     pos = [((i - one) % m) + 1 for i in range(len(beats))]
     out = {"ok": True, "duration": round(dur, 3), "tempo": round(60 * FPS / per, 1),
            "period": round(per / FPS, 4), "beats": beats, "bar_pos": pos, "meter": m,
-           "energy": energy_per_beat(full, hops), "how": how, "beats_from": "ours"}
+           "energy": energy_per_beat(full, hops), "how": how, "beats_from": "ours",
+           "pulse": ({"bpm": steady[0], "phase": round(steady[1], 3), "was": round(60 * FPS / period, 1)} if steady else None)}
     if keep_onset:
         out["onset"] = o
+        out["onset_low"] = o_low                             # round 24: the kick and bass, for the song's own hits
     return out
 
 

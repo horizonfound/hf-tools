@@ -8,7 +8,7 @@ A PC has no such tool, so there the work is done in two steps:
 
   1. For a RAW file, pull out the JPEG the camera already stored inside it (every camera does: it is
      what the back of the camera shows). Plain Python, nothing installed. The RAW is only ever read.
-  2. Resize it with Pillow, the one picture add-on a PC needs (`python -m pip install pillow`).
+  2. Resize it with Pillow, the one picture add-on a PC needs (addons.py adds it, on a yes).
 
 Finished photos (JPEG, PNG, TIFF, WebP) go straight to step 2. iPhone HEIC needs a second add-on
 (`pillow-heif`); without it a HEIC is reported as unreadable in plain words (why_not), never guessed at.
@@ -40,16 +40,19 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import warnings
 from pathlib import Path
 
+import addons
 import exif_read
 import this_computer
 
 RAW = {".cr2", ".cr3", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".3fr", ".erf", ".iiq"}
 HEIC = {".heic", ".heif"}
-_heif_tried = False
+_limits_set = False
 _heif_ok = False
+_heif_when = 0.0               # when the iPhone add-on was last looked for (a page that is open sees it once it is added)
 _sips_here = None
 
 
@@ -63,22 +66,28 @@ def use_sips():
 
 def _pillow():
     """Pillow's Image module, with iPhone photos switched on if that add-on is here too. None if Pillow is not."""
-    global _heif_tried, _heif_ok
+    global _limits_set, _heif_ok, _heif_when
     try:
         from PIL import Image
     except Exception:  # noqa: BLE001  (not installed, or installed for another Python and broken here)
         return None
-    if not _heif_tried:
-        _heif_tried = True
+    if not _limits_set:
+        _limits_set = True
         # Photographers' own files, opened small: a 100-megapixel medium-format photo is not an attack.
         Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, 250_000_000)
         warnings.filterwarnings("ignore", category=Image.DecompressionBombWarning)
+    if not _heif_ok and time.time() - _heif_when > 5:
+        _heif_when = time.time()
         try:
+            if addons.needed():
+                addons.look_again()
             import pillow_heif
             pillow_heif.register_heif_opener()
+            pillow_heif.libheif_version()      # (a part of it that won't load is only told when it is asked for something)
             _heif_ok = True
-        except Exception:  # noqa: BLE001  (not installed, or too old for this Python)
-            pass
+        except Exception:  # noqa: BLE001  (not installed, half installed just now, or too old for this Python)
+            for m in [m for m in sys.modules if m.split(".")[0] == "pillow_heif"]:
+                del sys.modules[m]             # (or Python would go on using the half it found)
     return Image
 
 
@@ -88,8 +97,7 @@ def ready():
         return True, "the Mac's own picture tool"
     if _pillow():
         return True, "Pillow"
-    # Ends in a full stop, with the command inside the brackets so the stop is never read as part of it:
-    # callers add their own sentence after these words.
+    # Ends in a full stop, with what to do inside the brackets: callers add their own sentence after these words.
     if this_computer.MAC and not os.environ.get("ASSISTANT_NO_SIPS"):
         # A Mac whose own picture tool is missing: never seen (every Mac comes with sips). Its words say so, and
         # give the Mac's own name for Python (a Mac has no "python"). ASSISTANT_NO_SIPS, the PC way tried on a
@@ -98,7 +106,7 @@ def ready():
                        "make previews of your photos. One free add-on can do the same job: Pillow (one command adds "
                        "it: python3 -m pip install pillow).")
     return False, (f"This {this_computer.COMPUTER} needs one free add-on before I can make previews of your photos. "
-                   "It is called Pillow (one command adds it: python -m pip install pillow).")
+                   "It is called Pillow (tell the Assistant: set up my PC).")
 
 
 def heic_ok():
@@ -120,10 +128,11 @@ def why_not(src):
         return words
     ext = Path(src).suffix.lower()
     if ext in HEIC and not heic_ok():
-        # No install command here: whether a PC gets that add-on (pillow-heif) is Dustin and Nicole's call, still
-        # open, and parts/on-a-pc.md has Claude suggest exported JPEGs meanwhile. These words say the same.
-        return (f"iPhone photos (HEIC) can't be shown on a {this_computer.COMPUTER} yet: that takes one more add-on "
-                "(pillow-heif), which isn't part of the Assistant yet. Exported as JPEGs, they can be. Nothing was changed.")
+        # No install command here: the chat asks once, and adds it on a yes (parts/on-a-pc.md, addons.py).
+        if addons.noted("pillow-heif"):                # it is here, and this PC won't run it: asking for it again won't help
+            return "The add-on that opens iPhone photos (HEIC) won't run on this PC. A JPEG copy of the photo works. Nothing was changed."
+        return (f"iPhone photos (HEIC) need one free add-on on this {this_computer.COMPUTER} (pillow-heif). Tell the "
+                "Assistant: set up my PC. Nothing was changed.")
     if ext in RAW:
         gen = _raw_jpegs(src)
         try:

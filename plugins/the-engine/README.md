@@ -31,7 +31,7 @@ Updates do not arrive on their own yet. We send a new file.
 - `skills/assistant-make-a-reel/` : the reel.
 - `shared/` : how the Assistant talks, how it curates a set of photos, and fonts.
 - Nothing to install on a Mac: the scripts run on the Python a Mac already has (or offers to add with one click).
-- On a PC: Python from the Microsoft Store, and a free picture add-on (Pillow). How a PC gets the add-on,
-  and whether it needs anything for songs, is still being decided.
+- On a PC: Python from the Microsoft Store, then three small free add-ons (Pillow for photos, pillow-heif for iPhone
+  photos, imageio-ffmpeg for videos), which the Assistant asks about once and adds on a yes (`addons.py`).
 
 Horizon Found LLC · The Assistant runs inside Claude. Separate companies, their own pricing.

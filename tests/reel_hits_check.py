@@ -278,18 +278,19 @@ def _main(work):
             if w < no2 or w < no3:
                 worse.append(lines[-1])
             m = re.match(r"Real hits: (\d+) of (\d+) cuts land on a hit you can hear\.$", facts.get("real_hits_line") or "")
-            if not m or int(m.group(2)) != n or not (w - 1 <= int(m.group(1)) <= n) or facts2.get("real_hits_line") is not None:
+            # (v39: cuts go only on beats you can hear, also where the ticks were not moved, so the line is said there too)
+            if not m or int(m.group(2)) != n or not (w - 1 <= int(m.group(1)) <= n) or facts2.get("real_hits_line") != facts.get("real_hits_line"):
                 said.append(f"{label}, {vibe}: {facts.get('real_hits_line')!r} / {facts2.get('real_hits_line')!r}")
     for ln in lines:
         print("      " + ln)
     check("in every vibe and every reel tried, at least as many cuts land on a real hit as on the plain grid, and as "
           "without step 3", not worse, "; ".join(worse))
     check(f"over all of them: {totals['with']} of {totals['cuts']} cuts on a real hit with the three steps, "
-          f"{totals['no3']} with step 3 taken out, {totals['no2']} on the plain grid: clearly more with",
-          totals["with"] >= totals["no3"] + 6 and totals["with"] >= totals["no2"] + 6 and totals["with"] >= 0.9 * totals["cuts"],
+          f"{totals['no3']} with step 3 taken out, {totals['no2']} on the plain grid: every cut (v39, rounds 24 to 26)",
+          totals["with"] == totals["cuts"],
           str(totals))
     check("her dry-run line counts them (\"Real hits: N of M cuts land on a hit you can hear.\", the reel's end not "
-          "counted), and is not said on a grid with no hits to speak of", not said, "; ".join(said))
+          "counted)", not said, "; ".join(said))
 
     its = photos(14, True)
     g, _ = grid_of(song)
@@ -393,10 +394,10 @@ def _main(work):
         # v37 (section 11): the END lands on the song's last hit, not a beat: the last entry is left out
         if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"][:-1]) or not isinstance(facts["song_from_f"], int):
             bad.append(f"{vibe}: early by {facts['cut_early_by']}")
-        if any(not isinstance(b, int) or b < 1 for b in facts["beats"]):
+        if any(b < 1 for b in facts["beats"]):
             bad.append(f"{vibe}: beats {facts['beats']}")
     check("on the loose song, every vibe: each piece starts on a whole frame where the one before ended, every cut on "
-          "the frame at or just before its (moved) beat, never after, and every hold a whole number of beats", not bad, "; ".join(bad[:3]))
+          "the frame at or just before its (moved) beat, never after, and every hold a beat or more", not bad, "; ".join(bad[:3]))
 
     # ------------------------------------------------------------ the steady test beat
     print("\n-- the steady 60-second test beat")
@@ -546,7 +547,7 @@ def _main(work):
     imports = sorted(set(re.findall(r"^(?:import|from)\s+(\w+)", src, re.M)))
     check("timing.py reads the song only through our own plain-Python listening: it imports nothing but Python's own "
           "parts and beats_lite, and runs nothing (no numpy, no ffmpeg)",
-          imports == ["beats_lite", "math", "os", "random", "zlib"] and "subprocess" not in src and "numpy" not in src, str(imports))
+          imports == ["beats_lite", "copy", "math", "os", "random", "zlib"] and "subprocess" not in src and "numpy" not in src, str(imports))
     check("her hit-to-hit cutting (HITGRID), which she tried and left switched off, is not built",
           "def plan_hits" not in src and "HITGRID = " not in src)
 

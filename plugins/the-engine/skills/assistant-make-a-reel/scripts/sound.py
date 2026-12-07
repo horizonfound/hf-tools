@@ -757,8 +757,11 @@ def decode(path, rate=11025, video=False):
                 a, got = _read_wav(tmp.name)
                 return _resample(a, got, rate), "afconvert"  # pc-ok: the name of the route, in the Mac branch
         for exe, how in _ffmpegs():
-            r = _run([exe, "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", str(rate),
-                      "-c:a", "pcm_s16le", tmp.name])
+            try:
+                r = _run([exe, "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", str(rate),
+                          "-c:a", "pcm_s16le", tmp.name])
+            except (OSError, subprocess.TimeoutExpired):
+                continue                             # it can't start here (Windows won't let it), or hangs: the next way
             if r.returncode == 0 and os.path.getsize(tmp.name) > 44:
                 a, got = _read_wav(tmp.name)
                 return _resample(a, got, rate), how
@@ -1052,8 +1055,8 @@ def extract_audio(video, out, timeout=600):
         if saving:                                   # nor here: Windows heard it, the file couldn't be saved
             return None, f"I heard the sound in that video but couldn't save it as a file ({why})."
         return None, ("I couldn't pull the sound out of that video on this PC (" + why + "). One free add-on "
-                      "would do it: imageio-ffmpeg (the command is: python -m pip install imageio-ffmpeg). Or use "
-                      "the song itself as a file (mp3, m4a or wav).")
+                      "would do it: tell the Assistant \"set up my PC\". Or use the song itself as a file (mp3, m4a "
+                      "or wav).")
     # (a Mac always has afconvert; this is a computer with neither it nor ffmpeg)
     if detail or _afconvert_ok():
         return None, "I couldn't read any sound in that video. " + detail
@@ -1192,6 +1195,48 @@ def _speech_reader(video, part, rate, timeout, piece=None):
     return True, ""
 
 
+NEEDS_ADDON = "this PC needs its free add-on for reading videos first"
+ADDON_STOPPED = "Windows won't let the add-on that reads videos run"
+
+
+def _pretend_pc():
+    """A test's own pretend PC, on a Mac (addons.pretend)."""
+    if not os.environ.get("STUDIO_ADDONS_FOR_TESTS"):
+        return False
+    import video as vm
+    return vm.addons.needed()
+
+
+def _speech_pc(path, out, rate, timeout):
+    """speech_wav on a PC. The sound's times count from the same moment as the small copy's (where the video's own clock
+    starts), so a sound that starts late stays late and a gap in it stays a gap."""
+    import video as vm
+    if out.exists():
+        return None, f"there is already a file called {out.name} there"
+    if not vm._ffmpeg():
+        return None, (ADDON_STOPPED if vm.stopped_by_windows() else NEEDS_ADDON)
+    part = _scratch(out)
+    _remove_ours(part)
+    try:
+        code, _out, err = vm._ff(["-v", "error", "-y", "-i", path, "-map", "0:a:0", "-vn", "-sn", "-dn",
+                                  "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(int(rate)),
+                                  "-c:a", "pcm_s16le", "-f", "wav", str(part)], max(1.0, float(timeout)))
+        if code is None:
+            if vm.stopped_by_windows():
+                return None, ADDON_STOPPED
+            return None, ("getting the talking out of that video took too long" if "too long" in err else
+                          "I couldn't get the talking out of that video (" + err[:200] + ")")
+        if code != 0 and "matches no streams" in err:
+            return None, _NO_SOUND
+        if code != 0 or not part.is_file() or not (_wav_duration(str(part)) or 0) > 0:
+            return None, "I couldn't read any sound in that video. " + _last_line(err)
+        return (out, "ffmpeg") if _place(str(part), str(out)) else (None, f"there is already a file called {out.name} there")
+    except OSError as e:
+        return None, f"I couldn't get the talking out of that video ({e})"
+    finally:
+        _remove_ours(part)
+
+
 def speech_wav(video, out, rate=SPEECH_RATE, timeout=600):
     """The talking in a video as a small sound file a transcriber can listen to: `rate` a second (16,000), one
     channel, 16-bit, a plain .wav at `out` (which must not be there yet; put it on the computer's own disk).
@@ -1200,11 +1245,12 @@ def speech_wav(video, out, rate=SPEECH_RATE, timeout=600):
     (only when that reader could not read the sound; on some versions of macOS its times run 44 ms late for a
     .mov, see the note above). The video is only ever read. Written under a hidden name first and given its
     real name only when whole. Nothing is held in memory: it goes from file to file.
-    A Mac only (no ffmpeg, on purpose: the word times must be the same on every Mac); on a PC nothing can turn
-    talking into words yet, so this says so and makes nothing."""
+    On a Mac never ffmpeg (the word times must be the same on every Mac). On a PC it is the video add-on's ffmpeg
+    (how: "ffmpeg"), the same program that makes the small copy the page plays; without it, NEEDS_ADDON (or ADDON_STOPPED
+    when Windows won't let it run) and nothing is made."""
     video, out = str(video), Path(out)
-    if WINDOWS or sys.platform != "darwin":
-        return None, "this computer can't get a video's talking ready yet (only a Mac can)"
+    if WINDOWS or sys.platform != "darwin" or _pretend_pc():
+        return _speech_pc(video, out, rate, timeout)
     if out.exists():
         return None, f"there is already a file called {out.name} there"
     timeout = max(1.0, float(timeout))
@@ -1657,8 +1703,8 @@ def _mf_read_pcm(path, longest, on_chunk=None):
     return raw[:cap], layout, channels, rate
 
 
-_PC_WAYS = ("The same song saved as a .wav file would work, or one free add-on reads every kind: imageio-ffmpeg "
-            "(the command is: python -m pip install imageio-ffmpeg)")
+_PC_WAYS = ("The same song saved as a .wav file would work, or one free add-on reads every kind: tell the Assistant "
+            "\"set up my PC\"")
 
 
 def _named_right(path, kind, work):

@@ -101,6 +101,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import posts  # noqa: E402
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -1226,6 +1227,11 @@ def finish_run(h, log, run, progress=None):
     elif mode == "kit":
         make = (run.get("ask") or {}).get("make")
         go = new_shoot.go(kit.name)[make] if make in MAKES else kit_page(kit.name)
+        try:      # Dec 3, round 2: a kit started from "Add a post on <day>" on the calendar remembers that day
+            import ideas
+            ideas.claim_kit(kit)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     elif mode == "vault":
         go = new_shoot.vault_go(kit.name)["reel"] if (run.get("ask") or {}).get("make") == "reel" else kit_page(kit.name)
     else:
@@ -1329,6 +1335,8 @@ def start_run(tray, ask):
     if run is None:
         run = {"id": tray["id"], "mode": mode, "started": _now(), "status": "copying", "moves": [],
                "ask": {"make": ask.get("make"), "kind": kind, "piece": tray.get("piece")}}
+        if isinstance(ask.get("plan"), dict):
+            run["ask"]["plan"] = ask["plan"]     # round 9: a single post idea's order, layouts and marks (single_posts._plan_for)
         if mode == "kit":
             # only the name is settled here: the folder and its record are made by finish_run (_ensure_kit), AFTER
             # the run is in the log, so a stop in between never leaves a half-made kit the log knows nothing of
@@ -1498,6 +1506,16 @@ def run_job(tid):
             return 1
         words = OUR_WORDS["opening"] if tray["mode"] in ("kit", "single") else out["words"]
         job_write(tid, state="done", words=words, kit=out["kit"], go=out["go"], name=name, **counts())
+        if tray["mode"] == "kit":
+            # round 13: the box stays open now (the ideas question), so the post kit page isn't what starts the photos'
+            # small copies: they start here, for the photos the ideas and the pages show
+            try:
+                import arrange
+                k = arrange.kit_by_name(out["kit"])
+                if k is not None:
+                    arrange.start_previews(k)
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
         say(f"Done: {out['kit']} ({out['copied']} {'added' if tray['mode'] == 'vault' else 'copied'}, {out['there']} already there)")
         return 0
 
@@ -1509,7 +1527,7 @@ def box_facts(tray):
     accent word, the kit's name escaped), the lede, the button."""
     import html
     mode = tray["mode"]
-    out = {"talking_ok": not this_computer.WINDOWS, "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
+    out = {"talking_ok": addons.talking_possible(), "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
     if mode == "add":
         import kit as kit_mod
         kit = _existing_kit(tray.get("kit"))
@@ -1547,8 +1565,8 @@ def needs_line(kind, items):
 
 # ---------------------------------------------------------------- the routes
 
-GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover")
-POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/box-library")
+GET_ROUTES = ("/box.js", "/box-thumb", "/box-status", "/single-posts", "/single-posts-data", "/single-cover", "/talk-cover")   # round 30: /talk-cover
+POST_ROUTES = ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/single-archive", "/box-library")   # round 35: /single-archive
 
 
 def _send(handler, obj, code=200):
@@ -1627,7 +1645,7 @@ def handle_get(handler, path, query):
             if not tray_ok(tid):
                 return _send(handler, {"ok": False}, 404)
             return _send(handler, dict(job(tid), ok=True))
-        if path in ("/single-posts", "/single-posts-data", "/single-cover"):
+        if path in ("/single-posts", "/single-posts-data", "/single-cover", "/talk-cover"):   # round 30: /talk-cover
             import single_posts
             return single_posts.handle_get(handler, path, q)
         return _send(handler, {"ok": False}, 404)
@@ -1675,7 +1693,7 @@ def handle_post(handler, path, query):
     try:
         if path == "/box-drop":
             return _post_drop(handler, query)
-        if path in ("/single-rename", "/single-open"):
+        if path in ("/single-rename", "/single-open", "/single-archive"):   # round 35: /single-archive
             import single_posts
             return single_posts.handle_post(handler, path, query)
         refused = arrange.guard(handler, "application/json", POST_CAP, path)
@@ -1852,7 +1870,7 @@ def handle_post(handler, path, query):
                 if not new_shoot.typed_name(name or ""):
                     return _send(handler, {"ok": False, "state": "taken", "words": OUR_WORDS["name_first"]})
             if mode == "single":
-                if kind == "talking" and this_computer.WINDOWS:
+                if kind == "talking" and not addons.talking_possible():
                     return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
                 # files from Your library that can't go in this kind wait in the library (her lines): left out here
                 lib = [it for it in items if it.get("from") == "library"]
@@ -1965,7 +1983,7 @@ def cmd_new(name, paths, make=None):
 
 def cmd_single(kind, paths):
     """new_kit_box.py single <kind> <files...>: a single post, from the chat (Single posts, her v35 section 3)."""
-    if kind == "talking" and this_computer.WINDOWS:
+    if kind == "talking" and not addons.talking_possible():
         say("STOP: " + this_computer.NO_TALKING_PC)
         return 1
     tray = _tray_from_paths("single", None, paths)

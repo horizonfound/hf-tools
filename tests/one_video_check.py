@@ -336,16 +336,19 @@ def check_guards(w):
          "nothing was changed" in said and tree(kit) == t0 and not list((kit / "Talking").iterdir()), said)
     (kit / ".kit" / "kit.json").write_bytes(kept)
 
-    # a PC has no talking reels yet: said before anything is copied
-    was = this_computer.WINDOWS
-    this_computer.WINDOWS = True
+    # talking reels are on a PC too; a 32-bit one can't: said before anything is copied
     n1 = names(w)
-    try:
-        why = one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", "talking")
-        why_clip = one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", "clip")
-    finally:
-        this_computer.WINDOWS = was
-    case("on a PC a talking video is refused in the PC's own line before anything is copied; a clip is not", why == this_computer.NO_TALKING_PC and why_clip is None and names(w) == n1, why)
+    pc = w.work / "pretend-pc.json"
+    why = {}
+    for bits in (64, 32):
+        pc.write_text(json.dumps({"windows": True, "bits": bits}), encoding="utf-8")
+        os.environ["STUDIO_ADDONS_FOR_TESTS"] = str(pc)
+        try:
+            why[bits] = [one_video.refusal(w.assistant, w.work / "Videos" / "Second.mp4", k) for k in ("talking", "clip")]
+        finally:
+            os.environ.pop("STUDIO_ADDONS_FOR_TESTS")
+    case("on a PC a talking video is taken like any other; on a 32-bit one it is refused in plain words before anything is copied, and a clip is not",
+         why == {64: [None, None], 32: [this_computer.NO_TALKING_PC, None]} and names(w) == n1, why)
 
     # the job the page follows
     env = w.env
@@ -431,8 +434,8 @@ def check_instructions():
                                       "never ask them to name anything", "never copy the video by hand", "Single posts", "one_video.py status", "one_video.py list")))
     # (Nicole's v35, Dec 1: Single posts replaces Just one video, and a single post can be photos too, so "one photo is
     # for later" is gone from the part; what is held here is what the part still says of the ones made before)
-    case("... and that a single post is not a shoot, that a PC has no talking video yet, and that photos for one came with v35",
-         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "On a PC a talking video is refused", "Photos for a single post")))
+    case("... and that a single post is not a shoot, and that photos for one came with v35 (a PC takes a talking video too, since Dec 7)",
+         all(x in photos_in for x in ("A single post is not a shoot", "not in My vault", "never as a shoot", "Photos for a single post")) and "On a PC a talking video is refused" not in photos_in)
     case("single-posts.md says what a single post is and what not to offer for one made before v35", "## A single post: one thing with no shoot" in post_kit and "don't offer a carousel, stories or a photo pick" in post_kit)
     case("where-things-live.md names its records", all(x in where for x in ("one-videos.json", "one-video-job.json", '"single": true', "single-post")))
     import home

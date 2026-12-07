@@ -922,6 +922,22 @@ def alone_checks(work):
           json.loads((home / "backup-job.json").read_text(encoding="utf-8")).get("state") == "done"
           and len(photos_on(dest)) == 6 and not any(p.name.endswith(" card") for p in dest.iterdir()), str(sorted(p.name for p in dest.iterdir())))
 
+# 2b. (Dec 7) the backup's list can't be read for an instant (a PC, as a second copy puts its newer one in place):
+    # looked at again, never called stopped for good
+    d = base / "unread"
+    d.mkdir()
+    (d / "settled.json").write_text("{}", encoding="utf-8")
+    code = ("import sys, json, threading, pathlib\n"
+            "sys.path.insert(0, %r)\n"
+            "import backup_job as b\n"
+            "d = pathlib.Path(%r)\n"
+            "b.facts_of = lambda p: (d, 'x', 1, None, None)\n"
+            "t = threading.Timer(0.4, lambda: (d / 'manifest.json').write_text(json.dumps({'finished': 1, 'files': {'a': {'dest': {'ok': True}}}})))\n"
+            "t.start()\n"
+            "print(b.left_alone({'state': 'running', 'private': {'session': 'x'}})[0]['state'])\n") % (os.path.dirname(os.path.abspath(this_computer.__file__)), str(d))
+    got = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, **env), capture_output=True, text=True, timeout=60)
+    check("a finished backup whose list can't be read for an instant is still done, never 'stopped'", got.stdout.strip() == "done", got.stdout + got.stderr[-300:])
+
     # 3. the job is killed while the second copy is being made: second_copy.py carries on
     card = base / "CARD B"
     card_at(card, [(D4.replace(month=7, hour=9), 6)], first_number=6001)

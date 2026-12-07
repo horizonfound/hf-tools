@@ -57,6 +57,7 @@ import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import home_base  # noqa: E402  (the home base's words, look and two screens)
 import backup_popup  # noqa: E402  (Back up a card, the box on this page that starts the backup itself)
+import about_you  # noqa: E402  (round 33: the get-to-know-you pop-up and card)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 from where import same_place  # noqa: E402  (two recorded paths, the same folder? case-blind on a PC)
 this_computer.utf8_output()
@@ -250,7 +251,7 @@ def fingerprint():
         parts.append("?")
     # (not the record of what was pressed: the page shows nothing from it since Nov 14, and reloading after a
     # press wiped the line a press had just put under its button)
-    for f in ("studio.json", "queue.json", "posting.json", "kit-archive.json", "posting-url.txt"):
+    for f in ("studio.json", "queue.json", "posting.json", "kit-archive.json", "posting-url.txt", "calendar.json", "about-you.json"):   # Dec 3: + the calendar; round 33: + about-you
         try:
             parts.append(str(int((HOME / f).stat().st_mtime)))
         except OSError:
@@ -365,10 +366,34 @@ WORDS = {
     "s1_p": "Copies your card to your drive, checks every photo, and sorts it into shoots.",
     "s2_n": "My editing <em>queue</em>",
     "s2_p": "The shoots you need to edit and when they're due.",
-    "s4_n": "My posting <em>queue</em>",
-    "s4_p": "Your posts ready to go, and how your grid will look.",
-    "s4_go": "Open my posting queue →",
+    # Dec 3 (Nicole, one set of dates, her approved mock-up): the posting queue card is "Your grid" now
+    "s4_n": "Your <em>grid</em>",
+    "s4_p": "A quick look at your feed, and what's coming next.",
+    "s4_go": "See your grid →",
     "s4_grid": "Your grid, newest first",
+    "n4_ask": "Did you post {who} {kind}?",
+    "n4_set_for": "It was set for {day}.",
+    "n4_yes": "Yes, posted", "n4_move": "Move it",
+    "n4_next": "Next up: {title}",                      # ours: nothing waiting on a "Did you post it?"
+    "n4_next_small": "{day} · {stage}",
+    "n4_cal_none": "Nothing on your calendar yet",      # ours
+    "n4_cal_none_small": "Open a post kit and put a post on your calendar",
+    "n4_posted": "Posted. Nice!",
+    # Dec 3, round 3 (Nicole's approved mock-up howitworks.html): the ? at the top and How it works, word for word
+    "how_q": "How it works",
+    "how_h": "How it <span>works.</span>",
+    "how_sub": "Here's how we'll work together, from the card to your feed.",
+    "how_1": "Back up your card", "how_1p": "Put your card in and press Start. I copy every photo to your drive, check each one, and sort your shoots.",
+    "how_2": "Edit", "how_2p": "Edit wherever you edit. Your editing queue keeps track of every shoot and when it's due.",
+    "how_3": "Make your posts", "how_3p": "Bring your finished photos and videos into a post kit. Make the posts yourself, or ask me for ideas and I'll draft them for you.",
+    "how_4": "Post", "how_4p": "Your posting calendar shows what goes out when, and your grid shows how your feed will look. You post it yourself.",
+    "how_home": "<b>Your home screen and every page it opens</b> are where you see and make everything.",
+    "how_chat": "<b>The chat box</b> is where you type or talk to your Assistant.",
+    "how_think": "The chat box is where I do the thinking: ideas for a shoot, drafts, picking your best photos. When a page needs you to ask me something, it shows a short line for you to copy into your chat box.",
+    "how_line": "Give me ideas for <u>your shoot</u>",
+    "how_copy": "Copy", "how_done": "✓ Your ideas are ready",
+    "how_s1": "1. Press Copy on the page", "how_s2": "2. Paste it in your chat box and press Enter", "how_s3": "3. It shows up back on the page",
+    "how_got": "Got it", "how_course": "Watch the lessons in your course →",
     # what is going on right now, card by card
     "n1_card": "A card is in",
     "n1_card_small": "{name} · about {files} files",
@@ -548,6 +573,9 @@ def who(name):
     try:                                # the vault (v29) reads whole, "My vault reel is waiting": one helper says so
         import vault
         if vault.who(name) is not None:
+            return name
+        import single_posts             # ours (v39 fix): so does the Single posts kit, never "Single’s reel"
+        if name == single_posts.NAME or single_posts.is_standing_name(name):
             return name
     except Exception:  # noqa: BLE001
         pass
@@ -736,28 +764,28 @@ def tile_photos(pics, shoots, skip=()):
     return out
 
 
-def grid_now():
-    """The last six posts of their grid (v38: six, was three), newest first, as the posting page draws its grid: the posts lined up
-    (the last in line sits first), the ones marked posted, then the posts read from their Instagram (pinned ones
-    left out: they are old ones kept at the top). Addresses of this server's own pictures only."""
-    import posting_queue
-    p = posting_queue.load()
-    pieces = [x for x in p.get("pieces") or [] if isinstance(x, dict)]
-    greens = sorted((x for x in pieces if x.get("status") == "green"), key=lambda x: (x.get("date") or "9999", x.get("slot") or 0))
-    posted = sorted((x for x in pieces if x.get("status") == "posted" and isinstance(x.get("posted_at"), str)), key=lambda x: x["posted_at"], reverse=True)
+def grid_now(st=None):
+    """Dec 3 (Nicole, one set of dates): "Your grid" on home: six of the Grid view's tiles (ideas.calendar_state, the
+    one plan), newest first, from the next two posts coming up back through the ones before them (marked posted, or
+    whose day went by), then the posts read from their Instagram (pinned ones left out: old ones kept at the top).
+    Pictures only, no labels or outlines. Addresses of this server's own pictures only. (Before Dec 3: the posting
+    queue's posts in line, then the posted ones, then their Instagram.)"""
+    import ideas
+    st = st or ideas.calendar_state()
+    shown = set(st.get("grid_posted") or [])
+    posts = [p for p in st["posts"] if p["group"] != "stories" and (p["stage"] != "posted" or p["id"] in shown)]
+    iso = st["today"]
+    up = sorted(p["date"] for p in posts if p["date"] >= iso and p["stage"] != "posted")
+    cut = up[1] if len(up) > 1 else (up[0] if up else iso)
+    near = sorted((p for p in posts if p["date"] <= cut), key=lambda p: (p["date"], p["id"]), reverse=True)
     out = []
-    for x in list(reversed(greens)) + posted:
-        u = _thumb_src(x.get("thumb"))
-        if u and u not in out:
+    for p in near:
+        u = p.get("thumb") if not p.get("film") else None
+        if u and u.startswith("/") and ".." not in u.split("/") and u not in out:     # ours (v39 fix): never an address that climbs out
             out.append(u)
-    try:
-        for x in posting_queue.load_feed().get("posts") or []:
-            if isinstance(x, dict) and not x.get("pinned"):
-                u = _thumb_src(x.get("thumb"))
-                if u and u not in out:
-                    out.append(u)
-    except (Exception, SystemExit):  # noqa: BLE001
-        pass
+    for u in st.get("feed_all") or []:
+        if u not in out:
+            out.append(u)
     return out[:6]
 
 
@@ -847,33 +875,22 @@ def facts(force_year=False, start=False):
                     f["year_bar"] = {"year": ans["year"]["year"], "url": ans["year"]["url"], "photos": fan[:3]}
         except (Exception, SystemExit):  # noqa: BLE001
             pass
-    # 4. the posting queue: today's post, one that missed its day, what went out this week, how many are ready
+    # 4. Your grid (Dec 3, one set of dates: the posting calendar owns all dates): a post whose day went by and that
+    # isn't marked posted ("Did you post <name>'s reel?"), else the next post coming up; and the six grid photos
     try:
-        import posting_queue
-        p = posting_queue.load()
-        pieces = [x for x in p.get("pieces") or [] if isinstance(x, dict)]
-        greens = sorted((x for x in pieces if x.get("status") == "green"), key=lambda x: (x.get("date") or "9999", x.get("slot") or 0))
-
-        def pub(x):
-            kind = x.get("kind") if x.get("kind") in posting_queue.KINDS else "post"
-            return {"who": who(x.get("shoot_name")), "kind": W("n4_single") if kind == "single" else kind, "thumb": _thumb_src(x.get("thumb")),
-                    "date": x.get("date") if isinstance(x.get("date"), str) else ""}
-        week = (day - timedelta(days=7)).isoformat()
-        f["posting"]["today"] = [pub(x) for x in greens if x.get("date") == iso]
-        late = []
-        for x in greens:
-            d = x.get("date")
-            if isinstance(d, str) and d < iso:
-                try:
-                    late.append(dict(pub(x), days=(day - date.fromisoformat(d[:10])).days))
-                except ValueError:
-                    pass
-        f["posting"]["late"] = late
-        posted = [x for x in pieces if x.get("status") == "posted" and isinstance(x.get("posted_at"), str) and x["posted_at"][:10] >= week]
-        f["posting"]["posted_week"] = [pub(x) for x in sorted(posted, key=lambda x: x["posted_at"], reverse=True)]
-        f["posting"]["ready"] = len(greens)
-        per = p.get("interval")
-        f["posting"]["per_week"] = per if isinstance(per, (int, float)) and not isinstance(per, bool) and per > 0 else None
+        import ideas
+        st = ideas.calendar_state()
+        a = (st.get("ask") or [None])[0]
+        if a:
+            p = next((x for x in st["posts"] if x["id"] == a["id"]), {})
+            f["posting"]["ask"] = {"id": a["id"], "who": p.get("who") or "", "kind": p.get("kindword") or "post",
+                                   "date": a["when"], "thumb": a.get("thumb")}
+        f["posting"]["away"] = st.get("away")         # ours (v39 fix): their posts' drive isn't plugged in
+        nx = next((x for x in st["posts"] if x["id"] == st.get("next")), None)
+        if nx:
+            f["posting"]["next"] = {"title": nx["title"], "date": nx["date"], "stage": nx["stage"],
+                                    "thumb": nx["thumb"] if not nx.get("film") and ".." not in str(nx["thumb"]).split("/") else None}
+        f["grid"] = grid_now(st)
     except (Exception, SystemExit):  # noqa: BLE001
         pass
     # 5. the hello (her section 3: it only lifts them up): her approved lines, kept for a visit (hello_lines.py)
@@ -898,11 +915,7 @@ def facts(force_year=False, start=False):
             f["samples"] = samples.for_home()
         except (Exception, SystemExit):  # noqa: BLE001
             f["samples"] = None
-    # 7. the last three posts of their grid, newest first, as the posting page's grid shows them
-    try:
-        f["grid"] = grid_now()
-    except (Exception, SystemExit):  # noqa: BLE001
-        pass
+    # 7. (Dec 3: the six grid photos are read with Your grid's box, in 4 above)
     if start:
         pics.start()
     return f
@@ -974,7 +987,48 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .pq.nogrid{grid-template-columns:minmax(0,1fr)}
 @media(max-width:760px){.pq{grid-template-columns:minmax(0,1fr)}}
 .pq>div{min-width:0}
-.pq .n{display:block;margin:0;font:700 22px/1 var(--sans);letter-spacing:-.01em;text-transform:uppercase}
+.pq .n{display:block;margin:0;font:700 18px/1 var(--sans);letter-spacing:-.01em;text-transform:uppercase}   /* Dec 3: the same size as Back up a card and My editing queue (was 22px) */
+.pq .dy{display:flex;gap:6px;margin-top:8px}
+.pq .dy button{font:700 12px "Helvetica Neue",Helvetica,Arial,sans-serif;padding:6px 10px;border:1.5px solid #16161A;background:#fff;color:#16161A;cursor:pointer}
+.pq .dy button.yes{background:#16161A;color:#fff}
+/* ---- Dec 3, round 3 (Nicole's approved mock-up help.html and howitworks.html): the ? and How it works, CSS as written ---- */
+.hq{width:18px;height:18px;border-radius:50%;border:1.5px solid #9C968D;color:#9C968D;font:700 11px/15px "Helvetica Neue",Helvetica,Arial,sans-serif;text-align:center;box-sizing:border-box;z-index:5;cursor:pointer;background:none;padding:0}
+.tip2{display:none;position:absolute;width:230px;background:#16161A;color:#fff;font:13px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif;text-align:left;padding:10px 12px;z-index:20;white-space:normal;font-weight:400}
+.hq:hover .tip2,.hq:focus-visible .tip2{display:block}
+.bar .fold .hq.top{order:0}.bar .fold #folder{order:1}.bar .fold .note{order:2}
+.hq.top{position:relative;top:auto;right:auto;text-decoration:none;display:inline-block;margin-left:10px;
+ width:15px;height:15px;border:1px solid #6E6A64;color:#6E6A64;font:400 10px/13px "Helvetica Neue",Helvetica,Arial,sans-serif}
+.hq.top:hover{border-color:#6E6A64;color:#6E6A64}
+.hq.top .tip2{top:26px;right:-4px;width:auto;white-space:nowrap}
+.wwrap{position:fixed;inset:0;background:rgba(22,22,26,.45);display:grid;place-items:center;padding:16px;z-index:900}
+.wwrap[hidden]{display:none}
+.wbox{background:#F5F3EF;width:min(900px,100%);max-height:calc(100vh - 90px);overflow:auto;padding:30px;font:15px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A;box-sizing:border-box}
+.wbox h2{margin:0;font:700 34px/1.05 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em}.wbox h2 span{color:#D9603A}
+.wbox .wsub{margin:8px 0 20px;color:#55545A;font-size:16px}
+.wc{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:760px){.wc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.wc li{background:#fff;padding:0 0 14px;position:relative}
+.wi{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#E6E2DA}
+.wg{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;aspect-ratio:4/3;overflow:hidden;background:#E6E2DA}.wg img{width:100%;height:100%;object-fit:cover;display:block}
+.wn{position:absolute;top:8px;left:8px;background:#16161A;color:#fff;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;width:22px;height:22px;display:grid;place-items:center}
+.wc b{display:block;margin:12px 14px 4px;font-size:17px}
+.wc p{margin:0 14px;font-size:13.5px;color:#55545A}
+.wchat{margin:18px 0 0;background:#fff;border-left:3px solid #D9603A;padding:14px 18px;font-size:14px;color:#55545A}.wchat b{color:#16161A}
+.wchat p{margin:6px 0 0}
+.wsteps{display:grid;grid-template-columns:minmax(0,1.35fr) auto minmax(0,1.2fr) auto minmax(0,1fr);column-gap:12px;row-gap:6px;align-items:center;margin-top:14px}
+.wsteps small{font-size:12.5px;color:#55545A}
+.wv{display:flex;align-items:center;height:36px}
+.war{color:#D9603A;font-weight:700}
+.wsteps u{text-decoration:none;background:#F9ECE7;padding:0 3px}
+.wcopy{width:100%;display:flex;border:1.5px solid #16161A;background:#fff}
+.wcopy code{flex:1;padding:7px 9px;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wcopy i{font-style:normal;background:#D9603A;color:#fff;font-weight:700;padding:7px 10px;font-size:13px}
+.wbub{align-self:flex-start;background:#EDEAE4;padding:8px 12px;font-size:13px;color:#16161A;white-space:nowrap}
+.wdone{align-self:flex-start;background:#E5F4E4;color:#2F7D4F;font-weight:700;padding:8px 12px;font-size:13px}
+.wfoot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:20px}
+.wfoot .go{background:#D9603A;color:#fff;border:0;padding:13px 22px;font:700 15px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
+.wfoot .skip{background:none;border:0;font:700 14px "Helvetica Neue",Helvetica,Arial,sans-serif;text-decoration:underline;cursor:pointer;color:#16161A}
+
 .row .n{display:block;font:700 18px/1 var(--sans);letter-spacing:-.01em;text-transform:uppercase}
 .pq .n em,.row .n em{font:inherit;font-style:normal;color:inherit}
 .pq p{margin:.35rem 0 .7rem;font-size:13px;color:var(--ink-2)}
@@ -1221,6 +1275,29 @@ async function startTiles(){
 SCRIPT = r"""
 // every card records what was pressed, so the chat knows (journey.json); then it goes where it goes
 document.querySelectorAll('[data-item]').forEach(b => b.addEventListener('click', () => clicked(b.dataset.item)));
+// Dec 3, round 3: the ? at the top opens How it works; Got it, ×-less: Got it, Escape or a click outside closes it
+(function(){
+  const q = $('howQ'), w = $('howWrap'); if (!q || !w) return;
+  const close = () => { w.hidden = true; q.focus(); };
+  q.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); w.hidden = false; const g = $('howGot'); if (g) g.focus(); });
+  $('howGot').onclick = close;
+  w.addEventListener('click', e => { if (e.target === w) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !w.hidden) close(); });
+})();
+// Dec 3 (one set of dates): Your grid's "Did you post it?": Yes, posted marks it posted on the calendar (POST /ideas, the
+// calendar's own press); Move it opens the calendar with that post's day picker. Neither opens the card's link.
+document.querySelectorAll('#s4 [data-yes], #s4 [data-mv]').forEach(b => b.addEventListener('click', async e => {
+  e.preventDefault(); e.stopPropagation();
+  if (b.dataset.mv) { location.href = '/calendar?move=' + encodeURIComponent(b.dataset.mv); return; }
+  if (!live) return;
+  b.disabled = true;
+  try {
+    const r = await fetch('/ideas', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'posted', id: b.dataset.yes})});
+    const j = await r.json();
+    if (j && j.ok) { const sp = b.closest('.dy'); if (sp) sp.textContent = b.dataset.done || ''; setTimeout(() => location.reload(), 1200); return; }
+  } catch (err) {}
+  b.disabled = false;
+}, true));
 $('s2').onclick = () => assistant('/queue-url', $('editingWords'), W.opening_queue);
 $('folder').onclick = () => assistant('/open-home', $('folder'), W.opening);
 if (!live) $('offline').hidden = false;
@@ -1508,7 +1585,7 @@ const MK = (function(){
 })();
 // Reload when anything changes (a card goes in, a backup lands, a queue moves).
 const STAMP = document.body.dataset.stamp;
-if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
+if (live) setInterval(async () => { if (window.MK_HOLD || window.BK_HOLD || window.AY_HOLD) return; try { const r = await fetch('/home-state', {cache: 'no-store'}); const t = (await r.text()).trim(); if (t && STAMP && t !== STAMP) location.reload(); } catch (e) {} }, 4000);
 """
 
 
@@ -1536,6 +1613,64 @@ def _now(dot, big, small=None, late=False, img=None):
     cls = " class='late'" if late else ""
     sm = f"<small{cls}>{e(small)}</small>" if small else ""
     return f"{lead}<span>{e(big)}{sm}</span>"
+
+
+def _photograph(kit_name, n, rows_of):
+    """Dec 4 (How it works): whether photo n of this kit looks like a photograph: a JPEG, HEIC or the like (never a
+    PNG) whose sides are between 1:2 and 2:1 (a camera's 2:3, 3:4, 4:5 or 9:16; a phone screenshot is about 1:2.2,
+    a website banner wider than 2:1). A photo that can't be looked up is passed over."""
+    try:
+        import arrange
+        if kit_name not in rows_of:          # this page's own look-up: each kit's list read once per page
+            kit = arrange.kit_by_name(kit_name)
+            rows_of[kit_name] = {r["n"]: r for r in arrange.sheet_rows(kit)} if kit else {}
+        r = rows_of[kit_name].get(int(n))
+        if not r or str(r.get("file") or "").lower().endswith(".png"):
+            return False
+        w, h = float(r.get("w") or 0), float(r.get("h") or 0)
+        return w > 0 and h > 0 and 0.5 <= w / h <= 2.0
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def how_box(f):
+    """Dec 3, round 3 (Nicole's approved mock-up howitworks.html): "How it works", the pop-up the ? at the top opens.
+    Four white cards, each with a photo from their own home photos (the tiles' photos; before a first shoot, Nicole's
+    starter photos) and the fourth with six of their grid as a little 3x2 grid; the box about the pages and the chat
+    box with its three steps; Got it, and "Watch the lessons in your course →" only when brand.COURSE_URL is set.
+    Hidden until the ? is pressed (there is no first-time welcome). Never names Claude or a client."""
+    import brand
+    e = html.escape
+    pics, rows_of = [], {}
+    # Dec 4: the cards show real shoot photographs only: a picture that is the wrong shape for one (a phone
+    # screenshot, about 1:2.2, or a wide banner) or a PNG is passed over for the tile's next photo
+    for t in f.get("tiles") or []:
+        c = next((x for x in ((t or {}).get("cands") or []) if t.get("kit") and _photograph(t["kit"], x.get("n"), rows_of)), None)
+        if c:
+            pics.append(f"/kit-photo?kit={quote(t['kit'])}&n={int(c['n'])}&size=s&v={quote(str(c.get('v') or ''))}")
+    sm = f.get("samples") or None
+    if not pics and sm:
+        for names in sm.get("tiles") or []:
+            if names:
+                pics.append("/home-sample?name=" + quote(str(names[0])))
+    grid = list(f.get("grid") or [])
+    if not grid and sm:
+        grid = ["/home-sample?name=" + quote(str(n)) for ts in (sm.get("tiles") or []) for n in ts][:6]
+    img = lambda i: (f"<img class='wi' src='{e(pics[i], quote=True)}' alt=''>" if i < len(pics) else "<span class='wi'></span>")
+    six = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])
+    cards = "".join(f"<li>{pic}<span class='wn'>{n}</span><b>{e(W(f'how_{n}'))}</b><p>{e(W(f'how_{n}p'))}</p></li>"
+                    for n, pic in ((1, img(0)), (2, img(1)), (3, img(2)), (4, f"<span class='wg'>{six}</span>")))
+    line = W("how_line")      # her fill-in, "your shoot", lightly highlighted (markup of ours, no words of theirs)
+    url = brand.COURSE_URL if isinstance(getattr(brand, "COURSE_URL", ""), str) and brand.COURSE_URL.startswith("https://") else ""
+    course = f"<a class='skip' href='{e(url, quote=True)}' target='_blank' rel='noopener'>{e(W('how_course'))}</a>" if url else ""
+    return ("<div class='wwrap' id='howWrap' hidden><div class='wbox' role='dialog' aria-modal='true' aria-labelledby='howH'>"
+            f"<h2 id='howH'>{W('how_h')}</h2><p class='wsub'>{e(W('how_sub'))}</p><ol class='wc'>{cards}</ol>"
+            f"<div class='wchat'><p>{W('how_home')}</p><p>{W('how_chat')}</p><p>{e(W('how_think'))}</p>"
+            f"<div class='wsteps'><span class='wv'><span class='wcopy'><code>{line}</code><i>{e(W('how_copy'))}</i></span></span><span class='war'>→</span>"
+            f"<span class='wv'><span class='wbub'>{line}</span></span><span class='war'>→</span>"
+            f"<span class='wv'><span class='wdone'>{e(W('how_done'))}</span></span>"
+            f"<small>{e(W('how_s1'))}</small><span></span><small>{e(W('how_s2'))}</small><span></span><small>{e(W('how_s3'))}</small></div></div>"
+            f"<div class='wfoot'><button class='go' type='button' id='howGot'>{e(W('how_got'))}</button>{course}</div></div></div>")
 
 
 def now_boxes(f):
@@ -1568,27 +1703,29 @@ def now_boxes(f):
         boxes.append(_now("green", W("n2_none"), W("n2_none_small")))
     # 3. (gone in v30: the "Newest: ..." box beside See all my post kits. Nicole: "no one cares about the newest.")
     boxes.append("")
-    # 4. today's post with its picture, or one that missed its day; otherwise how many are ready
+    # 4. Your grid (Dec 3, her approved mock-up): "Did you post Aurora's reel?" / "It was set for Dec 2." with Yes,
+    # posted and Move it under it; otherwise the next post coming up; otherwise nothing on the calendar yet
     P = f.get("posting") or {}
-    t = (P.get("today") or [None])[0]
-    la = (P.get("late") or [None])[0]
-    ready = P.get("ready") or 0
-    if t:
-        small = W("n4_late_too").format(who=la["who"], kind=la["kind"]) if la else W("n4_ready").format(n=ready)
-        boxes.append(_now("coral", W("n4_today").format(who=t["who"], kind=t["kind"]), small, late=bool(la), img=t.get("thumb")))
-    elif la:
-        boxes.append(_now("red", W("n4_waiting").format(who=la["who"], kind=la["kind"]), W("n4_was_down").format(day=short_day(la["date"])),
-                          late=True, img=la.get("thumb")))
-    elif ready:
-        per = P.get("per_week")
-        if per:
-            days = max(1, round(ready * 7 / per))        # how long the ready posts last at their own rhythm (posts a week)
-            small = W("n4_day") if days == 1 else W("n4_days").format(n=days)
-        else:
-            small = W("n4_no_rhythm")
-        boxes.append(_now("green", W("n4_ready").format(n=ready), small))
+    a, nx = P.get("ask"), P.get("next")
+    a = None     # round 35 (Nicole, Dec 7): "Did you post...?" lives only on Your grid now; home shows Next up
+    if a:
+        e = html.escape
+        lead = f"<img src='{e(a['thumb'], quote=True)}' alt=''>" if a.get("thumb") else "<i class='dot red'></i>"
+        boxes.append(f"{lead}<span>{e(W('n4_ask').format(who=a['who'], kind=a['kind']))}<small>{e(W('n4_set_for').format(day=short_day(a['date'])))}</small>"
+                     f"<span class='dy'><button type='button' class='yes' data-yes='{e(a['id'], quote=True)}' data-done='{e(W('n4_posted'), quote=True)}'>{e(W('n4_yes'))}</button>"
+                     f"<button type='button' data-mv='{e(a['id'], quote=True)}'>{e(W('n4_move'))}</button></span></span>")
+    elif nx:
+        try:
+            day = this_computer.strftime(date.fromisoformat(nx["date"]), "%a, %b %-d")
+        except (ValueError, TypeError):
+            day = ""
+        boxes.append(_now("coral", W("n4_next").format(title=nx["title"]),
+                          W("n4_next_small").format(day=day, stage={"idea": "Draft", "draft": "Draft", "ready": "Ready"}.get(nx["stage"], "")),
+                          img=nx.get("thumb")))
+    elif P.get("away"):
+        boxes.append(_now("", P["away"], ""))
     else:
-        boxes.append(_now("", W("n4_none"), W("n4_none_small")))
+        boxes.append(_now("", W("n4_cal_none"), W("n4_cal_none_small")))
     return boxes
 
 
@@ -1619,7 +1756,7 @@ def _calendar_bar():
         if 0 <= d <= 13 and x.get("stage") != "posted":
             soon.append((d, x))
     soon.sort(key=lambda z: (z[0], z[1].get("id", "")))
-    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/")][:3]
+    pics = [x["thumb"] for _d, x in soon if isinstance(x.get("thumb"), str) and x["thumb"].startswith("/") and ".." not in x["thumb"].split("/")][:3]     # ours (v39 fix), as grid_now
     fan = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in pics)
     if soon:
         d, nx = soon[0]
@@ -1628,6 +1765,8 @@ def _calendar_bar():
         ready = sum(1 for _d, x in soon if x.get("stage") == "ready")
         chips = (f"<span><i>{len(soon)}</i> coming up</span>" + (f"<span><i>{ready}</i> ready</span>" if ready else "")
                  + f"<span>Next: <i>{e(when)}</i> · {e(nx.get('title') or '')}</span>")
+    elif st.get("away"):
+        chips = f"<span>{e(st['away'])}</span>"
     else:
         chips = "<span>Nothing planned yet</span>"
     return (f"<div class='rc pcal' id='pcal'><a class='all' href='/calendar' aria-label='Open your posting calendar'></a>"
@@ -1745,7 +1884,7 @@ def page_html(query="", start=False):
     grid = f.get("grid") or []
     stack = ("<div class='stack' id='stack'>" + "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])
              + f"<small>{e(W('s4_grid'))}</small></div>") if grid else ""
-    posting = (f"<a class='pq{'' if grid else ' nogrid'}' id='s4' data-item='posting' href='/posting.html'>"
+    posting = (f"<a class='pq{'' if grid else ' nogrid'}' id='s4' data-item='posting' href='/calendar?view=grid'>"   # Dec 3: Your grid
                f"<div><h2 class='n'>{W('s4_n')}</h2><p>{e(W('s4_p'))}</p><div class='now' id='n4'>{boxes[3]}</div>"
                f"<span class='lnk2'>{e(W('s4_go'))}</span></div>{stack}</a>")
     also = (f"<div class='also'>"
@@ -1794,13 +1933,15 @@ def page_html(query="", start=False):
     words.update({"rc_didnt": W("rc_didnt")})
     words.update({k: W(k) for k in list(WORDS) + list(OUR_WORDS) if k.startswith("mk_")})
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}</style></head><body class='home30' data-stamp='{e(fingerprint())}' data-box='{1 if box_v35() else 0}'>"
+            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}{about_you.HOME_CSS}</style></head><body class='home30' data-stamp='{e(fingerprint())}' data-box='{1 if box_v35() else 0}'>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}"
             f"<span class='when' id='when'>{e(f['today'])}</span>"
-            f"<span class='fold'><button class='lnk' id='folder' data-item='folder' type='button'>{e(W('folder').format(short=brand.short()))}</button><span class='note' role='status'></span></span></div>"
+            f"<span class='fold'><button class='lnk' id='folder' data-item='folder' type='button'>{e(W('folder').format(short=brand.short()))}</button><span class='note' role='status'></span>"
+            # Dec 3, round 3: a tiny ? to the right of Open my Assistant folder opens How it works (hover: its label)
+            f"<button type='button' class='hq top' id='howQ' aria-label='{e(W('how_q'), quote=True)}' aria-haspopup='dialog'>?<span class='tip2' aria-hidden='true'>{e(W('how_q'))}</span></button></span></div>"
             f"<p class='offline' id='offline' hidden>{e(W('offline'))}</p>"
             f"{hello}{big}{low}"
-            f"{pcal}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}"
+            f"{pcal}{about_you.home_card()}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}{how_box(f)}{about_you.home_popup()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"
             + ("<script src='/box.js'></script>" if box_v35() else "") +
             f"<script>const W = {_json_for_script(words)};{home_base.JS_SHARED}{HELLO_JS}{SCRIPT}{backup_popup.script()}</script></body></html>")

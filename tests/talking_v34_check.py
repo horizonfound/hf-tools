@@ -653,9 +653,9 @@ def record_part():
         check("`listen --off` on a reel whose pauses were never closed by the sound: nothing to do, nothing written",
               r.returncode == 0 and TR.LISTEN_OFF_ALREADY in r.stdout
               and json.loads((old_kit / ".kit" / "talking.json").read_text(encoding="utf-8")) == plain_kit_rec, r.stdout)
-    check("the instructions name the way back, and that it is all or nothing",
+    check("the instructions name the way back, that it is every pause, and (v39) that for one they drag the clip's end out on the timeline",
           'listen  "<shoot>" --off' in (SKILLS / "studio-manager" / "parts" / "talking-reel.md").read_text(encoding="utf-8")
-          and "all or nothing" in (SKILLS / "studio-manager" / "parts" / "talking-reel.md").read_text(encoding="utf-8"))
+          and "That is every pause; for one, they drag that clip's end out on the timeline." in (SKILLS / "studio-manager" / "parts" / "talking-reel.md").read_text(encoding="utf-8"))
 
     # the job's words reached the words file and its save of the record was missed (the record busy to the end):
     # the page's next look (settle) makes the record ready, and it must be CUT, and tight, like any other script

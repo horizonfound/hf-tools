@@ -207,27 +207,9 @@ def check_browser(c, s):
          and layer["pos"] == "fixed" and layer["body"], layer)
     case("the layer and its photos take no presses, and a screen reader is not told about them", layer["pe"] == "none" and layer["imgpe"] and layer["hid"] == "true", layer)
     case("the photos are the pickers' small copies, by number", all(a.startswith("/kit-photo?kit=") for a in layer["srcs"]), layer["srcs"])
-    # v38 (Nicole, Dec 3): a freshly made kit opens her ideas pop-up (#kp) over the page, 400 ms after it loads. The
-    # fan plays under it (its dimmed backdrop sits above the fan's layer); a photographer answers it with "I'll create
-    # the posts myself", and the fan carries on beneath and after it.
-    try:
-        c.wait_for("!document.getElementById('kp').hidden", 5)
-        kp_shown = True
-    except chrome_drive.Timeout:
-        kp_shown = False
-    over = c.js("(function(){ var l = document.getElementById('kitFan'), k = document.getElementById('kp'); if (!l || !k || k.hidden) return null;"
-                " var im = l.querySelector('img'), r = im.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
-                " return {fan: +getComputedStyle(l).zIndex, kp: +getComputedStyle(k).zIndex, top: e ? !!e.closest('#kp') : false}; })()")
-    case("v38: the ideas pop-up shows over the fan while it plays (the fan is still on the page, under the pop-up)",
-         kp_shown and over is not None and over["fan"] < over["kp"] and over["top"], [kp_shown, over])
-    c.click("#kpMine", check=False)
-    try:
-        c.wait_for("document.getElementById('kp').hidden", 3)
-        kp_gone = True
-    except chrome_drive.Timeout:
-        kp_gone = False
-    case("v38: \"I'll create the posts myself\" closes the pop-up, and the fan is still playing after it",
-         kp_gone and c.js("!!document.getElementById('kitFan')"), [kp_gone, time.time() - t0])
+    # v39 (Nicole, Dec 7): the New post kit box asks about ideas now, so no pop-up covers a freshly made kit (v38's did)
+    case("v39: nothing covers the fan while it plays (the New post kit box asks about ideas, not a pop-up here)",
+         c.js("!document.getElementById('kp') || document.getElementById('kp').hidden") is True and c.js("!!document.getElementById('kitFan')"))
     # in the middle of it: whatever is under the pile is still the page, and a button answers at once
     time.sleep(max(0.0, 0.9 - (time.time() - t0)))
     under = c.js("(function(){ var l = document.getElementById('kitFan'); if (!l) return 'gone'; var out = []; l.querySelectorAll('img').forEach(function(i){"
@@ -332,7 +314,7 @@ def check_browser(c, s):
 
 
 def main():
-    # ours (v16 fix): this test checks the ideas pop-up itself, so the tests' switch that keeps it off (GitHub's check sets
+    # this test holds that no pop-up covers the fan, so the tests' switch that keeps pop-ups off (GitHub's check sets
     # STUDIO_IDEAS_POPUP_FOR_TESTS=off for every job) is cleared here, before any page server is started
     os.environ.pop("STUDIO_IDEAS_POPUP_FOR_TESTS", None)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

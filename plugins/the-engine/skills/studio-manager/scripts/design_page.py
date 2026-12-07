@@ -51,7 +51,7 @@ import look  # noqa: E402
 from design_js_brand import DESIGN_BRAND_CSS, DESIGN_BRAND_JS  # noqa: E402
 from design_js_core import DESIGN_CORE_JS  # noqa: E402
 from design_js_crop import DESIGN_CROP_CSS, DESIGN_CROP_JS  # noqa: E402
-from design_js_ask import DESIGN_ASK_CSS, DESIGN_ASK_JS  # noqa: E402
+from design_js_ask import DESIGN_ASK_CSS, DESIGN_ASK_JS, DESIGN_LIKES_CSS, DESIGN_LIKES_JS  # noqa: E402
 from design_js_designs import DESIGN_DESIGNS_CSS, DESIGN_DESIGNS_JS  # noqa: E402
 from design_js_edit import DESIGN_EDIT_JS  # noqa: E402
 from design_js_model import DESIGN_MODEL_JS  # noqa: E402
@@ -278,12 +278,13 @@ SCRIPTS = [
     ("DESIGN_DESIGNS_JS", DESIGN_DESIGNS_JS),
     ("DESIGN_SAVE_JS", DESIGN_SAVE_JS),
     ("DESIGN_ASK_JS", DESIGN_ASK_JS),
+    ("DESIGN_LIKES_JS", DESIGN_LIKES_JS),       # round 26
     ("DESIGN_CROP_JS", DESIGN_CROP_JS),
     ("DESIGN_VIEW_JS", DESIGN_VIEW_JS),
 ]
 
 # The styles of the parts added after the strip, in the order their scripts go on the page.
-PART_CSS = DESIGN_TEXT_CSS + DESIGN_BRAND_CSS + DESIGN_DESIGNS_CSS + DESIGN_SAVE_CSS + DESIGN_ASK_CSS + DESIGN_CROP_CSS + DESIGN_VIEW_CSS
+PART_CSS = DESIGN_TEXT_CSS + DESIGN_BRAND_CSS + DESIGN_DESIGNS_CSS + DESIGN_SAVE_CSS + DESIGN_ASK_CSS + DESIGN_LIKES_CSS + DESIGN_CROP_CSS + DESIGN_VIEW_CSS
 
 # The four background swatches (the prototype's): name, colour.
 SWATCHES = (("White", "#ffffff"), ("Cream", "#f4efe6"), ("Sand", "#e9e1d6"), ("Black", "#111111"))
@@ -291,7 +292,7 @@ SWATCHES = (("White", "#ffffff"), ("Cream", "#f4efe6"), ("Sand", "#e9e1d6"), ("B
 LEDE = ("Each box is one Instagram slide. A photo can stretch across slides, so they join up when people swipe. "
         "One slide on its own is a single post.")     # her last sentence (v19, pages/carousel-designer.html)
 TRAY_HINT = ("Drag a photo onto a slide to add it, or onto a frame to put it there. "
-             "Click one to put it in the selected frame, or in the next empty spot.")
+             "Click one to put it in the selected frame, or in the next empty spot. Click it again to take it out.")  # v39: hers
 # The key that turns snapping off for a moment is Option on a Mac and Alt on a PC. A Mac's line is word for word
 # what it was; a PC's names only its own key (unproven on a real PC: read from the browser's altKey, which is Alt there).
 SNAP_TITLE = ("Photos line up with the slides and with each other as you drag. "
@@ -341,6 +342,14 @@ ASK_PLACE_CAROUSEL = "Optional: what you'd like in your carousel"
 ASK_THEN_CAROUSEL = "Then copy this into the chat, and the Assistant fills in your slides:"
 ASK_LINE_CAROUSEL = "Pick my carousel photos"
 SAVE_STORIES = "Save stories"
+# Round 26: beside Save (her mock-up, word for word). The page puts the shoot's name for {shoot}.
+LIKES_Q = "Do you like the photos and layouts I picked?"
+LIKES_Q_STORIES = "Do you like the photos I picked for your stories?"
+LIKES_SAY = "If not, tell me why. I'll learn your style and get closer every time."
+LIKES_PLACE = "For example: \u201cI'd open on the smiley face close up.\u201d or \u201cKeep the brighter, yellow ones together in this one.\u201d"
+LIKES_PLACE_STORIES = "For example: \u201cStart with the drawing, then the beach.\u201d"
+LIKES_LINE = "Here's what I'd change about my {shoot} carousel"
+LIKES_LINE_STORIES = "Here's what I'd change about my {shoot} stories"
 OPEN_STORIES = "Open folder"           # hers, v27, the same button beside Save stories
 # + Add photos (hers, v27; Nicole, Nov 14: "Add my photos"), beside "Let my assistant choose the photos": opens the shoot's
 # Photos folder, and photos dragged in show up at the end of the tray by themselves, numbered after the last (the
@@ -457,7 +466,7 @@ def _idea_banner(kit_name, idea):
 def page_html(kit_name, kind="carousel", vault=False, idea=None):
     """The designer for one shoot (kind "stories": the stories designer). Everything else arrives by /design-state.
     vault: the shoot is My vault, whose photo tray is grouped by shoot (vault_part). idea (v38 section 5): opened from a
-    post on the posting calendar, the idea's banner and "<- Back to my calendar" over the designer (ideas_page)."""
+    post on the posting calendar, the idea's banner over the designer (ideas_page; round 15: no back link, the top bar is the way back)."""
     import design
     from urllib.parse import quote
     story = kind == design.STORIES
@@ -570,6 +579,7 @@ def page_html(kit_name, kind="carousel", vault=False, idea=None):
         # v27); before the first save its answer is her "There's no Carousel folder yet..." line.
         "<span class='sv-open sv-ans' id='open-wrap'><button class='tb' id='open-carousel' type='button'>" + html.escape(OPEN_STORIES if story else OPEN_CAROUSEL) + "</button>"
         "<span class='sv-bub' id='open-line' role='status'></span></span>"
+        + _likes_box(story) +
         "</div></div>"
         "</div>"
     )
@@ -580,9 +590,31 @@ def page_html(kit_name, kind="carousel", vault=False, idea=None):
     scripts = ("<script>window.DESIGN_LIMITS=" + limits + ";</script>"
                + (single_part() if single else "")
                + "".join("<script>" + src + "</script>" for _, src in SCRIPTS) + (vault_part() if vault else "")
-               + "<script>" + DESIGN_START_JS + "</script>")
+               + "<script>" + DESIGN_START_JS + "</script>"
+               + _putday())       # round 4: "Put it on your calendar?" after Save slides
     crumbs = look.crumbs(look.kit_trail(kit_name) + [(CRUMB_STORIES if story else CRUMB_CAROUSEL, None)])
     return _shell(brand.title(STORY_TAB if story else "Carousel designer"), attrs, inner, scripts, crumbs)
+
+
+def _likes_box(story):
+    """Round 26 (her mock-up): the question beside Save, and the box it opens above the bar (DESIGN_LIKES_JS)."""
+    e = html.escape
+    q = LIKES_Q_STORIES if story else LIKES_Q
+    return ("<span class='lk-wrap'><button class='tb lk-btn' id='lk-btn' type='button' aria-expanded='false' aria-controls='lk-box'>" + e(q) + "</button>"
+            "<div class='lk-box' id='lk-box' hidden><label for='lk-note'><span class='ask-ex' style='margin-top:0'>" + e(LIKES_SAY) + "</span></label>"
+            "<textarea id='lk-note' rows='2' maxlength='" + str(ASK_MAX) + "' aria-label='" + e(q, quote=True) + "' placeholder='" + e(LIKES_PLACE_STORIES if story else LIKES_PLACE, quote=True) + "'></textarea>"
+            "<div class='ask-line'><span id='lk-words' data-line='" + e(LIKES_LINE_STORIES if story else LIKES_LINE, quote=True) + "'>"
+            + e((LIKES_LINE_STORIES if story else LIKES_LINE).replace("{shoot}", "this shoot")) + "</span>"
+            "<button class='tb' type='button' id='lk-copy'>" + e(ASK_COPY) + "</button></div></div></span>")
+
+
+def _putday():
+    """round 4: the "Put it on your calendar?" pop-up (ideas_page.putday_tag), or nothing when it can't be loaded."""
+    try:
+        import ideas_page
+        return ideas_page.putday_tag()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 if __name__ == "__main__":

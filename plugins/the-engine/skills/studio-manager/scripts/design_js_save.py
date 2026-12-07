@@ -219,9 +219,17 @@ DESIGN_SAVE_JS = r"""
       await wait(named ? 300 : WAIT);
     }
   }
+  // ours (v39 fix): while "Put it on your calendar?" is over the page, the strip's keys are left alone (Backspace, the
+  // arrows and Escape acted on the selected photo behind it)
+  D.quiet.push(function(){ var p = document.querySelector('.pdwrap'); return !!p && !p.hidden; });
   function finished(res, fell){
     say(res.words || SW.already(res.base));
     showOpen(true);
+    // round 4 (Nicole, Dec 3): nothing goes on the calendar by itself. Saved: "Put it on your calendar?" (put-day.js),
+    // never asked when this design is on the calendar already (an idea's draft, or put there before)
+    if (D.design && typeof window.putOnCalendar === 'function') {
+      try { window.putOnCalendar({kit: D.KIT, design: D.design.id, what: STORY ? 'stories' : 'design', done: STORY ? 'stories' : 'carousel'}); } catch (e) {}
+    }
     if (D.design) {
       D.design.unfinished = false;
       D.design.set = {base: res.base, count: res.count, same: true, fell: (fell || []).slice(), words: SW.already(res.base)};

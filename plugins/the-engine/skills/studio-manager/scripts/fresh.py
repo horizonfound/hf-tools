@@ -146,8 +146,10 @@ def stale():
 def page_path(path):
     """Only a request for a page restarts the server; the small background questions a page asks do not."""
     # /update, /backups and /make-posts are pages too (Nov 17: a change to the update page was not picked up until the home page was asked for)
+    # ours (v39 fix): /about-you, /shoot-ideas and /single-ideas too
     # (v38 fix) /calendar (Your posting calendar) and /idea-open (a calendar post opening its page) are pages too
-    return path in ("", "/", "/home", "/phone-setup", "/update", "/backups", "/make-posts", "/calendar", "/idea-open") or path.endswith(".html")
+    return path in ("", "/", "/home", "/phone-setup", "/update", "/backups", "/make-posts", "/calendar", "/idea-open",
+                    "/about-you", "/shoot-ideas", "/single-ideas") or path.endswith(".html")
 
 
 def code_ok(folder=None):

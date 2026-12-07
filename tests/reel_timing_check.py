@@ -9,6 +9,9 @@ song1 photos 10 calm (on song2, song1 and the 60-second test beat alike). The fi
 line and song1 photos 10 calm are as they were in v25: "every On every beat case is unchanged". The three steps
 of v25 (the hits) are checked in tests/reel_hits_check.py; the paces' targets are checked below, by the rules.
 
+v39 (Dec 7, rounds 23 to 26) changed the engine again (every cut on a beat you can hear; no rule for the opener) and came
+with no recorded lines of hers, so the expected lines here are the v39 engine's own, each held to her rules.
+
     python3 tests/reel_timing_check.py
     ASSISTANT_HANDOFF=<folder>     where to look for her handoff's two songs, if not in reference-private/
 
@@ -41,9 +44,9 @@ The expected lines are copied from her acceptance/expected.json (v27's), unchang
     "A little of everything" is seeded by the file names, so the pretend files carry the same ones.
 
 Then, beyond her 22:
-  - every planned case keeps her rules: nothing left out, every cut on a whole beat and on the frame at or just
-    before it, every photo at least one beat and about half a second, the last photo at least two beats, a clip
-    never longer than its card, an opening clip 3 seconds or more;
+  - every planned case keeps her rules as v39 has them: nothing left out when it fits, every cut on a beat of the song
+    you can hear and on the frame at or just before it, every photo about half a second or more, a clip never longer
+    than its card (a hair's hold aside);
   - reel.py make --dry-run, the way Claude runs it (--clips, c1 in --picks, --pace and --vibe, the old names fast
     and steady), prints her lines exactly: Beats per piece, the kind note when the song is short, the STOP line
     when it can't fit; the expected lines for these extra cases came from her own bts_reel.py (Nov 7) and, since
@@ -162,29 +165,30 @@ PICK14 = "41,10,14-,6,16,34,19+,27,38,42+,45,46-,49,51+"
 PICK20 = "41,40,1,2,3,4+,10,14-,6-,16,34,38,19,27,42,21+,45,46,49,51"
 PICK10 = "41,10,6,16,34,19+,42+,45,49,51+"
 
-EXPECTED = {   # her acceptance/expected.json as she re-recorded it in v27 (Nov 17), word for word
-    "song2 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 2, 2, 2, 3, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 20 beat": "Beats per piece: clip 6, 2, 1, 1, 2, 1, 4, 2, 1, 1, 2, 2, 1, 1, 2, 1, 4, 2, 1, 1, 1",
-    "beat60 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
-    "song1 photos 10 beat": "Beats per piece: 2, 1, 1, 2, 1, 1, 2, 1, 2, 3",
-    "beat60 backforth 14 beat": "Beats per piece: clip 6, 2, 2, clip 6, 1, 1, clip 6, 2, 2, 4, 1, 2, 3, 2, 1, 1, 2",
-    "song2 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 4, 4, 1, 3, 1, 1, 1, 4",
-    "song2 first 20 mixed": "Beats per piece: clip 6, 1, 2, 1, 3, 1, 4, 1, 1, 1, 2, 1, 4, 1, 2, 1, 6, 2, 2, 1, 1",
-    "beat60 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
-    "song1 photos 10 mixed": "Beats per piece: 2, 1, 1, 4, 2, 1, 2, 3, 1, 3",
-    "beat60 backforth 14 mixed": "Beats per piece: clip 6, 1, 1, clip 6, 2, 4, clip 6, 2, 1, 3, 4, 2, 2, 2, 1, 1, 4",
-    "song2 first 14 calm": "Beats per piece: clip 6, 3, 4, 2, 2, 4, 2, 6, 4, 4, 2, 4, 2, 2, 2",
-    "song2 first 20 calm": "Beats per piece: clip 6, 3, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2",
+EXPECTED = {   # her 22 cases. Her own lines were last re-recorded in v27; v39 (rounds 23 to 26: every cut on a beat you
+    # can hear, no rule for the opener) came with no new ones, so these are re-recorded from the v39 engine, Dec 7
+    "song2 first 14 beat": "Beats per piece: clip 6, 1, 2, 1, 1, 2, 2, 1, 1, 2, 2, 2, 1, 1, 4",
+    "song2 first 20 beat": "Beats per piece: clip 7, 2, 1, 1, 2, 1, 3, 2, 1, 1, 2, 3, 2, 1, 2, 1, 3, 2, 1, 1, 1",
+    "beat60 first 14 beat": "Beats per piece: clip 6, 2, 2, 1, 1, 2, 2, 3, 1, 2, 2, 2, 1, 1, 4",
+    "song1 photos 10 beat": "Beats per piece: 2, 1, 1, 2, 1, 3, 3, 1, 2, 4",
+    "beat60 backforth 14 beat": "Beats per piece: clip 5, 1, 2, clip 6, 1, 1, clip 6, 2, 2, 3, 1, 2, 4, 2, 1, 1, 4",
+    "song2 first 14 mixed": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 2, 4, 1, 4, 1, 1, 1, 4",
+    "song2 first 20 mixed": "Beats per piece: clip 6, 1, 2, 1, 3, 1, 4, 1, 1, 1, 2, 1, 4, 1, 2, 1, 11, 2, 2, 1, 1",
+    "beat60 first 14 mixed": "Beats per piece: clip 6, 2, 2, 1, 4, 1, 2, 2, 4, 1, 4, 1, 1, 1, 4",
+    "song1 photos 10 mixed": "Beats per piece: 2, 1, 1, 4, 2, 2, 2, 1, 1, 4",
+    "beat60 backforth 14 mixed": "Beats per piece: clip 6, 1, 1, clip 6, 1, 3, clip 6, 2, 1, 3, 4, 2, 4, 2, 1, 1, 4",
+    "song2 first 14 calm": "Beats per piece: clip 6, 3, 2, 2, 4, 4, 2, 6, 2, 4, 4, 4, 2, 2, 2",
+    "song2 first 20 calm": "Beats per piece: clip 6, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 3, 2, 4, 2, 2, 4, 2, 2, 2",
     "beat60 first 14 calm": "Beats per piece: clip 6, 4, 4, 2, 4, 4, 4, 8, 4, 4, 6, 4, 2, 4, 4",
     "song1 photos 10 calm": "Beats per piece: 2, 2, 2, 2, 2, 2, 2, 2, 2, 2",
     "beat60 backforth 14 calm": "Beats per piece: clip 6, 4, 4, clip 6, 2, 4, clip 6, 4, 4, 4, 4, 4, 6, 4, 2, 4, 4",
-    "song2 first 14 build": "Beats per piece: clip 6, 3, 4, 2, 3, 3, 2, 3, 3, 2, 3, 1, 1, 1, 3",
-    "song2 first 20 build": "Beats per piece: clip 6, 3, 3, 3, 3, 3, 4, 3, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 4",
-    "beat60 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 3, 3, 2, 4, 2, 2, 3, 1, 1, 1, 4",
-    "song1 photos 10 build": "Beats per piece: 1, 3, 2, 2, 2, 3, 3, 1, 1, 2",
-    "beat60 backforth 14 build": "Beats per piece: clip 6, 3, 3, clip 6, 2, 4, clip 6, 3, 2, 3, 2, 2, 3, 1, 1, 1, 4",
+    "song2 first 14 build": "Beats per piece: clip 6, 3, 4, 2, 3, 3, 2, 3, 3, 2, 5, 1, 1, 1, 4",
+    "song2 first 20 build": "Beats per piece: clip 6, 3, 3, 3, 2, 3, 4, 3, 1, 1, 2, 2, 2, 2, 2, 1, 2, 1, 1, 1, 4",
+    "beat60 first 14 build": "Beats per piece: clip 6, 3, 3, 2, 4, 4, 2, 4, 2, 2, 3, 1, 1, 1, 4",
+    "song1 photos 10 build": "Beats per piece: 2, 2, 3, 3, 2, 2, 2, 1, 1, 2",
+    "beat60 backforth 14 build": "Beats per piece: clip 6, 3, 3, clip 6, 2, 4, clip 6, 4, 2, 4, 2, 2, 3, 1, 1, 1, 2",
     "song1 first 14 beat (too long for the song)": "Beats per piece: clip 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2",
-    "beat60 first 14 mixed variation 2": "Beats per piece: clip 6, 1, 2, 1, 4, 1, 2, 3, 4, 1, 4, 1, 1, 1, 4",
+    "beat60 first 14 mixed variation 2": "Beats per piece: clip 6, 2, 2, 1, 4, 1, 2, 2, 4, 1, 4, 1, 1, 1, 4",
 }
 
 # Beyond her 22: run through reel.py make --dry-run; the expected lines came from her own bts_reel.py (Nov 7,
@@ -196,14 +200,13 @@ P100 = ",".join(str(n) for n in list(range(1, 53)) + list(range(1, 49)))
 # Squeezed reels with two equally good mixes: without afconvert (a PC) either may come out (Nov 7, first
 # Windows run). Checked there by the rules instead of the exact line.
 NEAR_TIE = {"60 photos, Calm, on the test beat: the kind note"}
-V37_LEFT_OUT = {"60 photos, Calm, on the test beat: the kind note", "a clip and 60 photos, Calm: the kind note says your clip",
-                "100 photos, On every beat: too long, her STOP line", "two clips and 100 photos: too long, select fewer clips"}
+V37_LEFT_OUT = {"100 photos, On every beat: too long, her STOP line", "two clips and 100 photos: too long, select fewer clips"}
 AFCONVERT = bool(shutil.which("afconvert")) and not os.environ.get("ASSISTANT_NO_AFCONVERT")
 EXTRA = {
     "60 photos, Calm, on the test beat: the kind note": (
         "beat60", None, "calm", P60, [], 0,
         ["Your song is only 60 seconds, so I kept all 60 photos and made Calm quicker to fit. A longer song, or fewer photos, gives it more room.",
-         "Beats per piece: 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 2, 1, 1, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 1, 1, 2"]),
+         "Beats per piece: 2, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2"]),
     "a clip and 60 photos, Calm: the kind note says your clip": (
         "beat60", None, "calm", "c1," + P60, [(2.5, 6.5)], 0,
         ["Your song is only 60 seconds, so I kept all 60 photos and your clip and made Calm quicker to fit. A longer song, or fewer photos, gives it more room.",
@@ -214,15 +217,15 @@ EXTRA = {
     "two clips and 100 photos: too long, select fewer clips": (
         "beat60", None, "beat", "c1,c2," + P100, [(2.5, 6.5), (136.0, 140.0)], 0,
         ["STOP: Your song is only 60.0 seconds, and 2 clips and 100 photos need at least 69.0 seconds, even with every photo at one beat. Select fewer clips, take a few photos out, or use a longer song."]),
-    "a 6-second card they made longer keeps its length, a beat less at most": (
+    "a 6-second card they made longer keeps most of its length (v39: 5 seconds, to the beat it can be heard on)": (
         "beat60", None, "mixed", "c1," + PICK10, [(10.0, 16.0)], 0,
-        ["  1. clip from " + VIDEO_NAME + " at 10.0 s, 5.6 s long", "Beats per piece: clip 9, 1, 2, 1, 3, 1, 3, 4, 4, 1, 3"]),
+        ["  1. clip from " + VIDEO_NAME + " at 10.0 s, 5.0 s long", "Beats per piece: clip 8, 1, 2, 1, 4, 1, 3, 4, 3, 1, 4"]),
     "Bookends, Build: a clip to open and one to close": (
         "beat60", None, "build", "c1," + PICK10 + ",c2", [(2.5, 6.5), (188.0, 192.0)], 0,
         ["  12. clip from " + VIDEO_NAME + " at 188.0 s, 3.7 s long", "Beats per piece: clip 6, 3, 3, 3, 3, 2, 3, 3, 1, 1, 2, clip 6"]),
     "photos only, A little of everything, the song started 30 seconds in": (
         "beat60", 30.0, "mixed", PICK10, [], 0,
-        ["Beats per piece: 1, 1, 1, 3, 2, 4, 2, 4, 1, 3"]),   # v37 (section 7: no automatic start; section 11: the ending)
+        ["Beats per piece: 1, 1, 1, 3, 2, 4, 2, 3, 1, 4"]),   # v37 (section 7: no automatic start; section 11: the ending)
 }
 
 
@@ -263,31 +266,29 @@ def her_cases(folder):
 
 # ---------------------------------------------------------------- her rules, on every planned reel
 
-def rules(name, items, pieces, facts, period):
-    """Nothing left out; every cut on a whole beat, on the frame at or just before it; every photo one beat and
-    about half a second at least; the last photo two beats; a clip never past its card; an opening clip 3 s."""
+def rules(name, items, pieces, facts, grid):
+    """Nicole's v39 (rounds 23 to 26): nothing left out when it fits; every cut on a beat of the song you can hear, on the
+    frame at or just before it; no photo under about half a second unless the song itself is busy there or counts in
+    (then 0.2 s); a clip never past its card by more than the hair it may be held (0.2 s), and inside its video."""
     bad = []
     if len(pieces) != len(items):
         bad.append(f"{len(items)} pieces in, {len(pieces)} out")
-    steps = facts["beats"]
-    if any(not isinstance(b, int) or b < 1 for b in steps):
-        bad.append(f"a hold that isn't a whole number of beats: {steps}")
     # v37 (Nicole, section 11): the reel's END lands on the song's last hit, not on a beat, so the last entry is left out
     if any(not (-1e-9 <= e < 1 / 30 + 1e-9) for e in facts["cut_early_by"][:-1]):
         bad.append(f"a cut not on the frame at or just before its beat: {facts['cut_early_by']}")
-    for k, (x, p, b) in enumerate(zip(items, pieces, steps)):
+    heard = [h[0] for h in grid.cut_hits]
+    off = [round(t, 2) for t in (facts["song_from"] + p["start"] for p in pieces[1:]) if not any(-0.001 <= h - t <= 1 / 30 + 0.002 for h in heard)]
+    if off:
+        bad.append(f"cuts that aren't on a beat you can hear: {off}")
+    quick = bool(getattr(grid, "busy", None) or getattr(grid, "countin", None))
+    for k, (x, p) in enumerate(zip(items, pieces)):
         if x["kind"] == "photo":
-            if b * period < 0.45 - 1e-9:
-                bad.append(f"photo {k + 1} on screen {b * period:.2f} s, under about half a second")
-            # (v37, section 11: the last photo no longer always holds two beats; the ending follows the song)
+            if p["dur"] < (0.2 if quick else 0.45) - 1 / 30:
+                bad.append(f"photo {k + 1} on screen {p['dur']:.2f} s")
         else:
             card = float(x["seconds"])
-            if b * period > card + 0.02 + 1e-9:
-                bad.append(f"clip {k + 1} runs {b * period:.2f} s, longer than its {card} s card")
-            if k == 0 and card <= 4.2:
-                kmax = max(1, int((card + 0.02) / period))
-                if b * period < min(kmax * period, 2.95) - 1e-9:
-                    bad.append(f"the opening clip {b * period:.2f} s, under 3 seconds")
+            if p["dur"] > card + 0.2 + 1 / 30 + 1e-9:
+                bad.append(f"clip {k + 1} runs {p['dur']:.2f} s, longer than its {card} s card")
             over = p.get("short_by") or 0          # v27 (A20): a clip that is the whole of a short video may run a touch past it
             if not p.get("clip") or p["src"] + p["dur"] > float(x["length"]) + over + 1e-9 or over > 0.2 + 1e-9:
                 bad.append(f"clip {k + 1} is not a clip piece inside its video: {p}")
@@ -317,12 +318,13 @@ def beat_rhythm(reel, timing, photos, songs):
                     bad_run.append(("".join(m or "." for m in marks), t))   # plain photo before two Quickers may stay)
             if any((m == "+") != (v == 6) or (m == "-" and v != 2) for m, v in zip(marks, t)):
                 bad_aim.append(("".join(m or "." for m in marks), t))
-            if marks[0] == "" and t[0] != 4:
+            # (v39, round 23: no rule makes the first photo longer, so a plain opener aims as any plain photo does)
+            if marks[0] == "" and t[0] not in (2, 4):
                 bad_aim.append(("opener", "".join(m or "." for m in marks), t))
     check(f"the plan, {tried} made-up reels: every photo aims for one, two or three beats", not bad_len, str(bad_len[:2]))
     check("the plan: never three one-beat plain photos in a row, nor two plain ones in a one-beat run of three "
           "(Quickers in a row are the photographer's own marks and stay one beat)", not bad_run, str(bad_run[:2]))
-    check("the plan: Longer aims for three beats and nothing else does, Quicker for one, a plain opener for two",
+    check("the plan: Longer aims for three beats and nothing else does, Quicker for one, a plain opener as any plain photo (v39)",
           not bad_aim, str(bad_aim[:2]))
     plain = timing.beat_plan([""] * 40, 12345)
     check("the plan, 40 plain photos: a mix of one- and two-beat photos, not all the same",
@@ -465,8 +467,8 @@ def paces_differ(reel, timing, photos, songs):
     check("... and Calm holds longest in all, Build next, then A little of everything, then On every beat",
           all(b.values()) and sum(b["calm"]) > sum(b["build"]) > sum(b["mixed"]) > sum(b["beat"]), {k: sum(v or []) for k, v in b.items()})
     check("... Calm, with room to spare: every hold an even count of beats", b["calm"] and all(h % 2 == 0 for h in b["calm"]), str(b["calm"]))
-    check("... Build, with room to spare: its first third holds 3 beats and it quickens toward the end",
-          b["build"] and b["build"][:4] == [3, 3, 3, 3] and b["build"][-2] == 1, str(b["build"]))
+    check("... Build, with room to spare: its first third holds 3 beats or more and it quickens toward the end",
+          b["build"] and min(b["build"][:4]) >= 3 and sum(b["build"][:4]) > sum(b["build"][4:8]) > sum(b["build"][9:13]) and b["build"][-2] == 1, str(b["build"]))
     check("... A little of everything, with room to spare: a 4-beat hold in it, and one-beat photos too",
           b["mixed"] and 4 in b["mixed"] and 1 in b["mixed"], str(b["mixed"]))
     items = [photo(x, photos) for x in "1,2,3+,4,5,6,7,8".split(",")]
@@ -576,7 +578,7 @@ def _main(work, songs):
         check(name, line == EXPECTED[name], f"expected: {EXPECTED[name]}\n      got:      {line}")
         if pieces is not None:
             grid, _ = timing.song_grid(str(song))
-            rules(name, items, pieces, facts, grid.period)
+            rules(name, items, pieces, facts, grid)
         if song_key != "beat60":
             continue
         if on_itself:
@@ -593,7 +595,7 @@ def _main(work, songs):
                   str(facts.get("problem")))
             if pieces is not None:
                 grid, _ = timing.song_grid(str(BEAT60))
-                rules(f"{name}, on the test beat as this computer hears it", items, pieces, facts, grid.period)
+                rules(f"{name}, on the test beat as this computer hears it", items, pieces, facts, grid)
 
     print("\n-- reel.py make --dry-run, with --clips and c1 in --picks")
     listing = [{"n": n, "file": str(photos / f"{n:02d}.jpg"), "w": w, "h": h} for n, (w, h) in sorted(SIZES.items())]
@@ -637,7 +639,8 @@ def _main(work, songs):
     if songs["song1"]:
         code, out = make(songs["song1"], "beat", first14, [(2.5, 6.5)], start=0)
         want = EXPECTED["song1 first 14 beat (too long for the song)"]
-        check("reel.py, too long for the 15-second song (v37, section 10): made, and what happened is said", code == 0 and ("left out" in out or "quicker to fit" in out),
+        # (v39: all 14 fit now, at one beat each, so there is nothing to say)
+        check("reel.py, a clip and 14 photos on the 15-second song: made, every piece in", code == 0 and beats_of(out) == want,
               f"exit {code}; got: {out[-600:]}")
     else:
         skip("reel.py, too long for the 15-second song", "that song is from her handoff, which isn't on this computer")
@@ -669,10 +672,9 @@ def _main(work, songs):
             got = beats_of(out)
             toks = [t.strip() for t in got.split(":", 1)[-1].split(",")]
             n_in = len([t for t in picks.split(",") if t])
-            holds = [int(re.sub(r"\D", "", t) or 0) for t in toks]
-            last_is_photo = toks and not toks[-1].startswith("clip")
-            check(f"reel.py, {label}: her rules on the line (every piece in, whole beats, the last photo two beats at least)",
-                  len(toks) == n_in and all(h >= 1 for h in holds) and (not last_is_photo or holds[-1] >= 2), got)
+            holds = [float(re.sub(r"[^0-9.]", "", t) or 0) for t in toks]
+            check(f"reel.py, {label}: her rules on the line (every piece in, a beat or more each; v37 to v39: the ending follows the song)",
+                  len(toks) == n_in and all(h >= 1 for h in holds), got)
 
     code, out = make(None, "beat", "c1," + PICK10, [(2.5, 6.5)], tag="nosong")
     check("reel.py, a clip and no song: planned on an even 100 beats a minute, the footage keeping its sound",

@@ -478,7 +478,7 @@ WORDS = {
     "song_others": "Songs from your other reels",                     # v37: the drop-down's second group
     "song_bringing": "Adding it to this reel…",
     "trim": "✂ Trim", "trim_tag": " (trimmed)",
-    "frame_move": "↔ Move", "frame_h3": "Move this photo", "frame_say": "Drag it until it looks right. Your reel and CapCut show it just like this.",
+    "frame_move": "Crop", "frame_h3": "Crop this photo", "frame_say": "Drag it until it looks right. Your reel and CapCut show it just like this.",
     "frame_zoom": "Zoom", "frame_done": "Done", "frame_cancel": "Cancel", "frame_auto_btn": "Let the Assistant place it",
     "frame_on_faces": "The Assistant placed it on the people.", "frame_yours": "This is where you put it.",
     "song_rename": "Rename", "song_rename_save": "Save", "song_rename_cancel": "Cancel", "song_undo": "Undo",
@@ -570,17 +570,18 @@ WORDS = {
 
     # her v27 (Nov 14): straight into the posting queue from here, under Your reels once the reel is made, and in
     # the box after Make my reel. The rhythm is asked once, with her five chips (words_page.RHYTHMS, one copy)
-    "toq_btn": "Add this reel to my posting queue",
-    "toq_result": "Add it to my posting queue",
+    # Dec 3 (Nicole, one set of dates): the reel goes on the posting calendar (ideas.put_piece), not into a queue
+    "toq_btn": "Put this reel on my calendar",
+    "toq_result": "Put it on my calendar",
     "q_adding": "Adding it…",
     "q_how": "How often do you want to post?",
     "q_how_b": " I'll give each post a date.",
-    "q_in": "It's in your posting queue: {label}{going}.",
+    "q_in": "It's on your calendar: {label}{going}.",
     "q_going": ", going out {day}",
-    "q_already": "It's already in your posting queue{set}.",
+    "q_already": "It's already on your calendar{set}.",
     "q_set": ", set for {day}",
-    "q_open": "Open my posting queue",
-    "q_done": "In your posting queue ✓",
+    "q_open": "Open my posting calendar",
+    "q_done": "On your calendar ✓",
     "q_cant": "I couldn't add it. Try again in a moment.",
     "q_label": "{short} · {name}",                     # hers: the shoot and the reel's name with several reels...
     "q_label_one": "{short} reel",                     # ...the shoot's reel with one
@@ -797,6 +798,26 @@ DIRECT_WORDS = {
     "direct_note": ", and follow my direction",    # only when there is a note
 }
 
+# Round 26 (Nicole's mock-up, flow fixes Dec 3, feedback-boxes.html): two boxes at Watch your reel, between the player
+# and Make this one in CapCut, in the photo note's pattern. Hers, word for word. The timing note is saved as
+# "timing_ask" (read by "Fix the timing on my reel..."); the photos note as "likes_ask" (kept in their style notes by
+# style_notes.py when the line comes in). Not on a B-roll page (no photos, and its cuts follow the voice).
+FEEDBACK_WORDS = {
+    "timing_b": "Is the timing off for your song?",
+    "timing_say": "If the cuts aren't landing where you hear the beat, tell me where it feels off and I'll fine-tune it for this song.",
+    "timing_placeholder": "For example: \u201cIt misses right at the start, the song counts 1, 2, 3, go.\u201d or \u201cIt drifts after the first few photos.\u201d",
+    "timing_plain": "Fix the timing on my reel",
+    "timing_for": "Fix the timing on my reel for {short}",
+    "timing_small": "Copy it into the chat. I'll make a couple of test versions for you to watch, and you tell me which one lands.",
+    "likes_b": "Do you like the photos I picked?",
+    "likes_say": "If not, tell me why. I'll learn your style and get closer every time.",
+    "likes_placeholder": "For example: \u201cOpen on the one of her holding the baby with her eyes closed.\u201d or \u201cMore of the kids playing, less posed.\u201d",
+    "likes_plain": "Here's what I'd change about the photos in my reel",
+    "likes_for": "Here's what I'd change about the photos in my {short} reel",
+    "likes_small": "Your words are kept in your style notes, exactly as you said them, and read before every pick.",
+}
+FEEDBACK_MAX = 600
+
 # Watch your reel before you make it (her v27, section 2): a 9:16 player that plays the reel exactly as Make my
 # reel will make it, with the song, the pace, the style, Another part of this song, Try another mix, Undo and
 # Redo, and Make this one in CapCut. Hers, word for word (pages/reel-maker.html, handoff v27).
@@ -973,8 +994,9 @@ OUR_WORDS = {
     "song_bring_gone": "That song isn't in your other reel any more. Pick another, or press Add my music.",
     "song_bring_cant": "I couldn't add that song here. Press Add my music and drag it in instead.",
     "trim_saved": "Trimmed. Your reel uses {a} to {b} of this song.",
-    "frame_saved": "Moved. Your reel shows it there now.",
+    "frame_saved": "Cropped. Your reel shows it there now.",
     "frame_auto": "The Assistant places it on the people again.",
+    "frame_middle": "Back in the middle.",        # round 26: a tall photo given back (the Assistant places only wide ones)
     "song_off": "Taken off your list. The song itself is still in the Music folder.",
     "song_back": "It's back on your list.",
     "song_renamed": "Renamed to {name}. The file keeps its own name.",
@@ -1058,7 +1080,7 @@ OUR_WORDS = {
     "not_listed": "Open CapCut. If your reel isn't at the top of your projects, {quit} CapCut and open it again.",
     # decision 26: her trim tip names QuickTime Player, which a PC hasn't got (a draft, for Nicole)
     "trim_pc": "On a PC, open it in the Photos app and choose Trim.",
-    # (a PC can't show stills or play a video that needs the small copy yet, video.py's named gap, decision 11:
+    # (a PC without its add-on can't show stills or play a video that needs the small copy:
     # this_computer.NO_PREVIEW and HEVC_HELP come with the video from the server, in place of her "Getting ready";
     # a video that plays as it is plays there, with no strip of stills. The PC's own lines for step 1 are
     # this_computer's NO_LOOK_PC, WATCH_PC_HTML, NOT_LOOKED_PC_HTML and MOMENTS_PC: decision 26, drafts for Nicole)
@@ -1067,13 +1089,13 @@ OUR_WORDS = {
     # Trim (v25): her one line under the player is for a preview "still being made"; a video whose preview will never
     # come (a failed copy, no room, a PC that can't play it) gets ours, so the panel never promises one
     "trim_stuck": "This video can't be played here. You can still trim it with the timeline.",
-    # a PC takes no stills from a video yet (video.py's named gap), so the timeline in the Trim panel has no pictures
-    "trim_no_stills_pc": "On a PC the timeline has no pictures along it yet. The handles, the arrows and the times work the same.",
+    # a PC without its add-on takes no stills from a video, so the timeline in the Trim panel has no pictures
+    "trim_no_stills_pc": "The timeline has no pictures along it on this PC yet. The handles, the arrows and the times work the same.",
     # the Assistant's own check of a trim (her page can't send one outside 1 to 15 seconds; hers would quietly bend it)
     "trim_length": "A clip is 1 to 15 seconds long.",
-    # the footage editor on a PC (v27): no stills are taken from a video there yet (video.py's named gap), so the
-    # timeline draws without pictures; the trim, its ends and the times work the same (a draft, for Nicole)
-    "editor_no_stills_pc": "On a PC the timeline has no pictures along it yet. The trim, its ends and the times work the same.",
+    # the footage editor on a PC without its add-on (v27): no stills are taken from a video there, so the timeline
+    # draws without pictures; the trim, its ends and the times work the same (a draft, for Nicole)
+    "editor_no_stills_pc": "The timeline has no pictures along it on this PC yet. The trim, its ends and the times work the same.",
     "coming_small": "still copying in",
     # Remove this song posts to /reel-song-remove (Lane E's route); a page served by an older server that has no
     # such route is told so in plain words, and nothing is moved
@@ -1302,6 +1324,58 @@ def _order_text(lst):
     return ",".join(f"{x['n']}{x.get('h') or ''}" for x in lst or [])
 
 
+def to_assistant_pick(saved, order, earlier=None):
+    """Round 29 (Nicole): a pick from the Assistant (kit.py picks, an idea's draft) puts the reel on "Let the Assistant
+    choose", so the page shows that pick and asks "Do you like the photos I picked?". An order of the photographer's own
+    is never lost: it is kept as their own order (mine_picks), one press of "I'll drag them in myself" away, as the
+    page's own button keeps it. `saved` is that reel's saved choices, changed in place; True when anything changed.
+    earlier (ours, v39 fix): the Assistant's earlier picks of this reel. With them, the same photos in the same order
+    keep the Longer and Quicker the photographer set on them (as _order_used does); marks that are still exactly an
+    earlier pick's were never theirs and are replaced."""
+    order = [{"n": x["n"], "h": x.get("h") or ""} for x in order or [] if isinstance(x, dict) and type(x.get("n")) is int]
+    if not order:
+        return False
+    before = copy.deepcopy(saved)
+    if saved.get("mine") and saved.get("picks"):
+        saved["mine_picks"] = copy.deepcopy(saved["picks"])
+    mine = saved.get("picks") if earlier is not None and not saved.get("mine") and isinstance(saved.get("picks"), list) else None
+    theirs = bool(mine) and [x.get("n") for x in mine] == [x["n"] for x in order] and not any(_marked(mine) == _marked(e) for e in earlier)
+    saved["mine"] = False
+    if not theirs:
+        saved["picks"] = copy.deepcopy(order)
+    if saved != before:
+        saved["updated"] = time.time()
+        return True
+    return False
+
+
+def assistant_picked(kit, vid):
+    """Round 29: after kit.py picks saved the first reel's pick (kit.json), that reel goes on "Let the Assistant choose"
+    too (to_assistant_pick), in this record, under its lock, the counter moved on so an open page takes it."""
+    st = state(kit, vid)                       # the first reel's pick is kit.json's: state() reads it as the page does
+    claude = [{"n": x["n"], "h": x.get("h") or ""} for x in (st or {}).get("claude") or []]
+    # ours (v39 fix): a reel nothing is saved for yet already shows the Assistant's pick, so nothing is written; a record
+    # made here made a reel nobody started look like one (bringing the older reels over then gave an extra one)
+    if not claude or not isinstance(st.get("saved"), dict):
+        return False
+    with arrange.locked(lock_path(kit)):
+        rec, rows, stamp = sync(kit)
+        if not rows:
+            return False
+        with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
+            sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
+            changed = to_assistant_pick(sv, claude, st.get("claude_earlier") or [])
+            if changed:
+                rec["saved"] = sv
+        if not changed:
+            return False
+        rec["rev"] = int(rec.get("rev") or 0) + 1
+        rec.pop("from", None)
+        _stamp_names(rec, rows, stamp)
+        save(kit, rec)
+        return True
+
+
 def set_assistant_pick(kit, vid, text):
     """kit.py picks --reel, for a reel that is not the shoot's first: the pick ("19,4,10+,14-") goes into that
     reel only, in this record, under its lock, the version before kept. The pick it replaces is kept
@@ -1328,9 +1402,14 @@ def set_assistant_pick(kit, vid, text):
         try:
             with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
                 old = _clean_order(rec.get("claude"))
-                if old == new:
+                sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
+                before = _lines_as_orders(rec.get("claude_earlier")) + ([old] if old else [])
+                chose = to_assistant_pick(sv, new, before)   # round 29: the reel goes on "Let the Assistant choose"
+                if chose:
+                    rec["saved"] = sv
+                if old == new and not chose:
                     return len(new), name
-                if old:
+                if old and old != new:
                     line = _order_text(old)
                     kept = [t for t in (rec.get("claude_earlier") if isinstance(rec.get("claude_earlier"), list) else [])
                             if isinstance(t, str) and t != line]
@@ -1857,13 +1936,16 @@ def queue_for_page(kit, rec):
     """Her v27 /queue, read in process (words_page.queue_state, one copy of the queue's rules): whether a
     posting rhythm is set, and each reel's place in the posting queue, {interval, reels: {id: {status, date}},
     url}. Whatever can't be read reads as not in the queue."""
-    out = {"interval": False, "reels": {}, "url": "/posting.html"}
+    # Dec 3 (one set of dates): each reel's place on the posting calendar, read as the post kit reads it
+    # (kit.kit_calendar): "green" with its day when it's on the calendar, "posted" once posted. No rhythm is asked
+    # first any more (interval True): the calendar spaces it by how often they post, every other day until they say.
+    out = {"interval": True, "reels": {}, "url": "/calendar"}
     try:
-        import words_page
+        cal = kit_mod.kit_calendar(kit)
         for v in reels.listed(rec, REEL_FIRST):
-            q = words_page.queue_state(kit, "reel", [], version=v["id"])
-            out["interval"] = out["interval"] or bool(q.get("interval"))
-            out["reels"][v["id"]] = {"status": q.get("status") or "", "date": q.get("date") or ""}
+            p = cal["reels"].get(v["id"])
+            out["reels"][v["id"]] = ({"status": "posted" if p["stage"] == "posted" else "green", "date": p["date"]} if p
+                                     else {"status": "", "date": ""})
     except Exception as e:  # noqa: BLE001  (the queue's file, not the page's)
         arrange.log(f"reel page: the posting queue couldn't be read for the page: {e.__class__.__name__}: {str(e)[:160]}")
     return out
@@ -2210,6 +2292,68 @@ def song_for_reel(kit, sid, path):
     if not t:
         return path
     return trimmed_file(kit, sid, path, t[0], t[1]) or path
+
+
+# The timing they picked for a song in this shoot (round 26, timing_fix.py keep). ours (v39 fix): kept by the page's own
+# song id, in the WHOLE song's seconds, with what tells this song from another of the same name; a trimmed song's reel
+# gets it counted from the trim's start, and a recording's reel gets it at all.
+
+BEATS_LEAST = 4                    # beats a kept timing needs inside the part of the song a reel uses (beats_lite.capcut_beats)
+
+
+def song_beats_path(kit, sid):
+    return kit / ".kit" / "song-beats" / (sid + ".json")
+
+
+def _beats_files(kit, s):
+    """Where a song's kept timing may be: by its id, else (kept before it was kept by id) by its file name."""
+    return [song_beats_path(kit, s["id"]), kit / ".kit" / "song-beats" / (Path(s["path"]).name + ".json")]
+
+
+def song_beats(kit, s):
+    """The timing kept for this song in this shoot ({time, value, bpm, one, meter...}, the whole song's seconds), or
+    None: none kept, one that can't be read, or one kept for another song that had this name."""
+    for p in _beats_files(kit, s):
+        d = _read_json(p)
+        if not isinstance(d, dict) or not isinstance(d.get("time"), list) or not isinstance(d.get("value"), list) or len(d["time"]) != len(d["value"]):
+            continue
+        if isinstance(d.get("song"), dict) and not same_recording(d["song"], s["path"])[0]:
+            continue
+        return d
+    return None
+
+
+def keep_song_beats(kit, s, d=None):
+    """Keep this timing for the song, or (d None) go back to the song as it is heard. The one before is kept beside it
+    (<id>.prev.json); nothing is lost. True when anything changed."""
+    p = song_beats_path(kit, s["id"])
+    with arrange.locked(kit / ".kit" / "song-beats.lock"):
+        there = [x for x in _beats_files(kit, s) if x.is_file()]
+        if d is None and not there:
+            return False
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if there:
+            this_computer.replace(there[0], p.with_name(s["id"] + ".prev.json"))
+            for x in there[1:]:
+                this_computer.replace(x, x.with_name(x.name + ".prev"))
+        if d is not None:
+            arrange.write_whole(p, dict(d, song=recording_print(s["path"])))
+    return True
+
+
+def beats_from(d, start=0.0, end=None):
+    """A kept timing as a file that begins `start` seconds into the song (and stops at `end`) counts it."""
+    start = float(start or 0)
+    got = [(int(round(t - start * 1000)), v) for t, v in zip(d.get("time") or [], d.get("value") or [])
+           if t >= start * 1000 - 1 and (end is None or t <= end * 1000)]
+    return dict({k: d[k] for k in ("bpm", "meter") if k in d}, one=round(float(d.get("one") or 0) - start, 3),
+                time=[max(0, t) for t, _ in got], value=[v for _, v in got])
+
+
+def _cut_of(kit, sid, src, path):
+    """(from, to) of the trim when `path` is really the trimmed part of `src`, else (0, None)."""
+    t = song_trim(kit, sid)
+    return t if t and Path(path) != Path(src) else (0.0, None)
 
 
 def song_wave(kit, sid):
@@ -3071,8 +3215,8 @@ def _prev_ready(kit, key, rec, f):
     """Is the preview as preview.json says, on disk: the strip's stills there, and the copy when one is needed?"""
     if rec.get("state") != "ready":
         return False
-    if rec.get("no_strip"):            # a PC: it plays as it is, with no strip of stills (video.py's named gap)
-        return not _video().avfoundation_here() and bool((f or {}).get("plays_as_is"))
+    if rec.get("no_strip"):            # a PC without its add-on: it plays as it is, with no strip of stills
+        return not _video().can_look() and bool((f or {}).get("plays_as_is"))
     strip = _prev_dir(kit, key) / str(rec.get("strip") or "")
     if not rec.get("strip") or not strip.is_dir() or not rec.get("stills"):
         return False
@@ -3105,21 +3249,21 @@ def _make_preview_now(kit, v):
         return
     if _prev_ready(kit, key, rec, f):
         return                         # made meanwhile, by another server in its turn
-    if not vm.avfoundation_here() and f.get("plays_as_is"):
-        # a PC: no stills yet (video.py's named gap, decision 11), but the page plays the original as it is, so it
-        # is ready with no strip under the player, and Use this moment works on it (v19 review, Nov 7)
+    if not vm.can_look() and f.get("plays_as_is"):
+        # a PC without its add-on: no stills, but the page plays the original as it is, so it is ready with no strip
+        # under the player, and its clips can be made (v19 review, Nov 7). Made again, with a strip, once the add-on is here
         _prev_write(kit, key, {"state": "ready", "strip": "", "stills": [], "no_strip": True, "t": time.time()})
         return
     rec.pop("no_strip", None)
     rec.update(state="making", t=time.time())
     _prev_write(kit, key, rec)
     if not (rec.get("strip") and (d / rec["strip"]).is_dir() and rec.get("stills")):
-        if vm.avfoundation_here() and not vm.space_ok(d, 50e6):
+        if vm.can_look() and not vm.space_ok(d, 50e6):
             _prev_write(kit, key, {"state": "lowspace", "words": WORDS["vid_lowspace"]})
             return
         n = max(1, int(math.ceil(float(f.get("length") or 0) / STRIP_EVERY - 1e-6)))
         times = [round(i * STRIP_EVERY, 1) for i in range(n)]
-        r = vm.stills(v["path"], times, d, name="strip", f=f, deadline=time.time() + 60 + 2 * n)
+        r = vm.stills(v["path"], times, d, name="strip", f=f, deadline=time.time() + 60 + max(2, vm.still_secs()) * n)
         if not r.get("ok"):
             st = r.get("state") if r.get("state") in ("pc", "hevc_pc") else "failed"
             _prev_write(kit, key, {"state": st, "words": r.get("words") if st != "failed" else WORDS["vid_failed"]})
@@ -3170,11 +3314,24 @@ def _preview_worker():
                 pass
 
 
+_PREV_COULD = [None]         # whether this computer could take stills, the last time it was asked
+
+
+def _look_changed():
+    """A PC's add-on can be added while this server is running: what was tried without it is then tried again."""
+    can = bool(_video().can_look())
+    with _PREV_LOCK:
+        if _PREV_COULD[0] is False and can:
+            _PREV_TRIED.clear()
+        _PREV_COULD[0] = can
+
+
 def preview_state(kit, v):
     """(state, words) of a video's preview. A preview not made yet (or left part way by a server that stopped)
     is handed to this server's one worker, once."""
     key = v["key"]
     rec = _prev_rec(kit, key)
+    _look_changed()
     if _prev_ready(kit, key, rec, v["facts"]):
         return "ready", None
     tag = (str(kit), key)
@@ -3336,13 +3493,13 @@ def mmss(t):
 
 
 def _moment_still(kit, mid, v, at, wait=MOMENT_WAIT):
-    """The still on a moment's card (hers: one frame from its middle, 360 px), in a folder of its own. A PC has
-    none yet (the card shows the strip's still nearest it, or none). It waits up to `wait` seconds for this
+    """The still on a moment's card (hers: one frame from its middle, 360 px), in a folder of its own. A PC without
+    its add-on has none (the card shows the strip's still nearest it, or none). It waits up to `wait` seconds for this
     computer's one video turn; when that isn't long enough (a long copy is being made), the still is left to the
     preview worker, which makes it in its turn, and the card shows the strip's nearest still meanwhile."""
     try:
         vm = _video()
-        if not vm.avfoundation_here():
+        if not vm.can_look():
             return
         d = foot_work(kit) / "moments" / mid
         if d.is_dir() and any(x.lower().endswith(".jpg") for x in _listing(d)):
@@ -3703,7 +3860,7 @@ def vault_still_file(kit, from_kit, from_id):
     tag = (str(kit), name)
     if tag not in _VSTILL_ASKED:
         v = video_by_name(kit, vname)
-        if v is not None and not v["facts"].get("refused") and _video().avfoundation_here():
+        if v is not None and not v["facts"].get("refused") and _video().can_look():
             _VSTILL_ASKED.add(tag)
             _queue(("still", kit, name, v, (float(src["start"]) + float(src["end"])) / 2))
     return None
@@ -3917,6 +4074,9 @@ SAVE_FIELDS = {
     "kind": lambda v, kit, ons: v if v in KINDS else _no("kind"),
     # her v27: how they'd like the edit to go ("Would you like to direct this edit?"), for the Assistant
     "direct": lambda v, kit, ons: _text(v, DIRECT_MAX),
+    # round 26: "Is the timing off for your song?" and "Do you like the photos I picked?" (Watch your reel)
+    "timing_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
+    "likes_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
     # her v27: B-roll's words on screen, where they were dragged and how big
     "onscreen": lambda v, kit, ons: _onscreen(v),
 }
@@ -4417,7 +4577,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     photos = kit_mod.photos_dir(kit, rec_kit)
     short = short_name(kit.name)
     known = [kit, photos]          # paths whose last name means something to them; anything else is never shown
-    song, song_name = None, ""
+    song, song_name, beats = None, "", None
     if ask.get("capcut_song"):
         song_name = ask["capcut_song"]          # Claude's make only (decision 2): CapCut's own music is never on the page
     elif ask.get("song"):
@@ -4432,8 +4592,13 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
             song = got
         else:
             song = s["path"]
-        song = song_for_reel(kit, ask["song"], song)     # v37: only the trimmed part, when it has a trim
+        src, song = song, song_for_reel(kit, ask["song"], song)     # v37: only the trimmed part, when it has a trim
         known += [song]
+        # ours (v39 fix): the timing they picked for this song (or the one being tried), as this file counts it
+        beats = ask["beats"] if isinstance(ask.get("beats"), dict) else song_beats(kit, s)
+        if beats:
+            beats = beats_from(beats, *_cut_of(kit, ask["song"], src, song))
+            beats = beats if len(beats["time"]) >= BEATS_LEAST else None
     reel = _reel_module("reel")
     capcut = _reel_module("capcut")
     picks = ask["picks"]
@@ -4490,6 +4655,9 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
            "--variation", str(variation), "--name", ask.get("name") or project_name(kit), "--status", str(status)]
     if preview:
         cmd += ["--work", str(work)]
+    if beats:
+        arrange.write_whole(work / "beats.json", beats)
+        cmd += ["--beats", str(work / "beats.json")]
     try:                                           # v37: where each photo sits (theirs, or on its faces)
         nums = [int(t.rstrip("+-")) for t in tokens.split(",") if t and t[0].isdigit()]
         fr = photo_frames(kit, nums, rows)
@@ -4660,7 +4828,8 @@ def frame_route(body):
         os.replace(tmp, p)
     f = photo_frames(kit, [n]).get(n) or {"x": 0.5, "y": 0.5, "zoom": 1.0, "by": "middle"}
     return 200, {"ok": True, "frame": f,
-                 "words": OUR_WORDS["frame_auto"] if body.get("auto") is True else OUR_WORDS["frame_saved"]}
+                 "words": (OUR_WORDS["frame_auto"] if f.get("by") == "auto" else OUR_WORDS["frame_middle"]) if body.get("auto") is True
+                 else OUR_WORDS["frame_saved"]}
 
 
 def _get_frame(handler, q):
@@ -5994,6 +6163,13 @@ PICK_CSS = r"""
 .photoask p{margin:.7rem 0 .45rem}
 .photoask textarea{min-height:3.4em}
 .photoask .line span{overflow-wrap:anywhere;min-width:0}
+.fb{margin:.35rem 0 0;font-size:14px}.fb+.fb{margin-top:.1rem}
+.fb>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:.45rem;padding:.3rem 0;color:var(--ink-2);font-weight:500}
+.fb>summary::-webkit-details-marker{display:none}
+.fb>summary:hover{color:var(--ink)}
+.fb>summary::after{content:'';width:.38em;height:.38em;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-.15em) rotate(45deg);transition:transform .15s}
+.fb[open]>summary{color:var(--ink)}.fb[open]>summary::after{transform:translateY(.1em) rotate(-135deg)}
+.fb .fbin{margin:.3rem 0 .4rem}
 """
 
 # Her v25 style rules for selecting several photos, each as she wrote it (the tag on the photos being dragged gets
@@ -6096,7 +6272,10 @@ V27_CSS = r"""
 .linkbtn{border:0;background:none;padding:.3rem .2rem;font:600 13px/1 var(--sans);color:var(--ink-2);text-decoration:underline;cursor:pointer}
 .songpick{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.6rem 0}
 /* v37: Move a photo */
-.hold .mv{border:0;background:none;font:600 11.5px/1 var(--sans);color:var(--ink);text-decoration:underline;cursor:pointer;padding:4px 2px}
+/* round 28 additions: the crop icon in each photo's bottom-left corner (the number sits top-left, the x top-right) */
+.ph .crop{position:absolute;bottom:6px;left:6px;width:26px;height:26px;border-radius:50%;border:0;padding:0;background:rgba(20,22,30,.55);color:#fff;display:grid;place-items:center;cursor:pointer}
+.ph .crop:hover{background:rgba(20,22,30,.8)}.ph .crop svg{width:15px;height:15px;display:block}
+.tile.picked .ph::after{left:auto;right:6px}
 .frbg{position:fixed;inset:0;z-index:60;background:rgba(31,36,48,.55);display:flex;align-items:center;justify-content:center;padding:16px}
 .frbg[hidden]{display:none}
 .frbox{background:var(--paper);border-radius:20px;padding:18px;max-width:420px;width:100%;max-height:calc(100vh - 32px);overflow:auto}
@@ -6261,7 +6440,23 @@ EDITOR_CSS = r"""
 # Her steps, in her order (BUILD.md section 5: "This order is final"). Each is (her section's id, the
 # function that writes it, or None while that step is not built yet). A step left out is simply not on the page.
 def pc_footage():
-    """True where the footage look and the stills can't run (a PC: video.py's named gap)."""
+    """True where the footage look and the stills can't run (a PC without its add-on: video.can_look)."""
+    try:
+        return not _video().can_look()
+    except Exception:  # noqa: BLE001
+        return this_computer.WINDOWS
+
+
+def pc_footage_stopped():
+    """True on a PC that has the add-on and whose Windows won't let it run."""
+    try:
+        return bool(_video().stopped_by_windows())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def no_saved_video():
+    """True where Save my video can't make a finished video (any PC: a Mac's AVFoundation makes it)."""
     try:
         return not _video().avfoundation_here()
     except Exception:  # noqa: BLE001
@@ -6279,8 +6474,8 @@ def _footage_section(w, num, kind="bts"):
     it: Add my footage, the videos (folded into one drop-down), Good to know, the ask box, the line to copy, the
     moment cards, and the player with its strip. Since her v27 the kind of reel is chosen on the chooser, so the
     old yes/no cards are gone and the step is hidden on a just-photos page. Her v27 hides "How should it feel?"
-    (its row is written, hidden: a feel saved before still counts). On a PC (pc_footage()), where Claude can't
-    look through footage and there are no stills: Good to know (about how long the look takes) and the line to
+    (its row is written, hidden: a feel saved before still counts). On a PC without its add-on (pc_footage()), where
+    Claude can't look through footage and there are no stills: Good to know (about how long the look takes) and the line to
     copy are left out, with this_computer.NO_LOOK_PC in place of the line (decision 26; v19 review, Nov 7)."""
     e = html.escape
     pc = pc_footage()
@@ -6303,7 +6498,7 @@ def _footage_section(w, num, kind="bts"):
         + "<button type='button' data-f='own' id='feelOwnBtn'>" + e(w["feel_own"]) + "</button>"
         "<input id='feelOwn' maxlength='40' placeholder='" + e(w["feel_placeholder"], quote=True) + "' hidden>"
         "<small>" + w["feel_small_html"] + "</small></div></div>"
-        "<p id='pasteSay'>" + e(this_computer.NO_LOOK_PC if pc else w["paste_say"]) + "</p>"
+        "<p id='pasteSay'>" + e((this_computer.NO_LOOK_STOPPED_PC if pc_footage_stopped() else this_computer.NO_LOOK_PC) if pc else w["paste_say"]) + "</p>"
         "<div class='line'" + (" hidden" if pc else "") + "><span id='pasteWords'>" + e(w["paste_plain"]) + "</span>"
         "<button class='btn' id='copyLine' type='button'>" + e(w["copy"]) + "</button></div></div>"
         + editor_html(w, pc) +
@@ -6315,8 +6510,8 @@ def editor_html(w, pc=False):
     """Her footage editor (reel-maker.html, "the footage editor", v27; screenshots 13 to 16), under the line to
     copy in step 1: the player on the left (a big ▶ when paused; ↶ 1s, ▶, 1s ↷ and the time under it), on the
     right the Footage drop-down, Make a clip, Your clips and a picked clip's box, and below the ruler, the strip
-    of stills with the clips and the trim on it, Zoom in / Show the whole video and her tip. On a PC (no stills
-    from a video yet) the line under the heading is ours and says so. The scripts fill it on load."""
+    of stills with the clips and the trim on it, Zoom in / Show the whole video and her tip. On a PC without its add-on (no stills
+    from a video) the line under the heading is ours and says so. The scripts fill it on load."""
     e = html.escape
     return (
         "<h3 class='mh'>" + e(w["ed_h3"]) + "</h3>"
@@ -6486,7 +6681,7 @@ def _watch_section(w, num, kind="photos"):
     finished MP4 with the song and the words, saved into the shoot's Reels folder (save_video_from_page)."""
     e = html.escape
     broll = kind == BROLL_STYLE
-    no_video = broll and pc_footage()          # a PC: no Save my video; said up front, and CapCut is the main button
+    no_video = broll and no_saved_video()      # a PC: no Save my video; said up front, and CapCut is the main button
     chips = lambda attr, keys, word: "".join("<button type='button' data-" + attr + "='" + k + "'>" + e(w[word % k]) + "</button>" for k in keys)  # noqa: E731
     pace = ("" if broll else
             "<span class='wl'>" + e(w["pv_pace"]) + "</span>"
@@ -6526,13 +6721,30 @@ def _watch_section(w, num, kind="photos"):
         "<button class='btn small' id='pvRedo' type='button' disabled>" + e(w["pv_redo"]) + "</button>"
         "<span class='say sm' id='pvMixSay'></span></div>"
         "<p class='say sm' id='pvWords'></p>"
-        + os_box +
+        + os_box + ("" if broll else feedback_boxes(w)) +
         "<div class='wrow'>" + ("<button class='btn main' id='pvSaveVid' type='button'" + (" hidden" if no_video else "") + ">" + e(w["os_save"]) + "</button>" if broll else "")
         + "<button class='btn" + ("" if broll and not no_video else " main") + "' id='pvMake' type='button'>" + e(w["pv_make"]) + "</button></div>"
         "<p class='say sm' id='pvSaved' role='status'></p>"
         "</div></div>"
         "<audio id='pvAudio' preload='auto'></audio>"
         "</section>")
+
+
+def feedback_boxes(w):
+    """Round 26 (her mock-up): "Is the timing off for your song?" and "Do you like the photos I picked?", each a box
+    with a note and the line to copy, in the photo note's pattern. FEEDBACK_JS fills the lines."""
+    e = html.escape
+
+    def box(k):          # round 28 (Nicole: "way too huge"): one slim line with the question, closed until opened
+        return ("<details class='fb' id='" + k + "Box'><summary>" + e(w[k + "_b"]) + "</summary>"
+                "<div class='paste ask photoask fbin'>"
+                "<label for='" + k + "In'><span class='ex'>" + e(w[k + "_say"]) + "</span></label>"
+                "<textarea id='" + k + "In' rows='2' maxlength='" + str(FEEDBACK_MAX) + "' aria-label='" + e(w[k + "_b"], quote=True)
+                + "' placeholder='" + e(w[k + "_placeholder"], quote=True) + "'></textarea>"
+                "<div class='line'><span id='" + k + "Paste'>" + e(w[k + "_plain"]) + "</span>"
+                "<button class='btn' id='" + k + "Copy' type='button'>" + e(w["copy"]) + "</button></div>"
+                "<p class='say sm'>" + e(w[k + "_small"]) + "</p></div></details>")
+    return box("timing") + box("likes")
 
 
 def trim_panel(w):
@@ -6577,8 +6789,8 @@ def talk_card(w, kit_name, use=""):
     """The chooser's Talking to camera card (her v27 reel-maker.html: <a class="kind" id="kTalk">; her v23 had it as
     step 1's third card): a plain link to the talking reel's page for the same shoot, written here on the server
     so it works before any script runs. It is a link and nothing more: it saves nothing and leaves this page's
-    record as it was. A PC gets the same card: the talking page opens there and says in its own words what a PC
-    can't do yet (this_computer.NO_TALKING_PC)."""
+    record as it was. A PC gets the same card: the talking page opens there and says in its own words when a free
+    add-on is needed first (this_computer.TALKING_SETUP_PC)."""
     e = html.escape
     href = "/talking.html?kit=" + quote(kit_name) + ("&use=" + quote(use, safe="") if use else "")   # v36 section 12: a vault clip as the talking video
     return ("<a class='kind' id='kTalk' href='" + e(href, quote=True) + "'><b>"
@@ -6603,7 +6815,7 @@ def chooser_section(w, kit_name, single=False, use=""):
 
     def card(kid, kind):
         pc = ("<span class='pcnote' id='kBrollPc'>" + e(OUR_WORDS["broll_card_pc"]) + "</span>"
-              if kind == BROLL_STYLE and pc_footage() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
+              if kind == BROLL_STYLE and no_saved_video() else "")       # Nicole, Nov 23: a PC knows before it picks B-roll
         href = kind_address(kit_name, kind) + ("&use=" + quote(use, safe="") if use and kind in USE_KINDS else "")
         if _standing(kit_name):
             href += "&card=1"          # (v36 fix round) a card pressed here, told from Back to a post's own address
@@ -6768,9 +6980,10 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
     w.update(SELECT_WORDS)
     w.update(EDITOR_WORDS)
     w.update(DIRECT_WORDS)
+    w.update(FEEDBACK_WORDS)
     w.update(WATCH_WORDS)
     w.update(ONSCREEN_WORDS)
-    if pc_footage():                   # decision 26 (v19 review, Nov 7): no footage look on a PC, so no "I find"
+    if pc_footage():                   # decision 26 (v19 review, Nov 7): no footage look there, so no "I find"
         w["clips_empty"] = this_computer.MOMENTS_PC
         w["not_looked_h3"] = w["clips_need_h3"]
         w["not_looked_html"] = this_computer.NOT_LOOKED_PC_HTML
@@ -6865,8 +7078,9 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
-        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
-        "</body></html>")
+        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
+        + _putday()                                   # round 4: "Put it on your calendar?" once a reel is made
+        + "</body></html>")
 
 
 def _into_step(steps, step_id, extra):
@@ -7493,7 +7707,7 @@ CORE_JS = r"""
       if (k && k !== KIND) { goKind(k); return; }
       location.reload();
     },
-    renamed: function(j){ if (typeof j.rev === 'number') rev = j.rev; if (S) { S.versions = j.versions; S.current = j.current; S.rev = rev; } if (R.photoLine) R.photoLine(); if (R.directLine) R.directLine(); }
+    renamed: function(j){ if (typeof j.rev === 'number') rev = j.rev; if (S) { S.versions = j.versions; S.current = j.current; S.rev = rev; } if (R.photoLine) R.photoLine(); if (R.directLine) R.directLine(); if (R.fbLine) R.fbLine(); }
   });
   function R_post(url, obj){
     return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(obj)})
@@ -7672,8 +7886,9 @@ ORDER_JS = r"""
       if (SEL[n]) delete SEL[n]; else SEL[n] = true;
       ANCHOR = n;
     } else {
-      SEL = (size(SEL) === 1 && SEL[n]) ? {} : setOf([n]);
-      ANCHOR = n;
+      // round 28 additions (Nicole): a plain tap on a photo in the order does nothing new (it used to select that one
+      // photo, which showed a check and did nothing); a selection made with Shift or Cmd/Ctrl is let go
+      SEL = {}; ANCHOR = n;
     }
     paintSel();
   }
@@ -7760,7 +7975,7 @@ ORDER_JS = r"""
     if (wait) wait.textContent = p && p.missing ? W.cant_read : W.getting_ready;
   }
 
-  // ---- v37: Move a wide photo in the tall frame (on its faces to start with) ----
+  // ---- v37: Move a wide photo in the tall frame (on its faces to start with); round 26: every photo, tall too ----
   var FR = {n: null, x: 0.5, y: 0.5, zoom: 1, drag: null};
   function frBox(){
     var bg = $('frBg'); if (bg) return bg;
@@ -7821,10 +8036,14 @@ ORDER_JS = r"""
       t.innerHTML = '<div class="ph"><span class="pos">' + (i + 1) + '</span>' +
         '<button class="x" type="button" title="' + esc(W.take_out) + '" aria-label="' + esc(R.fill(W.take_out_label, {n: i + 1})) + '">&times;</button></div>' +
         '<div class="hold"><button class="lng ' + (r.h === '+' ? 'on' : '') + '" type="button">' + esc(W.longer) + '</button>' +
-        '<button class="qk ' + (r.h === '-' ? 'on' : '') + '" type="button">' + esc(W.quicker) + '</button>' +
-        ((p.way === 'wide' || (p.w && p.h && p.w > p.h * 1.05)) ? '<button class="mv" type="button">' + esc(W.frame_move) + '</button>' : '') + '</div>';   // v37
+        '<button class="qk ' + (r.h === '-' ? 'on' : '') + '" type="button">' + esc(W.quicker) + '</button></div>';
       picture(t.querySelector('.ph'), p, 's');
-      var mv = t.querySelector('.mv'); if (mv) mv.onclick = function(e){ e.stopPropagation(); openFrame(r.n); };   // v37
+      // round 28 additions (Nicole): Crop is a small icon in the photo's corner (it was a Move button under it)
+      var cb = document.createElement('button'); cb.type = 'button'; cb.className = 'crop'; cb.title = W.frame_move;
+      cb.setAttribute('aria-label', W.frame_move + ' ' + (i + 1));
+      cb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>';
+      cb.onclick = function(e){ e.stopPropagation(); openFrame(r.n); };
+      t.querySelector('.ph').appendChild(cb);
       reelEl.appendChild(t);
     });
     var n = reel.length, c = $('count');
@@ -8121,6 +8340,11 @@ ORDER_JS = r"""
         earlier = (st.claude_earlier || []).map(known);
         $('claudeWords').textContent = footage === true ? W.claude_words_bts : W.claude_words;
         if (!claudeOrder().length) notPicked();
+        // ours (v39 fix): her round 29 on a page opened before anything was picked or saved: the Assistant's pick shows by
+        // itself, as it would on a page opened now (with something saved, the record itself says so: assistant_picked)
+        if (!(st.saved && Array.isArray(st.saved.picks)) && mine && !reel.length && claudeOrder().length) {
+          reel = M.copy(claudeOrder()); setMode(false); renderReel(); renderAll(); track();
+        }
         followClaude();
       }
       R.setClaudeBts(st.claude_bts);
@@ -9015,6 +9239,58 @@ TRIM_JS = r"""
 """
 
 
+# Round 26: the two boxes at Watch your reel (feedback_boxes). The notes are saved as "timing_ask" and "likes_ask"
+# (only the changed field, after SAVE_AFTER_MS, as every box). The lines follow the reel's name as the photo note's
+# does (the name only when the shoot has more than one reel); the timing line ends ", and follow my note" with a note.
+# "Do you like the photos I picked?" shows only while the order on the page is the Assistant's.
+FEEDBACK_JS = r"""
+(function(){
+  'use strict';
+  var R = window.Reel, W = R.words, $ = R.$;
+  if (!$('timingBox')) return;
+  var timing = '', likes = '', short = '';
+  function line(){
+    var nm = R.reels ? R.reels.name() : '', tail = nm ? R.fill(W.photo_reel, {name: nm}) : '';
+    $('timingPaste').textContent = R.fill(W.timing_for, {short: short}) + tail + (timing ? W.photo_note : '');
+    $('likesPaste').textContent = R.fill(W.likes_for, {short: short}) + tail;
+  }
+  R.fbLine = line;
+  function mineShown(mine){ $('likesBox').hidden = !!mine; }
+  $('timingIn').oninput = function(){ timing = $('timingIn').value.trim(); line(); R.save(); };
+  $('likesIn').oninput = function(){ likes = $('likesIn').value.trim(); line(); R.save(); };
+  function copy(span, btn){
+    var t = span.textContent, ok = false;
+    try {
+      var r = document.createRange(); r.selectNodeContents(span);
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      ok = document.execCommand('copy');
+      sel.removeAllRanges();
+    } catch (e) { ok = false; }
+    if (!ok && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(function(){});
+    btn.textContent = W.copied; setTimeout(function(){ btn.textContent = W.copy; }, 1600);
+  }
+  $('timingCopy').onclick = function(){ copy($('timingPaste'), $('timingCopy')); };
+  $('likesCopy').onclick = function(){ copy($('likesPaste'), $('likesCopy')); };
+  if ($('useMine')) $('useMine').addEventListener('click', function(){ mineShown(true); });
+  if ($('useClaude')) $('useClaude').addEventListener('click', function(){ mineShown(false); });
+  R.part({
+    fields: function(){ return {timing_ask: timing, likes_ask: likes}; },
+    adopt: function(st, first){
+      short = st.short;
+      var sv = st.saved || {};
+      timing = typeof sv.timing_ask === 'string' ? sv.timing_ask.trim() : '';
+      likes = typeof sv.likes_ask === 'string' ? sv.likes_ask.trim() : '';
+      if (first || document.activeElement !== $('timingIn')) $('timingIn').value = timing;
+      if (first || document.activeElement !== $('likesIn')) $('likesIn').value = likes;
+      if (first) { if (timing) $('timingBox').open = true; if (likes) $('likesBox').open = true; }   // round 28: a note already there shows
+      mineShown(sv.mine === true);
+      line();
+    }
+  });
+})();
+"""
+
+
 # The bar at the bottom and Make my reel: hers, with the reel made by a job of its own that the page asks after.
 # A later step adds to it through R.sumExtra() (words after the photo count, hers: " + 1 clip · Moment first"),
 # R.beforeMake() (a reason not to make yet: {h3, html}) and R.makeExtra() (more for the request).
@@ -9072,7 +9348,7 @@ WATCH_JS = r"""
   var R = window.Reel, W = R.words, $ = R.$, esc = R.esc, fill = R.fill, D = R.data, KIND = R.kind, BROLL = KIND === 'broll';
   if (!$('watch')) return;
   var NAMES = {}; D.vibes.forEach(function(v){ NAMES[v] = W['vibe_' + v + '_b']; });
-  var PV = {plan: null, variation: 0, songStart: null, seen: false, t: null, playing: false, raf: 0, cur: -1, clock: null, ask: 0, lastLen: null, lastVibe: null};
+  var PV = {plan: null, variation: 0, songStart: null, startOf: '', seen: false, t: null, playing: false, raf: 0, cur: -1, clock: null, ask: 0, lastLen: null, lastVibe: null};
   var byN = {}, _save = R.save;
   function photoSrc(n){ var p = byN[n]; return p ? R.photoUrl(p, 'l') : ''; }
   function videoUrl(key){ return '/reel-video?' + R.q + '&key=' + encodeURIComponent(key); }
@@ -9095,6 +9371,9 @@ WATCH_JS = r"""
     b = document.createElement('img'); b.id = 'pvImg2'; b.alt = ''; b.hidden = true;
     var a = $('pvImg'); a.parentNode.insertBefore(b, a.nextSibling); return b;
   }
+  // ours (v39 fix): Another part of this song is a part of THAT song as it was trimmed: another song or another trim starts over
+  function songKey(){ var s = R.song(), tr = s && R.trimOf ? R.trimOf(s) : null; return (s || '') + '|' + (tr ? tr[0] + '-' + tr[1] : ''); }
+  function startNow(){ if (PV.songStart != null && PV.startOf !== songKey()) PV.songStart = null; return PV.songStart; }
   function pvSoon(){ clearTimeout(PV.t); PV.t = setTimeout(pvLoad, D.previewAfter); }
   R.pvAgain = pvSoon;   // v37: a photo moved
   R.save = function(){ _save.apply(this, arguments); pvSoon(); };      // every change on the page refreshes the preview a moment later (hers)
@@ -9109,7 +9388,7 @@ WATCH_JS = r"""
     var body = {kit: R.kit, stamp: st.stamp, picks: picks, song: R.song(), vibe: R.vibe(), variation: PV.variation};
     var extra = R.makeExtra ? R.makeExtra() : {};
     for (var k in extra) body[k] = extra[k];
-    if (PV.songStart != null) body.song_start = PV.songStart;
+    if (startNow() != null) body.song_start = PV.songStart;
     R.post('/reel-preview', R.withReel(body)).then(function(res){
       if (ask !== PV.ask) return;                        // a newer change already asked again
       var j = res.j || {};
@@ -9211,12 +9490,12 @@ WATCH_JS = r"""
   $('pvPlay').onclick = function(){ if (PV.playing) pvStop(); else pvPlay(); };
   // Undo and Redo for what you try while watching: the mix, the part of the song, the song, the pace, the style (hers)
   var PVH = {back: [], fwd: []};
-  function now(){ return {variation: PV.variation, songStart: PV.songStart, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
+  function now(){ return {variation: PV.variation, songStart: PV.songStart, startOf: PV.startOf, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
   function record(){ PVH.back.push(now()); if (PVH.back.length > D.pvUndo) PVH.back.shift(); PVH.fwd = []; histUi(); }
   function histUi(){ $('pvUndo').disabled = !PVH.back.length; $('pvRedo').disabled = !PVH.fwd.length; }
   function mixSay(){ $('pvMixSay').textContent = PV.variation ? fill(W.pv_mix_n, {n: PV.variation + 1}) : ''; }
   function apply(st){
-    PV.variation = st.variation; PV.songStart = st.songStart; mixSay();
+    PV.variation = st.variation; PV.songStart = st.songStart; PV.startOf = st.startOf; mixSay();
     if (st.vibe !== R.vibe() && R.setVibe) R.setVibe(st.vibe);
     if (R.style && st.style && st.style !== R.style() && R.setStyle) R.setStyle(st.style);
     if (st.song !== R.song() && R.setSong) R.setSong(st.song);
@@ -9235,7 +9514,7 @@ WATCH_JS = r"""
     var next = pl.song.from + step;
     if (next + (pl.length || 0) > len - D.partEnd) next = 0;             // back to the top once the song runs out
     if (next === 0 && pl.song.from < 2) { $('pvWords').textContent = fill(W.pv_one_part, {len: Math.round(len), n: Math.round(pl.length || 0)}); return; }
-    PV.songStart = Math.round(next * 100) / 100; pvLoad();
+    PV.songStart = Math.round(next * 100) / 100; PV.startOf = songKey(); pvLoad();
   };
   $('pvMix').onclick = function(){ record(); PV.variation += 1; mixSay(); pvLoad(); };
   $('pvMake').onclick = function(){ pvStop(); $('makeBtn').click(); };
@@ -9343,7 +9622,7 @@ WATCH_JS = r"""
       $('pvSaveVid').disabled = true; pvStop();
       vidSay('<span class="spin"></span> ' + esc(W.os_saving));
       var body = {kit: R.kit, stamp: st.stamp, song: R.song(), clips: R.chosen(), variation: PV.variation, onscreen: onscreen};
-      if (PV.songStart != null) body.song_start = PV.songStart;
+      if (startNow() != null) body.song_start = PV.songStart;
       R.flush().then(function(){ return R.post('/reel-video', R.withReel(body)); }).then(function(res){
         var j = res.j || {};
         if (j.job && j.job.kind === 'video') { vidFollow(j.job); return; }
@@ -9534,13 +9813,15 @@ QUEUE_JS = r"""
         }; });
         btn.disabled = false; return;
       }
-      return R.flush().then(function(){ return R.post('/words-queue', {kit: R.kit, piece: 'reel', reel: cur()}); }).then(function(res){
-        adding = false;
-        var j = res.j || {};
-        if (!j.ok) { went.textContent = j.words || W.q_cant; btn.disabled = false; return; }
-        var got = j.queue || {};
-        went.innerHTML = esc(R.fill(W.q_in, {label: label(st), going: got.date ? R.fill(W.q_going, {day: niceDate(got.date)}) : ''})) + link(q);
-        done(btn);
+      // round 4 (Nicole): onto the posting calendar on the day they pick, in the "Put it on your calendar?" pop-up
+      return R.flush().then(function(){
+        adding = false; went.textContent = '';
+        if (typeof window.putOnCalendar !== 'function') { went.textContent = W.q_cant; btn.disabled = false; return; }
+        window.putOnCalendar({kit: R.kit, reel: cur(), onDone: function(res){
+          btn.disabled = false;
+          if (res && res.day) { went.innerHTML = esc(R.fill(W.q_in, {label: label(st), going: R.fill(W.q_going, {day: niceDate(res.day)})})) + link(q); done(btn); }
+          else if (res && res.already) { went.innerHTML = esc(R.fill(W.q_already, {set: ''})) + link(q); done(btn); }
+        }});
       });
     }).catch(function(){ adding = false; went.textContent = W.q_cant; btn.disabled = false; });
   }
@@ -9552,12 +9833,28 @@ QUEUE_JS = r"""
     if (made && mine && !$('went2').textContent) $('toQueue2').textContent = W.q_done; else if (made && !mine && $('toQueue2').textContent === W.q_done) $('toQueue2').textContent = W.toq_btn;
   }
   if (bar) $('toQueue2').onclick = function(){ add($('toQueue2'), $('went2'), $('qAsk2')); };
-  R.queue = {add: add, made: function(){ if (bar) bar.hidden = false; }};
+  // round 4 (Nicole, Dec 3): a reel just made asks "Put it on your calendar?" (never when it's on the calendar already;
+  // asked once per reel on this page)
+  var asked = {};
+  function askDay(){
+    var v = cur(); if (asked[v] || typeof window.putOnCalendar !== 'function') return; asked[v] = true;
+    try { window.putOnCalendar({kit: R.kit, reel: v, done: 'reel', onDone: function(res){ if (res && res.day && R.refresh) R.refresh(); }}); } catch (e) {}
+  }
+  R.queue = {add: add, made: function(){ if (bar) bar.hidden = false; askDay(); }};
   R.part({adopt: show, follow: show});
 })();
 """
 
 START_JS = r"""window.Reel.start();"""
+
+
+def _putday():
+    """round 4: the "Put it on your calendar?" pop-up (ideas_page.putday_tag), or nothing when it can't be loaded."""
+    try:
+        import ideas_page
+        return ideas_page.putday_tag()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 # ---------- the commands (Claude's) ----------
@@ -9792,6 +10089,10 @@ def cmd_show(kit, reel=None):
         say(f"  Their notes for the footage look: {saved.get('ask') or '(none)'}; the feel: {saved.get('feel') or '(none)'}")
     if direct_note(saved):
         say(f"  Their direction for how this reel should go (reel_page.py direct sets it up): {' / '.join(direct_note(saved).splitlines())}")
+    for k, what in (("timing_ask", "Their timing note (timing_fix.py)"), ("likes_ask", "What they'd change about the photos (style_notes.py add keeps it)")):
+        v = saved.get(k)                        # round 26: the two boxes at Watch your reel
+        if isinstance(v, str) and v.strip():
+            say(f"  {what}: {' / '.join(v.strip().splitlines())}")
     ons = saved.get("onscreen") if isinstance(saved.get("onscreen"), dict) else None
     if ons and str(ons.get("text") or "").strip():
         say(f"  Words on screen (B-roll): \"{' '.join(str(ons['text']).split())}\", {ONSCREEN_WORDS.get('os_' + str(ons.get('font')), ons.get('font'))}, "
@@ -10110,6 +10411,24 @@ def cmd_from_library(kit, a):
         say("STOP: " + why)
         return 1
     ids = [x for x in (a.ids or []) if isinstance(x, str) and x.strip()]
+    lays = None
+    if getattr(a, "layouts", None):
+        # round 9 (Nicole, Dec 3: never one flat photo after another): the layouts Claude chose, with library ids
+        import design as _design
+        try:
+            lays = _design._read_layouts(a.layouts)
+            if not isinstance(lays, list) or not lays or not all(isinstance(p_, dict) and isinstance(p_.get("photos"), list) for p_ in lays):
+                raise ValueError("the layouts are a list of {\"layout\": ..., \"photos\": [\"p12\", ...]}")
+            lays = [{"layout": p_.get("layout"), "photos": [("p%d" % i) if type(i) is int else str(i).strip() for i in p_["photos"]]} for p_ in lays]
+        except ValueError as e:
+            say(f"STOP: {e}. Nothing was changed.")
+            return 1
+        flat = [i for p_ in lays for i in p_["photos"]]
+        if ids and [i for i in ids if not i.startswith("c:")] != flat:
+            say("STOP: --ids and the layouts' photos differ: give the photos in the layouts only. Nothing was changed.")
+            return 1
+        ids = flat
+    a.lib_layouts = lays
     if not ids:
         say("STOP: --ids names at least one library item (p12, or c:<shoot's folder>:<clip id>). Nothing was changed.")
         return 1
@@ -10232,12 +10551,14 @@ def _from_library_design(kit, a, post, ids, link_into):
     if not photo_ids:
         say("STOP: " + OUR_WORDS["lib_design_photos"])
         return 1
-    moves, placed = [], []
+    moves, placed, name_of = [], [], {}
     for got in link_into(kit.name, photo_ids, "Photos") or []:
         if isinstance(got, dict) and got.get("name"):
-            moves.append({"done": True, "into": "Photos", "dst": got["name"], "from": "library",
-                          "lib": list(got.get("from_ids") or [got.get("from_id") or ""])})
+            lib = list(got.get("from_ids") or [got.get("from_id") or ""])
+            moves.append({"done": True, "into": "Photos", "dst": got["name"], "from": "library", "lib": lib})
             placed.append(got["name"])
+            for i in lib:
+                name_of[str(i)] = got["name"]
     if not moves:
         say("STOP: " + OUR_WORDS["lib_nothing"])
         return 1
@@ -10254,7 +10575,18 @@ def _from_library_design(kit, a, post, ids, link_into):
     if not nums:
         say("STOP: the photos are in the post but couldn't be numbered. Nothing was laid out.")
         return 1
-    state, words, _d = design.fill(kit, nums, did, False, kind)
+    layouts = None
+    if getattr(a, "lib_layouts", None):
+        # round 9: the layouts in the kit's own numbers (every photo of them must have come in)
+        layouts = []
+        for p_ in a.lib_layouts:
+            ph = [by_name.get(name_of.get(i, "")) for i in p_["photos"]]
+            if None in ph:
+                say("STOP: the photos are in the post, but one of the layouts' photos couldn't be found in it. Nothing was laid out.")
+                return 1
+            layouts.append({"layout": p_["layout"], "photos": ph})
+        nums = [n for p_ in layouts for n in p_["photos"]]
+    state, words, _d = design.fill(kit, nums, did, bool(getattr(a, "replace", False)), kind, layouts)
     if state == "problem":
         say("STOP: the photos are in the post, but " + words)
         return 1
@@ -10401,6 +10733,8 @@ def main():
     fl.add_argument("--which", action="store_true", help="only say which single post saved these words (--for): POST ... or NONE; changes nothing")
     fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
+    fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"tp-layered\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
+    fl.add_argument("--replace", action="store_true", help="round 9, with --layouts: lay out a post whose slides already have photos (a plain one) anew; its words stay")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
     j.add_argument("kit")
     j.add_argument("--id", required=True)

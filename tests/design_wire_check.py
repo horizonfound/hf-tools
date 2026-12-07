@@ -178,13 +178,12 @@ def check_wire(case, work, port, make_kit, Server, post, get_json, ask, run, tre
             return got
 
         def thumb():
-            """The carousel's picture as the posting page shows it: the address from the page, then its bytes."""
-            code, h, data = ask(P, "GET", "/posting.html")
-            m = re.search(r"posting-thumbs/" + re.escape(quote(pid, safe="")).replace("%3A", "(?:%3A|:)") + r"\.jpg[^'\")\s]*", data.decode("utf-8", "replace"))
-            m = m or re.search(r"posting-thumbs/[^'\")\s]*carousel\.jpg[^'\")\s]*", data.decode("utf-8", "replace"))
-            if not m:
+            """The carousel's picture as the queue's record gives it to Your grid and the calendar (v39: the posting page
+            itself is gone): the address in the record, then its bytes from the server."""
+            x = next(x for x in json.loads((studio / "posting.json").read_text(encoding="utf-8"))["pieces"] if x["id"] == pid)
+            if not isinstance(x.get("thumb"), str):
                 return None
-            c, h, pic = ask(P, "GET", "/" + unescape(m.group(0)))
+            c, h, pic = ask(P, "GET", "/" + quote(x["thumb"].split("?")[0], safe="/%"))
             return pic if c == 200 else None
 
         def thumb_is(slide_bytes):
@@ -209,7 +208,7 @@ def check_wire(case, work, port, make_kit, Server, post, get_json, ask, run, tre
         code, h, data = ask(P, "GET", unescape(links[0])) if links else (0, {}, b"")
         case("...and its address is the designer for this shoot", code == 200 and b"class='designer'" in data and f"data-kit='{kit_name}'".encode() in data, code)
         code, h, data = ask(P, "GET", "/posting.html")
-        case("the posting page shows the carousel's picture", thumb() is not None)
+        case("the posting page's old address goes to Your grid (v39), and the carousel's picture is served", code in (302, 303, 307) and h.get("location") == "/calendar?view=grid" and thumb() is not None, (code, dict(h)))
         ok, why = thumb_is((car / names0[0]).read_bytes())
         case("before any laid-out set: the posting queue's picture is the first plain slide", ok, why)
         got2, sub2, sec2 = shown(K2)

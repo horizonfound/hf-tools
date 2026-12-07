@@ -159,9 +159,7 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 
 /* ---- round 6: stages, drafts, the drawer, the grid */
 .post .st{display:block;font-size:10px;margin-top:3px;color:var(--ink-2)}
-.post.s-idea{opacity:.62;box-shadow:none;outline:1.5px dashed var(--c);outline-offset:-1.5px;background:#FCFBF9}
-.post.s-idea .ph{filter:grayscale(.55) blur(1.2px);opacity:.75}
-.post.s-idea .pt{border-top-style:dashed}
+/* round 13 (Nicole, Dec 4: "it is technically a draft"): no hazy look for a post whose draft isn't made yet */
 .post.s-draft .st{color:var(--c);font-weight:700}
 .post.s-ready .st{color:#2F7D4F;font-weight:700}
 .post.s-posted .st{color:#2F7D4F;font-weight:700}
@@ -192,7 +190,7 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 .dr h3{font-size:26px;line-height:1.08;margin:4px 0 6px}
 .dr .when{font-size:14px;color:var(--ink-2)}
 .pill{display:inline-block;font-size:12px;font-weight:700;padding:3px 9px;border-radius:12px;margin:10px 0 4px;background:#fff;border:1px solid var(--line)}
-.pill.s-idea{border-style:dashed;color:var(--ink-2)}.pill.s-draft{color:var(--c);border-color:var(--c)}.pill.s-ready,.pill.s-posted{color:#fff;background:#2F7D4F;border-color:#2F7D4F}
+.pill.s-idea,.pill.s-draft{color:var(--c);border-color:var(--c)}.pill.s-ready,.pill.s-posted{color:#fff;background:#2F7D4F;border-color:#2F7D4F}
 .blk{background:#fff;padding:14px;margin-top:12px}
 .blk h4{margin:0 0 6px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-2)}
 .blk p{margin:0;font-size:14px}
@@ -212,8 +210,7 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 .tile{aspect-ratio:4/5;background:#EEE center/cover no-repeat;position:relative;cursor:pointer;overflow:hidden}
 .tile .lb{position:absolute;left:0;right:0;bottom:0;padding:16px 6px 5px;font-size:10.5px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.6))}
 .tile .lb b{display:block;font-size:11px}
-.tile.s-idea{opacity:.45;outline:2px dashed var(--ink-2);outline-offset:-2px}
-.tile.s-idea::before{content:"";position:absolute;inset:0;backdrop-filter:blur(1.5px) grayscale(.5)}
+
 .tile.s-draft{opacity:.82}
 .tile.s-posted::after{content:"✓";position:absolute;top:6px;right:6px;width:20px;height:20px;border-radius:50%;background:#2F7D4F;color:#fff;font-size:12px;display:grid;place-items:center}
 .tile.had{background:#E9E6E0;cursor:default;display:grid;place-items:center;text-align:center;color:var(--ink-2);font-size:11px;padding:6px}

@@ -536,8 +536,10 @@ def part_rules():
         s = f.read_text(encoding="utf-8")
         check(f"{f.name}: no home spelled out (the computer's own disk is reached through arrange.HOME)",
               "expanduser" not in s and (".stu" + "dio") not in s and "Path.home" not in s)
-    check("transcribe.py and the new sound code never reach for ffmpeg", "ffmpeg" not in src.lower()
-          and "ffmpeg" not in (REEL / "sound.py").read_text(encoding="utf-8").split("def speech_wav(")[1].split("\n# -----")[0].replace("no ffmpeg, on purpose", ""))
+    mac_src = src.split("# ---------------------------------------------------------------- the Mac's own Speech Recognition")[1].split("\n# -----")[0]
+    mac_sound = (REEL / "sound.py").read_text(encoding="utf-8").split("def speech_wav(")[1].split("\n# -----")[0].split("return _speech_pc(")[1]
+    check("on a Mac, turning talking into words never reaches for ffmpeg", len(mac_src) > 5000 and "ffmpeg" not in mac_src.lower() and "_ff" not in mac_src
+          and len(mac_sound) > 800 and "ffmpeg" not in mac_sound and "_ff(" not in mac_sound)
     pc = (ROOT / "tools" / "check_pc.py").read_text(encoding="utf-8")
     check("the PC check knows Apple's tools: swiftc, codesign, xcode-select, xcrun, plutil, tccutil",
           all(f'("{t}",' in pc for t in ("swiftc", "codesign", "xcode-select", "xcrun", "plutil", "tccutil")))

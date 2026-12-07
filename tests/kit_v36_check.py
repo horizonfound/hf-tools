@@ -5,15 +5,14 @@ card's line in her order and "+ Add photos and videos" (section 6). Checked by r
     python3 tests/kit_v36_check.py [--port 9440] [--work <a folder to keep the run in>]
 
 On the words page check's pretend Assistant (one pretend kit, tiny pictures, a scratch STUDIO_HOME):
-  * the lede: "Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it
-    to your posting queue. Nothing gets posted for you.";
-  * the Reel and Carousel cards: 1 Make it, 2 Add to my queue, nothing else numbered; the Stories card unchanged;
+  * the lede, in v39's words ("... then put it on your posting calendar. Nothing gets posted for you.");
+  * the Reel and Carousel cards: 1 Make it, 2 Put it on my calendar (v39), nothing else numbered; the Stories card unchanged;
   * no words box, no "Your words", no "Write my words", no caption, no hook, no words page link anywhere on the page,
     with a caption and hooks sitting in an older record all the same;
-  * Add to my queue never asks about a caption: a made reel with no caption has a live button with no data-nocap
-    and POST /words-queue adds it (200, ready to post); not made is still refused (409);
+  * step 2 never asks about a caption: a made reel with no caption has a live button, and once it is on the calendar
+    the step says its stage and its day; POST /words-queue still adds it, and refuses one not made (409);
   * the Reels card's line: "just photos, behind the scenes, B-roll or talking to camera" (her order);
-  * "+ Add photos and videos" at the top (section 6), before My posting queue →;
+  * "+ Add photos and videos" at the top (section 6), before My posting calendar →;
   * her v36 words are hers word for word (against her practice copy of kit.py, when it is on this computer);
   * the saved copy kit.py page writes is the same page.
 
@@ -44,11 +43,12 @@ import kit_steps_check as ksc  # noqa: E402   (its tag-by-tag page reader, Kit, 
 KIT, HOOKS = wpc.KIT, wpc.HOOKS
 KQ = quote(KIT, safe="")
 PAGE = "/content/%s/Post%%20kit.html" % KQ
-LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then add it "
-        "to your posting queue. Nothing gets posted for you.")
+# v39 (one set of dates): step 2 is Put it on my calendar
+LEDE = ("Everything you need to post this shoot, in one place. Make your reel, carousel or stories, then put it "
+        "on your posting calendar. Nothing gets posted for you.")
 REEL_SUB = ("Create as many reels as you like from this shoot: just photos, behind the scenes, B-roll or talking to camera. "
             "Each one is cut on the beat of your song and opens in CapCut, ready for your look.")
-READY = "It's ready! Add it to your posting queue so you can see it in your feed and give it a date."
+READY = "It's ready! Put it on your calendar to give it a day."
 BAD_WORDS = ("caption", "hook", "your words", "write my words", "words.html", "words page", "not written yet", "hashtag")
 
 
@@ -69,18 +69,18 @@ def steps_of(p, piece):
 
 
 def check_words(k):
-    case("the lede is her v36 one, word for word", k.KIT_WORDS["lede"] == LEDE, k.KIT_WORDS.get("lede"))
+    case("the lede is hers, word for word (v39's)", k.KIT_WORDS["lede"] == LEDE, k.KIT_WORDS.get("lede"))
     case("the Reels card's line names the kinds in her order: just photos, behind the scenes, B-roll or talking to camera", k.KIT_WORDS["reel_sub"] == REEL_SUB, k.KIT_WORDS.get("reel_sub"))
     case("\"+ Add photos and videos\" (section 6)", k.OUR_KIT_WORDS["add_photos"] == "+ Add photos and videos", k.OUR_KIT_WORDS.get("add_photos"))
-    case("Add to my queue is step 2 (QUEUE_STEP), and the queue box never asks about a caption", k.QUEUE_STEP == 2)
+    case("Put it on my calendar is step 2 (QUEUE_STEP)", k.QUEUE_STEP == 2 and k.KIT_WORDS["step_queue"] == "Put it on my calendar", k.KIT_WORDS["step_queue"])
     # (KIT_WORDS keeps the older words boxes' lines for the unused words_box code; what reaches the page is held below)
     f36 = ksc.her_v36_kit()
     if f36 is None:
-        skip("her v36 practice copy of kit.py isn't on this computer: her three lines are checked against our constants only")
+        skip("her v36 practice copy of kit.py isn't on this computer: her lines are checked against our constants only")
     else:
         t = re.sub(r'"\s*\n\s*"', "", f36.read_text(encoding="utf-8")).replace("\\'", "'")   # her lines may be split over two quoted pieces
-        case("her three v36 lines are in her practice copy of kit.py word for word (read as text, never run)",
-             all(x in t for x in (LEDE, REEL_SUB, "+ Add photos and videos")))
+        case("her v36 lines are in her practice copy of kit.py word for word (read as text, never run)",
+             all(x in t for x in (REEL_SUB, "+ Add photos and videos")))
 
 
 def check_page(s, k):
@@ -93,12 +93,12 @@ def check_page(s, k):
     top = p.root.find("p", class_="folders")[0]
     btns = [(b.text(), b.attrs.get("data-sub")) for b in top.find("button")]
     link = top.find("a")
-    case("the top: Open the kit folder, Open the Photos folder, + Add photos and videos, then My posting queue →",
+    case("the top: Open the kit folder, Open the Photos folder, + Add photos and videos, then My posting calendar →",
          btns == [("Open the kit folder", ""), ("Open the Photos folder", "Photos"), ("+ Add photos and videos", None)]
-         and len(link) == 1 and link[0].text() == "My posting queue →", (btns, [x.text() for x in link]))
+         and len(link) == 1 and link[0].text() == "My posting calendar →" and link[0].attrs.get("href") == "/calendar", (btns, [x.text() for x in link]))
     for piece in ("reel", "carousel"):
-        case("the %s card: 1 Make it, 2 Add to my queue, nothing else numbered (section 4)" % piece,
-             steps_of(p, piece) == [("1", "1Make it"), ("2", "2Add to my queue")], steps_of(p, piece))
+        case("the %s card: 1 Make it, 2 Put it on my calendar, nothing else numbered (section 4)" % piece,
+             steps_of(p, piece) == [("1", "1Make it"), ("2", "2Put it on my calendar")], steps_of(p, piece))
         case("...no words box on the %s card" % piece, p.box("words-" + piece) is None and p.words(piece) is None)
     st = p.card("stories")
     case("the Stories card as it was: no steps, no button", st is not None and not st.find(class_="stepk") and not st.find("button") and "Make my stories →" in st.text())
@@ -117,15 +117,19 @@ def check_page(s, k):
     p = ksc.Kit(s)
     b = p.box("queue-reel")
     btn = b.find("button")[0]
-    case("a made reel with no caption anywhere: 'It's ready! ...', a live Add to my queue, no data-nocap, no asking box text",
-         b.find("p", class_="ws")[0].text() == READY and btn.text() == "Add to my queue" and "disabled" not in btn.attrs and "data-nocap" not in btn.attrs
+    case("a made reel with no caption anywhere: 'It's ready! ...', a live Put it on my calendar, no data-nocap, no asking box text",
+         b.find("p", class_="ws")[0].text() == READY and btn.text() == "Put it on my calendar" and btn.attrs.get("data-put") == "reel" and "disabled" not in btn.attrs and "data-nocap" not in btn.attrs
          and "Its caption can come later" not in html.unescape(p.raw) and "<p id='nocapText'></p>" in p.raw, b.text())
     case("...and no askNoCaption in the page's script: a press adds at once", "askNoCaption" not in p.raw and "const then = function(reel){ add(piece, reel); };" in p.raw)
     code, j, _ = s.http("POST", "/words-queue", {"kit": KIT, "piece": "reel"})
     x = s.queue_piece("reel") or {}
     case("POST /words-queue on it: added, ready to post (green), with no caption asked for", code == 200 and (j or {}).get("ok") and x.get("status") == "green", (code, j, x))
     p = ksc.Kit(s)
-    case("...the page then says 'In your posting queue.' with the pale green button", p.queue("reel")[:2] == ("In your posting queue.", "✓ Added to my queue"), p.queue("reel"))
+    case("...in the queue with no day yet: the page still offers Put it on my calendar (v39)", p.queue("reel")[:2] == (READY, "Put it on my calendar"), p.queue("reel"))
+    code, j, _ = s.http("POST", "/ideas", {"action": "put", "kit": KIT, "reel": "v1", "day": "2026-11-18"})
+    p = ksc.Kit(s)
+    case("put on the calendar for Nov 18: the step says 'Ready · on your calendar Wed, Nov 18', and offers no second day",
+         code == 200 and (j or {}).get("ok") and "Ready · on your calendar Wed, Nov 18" in p.box("queue-reel").text() and not p.box("queue-reel").find("button"), (code, j and j.get("words"), p.box("queue-reel").text()))
     code, out = s.cmd("kit.py", "page", KIT)
     saved = (s.kit / ".kit" / "Post kit.html").read_text(encoding="utf-8")
     low2 = html.unescape(saved).lower()

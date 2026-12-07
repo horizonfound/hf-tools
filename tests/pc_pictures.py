@@ -177,7 +177,7 @@ for f in sorted(RAWS.glob("*.*")) if RAWS and RAWS.is_dir() else []:
 (D / "phone.HEIC").write_bytes(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic" + b"\0" * 5000)
 ok = pictures.make_jpeg(D / "phone.HEIC", D / "phone.jpg", 700)
 w = pictures.why_not(D / "phone.HEIC")
-check(f"HEIC with no add-on: no picture, words: {w!r}", not ok and w and "pillow-heif" in w)
+check(f"a made-up HEIC this computer can't open: no picture, words: {w!r}", not ok and w and ("pillow-heif" in w or pictures.heic_ok()))
 (D / "folder.CR2").mkdir(exist_ok=True)
 check("a folder named like a RAW: no picture, no crash", not pictures.make_jpeg(D / "folder.CR2", D / "folder.jpg", 700))
 if os.name != "nt" and hasattr(os, "getuid") and os.getuid() != 0:   # Windows has no "unreadable to its owner"

@@ -20,9 +20,16 @@ Hers, kept number for number (each has its check in tests/talking_page_check.py 
     Backspace key remove it (the key only with something picked and no words highlighted). Deleting a clip cuts
     its words. Speed and Zoom are grey with no clip picked (hers are chips; ours are two small menus, see the
     end of these notes); badges "1.5x", "Punch in", "Slow zoom";
-  - a clip's end dragged in cuts to the nearest word edge; dragged out it brings back the cut words touching the
-    clip whose time falls within the dragged distance x the clip's speed. A photo block's end goes to the nearest
-    KEPT word by the reel's time; it only ever changes which words the photo covers;
+  - (hers, until Dec 3) a clip's end dragged in cut to the nearest word edge; dragged out it brought back the cut
+    words touching the clip. OURS NOW (Nicole's fine-tune mock-up, Dec 3): a clip's end goes by TIME, a split
+    second at a time, sound and picture together. While it is held only that end moves: what is trimmed shows as
+    an empty dashed outline, what comes back shows striped, and a small tip says "+0.32 s". Let go and everything
+    after it moves over (FLIP, below). It is saved as an edge {w, side, t} (talking.py, edges()): the word the
+    clip now starts or ends on, and the moment in the video. A word the end passes wholly is cut with it, in the
+    same save (one step of Undo); a cut word the end reaches out over stays cut (no caption) but plays. An end
+    never goes into the clip before or after it, past the video's ends, or more than EDGE_REACH from its word.
+    A photo block's end goes to the nearest KEPT word by the reel's time; it only ever changes which words the
+    photo covers;
   - Split: the gap between two words nearest the line, inside the clip under the line;
   - the keys: Cmd or Ctrl with Z is Undo, with Shift is Redo, with Y is Redo.
   - Open CapCut (her v27): in the bar once this reel has been made (REC.made), and in the result box with a span
@@ -111,6 +118,8 @@ var CLICK_PX = 3, NUDGE = 15, WHEEL = 0.4, CLIP_MIN = 3, PHOTO_MIN = 18, FOLLOW_
 var MAKE_EVERY = 1000;         // ours: how often the page asks how its make stands
 var MAKE_LOST = 5;             // ours: that many answers in a row with no make in them, and the page stops waiting
 var PPS = 20;                  // px a second, as drawn
+var EDGE_REACH = 5, EDGE_LEAST = 0.05, EDGE_SAME = 0.01;   // ours (Dec 3): talking.py's own, and a move too small to keep
+var FLIP = null;               // ours (Dec 3): where the blocks were before a clip's end was let go, to glide them over
 var SELW = null;               // a word of the clip picked (the clip is looked up from it every time)
 var TLSEL = null;              // what is picked on the timeline: 'clip', 'photo' or nothing
 var MORE = [];                 // several: a word of each OTHER clip picked along with SELW's (empty: hers, exactly)
@@ -261,12 +270,14 @@ function renderTimeline(){
     p.words.forEach(function(j){
       var w = words[j]; if (!w) return;
       var a = Math.max(w.start, p.from), b = Math.min(w.end, p.to), sp = el('span', 'tl-w', w.w);
+      sp.setAttribute('data-i', j);
       sp.style.left = X(p.at + (a - p.from) / p.speed) + 'px'; sp.style.width = Math.max(6, (b - a) / p.speed * PPS) + 'px';
       under.appendChild(sp);
     });
   });
   $('tlWords').classList.toggle('off', !show);
   $('tlWords').textContent = ''; $('tlWords').appendChild(under);
+  glide();
   $('tlHint').textContent = show ? W.tl_hint_words : W.tl_hint;
   toolState();
   var R = T.reelAt(vid.currentTime || 0);
@@ -573,13 +584,7 @@ track.addEventListener('pointermove', function(e){
   if (e.pointerType === 'mouse' && !(e.buttons & 1)) { endDrag(null, true); return; }
   if (Math.abs(e.clientX - d.x) > CLICK_PX) d.moved = true;
   var R = cl(reelFromX(e.clientX), 0, T.total()), box;
-  if (d.cedge) {                                   // the talking: picture and sound together
-    var p = pieceOf(d.w0); box = document.querySelector('#tlClips .tl-clip[data-w="' + d.w0 + '"]');
-    if (p && box) {
-      if (d.cedge === 'a') { box.style.left = X(R) + 'px'; box.style.width = Math.max(4, (p.at + p.dur - R) * PPS) + 'px'; }
-      else box.style.width = Math.max(4, (R - p.at) * PPS) + 'px';
-    }
-  }
+  if (d.cedge) { holdEdge(d, e.clientX); return; }  // the talking, by time: picture and sound together (Dec 3)
   if (d.edge) {                                    // a photo, stretched or shrunk
     var x = T.findShot(d.a), sp = x ? T.shotSpan(x) : null; box = document.querySelector('#tlPhotos .tl-ph[data-a="' + d.a + '"]');
     if (sp && box) {
@@ -592,9 +597,9 @@ track.addEventListener('pointermove', function(e){
 function endDrag(e, cancel){
   var d = drag; drag = null; if (!d) return;
   try { track.releasePointerCapture(d.id); } catch (err) {}
-  if (cancel === true) { renderTimeline(); return; }
+  if (cancel === true) { edgeTip(null); renderTimeline(); return; }
   var R = reelFromX(e.clientX);
-  if (d.cedge) { trimClip(d, R); return; }
+  if (d.cedge) { trimClip(d); return; }
   if (!d.edge) return;
   if (!d.moved) { renderTimeline(); return; }
   var x = T.findShot(d.a), kw = keptReel();
@@ -662,39 +667,105 @@ function saveCut(list, add){
     return {cut: T.toRanges(s)};
   });
 }
-// The sound and the picture are one (Nicole, Nov 11). A clip's end dragged in cuts those words (both); dragged
-// out it brings back the cut words next to it. Always to the nearest word.
-function trimClip(d, R){
+// The sound and the picture are one (Nicole, Nov 11). Ours (Nicole's fine-tune mock-up, Dec 3): a clip's end goes
+// by time, not to the nearest word. How far it may go: never into the clip before or after it (no moment plays
+// twice), never past the video's ends, never more than EDGE_REACH from its own word (talking.py's limits, so what
+// the page shows is what is kept), and always leaving EDGE_LEAST of the clip's first word.
+function edgeRoom(p, side){
+  var ps = T.P(), k = ps.indexOf(p), words = T.REC.words || [], dur = +((T.REC.info || {}).dur) || Infinity;
+  var f = words[p.words[0]], l = words[p.words[p.words.length - 1]], now = side === 'b' ? p.to : p.from, lo, hi;
+  if (side === 'b') { lo = Math.max(p.from, f.start) + EDGE_LEAST; hi = Math.min(k + 1 < ps.length ? ps[k + 1].from : dur, l.end + EDGE_REACH); }
+  else { lo = Math.max(k > 0 ? ps[k - 1].to : 0, f.start - EDGE_REACH); hi = Math.min(p.to, l.end) - EDGE_LEAST; }
+  return {now: now, lo: Math.min(lo, now), hi: Math.max(hi, now)};
+}
+// the moment in the video the held end is at: as far as the pointer has gone on the reel, times the clip's speed
+function edgeAt(d, p, cx){
+  if (!d.room) d.room = edgeRoom(p, d.cedge);
+  return cl(d.room.now + (cx - d.x) / PPS * p.speed, d.room.lo, d.room.hi);
+}
+function edgeTip(r, sec){
+  var tip = $('tlTip'); if (!tip) return;
+  if (!r) { tip.hidden = true; return; }
+  tip.textContent = '';
+  tip.appendChild(document.createTextNode((sec >= 0 ? '+' : '−') + Math.abs(sec).toFixed(2) + ' s'));
+  tip.appendChild(el('small', '', sec > 0.02 ? W.tl_more : sec < -0.02 ? W.tl_trimmed : W.tl_as_was));
+  tip.style.left = r.x + 'px'; tip.style.top = r.y + 'px'; tip.hidden = false;
+}
+// While it is held, only that end moves (Nicole, Dec 3): what comes back shows striped, what is trimmed an empty
+// outline where it was; the clip's own words outside it fade. The frame at the end shows in the preview.
+function holdEdge(d, cx){
+  var p = pieceOf(d.w0), box = document.querySelector('#tlClips .tl-clip[data-w="' + d.w0 + '"]');
+  if (!p || !box) return;
+  var t = edgeAt(d, p, cx), back = d.cedge === 'b' ? t - p.to : p.from - t;    // seconds of video: + more, - trimmed
+  d.t = t; box.classList.add('held');                                         // over its neighbours while held
+  var L = X(p.at), Wd = p.dur * PPS, px = back / p.speed * PPS;
+  if (d.cedge === 'b') { box.style.left = L + 'px'; box.style.width = Math.max(4, Wd + px - 2) + 'px'; }
+  else { box.style.left = (L - px) + 'px'; box.style.width = Math.max(4, Wd + px - 2) + 'px'; }
+  var nw = box.querySelector('.tl-new'), gp = $('tlClips').querySelector('.tl-gap');
+  if (back > 0) {
+    if (!nw) { nw = el('i', 'tl-new'); box.appendChild(nw); }
+    nw.style.width = px + 'px'; nw.style.left = d.cedge === 'a' ? '0' : ''; nw.style.right = d.cedge === 'b' ? '0' : '';
+  } else if (nw) nw.remove();
+  if (back < 0) {
+    if (!gp) { gp = el('i', 'tl-gap'); $('tlClips').appendChild(gp); }
+    gp.style.left = (d.cedge === 'b' ? L + Wd + px : L) + 'px'; gp.style.width = (-px) + 'px';
+  } else if (gp) gp.remove();
+  var words = T.REC.words || [];
+  p.words.forEach(function(j){
+    var sp = document.querySelector('#tlWords .tl-w[data-i="' + j + '"]'); if (!sp) return;
+    var gone = d.cedge === 'b' ? words[j].start + EDGE_LEAST > t : words[j].end - EDGE_LEAST < t;
+    sp.style.opacity = gone ? '0' : '';
+  });
+  var r = box.getBoundingClientRect();
+  edgeTip({x: d.cedge === 'b' ? r.right : r.left, y: r.top - 8}, back);
+  try { vid.currentTime = cl(d.cedge === 'b' ? t - 0.04 : t, 0, Math.max(0, (vid.duration || Infinity) - 0.05)); } catch (e) {}
+  if (vid.paused) T.frame();
+}
+// Let go: the end is kept by time, and everything after it moves over. Words it passed wholly are cut (one save).
+function trimClip(d){
+  edgeTip(null);
   var p = pieceOf(d.w0);
-  if (!d.moved || !p) { renderTimeline(); return; }
-  var words = T.REC.words || [], cs = T.cutSet(), end = p.at + p.dur, n = p.words.length, said = [], list = [], j, k;
-  var rs = function(i){ return p.at + (Math.max(words[i].start, p.from) - p.from) / p.speed; };      // a word's start on the reel
-  var take = function(i){ list.push(i); said.push(words[i].w); };
-  if (d.cedge === 'b' && R < end) {                // in from the end: the words after the nearest gap
-    k = n;
-    for (j = 0; j < n; j++) if (Math.abs(rs(p.words[j]) - R) < Math.abs((k < n ? rs(p.words[k]) : end) - R)) k = j;
-    p.words.slice(k).forEach(take);
-  } else if (d.cedge === 'a' && R > p.at) {        // in from the start: the words before the nearest gap
-    var bnd = function(q){ return q === 0 ? p.at : q < n ? rs(p.words[q]) : end; };
-    k = 0;
-    for (j = 1; j <= n; j++) if (Math.abs(bnd(j) - R) < Math.abs(bnd(k) - R)) k = j;
-    p.words.slice(0, k).forEach(take);
-  } else {                                         // out: the cut words right beside it
-    var extra = (d.cedge === 'b' ? R - end : p.at - R) * p.speed;
-    // ours (her v34, section 5): a clip whose pauses are closed by the sound ends where the VOICE stops, which can
-    // be well inside its last word's stretched time. A drag outward is still measured from where that word's own
-    // time ends (and starts), so the cut word beside it comes back at the same reach as before.
-    var pto = T.ST.tight ? Math.max(p.to, words[p.words[n - 1]].end) : p.to, pfrom = T.ST.tight ? Math.min(p.from, words[p.words[0]].start) : p.from;
-    if (d.cedge === 'b') { for (j = p.words[n - 1] + 1; j < words.length && cs.has(j) && words[j].start <= pto + extra; j++) take(j); }
-    else { var back = []; for (j = p.words[0] - 1; j >= 0 && cs.has(j) && words[j].end >= pfrom - extra; j--) back.unshift(j); back.forEach(take); }
-    if (!list.length) { T.toast(W.nothing_back); renderTimeline(); return; }
-    saveCut(list, false).then(function(ok){ if (ok !== true) renderTimeline(); });
-    T.toast(T.fill(W.brought_back, {words: said.join(' ')}));
-    return;
-  }
-  if (!list.length) { renderTimeline(); return; }
-  saveCut(list, true).then(function(ok){ if (ok !== true) renderTimeline(); });
-  T.toast(T.fill(W.cut_said, {words: said.join(' ')}));
+  if (!d.moved || !p || d.t == null || !d.room || Math.abs(d.t - d.room.now) < EDGE_SAME) { renderTimeline(); return; }
+  var words = T.REC.words || [], side = d.cedge, t = d.t;
+  var gone = p.words.filter(function(j){ return side === 'b' ? words[j].start + EDGE_LEAST > t : words[j].end - EDGE_LEAST < t; });
+  var kept = p.words.filter(function(j){ return gone.indexOf(j) < 0; });
+  if (!kept.length) { renderTimeline(); return; }
+  var old = side === 'b' ? p.words[p.words.length - 1] : p.words[0], on = side === 'b' ? kept[kept.length - 1] : kept[0];
+  t = side === 'b' ? Math.min(t, words[on].end + EDGE_REACH) : Math.max(t, words[on].start - EDGE_REACH);
+  t = Math.round(t * 1000) / 1000;
+  var sec = side === 'b' ? t - p.to : p.from - t;
+  if (side === 'a') SELW = on;
+  flipSnap();
+  T.save(function(){
+    var es = (T.REC.edges || []).filter(function(x){ return !(x.side === side && (x.w === old || x.w === on)); });
+    es.push({w: on, side: side, t: t});
+    var out = {edges: es};
+    if (gone.length) { var s = T.cutSet(); gone.forEach(function(i){ s.add(i); }); out.cut = T.toRanges(s); }
+    return out;
+  }).then(function(ok){ if (ok !== true) { FLIP = null; renderTimeline(); } });
+  T.toast(T.fill(sec >= 0 ? W.edge_more : W.edge_trimmed, {s: Math.abs(sec).toFixed(2)}));
+}
+// the glide (the mock-up's): where each block was before the drop, so the redraw can slide it to where it is now
+function flipSnap(){
+  FLIP = {rev: T.rev, at: {}};
+  document.querySelectorAll('#tlClips .tl-clip, #tlPhotos .tl-ph, #tlWords .tl-w').forEach(function(e){
+    FLIP.at[flipKey(e)] = e.style.left;
+  });
+}
+function flipKey(e){ return e.className.split(' ')[0] + ':' + (e.getAttribute('data-w') || e.getAttribute('data-a') || e.getAttribute('data-i')); }
+function glide(){
+  var f = FLIP; if (!f || f.rev === T.rev) return;          // only once the save's answer is on the page
+  FLIP = null;
+  var moving = [];
+  document.querySelectorAll('#tlClips .tl-clip, #tlPhotos .tl-ph, #tlWords .tl-w').forEach(function(e){
+    var was = f.at[flipKey(e)];
+    if (was == null || was === e.style.left) return;
+    moving.push([e, e.style.left]); e.style.transition = 'none'; e.style.left = was;
+  });
+  if (!moving.length) return;
+  void $('tlInner').offsetWidth;
+  moving.forEach(function(m){ m[0].style.transition = 'left .28s ease'; m[0].style.left = m[1]; });
+  setTimeout(function(){ moving.forEach(function(m){ m[0].style.transition = ''; }); }, 320);
 }
 function cutClip(){
   var p = selPiece(); if (!p) return;
@@ -893,7 +964,13 @@ function showMake(m){
   }
   if (atWork) return;
   making = null; setMaking(false);
-  if (m.state === 'done') box((m.words || []).map(String), false, m.project);
+  if (m.state === 'done') {
+    box((m.words || []).map(String), false, m.project);
+    // round 4 (Nicole, Dec 3): a talking reel just made asks "Put it on your calendar?" (never when it's on it already)
+    if (typeof window.putOnCalendar === 'function' && T.ST && T.ST.current) {
+      try { window.putOnCalendar({kit: T.KIT, talk: T.ST.current, done: 'talking reel'}); } catch (e) {}
+    }
+  }
   else box([m.problem || W.make_went_wrong], true);
 }
 $('makeBtn').addEventListener('click', function(){

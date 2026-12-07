@@ -47,7 +47,7 @@ W, H = 1080, 1350
 
 # The folder button's request never reaches Finder: it is answered here, in the page, with whatever the test
 # put in window.__openAnswer. One request can also be held back until the test says go.
-NO_FINDER_JS = r"""
+NO_FINDER_JS = "window.putOnCalendar = 'off';" + r"""
 (function(){
   var real = window.fetch;
   window.__opens = [];

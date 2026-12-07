@@ -817,7 +817,7 @@ ONLY_MOST = 480                     # a shortlist of more photos than this is no
 
 
 def parse_numbers(text):
-    """"12, 15, 20 to 24" or "12,15,20-24" as vault.py find prints them -> [12, 15, 20, 21, 22, 23, 24], in the
+    """"12, 15, 20 to 24" or "12,15,20-24" as vault.py find prints them (or "p12, p15", library_page.py's ids) -> [12, 15, 20, 21, 22, 23, 24], in the
     order given, each once. Raises Trouble on anything else."""
     out = []
     for part in str(text or "").replace(" to ", "-").replace(";", ",").split(","):
@@ -826,6 +826,7 @@ def parse_numbers(text):
             continue
         a, dash, b = part.partition("-")
         a, b = a.strip(), b.strip()
+        a, b = a[1:] if a[:1] in ("p", "P") else a, b[1:] if b[:1] in ("p", "P") else b   # round 7: "p12" as find prints it
         if not a.isdigit() or (dash and not b.isdigit()):
             raise Trouble(f"\"{part}\" is not a photo's number. Give the numbers as vault.py find prints them: 12, 15, 20 to 24.")
         lo, hi = int(a), int(b) if dash else int(a)

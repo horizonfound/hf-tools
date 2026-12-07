@@ -69,7 +69,7 @@ LOOK_EVERY_MS = 2500                     # hers: the page looks for answers give
 TYPING_MS = 5000                         # hers: nothing is filled in within 5 s of their last key
 STRIP_REEL, STRIP_SLIDES = 12, 10        # hers: the first 12 reel photos, the first 10 slides
 RHYTHMS = ("Every day", "Every other day", "3 a week", "Twice a week", "Once a week")     # her five chips
-POSTING_PAGE = "/posting.html"           # "See it in my feed": the posting queue, on this same server
+POSTING_PAGE = "/calendar?view=grid"     # "See it in my feed": Your grid on the posting calendar (Dec 3; was the posting queue page)
 SAVE_KEYS = {"kit", "piece", "reel", "answers", "own", "caption", "picked"}
 ANSWER_KEYS = ("about", "who", "who_text", "where", "purpose", "purpose_text", "notes")
 

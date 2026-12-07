@@ -31,6 +31,4 @@ The video itself is read as a file. The microphone is never used. The Assistant 
 
 ## On a PC
 
-What a PC changes for talking reels is also in `parts/on-a-pc/talking-reel.md`.
-
-Talking reels aren't on a PC yet. The chooser's card and the page open there, and Edit my video answers at once: "Talking reels aren't on a PC yet: turning your talking into words needs a part only a Mac has today. Your photo reel, carousel and stories all work here." Say the same if they ask you, and never promise when it will come. `talking_rec.py setup` says "Not possible here" on a PC; don't try anything else.
+None of the above applies on a PC: follow `parts/on-a-pc/talking-reel.md` instead (one free add-on, asked for once, added only on their yes).

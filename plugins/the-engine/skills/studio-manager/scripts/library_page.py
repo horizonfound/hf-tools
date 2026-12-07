@@ -73,6 +73,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import addons  # noqa: E402
 import this_computer  # noqa: E402
 import vault  # noqa: E402
 
@@ -92,14 +93,14 @@ LINK_WAIT = 120.0                       # seconds an add from a post's own page 
 WORDS = {
     "crumb": "Your library",
     "h1": "Your <em>library.</em>",
-    "lede": "Every photo and clip you have, from every shoot, plus anything you add. Search it, then make a single post from it.",
+    "lede": "Every photo and clip you have, from every shoot, plus anything you add. Make a single post from any of it.",   # round 8 (Nicole's mock-up, Dec 3)
     "clips": "Clips",
     "photos": "Photos",
     "select": "Select several",
     "select_done": "Done selecting",
     "add": "+ Add to my library",
-    "search": "Search: me with my camera, laughing, beach, kitchen",
-    "search_aria": "Search your library",
+    # round 8 (Nicole, Dec 3: "if the search bar is not going to work, there shouldn't be a search bar"): no search box
+    # on Your library or in From your library; finding is "Or tell the Assistant what to find"
     "every_shoot": "Every shoot",
     "ask": "Or tell the Assistant what to find",
     "ask_p": "It looks through everything in your library and picks the best ones. They show up chosen here, and you can tap any off or add your own.",
@@ -141,8 +142,6 @@ WORDS = {
 
 # Ours, every one a draft for Dustin and Nicole (the reason beside each).
 OUR_WORDS = {
-    "getting": "Getting your library ready to search: {done} of {total}.",   # photos still being tagged for search (hers has no such line; moved here at the join, Dec 2)
-    "still_reading": "Your photos are still being read for things like laughing. Try again in a few minutes.",   # a photo search with nothing found while tagging is still going (ours; moved at the join)
     "tab_title": "Your library",                                        # the browser tab
     "loading": "Loading your library…",                                 # before the first answer
     "cant_reach": "I can't reach your library right now.",             # the data route failed
@@ -609,13 +608,15 @@ def into_tray(tray, items):
     return n
 
 
-def make(kind, ids):
+def make(kind, ids, plan=None):
     """POST /library-make: a single post of this kind from these library items, through the box's own detached
-    job (new_kit_box.run_job). (status, answer)."""
+    job (new_kit_box.run_job). (status, answer). Round 9: `plan` (a single post idea's Make this only: the photos'
+    order, Longer/Quicker, the layouts) rides with the box's ask to single_posts.finish; a pick they made themselves
+    on the page has none and opens as it always did."""
     import new_kit_box as B
     if kind not in KINDS:
         return 400, {"ok": False, "words": OUR_WORDS["pick_first"]}
-    if kind == "talking" and this_computer.WINDOWS:
+    if kind == "talking" and not addons.talking_possible():
         return 200, {"ok": False, "words": this_computer.NO_TALKING_PC}
     items, left = resolve(ids)
     kept, _line = fit(kind, items)
@@ -627,6 +628,8 @@ def make(kind, ids):
         into_tray(tray, kept)
         ticked = [it["id"] for it in tray["items"]]
         tray["ask"] = {"ticked": ticked, "name": None, "make": None, "kind": kind}
+        if isinstance(plan, dict):
+            tray["ask"]["plan"] = plan
         B.tray_save(tray)
         B.job_write(tray["id"], state="working", words=OUR_WORDS["making"], done=0, of=0, name="")
         try:
@@ -832,8 +835,8 @@ CSS = r"""
 .askline span{flex:1;min-width:200px;font:500 14px/1.4 var(--sans);background:var(--cream);border:1.5px solid var(--line);border-radius:10px;padding:9px 12px;overflow-wrap:anywhere}
 .picked{font:600 14px/1.4 var(--sans);color:var(--ink);background:var(--coral-l);border-radius:12px;padding:10px 14px;margin:.4rem 0}
 .picked[hidden]{display:none}
-.reading{font:500 13px/1.4 var(--sans);color:var(--ink-2);margin:.4rem 0}
-.reading[hidden]{display:none}
+.tools{justify-content:flex-start}
+.tools .shootsel{flex:0 0 auto;min-width:260px}
 .grid{padding-bottom:6rem;align-items:start}
 /* every picture a box of a fixed shape (padding, not aspect-ratio), so a tile can never be squashed to a strip */
 .t .im{aspect-ratio:auto;height:0;padding-top:177.78%}
@@ -927,14 +930,9 @@ function countWords(ids){
   var parts = []; if (c) parts.push(c === 1 ? W.one_clip : fill(W.many_clips, {n: c})); if (p) parts.push(p === 1 ? W.one_photo : fill(W.many_photos, {n: p}));
   return parts.join(W.and);
 }
-// section 8: never a bare "Nothing matches that yet." while the photos are still being read
+// round 8: nothing about searching shows on the page (the Mac's tags still run underneath, for the chat's find)
 function stillReading(){ var r = D && D.reading; return !!(r && r.can && (r.running || r.done < r.total)); }
-function nothingLine(){ return (kind === 'photos' && stillReading()) ? W.still_reading : W.nothing; }
-function readingLine(){
-  var r = D && D.reading, p = $('reading');
-  if (!r || !r.can || !(r.running || r.done < r.total) || !r.total) { p.hidden = true; return; }
-  p.hidden = false; p.textContent = fill(W.getting, {done: many(r.done), total: many(r.total)});
-}
+function nothingLine(){ return W.nothing; }
 function tile(it){
   var clip = isClip(it), s = shootOf(it.key), sel = picked.indexOf(it.id) > -1;
   var b = el('button', 't' + (clip ? '' : ' ph') + (sel ? ' sel' : '')); b.type = 'button'; b.dataset.id = it.id;
@@ -962,9 +960,8 @@ function render(){
   if (sel.dataset.sig !== sig) { sel.textContent = ''; opts.forEach(function(o){ var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); }); sel.dataset.sig = sig; }
   if (only && !D.shoots.some(function(s){ return s.key === keyOf(only); })) only = '';
   sel.value = only;
-  readingLine();
-  var ws = words($('q').value), all = kind === 'clips' ? D.clips : D.photos;
-  var list = all.filter(function(it){ return (!only || it.key === keyOf(only)) && hit(it, ws); });
+  var all = kind === 'clips' ? D.clips : D.photos;
+  var list = all.filter(function(it){ return !only || it.key === keyOf(only); });   // round 8: the shoot picker alone
   var grid = $('grid'); grid.textContent = ''; shown = [];
   if (!D.shoots.length) { grid.appendChild(el('p', 'empty', W.none_yet)); return; }
   if (!list.length) { grid.appendChild(el('p', 'empty', nothingLine())); return; }
@@ -1102,7 +1099,7 @@ function drawMake(){
   KINDS.forEach(function(k){
     var b = el('button', 'kind' + (mkind === k ? ' on' : '')); b.type = 'button'; b.dataset.kind = k;
     b.setAttribute('aria-pressed', String(mkind === k));
-    if (k === 'talking' && W.pc) { b.disabled = true; b.title = W.talking_pc; }
+    if (k === 'talking' && W.no_talking) { b.disabled = true; b.title = W.talking_pc; }
     b.appendChild(el('b', '', W['k_' + k])); b.appendChild(el('small', '', W['k_' + k + '_s']));
     b.addEventListener('click', function(){ mkind = k; drawMake(); });
     (k === 'carousel' || k === 'stories' ? rowOr : rowReel).appendChild(b);
@@ -1162,7 +1159,6 @@ document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeT
 // ---- tabs, search, the one drop-down, Select several
 $('tClips').addEventListener('click', function(){ kind = 'clips'; render(); });
 $('tPhotos').addEventListener('click', function(){ kind = 'photos'; render(); });
-$('q').addEventListener('input', render);
 $('shoot').addEventListener('change', function(){ only = $('shoot').value; render(); });
 $('selMode').addEventListener('click', function(){ setSelecting(!selecting); });
 // ---- + Add to my library: an older shoot (a folder), or photos and clips (the box, in the library's words)
@@ -1221,7 +1217,7 @@ def _words_json():
     w = {k: re.sub(r"</?em>", "", v) for k, v in WORDS.items()}
     w.update(OUR_WORDS)
     w.update(_keep_words())
-    w["pc"] = bool(this_computer.WINDOWS)
+    w["no_talking"] = not addons.talking_possible()
     w["talking_pc"] = this_computer.NO_TALKING_PC
     return json.dumps(w, ensure_ascii=True).replace("<", "\\u003c")
 
@@ -1247,7 +1243,6 @@ def page_html():
         f"<button class='btn' type='button' id='addFiles'>{e(O['add_files'])}</button>"
         f"<p class='msg'>{e(O['add_say'])}</p><p class='msg' id='videosWait'>{e(O['videos_wait'])}</p><p class='went' id='addWent' role='status'></p></div>"
         "<div class='tools'>"
-        f"<input type='search' id='q' placeholder='{e(H['search'], quote=True)}' aria-label='{e(H['search_aria'], quote=True)}'>"
         f"<select id='shoot' class='shootsel' aria-label='{e(H['every_shoot'], quote=True)}'></select></div>"
         f"<details class='ask' id='ask'><summary>{e(H['ask'])}</summary>"
         f"<p class='msg' style='margin:.2rem 0 .5rem'>{e(H['ask_p'])}</p>"
@@ -1255,7 +1250,6 @@ def page_html():
         f"<p class='msg' style='margin:.6rem 0 .3rem'>{e(H['ask_then'])}</p>"
         f"<div class='askline'><span id='askLine'>{e(H['ask_line'])}</span><button class='btn small' type='button' id='askCopy'>{e(H['copy'])}</button></div></details>"
         "<p class='picked' id='pickedSay' hidden></p>"
-        "<p class='reading' id='reading' role='status' hidden></p>"
         f"<p class='forline' id='forLine' hidden>{e(O['for_talking'])}</p>"
         f"<div class='grid' id='grid'><p class='empty'>{e(O['loading'])}</p></div>"
         # a photo or clip, opened
@@ -1299,9 +1293,8 @@ TRAY_CSS = r"""
 .ltray h3{margin:0;font:700 15px/1.2 var(--sans,Helvetica,Arial,sans-serif)}
 .ltray .lp{margin:4px 0 10px;font-size:13px;line-height:1.4;color:var(--soft,var(--ink-2,#6E6A64))}
 .ltray .ltools{display:flex;gap:8px;flex-wrap:wrap}
-.ltray .ltools input,.ltray .ltools select{font:400 14px/1.2 var(--sans,Helvetica,Arial,sans-serif);padding:9px 11px;border:1px solid var(--line,#d8d3cb);border-radius:10px;background:#fff;color:var(--ink,#111)}
-.ltray .ltools input{flex:1;min-width:180px}
-.ltray .ltools select{max-width:240px}
+.ltray .ltools select{font:400 14px/1.2 var(--sans,Helvetica,Arial,sans-serif);padding:9px 11px;border:1px solid var(--line,#d8d3cb);border-radius:10px;background:#fff;color:var(--ink,#111)}
+.ltray .ltools select{max-width:240px;min-width:220px}
 .ltray details{border-top:1px solid var(--line,#d8d3cb);margin-top:8px}
 .ltray details:first-of-type{margin-top:10px}
 .ltray summary{display:flex;gap:8px;align-items:center;cursor:pointer;list-style:none;padding:9px 2px;font:600 14px/1.2 var(--sans,Helvetica,Arial,sans-serif)}
@@ -1357,17 +1350,16 @@ P.forEach(function(p){
   var box = el('section', 'ltray'); box.id = 'libTray' + (p.what === 'clips' ? 'Clips' : '');
   box.appendChild(el('h3', '', W.tray_h + ((others || C.both) ? ': ' + (p.what === 'clips' ? W.tray_clips : W.tray_photos) : '')));
   box.appendChild(el('p', 'lp', C.where === 'talk' ? W.tray_talk_p : W.tray_p));   // v37
-  var tools = el('div', 'ltools'), q = el('input'), sel = el('select');
-  q.type = 'search'; q.placeholder = W.search; q.setAttribute('aria-label', W.search_aria); sel.setAttribute('aria-label', W.every_shoot);
-  tools.appendChild(q); tools.appendChild(sel); box.appendChild(tools);
+  var tools = el('div', 'ltools'), sel = el('select');   // round 8: no search box, the shoot picker only
+  sel.setAttribute('aria-label', W.every_shoot);
+  tools.appendChild(sel); box.appendChild(tools);
   var folds = el('div', 'lfolds'); folds.appendChild(el('p', 'lnone', W.loading)); box.appendChild(folds);
   var foot = el('div', 'lfoot'), n = el('span'), go = el('button', '', W.tray_go); go.type = 'button'; go.disabled = true;
   foot.appendChild(n); foot.appendChild(go); box.appendChild(foot);
   go.hidden = true;                                  // v37: one tap puts a photo in (no Add to my post)
   var say = el('p', 'lsay'); say.setAttribute('role', 'status'); box.appendChild(say);
   p.at.appendChild(box);
-  p.q = q; p.sel = sel; p.folds = folds; p.n = n; p.go = go; p.say = say; p.box = box; p.chosen = []; p.open = {};
-  q.addEventListener('input', function(){ draw(p); });
+  p.sel = sel; p.folds = folds; p.n = n; p.go = go; p.say = say; p.box = box; p.chosen = []; p.open = {};
   sel.addEventListener('change', function(){ draw(p); });
   go.addEventListener('click', function(){ add(p); });
 });
@@ -1378,13 +1370,12 @@ function draw(p){
   if (!p.sel.options.length) { var o = el('option', '', W.every_shoot); o.value = ''; p.sel.appendChild(o);
     D.shoots.forEach(function(s){ if (!list.some(function(it){ return it.key === s.key; })) return;
       var op = el('option', '', s.name + (s.date ? ' · ' + s.date : '')); op.value = s.key === '' ? '~own' : s.key; p.sel.appendChild(op); }); }   // v37: "" is Every shoot's value
-  var ws = []; fold(p.q.value).split(' ').forEach(function(w){ if (w && D.everyday.indexOf(w) < 0) ws.push(w); });
-  var only = p.sel.value, on = ws.length > 0 || !!only;
+  var only = p.sel.value, on = !!only;
   p.folds.textContent = '';
   D.shoots.forEach(function(s){
     var all = list.filter(function(it){ return it.key === s.key; });
     if (!all.length || (only && s.key !== (only === '~own' ? '' : only))) return;
-    var mine = all.filter(function(it){ return ws.every(function(w){ return it.text.indexOf(w) > -1 || (/^(laugh|smil|happy|grin|joy)/.test(w) && it.text.indexOf('smiling') > -1); }); });
+    var mine = all;
     if (on && !mine.length) return;
     var d = el('details'), sm = el('summary');
     sm.appendChild(el('span', '', s.name)); sm.appendChild(el('small', '', (s.date ? s.date + ' · ' : '') + all.length));
@@ -1423,7 +1414,7 @@ function draw(p){
     if (d.open) build();
     p.folds.appendChild(d);
   });
-  if (!p.folds.firstChild) p.folds.appendChild(el('p', 'lnone', list.length ? ((p.what === 'photos' && stillReading()) ? W.still_reading : W.nothing) : W.tray_none));
+  if (!p.folds.firstChild) p.folds.appendChild(el('p', 'lnone', list.length ? W.nothing : W.tray_none));
   count(p);
 }
 function count(p){ p.n.textContent = p.chosen.length ? W.tray_going : W.tray_tap; p.go.disabled = !p.chosen.length; }   // v37
@@ -1563,7 +1554,20 @@ def handle_post(handler, path, query):
 ALL_MOST = 300          # (v36 fix round) `find --all` lists at most this many of each, newest shoots first as the page
 
 
+def ensured():
+    """ours (v39 fix): the library for a command that needs it, made when there is none yet (a first-time photographer
+    who asks for ideas before ever opening Your library). It copies nothing. A command only, never a page load."""
+    try:
+        v, made = vault.ensure()
+        if made:
+            vault.relist(v, quick=True)
+        return v
+    except (vault.Trouble, OSError):
+        return None
+
+
 def cmd_find(query, photos=True, clips=True, every=False):
+    ensured()
     d = data()
     if d.get("none"):
         say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
@@ -1702,6 +1706,65 @@ def cmd_describe(file):
     return code
 
 
+def cmd_shoots():
+    """Round 7 (Nicole, Dec 3: a library search must cost a fraction of the plan): every shoot in the library with its
+    notes, written once at idea time (photo_words.py notes): its photo count, how many photos have a line, its
+    paragraph and its best frames by the library's own ids (p<n>, as find prints them and vault.py relist --only
+    takes them). A shoot with no notes yet says so, with the two commands that give it notes. Reads only; never
+    looks at a picture."""
+    import arrange
+    import photo_words
+    v = ensured()
+    if v is None:
+        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        return 2
+    try:
+        import vault_page
+        vault_page._bring_up_to_date(v)
+    except (Exception, SystemExit):  # noqa: BLE001  (the list as it is still reads)
+        pass
+    rows = arrange.sheet_rows(v)
+    lib = {}
+    for r in rows:
+        if isinstance(r.get("kit"), str) and r["kit"] and type(r.get("src")) is int:
+            lib[(r["kit"], r["src"])] = r["n"]
+        else:
+            lib[("", r["n"])] = r["n"]
+    groups = [(m["path"], m["name"], m["date"], m["folder"]) for m in vault.members(v) if m["photos"]]
+    own = [r for r in rows if not (isinstance(r.get("kit"), str) and r["kit"])]
+    if own:
+        groups.append((v, OUR_WORDS["added_group"], "", ""))
+    with_notes, total, blocks = 0, 0, []
+    for path, name, day, folder in groups:
+        kit_rows = arrange.sheet_rows(path) if folder else own
+        n = len(kit_rows)
+        total += n
+        words = photo_words.read(path)
+        lined = sum(1 for r in kit_rows if (words.get(str(r["n"])) or {}).get("words"))
+        notes = photo_words.read_notes(path)
+        head = f"== {name}" + (f" ({_nice_day(day)})" if day else "") + f" · {n} photo{'' if n == 1 else 's'} · {lined} with a line"
+        if notes.get("about") and notes.get("best"):
+            with_notes += 1
+            best = [lib.get((folder, b) if folder else ("", b)) for b in notes["best"]]
+            best = ", ".join(f"p{b}" for b in best if b)
+            blocks.append([head + (f" · folder \"{folder}\"" if folder else ""), "   " + notes["about"],
+                           "   Best: " + (best or "(not in the library's list yet)")])
+        else:
+            words_for = folder or v.name
+            look = (f"photo_words.py sheets \"{words_for}\"" if folder else
+                    f"vault.py relist --sheets --only \"{photo_words.spans([r['n'] for r in kit_rows]).replace(', ', ',')}\" (only these photos, never the whole library)")
+            blocks.append([head + " · NO NOTES YET", f"   Look at its sheets once and write its notes: {look},"
+                           f" then photo_words.py notes \"{words_for}\" --file notes.json (parts/ideas.md, step 5 of Give me ideas)."])
+    say(f"YOUR LIBRARY: {len(groups)} shoots, {total} photos; {with_notes} with notes"
+        + (f", {len(groups) - with_notes} with none yet" if with_notes < len(groups) else "") + ".")
+    for b in blocks:
+        for line in b:
+            say(line)
+    say("THEN: choose the shoots that fit, narrow with library_page.py find \"<words>\" --photos, and look at only a shortlist:"
+        " vault.py relist --sheets --only \"p12, p40, ...\" (generous, up to about 48). Choose by looking, never from words alone.")
+    return 0
+
+
 def cmd_status():
     """How far the library's photos have been read for search, and whether this computer can read them."""
     v = vault.find()
@@ -1732,6 +1795,7 @@ def main():
     p.add_argument("--clear", action="store_true")
     p.add_argument("ids", nargs="*")
     sub.add_parser("status")
+    sub.add_parser("shoots")          # round 7: every shoot's notes, the whole library at once
     de = sub.add_parser("describe")   # v37: save what the Assistant saw while it picked
     de.add_argument("--file", required=True)
     a = ap.parse_args()
@@ -1741,6 +1805,8 @@ def main():
         return cmd_find(a.words, photos=not a.clips, clips=not a.photos, every=a.every)
     if a.cmd == "status":
         return cmd_status()
+    if a.cmd == "shoots":
+        return cmd_shoots()
     return cmd_pick(a.words, a.ids, a.clear)
 
 

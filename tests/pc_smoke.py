@@ -554,8 +554,8 @@ def pictures_checks(work):
             rows, size = pictures.thumb_rows(turned, 120), pictures.size_of(turned)
         finally:
             pictures._pillow = real
-        check("with no Pillow: plain words naming the add-on and its one command; nothing made, no crash",
-              not ok and "Pillow" in words and "pip install pillow" in words and not made and why == words
+        check("with no Pillow: plain words naming the add-on and what to say to add it; nothing made, no crash",
+              not ok and "Pillow" in words and "set up my PC" in words and not made and why == words
               and rows is None and size is None and not out.exists() and not list(d.glob("*.part")), words)
 
         if not pillow_here():
@@ -713,8 +713,8 @@ def no_pillow_check(card, drive, env):
         return
     before = sorted(os.listdir(drive))
     code, out = run_python(["-S", SCRIPTS / "night.py", "--source", card, "--check"], env=dict(env, ASSISTANT_NO_SIPS="1"))
-    check("the walk-away check stops before anything is copied, naming Pillow and its one command (exit 2)",
-          code == 2 and "Pillow" in out and "pip install pillow" in out and "Traceback" not in out
+    check("the walk-away check stops before anything is copied, naming Pillow and what to say to add it (exit 2)",
+          code == 2 and "Pillow" in out and "set up my PC" in out and "Traceback" not in out
           and sorted(os.listdir(drive)) == before, out[-500:])
 
 
@@ -1596,10 +1596,10 @@ def server_checks(work, home, kit, env, built):
         code, body = get("/home")
         text = body.decode("utf-8", "replace")
         # (her v34, Nov 30: the "See all my post kits \u2192" button under the tiles is gone, the Post kits tile took its
-        # place; the arrow that must come through whole is the posting queue link's)
+        # place; the arrow that must come through whole is the grid link's, since her v39)
         check("it serves the home page (UTF-8; her cards, the Post kits tile, and a link's arrow as a letter of its own)",
               code == 200 and "/home-state" in text and "id='s3'" in text and "id='s4'" in text and "id='kitsTile'" in text
-              and "Open my posting queue \u2192" in text and "post kits \u2192" not in text, f"{code} {text[:200]}")
+              and "See your grid \u2192" in text and "post kits \u2192" not in text, f"{code} {text[:200]}")
         code, body = get("/home-data")
         text = body.decode("utf-8", "replace")
         check("and what the Make posts screen draws from (UTF-8, the kit's name in it)",
@@ -1609,7 +1609,8 @@ def server_checks(work, home, kit, env, built):
         check("and the Make posts screen itself, and the Back up a card screen", code == 200 and get("/backups")[0] == 200, code)
         code, body = get("/posting.html")
         text = body.decode("utf-8", "replace")
-        check("and the posting page", code == 200 and "Back to home" in text and shows(text, POSTS_SHOOT),
+        # (her v39: the posting page is Your grid now, with the one top bar; what it draws comes from its own state)
+        check("and the posting page, which is Your grid now", code == 200 and "/home" in text and "Posting calendar" in text,
               f"{code} {text[:200]}")
         code, body = get("/content/" + quote(kit.name) + "/" + quote("Post kit.html"))
         check("and the kit's page, read-only from Your Content", code == 200 and b"<html" in body[:400].lower(), f"{code} {body[:200]!r}")

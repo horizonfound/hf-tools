@@ -19,6 +19,9 @@ sys.path.insert(0, str(HERE))
 
 PRODUCT = "The Assistant"       # the product's name (one line to change). Decided Nov 5: The Assistant, no sub-names.
 MAKER = "by Horizon Found"
+# Dec 3, round 3 (Nicole): the home page's "How it works" ends with "Watch the lessons in your course →". Its address
+# is a setting, empty until the course has one (an https:// address); while it is empty the link is not shown.
+COURSE_URL = ""
 
 
 def own_name():

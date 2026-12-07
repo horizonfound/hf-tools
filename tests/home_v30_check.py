@@ -193,10 +193,10 @@ def check_page(w, home):
          "Captions" not in page.split("<body", 1)[1].split("<div class='mk'", 1)[0] and ">Captions<" not in page)
     # the cards
     pq = part(page, "<a class='pq' id='s4'", "</a>")
-    case("My posting queue: her words, what is going on, the little row of their grid with her line",
-         flat("<" + pq)[:2] == ["My posting queue", "Your posts ready to go, and how your grid will look."] and "Open my posting queue →" in flat("<" + pq)
+    case("Your grid (v39: the posting queue's card): her words, what is going on, the little row of their grid with her line",
+         flat("<" + pq)[:2] == ["Your grid", "A quick look at your feed, and what's coming next."] and "See your grid →" in flat("<" + pq)
          and "<small>Your grid, newest first</small>" in pq and "<img src='/posting-thumbs/p5.jpg' alt=''>" in part(pq, "id='stack'>", "</div>"), flat("<" + pq))
-    case("the grid's row: the posts lined up (last in line first), then those marked posted, then their Instagram (not pinned), at most six (v38; was three)",
+    case("the grid's row: the posts coming up and gone by, newest first, then their Instagram (not pinned), at most six (v39: the calendar's own posts)",
          home.grid_now() == ["/posting-thumbs/p5.jpg"] and set(data) == {"hello_photos", "tiles", "samples"}, home.grid_now())
     also = part(page, "<div class='also'>", "</button></div>")
     case("Back up a card and My editing queue, stacked, with their boxes", flat(also)[:5] == ["Back up a card", "Copies your card to your drive, checks every photo, and sorts it into shoots.", "See all my backups", "A card is in", "EOS_DIGITAL · about 233 files"]
@@ -278,12 +278,14 @@ def check_page(w, home):
     # (her v30 mock-up still has "..., stories, and captions.", the Captions tile and See all my post kits: all three
     # went in her v34, so they are no longer compared; HERS_GONE_V34 names them and holds that they are off our page)
     for t in ("Turn your shoots <em>into posts</em>", "Your grid, newest first",
-              "Your posts ready to go, and how your grid will look.", "Open my posting queue &rarr;", "Copies your card to your drive, checks every photo, and sorts it into shoots.",
+              "Copies your card to your drive, checks every photo, and sorts it into shoots.",
               "The shoots you need to edit and when they're due.", "Open my Assistant folder", "#D9603A", "#EDEAE4", "#F5F3EF", "#DED8CD", "#6E6A64"):
         case("hers and ours: %s" % html_mod.unescape(t), t in raw and (html_mod.unescape(t) in html_mod.unescape(page)), t)
     seen = html_mod.unescape(page.split("<body", 1)[1].split("<div class='mk'", 1)[0])
     for t in HERS_GONE_V34:
         case("hers in v30, gone by her v34: %s" % html_mod.unescape(t), t in raw and html_mod.unescape(t) not in seen, t)
+    for t in ("Your posts ready to go, and how your grid will look.", "Open my posting queue &rarr;"):
+        case("hers in v30, changed by her v39 (Your grid): %s" % html_mod.unescape(t), t in raw and html_mod.unescape(t) not in seen, t)
     case("hers in v30, gone from home by her v38: Watch (the monthly recap card is off home)", ">Watch<" in raw and ">Watch<" not in page)
 
 
@@ -333,8 +335,8 @@ def check_browser(c, w, shot):
          and not reminds(h["words"]), (h, reminds(h["words"])))
     asked = c.js("window.__asked")
     small = [u for u in c.js("performance.getEntriesByType('resource').map(r => r.name).filter(u => u.includes('/kit-photo') && !u.includes('size=l'))")]
-    fans = c.js("[...document.querySelectorAll('#rcFan img, #yrFan img')].map(i => i.src)")
-    case("never a photo itself: the 1600 px copies, and the 520 ones only for the recap card's little pictures",
+    fans = c.js("[...document.querySelectorAll('#rcFan img, #yrFan img, #howWrap img')].map(i => i.src)")
+    case("never a photo itself: the 1600 px copies, and the 520 ones only for the little pictures (the year's, How it works)",
          all(u in fans for u in small) and not any("/Photos/" in u for u in c.js("performance.getEntriesByType('resource').map(r => r.name)")), small)
     case("the faces are asked for once per shoot list, from /kit-faces", 1 <= len([u for u in asked if u.startswith("/kit-faces")]) <= 6, [u for u in asked if u.startswith("/kit-faces")])
     # Turn your shoots into posts and the tiles
@@ -352,11 +354,11 @@ def check_browser(c, w, shot):
          and "Captions" not in c.js("document.querySelector('.wrap').innerText") and c.js("document.querySelector('#s3').lastElementChild.id") == "tiles")
     # the cards side by side
     m = c.js("(() => { const R = %s; return {s4: R('#s4'), s1: R('#s1'), s2: R('#s2'), tiles: R('#tiles'), pcal: R('#pcal'), stack: R('#stack')}; })()" % R)
-    case("v38: Back up a card and My editing queue stacked on the left, My posting queue on the right, the same height in all, the calendar bar under them",
+    case("v38: Back up a card and My editing queue stacked on the left, Your grid on the right, the same height in all, the calendar bar under them",
          m["s4"]["t"] == m["s1"]["t"] and m["s4"]["l"] > m["s1"]["l"] + m["s1"]["w"] and m["s2"]["t"] >= m["s1"]["b"] and abs(m["s1"]["l"] - m["s2"]["l"]) <= 1
          and abs(m["s4"]["b"] - m["s2"]["b"]) <= 2 and m["s4"]["t"] > m["tiles"]["b"] and m["pcal"]["t"] >= m["s4"]["b"], m)
     sq = c.js("[...document.querySelectorAll('#stack img')].map(i => Math.abs(i.getBoundingClientRect().width - i.getBoundingClientRect().height) <= 1)")
-    case("... the posting queue's little row of their grid, its photos square (v38)", c.count("#stack img") == 1 and c.text("#stack small") == "Your grid, newest first"
+    case("... Your grid's little row of photos, its photos square (v38)", c.count("#stack img") == 1 and c.text("#stack small") == "Your grid, newest first"
          and m["stack"]["l"] > m["s4"]["l"] + m["s4"]["w"] / 3 and sq == [True], sq)
     look = c.js("(() => { const g = s => getComputedStyle(document.querySelector(s)); return {body: g('body').backgroundColor, font: g('body').fontFamily, ls: g('body').letterSpacing, "
                 "cards: ['#s4', '#s1', '#s2'].map(s => g(s).backgroundColor), rc: g('#pcal').backgroundColor, ink: g('body').color, "

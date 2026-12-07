@@ -1098,12 +1098,13 @@ def load_design(kit, did, kind=CAROUSEL):
     if state is None or name is None:
         return None
     d["state"], d["name"] = state, name
-    if "ask" in d:                      # the note for the assistant (a set of stories, or a carousel design): text only, or it is no note
-        ask = clean_ask(d.get("ask"))
-        if ask:
-            d["ask"] = ask
-        else:
-            d.pop("ask", None)
+    for k in ("ask", "likes"):          # the note for the assistant; round 26: what they'd change ("likes"). Text only, or none
+        if k in d:
+            v = clean_ask(d.get(k))
+            if v:
+                d[k] = v
+            else:
+                d.pop(k, None)
     return d
 
 
@@ -1403,7 +1404,13 @@ def save_from_page(body):
             if ask is None:
                 # too long is theirs to put right; anything else (not text at all) was never a note
                 return 400, {"ok": False, "why": "ask", "words": ASK_BAD if isinstance(body.get("ask"), str) and _writable(body.get("ask")) else NOT_UNDERSTOOD}
-        same = state == d["state"] and name == d["name"] and ask == (d.get("ask") or "")
+        # round 26: "Do you like the photos and layouts I picked?" rides the same way, as "likes" (with when it changed)
+        likes = d.get("likes") or ""
+        if "likes" in body:
+            likes = clean_ask(body.get("likes"))
+            if likes is None:
+                return 400, {"ok": False, "why": "ask", "words": ASK_BAD if isinstance(body.get("likes"), str) and _writable(body.get("likes")) else NOT_UNDERSTOOD}
+        same = state == d["state"] and name == d["name"] and ask == (d.get("ask") or "") and likes == (d.get("likes") or "")
         src = d.get("from") if isinstance(d.get("from"), dict) else {}
         own = src.get("page") == page and src.get("base") == base
         if not same and base != d["rev"] and not own:
@@ -1417,6 +1424,12 @@ def save_from_page(body):
                 d["ask"] = ask
             else:
                 d.pop("ask", None)
+            if likes != (old.get("likes") or ""):
+                d["likes_t"] = round(time.time(), 3)
+            if likes:
+                d["likes"] = likes
+            else:
+                d.pop("likes", None)
             _store(kit, d, old, kind)
         info = set_info(kit, d, kind)
         return 200, {"ok": True, "words": SAVED_WORD, "rev": d["rev"], "updated": d.get("updated"), "t": d.get("t"),
@@ -2703,6 +2716,7 @@ def _design_for_page(kit, d, kind=CAROUSEL):
            "state": d["state"], "dropped": int(d.get("dropped") or 0), "set": set_info(kit, d, kind),
            "unfinished": _unfinished(kit, d["id"], kind), "untouched": untouched(kit, d, kind)}
     out["ask"] = d.get("ask") or ""         # the note for the assistant (both kinds); text, shown in a box only as text
+    out["likes"] = d.get("likes") or ""     # round 26: what they'd change about the pick (both kinds), shown only as text
     return out
 
 
@@ -3642,7 +3656,18 @@ def cmd_note(kit, did=None, kind=STORIES):
     if texts:
         say(f"WORDS: {len(texts)} text box{'es' if len(texts) != 1 else ''} on these {KW(kind, 'slides')}. They are the photographer's: never change, add or suggest them.")
     say(f"PHOTOS: {len(arrange.sheet_rows(kit))} in this shoot, numbered as on the kit's sheet (kit.py sheet {_arg(kit.name)}).")
-    say(f"THEN: design.py {_fill_cmd(kind)} {_arg(kit.name)} --photos N,N,N --design {d['id']}")
+    plain = is_plain(st)
+    if plain:
+        say(f"PLAIN: this {'set' if kind == STORIES else 'design'} is only full photos, one to a {unit} (never leave it so: Nicole, Dec 3). "
+            "Lay it out with your own layouts: --layouts <file> --replace.")
+    say(f"LAYOUTS: ideas.py layouts --kind {_ikind(kind)} lists them. When there are no frames, or it is plain, choose layouts that make it "
+        "exciting (mixed sizes, a layered or overlapping set, a photo stretched across two slides, an opener that stops the scroll, a closer) "
+        f"and give them as a file: design.py {_fill_cmd(kind)} {_arg(kit.name)} --layouts <file> --design {d['id']}" + (" --replace" if plain or frames else ""))
+    if frames and not plain:
+        say(f"THEN, to fill its own frames: design.py {_fill_cmd(kind)} {_arg(kit.name)} --photos N,N,N --design {d['id']}")
+    else:
+        say(f"THEN: design.py {_fill_cmd(kind)} {_arg(kit.name)} --layouts <file> --design {d['id']}" + (" --replace" if frames else "")
+            + "   (with --photos alone, the photos are laid out by rule, never one flat photo after another)")
     return 0
 
 
@@ -3650,7 +3675,40 @@ def cmd_story_note(kit, did=None):
     return cmd_note(kit, did, STORIES)
 
 
-def fill(kit, nums, did=None, replace=False, kind=STORIES):
+# ---------- round 9 (Nicole, Dec 3: "there's nothing exciting about any of these carousels... You just did a really
+# bad job at placing it all together"): when the Assistant chooses the photos it chooses the layouts too ----------
+
+def _ikind(kind):
+    return "stories" if kind == STORIES else "carousel"
+
+
+def layout_state(kind, parts, rows):
+    """Claude's layouts, [{"layout": id or name, "photos": [n, ...]}, ...] in slide order, as a state of this designer
+    (ideas.design_state: the same layouts, checks and words as ideas.py draft --design). ValueError(why)."""
+    import ideas
+    return ideas.design_state(_ikind(kind), parts, {x["n"]: x for x in rows})
+
+
+def auto_layout(kind, nums):
+    """The designer's sets and single slides chosen by rule for these photos in this order (ideas.auto_design), so a
+    fill the Assistant makes is never one flat photo after another. None when the rule can't take every photo."""
+    import ideas
+    parts = ideas.auto_design(_ikind(kind), list(nums))
+    return parts if parts and sum(len(p["photos"]) for p in parts) == len(nums) else None
+
+
+def is_plain(st):
+    """A design that is only full photos, one to a slide (the first example, or a single post as the box made it)."""
+    k = None
+    fr = [b for b in (st.get("blocks") or []) if b.get("type") not in NOT_FRAMES]     # ours (v39 fix): a logo is no frame
+    if not fr:
+        return False
+    w = max(b["w"] for b in fr)
+    h = max(b["h"] for b in fr)
+    return all(b["w"] == w and b["h"] == h and b["y"] == 0 and b["x"] % w == 0 for b in fr) and len({b["x"] for b in fr}) == len(fr)
+
+
+def fill(kit, nums, did=None, replace=False, kind=STORIES, layouts=None):
     """Put the assistant's pick into a set's (design's) frames, in order. Returns (status, words, design).
     Safe to run twice: photos that already sit in the frames in this order are "same" and nothing is written; a
     photo that is already in the design is refused rather than put in a second time (unless replace).
@@ -3662,6 +3720,17 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES):
     if not rows or not stamp:
         return "problem", "couldn't read this shoot's numbered list. Nothing was changed.", None
     on_sheet = {x["n"] for x in rows}
+    new = None
+    if layouts is not None:
+        # round 9: the layouts Claude chose; the photos are the layouts' own, in their order
+        try:
+            new = layout_state(kind, layouts, rows)
+        except ValueError as e:
+            return "problem", f"the layouts don't fit: {e}. Nothing was changed.", None
+        given = [n for p_ in layouts for n in p_["photos"]]
+        if nums and list(nums) != given:
+            return "problem", "--photos and the layouts' photos differ: give the photos in the layouts only. Nothing was changed.", None
+        nums = given
     if not nums:
         return "problem", "give the photos you picked: --photos 3,8,12", None
     bad = [n for n in nums if n not in on_sheet]
@@ -3684,7 +3753,42 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES):
         d = _sync(kit, d, rows, stamp, kind)
         st = json.loads(json.dumps(d["state"]))
         frames = _frames_in_order(st)
-        if not frames:
+        if new is None and not frames:
+            parts = auto_layout(kind, nums)     # round 9: never one flat photo after another when the Assistant fills
+            if parts is not None:
+                new = layout_state(kind, parts, rows)
+        if new is not None and frames and not replace:
+            return "problem", (f"\"{d['name']}\" already has its frames ({len(frames)}). Fill them without --layouts, or add --replace to lay "
+                               f"it out with your layouts in their place (its text boxes stay as they are). Nothing was changed."), None
+        if new is not None:
+            # ours (v39 fix): their words AND their logo stay, on top of the new photos, in their own order
+            kept = [b for b in st["blocks"] if b.get("type") in NOT_FRAMES]
+            fresh = not st["blocks"] and st["slides"] <= 1
+            start = 0 if (fresh or frames) else st["slides"]
+            if frames:
+                st["blocks"] = list(kept)        # --replace: the photo frames give way to the layouts; words are never touched
+            if start + new["slides"] > k["slides"][1]:
+                holder = "a set holds" if kind == STORIES else "a carousel holds"
+                return "problem", (f"{holder} up to {k['slides'][1]} {units}, and these layouts need {new['slides']}"
+                                   + (f" after its {start}" if start else "") + ". Nothing was changed."), None
+            if len(st["blocks"]) + len(new["blocks"]) > MAX_BLOCKS:
+                return "problem", TOO_MANY_BLOCKS + " Nothing was changed.", None
+            top = max([b["id"] for b in st["blocks"]] or [0])
+            for i, b in enumerate(new["blocks"]):
+                nb = dict(b, id=top + i + 1, slot=i + 1)
+                nb["x"] = b["x"] + start * w
+                st["blocks"].append(nb)
+            if frames:
+                st["blocks"] = st["blocks"][len(kept):] + kept
+            need = max([int((b["x"] + b["w"] - 1) // w) + 1 for b in kept] or [0])
+            st["slides"] = max(start + new["slides"], need if frames else 0, 1)
+            if fresh and new.get("bg"):
+                st["bg"] = st.get("bg") or new["bg"]
+            did_what = (f"laid out {len(nums)} photo{'s' if len(nums) != 1 else ''} with "
+                        + (f"{len(layouts)} layout{'s' if len(layouts) != 1 else ''}" if layouts is not None else "the designer's layouts")
+                        + f" over {new['slides']} {units if new['slides'] != 1 else unit}")
+            left = 0
+        elif not frames:
             fresh = not st["blocks"] and st["slides"] <= 1
             start = 0 if fresh else st["slides"]
             if start + len(nums) > k["slides"][1]:
@@ -3713,7 +3817,7 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES):
                                        "Give only photos that are not in it yet, or add --replace to put your whole pick "
                                        "into the frames in order. Nothing was changed."), None
             if not targets:
-                more = "+ Add stories" if kind == STORIES else "+ Add slides, or Empty frame on a slide,"
+                more = "+ Add stories" if kind == STORIES else "+ Add slides, or Take the photo out on a frame,"
                 return "problem", (f"every frame in \"{d['name']}\" already has a photo ({len(frames)}). Add --replace to put your "
                                    f"pick in their place, or have them press {more} for more room. Nothing was changed."), None
             if len(nums) > len(targets):
@@ -3743,17 +3847,37 @@ def story_fill(kit, nums, did=None, replace=False):
     return fill(kit, nums, did, replace, STORIES)
 
 
-def cmd_fill(kit, photos, did=None, replace=False, kind=STORIES):
+def _read_layouts(text):
+    """--layouts as JSON, or a file of it (a file always works, on a PC too). ValueError(why)."""
+    t = str(text or "").strip()
+    try:
+        parts = json.loads(t) if t.startswith("[") else json.loads(Path(t).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"couldn't read the layouts ({e.__class__.__name__}): give them as JSON, or a file of it")
+    return parts
+
+
+def cmd_fill(kit, photos, did=None, replace=False, kind=STORIES, layouts=None):
     try:
         nums = [int(x) for x in re.split(r"[,\s]+", str(photos or "").strip()) if x]
     except ValueError:
         say("STOP: --photos takes the photos' numbers from the kit's sheet, like 3,8,12.")
         return 2
+    parts = None
+    if layouts:
+        try:
+            parts = _read_layouts(layouts)
+        except ValueError as e:
+            say(f"STOP: {e}. Nothing was changed.")
+            return 2
+    elif not nums:
+        say("STOP: give --photos 3,8,12 (into the frames) or --layouts <file> (your layouts with their photos).")
+        return 2
     deep = too_deep(kit, kind)
     if deep:
         say(f"STOP: {deep}")
         return 1
-    state, words, d = fill(kit, nums, did, replace, kind)
+    state, words, d = fill(kit, nums, did, replace, kind, parts)
     if state == "problem":
         say("STOP: " + words)
         return 1
@@ -3936,11 +4060,13 @@ def main():
     nt = sub.add_parser("note", help="their note and the frames to fill, for a carousel (the default) or stories"); nt.add_argument("words"); nt.add_argument("--design")
     nt.add_argument("--kind", **kinds)
     fl = sub.add_parser("fill", help="the assistant's pick into the empty frames, for a carousel (the default) or stories"); fl.add_argument("words")
-    fl.add_argument("--photos", required=True); fl.add_argument("--design"); fl.add_argument("--kind", **kinds)
+    fl.add_argument("--photos", default=""); fl.add_argument("--design"); fl.add_argument("--kind", **kinds)
     fl.add_argument("--replace", action="store_true", help="put the pick into every frame, in order, not only the empty ones")
+    fl.add_argument("--layouts", help="round 9: your layouts with their photos, as JSON or a file: [{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}, ...]")
     sn = sub.add_parser("story-note", help="note --kind stories"); sn.add_argument("words"); sn.add_argument("--design")
-    sf = sub.add_parser("story-fill", help="fill --kind stories"); sf.add_argument("words"); sf.add_argument("--photos", required=True); sf.add_argument("--design")
+    sf = sub.add_parser("story-fill", help="fill --kind stories"); sf.add_argument("words"); sf.add_argument("--photos", default=""); sf.add_argument("--design")
     sf.add_argument("--replace", action="store_true", help="put the pick into every frame, in order, not only the empty ones")
+    sf.add_argument("--layouts", help="round 9: your layouts with their photos, as JSON or a file")
     a = ap.parse_args()
     # A design's or a shoot's name, in any alphabet, never stops a report on a PC. Belt and braces: importing
     # arrange (and posts, fresh, home) has already done this, so taking this line out changes no output.
@@ -3964,7 +4090,7 @@ def main():
             if a.design is not None and not ID.fullmatch(a.design):
                 say("STOP: --design is the id design.py show" + (" --kind stories" if kind == STORIES else "") + " lists.")
                 return 2
-            return cmd_note(kit, a.design, kind) if a.cmd in ("note", "story-note") else cmd_fill(kit, a.photos, a.design, a.replace, kind)
+            return cmd_note(kit, a.design, kind) if a.cmd in ("note", "story-note") else cmd_fill(kit, a.photos, a.design, a.replace, kind, a.layouts)
         if a.cmd == "took":
             n = took_for(kit, a.kind)
             say("Cleared." if n else "Nothing was waiting for that one.")
