@@ -289,6 +289,13 @@ def save_body(st, saved, page="testpage1", base=None):
     return {"kit": KIT, "stamp": st["stamp"], "base": st["rev"] if base is None else base, "page": page, "saved": saved}
 
 
+# her v39: Crop for Move (round 28), and one set of dates, on the posting calendar (Dec 3)
+V39_WORDS = {"frame_move": "Crop", "frame_h3": "Crop this photo", "toq_btn": "Put this reel on my calendar",
+             "toq_result": "Put it on my calendar", "q_in": "It's on your calendar: {label}{going}.",
+             "q_already": "It's already on your calendar{set}.", "q_open": "Open my posting calendar", "q_done": "On your calendar \u2713"}
+V39_KEYS = set(V39_WORDS)
+
+
 # ---------- 1. the words against hers ----------
 
 def check_words():
@@ -305,10 +312,12 @@ def check_words():
         for k, v in rp.WORDS.items():
             if k in V25_WORDS or k in V27_KEYS or k in V27_WORDS:
                 continue
-            for frag in re.split(r"\{\w+\}", v):
+            for frag in re.split(r"\{\w+\}", v) if k not in V39_KEYS else ():
                 if len(frag.strip()) >= 2 and frag not in t and json.dumps(frag)[1:-1] not in v37 and frag not in v37:
                     bad.append((k, frag))
-        case("every word in reel_page.WORDS (%d) is in her reel-maker.html or server.py, or her v37 reel_page.py, word for word (her v25 and v27 words aside)" % len(rp.WORDS), not bad, bad[:5])
+        case("every word in reel_page.WORDS (%d) is in her reel-maker.html or server.py, or her v37 reel_page.py, word for word (her v25, v27 and v39 words aside)" % len(rp.WORDS), not bad, bad[:5])
+        case("her v39 words: Crop for Move, and the calendar for the posting queue",
+             {k: rp.WORDS[k] for k in V39_WORDS} == V39_WORDS, {k: rp.WORDS[k] for k in V39_WORDS})
         if v27 is None:
             print("SKIP  her v27 words against her v27 page: that handoff isn't on this computer", flush=True)
         else:
@@ -317,7 +326,7 @@ def check_words():
             pieced = {"new_photo": [" new photo", " in."], "new_photos": [" new photo", "s", " in."], "vids_one": [" video", " added"], "vids_n": [" video", "s", " added"],
                       "q_in": ["It's in your posting queue: "], "q_going": [", going out "],
                       "q_already": ["It's already in your posting queue", "."], "q_set": [", set for "], "q_label": [" · "], "q_label_one": [" reel"]}
-            bad = [(k, frag) for k in sorted(V27_KEYS) for frag in (pieced.get(k) or re.split(r"\{\w+\}", rp.WORDS[k])) if len(frag.strip()) >= 1 and frag not in t27]
+            bad = [(k, frag) for k in sorted(V27_KEYS - V39_KEYS) for frag in (pieced.get(k) or re.split(r"\{\w+\}", rp.WORDS[k])) if len(frag.strip()) >= 1 and frag not in t27]
             case("every word of hers from v27 in reel_page.WORDS (%d keys) is in her v27 reel-maker.html, word for word" % len(V27_KEYS), not bad, bad[:5])
             case("the old step-1 cards and their 'One more thing' box are gone from the page's words (her v27: the chooser decides the kind)",
                  not any(k in rp.WORDS for k in ("foot_say", "foot_bts_b", "foot_photos_b", "foot_talk_b", "foot_need_h3")))
@@ -479,6 +488,9 @@ def check_v27_both_ways():
 
 def check_server(s):
     st = s.state()
+    rec0 = s.record()                  # her v39 (round 29): the pick itself put this reel on Let the Assistant choose
+    r0 = st["rev"] if st else 0
+    case("v39: the pick from the chat put the reel on Let the Assistant choose", bool(rec0) and rec0["saved"]["mine"] is False and [x["n"] for x in rec0["saved"]["picks"]] == CLAUDE, rec0)
     case("the state answers, with Claude's order from kit.json", st and st.get("ok") and [x["n"] for x in st["claude"]] == CLAUDE, st and st.get("claude"))
     raw = json.dumps(st)
     case("no path and no file name in the state", "/private" not in raw and "beach-0" not in raw and ".jpg" not in raw.lower(), raw[:200])
@@ -542,22 +554,22 @@ def check_server(s):
         case("%s refuses a field it doesn't know" % p, code == 400 and j and j.get("ok") is False, (code, j))
         case("%s refuses another Origin" % p, s.http("POST", p, {"kit": KIT}, headers={"Origin": "http://evil.example"})[0] == 403)
         case("%s refuses a kit named by a path" % p, s.http("POST", p, {"kit": str(s.kit)})[0] == 404)
-    case("nothing was written by the refusals", s.record() is None)
+    case("nothing was written by the refusals", s.record() == rec0)
 
     # saving, and the record
     before = s.kit_hash()
     code, j, _ = s.http("POST", "/reel-save", save_body(st, {"picks": [{"n": 3, "h": "+"}, {"n": 1, "h": ""}], "mine": True}))
-    case("a good save is taken and moves the counter on", code == 200 and j == {"ok": True, "rev": 1}, (code, j))
+    case("a good save is taken and moves the counter on", code == 200 and j == {"ok": True, "rev": r0 + 1}, (code, j))
     rec1 = (s.kit / ".kit" / "reel-page.json").read_bytes()
     st = s.state()
-    case("it reads back", st["saved"]["picks"] == [{"n": 3, "h": "+"}, {"n": 1, "h": ""}] and st["saved"]["mine"] is True and st["rev"] == 1)
+    case("it reads back", st["saved"]["picks"] == [{"n": 3, "h": "+"}, {"n": 1, "h": ""}] and st["saved"]["mine"] is True and st["rev"] == r0 + 1)
     code, j, _ = s.http("POST", "/reel-save", save_body(st, {"picks": [{"n": 3, "h": "+"}, {"n": 1, "h": ""}], "mine": True}))
-    case("a save of what is stored already writes nothing", code == 200 and j["rev"] == 1 and (s.kit / ".kit" / "reel-page.json").read_bytes() == rec1)
+    case("a save of what is stored already writes nothing", code == 200 and j["rev"] == r0 + 1 and (s.kit / ".kit" / "reel-page.json").read_bytes() == rec1)
     code, j, _ = s.http("POST", "/reel-save", save_body(st, {"picks": [{"n": 1, "h": ""}], "mine": True}))
-    case("the next save is taken", code == 200 and j["rev"] == 2)
+    case("the next save is taken", code == 200 and j["rev"] == r0 + 2)
     case("the version before is kept whole beside it", (s.kit / ".kit" / "reel-page.prev.json").read_bytes() == rec1)
     code, j, _ = s.http("POST", "/reel-save", save_body(st, {"picks": [{"n": 2, "h": ""}], "mine": True}))
-    case("the same page's retry (its answer was lost) is taken", code == 200 and j["rev"] == 3, (code, j))
+    case("the same page's retry (its answer was lost) is taken", code == 200 and j["rev"] == r0 + 3, (code, j))
     code, j, _ = s.http("POST", "/reel-save", save_body(st, {"picks": [{"n": 5, "h": ""}], "mine": True}, page="otherwindow"))
     case("another window that hadn't seen the newest is told, and given it", code == 409 and j.get("why") == "newer"
          and j.get("words") == OURS_NEWER and j["state"]["saved"]["picks"] == [{"n": 2, "h": ""}], (code, j and j.get("words")))
@@ -595,6 +607,15 @@ def texts(c):
         limit: document.getElementById('limit').classList.contains('on') ? document.getElementById('limit').textContent : '',
         notice: document.getElementById('notice').textContent, num: document.querySelector('#step1 .num').textContent};
     })()""")
+
+
+def not_now(c):
+    """Her v39 (round 4): a reel just made asks "Put it on your calendar?" over the page; Not now closes it."""
+    c.wait_for("!!document.querySelector('.pdwrap') && !document.querySelector('.pdwrap').hidden", 10)
+    case("v39: a reel just made asks which day to put it on the calendar, and Not now is there",
+         c.js("document.getElementById('pdH').textContent") == "Put it on your calendar?" and c.js("document.getElementById('pdNo').textContent") == "Not now")
+    c.click("#pdNo")
+    c.wait_for("document.querySelector('.pdwrap').hidden", 5)
 
 
 def on_disk(s, want, seconds=6):
@@ -644,7 +665,7 @@ def check_page(c, s):
     t = texts(c)
     case("Let the Assistant choose with no pick: the same line again, nothing else changes", t["claude_html"] == HERS["not_picked"] and t["mine_on"], t)
 
-    # Claude picks; on their own (empty) order the page doesn't follow, but the words change
+    # Claude picks: her v39 (round 29) puts the reel on Let the Assistant choose, by itself, on the open page too
     code, out = s.cmd("kit.py", "picks", str(s.kit), "--reel", ",".join(map(str, CLAUDE)))
     try:
         c.wait_for("document.getElementById('claudeWords').textContent === %s" % json.dumps(HERS["claude_words"]), 8)
@@ -652,7 +673,8 @@ def check_page(c, s):
     except Exception:  # noqa: BLE001
         ok = False
     case("a pick arriving from the chat changes the words within the page's look (4 s)", ok, texts(c)["claude_words"])
-    case("on their own order, the pick from the chat doesn't replace it", c.js(ORDER) == [])
+    c.wait_for("document.getElementById('useClaude').classList.contains('on')", 8)
+    case("v39: the pick from the chat shows by itself, on Let the Assistant choose", c.js(ORDER) == CLAUDE, c.js(ORDER))
     c.click("#useClaude")
     c.wait_for(READY, 10)
     case("Let the Assistant choose shows the assistant's order", c.js(ORDER) == CLAUDE, c.js(ORDER))
@@ -772,12 +794,15 @@ def check_page(c, s):
     except Exception:  # noqa: BLE001
         ok = False
     case("a fresh pick from the chat shows by itself within the page's look (4 s)", ok, c.js(ORDER))
-    case("its marks come with it, and the Quicker they set themselves is carried over (hers)", c.js(MARKS) == ["-", "", "+"], c.js(MARKS))
+    case("its marks come with it (v39: a pick of other photos is the Assistant's whole)", c.js(MARKS) == ["", "", "+"], c.js(MARKS))
     c.click("#useMine")
     case("their own order is still theirs", c.js(ORDER) == mine_order)
     s.cmd("kit.py", "picks", str(s.kit), "--reel", "8,9")
-    time.sleep(5.5)
-    case("on their own order, a fresh pick doesn't replace it", c.js(ORDER) == mine_order, c.js(ORDER))
+    c.wait_for("JSON.stringify(%s) === '[8,9]'" % ORDER, 8)
+    t = texts(c)
+    case("v39: on their own order, a fresh pick shows, on Let the Assistant choose", t["claude_on"] and not t["mine_on"], t)
+    c.click("#useMine")
+    case("... and their own order is never lost: I'll drag them in myself brings it back as they left it", c.js(ORDER) == mine_order, c.js(ORDER))
     c.click("#useClaude")
     case("and Let the Assistant choose shows the fresh one", c.js(ORDER) == [8, 9], c.js(ORDER))
     s.cmd("kit.py", "picks", str(s.kit), "--reel", ",".join(map(str, CLAUDE)))
@@ -803,8 +828,8 @@ def check_page(c, s):
     case("the pick that was replaced is kept in the kit's record (reel_earlier), as one line", kept and kept[-1] == ",".join(map(str, CLAUDE)), kept)
     case("fresh marks on an order they never touched show on the open page by themselves", marks_are(full) and c.js(ORDER) == CLAUDE, c.js(MARKS))
     code, out = s.cmd("reel_page.py", "show", str(s.kit))
-    case("... and Make my reel would use them, though the page saved nothing (what is saved is still the earlier pick)",
-         "The order Make my reel uses: " + full_text in out and ((s.record() or {}).get("saved") or {}).get("picks") == picks(CLAUDE), out[-600:])
+    case("... and Make my reel would use them (v39: the pick is what is saved)",
+         "The order Make my reel uses: " + full_text in out and ((s.record() or {}).get("saved") or {}).get("picks") == picks(CLAUDE, full), out[-600:])
     c.reload()
     c.wait_for(READY, 15)
     case("... and after a reload the page shows the fresh marks, not the saved earlier pick", c.js(MARKS) == full and c.js(ORDER) == CLAUDE, c.js(MARKS))
@@ -1281,8 +1306,8 @@ def check_make_server(s):
     _, job = make_job(s, KIT, picks(list(range(1, 31))), sid, "beat")
     # v37 (her section 10): a song too short for every photo plays anyway, the photos that don't fit left out and said
     case("v37: too many photos for a short song: the reel is made (a test), the photos that fit kept, and the job says which were left out",
-         job and job["state"] == "done" and job["short_song"] is False and job["words"][0].startswith("Plan: 15 photos, 10.0 seconds")
-         and "I left out your last 15 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all." in job["words"], job)
+         job and job["state"] == "done" and job["short_song"] is False and job["words"][0].startswith("Plan: 16 photos, 10.0 seconds")
+         and "I left out your last 14 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all." in job["words"], job)
     plan_file = s.kit / ".kit" / "reels" / "reel.json"
     _, job = make_job(s, KIT, picks([2, 5, 8, 11, 14, 17]), bid, "beat", stamp=None)
     long_from = json.loads(plan_file.read_text())["facts"]["song_from"]
@@ -1544,6 +1569,7 @@ def check_page_steps(c, s):
          and c.js("document.getElementById('resultBack').textContent") in ("Back to the post kit", "Back to home"), t["result_html"][-400:])
     case("her Plan line shown, no beats line after a real make", any(HER_PLAN.match(html.unescape(x)) for x in re.findall(r"<p>(.*?)</p>", t["result_html"]))
          and "Beats per piece" not in t["result_html"])
+    not_now(c)
     c.click("#capcut")
     try:
         c.wait_for("document.getElementById('went').textContent === %s" % json.dumps(OPEN_WORDS), 8)
@@ -1561,7 +1587,8 @@ def check_page_steps(c, s):
     # v37 (her section 10): the reel is made with the photos that fit, and the box says which were left out
     case("v37: too many photos for the song: the reel is made, her heading, and the \"I left out\" line under the Plan line",
          t["result"] == "result on" and t["result_html"].startswith("<h3>It's in CapCut: ")
-         and '<p class="leftout">I left out your last 15 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all.</p>' in t["result_html"], t["result_html"])
+         and '<p class="leftout">I left out your last 14 photos: your song is 10.0 seconds. A longer song, or fewer photos, fits them all.</p>' in t["result_html"], t["result_html"])
+    not_now(c)
     c.click("#vibes .opt[data-vibe='calm']")
     case("changing something leaves a made reel's box as it is (hers clears only an old problem)", page_texts3(c)["result"] == "result on")
 

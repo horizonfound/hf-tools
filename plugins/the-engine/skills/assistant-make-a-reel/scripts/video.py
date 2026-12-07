@@ -132,6 +132,7 @@ WORDS_LINE = 1.25                          # hers: a line is 1.25 times the size
 WORDS_FONTS = {"avenir": "AvenirNext-Bold", "helvetica": "Helvetica-Bold", "georgia": "Georgia-Bold"}   # hers, by face
 WORDS_STYLES = {"white": ((1, 1, 1), None), "black": ((0.08, 0.08, 0.08), None),            # text, box (none)
                 "whitebox": ((1, 1, 1), (0, 0, 0)), "blackbox": ((0.08, 0.08, 0.08), (1, 1, 1))}
+PHOTO_BATCH = 8                            # ours (v39 fix): photos drawn in one go by render_reel
 SONG_FADE = 0.5                            # hers: the song fades out over the last half second
 RENDER_LIMIT = 900                         # seconds a render may take (hers: ffmpeg's 900 s timeout)
 TURN_WAIT = 900                            # seconds a video program waits for its turn before saying it's busy
@@ -600,6 +601,7 @@ def fresh_folder(parent, name):
 VIDEO_JS = r"""
 ObjC.import('AVFoundation'); ObjC.import('CoreMedia'); ObjC.import('CoreGraphics'); ObjC.import('ImageIO');
 ObjC.import('Foundation'); ObjC.import('unistd'); ObjC.import('QuartzCore'); ObjC.import('CoreText'); ObjC.import('AppKit');
+ObjC.import('CoreVideo');
 // The Assistant's video helper (video.py). Every command only READS the video, and never writes over a file.
 function C(n) { return $.NSClassFromString(n); }
 function spin(flag, ms) { var t0 = Date.now(); while (!flag() && Date.now() - t0 < ms) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02)); }
@@ -826,6 +828,54 @@ function render(planPath, out) {
   return {length: Math.round(total * 1000) / 1000, clips: clips.length, lines: lines, stretched: stretched, took: (Date.now() - t0) / 1000};
 }
 
+// photos <plan.json> <out>: ours (v39 fix): a short movie of photos for render() to cut from (a timing test version has
+// photos as well as clips, and nothing else on a Mac turns a photo into video). The plan: {w, h, photos: [{path, frames,
+// fill, x, y, zoom}...]}, each photo one picture from its first frame until the next photo's, upright, filling the
+// screen where the page puts it (x and y as the page's object-position, zoom on top), or whole on black (fill false).
+function photos(planPath, out) {
+  if (there(out)) return {error: 'already there'};
+  var plan = JSON.parse($.NSString.stringWithContentsOfFileEncodingError($(planPath), 4, null).js);
+  var W = plan.w, H = plan.h, FPS = plan.fps || 30, e = Ref(), f = 0, t0;
+  var wr = C('AVAssetWriter').alloc.initWithURLFileTypeError($.NSURL.fileURLWithPath(out), $('public.mpeg-4'), e);
+  var inp = C('AVAssetWriterInput').assetWriterInputWithMediaTypeOutputSettings($('vide'), $({AVVideoCodecKey: 'avc1',
+    AVVideoWidthKey: W, AVVideoHeightKey: H, AVVideoCompressionPropertiesKey: {AverageBitRate: 24000000, MaxKeyFrameInterval: 1}}));
+  inp.mediaTimeScale = 600;
+  var ad = C('AVAssetWriterInputPixelBufferAdaptor').assetWriterInputPixelBufferAdaptorWithAssetWriterInputSourcePixelBufferAttributes(inp,
+    $({PixelFormatType: 1111970369, Width: W, Height: H}));
+  wr.addInput(inp);
+  if (!wr.startWriting) return {error: 'the photos could not be made into a video: ' + wr.error.localizedDescription.js};
+  wr.startSessionAtSourceTime($.kCMTimeZero);
+  for (var i = 0; i < plan.photos.length; i++) {
+    if (orphaned()) { wr.cancelWriting; return {error: 'stopped: the program that asked for it is gone'}; }
+    var ph = plan.photos[i], src = $.CGImageSourceCreateWithURL($.NSURL.fileURLWithPath(ph.path), null);
+    var img = $.CGImageSourceCreateThumbnailAtIndex(src, 0, $({kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3200}));
+    var iw = Number($.CGImageGetWidth(img)), ih = Number($.CGImageGetHeight(img));
+    if (!(iw > 0 && ih > 0)) { wr.cancelWriting; return {error: 'photo ' + (i + 1) + ' could not be read'}; }
+    var pb = Ref(), rc = Number($.CVPixelBufferPoolCreatePixelBuffer(null, ad.pixelBufferPool, pb));
+    if (rc) { wr.cancelWriting; return {error: 'no room for photo ' + (i + 1) + ' (' + rc + ')'}; }
+    $.CVPixelBufferLockBaseAddress(pb[0], 0);
+    var ctx = $.CGBitmapContextCreate($.CVPixelBufferGetBaseAddress(pb[0]), W, H, 8, $.CVPixelBufferGetBytesPerRow(pb[0]),
+      $.CGColorSpaceCreateWithName($('kCGColorSpaceSRGB')), 2 | 8192);
+    $.CGContextSetRGBFillColor(ctx, 0, 0, 0, 1); $.CGContextFillRect(ctx, $.CGRectMake(0, 0, W, H));
+    var k = (ph.fill === false ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih)) * (ph.zoom || 1);
+    var px = ph.x == null ? 0.5 : ph.x, py = ph.y == null ? 0.5 : ph.y, dw = iw * k, dh = ih * k;
+    $.CGContextDrawImage(ctx, $.CGRectMake((W - dw) * px, (H - dh) * (1 - py), dw, dh), img);     // up is up here: y counts from the bottom
+    $.CVPixelBufferUnlockBaseAddress(pb[0], 0);
+    t0 = Date.now();
+    while (!inp.isReadyForMoreMediaData && Date.now() - t0 < 10000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
+    var ok = ad.appendPixelBufferWithPresentationTime(pb[0], $.CMTimeMake(f, FPS));
+    $.CGContextRelease(ctx); $.CGImageRelease(img);
+    if (!ok) return {error: 'photo ' + (i + 1) + ' could not be added: ' + (wr.error.isNil() ? '' : wr.error.localizedDescription.js)};
+    f += ph.frames;
+  }
+  inp.markAsFinished; wr.endSessionAtSourceTime($.CMTimeMake(f, FPS));
+  var done = false; wr.finishWritingWithCompletionHandler(function () { done = true; });
+  spin(function () { return done; }, 60000);
+  if (Number(wr.status) !== 2) return {error: 'the photos could not be made into a video' + (wr.error.isNil() ? '' : ': ' + wr.error.localizedDescription.js)};
+  return {photos: plan.photos.length, frames: f};
+}
+
 function run(argv) {
   try {
     var c = argv[0], r;
@@ -834,6 +884,7 @@ function run(argv) {
     else if (c === 'copy') r = copy(argv[1], argv[2], parseInt(argv[3]), argv[4]);
     else if (c === 'pcm') r = pcm(argv[1], argv[2], parseInt(argv[3]));
     else if (c === 'render') r = render(argv[1], argv[2]);
+    else if (c === 'photos') r = photos(argv[1], argv[2]);
     else r = {error: 'no such command'};
     return JSON.stringify(r);
   } catch (e) { return JSON.stringify({error: String((e && e.message) || e)}); }
@@ -1178,6 +1229,55 @@ def render_broll(clips, out, song=None, song_from=0.0, words=None, timeout=None,
             _remove_ours(part)
         return {"ok": True, "placed": bool(placed), "seconds": round(f["length"], 3), "w": f["w"], "h": f["h"],
                 "clips": r.get("clips"), "lines": r.get("lines") or [], "stretched": r.get("stretched", 0), "took": r.get("took")}
+
+
+def render_reel(pieces, out, song=None, song_from=0.0, timeout=None, wait=TURN_WAIT, work=None):
+    """ours (v39 fix): a whole reel as a video, photos and clips, with nothing installed (timing_fix.py's test versions).
+    `pieces` in play order: {"kind": "clip", path, src, dur} or {"kind": "photo", path, dur, fill, x, y, zoom}. The photos
+    are first drawn into a few small movies in `work` (PHOTO_BATCH at a time, so a reel of forty large photos stays small
+    in memory), which are taken away afterwards; the rest is render_broll's, with its rules and its answer."""
+    out = Path(out)
+    if not avfoundation_here():
+        return {"ok": False, "state": "pc", "words": this_computer.NO_VIDEO_PC}
+    work = Path(work or out.parent)
+    work.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    timeout = RENDER_LIMIT if timeout is None else timeout
+    end = time.time() + timeout
+    made, clips, shots = [], [], []
+    for p in pieces:
+        one = {"dur": p["dur"]}
+        if p["kind"] == "clip":
+            one.update(path=p["path"], src=p.get("src") or 0)
+        else:
+            shots.append((one, {"path": str(p["path"]), "frames": max(1, int(round(float(p["dur"]) * REEL_FPS))), "fill": p.get("fill", True),
+                                "x": p.get("x"), "y": p.get("y"), "zoom": p.get("zoom")}))
+        clips.append(one)
+    with turn(wait) as ok:
+        if not ok:
+            return {"ok": False, "state": "busy", "words": BUSY}
+        if holding_turn():                      # a run that was stopped left these: ours by their hidden name only
+            for left in work.glob(".photos-*.part-*"):
+                _remove_ours(left)
+        try:
+            for b in range(0, len(shots), PHOTO_BATCH):
+                part = work / f".photos-{b // PHOTO_BATCH}.part-{os.getpid()}-{_RUN}.mp4"
+                plan = part.with_name(part.name + ".json")
+                made += [part, plan]
+                lot = shots[b:b + PHOTO_BATCH]
+                plan.write_text(json.dumps({"w": REEL_W, "h": REEL_H, "fps": REEL_FPS, "photos": [x for _, x in lot]}, ensure_ascii=False), encoding="utf-8")
+                fds = (_HELD.f.fileno(),) if getattr(_HELD, "f", None) is not None else ()
+                r = _av_now(["photos", str(plan), str(part)], max(1.0, end - time.time()), fds)
+                if "error" in r or not part.is_file():
+                    return {"ok": False, "state": "failed", "detail": r.get("error", ""), "words": "I couldn't make the video."}
+                at = 0
+                for one, x in lot:
+                    one.update(path=str(part), src=at / REEL_FPS)
+                    at += x["frames"]
+            return render_broll(clips, out, song, song_from, None, timeout=max(1.0, end - time.time()), wait=wait, work=work)
+        finally:
+            for m in made:
+                _remove_ours(m)
 
 
 # ---------------------------------------------------------------- how loud, every half second (hers)

@@ -190,10 +190,10 @@ try:
     check("state: her keys, and ours beside them",
           {"ok", "folder", "videos", "working", "rec", "pieces", "zooms", "shots", "captions"} <= set(st)
           and {"rev", "stamp", "short", "coming", "video_state"} <= set(st), sorted(st))
-    check("state: rec holds what her page reads (made, v27: whether this reel was made, never which project), and of ours only cut_by "
+    check("state: rec holds what her page reads (made, v27: whether this reel was made, never which project), and of ours only cut_by and (v39) edges, the clip ends moved by time "
           "(v33: 'rule' while the cut is the first cut by rule; empty here, where nothing cut this script)",
           set(st["rec"]) == {"words", "sentences", "cut", "video", "status", "step", "problem", "info", "transcribed", "claude_cut",
-                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made", "cut_by"} and st["rec"]["made"] is False
+                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made", "cut_by", "edges"} and st["rec"]["made"] is False
           and st["rec"]["cut_by"] == "" and st["tight"] is False and set(st["circle"]) == {"x", "y", "s"}
           and set(st["rec"]["words"][0]) == {"w", "start", "end"} and st["rec"]["info"] == {"dur": 3.0}, sorted(st["rec"]))
     check("state: videos are {key, name}; the record's video is its name; it is the one the script was made from",
@@ -1206,7 +1206,11 @@ try:
         hr = re.search(r'^RULES = """(.*?)"""', her, re.S | re.M)
         hp = re.search(r'^PHOTO_RULES = """(.*?)"""', her, re.S | re.M)
         check("RULES is hers, character for character", bool(hr) and hr.group(1) == eng.RULES)
-        check("PHOTO_RULES is hers, character for character", bool(hp) and hp.group(1) == eng.PHOTO_RULES)
+        # v39 (Dec 7): one line of hers became two (anything named that you can see gets its own photo, on its word)
+        was = '  Several photos flashing through ("ns" with 3 to 6) suit a list, a quick run of moments, or a longer stretch.\n'
+        now = ('  Anything named that you can see (toes, hands, paper boats) gets its own short stretch and one photo, starting on\n'
+               '  its word. Flash several ("ns", 3\u20136) only where nothing is named. Hold the last photo a moment.\n')
+        check("PHOTO_RULES is hers, character for character (v24's, with v39's line)", bool(hp) and was in hp.group(1) and hp.group(1).replace(was, now) == eng.PHOTO_RULES)
         for line in (TR.NO_SCRIPT_SHOW, TR.NO_SCRIPT, TR.THEIR_CUTS, TR.THEIR_PHOTOS, TR.PHOTOS_PLACED,
                      "Already cut (theirs or yours): ", " isn't a range of word numbers (0 to ", " isn't a range of word numbers that follows the one before it",
                      ": each stretch needs photo numbers and a spot (pip, full, center, corner)", " cuts. The reel is now ",

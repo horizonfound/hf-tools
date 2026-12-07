@@ -227,8 +227,8 @@ def run_list():
             break
     else:
         case("an ask that is not one of hers (another op, an id with a new reel, a name that is not text...) is refused and changes nothing", True)
-    case("a name is one line of plain text, 40 letters at the most (her box's length)",
-         reels.clean_name("  Kitchen\n &\tcup​cakes  ") == "Kitchen & cup cakes" and len(reels.clean_name("x" * 90)) == 40 and reels.clean_name(None) == "")
+    case("a name is one line of plain text, 60 letters at the most (v39: her box's length)",
+         reels.clean_name("  Kitchen\n &\tcup​cakes  ") == "Kitchen & cup cakes" and len(reels.clean_name("x" * 90)) == 60 and reels.clean_name(None) == "")
     case("the same name again changes nothing", reels.rename(rec, "v1", "Reel 1", "Reel 1") is False)
     case("the chat finds a reel by its whole name, a part that fits one, or its id",
          [reels.find(rec, w, "Reel 1")[0] for w in ("reel 4", "REEL 1", "3", "v3")] == ["v3", "v1", "v2", "v3"], reels.listed(rec, "Reel 1"))
@@ -438,7 +438,7 @@ def run_reel(s):
     st2 = reel_state(s, KIT)
     code, out = run(s, "reel_page.py", "show", KIT, "--reel", "Reel 1")
     case("reel_page.py show --reel reads another reel without opening it",
-         code == 0 and "What follows is \"Reel 1\"" in out and "Claude's order: 1,2,3+" in out and "The order Make my reel uses: 1,2+,3-" in out
+         code == 0 and "What follows is \"Reel 1\"" in out and "Claude's order: 1,2,3+" in out and "The order Make my reel uses: 1,2,3+" in out    # v39 (round 29): a pick puts that reel on the Assistant's order
          and reel_state(s, KIT)["current"] == "v2" and reel_state(s, KIT)["rev"] == st2["rev"], out)
     code, out = run(s, "reel_page.py", "show", KIT)
     case("...and with no --reel shows the one being worked on, saying which", code == 0 and "What follows is \"Reel 2\"" in out and "Claude's order: 6,5" in out, out)
@@ -465,8 +465,9 @@ def run_reel(s):
     # ---- switch, rename, twice
     code, j = ver(s, KIT, op="switch", id="v1")
     st = reel_state(s, KIT)
-    case("opening Reel 1 again shows it exactly as it was left: the order with Longer and Quicker, the vibe, the notes",
-         code == 200 and j["current"] == "v1" and st["saved"]["picks"] == picks("1", "2+", "3-") and st["saved"]["vibe"] == "calm" and st["saved"]["ask"] == "the laughing ones"
+    case("opening Reel 1 again shows it as it was left: the Assistant's pick (v39, round 29), their own order with Longer and Quicker kept behind it, the vibe, the notes",
+         code == 200 and j["current"] == "v1" and st["saved"]["picks"] == picks("1", "2", "3+") and st["saved"]["mine"] is False
+         and st["saved"]["mine_picks"] == picks("1", "2+", "3-") and st["saved"]["vibe"] == "calm" and st["saved"]["ask"] == "the laughing ones"
          and st["claude"] == picks("1", "2", "3+"), (j, st["saved"]))
     b3 = reel_bytes(s, KIT)
     code, j = ver(s, KIT, op="switch", id="v1")
@@ -519,7 +520,8 @@ def run_reel(s):
     rec = reel_rec(s, KIT)
     flip = lambda lst: [{"n": n + 1 - x["n"], "h": x["h"]} for x in lst]      # noqa: E731
     case("the numbered list re-made: the open reel's pick and the put-away reels' orders all find the same photos again",
-         st["claude"] == flip(picks("6", "5")) and rec["versions"][0]["data"]["saved"]["picks"] == flip(picks("1", "2+", "3-"))
+         st["claude"] == flip(picks("6", "5")) and rec["versions"][0]["data"]["saved"]["picks"] == flip(picks("1", "2", "3+"))
+         and rec["versions"][0]["data"]["saved"]["mine_picks"] == flip(picks("1", "2+", "3-"))
          and rec["claude_earlier"] == ["%d,%d+,%d-" % (n - 3, n - 2, n - 1)], (st["claude"], rec["versions"][0]["data"]["saved"]["picks"], rec.get("claude_earlier")))
 
 
@@ -764,7 +766,7 @@ def run_reel_page(c, s):
                "save: document.getElementById('verSave').textContent, cancel: document.getElementById('verCancel').textContent}; })()")
     case("the reel page has her bar under the title: Your reels, a drop-down, + Start a new reel, Rename",
          bar == {"inHead": True, "afterLede": "lede", "label": "Your reels", "forSel": "verSel", "aria": "Which reel you're working on", "newB": "+ Start a new reel",
-                 "ren": "Rename", "boxHidden": True, "max": 40, "nameAria": "The reel's name", "save": "Save", "cancel": "Cancel"}, bar)
+                 "ren": "Rename", "boxHidden": True, "max": 60, "nameAria": "The reel's name", "save": "Save", "cancel": "Cancel"}, bar)
     case("a shoot with one reel shows it as Reel 1", names_on(c) == ["Reel 1*"], names_on(c))
     # a change, then + Start a new reel at once: the change is saved first
     c.click("#all .pick")

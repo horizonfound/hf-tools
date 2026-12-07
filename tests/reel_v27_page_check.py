@@ -236,8 +236,9 @@ def run_chooser(s):
          and hrefs.get("kBroll") == "/reel.html?kit=%s&kind=broll" % quote(kit), hrefs)
     case("Talking to camera opens the talking reel's page for the same shoot", hrefs.get("kTalk") == "/talking.html?kit=" + quote(kit), hrefs.get("kTalk"))
     case("no path in it, and the shoot's name as letters, not a tag", str(s.kit(kit)) not in pg and "/private" not in pg and "<b>&" not in title_of(pg).replace(short, "") and html.escape(short) in pg)
-    case("no script, no Your reels bar, no Make my reel on the chooser (nothing to save, nothing polled)",
-         "<script" not in pg and "id='reels'" not in pg and "id='makeBtn'" not in pg and "id='toqBar'" not in pg)
+    import ideas_page as _ip                    # her v39: every page carries the note about work under way (and nothing else of it)
+    case("no script of its own, no Your reels bar, no Make my reel on the chooser (nothing to save, nothing polled)",
+         "<script" not in pg.replace(_ip.note_tag(inline=False), "") and "id='reels'" not in pg and "id='makeBtn'" not in pg and "id='toqBar'" not in pg)
     case("the way back is the post kit page, as every page's is", "href='/content/%s/Post%%20kit.html'" % quote(kit) in pg)
     case("looking at the chooser wrote nothing", kit_bytes(s, kit) == before)
     code2, pg2 = page(s, kit, "sideways")
@@ -540,9 +541,28 @@ def run_songs_page(c, s):
 
 # ---------- 7. Add this reel to my posting queue (her v27) ----------
 
-HER_Q = {"toq_btn": "Add this reel to my posting queue", "toq_result": "Add it to my posting queue", "q_adding": "Adding it…",
-         "q_how": "How often do you want to post?", "q_how_b": " I'll give each post a date.", "q_open": "Open my posting queue",
-         "q_done": "In your posting queue ✓", "q_cant": "I couldn't add it. Try again in a moment."}
+# her v39 (one set of dates): the reel goes on the posting calendar, on the day they pick, and no rhythm is asked first
+HER_Q = {"toq_btn": "Put this reel on my calendar", "toq_result": "Put it on my calendar", "q_open": "Open my posting calendar",
+         "q_done": "On your calendar ✓", "q_in": "It's on your calendar: {label}{going}.", "q_already": "It's already on your calendar{set}."}
+HER_Q27 = {"q_adding": "Adding it…", "q_cant": "I couldn't add it. Try again in a moment."}
+
+
+def put_day(c):
+    """The "Put it on your calendar?" pop-up, pressed on the day it starts on; that day's key."""
+    c.wait_for("!!document.getElementById('pdGo') && !document.querySelector('.pdwrap').hidden", 15)
+    k = c.js("(document.querySelector('.pdbox .mc.free.on') || {dataset: {}}).dataset.k || ''")
+    c.click("#pdGo")
+    c.wait_for("document.querySelector('.pdwrap').hidden", 15)
+    return k
+
+
+def on_calendar(s, kit):
+    """Which of the shoot's reels are on the calendar, and their days."""
+    f = s.studio / "calendar.json"
+    posts = json.loads(f.read_text(encoding="utf-8"))["posts"] if f.exists() else []
+    return {p.get("reel"): p.get("date") for p in posts if Path(str(p.get("kit"))).name == kit and p.get("reel")}
+
+
 RHYTHMS = ("Every day", "Every other day", "3 a week", "Twice a week", "Once a week")
 
 
@@ -560,23 +580,19 @@ def run_queue(s):
     hers = her_v27()
     if hers is not None:
         text = html.unescape(hers).replace("\\'", "'")
-        case("her words for the queue button, both ways: the two buttons, Adding it…, the rhythm question, Open my posting queue, the done button, her sorry line",
-             all(v in text for v in HER_Q.values()) and all(rp.WORDS[k] == v for k, v in HER_Q.items())
-             and "It's in your posting queue: " in text and ", going out " in text and ". Write its caption in your post kit whenever you're ready." in text
-             and "It's already in your posting queue" in text and ", set for " in text
-             and rp.WORDS["q_in"] == "It's in your posting queue: {label}{going}." and   # v36 section 4: no caption sentence
-             rp.WORDS["q_going"] == ", going out {day}"
-             and rp.WORDS["q_already"] == "It's already in your posting queue{set}." and rp.WORDS["q_set"] == ", set for {day}")
+        case("her words for the button, v39's: the calendar, and her v27 lines that stay (Adding it…, her sorry line)",
+             all(rp.WORDS[k] == v for k, v in HER_Q.items()) and all(v in text and rp.WORDS[k] == v for k, v in HER_Q27.items())
+             and ", going out " in text and rp.WORDS["q_going"] == ", going out {day}" and rp.WORDS["q_set"] == ", set for {day}")
         case("her five chips are the words page's (one copy), and hers", tuple(rp._rhythms()) == RHYTHMS and all("'%s'" % r in hers for r in RHYTHMS))
         case("her bar under Your reels and the button in the box after a make, as her page has them",
              '<div class="toq" id="toqBar" hidden><button class="btn" id="toQueue2">Add this reel to my posting queue</button>' in hers
              and '<button class="btn" id="toQueue">Add it to my posting queue</button>' in hers
-             and "<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>Add this reel to my posting queue</button>" in rp.page_html(KIT, "x", True, "photos"))
+             and "<div class='toq' id='toqBar' hidden><button class='btn' id='toQueue2' type='button'>Put this reel on my calendar</button>" in rp.page_html(KIT, "x", True, "photos"))
     kit = "2026-10-08 Queue"
     s.make_kit(kit, photos=6)
     st = reel_state(s, kit)
-    case("the state carries each reel's place in the posting queue and whether it is made: nothing made, no rhythm set",
-         st["made"] == {"v1": False} and st["queue"] == {"interval": False, "reels": {"v1": {"status": "", "date": ""}}, "url": "/posting.html"}, (st.get("made"), st.get("queue")))
+    case("the state carries each reel's place on the calendar and whether it is made: nothing made, no rhythm to ask for (v39)",
+         st["made"] == {"v1": False} and st["queue"] == {"interval": True, "reels": {"v1": {"status": "", "date": ""}}, "url": "/calendar"}, (st.get("made"), st.get("queue")))
     code, j, _, _ = s.http("POST", "/words-queue", {"kit": kit, "piece": "reel", "reel": "v1"})
     case("a reel that isn't made can't be added (the words page's own rule)", code == 409 and not j.get("ok"), (code, j))
     mark_made(s, kit, "v1", "Queue reel")
@@ -621,21 +637,16 @@ def run_queue_page(c, s):
     case("once the reel is made it shows: her button, under Your reels", c.text("#toQueue2") == HER_Q["toq_btn"]
          and c.js("document.getElementById('toqBar').previousElementSibling.id") == "reels")
     c.click("#toQueue2")
-    c.wait_for("document.querySelectorAll('#qAsk2 [data-iv]').length === 5", 10)
-    case("no rhythm set yet: the page asks once, in her words, with her five chips", c.js("document.querySelector('#qAsk2 b').textContent") == HER_Q["q_how"]
-         and c.js("document.querySelector('#qAsk2 p').textContent") == HER_Q["q_how"] + HER_Q["q_how_b"]
-         and c.js("Array.from(document.querySelectorAll('#qAsk2 [data-iv]')).map(function(b){ return b.textContent; })") == list(RHYTHMS))
-    c.click("#qAsk2 [data-iv='3 a week']")
+    day = put_day(c)
     c.wait_for("document.getElementById('toQueue2').textContent === %s" % json.dumps(HER_Q["q_done"]), 15)
     went = c.text("#went2")
-    piece = pq.kit_reel_pieces(pq.load(), s.kit(kit)).get("v1") or {}
-    case("a chip pressed: the rhythm is set and the reel goes straight in, once: her line with the shoot's reel and its day, and Open my posting queue",
-         went.startswith("It's in your posting queue: Queue on the page reel, going out ") and went.endswith(". Open my posting queue") and "caption" not in went   # v36 section 4: q_in has no caption sentence
-         and piece.get("status") == "green" and bool(piece.get("date")) and c.js("document.querySelector('#went2 a').getAttribute('href')") == "/posting.html", (went, piece.get("status")))
-    case("...asked once and added once (one piece, no second ask)", c.js("document.querySelectorAll('#qAsk2 [data-iv]').length") == 0 and len(pq.kit_reel_pieces(pq.load(), s.kit(kit))) == 1)
+    case("the pop-up asks which day, and the reel goes on the calendar that day: her line with the shoot's reel and its day, and Open my posting calendar",
+         went.startswith("It's on your calendar: Queue on the page reel, going out ") and went.endswith(". Open my posting calendar") and "caption" not in went
+         and bool(day) and on_calendar(s, kit) == {"v1": day} and c.js("document.querySelector('#went2 a').getAttribute('href')") == "/calendar", (went, day, on_calendar(s, kit)))
+    case("...no rhythm asked (v39)", c.count("#qAsk2 [data-iv]") == 0)
     c.click("#toQueue2")
     c.wait_for("document.getElementById('went2').textContent.indexOf('already') > 0", 10)
-    case("a second press says her 'already' line, with its day, and writes nothing", c.text("#went2").startswith("It's already in your posting queue, set for ") and len(pq.kit_reel_pieces(pq.load(), s.kit(kit))) == 1)
+    case("a second press says her 'already' line, with its day, and puts nothing on again", c.text("#went2").startswith("It's already on your calendar, set for ") and on_calendar(s, kit) == {"v1": day}, c.text("#went2"))
     # a second reel: the label names the reel, and it is its own piece
     c.click("#verNew")
     c.wait_for("window.Reel && window.Reel.state() && window.Reel.state().current === 'v2'", 20)
@@ -644,9 +655,11 @@ def run_queue_page(c, s):
     c.js("window.Reel.followNow()")
     c.wait_for("!document.getElementById('toqBar').hidden", 10)
     c.click("#toQueue2")
+    put_day(c)
     c.wait_for("document.getElementById('toQueue2').textContent === %s" % json.dumps(HER_Q["q_done"]), 15)
-    case("with several reels her line names the reel: '<shoot> · Reel 2', and it is a second piece in the queue",
-         c.text("#went2").startswith("It's in your posting queue: Queue on the page · Reel 2, going out ") and set(pq.kit_reel_pieces(pq.load(), s.kit(kit))) == {"v1", "v2"}, c.text("#went2"))
+    cal = on_calendar(s, kit)
+    case("with several reels her line names the reel: '<shoot> · Reel 2', and it is a post of its own, on a day of its own",
+         c.text("#went2").startswith("It's on your calendar: Queue on the page · Reel 2, going out ") and set(cal) == {"v1", "v2"} and cal["v1"] != cal["v2"], (c.text("#went2"), cal))
     # the button in the box after a make: the page follows a job at work (reloaded while one runs, as
     # reel_page_check does it) and draws her box when it is done, with Add it to my posting queue beside Open CapCut
     import fcntl
@@ -665,12 +678,17 @@ def run_queue_page(c, s):
         fcntl.flock(held, fcntl.LOCK_UN)
         held.close()
     c.wait_for("!!document.getElementById('toQueue')", 15)
-    case("the box after a make: her Add it to my posting queue beside Open CapCut, and the bar under Your reels shows too",
+    c.wait_for("!!document.querySelector('.pdwrap') && !document.querySelector('.pdwrap').hidden", 15)
+    case("v39: a reel just made asks by itself, her line over it", c.text(".pdok") == "✓ Your reel is made", c.text(".pdbox"))
+    c.click("#pdNo")
+    case("...and Not now puts nothing on the calendar", set(on_calendar(s, kit)) == {"v1", "v2"}, on_calendar(s, kit))
+    case("the box after a make: her Put it on my calendar beside Open CapCut, and the bar under Your reels shows too",
          c.text("#toQueue") == HER_Q["toq_result"] and c.text("#capcut") == "Open CapCut" and not c.js("document.getElementById('toqBar').hidden"))
     c.click("#toQueue")
+    put_day(c)
     c.wait_for("document.getElementById('toQueue').textContent === %s" % json.dumps(HER_Q["q_done"]), 15)
-    case("pressed there, the reel goes in, her line under the box, three pieces now",
-         c.text("#went").startswith("It's in your posting queue: Queue on the page · Reel 3, going out ") and set(pq.kit_reel_pieces(pq.load(), s.kit(kit))) == {"v1", "v2", "v3"}, c.text("#went"))
+    case("pressed there, the reel goes on, her line under the box, three posts now",
+         c.text("#went").startswith("It's on your calendar: Queue on the page · Reel 3, going out ") and set(on_calendar(s, kit)) == {"v1", "v2", "v3"}, c.text("#went"))
     case("no fault on the page", not c.page_errors(), c.page_errors()[:3])
 
 
@@ -782,8 +800,8 @@ def run_page(c, s):
     case("...and on a phone the order does not stick (it would cover the page): ours, and nothing scrolls sideways", ph[0] == "static" and ph[1] <= ph[2], ph)
     c.open(s.url("/reel.html" + s.q(kit) + "&kind=bts"))
     c.wait_for("window.Reel && window.Reel.state()", 20)
-    wide = c.js("[document.documentElement.scrollWidth, window.innerWidth, Array.from(document.querySelectorAll('body *')).filter(function(x){ return x.getBoundingClientRect().right > window.innerWidth + 1; }).slice(0, 6).map(function(x){ return x.tagName + '#' + x.id + '.' + x.className; })]")
-    case("a behind-the-scenes page at a phone's width: the two pills in the bar wrap, nothing sticks out", wide[0] <= wide[1] and not wide[2], wide)
+    wide = c.js("[document.documentElement.scrollWidth, window.innerWidth, Array.from(document.querySelectorAll('body *')).filter(function(x){ return !x.closest('.nv') && x.getBoundingClientRect().right > window.innerWidth + 1; }).slice(0, 6).map(function(x){ return x.tagName + '#' + x.id + '.' + x.className; })]")
+    case("a behind-the-scenes page at a phone's width: the two pills in the bar wrap, nothing sticks out (her v39 bar's links slide inside their own row)", wide[0] <= wide[1] and not wide[2], wide)
     c.desktop()
 
 

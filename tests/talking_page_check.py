@@ -149,7 +149,20 @@ HER_CRUMBS = re.compile(r'<script src="crumbs.js"></script><script>[^<]*</script
 # shoot with no Footage video, and the videos-only ones, are held in tests/one_video_fixes_check.py.
 PLACE_BOTH = "Place the photos and videos in my talking reel for "
 
+# her v39 (the fine-tune mock-up, Dec 3): a clip's end goes by time, and these are her words for it
+V39_WORDS = {
+    "tl_hint": "Drag to scrub · drag a clip's end to fine-tune the cut, a split second at a time, and everything after it moves along · a photo's ends only move the photo · spacebar plays",
+    "tl_hint_words": "Drag a clip's end to fine-tune the cut (sound and picture together) · a photo's ends only change which words it covers · Split cuts between two words",
+    "tl_clip_title": "{words} · drag an end to fine-tune the cut (sound and picture together)",
+    "tl_more": "more of your video here · let go and everything after moves over",
+    "tl_trimmed": "trimmed · let go and everything after moves up", "tl_as_was": "as it was",
+    "edge_more": "{s} s more of your video, sound and picture", "edge_trimmed": "Trimmed {s} s, sound and picture",
+}
 HERS_NOT_OURS = {
+    # v39: her Dec 3 fine-tune (a clip's end by time) replaced these five
+    "Drag a clip's end to cut or bring back talking (sound and picture together) · a photo's ends only change which words it covers · Split cuts between two words": "v39: tl_hint_words",
+    "Drag to scrub · drag a clip's end to cut or bring back talking · a photo's ends only move the photo · spacebar plays · zoom in to see your words": "v39: tl_hint",
+    "Nothing cut there to bring back": "v39: gone with the word edges", "Brought back “": "v39: edge_more", "Cut “": "v39: edge_trimmed", "”, sound and picture": "v39: the same",
     # v37: her approved step-1 mock-up (Dec 2) gave the page a new lede; her v27 one is no longer on it
     "Record your talking-to-camera reel, as messy as you like. The Assistant cuts the video for you; then you watch it, cut or bring back words, and add your photos or videos. Then it's made in CapCut.":
         "v37: her Dec 2 mock-up's lede replaced it (talking_page.WORDS['lede'])",
@@ -507,11 +520,12 @@ def check_words(s):
     v37 = her_v37_text()                     # v37: the words she added in her own code and her step-1 mock-up count as hers
     v37_flat = " ".join(html.unescape(v37).replace("\\'", "'").split())
     for k, v in w.items():
-        if k in BUILT_FROM_PARTS or k in HER_MAKER_LINES or k in STILL_V24:
+        if k in BUILT_FROM_PARTS or k in HER_MAKER_LINES or k in STILL_V24 or k in V39_WORDS:
             continue
         for frag in fragments(v):
             if worth(frag) and frag not in whole and not (len(frag) >= 12 and frag in text) and frag not in v37_flat and json.dumps(frag)[1:-1] not in v37:
                 bad.append((k, frag))
+    case("her v39 words for a clip's end by time", {k: w.get(k) for k in V39_WORDS} == V39_WORDS, {k: w.get(k) for k in V39_WORDS if w.get(k) != V39_WORDS[k]})
     case("every line in talking_page.WORDS (%d) is in her v27 files or her v37 ones, word for word" % len(w), not bad, bad[:6])
     old = [k for k in STILL_V24 if k not in w or " ".join(w[k].split()) not in text24]
     case("the lines of ours still in her v24 wording (%d, each with the item that brings it to v27) are truly her v24 lines" % len(STILL_V24), not old, old)
@@ -1050,8 +1064,8 @@ def check_page(c, s):
     crumbs = c.js("(function(){ var n = document.querySelector('.bar nav.crumbs'); if (!n) return null;"
                   " return {shown: !!n.offsetParent, steps: Array.from(n.querySelectorAll('a, .here')).map(function(e){ return [e.tagName, e.textContent, e.getAttribute('href'), e.getAttribute('aria-current')]; }),"
                   " back: document.getElementById('back').offsetParent === null && getComputedStyle(document.getElementById('back')).display === 'none'}; })()")
-    case("the path at the top shows on the page (Home › <shoot> post kit › Reels › Talking to camera), the last step not a link, and her Back pill is hidden",
-         crumbs is not None and crumbs["shown"] and crumbs["back"] and crumbs["steps"] == [["A", "Home", "/home", None], ["A", SHORT + " post kit", "/content/" + quote(KIT, safe="") + "/Post%20kit.html", None],
+    case("v39: her one top bar shows, with the shoot's row under it; the path (Home › <shoot> post kit › Reels › Talking to camera) is still in the page, hidden under it, and her Back pill is hidden",
+         c.js("!!document.querySelector('.nv-links').offsetParent && !!document.querySelector('.nv-shoot').offsetParent") and crumbs is not None and not crumbs["shown"] and crumbs["back"] and crumbs["steps"] == [["A", "Home", "/home", None], ["A", SHORT + " post kit", "/content/" + quote(KIT, safe="") + "/Post%20kit.html", None],
                                                                                           ["A", "Reels", "/reel.html?kit=" + quote(KIT, safe=""), None], ["SPAN", "Talking to camera", None, "page"]], crumbs)
     case("the dock's room is measured into the page (the make bar never covers the last of it)",
          c.js("parseInt(getComputedStyle(document.documentElement).getPropertyValue('--dock')) === document.getElementById('dock').offsetHeight && parseInt(document.body.style.paddingBottom) === document.getElementById('dock').offsetHeight + 24"))

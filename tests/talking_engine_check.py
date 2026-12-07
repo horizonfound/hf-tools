@@ -426,7 +426,7 @@ check("reel_seconds: the reel's own length (1.375 + 0.485 = 1.86), not the video
 
 # her rules are text and start as hers do
 check("RULES and PHOTO_RULES are her two blocks", T.RULES.startswith("How to cut a talking reel (Nicole, Nov 11)") and T.RULES.count("\n") == 8
-      and T.PHOTO_RULES.startswith("How to place photos in a talking reel (Nicole, Nov 12)") and T.PHOTO_RULES.count("\n") == 7)
+      and T.PHOTO_RULES.startswith("How to place photos in a talking reel (Nicole, Nov 12)") and T.PHOTO_RULES.count("\n") == 8)     # v39: what you can see gets its own short stretch
 
 # standard library only, and it starts nothing
 src = (ROOT / "plugins" / "the-engine" / "skills" / "assistant-make-a-reel" / "scripts" / "talking.py").read_text(encoding="utf-8")

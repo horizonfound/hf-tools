@@ -810,6 +810,10 @@ def check_broll_page(c, s):
          ok and vm and re.search(r'^Saved "%s B-roll - Broll one 3\.mp4" \(\d+\.\d seconds\) in this shoot\'s Reels folder\. It\'s ready to post\. Open the folder$' % re.escape(R.short_name(KIT)), saved_line.strip())
          and (s.kit / "Reels" / vm[-1]["video"]).is_file() and len(list((s.kit / "Reels").iterdir())) == n_before + 1, (saved_line, vm[-1:]))
     still(c)
+    # her v39 (round 4): a reel just made or saved asks "Put it on your calendar?" over the page; Not now closes it
+    if wait(c, "!!document.querySelector('.pdwrap') && !document.querySelector('.pdwrap').hidden", 10):
+        c.click("#pdNo")
+        wait(c, "document.querySelector('.pdwrap').hidden", 5)
     c.click("#openReels")
     case("Open the folder: the Reels folder opened (nothing opened in a test) and our line said beside it",
          wait(c, "document.getElementById('reelsWent').textContent.indexOf(%s) === 0" % json.dumps(R.OUR_WORDS["reels_open"].rstrip(".")), 6), c.js("document.getElementById('reelsWent').textContent"))
