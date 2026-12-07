@@ -1553,7 +1553,20 @@ def handle_post(handler, path, query):
 ALL_MOST = 300          # (v36 fix round) `find --all` lists at most this many of each, newest shoots first as the page
 
 
+def ensured():
+    """ours (v39 fix): the library for a command that needs it, made when there is none yet (a first-time photographer
+    who asks for ideas before ever opening Your library). It copies nothing. A command only, never a page load."""
+    try:
+        v, made = vault.ensure()
+        if made:
+            vault.relist(v, quick=True)
+        return v
+    except (vault.Trouble, OSError):
+        return None
+
+
 def cmd_find(query, photos=True, clips=True, every=False):
+    ensured()
     d = data()
     if d.get("none"):
         say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
@@ -1700,7 +1713,7 @@ def cmd_shoots():
     looks at a picture."""
     import arrange
     import photo_words
-    v = vault.find()
+    v = ensured()
     if v is None:
         say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
         return 2

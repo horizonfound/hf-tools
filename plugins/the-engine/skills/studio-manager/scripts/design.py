@@ -3817,7 +3817,7 @@ def fill(kit, nums, did=None, replace=False, kind=STORIES, layouts=None):
                                        "Give only photos that are not in it yet, or add --replace to put your whole pick "
                                        "into the frames in order. Nothing was changed."), None
             if not targets:
-                more = "+ Add stories" if kind == STORIES else "+ Add slides, or Empty frame on a slide,"
+                more = "+ Add stories" if kind == STORIES else "+ Add slides, or Take the photo out on a frame,"
                 return "problem", (f"every frame in \"{d['name']}\" already has a photo ({len(frames)}). Add --replace to put your "
                                    f"pick in their place, or have them press {more} for more room. Nothing was changed."), None
             if len(nums) > len(targets):

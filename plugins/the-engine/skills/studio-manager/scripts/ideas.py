@@ -32,6 +32,7 @@ no captions, no hooks (Nicole: "I would rather just create the content for them"
     python3 ideas.py move <post id> --to 2026-12-09   move a post to another day (the page's drag)
     python3 ideas.py posted <post id> [--off]         the tick on a calendar post (and the posting queue's own
                                                       posted / unposted, when it is a queue post)
+    python3 ideas.py off <post id>                    take a post off the calendar (what was made stays where it is)
 
 Records (<kit> a shoot's folder in Your Content; <studio> is STUDIO_HOME, ~/.studio unless set):
   <kit>/.kit/ideas.json        {"v": 1, "ideas": [{id, kind, feel, title, why, photos, cover, cover2, film, picked,
@@ -49,6 +50,7 @@ Records (<kit> a shoot's folder in Your Content; <studio> is STUDIO_HOME, ~/.stu
                                posting calendar's own posts. A post of the posting queue (a reel or carousel that is
                                ready to post) is shown on the calendar by its own date from posting.json; moving one
                                there moves its date in the queue, so the calendar and the grid are one plan.
+                               "off": posts taken off it (ideas.py off), each as it was with off_at.
   Every record is written whole, under a lock (arrange.locked), with the version before kept.
 """
 import argparse
@@ -209,6 +211,9 @@ WORDS = {
     "added": "Added “{title}” to {day}.",
     "footage_line": "Add your behind the scenes clips and any videos from this shoot too. They become behind the scenes reels, B-roll and stories.",
     "didnt": "That didn't save. Try again in a moment.",
+    # ours (v39 fix): the posts of shoots on a drive that isn't plugged in (the calendar, Your grid, home, the chat)
+    "away": "{n} posts are from shoots on a drive that isn't plugged in. Plug it in to see them.",
+    "away_one": "1 post is from a shoot on a drive that isn't plugged in. Plug it in to see it.",
     "cal_link": "See my posting calendar →",
     # round 13 (Nicole's flow mock-up, Dec 4, word for word)
     "on_cal_drafts": "They're on your calendar as drafts. Tap any one to open it.",
@@ -1221,6 +1226,31 @@ def kit_dir_of(post):
     return arrange.kit_by_name(re.split(r"[\\/]", k.rstrip("\\/"))[-1])
 
 
+def shoots_away():
+    """ours (v39 fix) Is the drive with their post kits not plugged in right now? (An Assistant folder that was set up and
+    can't be found; a post kit they took away themselves is not this.)"""
+    try:
+        import posts as posts_mod
+        h = posts_mod.home()
+        return bool(h) and not (h / posts_mod.CONTENT_NAME).is_dir()
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def away_words(n):
+    """ours (v39 fix) The one line in place of "Nothing on your calendar yet" while their posts' drive isn't plugged in."""
+    return WORDS["away_one"] if n == 1 else WORDS["away"].format(n=n)
+
+
+def away_count():
+    """ours (v39 fix) How many of the calendar's posts can't be shown because their drive isn't plugged in. Reads only; 0 when
+    it is, or when the calendar can't be read."""
+    try:
+        return sum(1 for c in load_cal()["posts"] if c.get("kit") and kit_dir_of(c) is None) if shoots_away() else 0
+    except (Exception, SystemExit):  # noqa: BLE001
+        return 0
+
+
 def _reels_of(kit, cache):
     if kit.name not in cache:
         try:
@@ -1254,6 +1284,22 @@ def design_saved(kit, did, stories=False):
     except OSError:
         pass
     return False
+
+
+def carousel_design(kit, at=None):
+    """ours (v39 fix) The id of the design the post kit's carousel is: the one whose slides it shows now, or with `at`
+    (when a carousel post was marked posted) the one whose slides were the newest then. None: slides made another way."""
+    try:
+        import kit as kit_mod
+        rec = kit_mod.load_rec(kit)
+        if at is None:
+            return kit_mod.carousel_shown(kit, rec).get("design")
+        at = str(at) if len(str(at)) > 10 else str(at) + "T23:59:59"
+        sets = [x for x in (rec.get("laid_out") or []) if isinstance(x, dict) and isinstance(x.get("design"), str)
+                and isinstance(x.get("saved"), str) and x["saved"] <= at]
+        return max(sets, key=lambda x: x["saved"])["design"] if sets else None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def design_there(kit, did, stories=False):
@@ -1417,9 +1463,11 @@ def calendar_state(first=None, weeks=None, month=None):
             return home.who(name)
         except (Exception, SystemExit):  # noqa: BLE001
             return name
+    out_of_reach = 0              # ours (v39 fix): posts whose shoot's drive isn't plugged in
     for c in cal["posts"]:
         kit = kit_dir_of(c)
         if kit is None:
+            out_of_reach += 1
             continue
         if not c.get("idea"):
             # Dec 3: a post kit's own reel (or carousel), put on the calendar from the kit page
@@ -1517,21 +1565,33 @@ def calendar_state(first=None, weeks=None, month=None):
         p["cpiece"] = p["queue"] if (green_q or mine) else "cal:" + p["id"]
         p["rpiece"] = p["queue"] if mine else (p.pop("_via", None) or "cal:" + p["id"])
     iso = t0.isoformat()
-    ask = [{"id": p["id"], "q": f"Did you post {p['who']} {p['kindword']}?", "when": p["date"], "thumb": p["thumb"] if not p["film"] else None}
+    def question(p):
+        """ours (v39 fix) A single post is asked about by its own name: they all sit in one post kit, so "Single’s reel" was
+        the same line for every one of them."""
+        k = arrange.kit_by_name(p["kit"]) if p["kit"] else None
+        try:
+            import single_posts
+            single = k is not None and single_posts.is_standing_kit(k)
+        except (Exception, SystemExit):  # noqa: BLE001
+            single = False
+        name = (p.get("reel") and _single_name(k, "reel", p["reel"])) or p["title"].rsplit(" · ", 1)[-1]
+        return f"Did you post your “{name}”?" if single else f"Did you post {p['who']} {p['kindword']}?"
+    ask = [{"id": p["id"], "q": question(p), "when": p["date"], "thumb": p["thumb"] if not p["film"] else None}
            for p in posts if p["date"] < iso and p["stage"] != "posted"]
     ask.sort(key=lambda a: a["when"], reverse=True)
     up = [p for p in posts if p["date"] >= iso and p["stage"] != "posted" and p["group"] != "stories"]
     grid_posted = _grid_posted_ids(posts)
     fd = _feed_full()
     loose = [x for x in loose_pieces() if x["id"] not in linked_any and x["id"] not in linked]
-    return {"today": iso, "first": first.isoformat(), "days": weeks * 7, "month": view_month,
+    away = away_words(out_of_reach) if out_of_reach and shoots_away() else None     # ours (v39 fix): said, never "nothing on your calendar yet"
+    return {"today": iso, "away": away, "first": first.isoformat(), "days": weeks * 7, "month": view_month,
             "holidays": holiday_map(first, last), "posts": posts, "nudge": nudge, "colors": COLORS,
             "waiting": waiting, "handle": handle, "feed": feed, "making": making_lines,
             "ask": ask, "often": often_state(), "next": up[0]["id"] if up else None, "grid_posted": grid_posted,
             "feed_all": fd["pics"], "read_at": fd["read_at"], "profile": fd["profile"], "loose": loose,
             "notes": grid_notes(), "remind_cfg": _remind_cfg(),
             # (Dec 3: the stamp also changes when a grid photo, a reminder, the posting rhythm, their grid or its notes change)
-            "stamp": _cal_stamp(posts) + "-" + str(len(waiting)) + "-" + json.dumps(making_lines, sort_keys=True) + "-" + str(len(loose)) + "-"
+            "stamp": _cal_stamp(posts) + ("-away" if away else "") + "-" + str(len(waiting)) + "-" + json.dumps(making_lines, sort_keys=True) + "-" + str(len(loose)) + "-"
                      + hashlib.sha1(json.dumps([[p["id"], p.get("thumb"), p.get("remind_on"), p.get("remind_time")] for p in posts]
                                                + [fd["read_at"], fd["profile"], often_state()["per_week"], grid_notes()],
                                                sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]}
@@ -1900,10 +1960,8 @@ def place(kit, how, dry=False, only=None):
             else:
                 days = plan_days(others, trends, how, taken, gap=gap)
             placed = []
-            top = max([int(c["id"][1:]) for c in cal["posts"] if re.fullmatch(r"c\d+", c["id"])] or [0])
             for x in trends + sorted(others, key=lambda y: days[y["id"]]):
-                top += 1
-                c = {"id": f"c{top}", "kit": str(kit), "idea": x["id"], "date": days[x["id"]].isoformat(), "added": now(),
+                c = {"id": _new_id(cal), "kit": str(kit), "idea": x["id"], "date": days[x["id"]].isoformat(), "added": now(),
                      "how": how, "by": "page"}
                 cal["posts"].append(c)
                 placed.append((x, days[x["id"]]))
@@ -1937,8 +1995,7 @@ def add_one(kit, idea_id, day=None):
                 return c, None
             used = taken_days()
             d = day or kit_day(kit, used) or next_free_day(used, start=today() + timedelta(days=3))     # Dec 3: by the calendar's spacing
-            top = max([int(c["id"][1:]) for c in cal["posts"] if re.fullmatch(r"c\d+", c["id"])] or [0]) + 1
-            c = {"id": f"c{top}", "kit": str(kit), "idea": idea_id, "date": d.isoformat(), "added": now(), "how": "one", "by": "page"}
+            c = {"id": _new_id(cal), "kit": str(kit), "idea": idea_id, "date": d.isoformat(), "added": now(), "how": "one", "by": "page"}
             cal["posts"].append(c)
             x["picked"] = True
             save_cal(cal)
@@ -1977,6 +2034,64 @@ def move(post_id, day):
         save_cal(cal)
     _follow_to_queue(c)
     return True, None
+
+
+def take_off(post_id):
+    """ours (v39 fix) Take a post off the calendar (the chat's `ideas.py off <id>`): what it was is kept in calendar.json's
+    "off" list, where the reminders round finds it and takes its event off their phone's calendar. Nothing made is
+    touched: its idea goes back to the ideas waiting, its reel or carousel stays in its post kit. A posting queue
+    post goes back to in progress. One marked posted is left alone. Returns (its title, None) or (None, why)."""
+    import posting_queue as pq
+    shown_as = next((p for p in calendar_state()["posts"] if p["id"] == post_id), None)
+    title = f"{shown_as['short']}: {shown_as['title']}" if shown_as else post_id
+    posted = "That one is marked posted. Take the Posted mark off first, then it can come off the calendar."
+    if post_id.startswith("q:"):
+        with pq.queue_lock():
+            p = pq.load()
+            x = next((y for y in p["pieces"] if y.get("id") == post_id[2:]), None)
+            if x is not None and x.get("status") == "posted":
+                return None, posted
+            if x is None or x.get("status") != "green":
+                return None, "That post isn't in your queue anymore."
+            pq.set_status(p, x, "yellow", by="calendar")
+            pq.save(p)
+            pq.write_page(p)
+        return title, None
+    with arrange.locked(home_lock()):
+        with pq.queue_lock():
+            cal = load_cal()
+            c = next((y for y in cal["posts"] if y["id"] == post_id), None)
+            if c is None:
+                return None, "That post isn't on your calendar anymore."
+            p = pq.load()
+            x = _linked_piece(p, c)
+            if c.get("posted_at") or (x is not None and x.get("status") == "posted"):
+                return None, posted
+            cal["posts"] = [y for y in cal["posts"] if y is not c]
+            cal["off"] = [y for y in cal.get("off") or [] if isinstance(y, dict)] + [dict(c, off_at=now())]
+            if x is not None and x.get("status") == "green":      # its reel is in line too: it would show as its own post
+                pq.set_status(p, x, "yellow", by="calendar")
+                pq.save(p)
+                pq.write_page(p)
+            save_cal(cal)
+        kit = kit_dir_of(c)
+        if c.get("idea") and kit is not None:      # not ticked any more, so Put them on my calendar doesn't put it back
+            try:
+                with arrange.locked(lock_of(kit)):
+                    rec = load_ideas(kit)
+                    i = next((y for y in rec["ideas"] if y["id"] == c["idea"]), None)
+                    if i is not None and i.get("picked"):
+                        i["picked"] = False
+                        save_ideas(kit, rec)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                arrange.log(f"ideas: an idea taken off the calendar is still ticked ({e.__class__.__name__})")
+    return title, None
+
+
+def _new_id(cal):
+    """The next calendar post's id: never one a post had before, taken off (its reminder may still be coming off)."""
+    return "c%d" % (max([int(c["id"][1:]) for c in cal["posts"] + [y for y in cal.get("off") or [] if isinstance(y, dict)]
+                         if re.fullmatch(r"c\d+", str(c.get("id")))] or [0]) + 1)
 
 
 def _slots_by_date(p):
@@ -2500,6 +2615,12 @@ def put_piece(kit, reel=None, piece=None, day=None, design=None, talk=None):
     p = piece_on_calendar(kit, reel=reel, what=piece, design=design, stories=piece == "stories", talk=talk)
     if p is not None:
         return p, None
+    if reel is None and design is None and talk is None:
+        # ours (v39 fix): the post kit's carousel goes on as the design its slides were saved from, the way Save slides puts
+        # it on: it stays that carousel when another is saved, and one posted from the queue weeks ago never marks it posted
+        of = carousel_design(kit)
+        if of and design_there(kit, of):
+            design, piece = of, "design"
     with arrange.locked(home_lock()):
         cal = load_cal()
         # ours (v39 fix): looked for again now that nobody else can add it, so two presses at once give one post
@@ -2509,8 +2630,7 @@ def put_piece(kit, reel=None, piece=None, day=None, design=None, talk=None):
                     == piece_key(reel, piece, design, talk=talk)):
                 return y, None
         d = day or next_free_day()
-        top = max([int(c["id"][1:]) for c in cal["posts"] if re.fullmatch(r"c\d+", c["id"])] or [0]) + 1
-        c = {"id": f"c{top}", "kit": str(kit), "date": d.isoformat(), "added": now(), "how": "one", "by": "kit"}
+        c = {"id": _new_id(cal), "kit": str(kit), "date": d.isoformat(), "added": now(), "how": "one", "by": "kit"}
         if reel is not None:
             c["reel"] = reel
         elif design is not None:
@@ -2604,7 +2724,7 @@ def claim_single(kit, post):
             return None
         # round 4 (Nicole: "Nothing goes on the calendar by itself"): the day is kept as this single post's own day; when
         # it's finished, the "Put it on your calendar?" pop-up starts on it (day_picker_state)
-        key = piece_key(reel=post.get("reel"), design=post.get("design"), talk=post.get("talk"))
+        key = piece_key(reel=post.get("reel"), design=post.get("design"), stories=post.get("kind") == "stories", talk=post.get("talk"))   # ours (v39 fix): stories are looked for as stories
         if not key:
             return None
         with arrange.locked(home_lock()):
@@ -2679,8 +2799,15 @@ def piece_key(reel=None, what=None, design=None, stories=False, talk=None):
 
 def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, talk=None, st=None):
     """The calendar post this piece already is (an idea's draft, a piece put on the calendar, its queue piece with a day),
-    or None. Stories count only when it's those stories' own post."""
+    or None. Stories count only when it's those stories' own post.
+    ours (v39 fix): the post kit's carousel is the design whose slides it shows, so it is on the calendar when that
+    design is, whichever way it got there; and the post kit's own carousel post stands for one design, so it never
+    answers for another carousel of the shoot (an earlier one, posted weeks ago)."""
     st = st or calendar_state()
+    plain = False
+    if what == "carousel" and not design:
+        design = carousel_design(kit)
+        plain = design is None
     for p in st["posts"]:
         if p["kit"] != kit.name:
             continue
@@ -2688,12 +2815,12 @@ def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, tal
             return p
         if talk and p.get("talk") == talk:
             return p
-        if design and p.get("design") == design:
+        if design and p.get("design") == design and (p["group"] == "stories") == bool(stories):
             return p
         kit_car = p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel"))      # ours (v39 fix)
-        if what == "carousel" and not design and (kit_car or p.get("piece") == "design"):
+        if plain and (kit_car or p.get("piece") == "design"):
             return p          # the kit page's carousel is the one it shows: a carousel design of this kit put on counts
-        if design and not stories and kit_car:
+        if design and not stories and kit_car and design == carousel_design(kit, (p.get("posted_at") or p["date"]) if p["stage"] == "posted" else None):
             return p          # ...and the other way round: never the kit's carousel twice
     return None
 
@@ -2701,11 +2828,21 @@ def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, tal
 def day_picker_state(kit, reel=None, what=None, design=None, stories=False, talk=None, first=None, weeks=2):
     """What the pop-up draws: {"already" (it's on the calendar: the pop-up doesn't ask), "first", "days": [{"k", "label",
     "taken": title or None, "thumb"}], "pick": the day it starts on}. The days run from the Monday of the coming week
-    (`first` for "Show later weeks"). A day with any post on it shows that post's photo; the rest are free. It starts
+    (`first` for "Show later weeks"), or of this week when the post was started for a day in it. A day with any post on it shows that post's photo; the rest are free. It starts
     on the day this post was started for from the calendar (a single post's or a post kit's), when that is shown and
     free, else the first free day."""
     t0 = today()
-    first = first or (t0 + timedelta(days=7 - t0.weekday()))
+    key = piece_key(reel, what, design, stories, talk)
+    v = (_day_rec().get("pieces") or {}).get(f"{kit.name}|{key}") if key else None
+    v = v or (_day_rec().get("kits") or {}).get(kit.name)
+    if first is None:
+        first = t0 + timedelta(days=7 - t0.weekday())
+        try:      # ours (v39 fix): started for a day before that, still to come and free: the days start on that day's week
+            d = date.fromisoformat(v) if isinstance(v, str) else None
+            if d is not None and t0 <= d < first and d.isoformat() not in taken_days():
+                first = d
+        except ValueError:
+            pass
     first = first - timedelta(days=first.weekday())
     weeks = max(1, min(8, int(weeks)))
     st = calendar_state(first, weeks)
@@ -2724,9 +2861,6 @@ def day_picker_state(kit, reel=None, what=None, design=None, stories=False, talk
                      "past": d < t0})
     free = [x["k"] for x in days if not x["taken"] and not x["past"]]
     hint = None
-    key = piece_key(reel, what, design, stories, talk)
-    v = (_day_rec().get("pieces") or {}).get(f"{kit.name}|{key}") if key else None
-    v = v or (_day_rec().get("kits") or {}).get(kit.name)
     if v in free:
         hint = v
     return {"already": False, "first": first.isoformat(), "weeks": weeks, "days": days, "pick": hint or (free[0] if free else None)}
@@ -2754,15 +2888,14 @@ def made_posts():
     out = []
     for kit in kits:
         name = shown(kit)
-        singles = False
         try:
             import single_posts
-            sp = {p.get(k): p for p in single_posts.own_posts(single_posts.load_posts(kit).get("posts") or []) for k in ("reel", "design", "talk") if p.get(k)}
-            singles = bool(sp)
+            # ours (v39 fix): by what it is and its id: a reel and a talking reel are both numbered v1, v2...
+            sp = {(k, p[k]): p for p in single_posts.own_posts(single_posts.load_posts(kit).get("posts") or []) for k in ("reel", "design", "talk") if p.get(k)}
         except (Exception, SystemExit):  # noqa: BLE001
             sp = {}
         for rid, r in _reels_of(kit, {}).items():
-            single = sp.get(rid)
+            single = sp.get(("reel", rid))
             if not (r.get("made") or single):
                 continue
             if piece_on_calendar(kit, reel=rid, st=st) is not None:
@@ -2788,12 +2921,12 @@ def made_posts():
                 if nm.endswith(EARLIER.strip()) or nm.endswith("(earlier draft)"):
                     continue
                 saved = design_saved(kit, did, stories)
-                if not (saved or did in sp):         # an unsaved design counts only when it's a single post
+                if not (saved or ("design", did) in sp):         # an unsaved design counts only when it's a single post
                     continue
                 if piece_on_calendar(kit, design=did, stories=stories, st=st) is not None:
                     continue
                 thumb = _design_thumb(kit, did, stories)
-                out.append({"kit": kit.name, "shoot": name, "title": (sp.get(did) or {}).get("name") or nm or ("Stories" if stories else "Carousel"),
+                out.append({"kit": kit.name, "shoot": name, "title": (sp.get(("design", did)) or {}).get("name") or nm or ("Stories" if stories else "Carousel"),
                             "kindname": "Stories" if stories else "Carousel",
                             "stage": "ready" if saved else "draft", "thumb": thumb,
                             "design": did, "what": "stories" if stories else "design"})
@@ -2804,7 +2937,7 @@ def made_posts():
             tv = []
         for v in tv:
             t = _talk_reel(kit, v["id"])
-            single = sp.get(v["id"]) if singles else None
+            single = sp.get(("talk", v["id"]))
             if t is None or not (t["made"] or single):
                 continue
             if piece_on_calendar(kit, talk=v["id"], st=st) is not None:
@@ -3946,7 +4079,14 @@ def open_post(kit, post):
     if reel:
         import reel_page
         reel_page.version_from_page({"op": "switch", "id": reel, "kit": kit.name})
-        return reel_page.kind_address(kit.name)
+        # ours (v39 fix): that reel's own kind's page, never the "which reel do you want to create?" chooser
+        try:
+            kind = reel_page.kinds_of(reel_page.load(kit)).get(reel) or "photos"
+        except (Exception, SystemExit):  # noqa: BLE001
+            kind = "photos"
+        if reel in reel_page._post_reels(kit):           # a single post: its own address, so it opens that post
+            return reel_page.post_address(kit.name, kind, reel)
+        return reel_page.kind_address(kit.name, kind)
     if carousel:
         return f"/design.html?kit={quote(kit.name)}"
     return f"/content/{quote(kit.name)}/Post%20kit.html"
@@ -4312,7 +4452,16 @@ def cmd_drafts(kit):
         say(f"STOP: {e} couldn't be read just now. Try again in a moment.")
         return 1
     if not need:
-        say(f"Every {shown(kit)} idea on the calendar has its draft. Nothing to make.")
+        # ours (v39 fix): none on the calendar is not "every one is made"
+        n = len(load_ideas(kit)["ideas"])
+        on = any(c.get("idea") and kit_dir_of(c) is not None and kit_dir_of(c).name == kit.name for c in load_cal()["posts"])
+        if not n:
+            say(f"{shown(kit)} has no ideas yet, so there is no draft to make.")
+        elif not on:
+            say(f"None of {shown(kit)}'s ideas {'is' if n == 1 else 'are'} on the calendar yet ({n} waiting), so there is no draft to make: they tick the ones"
+                " they love on the post kit's page and press Put them on my calendar.")
+        else:
+            say(f"Every {shown(kit)} idea on the calendar has its draft. Nothing to make.")
         return 0
     note_started("drafts", kit)        # round 18: the calendar's "Making your drafts…" shows from here
     say(f"{len(need)} draft{'s' if len(need) != 1 else ''} to make for {shown(kit)} (each opens on the calendar as it is done):")
@@ -4408,9 +4557,10 @@ def cmd_closer(kit, a):
 
 def cmd_calendar():
     st = calendar_state(weeks=8)
-    if not st["posts"]:
+    if st["away"]:
+        say(st["away"])
+    elif not st["posts"]:
         say("Nothing on the calendar yet.")
-        return 0
     for p in st["posts"]:
         say(f"  {p['date']}  {p['id']:>8}  {p['short']}: {p['title']}  ·  {p['words']}")
     return 0
@@ -4446,6 +4596,7 @@ def main():
     sub.add_parser("calendar")
     s = sub.add_parser("move"); s.add_argument("id"); s.add_argument("--to", required=True)
     s = sub.add_parser("posted"); s.add_argument("id"); s.add_argument("--off", action="store_true")
+    sub.add_parser("off").add_argument("id")                         # ours (v39 fix): take a post off the calendar
     sub.add_parser("grid-sheet")                                     # Dec 3: "Check how my grid looks"
     s = sub.add_parser("grid-notes"); s.add_argument("--file")
     for nm in ("closer", "twins"):                                   # round 16 (Dec 4): look closer before picking
@@ -4525,6 +4676,12 @@ def main():
             if ok:
                 _queue_calendar_in_step()
             return 0 if ok else 1
+        if a.cmd == "off":
+            title, why = take_off(a.id)
+            say(f"Off the calendar: {title}. It's still in its post kit." if title else f"STOP: {why}")
+            if title:
+                _queue_calendar_in_step()
+            return 0 if title else 1
         kit = kit_by_words(a.kit)
         if kit is None:
             say(f"STOP: no post kit matches \"{a.kit}\" (posts.py list names them).")

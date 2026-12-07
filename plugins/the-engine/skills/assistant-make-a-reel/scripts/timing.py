@@ -834,10 +834,19 @@ def plan(items, grid, vibe, song_start=None, variation=0, song_length=0.0, _j0=N
         j0 = downbeat_at_or_after(grid, 0) or 0
     if song and getattr(grid, "cut_hits", None):       # round 24: every cut on one of the song's own hits
         got = _plan_whole_on_hits(items, grid, vibe, seed, j0, song_length, natural)
+        if _j0 is None and (not got["ok"] or got.get("left_out")):
+            # ours (v39 fix): photos only wait when the whole song is too short for them: a reel that doesn't fit after the
+            # part of the song it was started on goes back to the top of the song, as version 19's did
+            first_down = downbeat_at_or_after(grid, 0) or 0
+            if first_down < j0:
+                top = _plan_whole_on_hits(items, grid, vibe, seed, first_down, song_length, natural)
+                if top["ok"] and (not got["ok"] or top.get("left_out", 0) < got["left_out"]):
+                    got = top
         if got["ok"]:
             return got
-        # ours (v39 fix): a reel that can't be cut on its hits (a 1 s clip on a song felt in slow ones) is planned on the
-        # beat grid below, as version 19 did, and only a song that really is too short is ever called short.
+        # ours (v39 fix): a reel that can't be cut on its hits is planned on the beat grid below, as version 19 did, and
+        # only a song that really is too short is ever called short. (A clip of about 1 s on a song felt in slow ones
+        # still stops there: the grid counts in the same slow beats.)
     holds = plan_holds(items, grid, vibe, seed, j0, j_end) or []
     if not holds and song and _j0 is None:              # v37: after the drop, the reel starts at the drop, never earlier
         first_down = downbeat_at_or_after(grid, 0) or 0
@@ -1007,7 +1016,8 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
                     break
                 if end_ok[b] and not last:
                     continue
-                counting = (ci is not None and not clip and ci[0] - 0.08 <= T[a] < ci[1] - 0.05
+                # (ours, v39 fix: On every beat and A little of everything only; Calm and Build keep their own lengths)
+                counting = (ci is not None and not clip and vibe in ("beat", "mixed") and ci[0] - 0.08 <= T[a] < ci[1] - 0.05
                             and T[b] <= ci[1] + 0.08)          # round 25: a count-in, one photo a count
                 if clip:
                     if d < dmin:
