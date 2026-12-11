@@ -47,8 +47,9 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 .idea h3{font-size:21px;line-height:1.12}
 .idea p{margin:0;color:var(--ink-2);font-size:14px}
 .see{margin-top:auto;font-size:13px;text-decoration:underline;color:var(--ink);background:none;border:0;padding:4px 0 0;text-align:left;cursor:pointer;font-family:inherit}
-.strip{display:none;gap:4px;overflow-x:auto;padding-top:6px}
+.strip{display:none;gap:4px;overflow-x:auto;padding-top:6px;padding-bottom:6px}
 .strip img{height:74px;flex:0 0 auto}
+.strip::-webkit-scrollbar{height:6px}.strip::-webkit-scrollbar-track{background:transparent}.strip::-webkit-scrollbar-thumb{background:#B9B3A8;border-radius:3px}
 .exnote{display:none;font-size:12px;color:var(--ink-2);padding-top:4px}
 .idea.open .exnote,.tcard.open .exnote{display:block}
 .tcard{cursor:pointer;position:relative;border:1.5px solid transparent;border-left:4px solid var(--orange)}
@@ -125,7 +126,7 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 .day{background:#fff;min-height:128px;padding:8px;gap:6px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
 .day.wknd{background:#FBFAF8}
 .day.past{opacity:1;background:#F7F5F1}.day.past .n{color:#B5B0A7}
-.day.today{outline:none}
+.day.today{outline:none;background:#FDEEE5}   /* Dec 11 (Nicole): a soft color so today is easy to find */
 .day .n{font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .day .n .d{width:24px;height:24px;display:inline-grid;place-items:center;border-radius:50%}
 .day.today .n .d{background:var(--orange);color:#fff}

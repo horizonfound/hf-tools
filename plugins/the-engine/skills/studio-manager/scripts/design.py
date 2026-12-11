@@ -3686,6 +3686,9 @@ def layout_state(kind, parts, rows):
     """Claude's layouts, [{"layout": id or name, "photos": [n, ...]}, ...] in slide order, as a state of this designer
     (ideas.design_state: the same layouts, checks and words as ideas.py draft --design). ValueError(why)."""
     import ideas
+    why = ideas.our_carousel_layouts(_ikind(kind), parts)     # v40 (Nicole, Dec 11): only full slides and Four
+    if why:
+        raise ValueError(why)
     return ideas.design_state(_ikind(kind), parts, {x["n"]: x for x in rows})
 
 

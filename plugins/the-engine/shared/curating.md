@@ -6,7 +6,7 @@ Read this every time you choose photos for a reel, a carousel (and `carousels.md
 
 **Two sources, kept apart.** *What goes in* follows Nicole's rules for choosing: the best photos, chosen on their own merit. *The order* follows the Assistant's own flow rules. Where something is your own judgment, it says so, and it is not a rule. Never turn one of Nicole's comments about a particular photo or clip into a rule she didn't say. If a situation isn't covered, choose what Nicole would call the best, and ask the photographer when in doubt.
 
-**Their style notes, before every pick.** `style_notes.py show` (studio-manager's scripts) prints what they've said they'd change, word for word, dated, with the shoot and format: the photographer's own words to weigh, not rules to apply mechanically. **Their answers** (`about_you.py show`: what they shoot, where, their style, how their work should feel, what posts should do, what's hardest, what they've never shared) are weighed the same way; Never is the one hard line.
+**Their style notes, before every pick.** `style_notes.py show` (studio-manager's scripts) prints what they've said they'd change, word for word, dated, with the shoot and format: the photographer's own words to weigh, not rules to apply mechanically. **Their answers** (`about_you.py show`: what they shoot, where, their style, how their work should feel, their goals, what posts should do, what's hardest, what they've never shared) are weighed the same way; Never is the one hard line.
 
 ## What goes in: the best photos
 

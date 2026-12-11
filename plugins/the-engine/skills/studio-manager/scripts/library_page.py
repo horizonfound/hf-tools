@@ -604,7 +604,7 @@ def into_tray(tray, items):
         if x.get("clip"):
             clips = have.setdefault("clips", [])
             if not any(c["start"] == x["clip"]["start"] and c["end"] == x["clip"]["end"] for c in clips):
-                clips.append(dict(x["clip"]))
+                clips.append(dict(x["clip"], lib=x["id"]))      # v40: which library clip it is (an idea's text names it)
     return n
 
 

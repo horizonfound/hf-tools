@@ -37,7 +37,7 @@ stays unmade until they say. Remove hides an idea (it stays in the record, "remo
 Routes (posting_queue.py hands them over; the POST behind arrange.guard):
     GET  /single-ideas          the page
     GET  /single-ideas-state    {ok, stamp, newest, older, made}: names, words and picture addresses, never a path
-    POST /single-ideas {action: "make" | "remove", id}
+    POST /single-ideas {action: "make" | "remove", id}; {action: "set", id: "s12" | "k:<kit>/<idea id>", to: "removed" | "archived" | "back"}
 """
 import argparse
 import hashlib
@@ -88,6 +88,21 @@ W = {
     "making": "Making it…",                                                                   # ours
     "didnt": "That didn't work. Try again in a moment.",                                      # ours
     "copy_by_hand": "Press Command-C (Ctrl-C on a PC) to copy it.",                           # ours (the calendar's)
+    # v40 (her approved mock-up, version 10, Dec 8)
+    "v40_lede": "Here are some ideas from what's trending, your post kits and your behind the scenes. They're only suggestions: change any words, swap any photo, or take anything out, so it feels like you. Tap a reel to watch it, and swipe a carousel. Tap the circle or the words to pick the ones you love, and I'll put them on your posting calendar.",
+    "cnote": "(Photos are shown in order. Your carousel designer lays them out when it's made.)",
+    "on_screen": "On screen, something like", "trend": "Trend: {t}",
+    "picked": "{n} picked", "put_one": "Put it on my calendar", "put_many": "Put them on my calendar",
+    "on_cal": "On your calendar · {day}", "open_cal": "Open",
+    "kit_ideas": "From your post kits", "kit_from": "From your {shoot} post kit", "see": "See it",
+    "play": "Play", "pause": "Pause",
+    # v40 (Nicole, Dec 11, her approved mock-up): the three dots on an idea not made yet
+    "dots": "More", "like": "More like this", "like_sub": "A line to copy for ideas like it",
+    "arch": "Archive", "arch_sub": "Out of the way, kept in Archived ideas",
+    "rem_sub": "Gone from your ideas", "back": "Bring it back", "back_sub": "Back under Ideas you haven't made yet",
+    "arch_h": "Archived ideas", "undo": "Undo",
+    "did_rem": "Removed “{t}”", "did_arch": "Archived “{t}”", "did_back": "“{t}” is back under Ideas you haven't made yet",
+    "like_b": "More like this.", "like_how": " Copy this into the chat.", "like_line": "Give me more ideas like “{t}”",
     "plural": {"photos": "photo reels", "bts": "behind the scenes reels", "broll": "B-roll reels", "talking": "talking to camera reels",
                "carousel": "carousels", "stories": "stories"},
 }
@@ -236,17 +251,62 @@ def check_batch(data):
         kept, _ = library_page.fit("talking" if kind == "talking" else kind, items)
         if kind != "talking" and library_page.need_line(kind, kept):
             return None, f"idea {k}: a {KIND_NAMES[kind]} needs {'clips' if kind == 'broll' else 'photos'} (library_page.py find --{'clips' if kind == 'broll' else 'photos'})"
+        extra, ewhy = _check_extra(kind, x, ids)
+        if extra is None:
+            return None, f"idea {k}: {ewhy}"
         seen.add(t.strip().casefold())
         y = {"kind": kind, "title": t.strip(), "why": why.strip(), "photos": ids}
         if marks:
             y["marks"] = marks
         if design:
             y["design"] = design
+        y.update(extra)
         out.append(y)
     return {"asked": asked.strip(), "ideas": out}, None
 
 
 MARK_KINDS = ("photos", "bts")
+# v40 (Nicole, Dec 8): text on screen only where an idea has a real angle: behind the scenes, B-roll (a voiceover),
+# talking to camera, stories, and a photo reel only when it is a trend. Never on a carousel; never a caption or a hashtag.
+WORD_KINDS = ("bts", "broll", "talking", "stories")
+
+
+def _check_extra(kind, x, ids):
+    """v40: an idea's feel (Editorial, Slow and dreamy...), the trend it is made on, a song tip, and its text on screen
+    [{"text", "on": a photo or clip of the idea, "to": the last one it stays on (optional)}]. ({...}, None) or (None, why)."""
+    out = {}
+    for key, most in (("feel", 30), ("trend", 60), ("sound", 200)):
+        v = x.get(key)
+        if v is None:
+            continue
+        if not isinstance(v, str) or not v.strip() or len(v) > most:
+            return None, f"{key}: a few words ({most} letters at most)"
+        out[key] = " ".join(v.split())
+    ws = x.get("words")
+    if ws is None:
+        return out, None
+    if kind == "carousel":
+        return None, "no text on screen for a carousel (Nicole: words go on reels, never on carousels)"
+    if kind not in WORD_KINDS and not out.get("trend"):
+        return None, "text on screen on a Photo reel only when it is made on a trend (give its \"trend\")"
+    if not isinstance(ws, list) or not ws or len(ws) > 12:
+        return None, "words: a list of 1 to 12 lines, each {\"text\", \"on\", \"to\"}"
+    bare = [i for i in ids]
+    lines = []
+    for j, w in enumerate(ws, 1):
+        if not isinstance(w, dict) or not isinstance(w.get("text"), str) or not w["text"].strip() or len(w["text"]) > 80:
+            return None, f"words line {j}: {{\"text\": a short line (80 letters at most), \"on\": one of its photos}}"
+        def at(v):
+            v = str(v or "").strip()
+            v = v[:-1] if v[-1:] in ("+", "-") and not v.startswith("c:") else v
+            return bare.index(v) if v in bare else None
+        a = at(w.get("on"))
+        b = at(w.get("to")) if w.get("to") is not None else a
+        if a is None or b is None or b < a:
+            return None, f"words line {j}: \"on\" (and \"to\") are photos of this idea, in its order"
+        lines.append({"text": " ".join(w["text"].split()), "a": a, "b": b})
+    out["words"] = lines
+    return out, None
 
 
 def _check_design(kind, parts, ids, nums):
@@ -256,7 +316,10 @@ def _check_design(kind, parts, ids, nums):
     -> (the design kept, layouts by id, photos as library ids, None) or (None, why)."""
     import ideas
     if not isinstance(parts, list) or not parts:
-        return None, "a list of layouts: [{\"layout\": \"tp-layered\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]"
+        return None, "a list of layouts: [{\"layout\": \"full\", \"photos\": [\"p12\"]}, {\"layout\": \"cs-4\", \"photos\": [\"p30\", \"p41\", \"p7\", \"p9\"]}, ...]"
+    why = ideas.our_carousel_layouts(kind, parts)
+    if why:
+        return None, why
     photo_ids = [i for i in ids if i.startswith("p")]
     stand = {i: n + 1 for n, i in enumerate(photo_ids)}           # each photo a stand-in number for the check
     kept, mapped = [], []
@@ -367,28 +430,182 @@ def state():
     d = load()
     there = _post_ids()
 
+    v, _, _ = _vault()
+    vname = v.name if v is not None else ""
+    oncal = _on_calendar()
+
     def pub(x):
         made = _made(x, there)
         return {"id": x["id"], "kind": x["kind"], "kindname": KIND_NAMES.get(x["kind"], ""), "title": x["title"], "why": x["why"],
                 "thumbs": _thumbs(x["photos"], rows), "from": W["from"].format(src=_from(x["photos"], rows)) if x["photos"] else "",
-                "made": {"day": _day(made.get("at")), "post": made.get("post")} if made else None}
+                "made": {"day": _day(made.get("at")), "post": made.get("post")} if made else None,
+                # v40: the preview (reels play, carousels swipe), the feel, the trend, the song tip, the text on screen
+                "items": _items(x, rows, vname), "slides": _slides(x, rows) if x["kind"] in ("carousel",) else None,
+                "feel": x.get("feel") or "", "trend": x.get("trend") or "", "sound": x.get("sound") or "",
+                "words": x.get("words") or [], "cal": oncal.get(x["id"])}
     bs = [b for b in d["batches"] if any(not x.get("removed") for x in b["ideas"])]
     newest = None
     if d["batches"]:
         b = d["batches"][-1]
-        newest = {"label": f"{_day(b['at'])} · {b['asked']}", "ideas": [pub(x) for x in b["ideas"] if not x.get("removed") and not _made(x, there)]}
+        newest = {"label": f"{_day(b['at'])} · {b['asked']}", "ideas": [pub(x) for x in b["ideas"] if not x.get("removed") and not x.get("archived") and not _made(x, there)]}
     older = []
     for b in reversed(d["batches"][:-1]):
-        ls = [pub(x) for x in b["ideas"] if not x.get("removed") and not _made(x, there)]
+        ls = [pub(x) for x in b["ideas"] if not x.get("removed") and not x.get("archived") and not _made(x, there)]
         if ls:
             older.append({"label": f"{_day(b['at'])} · {b['asked']}", "ideas": ls})
     made = sorted((pub(x) | {"_at": x["made"].get("at", "")} for b in d["batches"] for x in b["ideas"] if _made(x, there) and not x.get("removed")),
                   key=lambda y: y["_at"], reverse=True)
     for m in made:
         m.pop("_at", None)
-    st = {"ok": True, "newest": newest, "older": older, "made": made}
-    st["stamp"] = hashlib.sha1(json.dumps([newest, older, made, len(bs)], sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    # Dec 11: Archived ideas, newest first (single ideas, then post kit ideas archived here)
+    arch = sorted((x for b in d["batches"] for x in b["ideas"] if x.get("archived") and not x.get("removed") and not _made(x, there)),
+                  key=lambda x: str(x.get("archived")), reverse=True)
+    archived = [pub(x) for x in arch]
+    hidden = d.get("kit_hidden") if isinstance(d.get("kit_hidden"), dict) else {}
+    kitideas, kitarch = _kit_unmade(hidden), _kit_unmade(hidden, "archived")
+    st = {"ok": True, "newest": newest, "older": older, "made": made, "kitideas": kitideas, "archived": archived,
+          "kitarchived": kitarch, "vault": vname}
+    st["stamp"] = hashlib.sha1(json.dumps([newest, older, made, len(bs), archived, kitideas, kitarch], sort_keys=True).encode("utf-8")).hexdigest()[:12]
     return st
+
+
+_VNAME = {}
+
+
+def _pic(i, rows):
+    """The picture address of one photo id of an idea (a library number or a standing kit's photo), or None. A library
+    photo with no shoot of its own (one added to the library by itself) is shown from the vault, by its own number."""
+    m = re.fullmatch(r"p([0-9]+)", i)
+    if m:
+        r = rows.get(int(m.group(1)))
+        if r and r.get("kit") and isinstance(r.get("src"), int):
+            return f"/kit-photo?kit={quote(r['kit'])}&n={r['src']}&size=s"
+        if "v" not in _VNAME:
+            v, _, _ = _vault()
+            _VNAME["v"] = v.name if v is not None else ""
+        return f"/kit-photo?kit={quote(_VNAME['v'])}&n={int(m.group(1))}&size=s" if _VNAME["v"] else None
+    if i.startswith("s:"):
+        folder, _, n = i[2:].rpartition(":")
+        if folder and n.isdigit():
+            return f"/kit-photo?kit={quote(folder)}&n={int(n)}&size=s"
+    return None
+
+
+def _items(x, rows, vname):
+    """v40: the idea's preview, in its order: a photo {u, m (its mark)}; a clip {clip, st (its still), vc (what /vault-clip
+    plays), s, e (its seconds)}. Only addresses and numbers reach the page, never a path."""
+    out = []
+    clips = {}
+    if any(i.startswith("c:") for i in x["photos"]):
+        try:
+            import library_page
+            items, _ = library_page.resolve([i for i in x["photos"] if i.startswith("c:")])
+            clips = {it["id"]: it.get("clip") or {} for it in items}
+        except (Exception, SystemExit):  # noqa: BLE001
+            clips = {}
+    marks = x.get("marks") or {}
+    for i in x["photos"]:
+        if i.startswith("c:"):
+            member, _, cid = i[2:].rpartition(":")
+            c = clips.get(i) or {}
+            out.append({"clip": 1, "vc": f"{member}:{cid}", "s": c.get("start", 0), "e": c.get("end", 0),
+                        "st": f"/reel-vault-still?kit={quote(vname)}&from={quote(member)}&id={quote(cid)}" if vname else None})
+        else:
+            u = _pic(i, rows)
+            if u:
+                out.append({"u": u, "m": marks.get(i, "")})
+    return out
+
+
+def _slides(x, rows):
+    """v40: a carousel's photos as its slides (its design's grouping when it has one), each a list of addresses."""
+    if isinstance(x.get("design"), list) and x["design"]:
+        out = []
+        for p in x["design"]:
+            us = [u for u in (_pic(i, rows) for i in p.get("photos") or []) if u]
+            if us:
+                out.append(us)
+        if out:
+            return out
+    return [[u] for u in (_pic(i, rows) for i in x["photos"]) if u]
+
+
+def _on_calendar():
+    """v40: {single idea id: {"day"}} for the single ideas put on the posting calendar."""
+    try:
+        import ideas
+        out = {}
+        for c in ideas.load_cal()["posts"]:
+            if isinstance(c.get("sidea"), str) and isinstance(c.get("date"), str):
+                out[c["sidea"]] = {"day": this_computer.strftime(date.fromisoformat(c["date"]), "%a %b %-d"), "cal": c["id"]}
+        return out
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
+
+
+def _kit_unmade(hidden=None, want=None):
+    """v40 (Nicole, Dec 8: the shoot ideas "should be in the ideas that you haven't made yet"): every post kit idea
+    that isn't made and isn't on the calendar, for Ideas you haven't made yet: title, kind, shoot, a picture, its page,
+    and its key ("k:<kit folder>/<idea id>"). Dec 11: `hidden` is the record's kit_hidden ({key: {"state", "at"}});
+    `want` None leaves the hidden ones out, "archived" gives only the archived ones, "all" gives every one with its state."""
+    out = []
+    hidden = hidden if isinstance(hidden, dict) else {}
+    try:
+        import home_base
+        import ideas
+        cal = ideas.load_cal()["posts"]
+        on = {(ideas.kit_dir_of(c).name if ideas.kit_dir_of(c) else "", c.get("idea")) for c in cal if c.get("idea")}
+        for k in home_base.kits():
+            kit = arrange.kit_by_name(k["folder"])
+            if kit is None or not ideas.rec_path(kit).is_file():
+                continue
+            for x in ideas.load_ideas(kit)["ideas"]:
+                if x.get("removed") or (isinstance(x.get("draft"), dict) and x["draft"]) or (kit.name, x.get("id")) in on:
+                    continue
+                key = f"k:{kit.name}/{x.get('id')}"
+                hs = (hidden.get(key) or {}).get("state") if isinstance(hidden.get(key), dict) else None
+                if (want is None and hs) or (want == "archived" and hs != "archived"):
+                    continue
+                n = x.get("cover") or (x.get("photos") or [None])[0]
+                out.append({"key": key, "state": hs or "", "title": x.get("title") or "", "kind": ideas.KINDS.get(x.get("kind"), {}).get("tag", ""),
+                            "shoot": k["name"], "pic": ideas._thumb(kit, n) if isinstance(n, int) and not x.get("film") else None,
+                            "go": f"/shoot-ideas?kit={quote(kit.name)}"})
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return out
+
+
+def place(ids):
+    """v40: put these single ideas on the posting calendar, one a free day from tomorrow, at their rhythm (every other
+    day when none is set), around what is planned. Returns (calendar ids, [(idea, day)])."""
+    import ideas
+    from datetime import timedelta
+    kit = _kit()
+    if kit is None:
+        return [], []
+    d = load(kit)
+    want = [x for x in (_find(d, i) for i in ids) if x is not None and not x.get("removed")]
+    with arrange.locked(ideas.home_lock()):
+        cal = ideas.load_cal()
+        on = {c.get("sidea") for c in cal["posts"]}
+        taken = ideas.taken_days()
+        gap = ideas.gap_days()
+        day = ideas.today() + timedelta(days=1)
+        new, placed = [], []
+        for x in want:
+            if x["id"] in on:
+                continue
+            while day.isoformat() in taken or day.strftime("%m-%d") == "12-25":      # never on Christmas, as the shoot ideas
+                day += timedelta(days=1)
+            c = {"id": ideas._new_id(cal), "kit": str(kit), "sidea": x["id"], "date": day.isoformat(), "added": now(), "by": "page"}
+            cal["posts"].append(c)
+            taken.add(day.isoformat())
+            new.append(c["id"])
+            placed.append((x, day))
+            day += timedelta(days=gap)
+        if new:
+            ideas.save_cal(cal)
+    return new, placed
 
 
 def _find(d, iid):
@@ -460,6 +677,11 @@ def _make(iid):
     plan = {"order": list(x["photos"])}
     if isinstance(x.get("marks"), dict) and x["marks"]:
         plan["marks"] = dict(x["marks"])
+    if isinstance(x.get("words"), list) and x["words"]:
+        # v40: the idea's text on screen goes with it into the reel (each line by the library ids it sits on)
+        ph = x["photos"]
+        plan["words"] = [{"text": w["text"], "on": ph[w["a"]], "to": ph[w["b"]]} for w in x["words"]
+                         if isinstance(w, dict) and 0 <= w.get("a", -1) <= w.get("b", -1) < len(ph)]
     if x["kind"] in ("carousel", "stories"):
         if isinstance(x.get("design"), list) and x["design"]:
             plan["design"] = [dict(p_) for p_ in x["design"]]
@@ -475,6 +697,39 @@ def _make(iid):
             y["made"] = {"at": now(), "post": out["tray"]}
             save(kit, d)
     return 200, out
+
+
+KEY_RE = re.compile(r"(s\d{1,6}|k:[^/\x00]{1,200}/[A-Za-z0-9_.-]{1,40})")
+
+
+def set_state(key, to):
+    """Dec 11 (the three dots): "removed", "archived" or "back" (not removed, not archived) for a single idea ("s12")
+    or a post kit idea listed here ("k:<kit folder>/<idea id>"). A post kit idea is only hidden from this page's list:
+    its own post kit page is not changed. Nothing is ever deleted, so a removed idea is still never given again."""
+    kit = _kit(make=key.startswith("k:"))
+    if kit is None or to not in ("removed", "archived", "back"):
+        return 404, {"ok": False, "words": W["didnt"]}
+    with _lock(kit):
+        d = load(kit)
+        if key.startswith("k:"):
+            if not any(k["key"] == key for k in _kit_unmade(want="all")):
+                return 404, {"ok": False, "words": W["didnt"]}
+            hid = d.get("kit_hidden") if isinstance(d.get("kit_hidden"), dict) else {}
+            if to == "back":
+                hid.pop(key, None)
+            else:
+                hid[key] = {"state": to, "at": now()}
+            d["kit_hidden"] = hid
+        else:
+            y = _find(d, key)
+            if y is None:
+                return 404, {"ok": False, "words": W["didnt"]}
+            y.pop("removed", None)
+            y.pop("archived", None)
+            if to != "back":
+                y[to] = now()
+        save(kit, d)
+    return 200, {"ok": True}
 
 
 def remove(iid):
@@ -637,31 +892,375 @@ def _json_script(obj):
     return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
 
 
+V40_CSS = r"""
+.wrap .lede{max-width:none}
+.saved2 h2{margin:34px 0 4px;font:700 24px/1.1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em}
+.saved2 .batch{margin:0 0 14px;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#55545A}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+@media(max-width:1000px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:460px){.grid{grid-template-columns:1fr}}
+.idea{background:var(--card);border:1.5px solid transparent;display:flex;flex-direction:column;position:relative}
+.idea.on{border-color:var(--ink)}
+.idea .pic{aspect-ratio:4/5;background:#ddd center 40%/cover no-repeat;position:relative;overflow:hidden}
+.idea .tick{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.92);border:1.5px solid var(--ink);display:grid;place-items:center;font-size:16px;font-weight:700;z-index:6;cursor:pointer;padding:0;color:var(--ink)}
+.idea.on .tick{background:var(--ink);color:#fff}
+.idea.placed .tick{background:#2F7D4F;border-color:#2F7D4F;color:#fff}
+.idea .tx{padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1;cursor:pointer}
+.idea h3{font-size:18px;line-height:1.15;margin:0}
+.idea p{margin:0;color:var(--ink-2);font-size:14px}
+.tag.tr{border-color:var(--orange);color:var(--orange)}
+.cnote{font-size:13px;line-height:1.35;color:var(--ink-2);font-style:italic}
+.oslbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.os{background:#fff;border-left:3px solid var(--orange);padding:7px 9px;font-size:13.5px;line-height:1.4;color:var(--ink)}
+.os i{font-style:normal;display:block}
+.snd{font-size:12.5px;color:var(--ink-2)}
+.oncal{display:flex;align-items:center;justify-content:space-between;gap:10px;font:700 12px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#2F7D4F}
+.oncal a{font:700 13px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#fff;background:#16161A;padding:8px 14px;text-decoration:none}
+.rp{position:absolute;inset:0;z-index:1;cursor:pointer}
+.rp img,.rp video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+.rp .on{opacity:1}
+.rp .cap{position:absolute;left:9%;right:9%;top:9%;text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
+.rp .bars{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;z-index:3}.rp .bars i{flex:1;height:2.5px;background:rgba(255,255,255,.4)}.rp .bars i.d{background:#fff}
+.pp{position:absolute;left:10px;bottom:10px;z-index:5;width:34px;height:34px;border-radius:50%;background:rgba(22,22,26,.6);color:#fff;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.car{position:absolute;inset:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#fff;z-index:1}
+.car::-webkit-scrollbar{display:none}
+.car .sl{flex:0 0 100%;scroll-snap-align:start;position:relative;overflow:hidden;background:#fff;display:grid;gap:4px}
+.car .sl.n1{gap:0}.car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}
+.car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
+.car .sl img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
+.dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none;z-index:3}
+.dots b{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 0 2px rgba(0,0,0,.4)}.dots b.on{background:#fff}
+.arw{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.88);font:16px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:4}
+.arw.l{left:8px}.arw.r{right:8px}
+.filmpic{position:absolute;inset:0;display:grid;place-items:center;background:repeating-linear-gradient(135deg,#E4E0D8 0 12px,#EAE6DF 12px 24px);color:var(--ink-2);font-size:13px;text-align:center}
+.kcard{background:var(--card);display:flex;flex-direction:column}.kcard .kp{aspect-ratio:4/5;background:#E4E0D8 center/cover no-repeat}
+.kcard .kt{padding:10px 12px 14px;display:flex;flex-direction:column;gap:6px;font-size:13px}.kcard b{font-size:15px;line-height:1.2}
+.kcard a{color:var(--ink);font-weight:700;font-size:13px}
+/* Dec 11 (her approved mock-up): the three dots on an idea not made yet, and Archived ideas */
+.idea,.kcard{position:relative}
+.dots3{position:absolute;right:8px;bottom:8px;width:32px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:700 18px/1 Helvetica,Arial,sans-serif;letter-spacing:1px;cursor:pointer;padding:0}
+.dots3:hover,.dots3[aria-expanded=true]{background:rgba(0,0,0,.07)}
+.menu3{position:absolute;right:8px;bottom:40px;z-index:20;background:#fff;border:1px solid #E2DED6;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12);min-width:190px;padding:4px;font:500 14px "Helvetica Neue",Helvetica,Arial,sans-serif}
+.menu3 button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;border-radius:6px;cursor:pointer;font:inherit;color:var(--ink)}
+.menu3 button:hover{background:#F3F1EC}
+.menu3 small{display:block;color:#8a857c;font-size:12px;font-weight:400;margin-top:2px}
+.toast3{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1F2430;color:#fff;padding:12px 16px;border-radius:8px;font:500 14px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;gap:16px;align-items:center;z-index:60;max-width:calc(100% - 32px)}
+.toast3 button{background:none;border:0;color:#F07F5A;font:700 14px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
+.likebox{grid-column:1/-1;background:var(--card);padding:14px 16px;font:400 14px "Helvetica Neue",Helvetica,Arial,sans-serif}
+.likebox .cl{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.ddb2{margin-top:14px}.ddb2[hidden]{display:none}
+.bar{z-index:40}
+"""
+
+V40_JS = r"""
+(function(){
+  const W = JSON.parse(document.getElementById('si-words').textContent);
+  let S = JSON.parse(document.getElementById('si-data').textContent);
+  const live = location.protocol.startsWith('http');
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
+  const ORDER = ['photos', 'bts', 'broll', 'talking', 'carousel', 'stories'];
+  let chosen = [];
+  const OPEN = {old: false, arch: false, made: false};
+  const PICK = new Set();
+  // the line builds itself from the chips and the box (her round 5 mock-up, unchanged)
+  function line(){
+    const k = ORDER.filter(x => chosen.includes(x)).map(x => W.plural[x]);
+    const spec = $('spec').value.trim().replace(/\s+/g, ' ');
+    const join = k.length > 1 ? k.slice(0, -1).join(', ') + ' and ' + k[k.length - 1] : (k[0] || '');
+    let t = k.length ? fmt(W.line_kinds, {kinds: join}) : W.line;
+    if (spec) t += (k.length ? ', ' : ': ') + fmt(W.about, {what: spec});
+    $('line').textContent = t;
+  }
+  document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    const k = c.dataset.k;
+    if (k === 'any') chosen = []; else { const i = chosen.indexOf(k); if (i < 0) chosen.push(k); else chosen.splice(i, 1); }
+    document.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.k === 'any' ? !chosen.length : chosen.includes(x.dataset.k)));
+    line();
+  });
+  $('spec').oninput = line;
+  async function copyText(s){
+    let ok = false;
+    try { const a = document.createElement('textarea'); a.value = s; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.focus(); a.select(); ok = document.execCommand('copy'); a.remove(); } catch (e) { ok = false; }
+    if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(s); ok = true; } catch (e) { ok = false; } }
+    return ok;
+  }
+  function wireCopy(btn, code){
+    btn.onclick = async () => { if (await copyText(code.textContent)) btn.textContent = W.copied;
+      else { let m = btn.parentNode.nextElementSibling; if (!m || !m.classList.contains('byhand')) { m = document.createElement('p'); m.className = 'byhand'; btn.parentNode.after(m); } m.textContent = W.copy_by_hand; } };
+  }
+  wireCopy($('cp1'), $('line'));
+  const isFilm = k => k === 'talking';
+  // ---- one idea: its picture (a reel plays, a carousel swipes), its words; picking never plays and playing never picks
+  function card(x){
+    const words = [...new Set((x.words || []).map(w => w.text))];      // a line said again (then / now) is listed once
+    const tags = `<span class="tag${x.kind === 'talking' || x.kind === 'broll' ? ' film' : ''}">${esc(x.kindname)}</span>${x.feel ? `<span class="tag feel">${esc(x.feel)}</span>` : ''}${x.trend ? `<span class="tag tr">${esc(fmt(W.trend, {t: x.trend}))}</span>` : ''}`;
+    const cover = (x.items.find(i => i.u) || {}).u || (x.slides && x.slides[0] && x.slides[0][0]) || '';
+    let pic;
+    if (x.kind === 'carousel' && x.slides && x.slides.length) {
+      pic = `<div class="car">${x.slides.map(sl => { const n = Math.min(4, sl.length); return `<div class="sl n${n}">${sl.slice(0, 4).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`; }).join('')}</div>`
+        + (x.slides.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.slides.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
+    } else if (x.items.length) {
+      pic = `<div class="rp">${x.items.map(i => i.clip ? `<img src="${esc(i.st || '')}" alt="" loading="lazy" data-vc="${esc(i.vc)}">` : `<img src="${esc(i.u)}" alt="" loading="lazy">`).join('')}`
+        + (x.kind === 'stories' ? `<div class="bars">${x.items.map(() => '<i></i>').join('')}</div>` : '') + `<div class="cap"></div></div><span class="pp" aria-hidden="true">▶</span>`;
+    } else pic = `<div class="filmpic">🎥</div>`;
+    const placed = !!x.cal;
+    return `<div class="idea${PICK.has(x.id) ? ' on' : ''}${placed ? ' placed' : ''}" data-id="${esc(x.id)}">
+      <div class="pic" style="background-image:url('${esc(cover)}')">${pic}<button class="tick" type="button" aria-label="Pick this idea">${placed || PICK.has(x.id) ? '✓' : ''}</button></div>
+      <div class="tx"><div class="tags">${tags}</div>
+      ${placed ? `<div class="oncal"><span>${esc(fmt(W.on_cal, {day: x.cal.day}))}</span><a href="/single-idea-open?id=${encodeURIComponent(x.id)}">${esc(W.open_cal)}</a></div>` : ''}
+      <h3>${esc(x.title)}</h3>
+      ${x.kind === 'carousel' ? `<div class="cnote">${esc(W.cnote)}</div>` : ''}
+      <p>${esc(x.why)}</p>
+      ${words.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${words.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : ''}
+      ${x.sound ? `<div class="snd">♪ ${esc(x.sound)}</div>` : ''}</div></div>`;
+  }
+  const IDX = {};
+  function wire(root){
+    root.querySelectorAll('.idea').forEach(el => {
+      const x = IDX[el.dataset.id]; if (!x) return;
+      const pick = () => { if (x.cal) return; PICK.has(x.id) ? PICK.delete(x.id) : PICK.add(x.id); el.classList.toggle('on', PICK.has(x.id)); el.querySelector('.tick').textContent = PICK.has(x.id) ? '✓' : ''; bar(); };
+      el.querySelector('.tick').addEventListener('click', e => { e.stopPropagation(); pick(); });
+      el.querySelector('.tx').addEventListener('click', e => { if (e.target.closest('a')) return; pick(); });
+      const car = el.querySelector('.car');
+      if (car) {
+        const dots = [...el.querySelectorAll('.dots b')], at = () => Math.round(car.scrollLeft / car.clientWidth);
+        car.addEventListener('scroll', () => { const i = at(); dots.forEach((d, k) => d.classList.toggle('on', k === i)); }, {passive: true});
+        const l = el.querySelector('.arw.l'), r = el.querySelector('.arw.r');
+        if (l) l.onclick = e => { e.stopPropagation(); car.scrollTo({left: (at() - 1) * car.clientWidth, behavior: 'smooth'}); };
+        if (r) r.onclick = e => { e.stopPropagation(); const n = at() + 1 >= dots.length ? 0 : at() + 1; car.scrollTo({left: n * car.clientWidth, behavior: 'smooth'}); };
+        return;
+      }
+      const rp = el.querySelector('.rp'); if (!rp) return;
+      player(el, rp, x);
+    });
+  }
+  // a reel or stories plays once from a tap on its picture (tap again to pause) and goes back to the start by itself;
+  // text with words shows its first line even before it plays
+  function player(el, rp, x){
+    const els = [...rp.querySelectorAll('img')], cap = rp.querySelector('.cap'), bars = [...rp.querySelectorAll('.bars i')], pp = el.querySelector('.pp');
+    const story = x.kind === 'stories', BEAT = 0.5;
+    const wordAt = k => { const w = (x.words || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
+    const dur = k => { const it = x.items[k]; if (story) return 1.6; if (it.clip) return Math.max(1, Math.min(6, (it.e - it.s) || 1.2)); return it.m === '+' ? BEAT * 2.2 : it.m === '-' ? BEAT * 0.7 : BEAT * 1.3; };
+    const vids = {};
+    async function clipOf(k){
+      const it = x.items[k]; if (!it.clip || vids[k] !== undefined || !live || !S.vault) return;
+      vids[k] = null;
+      try { const j = await (await fetch('/vault-clip?id=' + encodeURIComponent(it.vc), {cache: 'no-store'})).json();
+            if (j && j.ok && j.play) { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+              v.src = '/reel-video?kit=' + encodeURIComponent(S.vault) + '&key=' + encodeURIComponent(j.key) + '#t=' + it.s + ',' + it.e;
+              v.addEventListener('loadedmetadata', () => { try { v.currentTime = it.s; } catch (e) {} });
+              els[k].after(v); vids[k] = v;
+              if (k === i && playing) { v.classList.add('on'); try { v.currentTime = it.s; } catch (e) {} v.play().catch(() => {}); } } } catch (e) {}
+    }
+    let i = -1, t = null, playing = false;
+    function show(k){
+      els.forEach((m, j) => m.classList.toggle('on', j === k));
+      Object.keys(vids).forEach(j => { const v = vids[j]; if (!v) return; const on = +j === k; v.classList.toggle('on', on); if (on) { try { v.currentTime = x.items[j].s; v.play().catch(() => {}); } catch (e) {} } else v.pause(); });
+      if (k < 0) { bars.forEach(b => b.classList.remove('d')); const w0 = wordAt(0); if (w0) els[0].classList.add('on'); cap.textContent = w0; return; }
+      cap.textContent = wordAt(k);
+      bars.forEach((b, j) => b.classList.toggle('d', j <= k));
+    }
+    function stop(){ playing = false; clearTimeout(t); i = -1; show(-1); pp.textContent = '▶'; }
+    function step(){ if (!playing) return; i += 1; if (i >= x.items.length) { stop(); return; } show(i); hold(i, 0); }
+    // a clip plays all of its moment before the next piece: its timer starts once its video is really playing (v40 fix, Nicole Dec 11)
+    function hold(k, waited){
+      const it = x.items[k], v = vids[k];
+      if (it.clip && live && S.vault && waited < 3000 && (vids[k] === undefined || vids[k] === null || v.readyState < 3)) { t = setTimeout(() => { if (playing && i === k) hold(k, waited + 150); }, 150); return; }
+      if (v && v.paused) { v.classList.add('on'); v.play().catch(() => {}); }
+      t = setTimeout(step, dur(k) * 1000);
+    }
+    function pause(){ playing = false; clearTimeout(t); Object.values(vids).forEach(v => v && v.pause()); pp.textContent = '▶'; }
+    function play(){ playing = true; pp.textContent = '❚❚'; x.items.forEach((_, k) => clipOf(k)); if (i >= 0) t = setTimeout(step, 700); else step(); }
+    rp.addEventListener('click', e => { e.stopPropagation(); playing ? pause() : play(); });
+    show(-1);
+  }
+  function bar(){
+    const n = PICK.size;
+    $('count').textContent = fmt(W.picked, {n});
+    $('go').textContent = n === 1 ? W.put_one : W.put_many;
+    $('bar').classList.toggle('show', n > 0);
+  }
+  $('go').onclick = async () => {
+    if (!PICK.size) return;
+    $('go').disabled = true;
+    const j = await send({action: 'place', ids: [...PICK]});
+    $('go').disabled = false;
+    if (j && j.ok && j.go) { location.href = j.go; return; }
+    $('count').textContent = (j && j.words) || W.didnt;
+  };
+  function mrow(x){
+    return `<li class="done"><div class="spt">${x.thumbs.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div><div class="spx"><em>${esc(x.kindname)}</em><b>${esc(x.title)}</b><p>${esc(x.why)}</p></div>`
+      + `<span class="acts2"><span class="madetag">${esc(fmt(W.made, {day: x.made.day}))}</span><button type="button" data-open="${esc(x.made.post)}">${esc(W.open)}</button></span></li>`;
+  }
+  // Dec 11 (her approved mock-up): a post kit idea's card, Archived ideas, and the three dots
+  function kcard(k){
+    return `<div class="kcard" data-key="${esc(k.key)}" data-title="${esc(k.title)}"><div class="kp"${k.pic ? ` style="background-image:url('${esc(k.pic)}')"` : ''}></div><div class="kt"><span class="tag" style="align-self:flex-start">${esc(k.kind)}</span><b>${esc(k.title)}</b><span class="snd">${esc(fmt(W.kit_from, {shoot: k.shoot}))}</span><a href="${esc(k.go)}">${esc(W.see)} →</a></div></div>`;
+  }
+  function archBar(){
+    const a = S.archived || [], ka = S.kitarchived || [], n = a.length + ka.length;
+    if (!n) return '';
+    return `<button type="button" class="dd2" data-t="arch" aria-expanded="${OPEN.arch}"><span>${esc(W.arch_h)} <small>(${n})</small></span><b>${OPEN.arch ? '▴' : '▾'}</b></button>`
+      + `<div class="ddb2" id="dd-arch"${OPEN.arch ? '' : ' hidden'}>${a.length ? `<div class="grid">${a.map(card).join('')}</div>` : ''}`
+      + (ka.length ? `<div class="batch" style="margin-top:18px">${esc(W.kit_ideas)}</div><div class="grid">${ka.map(kcard).join('')}</div>` : '') + `</div>`;
+  }
+  let toast = null, toastT = null;
+  function say3(words, undo){
+    if (toast) toast.remove(); clearTimeout(toastT);
+    toast = document.createElement('div'); toast.className = 'toast3'; toast.setAttribute('role', 'status');
+    const sp = document.createElement('span'); sp.textContent = words; toast.appendChild(sp);
+    if (undo) { const u = document.createElement('button'); u.type = 'button'; u.textContent = W.undo; u.onclick = async () => { toast.remove(); toast = null; await undo(); }; toast.appendChild(u); }
+    document.body.appendChild(toast);
+    toastT = setTimeout(() => { if (toast) { toast.remove(); toast = null; } }, 6000);
+  }
+  async function now3(){
+    try { const r = await fetch('/single-ideas-state', {cache: 'no-store'}); if (r.ok) { S = await r.json(); draw(); } } catch (e) {}
+  }
+  async function setTo(key, to){ const j = await send({action: 'set', id: key, to}); if (j && j.ok) { await now3(); return true; } say3((j && j.words) || W.didnt); return false; }
+  function closeMenus(){ document.querySelectorAll('.menu3').forEach(m => m.remove()); document.querySelectorAll('.dots3').forEach(d => d.setAttribute('aria-expanded', 'false')); }
+  document.addEventListener('click', closeMenus);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
+  function dots(root){
+    root.querySelectorAll('#newest-grid .idea, #dd-old .idea, #dd-old .kcard, #dd-arch .idea, #dd-arch .kcard')   /* Dec 11: the newest ideas too */.forEach(c => {
+      const key = c.dataset.id || c.dataset.key, title = c.dataset.key ? c.dataset.title : ((IDX[key] || {}).title || '');
+      const archived = !!c.closest('#dd-arch');
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'dots3'; d.setAttribute('aria-label', W.dots); d.setAttribute('aria-haspopup', 'menu'); d.textContent = '•••';
+      d.onclick = e => {
+        e.stopPropagation();
+        if (d.getAttribute('aria-expanded') === 'true') { closeMenus(); return; }
+        closeMenus();
+        const m = document.createElement('div'); m.className = 'menu3'; m.setAttribute('role', 'menu');
+        const opt = (a, t, sub) => `<button type="button" role="menuitem" data-a="${a}">${esc(t)}<small>${esc(sub)}</small></button>`;
+        m.innerHTML = (archived ? opt('back', W.back, W.back_sub) : opt('like', W.like, W.like_sub) + opt('arch', W.arch, W.arch_sub)) + opt('rem', W.remove, W.rem_sub);
+        m.addEventListener('click', ev => ev.stopPropagation());
+        c.appendChild(m); d.setAttribute('aria-expanded', 'true');
+        m.querySelectorAll('button').forEach(b => b.onclick = async () => {
+          closeMenus(); const a = b.dataset.a, was = archived ? 'archived' : 'back';
+          if (a === 'rem') { if (await setTo(key, 'removed')) say3(fmt(W.did_rem, {t: title}), () => setTo(key, was)); }
+          else if (a === 'arch') { if (await setTo(key, 'archived')) say3(fmt(W.did_arch, {t: title}), () => setTo(key, 'back')); }
+          else if (a === 'back') { if (await setTo(key, 'back')) say3(fmt(W.did_back, {t: title})); }
+          else if (a === 'like') {
+            document.querySelectorAll('.likebox').forEach(x => x.remove());
+            const box = document.createElement('div'); box.className = 'likebox';
+            box.innerHTML = `<b>${esc(W.like_b)}</b>${esc(W.like_how)}<div class="cl"><code>${esc(fmt(W.like_line, {t: title}))}</code><button type="button">${esc(W.copy)}</button></div>`;
+            c.after(box); wireCopy(box.querySelector('button'), box.querySelector('code'));
+          }
+        });
+      };
+      c.appendChild(d);
+    });
+  }
+  function draw(){
+    const el = $('saved'), n = S.newest;
+    [].concat(n ? n.ideas : [], ...S.older.map(b => b.ideas), S.archived || []).forEach(x => IDX[x.id] = x);
+    const nOld = S.older.reduce((a, b) => a + b.ideas.length, 0) + (S.kitideas || []).length, nMade = S.made.length;
+    let h = `<h2>${esc(W.newest_h)}</h2>`;
+    if (n && n.ideas.length) h += `<div class="batch">${esc(n.label)}</div><div class="grid" id="newest-grid">${n.ideas.map(card).join('')}</div>`;
+    else if (!n) h += `<p class="none2">${esc(W.none)}</p>`;
+    else h += `<div class="batch">${esc(n.label)}</div>`;
+    if (n) h += `<div class="more2"><b>${esc(W.more_b)}</b>${esc(W.more)}<div class="cl"><code id="moreLine">${esc(W.more_line)}</code><button type="button" id="cp2">${esc(W.copy)}</button></div></div>`;
+    h += `<button type="button" class="dd2" data-t="old" aria-expanded="${OPEN.old}"><span>${esc(W.unmade_h)} <small>(${nOld})</small></span><b>${OPEN.old ? '▴' : '▾'}</b></button>`
+      + `<div class="ddb2" id="dd-old"${OPEN.old ? '' : ' hidden'}>${S.older.map(b => `<div class="batch">${esc(b.label)}</div><div class="grid">${b.ideas.map(card).join('')}</div>`).join('')}`
+      + ((S.kitideas || []).length ? `<div class="batch" style="margin-top:18px">${esc(W.kit_ideas)}</div><div class="grid">${S.kitideas.map(kcard).join('')}</div>` : '')
+      + `</div>`
+      + archBar()
+      + `<button type="button" class="dd2" data-t="made" aria-expanded="${OPEN.made}"><span>${esc(W.made_h)} <small>(${nMade})</small></span><b>${OPEN.made ? '▴' : '▾'}</b></button>`
+      + `<div class="ddb" id="dd-made"${OPEN.made ? '' : ' hidden'}><ul class="sl">${S.made.map(mrow).join('')}</ul></div>`;
+    el.innerHTML = h;
+    if ($('cp2')) wireCopy($('cp2'), $('moreLine'));
+    el.querySelectorAll('.dd2').forEach(b => b.onclick = () => { OPEN[b.dataset.t] = !OPEN[b.dataset.t]; draw(); });
+    wire(el);
+    dots(el);
+    el.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
+      try { const r = await fetch('/single-open', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: b.dataset.open})});
+            const j = await r.json(); if (j && j.ok && typeof j.url === 'string' && j.url.charAt(0) === '/') location.href = j.url; else b.textContent = (j && j.words) || W.didnt; }
+      catch (e) { b.textContent = W.didnt; } });
+  }
+  async function send(body){
+    if (!live) return null;
+    try { const r = await fetch('/single-ideas', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+          const j = await r.json(); return j && typeof j === 'object' ? j : null; } catch (e) { return null; }
+  }
+  async function refresh(){
+    if (document.querySelector('.idea .pp') && [...document.querySelectorAll('.idea .pp')].some(p => p.textContent !== '▶')) return;    // never redrawn under a playing reel
+    try { const r = await fetch('/single-ideas-state', {cache: 'no-store'}); if (!r.ok) return; const j = await r.json();
+          if (j.stamp !== S.stamp) { S = j; draw(); } } catch (e) {}
+  }
+  line(); draw(); bar();
+  if (live) setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+})();
+"""
+
+
 def page_html():
-    """The page, in the post kits page's look (its top bar: the name, ← Home and the date)."""
+    """v40 (Nicole's approved mock-up, version 10, Dec 8): the post kit ideas look (the Naya page's: its cards, the
+    circle to pick, Put it / Put them on my calendar), reels that play from a tap on their picture with their text on
+    screen, carousels that swipe with the note under the title. The ask (what kind, anything specific, the line to
+    copy) is as round 5 had it."""
     import brand
-    import home
-    import home_base
-    import post_kits
+    import ideas_look
+    import ideas_page
+    import look
     e = html.escape
     chips = f"<button type='button' class='chip on' data-k='any'>{e(W['anything'])}</button>" + "".join(
         f"<button type='button' class='chip' data-k='{k}'>{e(KIND_NAMES[k])}</button>" for k in KINDS)
-    body = (f"<div class='head'><div><h1>{e(W['title_a'])} <em>{e(W['title_b'])}</em></h1><p class='sub'>{e(W['lede'])}</p></div></div>"
+    name = brand.own_name() or brand.PRODUCT
+    when = this_computer.strftime(date.today(), "%A, %B %-d")
+    body = (f"<div class='top'><span><b>{e(name.upper())}</b> {e(brand.MAKER)}</span><span>{e(when)}</span></div>"
+            f"<div class='crumb'><a href='/home'>{e(W['home'].replace('← ', ''))}</a> · <a href='/single-posts'>Single posts</a></div>"
+            f"<h1>{e(W['title_a'])} <span>{e(W['title_b'])}.</span></h1><p class='lede'>{e(W['v40_lede'])}</p>"
             f"<section class='ask2'><div class='q'>{e(W['q_kind'])}</div><div class='chips'>{chips}</div>"
             f"<div class='q'>{e(W['q_spec'])} <small>{e(W['optional'])}</small></div>"
             f"<input id='spec' type='text' maxlength='120' placeholder='{e(W['spec_ph'], quote=True)}' aria-label='{e(W['q_spec'], quote=True)}'>"
             f"<div class='q'>{e(W['q_copy'])}</div><div class='cl'><code id='line'>{e(W['line'])}</code><button type='button' id='cp1'>{e(W['copy'])}</button></div>"
             f"<p class='note2'>{e(W['note'])}</p></section>"
-            "<section class='saved' id='saved'></section>")
+            "<section class='saved2' id='saved'></section>")
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title('Ideas for a single post'))}</title><style>{home.HOME_LOOK}{post_kits.CSS_TOKENS}{post_kits.CSS}{CSS}</style></head><body>"
-            f"<div class='wrap'><div class='bar'>{brand.bar()}<a class='home' href='/home'>{e(W['home'])}</a>"
-            f"<span class='when'>{e(home_base.today_words())}</span></div>{body}</div>"
+            f"<title>{e(brand.title('Ideas for a single post'))}</title><style>{look.font_css()}{ideas_look.css()}{ideas_page.BIG_CSS}{CSS}{V40_CSS}</style></head><body>"
+            f"<div class='wrap'>{body}</div>"
+            f"<div class='bar' id='bar'><span id='count'></span><button class='btn' id='go' type='button'>{e(W['put_many'])}</button></div>"
             f"<script type='application/json' id='si-words'>{_json_script(W)}</script>"
-            f"<script type='application/json' id='si-data'>{_json_script(state())}</script><script>{JS}</script></body></html>")
+            f"<script type='application/json' id='si-data'>{_json_script(state())}</script><script>{V40_JS}</script></body></html>")
 
 
-GET_PATHS = ("/single-ideas", "/single-ideas-state")
+GET_PATHS = ("/single-ideas", "/single-ideas-state", "/single-idea-open")
+
+
+def _open_page(iid):
+    """v40: the little page a calendar tap on a single idea opens: it presses Make this for it (or, made already, opens
+    its post) and follows the copy to the post's own page, as the ideas page does."""
+    e = html.escape
+    ok = isinstance(iid, str) and re.fullmatch(r"s\d{1,6}", iid or "")
+    js = r"""
+(async function(){
+  const id = document.body.dataset.id, say = t => { document.getElementById('say').textContent = t; };
+  if (!id) { location.href = '/calendar'; return; }
+  let j = null;
+  try { const st = await (await fetch('/single-ideas-state', {cache: 'no-store'})).json();
+        const all = [].concat(st.newest ? st.newest.ideas : [], ...(st.older || []).map(b => b.ideas), st.made || []);
+        const x = all.find(y => y.id === id);
+        if (x && x.made && x.made.post) {
+          const r = await fetch('/single-open', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: x.made.post})});
+          const o = await r.json(); if (o && o.ok && typeof o.url === 'string' && o.url.charAt(0) === '/') { location.href = o.url; return; } } } catch (e) {}
+  try { const r = await fetch('/single-ideas', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'make', id})});
+        j = await r.json(); } catch (e) {}
+  if (!j || !j.ok) { say((j && j.words) || document.body.dataset.didnt); return; }
+  if (j.go) { location.href = j.go; return; }
+  const tick = async () => {
+    let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(j.tray), {cache: 'no-store'})).json(); } catch (e) {}
+    if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
+    if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { say(s.words || document.body.dataset.didnt); return; }
+    setTimeout(tick, 600);
+  };
+  setTimeout(tick, 400);
+})();
+"""
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Making your post</title>"
+            "<style>body{font:17px/1.5 'Helvetica Neue',Helvetica,Arial,sans-serif;color:#16161A;background:#EDEAE4;margin:0;padding:60px 24px;text-align:center}</style></head>"
+            f"<body data-id='{e(iid if ok else '', quote=True)}' data-didnt='{e(W['didnt'], quote=True)}'><p id='say'>{e(W['making'])}</p>"
+            f"<script>{js}</script></body></html>")
 POST_PATHS = ("/single-ideas",)
 
 
@@ -681,6 +1280,18 @@ def handle_get(handler, path, query):
             return _send(handler, {"ok": False}, 403)
         if path == "/single-ideas-state":
             return _send(handler, state())
+        if path == "/single-idea-open":
+            # v40: a single idea on the calendar, tapped: it is made (the library's own Make) and its post opens
+            from urllib.parse import parse_qs
+            iid = (parse_qs(query or "").get("id") or [""])[0]
+            body = _open_page(iid).encode("utf-8")
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html; charset=utf-8")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            handler.wfile.write(body)
+            return
         body = page_html().encode("utf-8")
         handler.send_response(200)
         handler.send_header("Content-Type", "text/html; charset=utf-8")
@@ -709,6 +1320,24 @@ def handle_post(handler, path, query):
             body = json.loads(handler.rfile.read(n).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        if (isinstance(body, dict) and body.get("action") == "place" and set(body) == {"action", "ids"} and isinstance(body["ids"], list)
+                and 1 <= len(body["ids"]) <= IDEAS_MOST * 4 and all(isinstance(i, str) and re.fullmatch(r"s\d{1,6}", i) for i in body["ids"])):
+            # v40: Put it / Put them on my calendar, then the calendar with them lit up (Just added)
+            import ideas
+            from datetime import timedelta
+            new, placed = place(body["ids"])
+            if not new:
+                return _send(handler, {"ok": True, "placed": 0, "go": ideas.CALENDAR_PAGE})
+            first = min(dd for _, dd in placed)
+            said = (f"{len(new)} single post{'s' if len(new) != 1 else ''} on your calendar, around what you already have planned. "
+                    + ideas.WORDS["on_cal_drafts"])
+            return _send(handler, {"ok": True, "placed": len(new),
+                                   "go": f"{ideas.CALENDAR_PAGE}?kit={quote(_kit().name)}&placed={len(new)}&said={quote(said)}"
+                                         f"&first={(first - timedelta(days=first.weekday())).isoformat()}&just={quote(','.join(new))}"})
+        if (isinstance(body, dict) and body.get("action") == "set" and set(body) == {"action", "id", "to"}
+                and isinstance(body["id"], str) and KEY_RE.fullmatch(body["id"]) and body["to"] in ("removed", "archived", "back")):
+            code, out = set_state(body["id"], body["to"])
+            return _send(handler, out, code)
         if (not isinstance(body, dict) or set(body) != {"action", "id"} or body["action"] not in ("make", "remove")
                 or not isinstance(body["id"], str) or not re.fullmatch(r"s\d{1,6}", body["id"])):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
@@ -730,7 +1359,18 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("save"); s.add_argument("--file", required=True)
     sub.add_parser("show")
+    sub.add_parser("unmade", help="v40: every post kit idea not made and not on the calendar")
     a = ap.parse_args()
+    if a.cmd == "unmade":
+        dd = load()
+        xs = _kit_unmade(dd.get("kit_hidden") if isinstance(dd.get("kit_hidden"), dict) else {}, "all")
+        if not xs:
+            say("Every post kit idea is made or on the calendar.")
+            return 0
+        say(f"{len(xs)} post kit ideas not made yet (Ideas you haven't made yet lists them; build on them, never repeat them):")
+        for x in xs:
+            say(f"  {x['shoot']} · {x['kind']}: {x['title']}" + (f"  [{x['state']} by them on the page]" if x.get("state") else ""))
+        return 0
     if a.cmd == "show":
         d = load()
         there = _post_ids()
@@ -740,7 +1380,8 @@ def main():
         for b in d["batches"]:
             say(f"{_day(b['at'])} · {b['asked']}  ({b['id']})")
             for x in b["ideas"]:
-                st = "removed" if x.get("removed") else f"made {_day(x['made'].get('at'))}" if _made(x, there) else "not made"
+                st = ("removed" if x.get("removed") else f"made {_day(x['made'].get('at'))}" if _made(x, there)
+                      else "archived" if x.get("archived") else "not made")
                 say(f"  {x['id']}  {KIND_NAMES.get(x['kind'])}: {x['title']}  [{st}]  photos {', '.join(x['photos'][:8])}{'…' if len(x['photos']) > 8 else ''}")
         return 0
     try:

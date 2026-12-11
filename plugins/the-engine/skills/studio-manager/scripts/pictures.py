@@ -674,7 +674,19 @@ def bmp_pixels(path):
     off = struct.unpack_from("<I", d, 10)[0]
     w, h = struct.unpack_from("<ii", d, 18)
     bpp = struct.unpack_from("<H", d, 28)[0]
-    if bpp not in (24, 32) or struct.unpack_from("<I", d, 30)[0] != 0:
+    comp = struct.unpack_from("<I", d, 30)[0]
+    # v40 (Dec 8): a photo with a see-through layer (a PNG screenshot) comes back from sips as a 32-bit BMP with its
+    # color masks written out (compression 3, "bitfields"). Before, that was refused and the photo's square on every
+    # contact sheet stayed empty. Read the masks and take each color from where they say.
+    shifts = None
+    if bpp == 32 and comp == 3:
+        hdr = struct.unpack_from("<I", d, 14)[0]
+        mpos = 14 + 40 if hdr >= 52 else 14 + hdr
+        rm, gm, bm = struct.unpack_from("<III", d, mpos)
+        if not (rm and gm and bm):
+            raise ValueError("unexpected BMP layout")
+        shifts = tuple((m & -m).bit_length() - 1 for m in (rm, gm, bm))
+    elif bpp not in (24, 32) or comp != 0:
         raise ValueError("unexpected BMP layout")
     top_down = h < 0
     h = abs(h)
@@ -684,9 +696,15 @@ def bmp_pixels(path):
     for y in range(h):
         src = off + y * stride
         row = bytearray(w * 3)
-        for x in range(w):
-            b, g, r = d[src + x * step], d[src + x * step + 1], d[src + x * step + 2]
-            row[x * 3:x * 3 + 3] = bytes((r, g, b))
+        if shifts:
+            rs, gs, bs = shifts
+            for x in range(w):
+                v = struct.unpack_from("<I", d, src + x * 4)[0]
+                row[x * 3:x * 3 + 3] = bytes(((v >> rs) & 255, (v >> gs) & 255, (v >> bs) & 255))
+        else:
+            for x in range(w):
+                b, g, r = d[src + x * step], d[src + x * step + 1], d[src + x * step + 2]
+                row[x * 3:x * 3 + 3] = bytes((r, g, b))
         rows.append(bytes(row))
     if not top_down:
         rows.reverse()

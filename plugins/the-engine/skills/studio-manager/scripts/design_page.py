@@ -246,6 +246,7 @@ body.d-dragging,body.d-dragging *{user-select:none!important;-webkit-user-select
 .d-lift .say{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:8px;white-space:nowrap;background:var(--ink);color:#fff;font:600 12.5px/1 var(--sans);padding:6px 10px;border-radius:8px;display:none}
 .d-lift .say.on{display:block}
 /* the Carousel / Stories switch beside the page's name, and the way back to the post kit (hers, v19) */
+.stage::-webkit-scrollbar{height:10px}.stage::-webkit-scrollbar-track{background:transparent}.stage::-webkit-scrollbar-thumb{background:#C9C3B8;border-radius:5px}   /* v40: the slides show they scroll */
 .kindnav{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}
 .kindnav a{font:600 12.5px/1.2 var(--sans);text-decoration:none;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:3px 11px;letter-spacing:0;text-transform:none}
 .kindnav a.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
@@ -483,7 +484,9 @@ def page_html(kit_name, kind="carousel", vault=False, idea=None):
         for name, c in SWATCHES)
     inner = (
         "<a class='kitlink' id='kitlink' hidden><span class='arr' aria-hidden='true'>&larr;</span>" + html.escape(KIT_BACK) + "</a></div>"
-        "<header class='head'><span class='eyebrow'>" + html.escape(title) + "<span class='kindnav' id='kindnav'>" + nav + "</span></span><h1 id='title'></h1>"
+        # v40 (Nicole, Dec 8: going from stories to carousels from here "we shouldn't do that"): no Carousel / Stories
+        # switch beside the title any more; the shoot row in the top bar still has both.
+        "<header class='head'><span class='eyebrow'>" + html.escape(title) + "</span><h1 id='title'></h1>"
         "<p class='lede'>" + html.escape(lede) + "</p>"
         "<p class='topline' id='l-reach' hidden></p><p class='topline' id='l-missing' hidden></p><p class='topline' id='l-dropped' hidden></p>"
         "</header>" + _idea_banner(kit_name, idea) +

@@ -128,7 +128,11 @@ TITLE_MOST, WHY_MOST, FEEL_MOST = 90, 700, 40
 PHOTOS_MOST = {"carousel": 20, "stories": 40}          # Instagram's carousel, a set of stories (design.py's limits)
 REEL_PHOTOS_MOST = 40                                   # reel_page.MAX_PICKS
 TREND_FRESH_DAYS = 14                                   # Nicole: "only from the last week or two"
-IDEA_FIELDS = {"kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "whole", "design"}
+IDEA_FIELDS = {"kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "whole", "design", "trend", "sound", "text"}
+# v40 (Nicole, Dec 8): a shoot idea may be made on a trend ("trend": its name), carry a song tip ("sound"), and carry
+# text on screen ("text": [{"text", "on": a photo number, "to": the last photo it stays on}]) when it has a real angle:
+# behind the scenes, B-roll, talking, a voiceover, stories, and a photo reel only when it is a trend. Never a carousel.
+TEXT_KINDS = ("bts", "broll", "talk", "voice", "stories")
 # Round 6 (Nicole, Dec 3: "if it's done, it's done... I want them to be the best that they could possibly be"): an idea
 # is written ready to be its finished draft, since a tap on the calendar makes the draft from the idea alone. A reel
 # idea's photos carry the reel skill's marks ("12+" Longer, "14-" Quicker), kept beside the plain numbers as "marks"
@@ -579,6 +583,28 @@ def check_idea(x, rows, given_titles, seen_titles):
         design = check_design(kind, x["design"], rows, ph)
     out = {"kind": kind, "feel": feel, "title": title, "why": why, "photos": ph, "cover": None if film else cover,
            "cover2": cover2 if not film else None, "film": film, "whole": whole}
+    for key, most in (("trend", 60), ("sound", 200)):       # v40
+        if x.get(key) is not None:
+            out[key] = _text(x.get(key), most, key)
+    if x.get("text") is not None:
+        if kind == "carousel":
+            raise ValueError("no text on screen for a carousel (Nicole: words go on reels, never on carousels)")
+        if kind not in TEXT_KINDS and not out.get("trend"):
+            raise ValueError("text on screen on a Photo reel only when it is made on a trend (give its \"trend\")")
+        tx = x["text"]
+        if not isinstance(tx, list) or not 1 <= len(tx) <= 12:
+            raise ValueError("text: a list of 1 to 12 lines, each {\"text\", \"on\": a photo number, \"to\"}")
+        lines = []
+        for j, w in enumerate(tx, 1):
+            if not isinstance(w, dict):
+                raise ValueError(f"text line {j}: {{\"text\", \"on\", \"to\"}}")
+            t = _text(w.get("text"), 80, f"text line {j}")
+            a = w.get("on")
+            b = w.get("to", a)
+            if type(a) is not int or type(b) is not int or a not in ph or b not in ph or ph.index(b) < ph.index(a):
+                raise ValueError(f"text line {j}: \"on\" (and \"to\") are photos of this idea, in its order")
+            lines.append({"text": t, "a": ph.index(a), "b": ph.index(b)})
+        out["text"] = lines
     if any(marks):
         out["marks"] = ",".join(f"{n}{m}" for n, m in zip(ph, marks))
     if design:
@@ -615,10 +641,30 @@ def _photos_and_marks(ph, kind):
     return nums, marks
 
 
+# v40 (Nicole, Dec 11): a carousel the Assistant lays out uses only full slides and Four (two on top, two below). Two
+# photos side by side "looks terrible" and crops people badly. The photographer can still choose any layout in the designer.
+OUR_CAROUSEL_LAYOUTS = ("full", "cs-4")
+
+
+def our_carousel_layouts(kind, parts):
+    """None, or why a carousel design the Assistant chose uses a layout it may not (OUR_CAROUSEL_LAYOUTS)."""
+    if kind != "carousel" or not isinstance(parts, list):
+        return None
+    for j, p_ in enumerate(parts, 1):
+        lid = str((p_ or {}).get("layout") or "") if isinstance(p_, dict) else ""
+        if lid.casefold() not in OUR_CAROUSEL_LAYOUTS:
+            return (f"part {j}: \"{lid}\" isn't one I may use. A carousel I lay out uses only \"full\" (one photo to a slide) "
+                    "and \"cs-4\" (four photos, two on top and two below); never two side by side or any other layout")
+    return None
+
+
 def check_design(kind, parts, rows, photos):
     """Round 6: an idea's design as Claude chose it when writing the idea, checked exactly as ideas.py draft --design is
     (design_state), and made of the idea's own photos, every one once. -> the design kept, each layout by its id.
     ValueError(why)."""
+    why = our_carousel_layouts(kind, parts)
+    if why:
+        raise ValueError(f"design: {why}")
     try:
         design_state(kind, parts, rows)
     except ValueError as e:
@@ -1430,6 +1476,34 @@ def month_view(t0=None, month=None):
     return first, ((end - first).days + 1) // 7, f"{y:04d}-{m:02d}"
 
 
+_SINGLE_KIND = {"photos": "photos", "bts": "bts", "broll": "broll", "talking": "talk", "carousel": "carousel", "stories": "stories"}
+
+
+def _single_idea_post(c, kit):
+    """v40: a calendar post standing for an idea for a single post: its title, kind, first photo and stage. A tap opens
+    /single-idea-open, which makes it (the library's own Make) and opens the post."""
+    try:
+        import single_ideas
+        d = single_ideas.load(kit)
+        x = single_ideas._find(d, c["sidea"])
+        if x is None or x.get("removed"):
+            return None
+        _, rows, _ = single_ideas._vault()
+        k = _SINGLE_KIND.get(x.get("kind"), "photos")
+        thumb = None if k == "talk" else next((u for u in (single_ideas._pic(i, rows) for i in x.get("photos") or []) if u), None)
+        made = isinstance(x.get("made"), dict) and x["made"]
+        posted = bool(c.get("posted_at"))
+        stage, words = ("posted", "Posted") if posted else (("draft", "Draft") if made else ("idea", "Draft"))
+        return {"id": c["id"], "kit": kit.name, "shoot": "Single post", "idea": c["sidea"], "date": c["date"],
+                "title": x["title"], "kind": k, "group": KINDS[k]["group"], "short": KINDS[k]["short"],
+                "feel": x.get("feel") or "", "film": k == "talk", "thumb": thumb, "stage": stage, "words": words,
+                "queue": None, "reel": None, "design": None, "talk": None, "posted_at": c.get("posted_at"),
+                "remind_on": False, "remind_time": None,
+                "open": f"/single-idea-open?id={quote(c['sidea'])}"}
+    except (Exception, SystemExit):  # noqa: BLE001  (one that can't be read is left off, never a stop)
+        return None
+
+
 def calendar_state(first=None, weeks=None, month=None):
     """Everything the Calendar tab draws: the days (from the Monday of this week, or `first`), holidays, the calendar's
     own posts with their stages, and the posting queue's posts that have a day. Reads only.
@@ -1468,6 +1542,13 @@ def calendar_state(first=None, weeks=None, month=None):
         kit = kit_dir_of(c)
         if kit is None:
             out_of_reach += 1
+            continue
+        if c.get("sidea"):
+            # v40: an idea for a single post, put on the calendar from Ideas for a single post (single_ideas.place)
+            post = _single_idea_post(c, kit)
+            if post is not None:
+                post["who"] = who(post["shoot"])
+                posts.append(post)
             continue
         if not c.get("idea"):
             # Dec 3: a post kit's own reel (or carousel), put on the calendar from the kit page
@@ -2215,6 +2296,8 @@ def posted_posts(p=None):
 
 def _kind_word(c, kit):
     """ours (v39 fix) "reel", "carousel", "stories" or "post": what a calendar post is."""
+    if c.get("sidea"):            # v40: a single post idea
+        return "post"
     if c.get("idea"):
         try:
             idea = next((i for i in load_ideas(kit)["ideas"] if i["id"] == c["idea"]), None) if kit is not None else None
@@ -3198,6 +3281,16 @@ def auto_design(kind, nums):
     design (ideas.py draft --design) is the real way."""
     lays, K = _layouts_of(kind)
     by = {t["id"]: t for t in lays}
+    if kind == "carousel":                                  # v40 (Nicole, Dec 11): only full slides and Four
+        parts, rest, since = [], list(nums), 0
+        while rest and len(parts) < K["slides"][1]:
+            if parts and since >= 2 and len(rest) >= 5 and "cs-4" in by:
+                parts.append({"layout": "cs-4", "photos": rest[:4]})
+                rest, since = rest[4:], 0
+            else:
+                parts.append({"layout": "full", "photos": rest[:1]})
+                rest, since = rest[1:], since + 1
+        return parts
     plan = (["sg-full", "sg-collage-set", "sg-peek", "sg-borders", "sg-4", "sg-2", "full"] if kind == "stories"
             else ["tp-postcard", "tp-overlay-frames", "tp-gallery", "tp-layered", "cs-mosaic", "cs-4", "cs-2t", "cs-border"])
     parts, rest, slides = [], list(nums), 0
@@ -3807,6 +3900,12 @@ def fill_notes(kit, vid, idea):
                 if not str(saved.get(k) or "").strip():
                     saved[k] = why
                     changed = True
+            # v40 (Nicole, Dec 8: "if it has text on it, it will show up once that video is made"): the idea's text on
+            # screen goes in the draft reel, each line on its photos, while the reel has no text of its own
+            tx = _idea_texts(idea)
+            if tx and not (isinstance(saved.get("texts"), dict) and saved["texts"].get("lines")):
+                saved["texts"] = tx
+                changed = True
             if changed:
                 rec["rev"] = int(rec.get("rev") or 0) + 1
                 rec.pop("from", None)
@@ -3816,6 +3915,27 @@ def fill_notes(kit, vid, idea):
         return False
     _notes_filled(kit, idea, vid)
     return changed
+
+
+def _idea_texts(idea):
+    """v40: an idea's text on screen as the reel page keeps it: {"lines": [{"t", "from": "p:<n>", "to": "p:<n>", "r"}],
+    "x", "y", "size", "font"}, lines that overlap on rows of their own. None when the idea has none."""
+    ph, lines = idea.get("photos") or [], idea.get("text") or []
+    out = []
+    for w in lines:
+        try:
+            a, b = int(w["a"]), int(w["b"])
+            if not (0 <= a <= b < len(ph)) or not str(w.get("text") or "").strip():
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        r = 0
+        while any(o["r"] == r and not (o["_b"] < a or o["_a"] > b) for o in out):
+            r += 1
+        out.append({"t": str(w["text"]).strip()[:80], "from": f"p:{ph[a]}", "to": f"p:{ph[b]}", "r": r, "_a": a, "_b": b})
+    for o in out:
+        o.pop("_a"), o.pop("_b")
+    return {"lines": out, "x": 0.5, "y": 0.16, "size": 1.0, "font": "clean"} if out else None
 
 
 def _notes_filled(kit, idea, vid):
@@ -3863,7 +3983,8 @@ def kit_state(kit):
     for x in rec["ideas"]:
         c = on.get(x["id"])
         stage, words = stage_of(kit, x, bool(c and c.get("posted_at")), cache) if c else ("", "")
-        y = {k: x.get(k) for k in ("id", "kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "picked", "whole")}
+        y = {k: x.get(k) for k in ("id", "kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "picked", "whole",
+                                   "marks", "trend", "sound", "text", "design")}     # v40: what its preview plays and says
         y["tag"] = KINDS.get(x["kind"], KINDS["photos"])["tag"]
         y["short"] = KINDS.get(x["kind"], KINDS["photos"])["short"]
         y["group"] = group_of(x)
@@ -4312,9 +4433,14 @@ def handle_post(handler, path, query):
             placed, words = place(kit, how)
             first = min((d for _, d in placed), default=today())
             said = f"{words} {WORDS['on_cal_drafts']}" if placed else words     # round 13: no drafts question, this note
+            # v40 (Nicole, Dec 8, "love, love, love the just added"): the calendar lights up what was just put on it
+            got = {x["id"] for x, _ in placed}
+            just = [c["id"] for c in load_cal()["posts"]
+                    if c.get("idea") in got and kit_dir_of(c) is not None and kit_dir_of(c).name == kit.name]
             return _json(handler, {"ok": True, "placed": len(placed), "words": words,
                                    "go": f"{CALENDAR_PAGE}?kit={quote(kit.name)}&placed={len(placed)}&said={quote(said)}"
-                                         f"&first={(first - timedelta(days=first.weekday())).isoformat()}"})
+                                         f"&first={(first - timedelta(days=first.weekday())).isoformat()}"
+                                         + (f"&just={quote(','.join(just))}" if just else "")})
         if a == "add":
             day = None
             if body.get("day") is not None:      # round 2: "Put it on Dec 17" in the add-a-post pop-up

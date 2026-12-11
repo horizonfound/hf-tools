@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Round 33 (Nicole's approved mock-ups, Dec 6 to 7, "brand-questions-v7.html" and the home card): getting to know the
-photographer. Eleven questions they answer in their own words, by talking (the computer's own dictation) or typing,
+photographer. Twelve questions (v40, Nicole Dec 8: "what are your goals?" after where they are) they answer in their own words, by talking (the computer's own dictation) or typing,
 so the Assistant can make their content better.
 
     python3 about_you.py show        their answers, word for word, under each question (read before ideas, picks,
@@ -65,6 +65,11 @@ QUESTIONS = (
      "Are you full-time, part-time, or just getting started? About how many sessions do you shoot in a month, and does that "
      "change with the seasons?",
      "This helps me plan how much to suggest, so your ideas fit the photos you’ll actually have."),
+    ("goals", 1, "What are your <em>goals</em> with photography?",
+     "Think short-term and long-term. Are you hoping to make it your full-time job, book a certain kind of client right "
+     "now, make a certain amount of money, or move into a different niche? Whatever you’re working toward, big or small, "
+     "tell me about it.",
+     "This helps me point your posts toward where you want to go, so what you share gets you closer to it."),
     ("more", 1, "What would you love to <em>book more of?</em>",
      "Maybe it’s a type of session you love, or the clients you wish you had more of. Tell me about them.",
      "This helps me point your posts toward the work you want."),
@@ -89,7 +94,7 @@ QUESTIONS = (
 IDS = tuple(q[0] for q in QUESTIONS)
 # the headings on "Here's what you told me", and in `show`
 HEADS = {"type": "Your photography", "where": "Where you shoot", "style": "Your style",
-         "feel": "How your work should make people feel", "journey": "Where you are right now",
+         "feel": "How your work should make people feel", "journey": "Where you are right now", "goals": "Your goals",
          "more": "What you'd love more of", "social": "What social media should do for you",
          "hard": "What's hardest right now", "unshared": "Photos you haven't shared", "never": "Never",
          "else": "Also"}

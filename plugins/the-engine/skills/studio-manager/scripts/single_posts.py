@@ -375,6 +375,9 @@ def _numbers(kit, names):
     return [by[_fold(n)] for n in names if _fold(n) in by]
 
 
+_CLIP_OF = {}
+
+
 def _clip_moments(rec, clips, own_videos):
     """Clips chosen in Your library (v36 section 13): each becomes a clip of this reel, with the shoot's start, end
     and name, "theirs" ("by": "you"), on the video as it is in this kit's Footage (a link to the shoot's own file:
@@ -397,11 +400,13 @@ def _clip_moments(rec, clips, own_videos):
         if not reel_page.MOMENT_ID.fullmatch(mid):
             continue
         label = str(c.get("label") or "")[:200]
+        if c.get("lib"):
+            _CLIP_OF[str(c["lib"])] = mid          # v40: the library clip this new clip is, for the idea's text
         moms.append({"id": mid, "video": video, "start": float(c["start"]), "end": float(c["end"]), "photo": None, "label": label,
                      "keep": True, "named": bool(c.get("named")) and bool(label), "by": "you", "set": True})
 
 
-def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None):
+def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None, texts=None):
     """A reel of the standing kit for this single post: started with its kind and, in order, its own photos (theirs:
     "I'll drag them in myself", so nothing is picked for them). The kit's first reel is used when nobody has
     touched it; otherwise a new one is started and the one that was open is kept as it is. Returns its id."""
@@ -448,6 +453,21 @@ def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None):
             saved["picks"] = picks
             saved["mine"] = True
             saved["mine_picks"] = [dict(x) for x in picks]
+        # v40: a single post idea's text on screen, each line on its photos or clips in this reel
+        if texts:
+            lines = []
+            for t in texts:
+                def key(i):
+                    if isinstance(i, int):
+                        return f"p:{i}" if i in on_sheet else None
+                    return f"c:{_CLIP_OF[i]}" if i in _CLIP_OF else None
+                a, b = key(t.get("on")), key(t.get("to"))
+                if a:
+                    lines.append({"t": str(t.get("text") or "")[:80], "from": a, "to": b or a, "r": 0})
+            for j, ln in enumerate(lines):          # lines on the same pieces go on rows of their own
+                ln["r"] = sum(1 for o in lines[:j] if o["from"] == ln["from"])
+            if lines:
+                saved["texts"] = {"lines": lines, "x": 0.5, "y": 0.16, "size": 1.0, "font": "clean"}
         saved["updated"] = datetime.now().timestamp()
         rec["rev"] = int(rec.get("rev") or 0) + 1
         rec.pop("from", None)
@@ -530,6 +550,9 @@ def _start_design(kit, name, kind, nums, token, layout=None):
     return out["design"]["id"]
 
 
+_PLAN_TEXTS = []
+
+
 def _plan_for(kit, run, done, nums, kind):
     """Round 9: the plan a single post idea's Make this carried (tray ask "plan": {"order": [library ids], "marks":
     {library id: "+"|"-"}, "design": [{"layout", "photos": [library ids]}] or "auto": true}), in the kit's own
@@ -546,6 +569,9 @@ def _plan_for(kit, run, done, nums, kind):
             if got:
                 num_of[str(i)] = got[0]
     order = [num_of[i] for i in (plan.get("order") or []) if i in num_of]
+    # v40: the idea's text on screen, each line on a photo (its number here) or a clip (its library id, found later)
+    _PLAN_TEXTS[:] = [{"text": w.get("text"), "on": num_of.get(str(w.get("on")), w.get("on")),
+                       "to": num_of.get(str(w.get("to")), w.get("to"))} for w in (plan.get("words") or []) if isinstance(w, dict)]
     order = [n for k_, n in enumerate(order) if n in nums and n not in order[:k_]]
     nums = order + [n for n in nums if n not in order]
     marks = {num_of[i]: v for i, v in (plan.get("marks") or {}).items() if i in num_of and v in ("+", "-")}
@@ -600,9 +626,10 @@ def finish(kit, run):
             if any(m.get("from") == "library" for m in done):
                 post["from_library"] = sorted({i for m in done for i in (m.get("lib") or [])})
             nums = _numbers(kit, photos)
+            _PLAN_TEXTS[:] = []
             nums, layout, marks = _plan_for(kit, run, done, nums, kind)     # round 9: an idea's order, layouts and marks
             if kind in REEL_KINDS:
-                post["reel"] = _start_reel(kit, name, kind, nums, videos, clips, marks)
+                post["reel"] = _start_reel(kit, name, kind, nums, videos, clips, marks, texts=list(_PLAN_TEXTS))
             elif kind == "talking":
                 if not videos:
                     raise Trouble(OUR_WORDS["cant_open"])

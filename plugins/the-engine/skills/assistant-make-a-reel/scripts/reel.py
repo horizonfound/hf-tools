@@ -840,6 +840,35 @@ def cmd_make(a):
     # ours (v39 fix): only what is really in the reel (photos that wait for a longer song are not), so a clip that plays
     # after them is the clip, never the next photo
     shown = [order[k] for k in facts["kept"]] if facts["kept"] is not None else order
+    # v40 (Nicole, Dec 8): the reel's text on screen. Each line names the photo ("p:<n>") or clip ("c:<n>") it starts and
+    # ends on; it covers those pieces, wherever the song and the pace put them. A line whose photo isn't in the reel
+    # now is left out. Rows are layers: lines that overlap each get a track of their own in CapCut.
+    if getattr(a, "texts", None):
+        try:
+            tx = json.loads(Path(a.texts).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tx = None
+        if isinstance(tx, dict) and tx.get("lines"):
+            keys = [("p:%d" % picks[k]) if kind == "photo" else ("c:%d" % (k + 1)) for kind, k in shown]
+            out = []
+            for ln in tx["lines"]:
+                if not isinstance(ln, dict) or ln.get("from") not in keys:
+                    continue
+                i = keys.index(ln["from"])
+                j = keys.index(ln["to"]) if ln.get("to") in keys else i
+                i, j = min(i, j), max(i, j)
+                if i >= len(pieces):
+                    continue
+                j = min(j, len(pieces) - 1)
+                a_f = pieces[i]["start_f"]
+                b_f = pieces[j]["start_f"] + pieces[j]["dur_f"]
+                out.append({"text": str(ln.get("t") or "").strip(), "start_f": a_f, "dur_f": b_f - a_f, "row": int(ln.get("r") or 0)})
+            if out:
+                plan["texts"] = [x for x in out if x["text"]]
+                plan["text_pos"] = {"x": float(tx.get("x", 0.5)), "y": float(tx.get("y", 0.16))}
+                plan["text_size"] = float(tx.get("size", 1.0))
+                plan["text_font"] = tx.get("font") or "clean"      # shown on the page; CapCut writes its own default font
+                (wd / "reel.json").write_text(json.dumps({"plan": plan, "facts": facts}, indent=1), encoding="utf-8")
     status_pieces = [dict({"kind": "photo", "n": picks[k]} if kind == "photo" else {"kind": "clip", "c": k + 1, "src": p["src"]},
                           start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)), **({"frame": p["frame"]} if p.get("frame") else {}))
                      for (kind, k), p in zip(shown, pieces)]
@@ -974,6 +1003,7 @@ def main():
     m.add_argument("--name")
     m.add_argument("--hook")
     m.add_argument("--hook-whole", action="store_true", help="the words stay on the whole reel (B-roll's words on screen), not only the first piece")
+    m.add_argument("--texts", help="v40: the reel's text on screen (the reel page's texts.json): each line on the photos or clips it sits on")
     m.add_argument("--clips", help="a JSON file of video clips (path, src, seconds, w, h, length), placed in --picks as c1, c2...")
     m.add_argument("--pace", "--vibe", dest="pace", choices=list(timing.VIBES) + list(timing.OLD_NAMES), default=timing.DEFAULT_PACE,
                    help="beat (On every beat), mixed (A little of everything), calm, build; "

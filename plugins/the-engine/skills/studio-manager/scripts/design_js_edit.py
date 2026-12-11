@@ -799,6 +799,17 @@ DESIGN_EDIT_JS = r"""
     if (!e.deltaY) return;
     D.setState(function(st){ return M.patch(st, b.id, {zoom: M.zoomBy(b.zoom, e.deltaY)}); }, {undo: 'zoom:' + b.id});
   }, {passive: false});
+  // v40 (Nicole, Dec 8: "there should definitely be the option to swipe through a carousel"): a normal scroll over the
+  // slides moves them sideways, carousels and stories both. Only a sideways trackpad swipe did before. While a photo is
+  // being moved in its frame the wheel still zooms it (above, which has already taken the scroll); at either end the
+  // page scrolls as usual.
+  stage.addEventListener('wheel', function(e){
+    if (e.defaultPrevented || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (stage.scrollWidth <= stage.clientWidth + 1) return;
+    var was = stage.scrollLeft;
+    stage.scrollLeft = was + e.deltaY;
+    if (stage.scrollLeft !== was) e.preventDefault();
+  }, {passive: false});
 
   // ---------- keys ----------
   document.addEventListener('keydown', function(e){
