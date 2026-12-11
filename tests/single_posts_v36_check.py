@@ -185,6 +185,17 @@ def check_home(c, s):
     except Exception as e:  # noqa: BLE001
         skip("the home page's tiles in this pretend world: " + str(e)[:120])
         return
+    # v39 (brought up in the v40 round; the same on main): the first press anywhere on home opens the get-to-know-you
+    # pop-up instead of what was pressed. It is closed for this visit first (Escape), then the tiles do what they say.
+    if c.js("!!document.getElementById('ayPop')"):
+        c.click("#tiles .tl[data-make=carousel]")
+        try:
+            c.wait_for("!document.getElementById('ayPop').hidden", 5)
+            c.key("Escape")
+            c.wait_for("document.getElementById('ayPop').hidden", 5)
+        except Exception:  # noqa: BLE001  (no pop-up this visit: the press went to the tile)
+            c.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+            time.sleep(0.3)
     c.click("#tiles .tl[data-make=carousel]")
     c.wait_for("!!document.getElementById('mkOne') && !document.getElementById('mkOne').hidden && document.querySelectorAll('#mkL a.mkr').length > 0", 20)
     time.sleep(0.3)                                 # the list is in: nothing moves under the pointer (as new_kit_box_check waits)

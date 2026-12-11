@@ -357,6 +357,8 @@ def check_words():
     case("no address outside this computer in the page (no fonts, no library from the internet)",
          not re.search(r"https?://|//fonts|cdnjs|googleapis", page), re.findall(r"https?://\S{0,40}", page)[:3])
     on = page.replace('draggable="false"', "")      # v37: Move's picture turns the browser's own drag OFF, for our pointer drag
+    # v40: the text timeline turns the browser's own drag off on its track the same way (a dragstart that is only stopped)
+    on = on.replace("$('txTrack').addEventListener('dragstart', function(e){ e.preventDefault(); });", "")
     case("no HTML5 drag in the page (our pointer drag only)", "draggable" not in on and "dragstart" not in on)
     case("her steps as written: the footage 1, the order 2 (the page renumbers the ones that show)",
          "<span class='num'>1</span>Choose your behind-the-scenes footage" in page and "<span class='num'>2</span>Choose your photos" in page)
@@ -456,6 +458,8 @@ def check_v27_both_ways():
     bad = []
     for tname, table in tables.items():
         for k, v in table.items():
+            if k.startswith("tx_"):      # v40: text on screen is not in her v27 page; her v40 words are held by tests/v40_reel_text_check.py
+                continue
             frags = pieced.get(k) or re.split(r"\{\w+\}", v)
             for frag in frags:
                 if len(frag.strip()) >= 2 and frag not in hers:

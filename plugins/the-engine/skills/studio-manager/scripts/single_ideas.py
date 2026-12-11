@@ -251,7 +251,7 @@ def check_batch(data):
         kept, _ = library_page.fit("talking" if kind == "talking" else kind, items)
         if kind != "talking" and library_page.need_line(kind, kept):
             return None, f"idea {k}: a {KIND_NAMES[kind]} needs {'clips' if kind == 'broll' else 'photos'} (library_page.py find --{'clips' if kind == 'broll' else 'photos'})"
-        extra, ewhy = _check_extra(kind, x, ids)
+        extra, ewhy = _check_extra(kind, x, ids, nums)
         if extra is None:
             return None, f"idea {k}: {ewhy}"
         seen.add(t.strip().casefold())
@@ -271,7 +271,7 @@ MARK_KINDS = ("photos", "bts")
 WORD_KINDS = ("bts", "broll", "talking", "stories")
 
 
-def _check_extra(kind, x, ids):
+def _check_extra(kind, x, ids, nums=None):
     """v40: an idea's feel (Editorial, Slow and dreamy...), the trend it is made on, a song tip, and its text on screen
     [{"text", "on": a photo or clip of the idea, "to": the last one it stays on (optional)}]. ({...}, None) or (None, why)."""
     out = {}
@@ -286,7 +286,7 @@ def _check_extra(kind, x, ids):
     if ws is None:
         return out, None
     if kind == "carousel":
-        return None, "no text on screen for a carousel (Nicole: words go on reels, never on carousels)"
+        return None, "no text on screen for a carousel (words go on reels, never on carousels)"   # ours (v40 fix): a refusal names nobody
     if kind not in WORD_KINDS and not out.get("trend"):
         return None, "text on screen on a Photo reel only when it is made on a trend (give its \"trend\")"
     if not isinstance(ws, list) or not ws or len(ws) > 12:
@@ -299,6 +299,9 @@ def _check_extra(kind, x, ids):
         def at(v):
             v = str(v or "").strip()
             v = v[:-1] if v[-1:] in ("+", "-") and not v.startswith("c:") else v
+            # ours (v40 fix): "on" and "to" name a photo the ways "photos" may ("p12", "12", "<shoot folder>#<n>"):
+            # a line on a shoot's own photo was refused as "not a photo of this idea" though it was one
+            v = v if v in bare else (_norm_id(v, nums or {}) or v)
             return bare.index(v) if v in bare else None
         a = at(w.get("on"))
         b = at(w.get("to")) if w.get("to") is not None else a
@@ -592,9 +595,21 @@ def place(ids):
         gap = ideas.gap_days()
         day = ideas.today() + timedelta(days=1)
         new, placed = [], []
+        st = None
         for x in want:
             if x["id"] in on:
                 continue
+            on.add(x["id"])        # ours (v40 fix): an id given twice in one ask is placed once, never on two days
+            # ours (v40 fix): an idea that is made IS its single post: when that post's reel, carousel, stories or
+            # talking reel is on the calendar already (the "Put it on your calendar?" pop-up), a page a step behind
+            # never puts it on a second day
+            if isinstance(x.get("made"), dict):
+                home, piece = ideas._single_piece({"sidea": x["id"]}, kit)
+                if piece:
+                    st = st or ideas.calendar_state()
+                    if ideas.piece_on_calendar(home, reel=piece.get("reel"), design=piece.get("design"),
+                                               stories=piece.get("piece") == "stories", talk=piece.get("talk"), st=st) is not None:
+                        continue
             while day.isoformat() in taken or day.strftime("%m-%d") == "12-25":      # never on Christmas, as the shoot ideas
                 day += timedelta(days=1)
             c = {"id": ideas._new_id(cal), "kit": str(kit), "sidea": x["id"], "date": day.isoformat(), "added": now(), "by": "page"}
@@ -680,7 +695,7 @@ def _make(iid):
     if isinstance(x.get("words"), list) and x["words"]:
         # v40: the idea's text on screen goes with it into the reel (each line by the library ids it sits on)
         ph = x["photos"]
-        plan["words"] = [{"text": w["text"], "on": ph[w["a"]], "to": ph[w["b"]]} for w in x["words"]
+        plan["words"] = [{"text": w["text"], "on": ph[w["a"]], "to": ph[w["b"]], "a": w["a"], "b": w["b"]} for w in x["words"]      # ours (v40 fix): a, b: its places in the idea's order, so lines that overlap get rows of their own
                          if isinstance(w, dict) and 0 <= w.get("a", -1) <= w.get("b", -1) < len(ph)]
     if x["kind"] in ("carousel", "stories"):
         if isinstance(x.get("design"), list) and x["design"]:
@@ -706,15 +721,23 @@ def set_state(key, to):
     """Dec 11 (the three dots): "removed", "archived" or "back" (not removed, not archived) for a single idea ("s12")
     or a post kit idea listed here ("k:<kit folder>/<idea id>"). A post kit idea is only hidden from this page's list:
     its own post kit page is not changed. Nothing is ever deleted, so a removed idea is still never given again."""
+    if to not in ("removed", "archived", "back"):
+        return 404, {"ok": False, "words": W["didnt"]}
+    # ours (v40 fix): a key that names no post kit idea is refused before anything is made for it
+    if key.startswith("k:") and not any(k["key"] == key for k in _kit_unmade(want="all")):
+        return 404, {"ok": False, "words": W["didnt"]}
     kit = _kit(make=key.startswith("k:"))
-    if kit is None or to not in ("removed", "archived", "back"):
+    if kit is None:
         return 404, {"ok": False, "words": W["didnt"]}
     with _lock(kit):
         d = load(kit)
+        # ours (v40 fix): a press that changes nothing writes nothing (the same state again keeps its first time, and
+        # the version before stays the version before)
         if key.startswith("k:"):
-            if not any(k["key"] == key for k in _kit_unmade(want="all")):
-                return 404, {"ok": False, "words": W["didnt"]}
             hid = d.get("kit_hidden") if isinstance(d.get("kit_hidden"), dict) else {}
+            was = (hid.get(key) or {}).get("state") if isinstance(hid.get(key), dict) else None
+            if (to == "back" and key not in hid) or (to != "back" and was == to):
+                return 200, {"ok": True}
             if to == "back":
                 hid.pop(key, None)
             else:
@@ -724,12 +747,54 @@ def set_state(key, to):
             y = _find(d, key)
             if y is None:
                 return 404, {"ok": False, "words": W["didnt"]}
+            was = "removed" if y.get("removed") else "archived" if y.get("archived") else "back"
+            if was == to and not (to == "removed" and y.get("archived")):
+                return 200, {"ok": True}
             y.pop("removed", None)
             y.pop("archived", None)
             if to != "back":
                 y[to] = now()
         save(kit, d)
+    if not key.startswith("k:") and (to == "removed") != (was == "removed"):
+        _cal_follow(key, to == "removed")
     return 200, {"ok": True}
+
+
+OFF_BY = "idea removed"
+
+
+def _cal_follow(iid, gone):
+    """ours (v40 fix): the calendar follows Remove and its Undo. A removed idea's calendar post is not drawn
+    (ideas._single_idea_post), but it stayed in calendar.json: its day still counted as taken and its reminder still
+    went off on a day the calendar showed as empty. Now Remove takes that post off the calendar the way `ideas.py off`
+    does (kept in the "off" list, so the reminders round takes its event away; one marked posted is left alone), and
+    bringing the idea back (Undo) puts the very same post back on its day, reminder and all. Never raises."""
+    try:
+        import ideas
+        if gone:
+            for c in [c for c in ideas.load_cal()["posts"] if c.get("sidea") == iid]:
+                title, _why = ideas.take_off(c["id"])
+                if title is None:
+                    continue
+                with arrange.locked(ideas.home_lock()):
+                    cal = ideas.load_cal()
+                    for y in cal.get("off") or []:
+                        if isinstance(y, dict) and y.get("id") == c["id"] and y.get("sidea") == iid:
+                            y["off_by"] = OFF_BY
+                    ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))
+            return
+        with arrange.locked(ideas.home_lock()):
+            cal = ideas.load_cal()
+            off = [y for y in cal.get("off") or [] if isinstance(y, dict)]
+            mine = [y for y in off if y.get("sidea") == iid and y.get("off_by") == OFF_BY]
+            if not mine or any(c.get("sidea") == iid for c in cal["posts"]):
+                return
+            y = mine[-1]
+            cal["off"] = [z for z in cal.get("off") or [] if z is not y]
+            cal["posts"].append({k: v for k, v in y.items() if k not in ("off_at", "off_by")})
+            ideas.save_cal(cal)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        arrange.log(f"single ideas: the calendar didn't follow {iid} ({e.__class__.__name__}: {str(e)[:120]})")
 
 
 def remove(iid):
@@ -743,6 +808,7 @@ def remove(iid):
             return 404, {"ok": False, "words": W["didnt"]}
         y["removed"] = now()
         save(kit, d)
+    _cal_follow(iid, True)      # ours (v40 fix): its calendar post comes off with it (see _cal_follow)
     return 200, {"ok": True}
 
 
@@ -1233,9 +1299,11 @@ def _open_page(iid):
     its post) and follows the copy to the post's own page, as the ideas page does."""
     e = html.escape
     ok = isinstance(iid, str) and re.fullmatch(r"s\d{1,6}", iid or "")
+    # ours (v40 fix): the page's own line is `told` (its function and its element); it was named for the word the PC
+    # check reads as the Mac's speaking command, which stopped tools/check_pc.py
     js = r"""
 (async function(){
-  const id = document.body.dataset.id, say = t => { document.getElementById('say').textContent = t; };
+  const id = document.body.dataset.id, told = t => { document.getElementById('told').textContent = t; };
   if (!id) { location.href = '/calendar'; return; }
   let j = null;
   try { const st = await (await fetch('/single-ideas-state', {cache: 'no-store'})).json();
@@ -1246,12 +1314,12 @@ def _open_page(iid):
           const o = await r.json(); if (o && o.ok && typeof o.url === 'string' && o.url.charAt(0) === '/') { location.href = o.url; return; } } } catch (e) {}
   try { const r = await fetch('/single-ideas', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'make', id})});
         j = await r.json(); } catch (e) {}
-  if (!j || !j.ok) { say((j && j.words) || document.body.dataset.didnt); return; }
+  if (!j || !j.ok) { told((j && j.words) || document.body.dataset.didnt); return; }
   if (j.go) { location.href = j.go; return; }
   const tick = async () => {
     let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(j.tray), {cache: 'no-store'})).json(); } catch (e) {}
     if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
-    if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { say(s.words || document.body.dataset.didnt); return; }
+    if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { told(s.words || document.body.dataset.didnt); return; }
     setTimeout(tick, 600);
   };
   setTimeout(tick, 400);
@@ -1259,7 +1327,7 @@ def _open_page(iid):
 """
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Making your post</title>"
             "<style>body{font:17px/1.5 'Helvetica Neue',Helvetica,Arial,sans-serif;color:#16161A;background:#EDEAE4;margin:0;padding:60px 24px;text-align:center}</style></head>"
-            f"<body data-id='{e(iid if ok else '', quote=True)}' data-didnt='{e(W['didnt'], quote=True)}'><p id='say'>{e(W['making'])}</p>"
+            f"<body data-id='{e(iid if ok else '', quote=True)}' data-didnt='{e(W['didnt'], quote=True)}'><p id='told'>{e(W['making'])}</p>"
             f"<script>{js}</script></body></html>")
 POST_PATHS = ("/single-ideas",)
 

@@ -455,7 +455,7 @@ def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None, texts=No
             saved["mine_picks"] = [dict(x) for x in picks]
         # v40: a single post idea's text on screen, each line on its photos or clips in this reel
         if texts:
-            lines = []
+            lines, spans = [], []
             for t in texts:
                 def key(i):
                     if isinstance(i, int):
@@ -464,8 +464,21 @@ def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None, texts=No
                 a, b = key(t.get("on")), key(t.get("to"))
                 if a:
                     lines.append({"t": str(t.get("text") or "")[:80], "from": a, "to": b or a, "r": 0})
-            for j, ln in enumerate(lines):          # lines on the same pieces go on rows of their own
-                ln["r"] = sum(1 for o in lines[:j] if o["from"] == ln["from"])
+                    ta, tb = t.get("a"), t.get("b")
+                    spans.append((ta, tb if b else ta) if type(ta) is int and type(tb) is int and ta <= tb else None)
+            # ours (v40 fix): lines that overlap anywhere (one over photos 1 to 3, one on photo 2) go on rows of their
+            # own, by their places in the idea's order; hers only moved a line that STARTED on the same piece, so
+            # the two sat on one row, on top of each other. A plan with no places: her rule.
+            for j, ln in enumerate(lines):
+                if spans[j] is None:
+                    ln["r"] = sum(1 for o in lines[:j] if o["from"] == ln["from"])
+                    continue
+                r = 0
+                while any(o["r"] == r and (spans[k] is None and o["from"] == ln["from"] or spans[k] is not None
+                                           and spans[k][0] <= spans[j][1] and spans[j][0] <= spans[k][1])
+                          for k, o in enumerate(lines[:j])):
+                    r += 1
+                ln["r"] = r
             if lines:
                 saved["texts"] = {"lines": lines, "x": 0.5, "y": 0.16, "size": 1.0, "font": "clean"}
         saved["updated"] = datetime.now().timestamp()
@@ -571,7 +584,8 @@ def _plan_for(kit, run, done, nums, kind):
     order = [num_of[i] for i in (plan.get("order") or []) if i in num_of]
     # v40: the idea's text on screen, each line on a photo (its number here) or a clip (its library id, found later)
     _PLAN_TEXTS[:] = [{"text": w.get("text"), "on": num_of.get(str(w.get("on")), w.get("on")),
-                       "to": num_of.get(str(w.get("to")), w.get("to"))} for w in (plan.get("words") or []) if isinstance(w, dict)]
+                       "to": num_of.get(str(w.get("to")), w.get("to")), "a": w.get("a"), "b": w.get("b")}      # ours (v40 fix): a, b: its places in the idea's order (for the rows)
+                      for w in (plan.get("words") or []) if isinstance(w, dict)]
     order = [n for k_, n in enumerate(order) if n in nums and n not in order[:k_]]
     nums = order + [n for n in nums if n not in order]
     marks = {num_of[i]: v for i, v in (plan.get("marks") or {}).items() if i in num_of and v in ("+", "-")}

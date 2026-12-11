@@ -848,26 +848,37 @@ def cmd_make(a):
             tx = json.loads(Path(a.texts).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             tx = None
-        if isinstance(tx, dict) and tx.get("lines"):
+        if isinstance(tx, dict) and isinstance(tx.get("lines"), list) and tx["lines"]:
             keys = [("p:%d" % picks[k]) if kind == "photo" else ("c:%d" % (k + 1)) for kind, k in shown]
             out = []
+
+            def held(v, d):
+                # ours (v40 fix): a file changed by hand could hold anything; a number that is no number is the one the
+                # text has by itself, never a stop (float("left") ended the whole make)
+                try:
+                    v = d if isinstance(v, bool) else float(v)
+                except (TypeError, ValueError):
+                    return d
+                return v if v == v and v not in (float("inf"), float("-inf")) else d
             for ln in tx["lines"]:
-                if not isinstance(ln, dict) or ln.get("from") not in keys:
+                if not isinstance(ln, dict) or not isinstance(ln.get("from"), str) or ln["from"] not in keys:
                     continue
                 i = keys.index(ln["from"])
-                j = keys.index(ln["to"]) if ln.get("to") in keys else i
+                j = keys.index(ln["to"]) if isinstance(ln.get("to"), str) and ln["to"] in keys else i
                 i, j = min(i, j), max(i, j)
                 if i >= len(pieces):
                     continue
                 j = min(j, len(pieces) - 1)
                 a_f = pieces[i]["start_f"]
                 b_f = pieces[j]["start_f"] + pieces[j]["dur_f"]
-                out.append({"text": str(ln.get("t") or "").strip(), "start_f": a_f, "dur_f": b_f - a_f, "row": int(ln.get("r") or 0)})
+                row = ln.get("r")
+                out.append({"text": str(ln.get("t") or "").strip(), "start_f": a_f, "dur_f": b_f - a_f,
+                            "row": row if type(row) is int and 0 <= row < 100 else 0})      # ours (v40 fix)
             if out:
                 plan["texts"] = [x for x in out if x["text"]]
-                plan["text_pos"] = {"x": float(tx.get("x", 0.5)), "y": float(tx.get("y", 0.16))}
-                plan["text_size"] = float(tx.get("size", 1.0))
-                plan["text_font"] = tx.get("font") or "clean"      # shown on the page; CapCut writes its own default font
+                plan["text_pos"] = {"x": held(tx.get("x", 0.5), 0.5), "y": held(tx.get("y", 0.16), 0.16)}
+                plan["text_size"] = held(tx.get("size", 1.0), 1.0)
+                plan["text_font"] = tx.get("font") if isinstance(tx.get("font"), str) and tx.get("font") else "clean"      # shown on the page; CapCut writes its own default font
                 (wd / "reel.json").write_text(json.dumps({"plan": plan, "facts": facts}, indent=1), encoding="utf-8")
     status_pieces = [dict({"kind": "photo", "n": picks[k]} if kind == "photo" else {"kind": "clip", "c": k + 1, "src": p["src"]},
                           start=p["start"], dur=p["dur"], fill=bool(p.get("fill", True)), **({"frame": p["frame"]} if p.get("frame") else {}))

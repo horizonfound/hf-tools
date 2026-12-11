@@ -3660,9 +3660,19 @@ def cmd_note(kit, did=None, kind=STORIES):
     if plain:
         say(f"PLAIN: this {'set' if kind == STORIES else 'design'} is only full photos, one to a {unit} (never leave it so: Nicole, Dec 3). "
             "Lay it out with your own layouts: --layouts <file> --replace.")
-    say(f"LAYOUTS: ideas.py layouts --kind {_ikind(kind)} lists them. When there are no frames, or it is plain, choose layouts that make it "
-        "exciting (mixed sizes, a layered or overlapping set, a photo stretched across two slides, an opener that stops the scroll, a closer) "
-        f"and give them as a file: design.py {_fill_cmd(kind)} {_arg(kit.name)} --layouts <file> --design {d['id']}" + (" --replace" if plain or frames else ""))
+    if kind == STORIES:
+        say(f"LAYOUTS: ideas.py layouts --kind {_ikind(kind)} lists them. When there are no frames, or it is plain, choose layouts that make it "
+            "exciting (mixed sizes, a layered or overlapping set, a photo stretched across two slides, an opener that stops the scroll, a closer) "
+            f"and give them as a file: design.py {_fill_cmd(kind)} {_arg(kit.name)} --layouts <file> --design {d['id']}" + (" --replace" if plain or frames else ""))
+    else:
+        # ours (v40 fix): since v40 a carousel the Assistant lays out may use only full slides and Four (layout_state
+        # refuses the rest), and this line still told it to choose layered, overlapping and two-slide layouts: every
+        # carousel pick began with a refusal. A carousel is told what it may use; stories are told what they were.
+        import ideas
+        may = " and ".join('"' + x + '"' for x in ideas.OUR_CAROUSEL_LAYOUTS)
+        say(f"LAYOUTS: a carousel you lay out uses only {may} (one photo to a slide, and four photos, two on top and two below): "
+            "full slides with a Four now and then, an opener that stops the scroll, a closer. When there are no frames, or it is plain, "
+            f"give them as a file: design.py {_fill_cmd(kind)} {_arg(kit.name)} --layouts <file> --design {d['id']}" + (" --replace" if plain or frames else ""))
     if frames and not plain:
         say(f"THEN, to fill its own frames: design.py {_fill_cmd(kind)} {_arg(kit.name)} --photos N,N,N --design {d['id']}")
     else:

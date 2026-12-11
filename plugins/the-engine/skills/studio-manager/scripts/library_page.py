@@ -1575,6 +1575,18 @@ def cmd_find(query, photos=True, clips=True, every=False):
     names = {s["key"]: s["name"] for s in d["shoots"]}
     pw = vault.search_words(query)
     cw = vault.search_words(query, clips=True)
+    # ours (v40 fix): each clip's line also names its video file and its seconds in it, so the steadiest seconds
+    # steady.py prints by video file ("1. IMG_1234.MOV: steadiest 0.4-2.4 s") can be matched to the clip ids an idea
+    # must use. A file name only, in the chat only: never a path, and the page's own data is unchanged.
+    where = {}
+    if clips:
+        try:
+            v_ = vault.find()
+            for c in vault.catalog(v_, photos=False)["clips"] if v_ is not None else ():
+                if c.get("video"):
+                    where["c:" + vault.clip_out_key(c["kit"], c["id"])] = " | in %s, %g-%g s" % (c["video"], c["start"], c["end"])
+        except (Exception, SystemExit):  # noqa: BLE001  (the lines are simply as they were)
+            where = {}
     r = d.get("reading") or {}
     if r.get("can") and (r.get("running") or r.get("done", 0) < r.get("total", 0)):
         say("Still reading the library's photos for search: %d of %d. A word may find more in a few minutes." % (r.get("done", 0), r.get("total", 0)))
@@ -1588,7 +1600,7 @@ def cmd_find(query, photos=True, clips=True, every=False):
         if clips:
             say(f"Clips in the library: {len(d['clips'])}" + (f" (the first {ALL_MOST} listed)" if len(d["clips"]) > ALL_MOST else ""))
             for c in d["clips"][:ALL_MOST]:
-                say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s")
+                say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}")
         say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
         return 0
     if photos:
@@ -1600,7 +1612,7 @@ def cmd_find(query, photos=True, clips=True, every=False):
         got = [c for c in d["clips"] if vault.found(cw, c["text"])] if cw else []
         say(f"Clips matching \"{' '.join(cw)}\": {len(got)}" if cw else "Clips: no word to search by. (find --all lists the whole library.)")
         for c in got:
-            say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s")
+            say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}")
     say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
     return 0
 

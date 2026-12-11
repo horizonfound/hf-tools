@@ -4722,10 +4722,14 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 return f"c:{place[k[2:]]}" if k[2:] in place else None
             return k
         lines = []
-        for ln in tx["lines"]:
+        # ours (v40 fix): a record changed by hand could hold anything (a line that is no line, lines that are no
+        # list): only what can be placed is handed on, so the reel is still made (it stopped with "Something went wrong")
+        for ln in tx["lines"] if isinstance(tx["lines"], list) else []:
+            if not isinstance(ln, dict):
+                continue
             a2, b2 = k2(ln.get("from")), k2(ln.get("to", ln.get("from")))
-            if a2:
-                lines.append(dict(ln, **{"from": a2, "to": b2 or a2}))
+            if a2 and isinstance(a2, str):
+                lines.append(dict(ln, **{"from": a2, "to": b2 if isinstance(b2, str) and b2 else a2}))
         if lines:
             arrange.write_whole(work / "texts.json", dict(tx, lines=lines))
             cmd += ["--texts", str(work / "texts.json")]
@@ -9751,9 +9755,10 @@ TEXT_CSS = r"""
 .txdock .sep{width:1px;height:24px;background:rgba(31,36,48,.12)}
 .txdock .tf{display:none;align-items:center;gap:6px}.txdock .tf.on{display:flex}
 .txdock .tf input{border:1px solid rgba(31,36,48,.18);border-radius:999px;padding:5px 12px;font:500 13px inherit;width:230px}
-.txdock .zoom{margin-left:auto;display:flex;align-items:center;gap:6px}
-.txdock .zoom button{width:26px;height:26px;border-radius:50%;border:1px solid rgba(31,36,48,.12);background:#fff;font:600 15px inherit;cursor:pointer}
-.txdock .zoom input{width:110px;accent-color:#D4643F}
+/* ours (v40 fix): "txzoom", not "zoom": the page's photo tiles have a .zoom (absolute, 24px wide) that took this group out of its row and off the window's edge */
+.txdock .txzoom{margin-left:auto;display:flex;align-items:center;gap:6px}
+.txdock .txzoom button{width:26px;height:26px;border-radius:50%;border:1px solid rgba(31,36,48,.12);background:#fff;font:600 15px inherit;cursor:pointer}
+.txdock .txzoom input{width:110px;accent-color:#D4643F}
 .txdock .track{position:relative;background:#fff;border-radius:12px;box-shadow:rgba(31,36,48,.12) 0 0 0 1px;margin-top:6px;overflow-x:auto;overflow-y:hidden}
 .txdock .track::-webkit-scrollbar{height:8px}.txdock .track::-webkit-scrollbar-thumb{background:#C9C3B8;border-radius:4px}
 .txdock .inner{position:relative;padding:0 10px}
@@ -9791,8 +9796,16 @@ TEXT_JS = r"""
   var TX = {lines: [], x: 0.5, y: 0.16, size: 1, font: 'clean'};
   var past = [], future = [], sel = -1, picked = -1, PX = 118, plan = null, keys = [], starts = [], tot = 0, cur = 0, showing = -1;
   var snap = function(){ return JSON.stringify(TX); };
+  // ours (v40 fix): what is saved. A line with no words in it yet (just cleared, or being typed again) stays on this
+  // page and is left out of the save: the Assistant refuses a line with no words, and the page sends every field with
+  // every save, so one empty line stopped everything else on the page from saving (the pace, the order, the song).
+  // ours (v40 fix): nor a line with no place (no photo or clip it sits on): that too refused every later save.
+  function kept(){ return {lines: TX.lines.filter(function(l){ return /\S/.test(l.t || '') && typeof l.from === 'string' && !!l.from; }), x: TX.x, y: TX.y, size: TX.size, font: TX.font}; }
+  function taken(t){ return {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: t.font || 'clean'}; }
+  var MOST = 40;                                      // ours (v40 fix): reel_page.TEXT_LINES_MOST; one more refuses the whole save
   function changed(before){ if (before !== snap()) { past.push(before); future.length = 0; } after(); R.save(); }
   function after(){ $('txUndo').disabled = !past.length; $('txRedo').disabled = !future.length; $('txFont').value = TX.font; draw(); showAt(cur); }
+  function room(){ $('txAdd').disabled = TX.lines.length >= MOST; }      // ours (v40 fix)
   // ---- on the preview
   var phone = $('pvPhone');
   var guide = document.createElement('div'); guide.className = 'txguide'; phone.appendChild(guide);
@@ -9816,7 +9829,7 @@ TEXT_JS = r"""
     + '<button class="sbtn" id="txAdd" type="button">' + esc(W.tx_add) + '</button>'
     + '<span class="tf" id="txTf"><input type="text" id="txIn" maxlength="80" aria-label="' + esc(W.tx_field) + '"><button class="sbtn" id="txDel" type="button">' + esc(W.tx_del) + '</button></span>'
     + '<span class="sep"></span><button class="sbtn" id="txUndo" type="button" disabled>' + esc(W.tx_undo) + '</button><button class="sbtn" id="txRedo" type="button" disabled>' + esc(W.tx_redo) + '</button>'
-    + '<span class="zoom"><button id="txZo" type="button" aria-label="Zoom out">−</button><input type="range" id="txZ" min="40" max="260" value="118" aria-label="Zoom"><button id="txZi" type="button" aria-label="Zoom in">+</button></span></div>'
+    + '<span class="txzoom"><button id="txZo" type="button" aria-label="Zoom out">−</button><input type="range" id="txZ" min="40" max="260" value="118" aria-label="Zoom"><button id="txZi" type="button" aria-label="Zoom in">+</button></span></div>'
     + '<div class="track" id="txTrack"><div class="inner" id="txInner"><div class="ruler" id="txRuler"></div>'
     + '<div class="lane"><span class="lab">' + esc(W.tx_lane) + '</span><div id="txRows"></div></div><div class="lane pcs"><div id="txPcs"></div></div><div class="head" id="txHead"></div></div></div>'
     + '<div class="hint">' + esc(W.tx_hint) + '</div></div>';
@@ -9857,11 +9870,12 @@ TEXT_JS = r"""
       h += '</div>';
     }
     $('txRows').innerHTML = h;
-    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); picked = +e.dataset.i; R.pv.stop(); R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
+    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; picked = +e.dataset.i; R.pv.stop(); R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
     $('txRows').querySelectorAll('.tb').forEach(function(e){ e.addEventListener('pointerdown', function(ev){ grab(ev, +e.dataset.i, ev.target.classList.contains('l') ? 'l' : ev.target.classList.contains('r') ? 'r' : 'move'); }); });
     $('txTf').classList.toggle('on', sel >= 0 && !!TX.lines[sel]);
     if (sel >= 0 && TX.lines[sel] && document.activeElement !== $('txIn')) $('txIn').value = TX.lines[sel].t;
     $('txHead').style.left = (10 + cur * PX) + 'px';
+    room();
   }
   function grab(ev, i, how){
     ev.preventDefault(); ev.stopPropagation();
@@ -9906,7 +9920,24 @@ TEXT_JS = r"""
     go(ev); sel = -1; draw();
     addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
-  $('txTrack').addEventListener('dblclick', function(e){ e.preventDefault(); toggle(); });
+  // ours (v40 fix): "double-click or the space bar plays and pauses" never worked on the timeline: the first press
+  // redraws it, so the thing that was pressed is gone before the second and the browser sends no double-click. The
+  // two presses are counted here instead (close together in time and place), before anything else sees the second;
+  // it plays when it was paused at the first press and pauses when it was playing.
+  var lastDown = null, skipClick = 0;
+  $('txTrack').addEventListener('pointerdown', function(ev){
+    var tr = $('txTrack');
+    if (!plan || ev.button > 0 || (ev.target === tr && ev.offsetY >= tr.clientHeight)) return;
+    var at = Date.now(), was = lastDown;
+    if (was && at - was.at < 450 && Math.abs(ev.clientX - was.x) < 6 && Math.abs(ev.clientY - was.y) < 6) {
+      lastDown = null; skipClick = at;
+      ev.preventDefault(); ev.stopPropagation();
+      if (was.playing) R.pv.stop(); else R.pv.play();
+      return;
+    }
+    lastDown = {at: at, x: ev.clientX, y: ev.clientY, playing: R.pv.playing()};
+  }, true);
+  $('txTrack').addEventListener('dblclick', function(e){ e.preventDefault(); });
   function toggle(){ if (R.pv.playing()) R.pv.stop(); else R.pv.play(); }
   $('txPlay').onclick = toggle;
   document.addEventListener('keydown', function(e){
@@ -9914,13 +9945,17 @@ TEXT_JS = r"""
     var a = document.activeElement, tag = a && a.tagName; if (/INPUT|TEXTAREA|SELECT/.test(tag) || (a && a.isContentEditable)) return;
     e.preventDefault(); toggle();
   });
-  $('txIn').addEventListener('focus', function(){ $('txIn').dataset.before = snap(); });
-  $('txIn').addEventListener('input', function(){ if (sel < 0 || !TX.lines[sel]) return; TX.lines[sel].t = $('txIn').value; draw(); showAt(cur); });
-  $('txIn').addEventListener('change', function(){ var b = $('txIn').dataset.before; if (b && b !== snap()) { past.push(b); future.length = 0; after(); R.save(); } $('txIn').dataset.before = snap(); });
+  var typing = false;      // ours (v40 fix): words typed into the box that are not saved yet (typing saves when the box is left)
+  $('txIn').addEventListener('focus', function(){ $('txIn').dataset.before = snap(); typing = false; });
+  $('txIn').addEventListener('input', function(){ if (sel < 0 || !TX.lines[sel]) return; TX.lines[sel].t = $('txIn').value; typing = true; draw(); showAt(cur); });
+  $('txIn').addEventListener('change', function(){ typing = false; var b = $('txIn').dataset.before; if (b && b !== snap()) { past.push(b); future.length = 0; after(); R.save(); } $('txIn').dataset.before = snap(); });
   $('txDel').onclick = function(){ if (sel < 0) return; var b = snap(); TX.lines.splice(sel, 1); sel = -1; closeRows(); changed(b); };
   $('txAdd').onclick = function(){
-    if (!plan) return;
-    var i = picked >= 0 ? picked : pieceAtX(10 + cur * PX), b = snap();
+    if (!plan || TX.lines.length >= MOST) return;       // ours (v40 fix)
+    // ours (v40 fix): the photo that was clicked may have left the reel since (taken out in step 2): then the new
+    // line goes where the play line is, never on a place that is not there (a line with no place stopped every save)
+    var i = picked >= 0 && picked < keys.length ? picked : pieceAtX(10 + cur * PX), b = snap();
+    if (typeof keys[i] !== 'string') return;
     var l = {t: W.tx_new, from: keys[i], to: keys[i], r: 0}; TX.lines.push(l); l.r = freeRow(i, i, l);
     TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(l);
     changed(b); $('txIn').focus(); $('txIn').select();
@@ -9966,7 +10001,9 @@ TEXT_JS = r"""
   function seek(t){ showAt(t); }
   // ---- what the preview tells it
   R.txPlan = function(j){
+    var pk = picked >= 0 ? keys[picked] : null;        // ours (v40 fix): the clicked photo stays the clicked one by what it is, not by its old place
     plan = j; keys = j.pieces.map(keyOf); starts = j.pieces.map(function(p){ return p.start; }); tot = j.length || 0;
+    picked = typeof pk === 'string' ? keys.indexOf(pk) : -1;
     dock.classList.toggle('on', !!(watch && watch.getBoundingClientRect().top < innerHeight && watch.getBoundingClientRect().bottom > 0));
     placeDock(); cur = 0; draw(); showAt(0);
   };
@@ -9976,12 +10013,30 @@ TEXT_JS = r"""
   R.txStop = function(){ $('txPlay').innerHTML = '&#9654;'; place(); };
   addEventListener('resize', function(){ place(); placeDock(); });
   R.part({
-    fields: function(){ return {texts: TX}; },
+    fields: function(){ return {texts: kept()}; },
     adopt: function(st, first){
       var t = (st.saved || {}).texts;
-      if (t && typeof t === 'object' && (first || !past.length)) {
-        TX = {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: t.font || 'clean'};
+      // ours (v40 fix): a state that arrives later is something saved elsewhere (another window, the chat). Its text is
+      // taken whenever it differs from this page's, and Undo's lists are emptied, so this page's next save can never
+      // put an older text back over it (hers kept the page's own text once anything had been changed here).
+      var theirs = t && typeof t === 'object' ? taken(t) : null;
+      var newer = !first && !!theirs && JSON.stringify(theirs) !== JSON.stringify(kept());
+      // ours (v40 fix): words being typed right now (the cursor still in the box, nothing saved yet) are not thrown
+      // away with the rest: they are put into the arriving text, on their own line, and saved at once on top of it.
+      // Before, anything saved meanwhile (the chat naming clips, a second window) silently put the line back to what it was.
+      var mine = newer && typing && document.activeElement === $('txIn') && sel >= 0 && TX.lines[sel] && /\S/.test(TX.lines[sel].t || '') && typeof TX.lines[sel].from === 'string' ? TX.lines[sel] : null, keep = -1, added = false;
+      if (mine) {
+        for (var k = 0; k < theirs.lines.length && keep < 0; k++) { var tl = theirs.lines[k]; if (tl.from === mine.from && tl.to === (mine.to || mine.from) && tl.r === (mine.r || 0)) keep = k; }
+        if (keep >= 0) theirs.lines[keep].t = mine.t;
+        else if (theirs.lines.length < MOST) { theirs.lines.push({t: mine.t, from: mine.from, to: mine.to || mine.from, r: 0}); keep = theirs.lines.length - 1; added = true; }
+      }
+      if (theirs && (first || !past.length || newer)) {
+        TX = theirs;
+        if (keep >= 0 && added) { var ml = TX.lines[keep], ms = span(ml); ml.r = ms ? freeRow(ms[0], ms[1], ml) : 0; }
+        if (newer) { past.length = 0; future.length = 0; sel = keep; }
+        if (keep >= 0) { $('txIn').dataset.before = snap(); R.save(); }
         if ($('txFont')) $('txFont').value = TX.font;
+        if (newer) { $('txUndo').disabled = true; $('txRedo').disabled = true; }
       }
       draw(); if (plan) showAt(cur);
     }
@@ -11068,7 +11123,7 @@ def main():
     fl.add_argument("--which", action="store_true", help="only say which single post saved these words (--for): POST ... or NONE; changes nothing")
     fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
-    fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"tp-layered\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
+    fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"cs-4\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
     fl.add_argument("--replace", action="store_true", help="round 9, with --layouts: lay out a post whose slides already have photos (a plain one) anew; its words stay")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
     j.add_argument("kit")

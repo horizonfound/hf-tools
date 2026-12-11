@@ -671,6 +671,13 @@ def bmp_pixels(path):
     d = Path(path).read_bytes()
     if d[:2] != b"BM":
         raise ValueError("not a BMP")
+    # ours (v40 fix): a BMP cut short (a full disk under sips' scratch file) or one whose header lies about its size
+    # used to leave here as an IndexError or a struct.error, which nothing that draws a contact sheet catches (they
+    # catch ValueError: "this photo can't be read, leave its square empty"), so one bad small copy stopped the whole
+    # sheet; and a width in the billions asked for gigabytes before failing. Everything is checked against the
+    # file's real length first now, and every such file is a ValueError.
+    if len(d) < 54:
+        raise ValueError("BMP cut short")
     off = struct.unpack_from("<I", d, 10)[0]
     w, h = struct.unpack_from("<ii", d, 18)
     bpp = struct.unpack_from("<H", d, 28)[0]
@@ -682,8 +689,14 @@ def bmp_pixels(path):
     if bpp == 32 and comp == 3:
         hdr = struct.unpack_from("<I", d, 14)[0]
         mpos = 14 + 40 if hdr >= 52 else 14 + hdr
+        if mpos + 12 > len(d):                                # ours (v40 fix)
+            raise ValueError("BMP cut short")
         rm, gm, bm = struct.unpack_from("<III", d, mpos)
         if not (rm and gm and bm):
+            raise ValueError("unexpected BMP layout")
+        # ours (v40 fix): only whole-byte colors are read below (what sips writes). A file with wider or narrower
+        # masks (10 bits a color) came out in wrong colors without a word; it is refused, as it was before v40.
+        if any((m >> ((m & -m).bit_length() - 1)) != 255 for m in (rm, gm, bm)):
             raise ValueError("unexpected BMP layout")
         shifts = tuple((m & -m).bit_length() - 1 for m in (rm, gm, bm))
     elif bpp not in (24, 32) or comp != 0:
@@ -692,6 +705,8 @@ def bmp_pixels(path):
     h = abs(h)
     step = bpp // 8
     stride = (w * step + 3) & ~3
+    if w <= 0 or h <= 0 or off < 26 or off + (h - 1) * stride + w * step > len(d):    # ours (v40 fix): see the top
+        raise ValueError("BMP cut short")
     rows = []
     for y in range(h):
         src = off + y * stride

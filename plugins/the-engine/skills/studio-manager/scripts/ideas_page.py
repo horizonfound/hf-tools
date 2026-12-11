@@ -957,6 +957,8 @@ CAL_JS = r"""
     if (Q.get('said')) $('calsay').textContent = Q.get('said');
     const u = new URL(location.href); ['placed', 'kit', 'said', 'just'].forEach(k => u.searchParams.delete(k)); history.replaceState(null, '', u);
   }
+  // ours (v40 fix): "just" never stays in the address, whatever else the link carried: after Got it (or a reload) nothing lights up again
+  if (Q.has('just')) { const u2 = new URL(location.href); u2.searchParams.delete('just'); history.replaceState(null, '', u2); }
 
   drawAll();
   // v40: Just added, a line over the month naming what was put on it (Nicole: "if they added multiples, it would have that there as well")
@@ -965,9 +967,10 @@ CAL_JS = r"""
     if (!just.length) return;
     const one = p => '<b>' + esc(p.title) + '</b> (' + esc(DAYSHORT(p.date)) + ')';
     let words;
-    if (just.length === 1) words = JA_ONE.replace('{post}', one(just[0]));
-    else if (just.length <= 3) words = JA_FEW.replace('{posts}', just.slice(0, -1).map(one).join(', ') + ' and ' + one(just[just.length - 1]));
-    else words = JA_MANY.replace('{n}', just.length);
+    // ours (v40 fix): put in by a function, so a title with "$&" or "$'" in it is shown as written (replace() reads those as patterns)
+    if (just.length === 1) words = JA_ONE.replace('{post}', () => one(just[0]));
+    else if (just.length <= 3) words = JA_FEW.replace('{posts}', () => just.slice(0, -1).map(one).join(', ') + ' and ' + one(just[just.length - 1]));
+    else words = JA_MANY.replace('{n}', () => just.length);
     const line = document.createElement('div'); line.className = 'ja-line';
     line.innerHTML = '<span>' + words + '</span><button class="x" type="button">' + esc(JA_GOT) + '</button>';
     $('calview').prepend(line);

@@ -7,7 +7,7 @@ style notes, a carousel laid out again, the closer look, the ideas' card rule, a
 On a scratch STUDIO_HOME (posts.py setup, then post kits written by hand: kit.json and a numbered sheet.json; no pictures
 are drawn), so it runs on a Mac and on a PC:
   * get to know you: answers that can't be read right now are never taken for none and never saved over; a damaged file
-    is kept aside and the version before used; eleven answers saved at the same moment are all kept; the words of a
+    is kept aside and the version before used; an answer to every question saved at the same moment are all kept; the words of a
     second window are kept, and so is a long answer that was emptied; a slower, older save never lands last; a long talk
     (70,000 letters) is kept; home still opens when they can't be read; `about_you.py url` gives the page's address or
     says STOP;
@@ -224,12 +224,12 @@ def check_about(w):
          code == 200 and js(f)["answers"].get("type") == "Families and newborns, mostly at home." and js(f)["answers"].get("style") == "Warm and true." and len(aside) == 1
          and '"Fam' in aside[0].read_text(encoding="utf-8"), (code, js(f), [p.name for p in aside]))
     case("the version before is kept beside it", (w.studio / "about-you.prev.json").exists())
-    # eleven at once
+    # every question at once (eleven in version 20; twelve since v40's goals question)
     for p in list(w.studio.glob("about-you*")):
         p.unlink()
     with concurrent.futures.ThreadPoolExecutor(4) as ex:           # as many as a browser sends at once; the server's door holds five
         got = list(ex.map(lambda q: save(q, "Words about " + q)[0], A.IDS))
-    case("eleven answers saved on top of each other: every one is kept", got == [200] * 11 and js(f)["answers"] == {q: "Words about " + q for q in A.IDS}, sorted(js(f)["answers"]))
+    case("an answer to every question saved on top of each other: every one is kept", got == [200] * len(A.IDS) and len(A.IDS) == 12 and js(f)["answers"] == {q: "Words about " + q for q in A.IDS}, sorted(js(f)["answers"]))
     # two windows
     save("more", "Weddings, small ones, with people who laugh.", was="Words about more", page="one", n=1)
     code, j, _ = save("more", "Elopements.", was="Words about more", page="two", n=1)

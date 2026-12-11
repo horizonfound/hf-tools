@@ -162,7 +162,7 @@ def guides():
         print("skip  the guides are not beside this copy")
         return
     n = len(re.findall(r'^    \("[a-z]+", \d, "', (SCRIPTS / "about_you.py").read_text(encoding="utf-8"), re.M))
-    asked = {11: "eleven"}.get(n, n)
+    asked = {11: "eleven", 12: "twelve"}.get(n, n)   # v40: a twelfth question (goals); the guides say twelve
     for name, t in (("the Mac guide", mac), ("the PC guide", pc)):
         old = [w for w in ("My posting queue", "Add to my queue", "words page", "drag your photos and videos in", "a few quick questions", "a few setup questions", "sneak peek", "Select the folder button",
                            "caption is optional", "with your caption") if w in t]
@@ -204,10 +204,17 @@ def no_history():
     src = (SCRIPTS / "ideas.py").read_text(encoding="utf-8")
     said = [ln.strip() for ln in src.splitlines() if re.match(r"\s*(?:raise ValueError\(|say\(\"FOR EACH|say\(\"  BEHIND|\+ \" \()", ln) and re.search(r"Nicole|round \d", ln.split("   #")[0])]
     check("ideas.py's refusals and draft steps print no names or rounds", not said, said[:3])
+    # v40: single_ideas.py refuses in the same words (its refusals are `return None, "..."`); ours (v40 fix) took the name out
+    src2 = (SCRIPTS / "single_ideas.py").read_text(encoding="utf-8")
+    said2 = [ln.strip() for ln in src2.splitlines() if re.match(r"\s*(?:return None, \"|raise ValueError\()", ln) and re.search(r"Nicole|Dustin|round \d", ln.split("   #")[0])]
+    check("single_ideas.py's refusals print no names or rounds either (v40)", not said2, said2[:3])
     check("a carousel's or stories' draft is always given as a file (a PC's command line strips a pasted list's quotes)",
           "--design '[" not in src and src.count("--design <file>") >= 2)
     n = sum(len(p.read_text(encoding="utf-8").split()) for p in (ROOT / "plugins").rglob("*.md"))
-    check("the instructions stay near the size v39 came in at (128,164 words; 129,000 at most)", n <= 129000, n)
+    # v40: Nicole's v40 added to the ideas parts on purpose (her READ THIS FIRST: "about 1,300 more words, almost all in
+    # parts/single-post-ideas.md, which is only read when someone asks for single post ideas"), and the lanes added three
+    # sentences; the ceiling moves with it and still stops the instructions growing unnoticed.
+    check("the instructions stay near the size v40 came in at (130,891 words; 131,700 at most; v39 came in at 128,164)", n <= 131700, n)
 
 
 for fn in (pasted_lines, dates, choosing, timing, guides, no_history):
