@@ -2636,7 +2636,7 @@ class Handler(SimpleHTTPRequestHandler):
             # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
             import ideas
             return ideas.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/single-ideas", "/single-ideas-state"):
+        if path in ("/single-ideas", "/single-ideas-state", "/single-idea-open"):     # v40: + a calendar post's single idea
             # round 5 (Nicole, Dec 3): Ideas for a single post (single_ideas.py)
             import single_ideas
             return single_ideas.handle_get(self, path, urlsplit(self.path).query)

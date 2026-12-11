@@ -184,9 +184,12 @@ def check_stories_page(case, work):
     for k in ("title", "lede", "count", "bands", "save", "preview"):
         case(f"stories page: her words: {HERS[k][:70]}", HERS[k].replace("'", "&#x27;") in story or HERS[k] in story, HERS[k])
     case("stories page: the tab says her \"Stories Designer\"", f"<title>{HERS['tab']}" in story)
-    case("stories page: the Carousel / Stories switch beside the title, Stories marked as the one open",
-         re.search(r"<span class='kindnav' id='kindnav'><a href='/design\.html\?kit=2026-11-01%20Fake%20beach'>Carousel</a><a href='/design\.html\?kit=2026-11-01%20Fake%20beach&amp;kind=stories' class='on' aria-current='page'>Stories</a></span>", story) is not None)
-    case("carousel page: the same switch, Carousel marked", "<a href='/design.html?kit=2026-11-01%20Fake%20beach' class='on' aria-current='page'>Carousel</a>" in car)
+    # v40 (Nicole, Dec 8: going from stories to carousels from the title "we shouldn't do that"): the Carousel / Stories
+    # switch beside the title is gone from both pages; the top bar's shoot row is the way between them
+    # (tests/v40_small_check.py looks for it on the page as the server sends it).
+    case("stories page (v40): no Carousel / Stories switch beside the title any more", "id='kindnav'" not in story and "<span class='kindnav'" not in story
+         and re.search(r"<span class='eyebrow'>[^<]*</span><h1 id='title'>", story) is not None)
+    case("carousel page (v40): none there either", "id='kindnav'" not in car and "<span class='eyebrow'>Carousel designer</span><h1 id='title'>" in car)
     case("both pages: \"← Back to the post kit\" (her words, with her arrow)", all("<span class='arr' aria-hidden='true'>&larr;</span>Back to the post kit</a>" in p for p in (story, car)))
     case("stories page: the bands' tick is on to start with (hers)", "id='gridcrop' checked aria-label=\"Show Instagram's guides\"" in story or "id='gridcrop' checked aria-label='Show Instagram&#x27;s guides'" in story, re.findall(r"id='gridcrop'[^>]*>", story))
     case("stories page: the folder's button is Open folder (hers, v27), there from the start", "id='open-carousel' type='button'>Open folder</button>" in story and "id='open-wrap' hidden" not in story)

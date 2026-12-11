@@ -122,6 +122,8 @@ def check_words():
     for name, table in tables.items():
         bad = []
         for k, v in table.items():
+            if k.startswith("tx_"):      # v40: text on screen is not in her v27 page; her v40 words are held by tests/v40_reel_text_check.py
+                continue
             for frag in re.split(r"\{\w+\}", v):
                 if len(frag.strip()) >= 2 and frag not in text:
                     bad.append((k, frag))
@@ -609,7 +611,8 @@ def check_page(c, s):
                  last: Array.from(document.querySelectorAll('section.step:not([hidden])')).pop().id,
                  num: document.querySelector('#watch .num').textContent, dnum: document.querySelector('#stepDirect .num').textContent})""")
     case("her words on the watch step: the heading, her line for a reel, the empty phone's line, Song and Pace, the buttons, the pace chips, Play the reel, Undo's title; no B-roll words, no style box on a photos reel",
-         t["h2"] == W["watch_h2"] and t["say"] == W["pv_say_reel_html"] and not t["broll"] and t["empty"] == W["pv_empty"] and t["wls"] == [W["pv_song"], W["pv_pace"]]
+         t["h2"] == W["watch_h2"] and t["say"] == W["pv_say_reel_html"] and not t["broll"] and t["empty"] == W["pv_empty"] and t["wls"] == [W["pv_song"], W["pv_pace"], W["tx_font"]]      # v40: text on screen adds its Font menu
+        
          and t["btns"] == [W["pv_part"], W["pv_mix"], W["pv_undo"], W["pv_redo"], W["pv_make"]] and t["chips"] == [R.WORDS["vibe_%s_b" % v] for v in R.VIBES]
          and not t["styleBox"] and not t["osBox"] and not t["saveVid"] and t["play"] == W["pv_play"] and t["undoTitle"] == W["pv_undo_title"], t)
     case("her words on the direct step, and its line \"Edit my reel for <shoot>, <reel>\" (several reels, no note)",
@@ -724,7 +727,8 @@ def check_broll_page(c, s):
                  titles: [document.getElementById('pvText').title, document.getElementById('pvKnob').title],
                  direct: document.getElementById('stepDirect').hidden, text: document.getElementById('osText').value, textShown: !document.getElementById('pvText').hidden})""")
     case("her B-roll words: her line, Words on screen with its placeholder, hint, the three fonts and four styles, Save my video (the main button) and Make this one in CapCut, the drag titles; no pace chips, no style box, no direct step",
-         t["say"] == W["pv_say_broll_html"] and not t["reel"] and not t["pace"] and not t["styleBox"] and t["wls"] == [W["pv_song"], W["os_wl"]]
+         t["say"] == W["pv_say_broll_html"] and not t["reel"] and not t["pace"] and not t["styleBox"] and t["wls"] == [W["pv_song"], W["os_wl"], W["tx_font"]]      # v40: text on screen adds its Font menu
+        
          and t["ph"] == W["os_placeholder"] and t["hint"] == W["os_hint_html"] and t["max"] == R.ONSCREEN_TEXT_MAX
          and t["fonts"] == [[f, W["os_" + f]] for f in R.OS_FONTS] and t["styles"] == [[x, W["os_" + x]] for x in R.OS_STYLES]
          and t["btns"] == [W["os_save"], W["pv_make"]] and t["mainBtn"] and t["titles"] == [W["os_move"], W["os_size"]] and t["direct"]

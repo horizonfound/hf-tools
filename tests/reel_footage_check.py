@@ -1096,6 +1096,8 @@ def check_test_make(c, s):
     case("nothing asked of the internet", not c.outside_requests(), c.outside_requests()[:3])
     page = c.js("document.documentElement.outerHTML")
     on = page.replace('draggable="false"', "")      # v37: Move's picture turns the browser's own drag OFF, for our pointer drag
+    # v40: the text timeline turns the browser's own drag off on its track the same way (a dragstart that is only stopped)
+    on = on.replace("$('txTrack').addEventListener('dragstart', function(e){ e.preventDefault(); });", "")
     case("no HTML5 drag on the page, and no path in it", "draggable=" not in on and "dragstart" not in on and not re.search(r"/private/|/Users/", page))
 
 

@@ -850,6 +850,14 @@ WATCH_WORDS = {
     "pv_couldnt": "I couldn't work out the cut just now. Try again in a moment.",
     "pv_cant": "This one can't be cut yet.",
     "pv_make": "Make this one in CapCut",
+    # v40: text on screen (her approved mock-up, round 6)
+    "tx_font": "Font", "tx_clean": "Clean", "tx_bold": "Bold", "tx_type": "Typewriter", "tx_hand": "Handwritten",
+    "tx_capcut": "Your text goes into your CapCut project as text, so you can still change the words, the font and the size there too.",
+    "tx_move": "Drag the text to move it, and drag its corner to make it bigger or smaller. It changes all the text in this reel.",
+    "tx_back": "Put it back", "tx_add": "+ Add text", "tx_del": "Delete text", "tx_undo": "↶ Undo", "tx_redo": "↷ Redo",
+    "tx_lane": "TEXT", "tx_new": "your text", "tx_field": "Text",
+    "tx_hint": "Drag to scrub · drag a text box to move it, it lands on the photos under it · drag its ends to stretch it · text that overlaps drops to a row below · double-click or the space bar plays and pauses",
+    "tx_clip": "Clip", "tx_photo": "Photo",
 }
 
 # B-roll: words on screen (her v27, section 4): one line of words over the whole reel, dragged into place on the
@@ -4046,6 +4054,43 @@ def _onscreen(v):
             "y": num("y", OS_Y[0], OS_Y[1], 0.24), "size": num("size", OS_SIZE[0], OS_SIZE[1], 1.0), "hold": "all"}
 
 
+TEXT_FONTS = ("clean", "bold", "type", "hand")      # v40: Clean, Bold, Typewriter, Handwritten (always white)
+TEXT_LINES_MOST = 40
+
+
+def _texts(v):
+    """v40 (Nicole, Dec 8, her approved mock-up "Text on screen", round 6): a reel's text on screen. {"lines": [{"t": the
+    words, "from"/"to": the photo or clip it starts and ends on ("p:<photo number>" or "c:<the clip's moment id>"), "r": its row}],
+    "x", "y": where the middle of the text sits (a share of the screen), "size", "font"}. Lines sit on photos, not on
+    seconds, so they stay with them when the song or the pace changes. Moving or sizing changes all the text."""
+    if not isinstance(v, dict) or set(v) - {"lines", "x", "y", "size", "font"}:
+        raise Refused("texts")
+    lines = v.get("lines") or []
+    if not isinstance(lines, list) or len(lines) > TEXT_LINES_MOST:
+        raise Refused("texts")
+    key = re.compile(r"(p:\d{1,5}|c:[A-Za-z0-9_-]{1,40})")      # a photo by its number, a clip by its moment's id
+    out = []
+    for x in lines:
+        if not isinstance(x, dict) or set(x) - {"t", "from", "to", "r"}:
+            raise Refused("texts")
+        t = re.sub(r"\s+", " ", _text(x.get("t", ""), 120)).strip()
+        a, b, r = x.get("from"), x.get("to", x.get("from")), x.get("r", 0)
+        if not t or not isinstance(a, str) or not isinstance(b, str) or not key.fullmatch(a) or not key.fullmatch(b) \
+                or type(r) is not int or not 0 <= r < TEXT_LINES_MOST:
+            raise Refused("texts")
+        out.append({"t": t[:80], "from": a, "to": b, "r": r})
+    font = v.get("font", TEXT_FONTS[0])
+    if font not in TEXT_FONTS:
+        raise Refused("texts")
+
+    def num(k, lo, hi, d):
+        n = v.get(k, d)
+        if type(n) not in (int, float) or n != n or not lo <= n <= hi:
+            raise Refused("texts")
+        return round(float(n), 3)
+    return {"lines": out, "x": num("x", 0.05, 0.95, 0.5), "y": num("y", 0.05, 0.95, 0.16), "size": num("size", 0.4, 3.0, 1.0), "font": font}
+
+
 def _feel(v):
     v = re.sub(r"\s+", " ", _text(v, 200)).strip()
     if len(v) > 40:
@@ -4079,6 +4124,7 @@ SAVE_FIELDS = {
     "likes_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
     # her v27: B-roll's words on screen, where they were dragged and how big
     "onscreen": lambda v, kit, ons: _onscreen(v),
+    "texts": lambda v, kit, ons: _texts(v),            # v40: text on screen, on any reel
 }
 
 
@@ -4666,6 +4712,27 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
             cmd += ["--frames", str(work / "frames.json")]
     except (Exception, SystemExit) as e:  # noqa: BLE001  (placement is a nicety: the reel is made centred without it)
         arrange.log(f"reel page: photo placement skipped: {e.__class__.__name__}")
+    tx = (page_rec.get("saved") or {}).get("texts") if isinstance(page_rec.get("saved"), dict) else None
+    if not preview and isinstance(tx, dict) and tx.get("lines"):
+        # v40: the reel's text on screen goes into the CapCut project, each line on the photos it sits on. A clip is
+        # named here by its moment; the reel maker knows it by its place in --clips (c1, c2...)
+        place = {str(c.get("moment")): i + 1 for i, c in enumerate(clip_list or []) if c.get("moment")}
+        def k2(k):
+            if isinstance(k, str) and k.startswith("c:"):
+                return f"c:{place[k[2:]]}" if k[2:] in place else None
+            return k
+        lines = []
+        # ours (v40 fix): a record changed by hand could hold anything (a line that is no line, lines that are no
+        # list): only what can be placed is handed on, so the reel is still made (it stopped with "Something went wrong")
+        for ln in tx["lines"] if isinstance(tx["lines"], list) else []:
+            if not isinstance(ln, dict):
+                continue
+            a2, b2 = k2(ln.get("from")), k2(ln.get("to", ln.get("from")))
+            if a2 and isinstance(a2, str):
+                lines.append(dict(ln, **{"from": a2, "to": b2 if isinstance(b2, str) and b2 else a2}))
+        if lines:
+            arrange.write_whole(work / "texts.json", dict(tx, lines=lines))
+            cmd += ["--texts", str(work / "texts.json")]
     if ask.get("hook"):
         cmd += ["--hook", ask["hook"]]          # Claude's make only (decision 15): words on the first photo, when they ask
     elif style == BROLL_STYLE and not preview:
@@ -7058,7 +7125,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
             if steps.count(say1) == 1:
                 steps = steps.replace(say1, idea_hint + say1, 1)
     back_href, back_words = _back(kit_name, kit_page, w)
-    css = look.head_css() + idea_css + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS \
+    css = look.head_css() + idea_css + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS + TEXT_CSS \
         + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "")
     head = _head(w, title, e(w["lede_vault"] if vault else w["lede_" + kind]), back_href, back_words, kit_name, css, w["all_reels"], kind)
     if TRIM_PANEL:                     # her v25 panel sits above the page's scripts (hers), before the wrap: the head is split round it
@@ -7078,7 +7145,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
-        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
+        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + TEXT_JS + "</script><script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
         + _putday()                                   # round 4: "Put it on your calendar?" once a reel is made
         + "</body></html>")
 
@@ -9395,6 +9462,7 @@ WATCH_JS = r"""
       if (!j.ok) { pvStop(); PV.plan = null; empty(j.problem || j.words || W.pv_cant); $('pvWords').textContent = ''; return; }
       var wasPlaying = PV.playing; pvStop();
       PV.plan = j; PV.seen = true; $('pvEmpty').hidden = true;
+      if (R.txPlan) R.txPlan(j);                         // v40: the text timeline follows the cut
       words(j);
       j.pieces.forEach(function(p){ if (p.kind === 'photo' && byN[p.n]) { var im = new Image(); im.src = photoSrc(p.n); } });
       var first = j.pieces.filter(function(p){ return p.kind === 'clip' && p.key; })[0];
@@ -9429,6 +9497,7 @@ WATCH_JS = r"""
     var img = $('pvImg'), v = $('pvVid');
     if (i === PV.cur && !force) return;
     PV.cur = i;
+    if (R.txPiece && !PV.playing) R.txPiece(i);         // v40: the text of the photo showing
     if (p.kind === 'clip' && p.key) {
       setClip(p.key);
       v.muted = !!R.song(); v.classList.toggle('fit', p.fill === false);
@@ -9454,6 +9523,7 @@ WATCH_JS = r"""
     var t = PV.clock(), L = PV.plan.length || 0;
     if (t >= L) { pvStop(); pvShow(0, true); $('pvProg').style.width = '0'; return; }
     pvShow(pvPiece(t));
+    if (R.txTime) R.txTime(t);                           // v40: the text on screen, as it plays
     $('pvProg').style.width = Math.min(100, t / L * 100) + '%';
     PV.raf = requestAnimationFrame(pvTick);
   }
@@ -9486,8 +9556,12 @@ WATCH_JS = r"""
     $('pvVid').pause();
     $('pvPlay').classList.remove('playing'); $('pvPlay').innerHTML = '&#9654;';
     try { osDraw(); } catch (e) {}
+    if (R.txStop) R.txStop();                            // v40
   }
   $('pvPlay').onclick = function(){ if (PV.playing) pvStop(); else pvPlay(); };
+  // v40: what the text on screen needs from the preview
+  R.pv = {playing: function(){ return PV.playing; }, play: pvPlay, stop: pvStop, plan: function(){ return PV.plan; },
+          show: function(i){ if (PV.plan) pvShow(i, true); }, photoSrc: photoSrc};
   // Undo and Redo for what you try while watching: the mix, the part of the song, the song, the pace, the style (hers)
   var PVH = {back: [], fwd: []};
   function now(){ return {variation: PV.variation, songStart: PV.songStart, startOf: PV.startOf, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
@@ -9654,6 +9728,322 @@ WATCH_JS = r"""
   });
 })();
 """
+
+TEXT_CSS = r"""
+/* v40: text on screen (her approved mock-up, round 6) */
+.pvphone .txw{position:absolute;transform:translate(-50%,-50%);max-width:86%;width:max-content;text-align:center;z-index:6;cursor:move;padding:4px 8px;
+  border:1.5px dashed transparent;border-radius:6px;touch-action:none;user-select:none;display:flex;flex-direction:column;gap:.15em;color:#fff}
+.pvphone .txw:hover,.pvphone .txw.held{border-color:rgba(255,255,255,.85)}
+.pvphone .txw:empty{display:none}
+.pvphone .txknob{position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #D4643F;z-index:7;cursor:nwse-resize;transform:translate(-50%,-50%);touch-action:none;display:none}
+.pvphone:hover .txknob.has,.pvphone .txknob.held{display:block}
+.pvphone .txguide{position:absolute;top:0;bottom:0;left:50%;width:0;border-left:1.5px dashed rgba(255,255,255,.9);z-index:5;display:none}.pvphone .txguide.on{display:block}
+.lk-clean{font:700 1em/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.55)}
+.lk-bold{font:900 1.08em/1.05 "Helvetica Neue",Helvetica,Arial,sans-serif;text-transform:uppercase;letter-spacing:-.01em;text-shadow:0 2px 0 rgba(0,0,0,.35)}
+.lk-type{font:600 .9em/1.3 "American Typewriter","Courier New",Courier,monospace;text-shadow:0 1px 8px rgba(0,0,0,.55)}
+.lk-hand{font:400 1.36em/1.1 "Snell Roundhand","Bradley Hand","Segoe Script",cursive;text-shadow:0 1px 8px rgba(0,0,0,.5)}
+.txcol{display:flex;flex-direction:column;gap:6px;width:min-content}.txcol > p{width:100%;margin:0}
+.txfont select{border:1.5px solid #E6E2DA;border-radius:12px;padding:8px 12px;font:500 14px inherit;background:#fff;min-width:200px}
+.txdock{position:fixed;left:0;right:0;z-index:30;box-shadow:rgba(31,36,48,.25) 0 -6px 20px -12px;background:#F3F1EB;padding:8px 24px 8px;display:none}
+.txdock.on{display:block}
+.txdock .in{max-width:1060px;margin:0 auto}
+.txdock .row{display:flex;align-items:center;gap:10px;min-height:40px;flex-wrap:wrap}
+.txdock .play{width:40px;height:40px;border-radius:50%;border:0;background:#1F2430;color:#fff;font-size:14px;cursor:pointer;padding-left:2px}
+.txdock .time{font:600 13.5px inherit;min-width:96px}
+.txdock .sbtn{background:#fff;border:1px solid rgba(31,36,48,.12);border-radius:999px;padding:4px 12px;font:600 13px inherit;color:#1F2430;cursor:pointer}
+.txdock .sbtn:disabled{opacity:.4;cursor:default}
+.txdock .sep{width:1px;height:24px;background:rgba(31,36,48,.12)}
+.txdock .tf{display:none;align-items:center;gap:6px}.txdock .tf.on{display:flex}
+.txdock .tf input{border:1px solid rgba(31,36,48,.18);border-radius:999px;padding:5px 12px;font:500 13px inherit;width:230px}
+/* ours (v40 fix): "txzoom", not "zoom": the page's photo tiles have a .zoom (absolute, 24px wide) that took this group out of its row and off the window's edge */
+.txdock .txzoom{margin-left:auto;display:flex;align-items:center;gap:6px}
+.txdock .txzoom button{width:26px;height:26px;border-radius:50%;border:1px solid rgba(31,36,48,.12);background:#fff;font:600 15px inherit;cursor:pointer}
+.txdock .txzoom input{width:110px;accent-color:#D4643F}
+.txdock .track{position:relative;background:#fff;border-radius:12px;box-shadow:rgba(31,36,48,.12) 0 0 0 1px;margin-top:6px;overflow-x:auto;overflow-y:hidden}
+.txdock .track::-webkit-scrollbar{height:8px}.txdock .track::-webkit-scrollbar-thumb{background:#C9C3B8;border-radius:4px}
+.txdock .inner{position:relative;padding:0 10px}
+.txdock .ruler{position:relative;height:18px;font:500 10px inherit;color:#646B78;cursor:pointer}
+.txdock .ruler span{position:absolute;top:2px;border-left:1px solid rgba(31,36,48,.15);padding-left:3px;height:14px;line-height:12px}
+.txdock .lane{position:relative;margin:2px 0 4px}
+.txdock .lane.pcs{height:46px;margin-bottom:8px}
+.txdock .lab{position:absolute;left:-2px;top:-12px;font:600 9.5px inherit;letter-spacing:.08em;color:#646B78}
+.txdock #txRows{position:relative;min-height:30px}
+.txdock .trow{position:relative;height:30px}
+.txdock .tb{position:absolute;top:2px;height:26px;border-radius:7px;background:#1F2430;color:#fff;font:600 11.5px/26px inherit;padding:0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;touch-action:none;user-select:none}
+.txdock .tb::before{content:"T  ";opacity:.6;font-weight:700}
+.txdock .tb.sel{box-shadow:0 0 0 2px #D4643F}
+.txdock .tb.drag{opacity:.85;z-index:7;cursor:grabbing;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.txdock .tb .h{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;background:rgba(255,255,255,.18)}.txdock .tb .h.l{left:0}.txdock .tb .h.r{right:0}
+.txdock .ghost{position:absolute;height:26px;border:2px dashed #D4643F;border-radius:7px;background:rgba(212,100,63,.08);pointer-events:none;z-index:6}
+.txdock .pc{position:absolute;top:2px;height:42px;border-radius:7px;overflow:hidden;display:flex;align-items:center;gap:6px;padding-left:4px;font:500 11.5px inherit;cursor:pointer;user-select:none}
+.txdock .pc.ph{background:#ECEAF6;box-shadow:rgba(122,111,201,.3) 0 0 0 1px inset;color:#646B78}
+.txdock .pc.cl{background:#FCE6DD;box-shadow:rgba(212,100,63,.35) 0 0 0 1px inset;color:#1F2430}
+.txdock .pc img{height:34px;width:34px;object-fit:cover;border-radius:4px;flex:none}
+.txdock .pc.pick{outline:2px solid #D4643F}
+.txdock .head{position:absolute;top:0;bottom:0;width:2px;background:#D4643F;z-index:8;pointer-events:none}
+.txdock .head::before{content:"";position:absolute;top:0;left:-5px;width:12px;height:12px;border-radius:50%;background:#D4643F}
+.txdock .hint{font-size:12px;color:#646B78;margin-top:5px}
+"""
+
+TEXT_JS = r"""
+(function(){
+  'use strict';
+  // v40 (Nicole, Dec 8, her approved mock-up "Text on screen", round 6): text on any reel. Each line sits on the photos
+  // or clips it covers (never on seconds), shown on the preview, moved and sized there (for all the text at once), and
+  // laid out on a timeline docked at the bottom like the talking reel's. It goes into the CapCut project as text.
+  var R = window.Reel; if (!R || !R.pv || !document.getElementById('pvPhone')) return;
+  var W = R.words, $ = R.$, esc = R.esc;
+  var TX = {lines: [], x: 0.5, y: 0.16, size: 1, font: 'clean'};
+  var past = [], future = [], sel = -1, picked = -1, PX = 118, plan = null, keys = [], starts = [], tot = 0, cur = 0, showing = -1;
+  var snap = function(){ return JSON.stringify(TX); };
+  // ours (v40 fix): what is saved. A line with no words in it yet (just cleared, or being typed again) stays on this
+  // page and is left out of the save: the Assistant refuses a line with no words, and the page sends every field with
+  // every save, so one empty line stopped everything else on the page from saving (the pace, the order, the song).
+  // ours (v40 fix): nor a line with no place (no photo or clip it sits on): that too refused every later save.
+  function kept(){ return {lines: TX.lines.filter(function(l){ return /\S/.test(l.t || '') && typeof l.from === 'string' && !!l.from; }), x: TX.x, y: TX.y, size: TX.size, font: TX.font}; }
+  function taken(t){ return {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: t.font || 'clean'}; }
+  var MOST = 40;                                      // ours (v40 fix): reel_page.TEXT_LINES_MOST; one more refuses the whole save
+  function changed(before){ if (before !== snap()) { past.push(before); future.length = 0; } after(); R.save(); }
+  function after(){ $('txUndo').disabled = !past.length; $('txRedo').disabled = !future.length; $('txFont').value = TX.font; draw(); showAt(cur); }
+  function room(){ $('txAdd').disabled = TX.lines.length >= MOST; }      // ours (v40 fix)
+  // ---- on the preview
+  var phone = $('pvPhone');
+  var guide = document.createElement('div'); guide.className = 'txguide'; phone.appendChild(guide);
+  var w = document.createElement('div'); w.className = 'txw lk-clean'; w.title = W.tx_move; phone.appendChild(w);
+  var knob = document.createElement('i'); knob.className = 'txknob'; phone.appendChild(knob);
+  var hint = document.createElement('p'); hint.className = 'say sm'; hint.innerHTML = esc(W.tx_move) + ' <a href="#" id="txBack" hidden>' + esc(W.tx_back) + '</a>';
+  // the hint sits under the phone, in its own column (the watch step lays the phone and its controls side by side)
+  var col = document.createElement('div'); col.className = 'txcol'; phone.parentNode.insertBefore(col, phone); col.appendChild(phone); col.appendChild(hint);
+  // the Font menu, and the CapCut line under Make this one in CapCut
+  var mk = $('pvMake'), mkRow = mk ? mk.parentNode : null;
+  if (mkRow) {
+    var fb = document.createElement('div'); fb.className = 'txfont';
+    fb.innerHTML = '<span class="wl">' + esc(W.tx_font) + '</span><div class="wrow"><select id="txFont" aria-label="' + esc(W.tx_font) + '">'
+      + ['clean', 'bold', 'type', 'hand'].map(function(k){ return '<option value="' + k + '">' + esc(W['tx_' + k]) + '</option>'; }).join('') + '</select></div>';
+    mkRow.parentNode.insertBefore(fb, mkRow);
+    var note = document.createElement('p'); note.className = 'say sm'; note.textContent = W.tx_capcut; mkRow.after(note);
+  }
+  // ---- the docked timeline
+  var dock = document.createElement('div'); dock.className = 'txdock';
+  dock.innerHTML = '<div class="in"><div class="row"><button class="play" id="txPlay" type="button" aria-label="Play">&#9654;</button><span class="time" id="txTime">0:00.0</span>'
+    + '<button class="sbtn" id="txAdd" type="button">' + esc(W.tx_add) + '</button>'
+    + '<span class="tf" id="txTf"><input type="text" id="txIn" maxlength="80" aria-label="' + esc(W.tx_field) + '"><button class="sbtn" id="txDel" type="button">' + esc(W.tx_del) + '</button></span>'
+    + '<span class="sep"></span><button class="sbtn" id="txUndo" type="button" disabled>' + esc(W.tx_undo) + '</button><button class="sbtn" id="txRedo" type="button" disabled>' + esc(W.tx_redo) + '</button>'
+    + '<span class="txzoom"><button id="txZo" type="button" aria-label="Zoom out">−</button><input type="range" id="txZ" min="40" max="260" value="118" aria-label="Zoom"><button id="txZi" type="button" aria-label="Zoom in">+</button></span></div>'
+    + '<div class="track" id="txTrack"><div class="inner" id="txInner"><div class="ruler" id="txRuler"></div>'
+    + '<div class="lane"><span class="lab">' + esc(W.tx_lane) + '</span><div id="txRows"></div></div><div class="lane pcs"><div id="txPcs"></div></div><div class="head" id="txHead"></div></div></div>'
+    + '<div class="hint">' + esc(W.tx_hint) + '</div></div>';
+  document.body.appendChild(dock);
+  function placeDock(){
+    var b = 0; document.querySelectorAll('body > *').forEach(function(e){ if (e === dock) return; var cs = getComputedStyle(e); if (cs.position === 'fixed') { var r = e.getBoundingClientRect(); if (r.bottom >= innerHeight - 2 && r.height < 140 && r.width > innerWidth / 2) b = Math.max(b, r.height); } });
+    dock.style.bottom = b + 'px';
+    // the page can scroll everything above the timeline into sight
+    document.body.style.paddingBottom = dock.classList.contains('on') ? (dock.offsetHeight + b + 24) + 'px' : '';
+  }
+  var watch = $('watch');
+  if (watch && 'IntersectionObserver' in window) new IntersectionObserver(function(es){ es.forEach(function(e){ dock.classList.toggle('on', e.isIntersecting && !!plan); placeDock(); }); }, {threshold: .15}).observe(watch);
+  var fmt = function(t){ var m = Math.floor(t / 60), s2 = t - m * 60; return m + ':' + (s2 < 10 ? '0' : '') + s2.toFixed(1); };
+  function keyOf(p){ return p.kind === 'photo' ? 'p:' + p.n : 'c:' + (p.id || ''); }
+  function idx(k){ return keys.indexOf(k); }
+  function span(l){ var a = idx(l.from), b = idx(l.to); if (a < 0) return null; if (b < 0) b = a; return a <= b ? [a, b] : [b, a]; }
+  function pieceAtX(x){ var t = (x - 10) / PX; for (var i = starts.length - 1; i >= 0; i--) if (t >= starts[i]) return i; return 0; }
+  function nearStart(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(10 + st * PX - x); if (e < d) { d = e; k = j; } }); return k; }
+  function nearEnd(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(10 + (st + plan.pieces[j].dur) * PX - x); if (e < d) { d = e; k = j; } }); return k; }
+  function fits(a, b, r, skip){ return TX.lines.every(function(l){ if (l === skip || l.r !== r) return true; var s2 = span(l); return !s2 || s2[1] < a || s2[0] > b; }); }
+  function freeRow(a, b, skip){ var r = 0; while (!fits(a, b, r, skip)) r++; return r; }
+  function closeRows(){ var used = []; TX.lines.forEach(function(l){ if (used.indexOf(l.r) < 0) used.push(l.r); }); used.sort(function(p, q){ return p - q; }); TX.lines.forEach(function(l){ l.r = used.indexOf(l.r); }); }
+  function draw(){
+    if (!plan) return;
+    var Wd = tot * PX;
+    $('txInner').style.width = (Wd + 20) + 'px';
+    var r = '', st = PX < 70 ? 1 : 0.5; for (var t = 0; t <= tot + 0.001; t += st) r += '<span style="left:' + (10 + t * PX) + 'px">' + fmt(t).replace(/\.0$/, '') + '</span>';
+    $('txRuler').innerHTML = r;
+    $('txPcs').innerHTML = plan.pieces.map(function(p, i){ var clip = p.kind !== 'photo';
+      return '<div class="pc ' + (clip ? 'cl' : 'ph') + (picked === i ? ' pick' : '') + '" data-i="' + i + '" style="left:' + (10 + starts[i] * PX) + 'px;width:' + Math.max(8, p.dur * PX - 3) + 'px">'
+        + (clip ? '' : '<img src="' + esc(R.pv.photoSrc(p.n)) + '" alt="" draggable="false">') + '<span>' + esc(clip ? '▶ ' + W.tx_clip : W.tx_photo + ' ' + (i + 1)) + '</span></div>'; }).join('');
+    var rows = 1; TX.lines.forEach(function(l){ rows = Math.max(rows, l.r + 1); });
+    var h = '';
+    for (var rr = 0; rr < rows; rr++) {
+      h += '<div class="trow">';
+      TX.lines.forEach(function(l, i){ if (l.r !== rr) return; var s2 = span(l); if (!s2) return;
+        h += '<div class="tb' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + (10 + starts[s2[0]] * PX) + 'px;width:' + ((starts[s2[1]] + plan.pieces[s2[1]].dur - starts[s2[0]]) * PX - 3) + 'px"><span class="h l"></span>' + esc(l.t) + '<span class="h r"></span></div>'; });
+      h += '</div>';
+    }
+    $('txRows').innerHTML = h;
+    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; picked = +e.dataset.i; R.pv.stop(); R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
+    $('txRows').querySelectorAll('.tb').forEach(function(e){ e.addEventListener('pointerdown', function(ev){ grab(ev, +e.dataset.i, ev.target.classList.contains('l') ? 'l' : ev.target.classList.contains('r') ? 'r' : 'move'); }); });
+    $('txTf').classList.toggle('on', sel >= 0 && !!TX.lines[sel]);
+    if (sel >= 0 && TX.lines[sel] && document.activeElement !== $('txIn')) $('txIn').value = TX.lines[sel].t;
+    $('txHead').style.left = (10 + cur * PX) + 'px';
+    room();
+  }
+  function grab(ev, i, how){
+    ev.preventDefault(); ev.stopPropagation();
+    var x0 = ev.clientX, y0 = ev.clientY, before = snap(), L = TX.lines[i], s0 = span(L), len = s0[1] - s0[0], last = keys.length - 1;
+    sel = i;
+    $('txRows').querySelectorAll('.tb').forEach(function(b){ b.classList.toggle('sel', +b.dataset.i === i); });
+    $('txTf').classList.add('on'); $('txIn').value = L.t;
+    var el = $('txRows').querySelector('.tb[data-i="' + i + '"]'); el.classList.add('drag');
+    try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+    var left0 = parseFloat(el.style.left), w0 = parseFloat(el.style.width);
+    var ghost = document.createElement('div'); ghost.className = 'ghost'; $('txRows').appendChild(ghost);
+    var moved = false, done = false, tgt = {a: s0[0], b: s0[1], r: L.r};
+    function aim(m){
+      if (m.buttons === 0) { up(); return; }
+      var dx = m.clientX - x0, dy = m.clientY - y0;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+      if (how === 'move') { el.style.left = (left0 + dx) + 'px'; el.style.transform = 'translateY(' + dy + 'px)';
+        var a = Math.max(0, Math.min(last - len, nearStart(left0 + dx))); tgt = {a: a, b: a + len, r: freeRow(a, a + len, L)}; }
+      else if (how === 'l') { var nl = Math.min(left0 + w0 - 20, left0 + dx); el.style.left = nl + 'px'; el.style.width = (w0 - (nl - left0)) + 'px';
+        var a2 = Math.min(nearStart(nl), s0[1]); tgt = {a: a2, b: s0[1], r: freeRow(a2, s0[1], L)}; }
+      else { el.style.width = Math.max(20, w0 + dx) + 'px'; var b2 = Math.max(nearEnd(left0 + w0 + dx), s0[0]); tgt = {a: s0[0], b: b2, r: freeRow(s0[0], b2, L)}; }
+      ghost.style.left = (10 + starts[tgt.a] * PX) + 'px'; ghost.style.width = ((starts[tgt.b] + plan.pieces[tgt.b].dur - starts[tgt.a]) * PX - 3) + 'px'; ghost.style.top = (tgt.r * 30 + 2) + 'px';
+    }
+    function up(){
+      if (done) return; done = true;
+      ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(n){ el.removeEventListener(n, n === 'pointermove' ? aim : up); });
+      removeEventListener('pointermove', aim); removeEventListener('pointerup', up); ghost.remove();
+      if (!moved) { draw(); R.pv.stop(); R.pv.show(s0[0]); seek(starts[s0[0]] + 0.01); return; }
+      L.from = keys[tgt.a]; L.to = keys[tgt.b]; L.r = tgt.r; closeRows();
+      TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(L);
+      changed(before);
+    }
+    el.addEventListener('pointermove', aim); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
+    addEventListener('pointermove', aim); addEventListener('pointerup', up);
+  }
+  $('txTrack').addEventListener('dragstart', function(e){ e.preventDefault(); });
+  $('txTrack').addEventListener('pointerdown', function(ev){
+    if (ev.target.closest('.tb,.pc') || !plan) return;
+    var box = $('txInner').getBoundingClientRect(), done = false;
+    function go(m){ if (m.type === 'pointermove' && m.buttons === 0) { up(); return; } var t = Math.max(0, Math.min(tot - 0.01, (m.clientX - box.left - 10) / PX)); R.pv.stop(); var i = pieceAtX(10 + t * PX); R.pv.show(i); seek(t); }
+    function up(){ if (done) return; done = true; removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }
+    go(ev); sel = -1; draw();
+    addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  // ours (v40 fix): "double-click or the space bar plays and pauses" never worked on the timeline: the first press
+  // redraws it, so the thing that was pressed is gone before the second and the browser sends no double-click. The
+  // two presses are counted here instead (close together in time and place), before anything else sees the second;
+  // it plays when it was paused at the first press and pauses when it was playing.
+  var lastDown = null, skipClick = 0;
+  $('txTrack').addEventListener('pointerdown', function(ev){
+    var tr = $('txTrack');
+    if (!plan || ev.button > 0 || (ev.target === tr && ev.offsetY >= tr.clientHeight)) return;
+    var at = Date.now(), was = lastDown;
+    if (was && at - was.at < 450 && Math.abs(ev.clientX - was.x) < 6 && Math.abs(ev.clientY - was.y) < 6) {
+      lastDown = null; skipClick = at;
+      ev.preventDefault(); ev.stopPropagation();
+      if (was.playing) R.pv.stop(); else R.pv.play();
+      return;
+    }
+    lastDown = {at: at, x: ev.clientX, y: ev.clientY, playing: R.pv.playing()};
+  }, true);
+  $('txTrack').addEventListener('dblclick', function(e){ e.preventDefault(); });
+  function toggle(){ if (R.pv.playing()) R.pv.stop(); else R.pv.play(); }
+  $('txPlay').onclick = toggle;
+  document.addEventListener('keydown', function(e){
+    if (e.code !== 'Space' || !dock.classList.contains('on')) return;
+    var a = document.activeElement, tag = a && a.tagName; if (/INPUT|TEXTAREA|SELECT/.test(tag) || (a && a.isContentEditable)) return;
+    e.preventDefault(); toggle();
+  });
+  var typing = false;      // ours (v40 fix): words typed into the box that are not saved yet (typing saves when the box is left)
+  $('txIn').addEventListener('focus', function(){ $('txIn').dataset.before = snap(); typing = false; });
+  $('txIn').addEventListener('input', function(){ if (sel < 0 || !TX.lines[sel]) return; TX.lines[sel].t = $('txIn').value; typing = true; draw(); showAt(cur); });
+  $('txIn').addEventListener('change', function(){ typing = false; var b = $('txIn').dataset.before; if (b && b !== snap()) { past.push(b); future.length = 0; after(); R.save(); } $('txIn').dataset.before = snap(); });
+  $('txDel').onclick = function(){ if (sel < 0) return; var b = snap(); TX.lines.splice(sel, 1); sel = -1; closeRows(); changed(b); };
+  $('txAdd').onclick = function(){
+    if (!plan || TX.lines.length >= MOST) return;       // ours (v40 fix)
+    // ours (v40 fix): the photo that was clicked may have left the reel since (taken out in step 2): then the new
+    // line goes where the play line is, never on a place that is not there (a line with no place stopped every save)
+    var i = picked >= 0 && picked < keys.length ? picked : pieceAtX(10 + cur * PX), b = snap();
+    if (typeof keys[i] !== 'string') return;
+    var l = {t: W.tx_new, from: keys[i], to: keys[i], r: 0}; TX.lines.push(l); l.r = freeRow(i, i, l);
+    TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(l);
+    changed(b); $('txIn').focus(); $('txIn').select();
+  };
+  $('txUndo').onclick = function(){ if (!past.length) return; future.push(snap()); TX = JSON.parse(past.pop()); sel = -1; after(); R.save(); };
+  $('txRedo').onclick = function(){ if (!future.length) return; past.push(snap()); TX = JSON.parse(future.pop()); sel = -1; after(); R.save(); };
+  if ($('txFont')) $('txFont').onchange = function(e){ var b = snap(); TX.font = e.target.value; changed(b); };
+  function zoomTo(v){ PX = Math.max(40, Math.min(260, v)); $('txZ').value = PX; draw(); }
+  $('txZ').oninput = function(e){ zoomTo(+e.target.value); }; $('txZi').onclick = function(){ zoomTo(PX + 30); }; $('txZo').onclick = function(){ zoomTo(PX - 30); };
+  // ---- the text on the reel: moved and sized for all of it
+  function place(){
+    var H = phone.clientHeight || 480;
+    w.style.left = (TX.x * 100) + '%'; w.style.top = (TX.y * 100) + '%'; w.style.fontSize = (H * 0.046 * TX.size) + 'px';
+    if (w.textContent && !R.pv.playing()) { var r = w.getBoundingClientRect(), p = phone.getBoundingClientRect(); knob.style.left = (r.right - p.left) + 'px'; knob.style.top = (r.bottom - p.top) + 'px'; knob.classList.add('has'); }
+    else knob.classList.remove('has');
+    $('txBack').hidden = TX.x === 0.5 && TX.y === 0.16 && TX.size === 1;
+  }
+  function hold(ev, kind){
+    ev.preventDefault(); ev.stopPropagation(); R.pv.stop();
+    var p = phone.getBoundingClientRect(), x0 = ev.clientX, y0 = ev.clientY, c0 = {x: TX.x, y: TX.y}, s0 = TX.size, before = snap(), done = false;
+    var el = kind === 'move' ? w : knob; el.classList.add('held');
+    function move(m){
+      if (m.buttons === 0) { up(); return; }
+      var dx = (m.clientX - x0) / p.width, dy = (m.clientY - y0) / p.height;
+      if (kind === 'move') { var nx = Math.min(0.95, Math.max(0.05, c0.x + dx)), ny = Math.min(0.95, Math.max(0.05, c0.y + dy)); if (Math.abs(nx - 0.5) < 0.03) nx = 0.5; guide.classList.toggle('on', nx === 0.5); TX.x = Math.round(nx * 1000) / 1000; TX.y = Math.round(ny * 1000) / 1000; }
+      else TX.size = Math.round(Math.min(3, Math.max(0.4, s0 * (1 + (dx + dy) * 3))) * 100) / 100;
+      place();
+    }
+    function up(){ if (done) return; done = true; el.classList.remove('held'); guide.classList.remove('on'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); if (before !== snap()) changed(before); }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  }
+  w.addEventListener('pointerdown', function(ev){ hold(ev, 'move'); }); w.addEventListener('click', function(ev){ ev.stopPropagation(); });
+  knob.addEventListener('pointerdown', function(ev){ hold(ev, 'size'); }); knob.addEventListener('click', function(ev){ ev.stopPropagation(); });
+  $('txBack').onclick = function(e){ e.preventDefault(); var b = snap(); TX.x = 0.5; TX.y = 0.16; TX.size = 1; changed(b); };
+  function linesAt(i){ return TX.lines.filter(function(l){ var s2 = span(l); return s2 && i >= s2[0] && i <= s2[1]; }).sort(function(p, q){ return p.r - q.r; }); }
+  function showPiece(i){
+    showing = i;
+    w.className = 'txw lk-' + TX.font + (w.classList.contains('held') ? ' held' : '');
+    w.innerHTML = linesAt(i).map(function(l){ return '<div>' + esc(l.t) + '</div>'; }).join('');
+    place();
+  }
+  function showAt(t){ cur = t; if (plan) showPiece(pieceAtX(10 + t * PX)); $('txHead').style.left = (10 + t * PX) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot); }
+  function seek(t){ showAt(t); }
+  // ---- what the preview tells it
+  R.txPlan = function(j){
+    var pk = picked >= 0 ? keys[picked] : null;        // ours (v40 fix): the clicked photo stays the clicked one by what it is, not by its old place
+    plan = j; keys = j.pieces.map(keyOf); starts = j.pieces.map(function(p){ return p.start; }); tot = j.length || 0;
+    picked = typeof pk === 'string' ? keys.indexOf(pk) : -1;
+    dock.classList.toggle('on', !!(watch && watch.getBoundingClientRect().top < innerHeight && watch.getBoundingClientRect().bottom > 0));
+    placeDock(); cur = 0; draw(); showAt(0);
+  };
+  R.txTime = function(t){ cur = t; var i = pieceAtX(10 + t * PX); if (i !== showing) showPiece(i); $('txHead').style.left = (10 + t * PX) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot);
+    $('txPlay').innerHTML = '&#10074;&#10074;'; var tr = $('txTrack'), hx = 10 + t * PX; if (hx > tr.scrollLeft + tr.clientWidth - 40) tr.scrollLeft = hx - 60; };
+  R.txPiece = function(i){ if (plan) { showPiece(i); } };
+  R.txStop = function(){ $('txPlay').innerHTML = '&#9654;'; place(); };
+  addEventListener('resize', function(){ place(); placeDock(); });
+  R.part({
+    fields: function(){ return {texts: kept()}; },
+    adopt: function(st, first){
+      var t = (st.saved || {}).texts;
+      // ours (v40 fix): a state that arrives later is something saved elsewhere (another window, the chat). Its text is
+      // taken whenever it differs from this page's, and Undo's lists are emptied, so this page's next save can never
+      // put an older text back over it (hers kept the page's own text once anything had been changed here).
+      var theirs = t && typeof t === 'object' ? taken(t) : null;
+      var newer = !first && !!theirs && JSON.stringify(theirs) !== JSON.stringify(kept());
+      // ours (v40 fix): words being typed right now (the cursor still in the box, nothing saved yet) are not thrown
+      // away with the rest: they are put into the arriving text, on their own line, and saved at once on top of it.
+      // Before, anything saved meanwhile (the chat naming clips, a second window) silently put the line back to what it was.
+      var mine = newer && typing && document.activeElement === $('txIn') && sel >= 0 && TX.lines[sel] && /\S/.test(TX.lines[sel].t || '') && typeof TX.lines[sel].from === 'string' ? TX.lines[sel] : null, keep = -1, added = false;
+      if (mine) {
+        for (var k = 0; k < theirs.lines.length && keep < 0; k++) { var tl = theirs.lines[k]; if (tl.from === mine.from && tl.to === (mine.to || mine.from) && tl.r === (mine.r || 0)) keep = k; }
+        if (keep >= 0) theirs.lines[keep].t = mine.t;
+        else if (theirs.lines.length < MOST) { theirs.lines.push({t: mine.t, from: mine.from, to: mine.to || mine.from, r: 0}); keep = theirs.lines.length - 1; added = true; }
+      }
+      if (theirs && (first || !past.length || newer)) {
+        TX = theirs;
+        if (keep >= 0 && added) { var ml = TX.lines[keep], ms = span(ml); ml.r = ms ? freeRow(ms[0], ms[1], ml) : 0; }
+        if (newer) { past.length = 0; future.length = 0; sel = keep; }
+        if (keep >= 0) { $('txIn').dataset.before = snap(); R.save(); }
+        if ($('txFont')) $('txFont').value = TX.font;
+        if (newer) { $('txUndo').disabled = true; $('txRedo').disabled = true; }
+      }
+      draw(); if (plan) showAt(cur);
+    }
+  });
+})();
+"""
+
 
 MAKE_JS = r"""
 (function(){
@@ -10733,7 +11123,7 @@ def main():
     fl.add_argument("--which", action="store_true", help="only say which single post saved these words (--for): POST ... or NONE; changes nothing")
     fl.add_argument("--for", dest="for_words", default="", help="their words, as the line they pasted has them")
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
-    fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"tp-layered\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
+    fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"cs-4\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
     fl.add_argument("--replace", action="store_true", help="round 9, with --layouts: lay out a post whose slides already have photos (a plain one) anew; its words stay")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
     j.add_argument("kit")

@@ -285,6 +285,23 @@ name: Check it on a Windows PC
 #   tests/v39_timing_check.py       Nicole's v39, a reel's timing and what was mended in it: songs that open with silence or
 #                                   softly, closing clips, photos that wait, timing_fix.py (hear, try, keep) and the marks a
 #                                   photographer set. Whole on Windows and on the Mac; the test videos on the Mac only.
+#   tests/v40_reel_text_check.py    Nicole's v40, text on screen on every reel: the saves field by field, the text tracks in
+#                                   the CapCut project, a record changed by hand, B-roll's two kinds of text, and what was
+#                                   mended (an empty line never stops the page saving, + Add text stops at 40, a text saved
+#                                   in another window is never saved over). A Mac (its pretend kit is drawn with sips): in
+#                                   "mac-two" without a browser, the page in "mac-page-v40".
+#   tests/v40_single_ideas_check.py Nicole's v40, ideas for a single post: what an idea keeps, the routes' refusals, the three
+#                                   dots, Put them on my calendar, and Make this carrying the idea's text into the new reel
+#                                   (overlapping lines on rows of their own). A Mac (sips): "mac-two" and "mac-page-v40".
+#   tests/v40_ideas_check.py        Nicole's v40, a shoot's ideas: trend, song tip and text on screen, the text going into the
+#                                   draft reel (never put back once deleted), carousels laid out full and Four only, Just
+#                                   added on the calendar, a single post idea on the calendar as ONE post with its reel.
+#                                   No pictures, so Windows runs it too; the pages in "mac-page-v40".
+#   tests/v40_small_check.py        Nicole's v40, the small things: BMPs with color masks (one cut short is a ValueError, never
+#                                   a stopped contact sheet), the twelfth get-to-know-you question, the designer (no
+#                                   Carousel / Stories switch, full and Four for the Assistant), steady.py (one damaged video
+#                                   never stops the rest). Windows and "mac-two" (under the 800 MB guard: it takes stills
+#                                   from videos on a Mac); the pages in "mac-page-v40".
 #   tests/songs_check.py            Nicole's v25, songs (Nov 14): a short song starts after a glitchy opening (what
 #                                   ffmpeg's silencedetect would call a silence, measured in plain Python), a replaced
 #                                   recording gets its sound taken again ("<name> sound 2"); and Remove this song (her
@@ -433,6 +450,7 @@ on:
             "tests/edit_queue_v28_check.py", "tests/v39_dates_check.py", "tests/v39_whole_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py",
             "tests/edit_queue_v35_check.py", "tests/backups_v35_check.py", "tests/post_kits_check.py", "tests/vault_points_check.py", "tests/vault_points_fixes_check.py", "tests/new_kit_box_check.py", "tests/new_kit_box_review_check.py", "tests/report_v35_check.py", "tests/file_names_check.py", "tests/v35_whole_check.py", "tests/v12_fixes_check.py", "tests/library_check.py", "tests/library_links_check.py", "tests/photo_words_v36_check.py", "tests/vault_bring_check.py", "tests/library_join_check.py", "tests/kit_ready_standing_check.py", "tests/single_posts_v36_check.py", "tests/reel_v36_check.py", "tests/design_v36_check.py", "tests/edit_queue_v36_check.py", "tests/home_v36_check.py", "tests/posting_v36_check.py", "tests/kit_v36_check.py", "tests/bring_older_queue_check.py", "tests/no_captions_v36_check.py", "tests/v36_join_check.py", "tests/v36_fix_check.py", "tests/library_copies_check.py", "tests/ideas_v38_check.py",
             "tests/v39_pages_check.py",
+            "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
   pull_request:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/v39_words_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
@@ -441,6 +459,7 @@ on:
             "tests/edit_queue_v28_check.py", "tests/v39_dates_check.py", "tests/v39_whole_check.py", "tests/report_fall_check.py", "tests/home_v28_check.py", "tests/home_v29_check.py", "tests/home_v30_check.py", "tests/create_dialog_check.py", "tests/home_samples_check.py", "tests/hello_lines_check.py", "tests/the_assistant_check.py", "tests/nicole_nov22.py", "tests/reel_words_check.py", "tests/design_nov23_check.py", "tests/broll_pc_check.py", "tests/fixtures/post-words-one-reel-before-nov23.json", "tests/fixtures/post-words-one-reel-before-nov23.prev.json", "tests/vault_core_check.py", "tests/vault_safety_check.py", "tests/vault_page_check.py", "tests/photo_words_check.py", "tests/vault_reel_check.py", "tests/vault_everything_check.py", "tests/backup_zero_check.py", "tests/second_copy_check.py", "tests/report_options_check.py", "tests/backup_job_check.py", "tests/backup_popup_check.py", "tests/second_copy_fixes_check.py", "tests/join_shoots_check.py", "tests/name_shoots_check.py", "tests/nov23_whole_check.py", "tests/nov23_review_fixes_check.py", "tests/wrapped_check.py", "tests/kit_fan_check.py", "tests/home_photos_check.py", "tests/kit_ready_check.py", "tests/bring_older_designs_check.py", "tests/one_video_check.py", "tests/one_video_fixes_check.py", "tests/v34_whole_check.py",
             "tests/edit_queue_v35_check.py", "tests/backups_v35_check.py", "tests/post_kits_check.py", "tests/vault_points_check.py", "tests/vault_points_fixes_check.py", "tests/new_kit_box_check.py", "tests/new_kit_box_review_check.py", "tests/report_v35_check.py", "tests/file_names_check.py", "tests/v35_whole_check.py", "tests/v12_fixes_check.py", "tests/library_check.py", "tests/library_links_check.py", "tests/photo_words_v36_check.py", "tests/vault_bring_check.py", "tests/library_join_check.py", "tests/kit_ready_standing_check.py", "tests/single_posts_v36_check.py", "tests/reel_v36_check.py", "tests/design_v36_check.py", "tests/edit_queue_v36_check.py", "tests/home_v36_check.py", "tests/posting_v36_check.py", "tests/kit_v36_check.py", "tests/bring_older_queue_check.py", "tests/no_captions_v36_check.py", "tests/v36_join_check.py", "tests/v36_fix_check.py", "tests/library_copies_check.py", "tests/ideas_v38_check.py",
             "tests/v39_pages_check.py",
+            "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
@@ -544,6 +563,12 @@ jobs:
       - name: What was mended under the v39 pages (get to know you, single posts' archive and ideas, style notes, a carousel laid out again, the closer look, ideas' cards; a first try on Windows)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/v39_pages_check.py
+      - name: A shoot's ideas after Nicole's v40 (an idea's text on screen into its draft reel, carousels full and Four only, Just added, a single post idea on the calendar as one post; no pictures; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/v40_ideas_check.py
+      - name: Nicole's v40, the small things (BMPs with color masks, the twelfth question, the designer's two layouts for the Assistant, steady.py's PC line; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/v40_small_check.py
       - name: No queue line on any page names a caption or a hook (Nicole's v36, section 4)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/no_captions_v36_check.py
@@ -1170,6 +1195,18 @@ jobs:
       - name: What was mended under the v39 pages (get to know you, single posts' archive and ideas, style notes, a carousel laid out again, the closer look, ideas' cards)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v39_pages_check.py
+      - name: Text on screen on every reel, everything but the page in a browser (Nicole's v40 - the saves, the CapCut text tracks, a record changed by hand, B-roll)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_reel_text_check.py
+      - name: Ideas for a single post, everything but the page in a browser (Nicole's v40 - the routes, the three dots, the calendar, Make this carrying the idea's text into the reel)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_single_ideas_check.py
+      - name: A shoot's ideas, everything but the pages in a browser (Nicole's v40 - text into the draft reel, carousels full and Four only, Just added, a single post idea as one post)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_ideas_check.py
+      - name: Nicole's v40, the small things, without a browser (BMPs with color masks, the twelfth question, the designer's layouts, steady.py on self-made clips, under the 800 MB guard)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 800 /tmp/v/bin/python tests/v40_small_check.py
       - name: The posting queue with no captions, everything but the page in a browser
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/posting_v36_check.py --no-chrome
@@ -1486,6 +1523,34 @@ jobs:
       - name: Every fix of v36's whole-build review, whole (tests/v36_fix_check.py)
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v36_fix_check.py
+  mac-page-v40:
+    # Nicole's v40 (the last build before the beta testers) in a hidden Chrome on GitHub's Mac: text on screen on the
+    # reel page, ideas for a single post, a shoot's ideas and the calendar's Just added, and the small things (the
+    # designer's scrollbar, the twelfth question). A job of its own from the start. Same rules as mac-page: may fail
+    # without failing the check, one hidden Chrome at a time, under the guard.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Which Chrome this machine carries
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/chrome_drive.py --where
+      - name: Text on screen on the reel page, in a hidden Chrome (Nicole's v40 - typed text is text, an empty line never stops a save, + Add text stops at 40, another window's text taken, drags)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_reel_text_check.py --chrome
+      - name: Ideas for a single post, in a hidden Chrome (Nicole's v40)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_single_ideas_check.py --chrome
+      - name: A shoot's ideas and the calendar's Just added, in a hidden Chrome (Nicole's v40)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_ideas_check.py --chrome
+      - name: Nicole's v40, the small things, in a hidden Chrome (the designers' scroll, the get-to-know-you page on its twelfth question)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v40_small_check.py --chrome
   mac-page-design:
     # The designers and the post kit's cards in a hidden Chrome on GitHub's Mac.
     # Split from mac-page (Nov 23): as one job the page tests ran past its 50 minutes on GitHub's Mac, so the job

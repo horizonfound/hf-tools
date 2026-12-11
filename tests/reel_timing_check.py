@@ -151,7 +151,11 @@ def handoff_songs():
             continue
         folders = [top] + sorted(top.glob("nicole-handoff-v19-*"))
         for f in folders:
-            for song_dir in sorted(f.glob("**/examples/*/song")):
+            # v40: os.walk, not glob("**"): on Apple's Python 3.9 a "**" glob stops with an error at a folder whose name
+            # is too long to read (her v40 handoff has one), and every case here then never ran
+            song_dirs = sorted(Path(d) for d, _dirs, _files in os.walk(str(f))
+                               if Path(d).name == "song" and Path(d).parent.parent.name == "examples")
+            for song_dir in song_dirs:
                 one = sorted(song_dir.glob("*reel song.m4a"))
                 two = sorted(song_dir.glob("*(29 s, from a screen recording).m4a"))
                 if one and two:

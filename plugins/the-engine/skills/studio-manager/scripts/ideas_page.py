@@ -104,6 +104,7 @@ IDC_CSS = r"""
 #ideas .idc .ic-tk.ic-picked{background:#D9603A;border-color:#D9603A}
 #ideas .idc .ic-strip{display:flex;gap:4px;overflow-x:auto;padding:8px 14px 10px 78px;background:#F5F3EF;border-bottom:1px solid #E4DFD6}
 #ideas .idc .ic-strip img{height:74px;flex:0 0 auto}
+#ideas .idc .ic-strip::-webkit-scrollbar{height:6px}#ideas .idc .ic-strip::-webkit-scrollbar-thumb{background:#B9B3A8;border-radius:3px}
 #ideas .idc .ic-all{margin-top:8px;background:none;border:0;padding:0;font:700 13px "Helvetica Neue",Helvetica,Arial,sans-serif;text-decoration:underline;cursor:pointer;color:#16161A}
 #ideas .idc .ic-tr{margin-top:18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #ideas .idc .ic-tl{font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B8892B;margin-right:4px}
@@ -388,8 +389,24 @@ def kit_words(kit, rec_kit=None):
     what = f"{n} photo{'s' if n != 1 else ''}" + (f" and {clips} clip{'s' if clips != 1 else ''}" if clips else "")
     w["what"] = what
     w["colors"] = ideas.COLORS
+    # v40 (her approved mock-ups, Dec 8)
+    w["cnote"] = "(Photos are shown in order. Your carousel designer lays them out when it's made.)"
+    w["on_screen"] = "On screen, something like"
+    w["trend_tag"] = "Trend: {t}"
     return w
 
+
+
+# Dec 7 (Nicole: "people are gonna want to see everything"): a strip of example photos slides with a normal scroll too,
+# not only a sideways trackpad swipe. Past either end, the page scrolls as usual.
+STRIP_JS = r"""
+document.addEventListener('wheel', e => {
+  const s = e.target.closest && e.target.closest('.strip, .ic-strip');
+  if (!s || s.scrollWidth <= s.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const was = s.scrollLeft; s.scrollLeft += e.deltaY;
+  if (s.scrollLeft !== was) e.preventDefault();
+}, {passive: false});
+"""
 
 def kit_section(kit):
     """(the section's HTML, its CSS, its scripts) for the post kit page (kit.py build_page): her mock-up's "Ideas for
@@ -432,7 +449,7 @@ def kit_section(kit):
              f"<p class='said' id='kpSaid'></p>"
              f"<button class='opt' id='kpMine' type='button'><b>{e(w['kp_mine_b'])}</b><span>{e(w['kp_mine_s'])}</span></button></div></div></div>")
     tail = (f"<script type='application/json' id='ideas-data'>{_json_script(st)}</script>"
-            f"<script type='application/json' id='ideas-words'>{_json_script(w)}</script><script>{KIT_JS}</script>")
+            f"<script type='application/json' id='ideas-words'>{_json_script(w)}</script><script>{KIT_JS}</script><script>{STRIP_JS}</script>")
     return html_, kit_css(), tail
 
 
@@ -637,6 +654,13 @@ CAL_JS = r"""
   let C = JSON.parse(document.getElementById('cal-data').textContent);
   const live = location.protocol.startsWith('http');
   const Q = new URLSearchParams(location.search);
+  // v40: the posts just put on the calendar (Put it / Put them on my calendar), lit up until Got it
+  let JUST = new Set((Q.get('just') || '').split(',').filter(Boolean)), JPULSE = true;
+  const JA_TAG = 'Just added', JA_TAP = 'Draft · Tap to open', JA_GOT = 'Got it',
+        JA_ONE = 'Just added to your calendar: {post}. Tap it to open your draft.',
+        JA_FEW = 'Just added to your calendar: {posts}. Tap one to open your draft.',
+        JA_MANY = 'Just added to your calendar: <b>{n} posts</b>, lit up below. Tap one to open your draft.';
+  const DAYSHORT = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'}); };
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
@@ -712,8 +736,10 @@ CAL_JS = r"""
         c.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === c) location.href = p.open; });
         const ph = (p.film || !p.thumb) ? '<div class="ph fi"></div>' : `<div class="ph" style="background-image:url('${esc(p.thumb)}')"></div>`;
         if (p.making) c.classList.add('making');
-        const st = p.making ? `<span class="mkspin" aria-hidden="true"></span>${esc(W.making_draft)}` : esc(past ? W.move_day : p.words);
-        c.innerHTML = ph + `<div class="pt"><span class="ty">${esc(p.short)}</span><b>${esc(p.title)}</b><span class="st">${st}</span></div>`
+        const ja = JUST.has(p.id) && p.stage !== 'posted';
+        const st = p.making ? `<span class="mkspin" aria-hidden="true"></span>${esc(W.making_draft)}` : ja ? esc(JA_TAP) : esc(past ? W.move_day : p.words);
+        if (ja) { c.classList.add('ja'); if (JPULSE) c.classList.add('jp'); el.classList.add('ja'); }
+        c.innerHTML = ph + `<div class="pt">${ja ? `<span class="jat">${esc(JA_TAG)}</span>` : ''}<span class="ty">${esc(p.short)}</span><b>${esc(p.title)}</b><span class="st">${st}</span></div>`
           + `<button class="pk" type="button" title="${esc(p.stage === 'posted' ? W.pk_off : W.pk_on)}">✓</button>`;
         // (v38 fix) the posted ✓ also works from a click the pointer didn't make (the keyboard, a screen reader)
         c.querySelector('.pk').addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (D.pkAt || 0) > 800) togglePosted(p); });
@@ -929,10 +955,29 @@ CAL_JS = r"""
   const placed = parseInt(Q.get('placed') || '0', 10), pk = Q.get('kit');
   if (placed > 0 && pk) {
     if (Q.get('said')) $('calsay').textContent = Q.get('said');
-    const u = new URL(location.href); ['placed', 'kit', 'said'].forEach(k => u.searchParams.delete(k)); history.replaceState(null, '', u);
+    const u = new URL(location.href); ['placed', 'kit', 'said', 'just'].forEach(k => u.searchParams.delete(k)); history.replaceState(null, '', u);
   }
+  // ours (v40 fix): "just" never stays in the address, whatever else the link carried: after Got it (or a reload) nothing lights up again
+  if (Q.has('just')) { const u2 = new URL(location.href); u2.searchParams.delete('just'); history.replaceState(null, '', u2); }
 
   drawAll();
+  // v40: Just added, a line over the month naming what was put on it (Nicole: "if they added multiples, it would have that there as well")
+  (function(){
+    const just = C.posts.filter(p => JUST.has(p.id)).sort((a, b) => a.date.localeCompare(b.date));
+    if (!just.length) return;
+    const one = p => '<b>' + esc(p.title) + '</b> (' + esc(DAYSHORT(p.date)) + ')';
+    let words;
+    // ours (v40 fix): put in by a function, so a title with "$&" or "$'" in it is shown as written (replace() reads those as patterns)
+    if (just.length === 1) words = JA_ONE.replace('{post}', () => one(just[0]));
+    else if (just.length <= 3) words = JA_FEW.replace('{posts}', () => just.slice(0, -1).map(one).join(', ') + ' and ' + one(just[just.length - 1]));
+    else words = JA_MANY.replace('{n}', () => just.length);
+    const line = document.createElement('div'); line.className = 'ja-line';
+    line.innerHTML = '<span>' + words + '</span><button class="x" type="button">' + esc(JA_GOT) + '</button>';
+    $('calview').prepend(line);
+    line.querySelector('.x').onclick = () => { JUST = new Set(); line.remove(); drawAll(); };
+    const first = document.querySelector('.post.ja'); if (first) first.scrollIntoView({block: 'center', behavior: 'smooth'});
+    setTimeout(() => { JPULSE = false; }, 2600);
+  })();
   if (live) setInterval(() => { if (!document.hidden) refresh(false); }, 3000);
 })();
 """
@@ -1551,6 +1596,15 @@ body.gridv{background:#F3EEE7}
 .addsay{margin:10px 0 0;font-size:13px;color:#55545A}
 .dd + .ddp + .dd{margin-top:10px}
 .at small{display:block;font-size:12px;color:#55545A}
+/* v40: Just added (Nicole's approved mock-up, Dec 8) */
+.ja-line{display:flex;align-items:center;gap:14px;background:#FCEDE6;border-left:4px solid #D9603A;padding:12px 16px;margin:0 0 14px;font:15px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
+.ja-line b{font-weight:700}.ja-line .x{margin-left:auto;background:none;border:1.5px solid #16161A;padding:6px 12px;font:700 13px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;flex:none}
+.day.ja{background:#FCEDE6 !important;box-shadow:inset 0 0 0 2px #D9603A}
+.post.ja{border-color:#D9603A !important;box-shadow:0 0 0 2px #D9603A}
+.post.ja .jat{display:inline-block;background:#D9603A;color:#fff;font:700 10.5px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;padding:3px 6px;margin:0 0 3px;letter-spacing:.02em}
+.post.ja .st{color:#D9603A !important;font-weight:700}
+@keyframes jaPulse{0%{box-shadow:0 0 0 2px #D9603A}50%{box-shadow:0 0 0 6px rgba(217,96,58,.35)}100%{box-shadow:0 0 0 2px #D9603A}}
+.post.ja.jp{animation:jaPulse 1.2s ease 2}
 """
 
 
@@ -1890,6 +1944,30 @@ BIG_CSS = r"""
 .none{color:var(--ink-2);font-size:16px;margin:10px 0 30px}
 .bar{z-index:40}.ask{z-index:50}.toast{z-index:60}
 #calgo{text-decoration:none;white-space:nowrap}#calgo[hidden],#go[hidden]{display:none}#count{max-width:760px}
+/* v40 (Nicole, Dec 8): reels and stories play in their picture, carousels swipe */
+.idea .pic{overflow:hidden}
+.idea .rp{position:absolute;inset:0;z-index:1;cursor:pointer}
+.idea .rp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+.idea .rp img.on{opacity:1}
+.idea .rp .cap{position:absolute;left:9%;right:9%;top:9%;text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
+.idea .rp .bars{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;z-index:3}.idea .rp .bars i{flex:1;height:2.5px;background:rgba(255,255,255,.4)}.idea .rp .bars i.d{background:#fff}
+.idea .pp{position:absolute;left:10px;bottom:10px;z-index:5;width:34px;height:34px;border-radius:50%;background:rgba(22,22,26,.6);color:#fff;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.idea .tick{z-index:6}
+.idea .car{position:absolute;inset:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#fff;z-index:1}
+.idea .car::-webkit-scrollbar{display:none}
+.idea .car .sl{flex:0 0 100%;scroll-snap-align:start;position:relative;overflow:hidden;background:#fff;display:grid;gap:4px}
+.idea .car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.idea .car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}.idea .car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
+.idea .car .sl img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
+.idea .dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none;z-index:3}
+.idea .dots b{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 0 2px rgba(0,0,0,.4)}.idea .dots b.on{background:#fff}
+.idea .arw{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.88);font:16px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:4}
+.idea .arw.l{left:8px}.idea .arw.r{right:8px}
+.idea .cnote{font-size:13px;line-height:1.35;color:var(--ink-2);font-style:italic}
+.idea .oslbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.idea .os{background:#fff;border-left:3px solid var(--orange);padding:7px 9px;font-size:13.5px;line-height:1.4;color:var(--ink)}
+.idea .os i{font-style:normal;display:block}
+.idea .snd2{font-size:12.5px;color:var(--ink-2)}
+.tag.tr{border-color:var(--orange);color:var(--orange)}
 .trline{margin-top:14px;max-width:640px}.trline p{font-size:13px;color:var(--ink-2);margin:0 0 4px}
 .copyline{display:flex;gap:8px;margin:6px 0 10px}.copyline code{flex:1;background:#fff;border:1.5px solid var(--ink);padding:11px 12px;font:15px "Helvetica Neue",Helvetica,Arial,sans-serif}
 """
@@ -1924,24 +2002,65 @@ BIG_JS = r"""
       const el = document.createElement('div'); el.className = 'idea' + (on ? ' on' : '') + (d.on ? ' placed' : '') + (OPEN.has(d.id) ? ' open' : '');
       const tick = `<div class="tick">${on || d.on ? '✓' : ''}</div>`;
       let pic;
+      // v40 (Nicole, Dec 8): a reel or stories plays in its picture (a tap plays, a tap pauses), a carousel swipes;
+      // ideas to film keep their card and their Example photos
+      const plays = !d.film && d.kind !== 'carousel' && (d.photos || []).length > 1, swipes = !d.film && d.kind === 'carousel' && (d.photos || []).length > 1;
       if (d.film) pic = `<div class="pic film"><div><span class="cam">${d.kind === 'voice' ? '🎙️' : '🎥'}</span>${esc(d.kind === 'voice' ? W.record_pic : W.film_pic)}</div>${tick}</div>`;
+      else if (swipes) { const sl = slidesOf(d);
+        pic = `<div class="pic"><div class="car">${sl.map(g2 => `<div class="sl n${Math.min(4, g2.length)}">${g2.slice(0, 4).map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}</div>`).join('')}</div>`
+          + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${sl.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
+      else if (plays) pic = `<div class="pic" style="background-image:url('${ph(d.cover || d.photos[0])}')"><div class="rp">${d.photos.map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}`
+          + (d.kind === 'stories' ? `<div class="bars">${d.photos.map(() => '<i></i>').join('')}</div>` : '') + `<div class="cap"></div></div><span class="pp" aria-hidden="true">▶</span>${tick}</div>`;
       else if (d.cover2) pic = `<div class="pic"><div class="half" style="background-image:url('${ph(d.cover)}')"></div><div class="half" style="background-image:url('${ph(d.cover2)}')"></div>${tick}</div>`;
       else pic = `<div class="pic" style="background-image:url('${ph(d.cover || (d.photos || [])[0])}')">${tick}</div>`;
-      el.innerHTML = pic + `<div class="tx"><div class="tags"><span class="tag ${d.film ? 'film' : ''}">${esc(d.tag)}</span>${d.feel ? `<span class="tag feel">${esc(d.feel)}</span>` : ''}</div>`
+      const lines = [...new Set((d.text || []).map(w => w.text))];
+      el.innerHTML = pic + `<div class="tx"><div class="tags"><span class="tag ${d.film ? 'film' : ''}">${esc(d.tag)}</span>${d.feel ? `<span class="tag feel">${esc(d.feel)}</span>` : ''}${d.trend ? `<span class="tag tr">${esc(fmt(W.trend_tag, {t: d.trend}))}</span>` : ''}</div>`
         + (d.on ? `<div class="onrow"><a class="oncal" href="${go}">${esc(fmt(W.on_cal, {day: dayw(d.on)}))}</a><a class="openit" href="${go}">${esc(W.open_idea)}</a></div>` : '')   // round 22
-        + `<h3>${esc(d.title)}</h3><p>${esc(d.why)}</p>`
-        + ((d.photos || []).length ? `<button class="see" type="button">${esc(W.see)}</button><div class="strip">${OPEN.has(d.id) ? d.photos.map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('') : ''}</div>` : '')
+        + `<h3>${esc(d.title)}</h3>` + (swipes ? `<div class="cnote">${esc(W.cnote)}</div>` : '') + `<p>${esc(d.why)}</p>`
+        + (lines.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${lines.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : '')
+        + (d.sound ? `<div class="snd2">♪ ${esc(d.sound)}</div>` : '')
+        + ((d.photos || []).length && !plays && !swipes ? `<button class="see" type="button">${esc(W.see)}</button><div class="strip">${OPEN.has(d.id) ? d.photos.map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('') : ''}</div>` : '')
         + `</div>`;
       if (d.on) el.ondblclick = e => { if (!e.target.closest('a')) location.href = go; };     // round 22: a double-click opens it
       el.onclick = async e => {
         if (e.target.closest('a')) return;
+        if (e.target.closest('.rp, .car, .arw')) return;          // v40: the picture is for watching and swiping, never picking
         if (e.target.closest('.see')) { OPEN.has(d.id) ? OPEN.delete(d.id) : OPEN.add(d.id); drawIdeas(); return; }
         if (e.target.closest('.strip') || d.on) return;
         d.picked = !d.picked; drawIdeas(); bar();
         const j = await post({action: d.picked ? 'pick' : 'unpick', id: d.id}); if (j && j.state) { S = j.state; drawAll(); }
       };
       g.append(el);
+      if (plays) player(el, d); else if (swipes) swiper(el);
     });
+  }
+  // v40: a carousel's slides (its design's grouping when it has one), a reel's play
+  function slidesOf(d){
+    if (Array.isArray(d.design) && d.design.length) { const out = d.design.map(p => (p.photos || []).filter(n => typeof n === 'number')).filter(x => x.length); if (out.length) return out; }
+    return d.photos.map(n => [n]);
+  }
+  function swiper(el){
+    const car = el.querySelector('.car'), dots = [...el.querySelectorAll('.dots b')], at = () => Math.round(car.scrollLeft / car.clientWidth);
+    car.addEventListener('scroll', () => { const i = at(); dots.forEach((x, k) => x.classList.toggle('on', k === i)); }, {passive: true});
+    el.querySelector('.arw.l').onclick = e => { e.stopPropagation(); car.scrollTo({left: (at() - 1) * car.clientWidth, behavior: 'smooth'}); };
+    el.querySelector('.arw.r').onclick = e => { e.stopPropagation(); const n = at() + 1 >= dots.length ? 0 : at() + 1; car.scrollTo({left: n * car.clientWidth, behavior: 'smooth'}); };
+  }
+  function player(el, d){
+    const rp = el.querySelector('.rp'), els = [...rp.querySelectorAll('img')], cap = rp.querySelector('.cap'), bars = [...rp.querySelectorAll('.bars i')], pp = el.querySelector('.pp');
+    const mk = {}; String(d.marks || '').split(',').forEach(t => { const m = t.trim().match(/^(\d+)([+-]?)$/); if (m) mk[+m[1]] = m[2]; });
+    const story = d.kind === 'stories', BEAT = 0.5;
+    const wordAt = k => { const w = (d.text || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
+    const dur = k => story ? 1.6 : (mk[d.photos[k]] === '+' ? BEAT * 2.2 : mk[d.photos[k]] === '-' ? BEAT * 0.7 : BEAT * 1.3);
+    let i = -1, t = null, playing = false;
+    function show(k){
+      els.forEach((m, j) => m.classList.toggle('on', j === k));
+      if (k < 0) { bars.forEach(b => b.classList.remove('d')); const w0 = wordAt(0); if (w0) els[0].classList.add('on'); cap.textContent = w0; return; }
+      cap.textContent = wordAt(k); bars.forEach((b, j) => b.classList.toggle('d', j <= k));
+    }
+    function stop(){ playing = false; clearTimeout(t); i = -1; show(-1); pp.textContent = '▶'; }
+    function step(){ if (!playing) return; i += 1; if (i >= els.length) { stop(); return; } show(i); t = setTimeout(step, dur(i) * 1000); }
+    rp.addEventListener('click', e => { e.stopPropagation(); if (playing) { playing = false; clearTimeout(t); pp.textContent = '▶'; } else { playing = true; pp.textContent = '❚❚'; if (i >= 0) t = setTimeout(step, 700); else step(); } });
+    show(-1);
   }
   function drawTrends(){
     const g = $('trends'); g.innerHTML = '';
@@ -2041,4 +2160,4 @@ def big_page_html(kit):
             f"<button class='opt' data-w='spread' type='button'><b id='spreadB'></b><span>{e(w['spread_s'])}</span></button></div></div>"
             "<div class='toast' id='toast'></div>"
             f"<script type='application/json' id='big-data'>{_json_script(st)}</script>"
-            f"<script type='application/json' id='big-words'>{_json_script(w)}</script><script>{BIG_JS}</script></body></html>")
+            f"<script type='application/json' id='big-words'>{_json_script(w)}</script><script>{BIG_JS}</script><script>{STRIP_JS}</script></body></html>")

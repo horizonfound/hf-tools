@@ -559,6 +559,36 @@ def build(plan, parts, platform):
         tt.update({"id": uid(), "segments": [ts]})
         d["tracks"].append(tt)
 
+    # v40: the reel's text on screen, each line over the photos it sits on, plain CapCut text they can restyle, where
+    # they put it on the page and as big as they made it. Every row is its own text track, so lines that overlap both show.
+    texts = [t for t in (plan.get("texts") or []) if isinstance(t, dict) and str(t.get("text") or "").strip()]
+    if texts:
+        tp = plan.get("text_pos") if isinstance(plan.get("text_pos"), dict) else {}
+        tp = {k: _held(tp.get(k), CAP_LIMITS[0], CAP_LIMITS[1], {"x": 0.5, "y": 0.16}[k]) for k in ("x", "y")}
+        tsz = _held(plan.get("text_size") or 1, SIZE_LIMITS[0], SIZE_LIMITS[1], 1.0)
+        where = {"x": round((tp["x"] - 0.5) * 2, 6), "y": round((0.5 - tp["y"]) * 2, 6)}
+        rows = {}
+        for t in texts:
+            rows.setdefault(int(t.get("row") or 0), []).append(t)
+        end_f = int(round(end_us * fps / US)) if end_us else None
+        for r in sorted(rows):
+            tt = copy.deepcopy(P["text_track"])
+            tt.update({"id": uid(), "segments": []})
+            for t in sorted(rows[r], key=lambda z: z["start_f"]):
+                a_f, d_f = int(t["start_f"]), int(t["dur_f"])
+                if end_f is not None:
+                    d_f = min(d_f, max(0, end_f - a_f))
+                if d_f <= 0:
+                    continue
+                ts = _text(P, mats, str(t["text"]), tr_f(a_f, d_f, fps))
+                if ts.get("clip"):
+                    # a second row sits one line lower, so the two read one under the other (as on the page)
+                    ts["clip"]["transform"] = {"x": where["x"], "y": round(where["y"] - r * 0.12 * tsz, 6)}
+                    ts["clip"]["scale"] = {"x": tsz, "y": tsz}
+                tt["segments"].append(ts)
+            if tt["segments"]:
+                d["tracks"].append(tt)
+
     # the song, starting where it picks up, ending with the last photo
     song = plan.get("song")
     if song:
