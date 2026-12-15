@@ -21,6 +21,11 @@ What it makes under <target>:
     The Assistant/Your Content old/Sneaky/.kit/kit.json
                                               a look-alike beside Your Content, for the refusal tests
 
+With --points [--originals <a folder under /private/tmp>] the kit POINTS at its photos (kit_points.py), as every
+post kit the + New post kit box makes does: the photos are drawn in <target>/Originals/<name> (or the folder given,
+which may sit on a test's pretend drive) and the kit is made by `new_kit_box.py new`, so it has no Photos folder, a
+kit-points.json and a list written from it. Its folder is named in the Studio File's pattern for today.
+
 With --photos-from the kit's photos are a real folder, left exactly as it is (nothing is written there): the
 kit record only points at it.
 
@@ -219,6 +224,43 @@ def run(env, script, *args):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+def points_kit(a, target, home, env):
+    """A post kit that points at its photos: originals drawn outside the kit, the kit made by the box's own command."""
+    src = Path(a.originals).resolve() if a.originals else target / "Originals" / a.name
+    if SAFE not in src.parents:
+        say(f"STOP: {src} is not under {SAFE}. This only ever writes there.")
+        return 2
+    if src.exists() and any(src.iterdir()):
+        say(f"STOP: {src} already holds something. Pick a new folder; nothing was changed.")
+        return 1
+    src.mkdir(parents=True, exist_ok=True)
+    names, special = make_photos(src, a.photos, a.megapixels)
+    say(f"Drew {len(names)} photos in {src}.")
+    content = home / "Your Content"
+    before = set(os.listdir(content)) if content.is_dir() else set()
+    env = dict(env, STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_KIT_POINTS_NO_JOB_FOR_TESTS="1")
+    code, out = run(env, "new_kit_box.py", "new", a.name, str(src))
+    say(out)
+    made = sorted(set(os.listdir(content)) - before) if content.is_dir() else []
+    if code != 0 or len(made) != 1:
+        return 1
+    kit = content / made[0]
+    total = len(json.loads((kit / ".kit" / "sheet.json").read_text())["photos"])
+    if total >= 2:
+        step = max(1, total // 12)
+        reel = [n for n in range(1, total + 1, step)][:12]
+        car = [n for n in range(2, total + 1, max(1, total // 7))][:7]
+        code, out = run(env, "kit.py", "picks", str(kit), "--reel", ",".join(map(str, reel)), "--carousel", ",".join(map(str, car)))
+        say(out)
+        if code != 0:
+            return 1
+    say("")
+    say(f"Originals: {src}")
+    say(f"Kit: {kit}")
+    say(f"Use: export STUDIO_HOME=\"{target / 'studio'}\"")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("target", help="a new folder under /private/tmp")
@@ -226,6 +268,8 @@ def main():
     ap.add_argument("--megapixels", type=float, default=0, help="draw the plain photos this large (45 for a big camera)")
     ap.add_argument("--photos-from", help="a real folder of finished photos to point the kit at (read only)")
     ap.add_argument("--name", default="Fake beach")
+    ap.add_argument("--points", action="store_true", help="a kit that POINTS at its photos where they are (made by new_kit_box.py new)")
+    ap.add_argument("--originals", help="with --points: draw the originals in this folder (under /private/tmp; it may be on a pretend drive)")
     a = ap.parse_args()
 
     target = Path(a.target).resolve()
@@ -250,6 +294,8 @@ def main():
     if code != 0:
         say(out)
         return 1
+    if a.points:
+        return points_kit(a, target, home, env)
     (kit / ".kit").mkdir(parents=True)
     rec = {"name": a.name, "date": "2026-11-01", "folder": folder_name, "source": "drop", "dropped_as": [a.name],
            "made": datetime.now().isoformat(timespec="seconds")}

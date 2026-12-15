@@ -647,7 +647,7 @@ function follow(words){
   $('nkbMkIm').style.backgroundImage = first && first.id ? 'url("/box-thumb?tray=' + S.tray + '&id=' + first.id + '")' : '';
   $('nkbMkName').textContent = S.mode === 'kit' ? $('nkbNm').value.trim() : S.mode === 'single' ? W['what_' + S.kind].replace(/^./, c => c.toUpperCase()) : ((S.facts && S.facts.go) || '');
   $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) { const ks = ticked(), v = ks.some(i => i.kind === 'video'), p = ks.some(i => i.kind !== 'video');      // v41: says what is coming in
-    $('nkbMkNote').textContent = v && !p ? W.bringing_v : v ? W.bringing_pv : W.bringing; }
+    $('nkbMkNote').textContent = (S.facts && S.facts.points) ? W.kp_note : v && !p ? W.bringing_v : v ? W.bringing_pv : W.bringing; }      // ours (kit points): nothing is "brought in" when the box points
   const mine = S;
   const tick = async () => {
     if (mine !== S) return;
@@ -659,7 +659,8 @@ function follow(words){
       if (j.name) $('nkbMkName').textContent = fill(W.ia_making, {name: j.name});
       $('nkbMkBar').style.width = '100%';
       const all = j.of && j.done >= j.of, vids = ticked().some(i => i.kind !== 'photo');
-      $('nkbMkSay').innerHTML = all ? '<span class="nkb-done">' + esc(fill(vids ? W.ia_all_in_v : W.ia_all_in, {n: j.of})) + '</span>' : esc(j.words || '');
+      $('nkbMkSay').innerHTML = j.points ? '<span class="nkb-done">' + esc(j.words || '') + '</span>'      // ours (kit points): nothing was copied, so never "each one checked"
+        : all ? '<span class="nkb-done">' + esc(fill(vids ? W.ia_all_in_v : W.ia_all_in, {n: j.of})) + '</span>' : esc(j.words || '');
       iaAsk();
       if (mine.bts && mine.bts.stage === 'wait' && mine.open) { btsOpen(); return; }      // round 27: Yes, add my videos
       if (ia.mine && ia.go && mine.open) { leaveTo(ia.go); return; }

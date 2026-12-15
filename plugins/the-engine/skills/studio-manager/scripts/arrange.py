@@ -362,6 +362,13 @@ def photo_path(kit, rec, row):
             import vault
             p = vault.row_file(kit, row)
             return p if p is not None and p.is_file() else None
+        if isinstance(row.get("kp"), str):
+            # ours (kit points): a post kit that POINTS at its photos. A row that carries "kp" is found through the
+            # kit's own record (kit_points.row_file): the real file where it is, or None when it can't be used as it
+            # is right now (its drive away, in iCloud, changed, gone). No other kit's row has this field.
+            import kit_points
+            p = kit_points.row_file(kit, row)
+            return p if p is not None and p.is_file() else None
         p = kit_mod.photos_dir(kit, rec) / name
         return p if p.is_file() else None
     except (OSError, KeyError, TypeError, ValueError):
@@ -380,6 +387,8 @@ def photo_key(row):
         return f"{row['kit']}#{row.get('src')}/{photo_name(row)}"
     if isinstance(row.get("kit"), str) and isinstance(row.get("pt"), str) and row["pt"]:
         return f"pt:{row['pt']}/{photo_name(row)}"      # a photo the vault points at (v35): two folders may both hold IMG_0001.jpg
+    if isinstance(row.get("kp"), str) and row["kp"]:
+        return f"kp:{row['kp']}/{photo_name(row)}"      # ours (kit points): a photo a post kit points at; two folders may both hold IMG_0001.jpg
     return photo_name(row)
 
 
@@ -1955,8 +1964,8 @@ def _job_line(res, n):
         return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
-    if res.get("why") == "vault" and res.get("detail"):
-        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud
+    if res.get("why") in ("vault", "points") and res.get("detail"):
+        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud; ours (kit points): the gate's line
     photos = res.get("photos") or []
     if res.get("why") in ("photo", "make") and photos:
         if res.get("detail"):   # a PC only: kit.rebuild_carousel names the real reason (pictures.why_not); never set on a Mac

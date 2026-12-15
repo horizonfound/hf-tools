@@ -114,6 +114,10 @@ MODES = ("kit", "single", "add", "vault")
 MAKES = ("reel", "carousel", "stories")
 PHOTO_EXTS = tuple(sorted(posts.PHOTO))
 VAULT_POINTS = True                     # My vault through the box: chosen files are pointed at (vault.point), never copied
+COPIES_FOR_TESTS = "STUDIO_BOX_COPIES_FOR_TESTS"    # ours (kit points): only a test sets it, to make an OLDER kit (one that holds copies)
+KIT_POINTS = True                       # ours (kit points): a NEW post kit points at what was chosen where it is (kit_points.py); nothing is copied
+ADD_TO_OLDER_KIT = "copy"               # ours (kit points), theirs to decide: + Add photos on a kit that already holds copies still copies.
+                                        # A note, not a switch: the other way (one kit with both copies and pointers) is not built.
 VIDEO_EXTS = (".mov", ".mp4", ".m4v")   # the videos the reel pages play (reel_page.VIDEO_EXTS; a test holds them equal)
 TRAY_ID = re.compile(r"[0-9a-f]{16}")
 ITEM_ID = re.compile(r"[0-9a-f]{10}")
@@ -255,6 +259,17 @@ OUR_WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "making_card": "Making {name}",
     "talking_pc": this_computer.NO_TALKING_PC,
+    # ours (kit points): the pointing road's own words (a new post kit, and + Add photos on a kit that points). Drafts.
+    "kp_folder": "Pick the folder with your finished photos and videos. The Assistant uses them where they are. Nothing is copied or moved.",
+    "kp_note": "Getting your post kit ready. Your photos stay where they are, and you can keep working.",
+    "kp_working": "Adding {n} of {of}…",
+    "kp_warming": "Getting your photos ready: {n} of {of}",
+    "kp_done": "Your post kit is ready. Your photos stay where they are: nothing was copied or moved.",
+    "kp_none_new": "All of those were already in this post kit. Nothing was changed.",
+    "kp_src_gone": "{name} isn't where it was anymore, so nothing was added. If it's on a drive that isn't plugged in, plug it in, then press the button again.",
+    "kp_waiting_one": "{n} of {of} are in. 1 couldn't be read where it was when the Assistant went to add it ({names}). If it's on a drive that isn't plugged in, plug it in, then press the button again to finish. Nothing of yours was moved.",
+    "kp_waiting_many": "{n} of {of} are in. {k} couldn't be read where they were when the Assistant went to add them ({names}). If they're on a drive that isn't plugged in, plug it in, then press the button again to finish. Nothing of yours was moved.",
+    "kp_no_drag": "Dragging in isn't how photos reach a post kit any more. Use Add photos and videos, so the Assistant can use them where they are.",
     "one_of": "1 file",
     "many_of": "{n} files",
 }
@@ -761,6 +776,8 @@ def job(tid):
         out["kit"] = d["kit"]
     if state == "done" and isinstance(d.get("go"), str):
         out["go"] = d["go"]
+    if d.get("points") is True:
+        out["points"] = True            # ours (kit points): nothing was copied (the page says the pointing road's own line)
     return out
 
 
@@ -1157,13 +1174,18 @@ def _ensure_kit(content, run):
         kit = _make_kit_folder(content, run["kit"], run["id"])
     elif _folder_run(kit) != run["id"]:
         raise Trouble(OUR_WORDS["no_kit"])      # a folder of that name, and not the one this run made: never written into
+    pointing = run.get("road") == "points"      # ours (kit points): a kit that points has no Photos or Footage folder: nothing is copied
     try:
         for sub in ("Photos", "Footage"):
-            (kit / sub).mkdir(exist_ok=True)
+            if not pointing:
+                (kit / sub).mkdir(exist_ok=True)
         if not (kit / ".kit" / "kit.json").exists():
             # the record at once, so the kit appears first (with a bar) while its photos come in
-            kit_mod.save_rec(kit, {"name": run.get("name") or run["kit"], "date": run.get("date") or _now()[:10], "folder": run["kit"],
-                                   "source": "box", "box_run": run["id"], "photos": [], "making": True, "made": _now()})
+            rec = {"name": run.get("name") or run["kit"], "date": run.get("date") or _now()[:10], "folder": run["kit"],
+                   "source": "box", "box_run": run["id"], "photos": [], "making": True, "made": _now()}
+            if pointing:
+                rec["points"] = True
+            kit_mod.save_rec(kit, rec)
     except OSError as ex:
         raise Trouble(OUR_WORDS["held"].format(why=posts.could_not(ex), n=0, of=len(run["moves"])))
     return kit
@@ -1188,6 +1210,8 @@ def finish_run(h, log, run, progress=None):
         ok = False
     if not ok:
         raise Trouble(OUR_WORDS["no_kit"])
+    if run.get("road") == "points":
+        return _finish_points(h, log, run, progress, kit)       # ours (kit points): nothing is copied
     pointed = None
     if mode == "vault" and run.get("points"):
         # My vault POINTS (lane V's door, vault.point): nothing copied, nothing moved; safe twice, so a run pressed
@@ -1284,6 +1308,92 @@ def finish_run(h, log, run, progress=None):
     return {"go": go, "copied": copied, "there": there, "words": words, "kit": kit.name}
 
 
+def _points_todo(run):
+    return [x for x in run.get("points") or [] if isinstance(x, dict) and not x.get("skip")]
+
+
+def _finish_points(h, log, run, progress, kit):
+    """ours (kit points): the pointing road of finish_run. A new post kit, or + Add photos on a kit that points:
+    what was chosen is POINTED AT where it is (kit_points.point: only the kit's own record is written; the files
+    are read, never copied, moved or changed), the kit's numbered list is written from that record, and its small
+    copies (a 520 and a 1600 of every photo; each video's facts) are made now, while the files can be reached, so
+    the kit looks the same with the drive unplugged. The videos' stills and small 540p copies follow in a job of
+    their own (kit_points.start_warm). Safe twice; a run cut off is finished by the next from the log. A file that
+    can't be read at that moment is never numbered and never passed over in silence: the run stays "waiting"."""
+    import kit as kit_mod
+    import kit_points
+    mode = run.get("mode")
+    todo = _points_todo(run)
+    of = len(todo)
+    progress(state="working", words=OUR_WORDS["kp_working"].format(n=sum(1 for x in todo if x.get("done")), of=of), done=0, of=2 * of)
+    if os.environ.get(STOP_FOR_TESTS) == "0":
+        os._exit(9)                     # a test's own hard stop before anything is pointed at: the plan must already be in the log
+    try:
+        res = kit_points.point(kit, [x["src"] for x in todo], run=run["id"],
+                               progress=lambda i, n: progress(state="working", words=OUR_WORDS["kp_working"].format(n=i, of=n), done=i, of=2 * n))
+    except kit_points.Trouble as t:
+        raise Trouble(str(t))
+    gone = []
+    for x in todo:
+        pid = res["by_path"].get(x["src"]) or res["by_path"].get(os.path.abspath(x["src"]))
+        if pid:
+            x["done"], x["id"] = True, pid
+            x.pop("gone", None)
+        else:
+            x["done"], x["gone"] = False, True
+            gone.append(Path(x["src"]).name)
+    run["pointed"] = {"added": res["added"], "there": res["there"], "when": _now()}
+    write_log(h, log)
+    if (os.environ.get(STOP_FOR_TESTS) or "").isdigit() and int(os.environ[STOP_FOR_TESTS]) >= 1:
+        os._exit(9)                     # a test's own hard stop after the record is written, before the list is made
+    n_in = sum(1 for x in todo if x.get("done"))
+    progress(state="working", words=OUR_WORDS["numbering"], done=of, of=2 * of)
+    try:
+        kit_points.relist(kit)
+        numbered = True
+    except kit_points.Trouble as t:
+        raise Trouble(str(t))
+    try:
+        kit_points.warm(kit, ids=res["ids"], progress=lambda what, i, n: progress(
+            state="working", words=OUR_WORDS["kp_warming"].format(n=i, of=n) if what == "photos" else OUR_WORDS["numbering"],
+            done=of + (i * of // max(1, n) if what == "photos" else of), of=2 * of))
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (a small copy is never why a kit isn't made: the next look makes it)
+        say(f"(the small copies of {kit.name!r} are still to make: {e.__class__.__name__})")
+    try:
+        names = kit_points.photo_names(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        names = None
+
+    def note(rec):
+        if names is not None:
+            rec["photos"] = names
+        rec.pop("making", None)
+    kit_mod.update_rec(kit, note)
+    kit_mod._photo_words_started(kit)
+    if mode == "kit":
+        make = (run.get("ask") or {}).get("make")
+        go = new_shoot.go(kit.name)[make] if make in MAKES else kit_page(kit.name)
+        try:
+            import ideas
+            ideas.claim_kit(kit)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
+    else:
+        go = kit_page(kit.name)
+    run["status"] = "waiting" if gone else ("done" if numbered else "unnumbered")
+    run["finished"] = _now()
+    write_log(h, log)
+    if not os.environ.get(kit_points.NO_JOB_FOR_TESTS):
+        kit_points.start_warm(kit)      # the videos' stills and small copies, in a job of their own
+    if gone:
+        if not n_in:
+            raise Waiting(OUR_WORDS["kp_src_gone"].format(name=gone[0]))
+        shown = ", ".join(gone[:3]) + ("…" if len(gone) > 3 else "")
+        raise Waiting(OUR_WORDS["kp_waiting_one" if len(gone) == 1 else "kp_waiting_many"].format(n=n_in, of=of, k=len(gone), names=shown))
+    words = OUR_WORDS["kp_done"] if mode == "kit" else (OUR_WORDS["kp_none_new"] if not res["added"] else res["words"])
+    return {"go": go, "copied": res["added"], "there": res["there"], "words": words, "kit": kit.name, "points": True}
+
+
 def _clear_staged(run):
     """Our own staged copy of a dragged file, once its copy is in the kit and checked: scratch, never an original.
     Only a file inside this run's own tray's staged folder."""
@@ -1332,20 +1442,30 @@ def start_run(tray, ask):
         run = next((r for r in log["runs"] if r["id"] == tray["id"]), None)
     else:
         log, run = {"runs": []}, None
+    # ours (kit points): a NEW post kit, and + Add photos on a kit that points, POINT at what was chosen where it is
+    # (kit_points.py): nothing is copied, so nothing is planned to copy and no room is asked for. A run found again
+    # keeps the road it started on; + Add photos on a kit that holds copies still copies (ADD_TO_OLDER_KIT).
+    road = _road(mode, run, tray)
+    chosen = items                      # every ticked item, for the date a new kit is named by
     # My vault points at what was chosen where it is (her v35, section 4): only what was dragged in is copied
-    points = [it for it in items if it.get("from") == "picked"] if (mode == "vault" and VAULT_POINTS) else []
+    points = [it for it in items if it.get("from") == "picked"] if ((mode == "vault" and VAULT_POINTS) or road == "points") else []
     if points:
         items = [it for it in items if it.get("from") != "picked"]
+    if road == "points":
+        if not points:
+            raise Trouble(OUR_WORDS["kp_no_drag"])      # only a dragged file: a page can't say where it is, so it can't be pointed at
+        items = []                      # nothing is ever copied into a kit that points
     done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
     room_at = h if there else h.parent
     # a library file costs no room only when it will be LINKED: on the same drive as the Assistant folder, with links
     # on; one the library points at on another drive (or on a drive with no links) is copied in full, so it counts
     need = sum(it.get("size") or 0 for it in items if it["id"] not in done_before and not (it.get("from") == "library" and _may_link(it.get("src"), room_at)))
-    _room(room_at, need)
+    if road != "points":                # ours (kit points): nothing is copied on the pointing road, so no room is asked for
+        _room(room_at, need)
     if run is None and mode == "kit":
         # the name is settled before anything at all is made: an Assistant folder, a kit, a line in the log
         content = h / posts.CONTENT_NAME
-        when = photo_date([it["src"] for it in items if it["kind"] == "photo"] or [it["src"] for it in items])
+        when = photo_date([it["src"] for it in chosen if it["kind"] == "photo"] or [it["src"] for it in chosen])
         name, folder = kit_folder_for(ask.get("name"), when, content)
         if this_computer.WINDOWS and kit_mod._kit_too_long(content / folder):
             raise Trouble(OUR_WORDS["too_deep"])
@@ -1359,6 +1479,8 @@ def start_run(tray, ask):
     if run is None:
         run = {"id": tray["id"], "mode": mode, "started": _now(), "status": "copying", "moves": [],
                "ask": {"make": ask.get("make"), "kind": kind, "piece": tray.get("piece")}}
+        if road == "points":
+            run["road"] = "points"      # ours (kit points)
         if isinstance(ask.get("plan"), dict):
             run["ask"]["plan"] = ask["plan"]     # round 9: a single post idea's order, layouts and marks (single_posts._plan_for)
         if mode == "kit":
@@ -1398,17 +1520,56 @@ def start_run(tray, ask):
                     m.pop("skip", None)
                 else:
                     m["skip"] = True
+        if road == "points":
+            for x in run.get("points") or []:       # ours (kit points): the same for what is still to point at
+                if not x.get("done"):
+                    if x.get("item") in ticked:
+                        x.pop("skip", None)
+                    else:
+                        x["skip"] = True
     if points:      # in the log with the plan, before anything is written: what the vault will point at (never copied)
         have = {x.get("item") for x in run.get("points") or []}
-        run["points"] = list(run.get("points") or []) + [{"item": it["id"], "src": it["src"], "kind": it["kind"]} for it in points if it["id"] not in have]
+        run["points"] = list(run.get("points") or []) + [
+            (dict({"item": it["id"], "src": it["src"], "kind": it["kind"]}, size=it.get("size"), mtime_ns=it.get("mtime_ns")) if road == "points"
+             else {"item": it["id"], "src": it["src"], "kind": it["kind"]}) for it in points if it["id"] not in have]
     dirs = target_dirs(kit, mode, (run.get("ask") or {}).get("kind"))
     _plan_moves(run, items, kit, dirs)
     write_log(h, log)                           # the plan first, before a byte is copied
     return h, log, run
 
 
+def _road(mode, run, tray):
+    """ours (kit points): "points" when this run points at what was chosen instead of copying it: a new post kit
+    (KIT_POINTS), and + Add photos on a kit that points. A run found again keeps the road it was started on (a run
+    cut off before this version carries no road: it copies, as it began). Everything else: None."""
+    if run is not None:
+        return "points" if run.get("road") == "points" else None
+    if not KIT_POINTS:
+        return None
+    if mode == "kit" and os.environ.get(COPIES_FOR_TESTS):
+        return None                     # only a test sets it: a kit made the way every kit was made before (copies)
+    if mode == "kit":
+        return "points"
+    if mode == "add":
+        try:
+            import kit_points
+            k = _existing_kit(tray.get("kit"))
+            return "points" if k is not None and kit_points.is_pointing(k) else None
+        except (Exception, SystemExit):  # noqa: BLE001
+            return None
+    return None
+
+
 def _reachable_now(run):
     """Has anything this run is waiting for come back (its drive plugged in again, the file put back)?"""
+    if run.get("road") == "points":             # ours (kit points)
+        for x in _points_todo(run):
+            if not x.get("done"):
+                try:
+                    if Path(x["src"]).is_file():
+                        return True
+                except OSError:
+                    pass
     for m in run["moves"]:
         if _todo(m):
             try:
@@ -1509,12 +1670,17 @@ def run_job(tid):
 
         def counts():
             moves = [m for m in (run or {}).get("moves", []) if not m.get("skip")]
+            if (run or {}).get("road") == "points":         # ours (kit points): what was pointed at is what was done
+                moves = _points_todo(run)
             return {"done": sum(1 for m in moves if m.get("done")), "of": len(moves)}
         try:
             h, log, run = start_run(tray, tray["ask"])
             kit_name[0] = run["kit"]
             name = run.get("name") or name
-            progress(state="working", words=OUR_WORDS["working"].format(n=0, of=len(run["moves"])), done=0, of=len(run["moves"]))
+            if run.get("road") == "points":
+                progress(state="working", words=OUR_WORDS["kp_working"].format(n=0, of=len(_points_todo(run))), done=0, of=2 * len(_points_todo(run)))
+            else:
+                progress(state="working", words=OUR_WORDS["working"].format(n=0, of=len(run["moves"])), done=0, of=len(run["moves"]))
             out = finish_run(h, log, run, progress)
         except NeedsName as t:
             job_write(tid, state="taken", words=str(t), name=name)
@@ -1529,7 +1695,11 @@ def run_job(tid):
             say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
             return 1
         words = OUR_WORDS["opening"] if tray["mode"] in ("kit", "single") else out["words"]
-        job_write(tid, state="done", words=words, kit=out["kit"], go=out["go"], name=name, **counts())
+        if out.get("points"):
+            # ours (kit points): the pointing road's own line (nothing was copied, so "each one checked" is never said)
+            job_write(tid, state="done", words=out["words"], kit=out["kit"], go=out["go"], name=name, points=True, **counts())
+        else:
+            job_write(tid, state="done", words=words, kit=out["kit"], go=out["go"], name=name, **counts())
         if tray["mode"] == "kit":
             # round 13: the box stays open now (the ideas question), so the post kit page isn't what starts the photos'
             # small copies: they start here, for the photos the ideas and the pages show
@@ -1540,7 +1710,7 @@ def run_job(tid):
                     arrange.start_previews(k)
             except (Exception, SystemExit):  # noqa: BLE001
                 pass
-        say(f"Done: {out['kit']} ({out['copied']} {'added' if tray['mode'] == 'vault' else 'copied'}, {out['there']} already there)")
+        say(f"Done: {out['kit']} ({out['copied']} {'added' if tray['mode'] == 'vault' else 'pointed at, nothing copied' if out.get('points') else 'copied'}, {out['there']} already there)")
         return 0
 
 
@@ -1551,7 +1721,8 @@ def box_facts(tray):
     accent word, the kit's name escaped), the lede, the button."""
     import html
     mode = tray["mode"]
-    out = {"talking_ok": addons.talking_possible(), "pc": bool(this_computer.WINDOWS), "library": library_ok(tray)}
+    out = {"talking_ok": addons.talking_possible(), "pc": bool(this_computer.WINDOWS), "library": library_ok(tray),
+           "points": _road(mode, None, tray) == "points"}       # ours (kit points): this box points, it does not copy
     if mode == "add":
         import kit as kit_mod
         kit = _existing_kit(tray.get("kit"))
@@ -1663,6 +1834,11 @@ def handle_get(handler, path, query):
                 return _send(handler, {"ok": False}, 404)
             return _send_bytes(handler, data, "image/jpeg", cache="private, max-age=3600")
         if path == "/box-status":
+            if _one(q, "points"):
+                # ours (kit points): how a kit that points stands, for the strip on its pages. Rides this path; no tray.
+                import kit_points
+                code, out = kit_points.status_for_route(_one(q, "points"))
+                return _send(handler, out, code)
             tid = _one(q, "tray")
             if not tid:
                 return _send(handler, {"ok": True, "making": making()})
@@ -1734,6 +1910,12 @@ def handle_post(handler, path, query):
         if not isinstance(body, dict):
             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
 
+        if path == "/box-open" and "what" in body:
+            # ours (kit points): Find my photos and Use the new versions, from the strip on a pointing kit's pages.
+            # They ride this path (behind the same guard, above), before any tray is thought of.
+            import kit_points
+            code, out = kit_points.press_from_page(body, _PICKING)
+            return _send(handler, out, code)
         if path == "/box-open":
             mode = body.get("mode")
             if mode not in MODES or set(body) - {"mode", "kit", "tray", "piece"} or ("piece" in body and mode != "add"):
@@ -1797,7 +1979,8 @@ def handle_post(handler, path, query):
                     got, why = this_computer.pick_files(OUR_WORDS["picking_photos_pc" if this_computer.WINDOWS else "picking_photos"],
                                                         tuple(e.lstrip(".") for e in PHOTO_EXTS + VIDEO_EXTS))
                 else:
-                    got, why = this_computer.pick_folder("Pick the folder with your finished photos and videos. The Assistant copies them; nothing is moved.")
+                    got, why = this_computer.pick_folder(OUR_WORDS["kp_folder"] if _road(tray["mode"], None, tray) == "points" else
+                                                         "Pick the folder with your finished photos and videos. The Assistant copies them; nothing is moved.")
             finally:
                 _PICKING.release()
             if not got:
@@ -2033,10 +2216,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     jb = sub.add_parser("job", help="the page server's detached copy of one tray")
     jb.add_argument("tray")
-    ad = sub.add_parser("add", help="add photos and videos to a post kit (copied and checked, never moved)")
+    ad = sub.add_parser("add", help="add photos and videos to a post kit (never moved: pointed at where they are; copied and checked into a kit that already holds copies)")
     ad.add_argument("kit")
     ad.add_argument("paths", nargs="+")
-    nw = sub.add_parser("new", help="a new post kit from photos, videos or folders (copied and checked, never moved)")
+    nw = sub.add_parser("new", help="a new post kit from photos, videos or folders (pointed at where they are: nothing is copied or moved)")
     nw.add_argument("name")
     nw.add_argument("paths", nargs="+")
     nw.add_argument("--for", dest="make", choices=MAKES, help="the page to name at the end (else the post kit's own)")

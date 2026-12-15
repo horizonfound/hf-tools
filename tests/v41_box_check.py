@@ -40,6 +40,12 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+# ours (kit points): this file's checks are of the COPYING road: how every post kit was made before post kits
+# pointed at their photos, and how + Add photos on such a kit, a single post, a dragged file and the library's
+# links still work. A NEW post kit now points (tests/kit_points_box_check.py holds that road), so the kits here
+# are made the older way, by the one switch only a test sets.
+os.environ["STUDIO_BOX_COPIES_FOR_TESTS"] = "1"
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPTS = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts"
