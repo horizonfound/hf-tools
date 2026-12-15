@@ -693,9 +693,13 @@ def place(ids):
     kit = _kit()
     if kit is None:
         return [], []
-    d = load(kit)
-    want = [x for x in (_find(d, i) for i in ids) if x is not None and not x.get("removed")]
     with arrange.locked(ideas.home_lock()):
+        # ours (v41 fix): the ideas are read inside the calendar's lock, under their own, so an idea Remove has just
+        # marked is never placed; and a Remove after this read finds the new post when its calendar follow comes
+        # (that waits for this lock) and takes it off. Order: the calendar's lock, then the ideas' own.
+        with _lock(kit):
+            d = load(kit)
+        want = [x for x in (_find(d, i) for i in ids) if x is not None and not x.get("removed")]
         cal = ideas.load_cal()
         on = {c.get("sidea") for c in cal["posts"]}
         taken = ideas.taken_days()
@@ -876,37 +880,46 @@ def set_state(key, to):
 OFF_BY = "idea removed"
 
 
-def _cal_follow(iid, gone):
+def _cal_follow(iid, gone=None):
     """ours (v40 fix): the calendar follows Remove and its Undo. A removed idea's calendar post is not drawn
     (ideas._single_idea_post), but it stayed in calendar.json: its day still counted as taken and its reminder still
     went off on a day the calendar showed as empty. Now Remove takes that post off the calendar the way `ideas.py off`
     does (kept in the "off" list, so the reminders round takes its event away; one marked posted is left alone), and
-    bringing the idea back (Undo) puts the very same post back on its day, reminder and all. Never raises."""
+    bringing the idea back (Undo) puts the very same post back on its day, reminder and all. Never raises.
+
+    ours (v41 fix): it settles the calendar to the idea's state at the moment it runs, read inside the calendar's lock,
+    not to the press that started it (`gone` is no longer used). Remove and its Undo pressed at once, or a Remove beside
+    Put them on my calendar, used to leave the idea back with its post off, or removed with its post still on."""
     try:
         import ideas
-        if gone:
-            for c in [c for c in ideas.load_cal()["posts"] if c.get("sidea") == iid]:
-                title, _why = ideas.take_off(c["id"])
-                if title is None:
-                    continue
-                with arrange.locked(ideas.home_lock()):
-                    cal = ideas.load_cal()
-                    for y in cal.get("off") or []:
-                        if isinstance(y, dict) and y.get("id") == c["id"] and y.get("sidea") == iid:
-                            y["off_by"] = OFF_BY
-                    ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))
+        kit = _kit()
+        if kit is None:
             return
-        with arrange.locked(ideas.home_lock()):
+        with arrange.locked(ideas.home_lock()):       # the calendar's lock, then the ideas' own (as place)
+            with _lock(kit):
+                y = _find(load(kit), iid)
+            if y is None:
+                return
+            if y.get("removed"):
+                for c in [c for c in ideas.load_cal()["posts"] if c.get("sidea") == iid]:
+                    title, _why = ideas.take_off(c["id"])
+                    if title is None:
+                        continue
+                    cal = ideas.load_cal()
+                    for o in cal.get("off") or []:
+                        if isinstance(o, dict) and o.get("id") == c["id"] and o.get("sidea") == iid:
+                            o["off_by"] = OFF_BY
+                    ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))
+                return
             cal = ideas.load_cal()
-            off = [y for y in cal.get("off") or [] if isinstance(y, dict)]
-            mine = [y for y in off if y.get("sidea") == iid and y.get("off_by") == OFF_BY]
+            off = [o for o in cal.get("off") or [] if isinstance(o, dict)]
+            mine = [o for o in off if o.get("sidea") == iid and o.get("off_by") == OFF_BY]
             if not mine or any(c.get("sidea") == iid for c in cal["posts"]):
                 return
-            y = mine[-1]
             # ours (v41 fix): put back the way the calendar's own Undo puts a post back (ideas.put_back): since v41
             # take_off notes what else it changed on the post (its reel taken out of line), and this copy of the Undo
             # left those notes on the post and the reel out of line
-            ideas.put_back(y["id"], off_by=OFF_BY)
+            ideas.put_back(mine[-1]["id"], off_by=OFF_BY)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"single ideas: the calendar didn't follow {iid} ({e.__class__.__name__}: {str(e)[:120]})")
 

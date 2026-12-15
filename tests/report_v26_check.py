@@ -253,7 +253,8 @@ def check_words():
          and "click Make posts from a shoot" not in b and O["come_back"] in reel_skill and "click Make posts from a shoot" not in reel_skill, O["come_back"])
     a = part("after-the-report.md")
     case("after-the-report.md: Open this folder, the look-right line, and the honest answer for a moved folder",
-         "**Open this folder**" in a and HERS["look_right"] in a + " " + part("pages/report.md") and "no command that re-points" in a and O["come_back"] in a)   # (Dec 3: the page's own line is in its look-up file)
+         "**Open the folder**" in a and first_look.E3["q"] in part("pages/report.md") and HERS["look_right"] not in a + " " + part("pages/report.md")   # (v41: step 3, Ready to edit?, took the look-right line's place)
+         and "no command that re-points" in a and O["come_back"] in a)   # (Dec 3: the page's own line is in its look-up file)
     s = part("sneak-peeks.md")
     case("sneak-peeks.md: the six are a first look (with no line on the report since v35), and never 'marked in Lightroom' or for a client",
          "a first look, so the photographer sees what they got" in s and "has no Pick again or Show me more button" in s and HERS["peeks"] not in s and "no keyword, no mark in Lightroom" in s

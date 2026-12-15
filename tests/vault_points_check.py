@@ -695,11 +695,24 @@ def check_browser(s):
             tile = "#grid .t[data-n='%d']" % n1
             c.wait_for("!!document.querySelector(%s)" % json.dumps(tile), 10)
             c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps(tile))
+            # ours (v41 fix): the big photo is held back, as a slow computer makes it (its 1600 copy is made the first
+            # time it is opened): GitHub's Mac pressed Keep a copy just as the photo came in, the button jumped
+            # sideways under the press, and nothing was kept (job 150359383884)
+            c.hold_requests(["*/kit-photo?*size=l*"])
             c.click(tile)
             c.wait_for("!document.getElementById('view').hidden", 5)
             case("See everything in it: a photo the vault points at has her button, Keep a copy, when it is opened", not c.js("document.getElementById('vkeep').hidden") and c.text("#vkeep").strip() == "Keep a copy", c.text("#vkeep"))
+            c.wait_for("document.querySelectorAll('#vmedia img').length === 1", 5)
+            before = {k: c.rect("#vkeep")[k] for k in ("x", "y")}
             own = s.own()
-            c.click("#vkeep")
+            c.mouse_move(*c.point("#vkeep"))
+            c.mouse_press()
+            let = c.let_go()
+            c.wait_for("(function(i){ return !!i && i.complete && i.naturalWidth > 0; })(document.querySelector('#vmedia img'))", 30)
+            after = {k: c.rect("#vkeep")[k] for k in ("x", "y")}
+            case("the big photo arriving late moves nothing: Keep a copy stays exactly where it was",
+                 let >= 1 and abs(before["x"] - after["x"]) < 1 and abs(before["y"] - after["y"]) < 1, (let, before, after))
+            c.mouse_release()
             c.wait_for("document.getElementById('vkeep').hidden", 30)
             case("pressed: the line right there says a copy is kept, the button goes, and the copy is in the vault's Photos folder",
                  c.text("#vnote").strip() == P.OUR_WORDS["kept"] and set(s.own()) - set(own) == {"b1.jpg"}, (c.text("#vnote"), sorted(set(s.own()) - set(own))))

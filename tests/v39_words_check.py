@@ -214,7 +214,10 @@ def no_history():
     # v40: Nicole's v40 added to the ideas parts on purpose (her READ THIS FIRST: "about 1,300 more words, almost all in
     # parts/single-post-ideas.md, which is only read when someone asks for single post ideas"), and the lanes added three
     # sentences; the ceiling moves with it and still stops the instructions growing unnoticed.
-    check("the instructions stay near the size v40 came in at (130,891 words; 131,700 at most; v39 came in at 128,164)", n <= 131700, n)
+    # v41: Nicole's v41 added about 1,430 words on purpose (the talking reel's full edit and its page, the ideas parts,
+    # shared/carousels.md); its review fixes and the never-touch rule about 770; post kits that point about 800 (one
+    # part, parts/kit-points.md, read only when a kit's files can't be reached, and short lines where pages changed).
+    check("the instructions stay near the size v41 came in at (134,584 words; 135,000 at most; v40 came in at 130,891)", n <= 135000, n)
 
 
 for fn in (pasted_lines, dates, choosing, timing, guides, no_history):

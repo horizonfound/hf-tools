@@ -637,6 +637,8 @@ class Chrome:
         self._offline = False
         self._fetch_on = False
         self._blocked = []
+        self._held_pats = []                # hold_requests(): addresses kept waiting until let_go()
+        self._held = []
         self.blocked_how = None
         self._all_off = False
         self._hold = None
@@ -986,6 +988,9 @@ class Chrome:
                 self._send("Fetch.failRequest", {"requestId": p["requestId"], "errorReason": "InternetDisconnected"})
             elif any(fnmatch.fnmatchcase(url, pat) for pat in self._blocked):
                 self._send("Fetch.failRequest", {"requestId": p["requestId"], "errorReason": "BlockedByClient"})
+            elif any(fnmatch.fnmatchcase(url, pat) for pat in self._held_pats):
+                with self._lock:
+                    self._held.append((p["requestId"], url))     # answered later, by let_go()
             else:
                 self._send("Fetch.continueRequest", {"requestId": p["requestId"]})
         elif method == "Inspector.targetCrashed":
@@ -1325,7 +1330,7 @@ class Chrome:
     # ---- the network ----
 
     def _fetch_gate(self):
-        want = self._offline or bool(self._blocked)
+        want = self._offline or bool(self._blocked) or bool(self._held_pats)
         if want and not self._fetch_on:
             self.cdp("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
             self._fetch_on = True
@@ -1348,6 +1353,32 @@ class Chrome:
         self._fetch_gate()
         self.cdp("Network.setCacheDisabled", {"cacheDisabled": bool(on) or bool(self._blocked)})    # no answer from memory while "offline"
         return self
+
+    def hold_requests(self, patterns):
+        """Keep these addresses waiting ("*" stands for anything) until let_go(): a slow answer, made as slow
+        as the test likes, so what a page does while a picture or an answer is on its way can be looked at."""
+        self._held_pats = [patterns] if isinstance(patterns, str) else list(patterns)
+        self._fetch_gate()
+        self.cdp("Network.setCacheDisabled", {"cacheDisabled": True})
+        return self
+
+    def held(self):
+        """The addresses being kept waiting right now."""
+        with self._lock:
+            return [u for _, u in self._held]
+
+    def let_go(self, stop_holding=True):
+        """Answer every request hold_requests() kept waiting; with stop_holding, hold no more."""
+        if stop_holding:
+            self._held_pats = []
+        with self._lock:
+            held, self._held = self._held, []
+        for rid, _ in held:
+            self._send("Fetch.continueRequest", {"requestId": rid})
+        if stop_holding:
+            self._fetch_gate()
+            self.cdp("Network.setCacheDisabled", {"cacheDisabled": bool(self._blocked) or self._offline})
+        return len(held)
 
     def block_urls(self, patterns):
         """Make these addresses fail ("*" stands for anything): block_urls(["*fonts.googleapis.com*"]).

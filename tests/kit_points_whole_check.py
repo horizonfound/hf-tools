@@ -321,6 +321,8 @@ def run(w, srv, projects, store, chrome):
     job = make_reel()
     n_proj = lambda: sorted(x.name for x in projects.iterdir() if x.is_dir() and not x.name.startswith("."))  # noqa: E731
     case("Make my reel", job and job["state"] == "done" and len(n_proj()) == 1, job)
+    plan0 = srv.http("POST", "/reel-preview", body)[1] or {}
+    case("the watch step plans it", plan0.get("ok") and plan0.get("pieces") and clean(w, plan0), plan0)
     walk = Walk(w, srv, kit)
     walk.more = {"the post's panel": "/posting/panel?id=" + quote(rid, safe="")}
 
@@ -366,6 +368,8 @@ def run(w, srv, projects, store, chrome):
          and len([c for c in ph["clips"] if c["id"].startswith(f"c:{kit.name}:") and c.get("away")]) == 3, mine[:1])
     got = {(n, s): srv.http("GET", f"/kit-photo?{q}&n={n}&size={s}")[0] for n in range(1, 9) for s in ("s", "l")}
     case("every photo is shown, small and big; each video plays", set(got.values()) == {200} and all(srv.http("GET", f"/reel-video?{q}&key={k}")[0] == 200 for k in vkey.values()), got)
+    plan1 = srv.http("POST", "/reel-preview", body)[1] or {}
+    case("the watch step plans the very same reel", plan1.get("ok") and plan1.get("pieces") == plan0.get("pieces") and clean(w, plan1), (plan1.get("problem"), plan1.get("words")))
     case("a grid photo can be picked", srv.http("POST", "/posting", {"action": "cover", "id": rid, "rel": "Photos/#5"})[0] == 200
          and srv.http("POST", "/posting", {"action": "cover", "id": rid, "rel": "Photos/#3"})[0] == 200)
     for c, (_, was) in said0.items():
@@ -441,6 +445,8 @@ def run(w, srv, projects, store, chrome):
     if chrome:
         pages_in_chrome(w, srv, kit, projects, reel_idea["id"])
         theirs = tree(w.drive)
+        srv.http("POST", "/reel-version", {"kit": kit.name, "op": "switch", "id": first})     # (Chrome left the idea's draft open)
+        body["stamp"] = arrange.sheet_stamp(kit)
 
     group("THE FOLDER RENAMED BY HAND")
     nums = {p["n"]: p["id"] for p in KP.load(kit).values() if p["what"] == "photo"}
@@ -464,7 +470,7 @@ def run(w, srv, projects, store, chrome):
     diff = {k: v for k, v in diff.items() if v}
     case("every page is as it was before the folder was renamed", not after[2] and not diff, (after[2][:4], json.dumps(diff, indent=1)[:2500]))
     job = make_reel()
-    case("and Make my reel uses the files in their new place", job and job["state"] == "done"
+    case("and Make my reel uses the files in their new place", job and job.get("state") == "done"
          and any(str(moved_to) in (x / "draft_info.json").read_text() for x in projects.iterdir() if (x / "draft_info.json").is_file()), job)
     moved_to.rename(rachel)
     case("their files are byte for byte what they were", tree(w.drive) == theirs, moved(theirs, tree(w.drive))[:6])
@@ -548,7 +554,10 @@ def pages_in_chrome(w, srv, kit, projects, idea):
         c.wait_for("/%s/.test(document.getElementById('result').textContent)" % DRIVE, 25)
         case("the talking reel's Make it in CapCut: stopped, the drive named", clean(w, c.text("#result")), c.text("#result"))
         c.open(base + f"/idea-open?{q}&idea={quote(idea)}")
-        c.wait_for("!!document.getElementById('makeBtn') && !document.getElementById('makeBtn').disabled", 40)
+        c.wait_for("!!document.getElementById('makeBtn') && !document.getElementById('makeBtn').disabled && !!document.getElementById('songSel')", 40)
+        c.set_value("#songSel", "")             # No song: the draft asks for one first
+        c.wait_for("window.Reel && Reel.song() === ''", 10)
+        time.sleep(1.5)                         # (its save)
         n = made()
         c.js("document.getElementById('makeBtn').click(); 1")
         c.wait_for("/%s/.test(document.getElementById('result').textContent)" % DRIVE, 30, tell="document.getElementById('result').textContent")

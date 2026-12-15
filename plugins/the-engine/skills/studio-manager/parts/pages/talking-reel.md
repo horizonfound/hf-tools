@@ -8,7 +8,7 @@ Under the page's title is a bar, **Your talking reels**: a drop-down, **+ Start 
 
 ## Step 1
 
-**Add my video** makes a Talking folder for this shoot and opens it; they drag their video in, it shows on the page by itself, and they pick it there. Then **What should the Assistant do?** (Just the cuts / Cuts and visuals), **Anything about the visuals?** (optional), and **Edit my video**.
+**Choose video** opens the computer's own window for one video; the one they pick lands in this shoot's Talking folder and shows on the page by itself (on a post kit that points it is used where it is, and there is no Talking folder). A video already in the Talking folder shows under "Or one already here:" to pick. Then **What should the Assistant do?** (Just the cuts / Cuts and visuals), **Anything about the visuals?** (optional), and **Edit my video**.
 
 **Edit my video** turns the video into a script ("Getting your video ready…", then "Turning your words into a script…"; a minute of video takes about a minute) and shows a dark card: "Copy this into the chat, and the Assistant edits your video." with the line (their visuals note in it) and Copy; after Copy, "Copied. Paste it into the chat. Your edit shows up below when it's done." There is no quick edit to look at meanwhile: step 2 shows only "Your edited video shows up here when it's done." and the Make bar is hidden. Once you start (`talking_rec.py editing "<shoot>" --step cut`), the card says "Editing your video…" with Writing down your words, Cutting it like an editor, Placing your photos and videos (ticked as you go), and Edit my video is switched off. At `--step done`: "Your edit is ready below." and the edit opens as always. Pressing Edit my video again on a video that is already edited asks for the full edit again, and hides the edit until you say done. A talking reel that was edited before the page worked this way opens as it always did.
 
@@ -17,7 +17,7 @@ Under the page's title is a bar, **Your talking reels**: a drop-down, **+ Start 
 The script beside a preview. A click on a word goes to it and stops there; only the spacebar or the play button plays. They highlight words to cut them, bring them back, add photos or a video from the shoot's Footage folder, or add a Punch in or a Slow zoom. A bar above the words is a photo or a video; they drag it or click it to change it.
 
 - **A word the Mac misheard they fix themselves:** double-click it (or highlight a few and press **Fix the words**), type the right words, Enter. The captions, the preview and CapCut use the fixed word from then on; it wears a dotted underline, and hovering shows what was heard ("You fixed this. It was heard as …"). Undo fix puts the heard word back. The cuts and the timing never change.
-- **+ Add more photos** sits in the photo pop-up's footer (the one that opens from + Add photos or Change photos): it opens the shoot's Photos folder, and photos they drag in show up in the grid at the end, with the next numbers, while the pop-up is open.
+- **+ Add more photos** sits in the photo pop-up's footer (the one that opens from + Add photos or Change photos): it opens the shoot's Photos folder, and photos put there show up in the grid at the end, with the next numbers, while the pop-up is open. On a post kit that points, and on a single post, it opens the box that adds photos instead (there is no folder); on a post kit that points, **Add videos** in the video pop-up opens the same box.
 
 ## Step 3: Captions, and the timeline
 

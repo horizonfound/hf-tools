@@ -272,18 +272,57 @@ def check_three_ways(work, port):
     v40.set_cal(e, [{"id": "c1", "kit": str(sk), "sidea": "s1", "date": "2026-12-09", "remind_on": True, "remind_time": "09:00"}])
     qid = "kit:single-posts-reel"
     iv.set_queue(e, [gp("Single posts", "green", 1, "2026-12-09", "calendar", qid, sk)])
-    out = ask(e, "import single_ideas\nsingle_ideas._cal_follow('s1', True)\nout = 1")
+    out = ask(e, "import single_ideas\nout = single_ideas.set_state('s1', 'removed')")      # ours (v41 fix): the follow reads the idea's own state
     case("Remove: its calendar post comes off (kept in \"off\", marked as Remove's), its reel out of line", "c1" not in posts(e) and len(offs(e)) == 1
          and offs(e)[0].get("off_by") and queue(e)[qid]["status"] == "yellow", (out, offs(e), queue(e)[qid]))
     out2 = ask(e, "out = list(ideas.put_back('c1'))")
     case("...the calendar's own Undo does not bring back what Remove took off (that is the idea's own Undo)", isinstance(out2, list) and out2[0] is None and "c1" not in posts(e), out2)
-    out = ask(e, "import single_ideas\nsingle_ideas._cal_follow('s1', False)\nout = 1")
+    out = ask(e, "import single_ideas\nout = single_ideas.set_state('s1', 'back')")
     c1 = posts(e).get("c1") or {}
     case("Undo of Remove: the very post is back on its day with its reminder's time", c1.get("date") == "2026-12-09" and c1.get("remind_time") == "09:00" and offs(e) == [], (out, c1))
     case("...with none of take off's notes left on it (they stayed, and a later Undo then put a reel in line that had not been)",
          bool(c1) and not [k for k in c1 if k.startswith("off_")], sorted(c1))
     case("...and its reel is back in line on its day (it was left out of line: the post showed Ready with nothing in the queue)",
          queue(e)[qid]["status"] == "green" and queue(e)[qid].get("date") == "2026-12-09", queue(e)[qid])
+
+
+def check_races(work):
+    """ours (v41 fix): Put them on my calendar beside Remove, and Remove beside its Undo, pressed at the same moment (two
+    windows, or the chat and a page; the page server answers each press on its own thread)."""
+    group("OURS: two presses at once on a single idea: Put on my calendar and Remove; Remove and its Undo")
+    e = vd.fresh(work, "races")
+    sk, rp = v40.standing(e)
+    n = 30
+    v40.single_ideas(sk, [{"id": "s%d" % i, "kind": "photos", "title": "Idea %d" % i, "why": WHY, "photos": ["p1"]} for i in range(1, 2 * n + 1)])
+    code = """import single_ideas as SI, threading, time
+bad = []
+def at_once(f, g, gap=0.0):
+    b = threading.Barrier(2)
+    t = [threading.Thread(target=lambda: (b.wait(), f())), threading.Thread(target=lambda: (b.wait(), time.sleep(gap), g()))]
+    [x.start() for x in t]; [x.join() for x in t]
+def look(i):
+    x = SI._find(SI.load(), i)
+    on = [c for c in ideas.load_cal()["posts"] if c.get("sidea") == i]
+    return bool(x.get("removed")), bool(on)
+for k in range(1, %d + 1):
+    i = "s%%d" %% k
+    at_once(lambda: SI.place([i]), lambda: SI.remove(i))
+    gone, on = look(i)
+    if gone and on: bad.append(("place/remove", i))
+for k in range(%d + 1, %d + 1):
+    i = "s%%d" %% k
+    SI.place([i])
+    at_once(lambda: SI.set_state(i, "removed"), lambda: SI.set_state(i, "back"), 0.002)
+    gone, on = look(i)
+    if gone == on: bad.append(("remove/back", i, gone, on))
+out = bad""" % (n, n, 2 * n)
+    out = ask(e, code)
+    pr = [b for b in out if b[0] == "place/remove"] if isinstance(out, list) else out
+    rb = [b for b in out if b[0] == "remove/back"] if isinstance(out, list) else out
+    case("Put on my calendar and Remove at once (%d times): a removed idea never stays on the calendar holding its day" % n,
+         isinstance(out, list) and not pr, pr if not isinstance(pr, list) else pr[:4])
+    case("Remove and its Undo at once (%d times): the idea back always has its post on the calendar, a removed one never" % n,
+         isinstance(out, list) and not rb, rb if not isinstance(rb, list) else rb[:4])
 
 
 # ---------- an idea's clips: the fields ----------
@@ -787,6 +826,7 @@ def main():
         part(check_off_linked, work)
         part(check_off_queue, work)
         part(check_three_ways, work, a.port)
+        part(check_races, work)                     # ours (v41 fix)
         part(check_clip_fields, work)
         part(check_designs, work)
         part(check_whole, work, a.port + 10)

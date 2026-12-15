@@ -37,6 +37,9 @@ sys.path.insert(0, str(HERE))
 # Nothing here may ever look at the real ~/.studio: even the modules this test imports itself get a scratch home.
 os.environ["STUDIO_HOME"] = tempfile.mkdtemp(prefix="scratch-studio-home-")
 os.environ["STUDIO_NO_WINDOWS_FOR_TESTS"] = "1"
+# ours (kit points): these checks are of the COPYING road, how every post kit was made before post kits pointed at
+# their photos (tests/kit_points_box_check.py holds the pointing road), so the kits here are made the older way.
+os.environ["STUDIO_BOX_COPIES_FOR_TESTS"] = "1"
 import file_names_check as f  # noqa: E402  (its pretend world, its photos with a real capture time, whole pretend backups)
 r, t = f.r, f.t
 SCRIPTS = HERE.parent / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts"

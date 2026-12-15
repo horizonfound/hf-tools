@@ -344,10 +344,59 @@ def saved_again(work):
     check("before: one photo is told as saved again", now(w, k)["items"]["1"][0] == "changed", now(w, k))
     code, out = rename(w, b, "s1", "Aurora")
     got = now(w, k)
-    check("the others follow; that one is never taken for the photo that was added, and it is said",
-          code == 0 and got["items"]["1"] != was["items"]["1"] and got["items"]["1"][1] is None and got["items"]["2"] == was["items"]["2"]
-          and "1 file in your post kits" in out, [out, got])
+    # ours (kit points): it follows too, still told as saved again, so Use the new versions takes it where it is now
+    check("every file follows; the one saved again is never taken for the photo that was added: it is still told as saved again",
+          code == 0 and got["items"]["1"] == ["changed", None] and got["items"]["2"] == was["items"]["2"]
+          and "follows its 3 files" in out and "1 file in your post kits" not in out, [out, got])
     check("no number, name or pick moved", [got[x] for x in ("count", "sheet", "picks")] == [was[x] for x in ("count", "sheet", "picks")])
+    new = folder_of(w, b, "s1") / "Exports" / "edit-1.jpg"
+    acc = ask(w, f"import kit_points as kp\nfrom pathlib import Path\nprint(json.dumps(kp.accept_changed(Path({str(k)!r}))))")
+    got = now(w, k)
+    check("OURS: after the rename, Use the new versions takes it: the same number, reading the new version where it is now",
+          acc.get("n") == 1 and got["items"]["1"] == ["here", sha(new)] and got["sheet"] == was["sheet"] and got["picks"] == was["picks"], [acc, got])
+    c, o = t.run("reel_page.py", "make", k, "--no-song", env=w["env"])
+    check("OURS: ...and the reel that picked it makes again", c == 0 and "Made:" in o, o[-300:])
+    # saved again, then the folder moved by hand: Find my photos points at it, still told as saved again
+    w, b = world(work, "again-by-hand")
+    ex = folder_of(w, b, "s1") / "Exports"
+    k = kit(w, "Beach posts", ex)
+    was = now(w, k)
+    (ex / "edit-1.jpg").write_bytes(f.photo(78, f.datetime(2026, 6, 4, 9, 0, 0)))
+    moved = ex.parent / "Final edits"
+    os.rename(str(ex), str(moved))
+    fnd = ask(w, f"import kit_points as kp\nfrom pathlib import Path\nprint(json.dumps(kp.find(Path({str(k)!r}), Path({str(moved)!r}))))")
+    got = now(w, k)
+    check("OURS: saved again, then moved by hand: Find my photos finds all three, says that one was saved again and how to use it",
+          fnd.get("found") == 3 and fnd.get("not_found") == 0 and fnd.get("resaved") == 1 and "None of them" not in fnd.get("words", "")
+          and "Use the new versions" in fnd.get("words", "") and got["items"]["1"] == ["changed", None] and got["items"]["2"][0] == "here", [fnd, got])
+    acc = ask(w, f"import kit_points as kp\nfrom pathlib import Path\nprint(json.dumps(kp.accept_changed(Path({str(k)!r}))))")
+    got = now(w, k)
+    check("OURS: ...then Use the new versions: the same number reads the new version, nothing renumbered",
+          acc.get("n") == 1 and got["items"]["1"] == ["here", sha(moved / "edit-1.jpg")] and got["sheet"] == was["sheet"] and got["picks"] == was["picks"], [acc, got])
+    # ours (kit points): a follow whose file is still where it was never moves to another file of another size
+    w, b = world(work, "again-still-there")
+    ex = folder_of(w, b, "s1") / "Exports"
+    k = kit(w, "Beach posts", ex)
+    was = now(w, k)
+    twin = ex.parent / "Exports copy"
+    twin.mkdir()
+    (twin / "edit-1.jpg").write_bytes(f.photo(81, f.datetime(2026, 6, 4, 9, 0, 0)))
+    fol = ask(w, f"import kit_points as kp\nprint(json.dumps(kp.follow([({str(ex)!r}, {str(twin)!r})])))")
+    check("OURS: told to follow while the photo is still where it was: it stays there, never pointed at another file",
+          fol.get("n") == 0 and same(was, now(w, k)), [fol, now(w, k)])
+    # two files of that name in the folder picked: none is guessed
+    w, b = world(work, "again-two")
+    ex = folder_of(w, b, "s1") / "Exports"
+    k = kit(w, "Beach posts", ex)
+    (ex / "edit-1.jpg").write_bytes(f.photo(79, f.datetime(2026, 6, 4, 9, 0, 0)))
+    moved = ex.parent / "Final edits"
+    os.rename(str(ex), str(moved))
+    (moved / "older").mkdir()
+    (moved / "older" / "edit-1.jpg").write_bytes(f.photo(80, f.datetime(2026, 6, 4, 9, 0, 0)))
+    fnd = ask(w, f"import kit_points as kp\nfrom pathlib import Path\nprint(json.dumps(kp.find(Path({str(k)!r}), Path({str(moved)!r}))))")
+    got = now(w, k)
+    check("two files of its name in the folder picked: neither is guessed, it stays where it was",
+          fnd.get("resaved") == 0 and fnd.get("not_found") == 1 and got["items"]["1"] == ["gone", None], [fnd, got])
     # a stranger in the old place: another shoot takes the old name, with files of the same names in it
     w, b = world(work, "stranger")
     old = folder_of(w, b, "s1")

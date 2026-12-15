@@ -190,6 +190,7 @@ WORDS = {
     "found": "Found {found} in {folder}.",
     "found_rest": " {rest} there, so {they} as {they2}.",
     "found_none": "None of them are in that folder. Nothing was changed.",
+    "found_resaved": " {n} {were} saved again since you added {them}: press Use the new versions to use {them} as {they} {are} now.",   # ours (kit points), a draft
     "found_all_already": "Everything is already found. Nothing was changed.",
     "found_cloud": "{n} {are} in the cloud, not on this computer yet, so there is nothing to find. Nothing was changed.",
     "accepted": "Using the new {versions} of {n}.",
@@ -1468,7 +1469,10 @@ def _fits(pt, to, need_head):
 
 
 def _apply(st, plan, need_head):
-    """Move each planned point to its new place, when it is still at the old one and the file at the new one fits."""
+    """Move each planned point to its new place, when it is still at the old one and the file at the new one fits.
+    ours (kit points): a point whose file was saved again before it moved (changed) moves too, still marked as saved
+    again, so Use the new versions takes it there: by the Assistant's own rename (need_head False) when nothing is
+    left where it was, and by Find my photos only for a step it planned as such ("changed")."""
     n = 0
     for step in plan:
         pt = st["points"].get(step.get("id"))
@@ -1476,10 +1480,34 @@ def _apply(st, plan, need_head):
             continue
         fs = _fits(pt, step.get("to"), need_head)
         if fs is None:
+            if (step.get("changed") or not need_head) and _moved_keeping(pt, step):
+                n += 1
             continue
         _moved_to(pt, Path(str(step["to"])), fs)
         n += 1
     return n
+
+
+def _moved_keeping(pt, step):
+    """ours (kit points): the point follows its file to `to` but keeps the size, time and first megabyte it was added
+    with, so it reads as saved again there (where(): "changed") and is never used silently; Use the new versions takes
+    it. Only when nothing is at `from` any more (the file went to `to`), `to` has the point's own name, and it is a real
+    file of this computer (never a link, never a cloud placeholder). True when it moved."""
+    try:
+        to, frm = Path(str(step["to"])), Path(str(step["from"]))
+        if to.is_symlink() or not to.is_file() or this_computer.cloud_only(to):
+            return False
+        if frm.is_symlink() or frm.exists():                # guard: something is still where it was
+            return False
+        if _fold(to.name) not in {_fold(pt["name"]), _fold(frm.name)}:
+            return False                                    # guard: only a file of its own name, never another photo
+    except OSError:
+        return False
+    was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
+    was.append({"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()})
+    pt.update(place=str(to), drive=this_computer.drive_of(to), was=was[-WAS_KEEP:])
+    pt.pop("cloud", None)
+    return True
 
 
 def _still_to_see(st, step):
@@ -1548,7 +1576,7 @@ def find(kit, folder):
     if any(_inside(src, o) for o in own):
         return dict(none, words=WORDS["find_inside"])
     forget_drives()
-    index = {}
+    index, byname = {}, {}
     for rel in posts.walk(src):
         if what_of(rel) is None:
             continue
@@ -1557,13 +1585,14 @@ def find(kit, folder):
             if p.is_symlink() or any(_inside(p, o) for o in own):      # guard: never a copy in another post kit
                 continue
             index.setdefault((_fold(p.name), p.stat().st_size), []).append(p)
+            byname.setdefault(_fold(p.name), []).append(p)      # ours (kit points): a photo saved again, then moved
         except OSError:
             continue
     with _Held(kit):
         st = _for_write(kit)
         _finish_logged(kit, st)
         plan, already, missing, taken, clouds, others = [], 0, [], set(), 0, 0
-        found_p = found_v = lost_p = lost_v = 0
+        found_p = found_v = lost_p = lost_v = resaved = 0
         for pt in sorted(st["points"].values(), key=lambda p: (p["what"], p.get("n") or 0, p["name"])):
             w = where(kit, pt)
             if w["state"] == "here":
@@ -1579,6 +1608,19 @@ def find(kit, folder):
             if hit is None and w["state"] == "changed":
                 others += 1                                 # it stays as it is: Use the new versions is theirs to press
                 continue
+            if hit is None and w["state"] == "gone":
+                # ours (kit points): saved again and then moved (by hand, or a rename before this was followed). The one
+                # file of its name in the folder they picked is pointed at, still marked as saved again: Use the new
+                # versions then takes it. Two or more of that name: none is guessed.
+                same = [c for nm in names for c in byname.get(nm, []) if str(c) not in taken and not this_computer.cloud_only(c)]
+                same = list({str(c): c for c in same}.values())
+                if len(same) == 1:
+                    taken.add(str(same[0]))
+                    plan.append({"id": pt["id"], "from": pt["place"], "to": str(same[0]), "changed": True})
+                    found_p += pt["what"] == "photo"
+                    found_v += pt["what"] == "video"
+                    resaved += 1
+                    continue
             if hit is None:
                 missing.append(pt)
                 lost_p += pt["what"] == "photo"
@@ -1589,7 +1631,7 @@ def find(kit, folder):
             found_p += pt["what"] == "photo"
             found_v += pt["what"] == "video"
         res = {"ok": True, "found": len(plan), "already": already, "not_found": len(missing),
-               "names_missing": [p["name"] for p in missing[:5]]}
+               "names_missing": [p["name"] for p in missing[:5]], "resaved": resaved}  # ours (kit points): resaved
         if not plan:
             res["ok"] = not (missing or others or clouds)
             res["words"] = (WORDS["found_none"] if missing or others else WORDS["found_cloud"].format(
@@ -1606,6 +1648,10 @@ def find(kit, folder):
         run["done"] = True
         _log_find(kit, log)
         words = WORDS["found"].format(found=_found_words(found_p, found_p + lost_p, found_v, found_v + lost_v), folder=src.name)
+        if resaved:                                         # ours (kit points)
+            one = resaved == 1
+            words += WORDS["found_resaved"].format(n="1 of them" if one else f"{resaved:,} of them", were="was" if one else "were",
+                                                   them="it" if one else "them", they="it" if one else "they", are="is" if one else "are")
         if missing:
             one = len(missing) == 1
             words += WORDS["found_rest"].format(rest=_counted(lost_p, lost_v) + (" wasn't" if one else " weren't"),

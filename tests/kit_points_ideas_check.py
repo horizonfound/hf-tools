@@ -199,7 +199,7 @@ def main():
     case("... and plays once there is one, by the kit's name and the video's key", len(got) == 1 and got[0]["u"] == f"/reel-video?kit={kq}&key={vkey}" and no_path(w, got), got)
     code, out = w.cmd("ideas.py", "look", str(kit))
     case("the chat's look: the clip still listed, and where the videos are, by the drive's name", code == 0 and "CLIPS: 1: behind.mov" in out
-         and re.search(r"RIGHT NOW: Your videos for Rachel Family (is|are) on G PAPA\. Plug it in to keep going\.", out) and str(w.drive) not in out, [x for x in out.splitlines() if 'CLIPS' in x or 'RIGHT' in x])
+         and re.search(r"RIGHT NOW: Your (?:video for Rachel Family is|videos for Rachel Family are) on G PAPA\. Plug it in to keep going\.", out) and str(w.drive) not in out, [x for x in out.splitlines() if 'CLIPS' in x or 'RIGHT' in x])
 
     group("drafts with the drive out")
     ok, words = ideas.make_draft(kit, first["id"], by="page")

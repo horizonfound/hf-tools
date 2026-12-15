@@ -9180,6 +9180,7 @@ FOOTAGE_JS = r"""
     }
     var v = ED.v;
     $('vpBtn').innerHTML = v ? edPic(v) + '<span><b>' + esc(v.name) + '</b><small>' + esc(edInfo(v) + (vids.length > 1 ? fill(W.ed_videos, {n: vids.length}) : '')) + '</small></span><span class="car">' + (vids.length > 1 ? '&#9662;' : '') + '</span>'
+      : vsig === null ? '<span></span><span></span><span></span>'   // ours (kit points): until the Footage folder has answered, never "No footage yet" (can't read it yet is not empty)
       : '<span></span><span><b>' + esc(W.ed_none_b) + '</b><small>' + esc(W.ed_none_s) + '</small></span><span></span>';
     edRender();
   }

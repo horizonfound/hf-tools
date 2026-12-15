@@ -48,7 +48,11 @@ def pages(w, port, num, SP):
     group("the pages, in a hidden Chrome")
     if not chrome_drive.find_chrome():
         return skip("the pages in a browser: no Chrome on this computer")
+    before = {p["id"] for p in SP.load_posts(SP.standing_kit())["posts"]}   # v41 (sweep): the carousel made above already holds a photo
     single = SP.make_empty("photos")
+
+    def mine():                                             # only the single post this page part made is looked at
+        return [p for p in SP.load_posts(SP.standing_kit())["posts"] if p["id"] not in before]
     n = num["R_2.jpg"]
     tile = ".t.ph[data-n='%d']" % n
     srv = subprocess.Popen([sys.executable, str(SCRIPTS / "posting_queue.py"), "serve", "--port", str(port)], env=w.env,
@@ -87,14 +91,14 @@ def pages(w, port, num, SP):
             said = c.js("(function(){var b=document.querySelector('.ltray .lt.laway'); b.click(); return [b.querySelector('.lat').textContent, b.closest('.ltray').querySelector('.lsay').textContent, b.classList.contains('on')]})()")
             case("From your library on a single post: a press says the drive, and nothing is chosen", said == ["On G PAPA", AWAY, False], said)
             time.sleep(1.5)
-            case("... nothing went into the post", not any(p.get("photos") for p in SP.load_posts(SP.standing_kit())["posts"]), SP.load_posts(SP.standing_kit())["posts"])
+            case("... nothing went into the post", len(mine()) == 1 and not any(p.get("photos") for p in mine()), mine())
             w.replug()
             time.sleep(2.3)
             c.js("document.querySelector('.ltray .lt.laway').click()")
             end = time.time() + 40
-            while time.time() < end and not any(p.get("photos") for p in SP.load_posts(SP.standing_kit())["posts"]):
+            while time.time() < end and not any(p.get("photos") for p in mine()):
                 time.sleep(0.5)
-            case("plugged back in, the same press on the same page puts it in the post", any(len(p.get("photos") or []) == 1 for p in SP.load_posts(SP.standing_kit())["posts"]))
+            case("plugged back in, the same press on the same page puts it in the post", any(len(p.get("photos") or []) == 1 for p in mine()), mine())
     finally:
         srv.terminate()                                     # the server this test started, by its own handle
         srv.wait(10)

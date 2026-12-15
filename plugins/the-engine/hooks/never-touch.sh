@@ -9,7 +9,23 @@
 LC_ALL=C
 export LC_ALL
 input=$(cat 2>/dev/null) || exit 0
-case "$input" in
+# ours (v41 fix): the shell runs p'k'ill and pkil\l as pkill, so the quick look also reads a copy with every
+# quote and backslash taken out. tr does it in one go; where there is no tr, a plain loop does.
+look=$input
+case "$look" in
+  *[\\\'\"]*)
+    if command -v tr >/dev/null 2>&1; then
+      look=$(printf '%s' "$input" | tr -d "\\\\\"'" 2>/dev/null) || look=$input
+    else
+      while :; do
+        case "$look" in
+          *[\\\'\"]*) look=${look%%[\\\'\"]*}${look#*[\\\'\"]} ;;
+          *) break ;;
+        esac
+      done
+    fi ;;
+esac
+case "$input$look" in
   *kill[!a-zA-Z0-9_-]*|*killall*|*[Qq][Uu][Ii][Tt]*|*[Ss]top-[Pp]rocess*) ;;
   *) exit 0 ;;
 esac

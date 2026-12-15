@@ -83,6 +83,10 @@ REFUSE = [
     # the line that did it, and its plain forms
     'pkill -f "serve_report.py" -n',
     'python3 x.py; pkill -f "x.py" -n',
+    # ours (v41 fix): a quote or backslash inside the word, which the shell takes out before it runs it
+    "pkil\\l Chrome",
+    "p'k'ill -f node",
+    "k\\ill $(pgrep Chrome)",
     "pkill Chrome",
     'killall "Google Chrome"',
     "killall -9 CapCut",
@@ -403,6 +407,13 @@ def run_launcher(nt):
         check("an ordinary command (a script in the plugin's own skills folder) never starts Python", code == 0 and not marker.exists(), code)
         code, out, err = run_sh(hook_input("kill 12345").encode(), env=env, sh=sh)
         check("...and a kill does start it (the quick look only lets through what cannot matter)", marker.exists())
+        # ours (v41 fix): with no tr on the computer the quick look's own loop takes the quotes out
+        (tools / "python3").write_text("#!/bin/sh\nexec '%s' \"$@\"\n" % sys.executable)
+        hid = ["pkil\\l Chrome", "p'k'ill -f node", "k\\ill $(pgrep Chrome)", 'p"k"ill x', "kil''lall Finder"]
+        bad = [c for c in hid if run_sh(hook_input(c).encode(), env=env, sh=sh)[0] != 2]
+        check("a quote or backslash inside the word, and no tr: still refused (%d)" % len(hid), not bad, bad)
+        bad = [c for c in hid if run_sh(hook_input(c).encode(), sh=sh)[0] != 2]
+        check("...and with tr: still refused", not bad, bad)
         # a Python that prints a reason but does not exit 2 decides nothing
         (tools / "python3").write_text("#!/bin/sh\necho 'Traceback: boom' >&2\nexit 1\n")
         (tools / "python").unlink()

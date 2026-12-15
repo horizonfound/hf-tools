@@ -522,8 +522,26 @@ def _busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def the_words():
+    """ours (v41 fix): what the Assistant is told to say on a talking reel names the buttons the page really has:
+    Choose video for the video (every post kit's page has it since its new step 1), never Add my video, never a drag."""
+    group("the instructions name the page's own buttons")
+    parts = SCRIPTS.parent / "parts"
+    for f in (parts / "talking-reel.md", parts / "pages" / "talking-reel.md"):
+        t = f.read_text(encoding="utf-8")
+        low = t.lower()
+        case(f"{f.parent.name}/{f.name}: no Add my video, and Choose video named", "Add my video" not in t and "**Choose video**" in t)
+        case(f"{f.parent.name}/{f.name}: never tells them to drag a video or photos in",
+             not any(w in low for w in ("drag in the video", "drag their video", "drag the video", "photos they drag in")), f.name)
+        case(f"{f.parent.name}/{f.name}: + Add more photos on a post kit that points opens the box, not a folder",
+             "post kit that points" in t and "box that adds photos" in t)
+    case("the page itself says Choose video on a pointing kit", "Choose video" in TP.POINTS_WORDS["s1_say"])
+
+
 def main():
     try:
+        if not CHROME:
+            the_words()                                 # ours (v41 fix)
         key = the_script()
         fkey, nums = placing(key)
         if CHROME:
