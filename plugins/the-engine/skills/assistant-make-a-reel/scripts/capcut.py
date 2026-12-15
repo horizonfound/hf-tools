@@ -794,6 +794,42 @@ def _qt_string_after(blob, key):
         return None
 
 
+def mask_resource(store, section):
+    """v41 (Dec 13): CapCut's own mask named `section` ("Circle", "Rectangle") on this computer, read the way
+    circle_mask_resource reads the Circle: {"resource_id", "effect_id", "path"} or None. Only ever read."""
+    global MASK_SECTION
+    was = MASK_SECTION
+    try:
+        MASK_SECTION = section
+        return circle_mask_resource(store)
+    finally:
+        MASK_SECTION = was
+
+
+RECT_MASK = dict(CIRCLE_MASK, name="Rectangle", resource_type="rectangle")
+BOX_ROUND = 0.12           # the Rectangle mask's rounded corners (CapCut's roundCorner; the page draws 6% of the width)
+
+
+def box_copy(vw, vh, me, rg):
+    """v41: where the small copy of the talking clip sits so that the part `rg` of it ({x, y, w, h}: talking.box_region,
+    parts of the video) lands in the corner box `me` ({x, y, w}: its middle and its width, as parts of the screen):
+    (scale, the clip's position, the mask's config). circle_copy's sum for any box."""
+    cw, ch = CANVAS
+    f = fit_scale(vw, vh)
+    if not f:
+        return 1.0, canvas_xy(me["x"] * cw, me["y"] * ch), None
+    across = me["w"] * cw
+    scale = across / (f * max(1e-6, float(rg["w"])) * vw)
+    px = f * scale
+    mx, my = float(rg["x"]) + float(rg["w"]) / 2, float(rg["y"]) + float(rg["h"]) / 2
+    cx = me["x"] * cw - (mx - 0.5) * vw * px
+    cy = me["y"] * ch - (my - 0.5) * vh * px
+    conf = {"centerX": round((mx - 0.5) * 2, 6), "centerY": round((0.5 - my) * 2, 6),
+            "width": round(float(rg["w"]), 6), "height": round(float(rg["h"]), 6),
+            "aspectRatio": round((float(rg["w"]) * vw) / max(1e-6, float(rg["h"]) * vh), 6)}
+    return round(scale, 6), canvas_xy(cx, cy), conf
+
+
 def circle_mask_resource(store):
     """CapCut's own Circle mask on this computer, read from CapCut's settings beside the projects folder `store`:
     {"resource_id", "effect_id", "path"} or None when CapCut does not name one here, its folder is not there, or
@@ -1100,6 +1136,10 @@ def build_talking(plan, parts, platform):
     photos, copies = [], []
     build_talking.no_frame = 0                         # photos left out because their stretch has fewer frames than photos
     build_talking.circle = None                        # "mask" or "square" once a circle was written (her v34)
+    build_talking.box = None                           # v41: "mask" once a corner box was written framed, "plain" when it couldn't be
+    look = talking.look_clean(plan.get("me_look"))
+    box_res = plan.get("box_mask") if isinstance(plan.get("box_mask"), dict) else None
+    box_crop = plan.get("box") if isinstance(plan.get("box"), dict) else None
     mask_res = plan.get("circle_mask") if CIRCLE_AS == "mask" and isinstance(plan.get("circle_mask"), dict) else None
     crop = plan.get("circle") if isinstance(plan.get("circle"), dict) else None
     crop = {k: _held(crop.get(k), 0.02, 1.0, talking.CIRCLE_NO_FACE[k]) for k in ("x", "y", "s")} if crop else dict(talking.CIRCLE_NO_FACE)
@@ -1145,7 +1185,36 @@ def build_talking(plan, parts, platform):
                 if xy:
                     seg["clip"]["transform"] = xy
                 photos.append(seg)
-        if spot == "pip":                              # themselves, small, on top: on each piece wholly inside the stretch
+        if spot in ("pip", "circle") and box_crop is not None:    # v41: themselves in the corner box (an older circle too)
+            me = _held_box(look.get("me"), talking.me_box_default(look["shape"]))     # one place for every corner photo
+            rg = talking.box_region(box_crop, look, vw, vh)
+            lo, hi = float(sh["at"]) - SLACK, float(sh["at"]) + float(sh["dur"]) + SLACK
+            for p, (target, source, sp) in zip(pieces, spans):
+                if not (float(p["at"]) >= lo and float(p["at"]) + float(p["dur"]) <= hi):
+                    continue
+                scale, where, conf = box_copy(vw, vh, me, rg)
+                if box_res and conf and isinstance(mats.get("common_mask"), list):
+                    seg = _segment(P, mats, vmat["id"], dict(target), dict(source), scale)
+                    seg["clip"]["transform"] = where
+                    mask = copy.deepcopy(CIRCLE_MASK if look["shape"] == "circ" else RECT_MASK)
+                    mask["config"].update(conf)
+                    if look["shape"] == "circ":
+                        mask["config"]["aspectRatio"] = 1.0
+                    else:
+                        mask["config"]["roundCorner"] = BOX_ROUND
+                    mask.update({"id": uid(), "path": native(box_res["path"]), "resource_id": box_res["resource_id"]})
+                    mats["common_mask"].append(mask)
+                    seg["extra_material_refs"].append(mask["id"])
+                    seg["enable_video_mask"] = True
+                    build_talking.box = "mask"
+                else:                                  # no mask to write: the whole small copy where the box is, as before
+                    seg = _segment(P, mats, vmat["id"], dict(target), dict(source), round(me["w"], 6))
+                    seg["clip"]["transform"] = canvas_xy(me["x"] * cw, me["y"] * ch)
+                    build_talking.box = build_talking.box or "plain"
+                seg["volume"] = 0.0
+                _set_speed(seg, mats, sp)
+                copies.append(seg)
+        elif spot == "pip":                            # themselves, small, on top: on each piece wholly inside the stretch
             me = _held_box(sh.get("me"), ME_DEFAULT)
             lo, hi = float(sh["at"]) - SLACK, float(sh["at"]) + float(sh["dur"]) + SLACK
             for p, (target, source, sp) in zip(pieces, spans):

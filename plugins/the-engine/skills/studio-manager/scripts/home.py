@@ -1941,7 +1941,7 @@ def page_html(query="", start=False):
             f"<button type='button' class='hq top' id='howQ' aria-label='{e(W('how_q'), quote=True)}' aria-haspopup='dialog'>?<span class='tip2' aria-hidden='true'>{e(W('how_q'))}</span></button></span></div>"
             f"<p class='offline' id='offline' hidden>{e(W('offline'))}</p>"
             f"{hello}{big}{low}"
-            f"{pcal}{about_you.home_card()}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}{how_box(f)}{about_you.home_popup()}"
+            f"{backup_popup.panel_html()}{pcal}{about_you.home_card()}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}{how_box(f)}{about_you.home_popup()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"
             + ("<script src='/box.js'></script>" if box_v35() else "") +
             f"<script>const W = {_json_for_script(words)};{home_base.JS_SHARED}{HELLO_JS}{SCRIPT}{backup_popup.script()}</script></body></html>")

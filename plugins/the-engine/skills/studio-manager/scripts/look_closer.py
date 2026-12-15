@@ -314,9 +314,9 @@ def twin_lines(pairs):
 
 # ---------- the proof ----------
 
-def proof(kit, kind, state, out_stem, scale=None):
-    """Draw a designer state's slides as people swipe them. Returns the pages written. state: {"slides", "bg",
-    "blocks"} (design_state's or a saved design's)."""
+def design_strip(kit, kind, state, scale=None):
+    """v41: a designer state's slides drawn side by side, as people swipe them: (the canvas, one slide's width and
+    height, how many slides). What proof() and the ideas cards both draw from."""
     import design
     K = design.KINDS[design.STORIES if kind == "stories" else design.CAROUSEL]
     SW, SH = K["w"], K["h"]
@@ -381,6 +381,46 @@ def proof(kit, kind, state, out_stem, scale=None):
     finally:
         if tmp.exists():
             tmp.unlink()
+    return strip, sw, sh, n_sl
+
+
+def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
+    """v41 (Nicole, Dec 14: the card showed the design wrong): each slide of a design as its own small JPEG, drawn
+    exactly as proof() draws it, for an idea's card. Returns the files, in slide order. Only our own drawings are
+    written or replaced (out_dir/<stem>-<n>.jpg), never a photo."""
+    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = []
+    for k in range(n_sl):
+        cv = sheet.Canvas(sw, sh)
+        rows_k = [bytearray(r[k * sw * 3:(k + 1) * sw * 3]) for r in strip.rows]
+        # (Nicole, Dec 14: "it's showing the photo from the previous card") a frame rounded to the pixel can reach one
+        # pixel into the next slide: each slide's outer columns take the colour just inside them, so no sliver shows
+        if sw > 4:
+            for r in rows_k:
+                r[0:3] = r[3:6]
+                r[-3:] = r[-6:-3]
+        cv.paste(0, 0, sw, sh, rows_k)
+        png = out_dir / f".{stem}-{k + 1}.png"
+        jpg = out_dir / f"{stem}-{k + 1}.jpg"
+        sheet.write_png(png, sw, sh, cv.rows)
+        try:
+            if not pictures.make_jpeg(png, jpg, max(sw, sh), 82):
+                raise OSError("no jpeg")
+        finally:
+            try:
+                png.unlink()
+            except OSError:
+                pass
+        files.append(jpg)
+    return files
+
+
+def proof(kit, kind, state, out_stem, scale=None):
+    """Draw a designer state's slides as people swipe them. Returns the pages written. state: {"slides", "bg",
+    "blocks"} (design_state's or a saved design's)."""
+    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale)
     for old in Path(out_stem).parent.glob(Path(out_stem).name + "-*.png"):
         try:
             old.unlink()                                  # our own drawing of an earlier proof, never a photo

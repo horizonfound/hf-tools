@@ -46,7 +46,14 @@ LOOK = r"""
 .nkb-picked.on{display:block}
 .nkb-top{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--nkb-ink2);margin-bottom:6px}
 .nkb-top button,.nkb-switch button,.nkb-note button{background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:13px;color:var(--nkb-ink)}
-.nkb-thumbs{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:220px;overflow:auto}
+.nkb-thumbs{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:220px;overflow:auto;padding-right:4px}
+/* v41: a scroll bar that is always there when there are more photos than fit (a Mac hides its own until you scroll) */
+.nkb-thumbs::-webkit-scrollbar{width:9px}
+.nkb-thumbs::-webkit-scrollbar-track{background:rgba(0,0,0,.06);border-radius:9px}
+.nkb-thumbs::-webkit-scrollbar-thumb{background:rgba(0,0,0,.35);border-radius:9px}
+.nkb-th.nkb-new{outline:3px solid var(--nkb-accent,#F07F5A);outline-offset:-3px}
+.nkb-more{margin:6px 0 0;font-size:12.5px;color:var(--nkb-ink2);text-align:center}
+.nkb-more[hidden]{display:none}
 @media(max-width:560px){.nkb-thumbs{grid-template-columns:repeat(4,1fr)}}
 .nkb-th{position:relative;aspect-ratio:1;background:var(--nkb-ph) center/cover no-repeat;cursor:pointer;border:0;padding:0;overflow:hidden}
 .nkb-th.v{background-color:#3a3836;color:#fff}
@@ -160,7 +167,7 @@ MARKUP = r"""
       <button class="nkb-there" type="button" id="nkbThere" hidden></button>
       <div class="nkb-picked" id="nkbPicked">
         <div class="nkb-top"><span id="nkbN"></span><span><button type="button" id="nkbAll"></button> &middot; <button type="button" id="nkbMore"></button></span></div>
-        <div class="nkb-thumbs" id="nkbThumbs"></div>
+        <div class="nkb-thumbs" id="nkbThumbs"></div><p class="nkb-more" id="nkbScrollMore" hidden></p>
       </div>
     </div>
     <div class="nkb-row last" id="nkbNameRow">
@@ -393,7 +400,8 @@ function draw(){
   const on = ticked().length;
   $('nkbPicked').classList.toggle('on', S.items.length > 0);
   $('nkbN').textContent = fill(W.selected, {on, of: S.items.length});
-  const th = $('nkbThumbs'), top = th.scrollTop; th.textContent = ''; S.items.forEach(it => th.append(tile(it))); th.scrollTop = top;
+  const th = $('nkbThumbs'), top = th.scrollTop; th.textContent = ''; S.items.forEach(it => { const t = tile(it); if (it.fresh) t.classList.add('nkb-new'); th.append(t); }); th.scrollTop = top;
+  const sm = $('nkbScrollMore'); if (sm) { sm.hidden = th.scrollHeight <= th.clientHeight + 2; sm.textContent = fill(W.scroll_more, {of: S.items.length}); }
   $('nkbAll').textContent = S.items.length && on === S.items.length ? W.select_none : W.select_all;
   const nm = $('nkbNm');
   if (S.items.length) { nm.disabled = false; nm.placeholder = '';
@@ -418,7 +426,16 @@ async function choose(what){
   $('nkbNote').textContent = what === 'folder' ? W.picking_folder : (S.facts && S.facts.pc ? W.picking_photos_pc : W.picking_photos); ready();
   const d = await post('/box-choose', {tray: S.tray, what});
   S.picking = false; ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = false; });
-  if (d && d.ok) { if (what === 'folder' && d.suggest) S.suggest = d.suggest; merge(d); $('nkbNote').textContent = d.note || ''; draw(); return; }
+  if (d && d.ok) { if (what === 'folder' && d.suggest) S.suggest = d.suggest;
+    // v41: what came in is said, outlined for a moment, and scrolled to (new ones are at the end of the strip)
+    const had = new Set(S.items.map(i => i.id).filter(Boolean)); merge(d);
+    const fresh = S.items.filter(i => i.id && !had.has(i.id)); S.items.forEach(i => { i.fresh = fresh.includes(i); });
+    const n = fresh.length, said = n === 0 ? W.added_none : n === 1 ? W.added_one : W.added_n;
+    $('nkbNote').textContent = [had.size ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
+    draw();
+    if (n && had.size) { const th = $('nkbThumbs'); try { th.scrollTo({top: th.scrollHeight, behavior: 'smooth'}); } catch (e) { th.scrollTop = th.scrollHeight; } }
+    setTimeout(() => { S.items.forEach(i => { i.fresh = false; }); document.querySelectorAll('#nkbThumbs .nkb-new').forEach(t => t.classList.remove('nkb-new')); }, 2500);
+    return; }
   $('nkbNote').textContent = (d && d.cancelled) ? '' : ((d && d.words) || W.didnt); ready();     // a closed window changes nothing
 }
 // ---- Choose from your library (v36 section 13, second round). Nicole: "it should open the library in the carousel
@@ -611,7 +628,9 @@ function btsDraw(){
 }
 function btsYes(){ const ia = S.ia; if (ia && ia.done && ia.kit) { btsOpen(); return; } S.bts.stage = 'wait'; btsDraw(); }
 function btsOpen(){
-  const ia = S.ia, go = (ia.stage === 'ready' && ia.big) || ia.go;
+  // v41 (Nicole, Dec 14): with the ideas not asked for yet, the post kit opens with its ideas question (#ideas)
+  const ia = S.ia, asked = ia.stage === 'copied' || ia.stage === 'look';
+  const go = (ia.stage === 'ready' && ia.big) || (ia.go && !asked ? ia.go.split('#')[0] + '#ideas' : ia.go);
   window.open_new_kit_box({mode: 'add', kit: ia.kit, onDone: () => { if (go) leaveTo(go); return false; }});
 }
 function follow(words){
@@ -625,7 +644,8 @@ function follow(words){
   const first = ticked().find(i => i.kind === 'photo');
   $('nkbMkIm').style.backgroundImage = first && first.id ? 'url("/box-thumb?tray=' + S.tray + '&id=' + first.id + '")' : '';
   $('nkbMkName').textContent = S.mode === 'kit' ? $('nkbNm').value.trim() : S.mode === 'single' ? W['what_' + S.kind].replace(/^./, c => c.toUpperCase()) : ((S.facts && S.facts.go) || '');
-  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) $('nkbMkNote').textContent = W.bringing;
+  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) { const ks = ticked(), v = ks.some(i => i.kind === 'video'), p = ks.some(i => i.kind !== 'video');      // v41: says what is coming in
+    $('nkbMkNote').textContent = v && !p ? W.bringing_v : v ? W.bringing_pv : W.bringing; }
   const mine = S;
   const tick = async () => {
     if (mine !== S) return;

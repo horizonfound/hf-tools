@@ -85,6 +85,8 @@ DRY_PLAN = ("Plan: {pieces} pieces of talking, {secs:.1f} seconds, {photos} phot
 DRY_DONE = "Dry run: nothing made in CapCut."
 # Ours (her v34, section 6): said after the made line when a circle had to be written as the small square-cornered
 # copy (CapCut's own Circle mask was not found on this computer, or capcut.CIRCLE_AS is "square"). A draft.
+BOX_PLAIN = ("One thing: your corner box came into CapCut as a small copy of your whole video, not framed on you. "
+             "In CapCut, click that small clip, then Mask, and pick Rectangle or Circle to frame it.")
 CIRCLE_SQUARE = ("One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click "
                  "that small clip of you, then Mask, then Circle.")
 
@@ -219,6 +221,12 @@ def plan_for(kit, rec=None):
         talking_rec.look_for_face(kit, rec.get("video"))
         plan["circle"] = talking_rec.circle_for(kit, rec)
         plan["circle_mask"] = None                     # cmd_make fills it in: CapCut's own Circle, by the store it writes to
+    if any(x["spot"] in ("pip", "circle") for x in shots):     # an older circle is the corner box too (its Circle shape)
+        # v41 (Nicole, Dec 13): the corner box framed on them, as the page's preview draws it (talking.box_region)
+        talking_rec.look_for_face(kit, rec.get("video"))
+        plan["box"] = talking_rec.box_for(kit, rec)
+        plan["me_look"] = talking_rec.box_look()          # theirs, the same for every talking reel
+        plan["box_mask"] = None                        # cmd_make fills it in: CapCut's own Rectangle or Circle
     return plan
 
 
@@ -309,6 +317,8 @@ def cmd_make(a):
         store = Path(a.store).expanduser() if a.store else capcut.default_store()
         if "circle" in plan:
             plan["circle_mask"] = capcut.circle_mask_resource(store)
+        if "box" in plan:                              # v41: the corner box's shape, as CapCut's own mask
+            plan["box_mask"] = capcut.mask_resource(store, "Circle" if plan["me_look"]["shape"] == "circ" else "Rectangle")
         # capcut.write stops by itself (exit 2, a STOP line) when CapCut's projects folder is not there or a file
         # went in the last moment: nothing is written then, and its words never name one of their files' places.
         try:
@@ -319,6 +329,8 @@ def cmd_make(a):
         circle = getattr(capcut.build_talking, "circle", None)
         if circle == "square":                         # the circle could not be written as a circle: say so, honestly
             line += " " + CIRCLE_SQUARE
+        if getattr(capcut.build_talking, "box", None) == "plain":     # v41: the box came in as the whole small copy
+            line += " " + BOX_PLAIN
         no_frame = int(getattr(capcut.build_talking, "no_frame", 0) or 0)
         if no_frame:                                   # 30 photos on half a second: the rest have no frame to be on
             talking_rec.log(f"{kit.name}: \"{dest.name}\": {no_frame} photo(s) had no frame to be on (more photos than frames on their words)")

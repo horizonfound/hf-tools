@@ -142,8 +142,8 @@ WORDS = {
                  "changed."),   # v38 section 4 (Nicole, Dec 2): "add all of your behind the scenes footage here, add any videos"
     "lab": "Your photos and videos",
     "drop": "Choose your photos and videos",                           # v37: no dragging in (Nicole, Dec 2)
-    "drop_choose": "Use Choose photos, so the Assistant can find your photos where they are. It's opening now.",
-    "choose_photos": "Choose photos",
+    "drop_choose": "Use Add photos and videos, so the Assistant can find your photos where they are. It's opening now.",
+    "choose_photos": "Add photos and videos",   # v41 (Nicole, Dec 14): it adds videos too; was "Choose photos"
     "choose_folder": "Choose a folder",
     "kit_tip": "A folder adds everything in it, and you can untick any you don't want.",
     "selected": "{on} of {of} selected",
@@ -176,12 +176,20 @@ WORDS = {
     "to_kit_ask": "Photos from a whole shoot?",
     "to_kit": "Make a post kit instead",
     "bringing": "Bringing your photos in. You can keep working.",
+    "bringing_v": "Bringing your videos in. You can keep working.",                # v41 (Nicole, Dec 14): what is coming in
+    "bringing_pv": "Bringing your photos and videos in. You can keep working.",
     "video_tag": "VIDEO",
     "close": "Close",
 }
 
 # Ours, every one a draft for Dustin and Nicole. The page shows them as they are; never a path.
 OUR_WORDS = {
+    # v41 (Nicole, Dec 14: "I kept trying to add the photos and I didn't know if they were added"): said after each
+    # Choose photos / Choose a folder, and the strip scrolls to the new ones
+    "added_n": "Added {n} more. You have {of} in now.",
+    "added_one": "Added 1 more. You have {of} in now.",
+    "added_none": "Those were already in. You have {of} in now.",
+    "scroll_more": "Scroll to see all {of}",
     "add_title": "Add to <em>{name}</em>",
     "add_lede": "Add more finished photos and videos to this post kit. One, ten or a whole folder. Your files are never moved or changed.",
     "add_go": "Add to my post kit",
@@ -195,18 +203,18 @@ OUR_WORDS = {
     "picking_photos": "Pick your photos and videos in the window that opened. Hold Command to pick more than one.",
     "picking_photos_pc": "Pick your photos and videos in the window that opened. Hold Ctrl to pick more than one.",
     "picking_folder": "Pick the folder in the window that opened.",
-    "no_window": "The window didn't open. Press Choose photos again, or tell the Assistant where your photos are.",
+    "no_window": "The window didn't open. Press Add photos and videos again, or tell the Assistant where your photos are.",
     "picking_busy": "A window is already open for picking. Finish there first.",
     "none_in_folder": "No finished photos (JPEGs) or videos in that folder. Nothing was added.",
     "none_usable": "None of those are finished photos (JPEGs) or videos, so nothing was added.",
     "left": "{n} left out: not a finished photo or a video ({names}).",
     "left_inside": "{n} left out: already in your Assistant folder.",
     "too_many": "That's more than one box holds ({most}). The first {most} are in; add the rest afterwards with Add photos.",
-    "drop_big": "{name} is big for dragging in ({size}). Use Choose photos for it: it's quicker, and nothing is copied twice.",
-    "drop_room": "There isn't room on this computer to bring {name} in by dragging. Use Choose photos for it.",
+    "drop_big": "{name} is big for dragging in ({size}). Use Add photos and videos for it: it's quicker, and nothing is copied twice.",
+    "drop_room": "There isn't room on this computer to bring {name} in by dragging. Use Add photos and videos for it.",
     "drop_not": "{name} isn't a finished photo (JPEG) or a video, so it was left out.",
-    "drop_failed": "{name} didn't come in whole, so it was left out. Drag it in again, or use Choose photos.",
-    "drop_cant": "Dragging in isn't working in this window. Use Choose photos instead.",
+    "drop_failed": "{name} didn't come in whole, so it was left out. Drag it in again, or use Add photos and videos.",
+    "drop_cant": "Dragging in isn't working in this window. Use Add photos and videos instead.",
     "uploading": "Bringing in {n} of {of}…",
     "wait_uploads": "Still bringing in what you dragged. One moment…",
     "need_photo": "A post kit needs at least one photo. Got just a video?",

@@ -2632,7 +2632,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar", "/calendar-cover",   # Dec 3: + the grid's photo picker
                     "/put-day.js", "/put-day-state", "/made-posts",                                # round 4: the day picker
-                    "/shoot-ideas", "/ideas-ready", "/ideas-note.js"):                             # round 13: the big ideas page, the note
+                    "/shoot-ideas", "/ideas-ready", "/ideas-note.js", "/idea-card"):               # round 13: the big ideas page, the note; v41: a card's slides
             # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
             import ideas
             return ideas.handle_get(self, path, urlsplit(self.path).query)
@@ -2764,7 +2764,7 @@ class Handler(SimpleHTTPRequestHandler):
             # the home page's four tiles: "Create a reel: which shoot?" (Nicole's v30, section 4): create_dialog.py's to answer
             import create_dialog
             return create_dialog.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/backup-popup", "/backup-job", "/backup-report"):
+        if path in ("/backup-popup", "/backup-job", "/backup-report", "/backup-live", "/backup-pic", "/backup-box"):
             # the home page's Back up a card box (Nicole's v31): backup_popup.py's to answer
             import backup_popup
             return backup_popup.handle_get(self, path, urlsplit(self.path).query)
@@ -3245,7 +3245,7 @@ class Handler(SimpleHTTPRequestHandler):
             # create_dialog.py checks each the way arrange.py does
             import create_dialog
             return create_dialog.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again"):
+        if path in ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again", "/backup-open"):
             # the home page's Back up a card box: the folder browser, the naming, and Start the backup.
             # backup_popup.py checks each the way arrange.py does
             import backup_popup

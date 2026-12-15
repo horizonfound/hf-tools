@@ -176,7 +176,13 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
         pause = float(os.environ.get("STUDIO_BACKUP_PAUSE_FOR_TESTS") or 0)
     except ValueError:
         pass
+    # v41 (Nicole, Dec 14: "it should just be going like 100, 101"): a backup started from the home page
+    # (backup_job.py names the file) is told file by file in a small file of its own, never in the printed lines,
+    # so the chat's backup prints exactly what it always did. Best effort: a file that can't be written never
+    # stops the copy.
+    progress = Progress(os.environ.get("STUDIO_BACKUP_PROGRESS") if label == "dest" else None, total)
     for p, size in files:
+        progress.tell(done)
         rel = p.relative_to(src_root)
         key = rel.as_posix()  # one spelling in the records on a Mac and a PC, so a drive can move between them
         entry = manifest["files"].setdefault(key, {"size": size})
@@ -219,6 +225,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             break
         entry[label] = {"ok": True}
         done += 1
+        progress.copied(size, rel.as_posix(), done)
         if save:
             save()
         if pause:
@@ -228,7 +235,52 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
         if budget and time.time() - t_start > budget:
             problems.append("PAUSED")
             break
+    progress.tell(done, final=True)
     return problems
+
+
+class Progress:
+    """How far the copy is, for the home page's Backing up panel (v41): {"done", "total", "copied", "secs",
+    "last", "at"}. "n", "copied" and "secs" are the files and bytes this run really copied and the time that took, so the time
+    left is never thrown off by files skipped as already done. "last" is the last file copied AND checked (its
+    place in the backup, as the records spell it), for its small preview. Written whole (a temporary file put in
+    its place), at most about three times a second. No path given: does nothing."""
+
+    def __init__(self, path, total):
+        self.path = Path(path) if path else None
+        self.total = total
+        self.copied_bytes = self.n = 0
+        self.secs = 0.0
+        self.last = None
+        self.t0 = time.time()
+        self.wrote = 0.0
+
+    def tell(self, done, final=False):
+        if self.path is not None:
+            self._write(done, final, 1.0)
+
+    def copied(self, size, rel, done):
+        if self.path is None:
+            return
+        self.copied_bytes += max(0, size)
+        self.n += 1
+        self.secs = time.time() - self.t0
+        self.last = rel
+        self._write(done, False, 0.3)
+
+    def _write(self, done, final, every):
+        now = time.time()
+        if not final and now - self.wrote < every:
+            return
+        self.wrote = now
+        info = {"done": done, "total": self.total, "n": self.n, "copied": self.copied_bytes, "secs": round(self.secs, 2),
+                "last": self.last, "final": bool(final), "at": round(now, 2)}
+        try:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(info), encoding="utf-8")
+            this_computer.replace(tmp, self.path)
+        except Exception:  # noqa: BLE001  (the panel is a nicety; the copy never waits on it)
+            pass
 
 
 def not_this_card(manifest, src, files, name):

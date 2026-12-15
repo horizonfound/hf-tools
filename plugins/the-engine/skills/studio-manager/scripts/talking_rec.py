@@ -1937,12 +1937,60 @@ def circle_for(kit, rec):
 
 
 def has_circle(shots):
-    return any(isinstance(x, dict) and x.get("spot") == "circle" for x in (shots if isinstance(shots, list) else []))
+    # ours (v41, Dec 13): the corner box ("pip") is framed on the face now too, so it asks for the face as the circle does
+    return any(isinstance(x, dict) and x.get("spot") in ("circle", "pip") for x in (shots if isinstance(shots, list) else []))
+
+
+# v41 (Nicole, Dec 13): "it should just apply to every reel ... the same for each one, so there's consistency
+# throughout and it doesn't look like you're bouncing between". The corner box (its shape, them in it, and where it
+# sits and how big) is ONE setting of the photographer's, for every corner photo of every talking reel.
+BOX_FILE = "talking-box.json"
+
+
+def box_look():
+    """The photographer's corner box: talking.look_clean of what they set ({shape, zoom, dx, dy[, me]}), or as it starts."""
+    try:
+        v = json.loads((arrange.HOME / BOX_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        v = None
+    return _engine().look_clean(v)
+
+
+def _box_stored():
+    try:
+        return _engine().look_clean(json.loads((arrange.HOME / BOX_FILE).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def _write_box(v):
+    """Their corner box, for every talking reel; None starts it over."""
+    p = arrange.HOME / BOX_FILE
+    if v is None:
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    arrange.write_whole(p, v)
+
+
+def box_for(kit, rec):
+    """v41 (Nicole, Dec 13): which square of the record's talking video the corner box starts from (talking.box_crop):
+    from the face when it was looked for and found, else the sensible middle. Only read."""
+    eng = _engine()
+    info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
+    e = face_known(kit, rec.get("video"), rec.get("video_key")) if isinstance(rec.get("video"), str) else None
+    if e:
+        return eng.box_crop(e.get("face"), e.get("w") or info.get("w"), e.get("h") or info.get("h"))
+    return eng.box_crop(None, info.get("w"), info.get("h"))
 
 
 # ---------- what the page is given ----------
 
 PAGE_REC = ("cut", "splits", "speeds", "edges", "video", "status", "step", "problem", "transcribed", "claude_cut", "photo_mode", "visual_note",
+            "full_edit",
             "cap_pos", "cap_size", "captions", "updated")
 # ours, beside hers on a whole state (v34): rec.cut_by ("rule" while the cut is the first cut by rule), "tight"
 # (the pauses are closed by the sound) and "circle" (which square of the talking video a circle shows)
@@ -2017,6 +2065,7 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
     on_sheet = {x["n"] for x in arrange.sheet_rows(kit)}
     photos_gone = sorted({k for x in shots for k in x["ns"] if k not in on_sheet})
     out = {k: rec.get(k) for k in PAGE_REC if k in rec}
+    out["me_look"] = box_look()                            # v41: the corner box, the same for every talking reel
     # her page shows Open CapCut in the bar once this reel was made (REC.made.length, v27): ours sends only whether
     # it was, never the project names (the route names the one to click)
     out["made"] = any(isinstance(m, dict) and isinstance(m.get("project"), str) and m["project"] for m in _lst(rec, "made"))
@@ -2052,7 +2101,7 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
             "coming": [{"name": c["name"]} for c in coming],
             "working": working, "video_state": video_state(kit, rec), "rec": out,
             "pieces": pcs, "zooms": eng.zooms(rec), "shots": shots,
-            "tight": eng.is_tight(rec), "circle": circle_for(kit, rec),
+            "tight": eng.is_tight(rec), "circle": circle_for(kit, rec), "box": box_for(kit, rec),
             "captions": eng.captions(rec) if has else []}
 
 
@@ -2237,6 +2286,20 @@ def _f_cap_pos(v, ctx):
     return {k: round(min(0.98, max(0.02, _number(v[k], "cap_pos"))), 4) for k in ("x", "y")}
 
 
+def _f_me_look(v, ctx):
+    """v41 (Nicole, Dec 13): the corner box, {shape, zoom, dx, dy[, me]}, for every talking reel; None starts it over."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or set(v) - {"shape", "zoom", "dx", "dy", "me"} or v.get("shape") not in _engine().BOX_ASPECT:
+        _no("me_look")
+    for k in ("zoom", "dx", "dy"):
+        if k in v:
+            _number(v[k], "me_look")
+    if "me" in v:
+        _f_box(v["me"], "me_look")
+    return _engine().look_clean(v)
+
+
 def _f_cap_size(v, ctx):
     if v is None or (type(v) in (int, float) and v == 0):
         return 1.0                                          # hers: nothing, or 0, reads as 1 (as made)
@@ -2289,7 +2352,7 @@ def _f_edges(v, ctx):
 SAVE_FIELDS = {
     "edges": _f_edges,
     "cut": _f_cut, "splits": _f_splits, "speeds": _f_speeds, "zooms": _f_zooms, "shots": _f_shots,
-    "cap_pos": _f_cap_pos, "cap_size": _f_cap_size, "fixes": _f_fixes,
+    "cap_pos": _f_cap_pos, "cap_size": _f_cap_size, "fixes": _f_fixes, "me_look": _f_me_look,
     "captions": lambda v, ctx: v if type(v) is bool else _no("captions"),
     "photo_mode": lambda v, ctx: v if isinstance(v, str) and v in ("me", "assistant", "") else _no("photo_mode"),
     "visual_note": lambda v, ctx: " ".join(v.split())[:400] if isinstance(v, str) else _no("visual_note"),   # v37
@@ -2323,7 +2386,34 @@ def _stored(rec, k):
         return float(v) if type(v) in (int, float) and v else 1.0
     if k == "fixes":
         return {str(i): v for i, v in sorted(fixes_of(rec).items())}
+    if k == "me_look":                                     # v41: theirs, beside the Assistant's settings (None: as it starts)
+        return _box_stored()
     return rec.get(k) or []
+
+
+# v41 (Nicole, Dec 13: "There's literally no point in having it edit a shitty edit. It's fine if it's blank"): no quick
+# edit on the page. Edit my video asks for the Assistant's full edit with a line to copy; the reel's "full_edit" says
+# where that stands: "asked" (Edit my video was pressed; the page shows the line), "cut" and "place" (the Assistant
+# started: the page shows it working), "done" (the edit is shown). A reel with none is shown as it always was.
+FULL_EDIT = ("asked", "cut", "place", "done")
+
+
+def set_full_edit(kit, state, reel=None):
+    """Where the full edit stands, on this reel's record (the page sees it within 3 seconds)."""
+    if state not in FULL_EDIT:
+        raise Stop("the step is one of: " + ", ".join(FULL_EDIT))
+
+    def fn(rec):
+        if isinstance(rec.get("full_edit"), dict) and rec["full_edit"].get("state") == state:
+            return False
+        rec["full_edit"] = {"state": state, "t": round(time.time())}
+        return True
+    change(kit, fn, reel=reel)
+
+
+def full_edit_state(rec):
+    v = rec.get("full_edit")
+    return v.get("state") if isinstance(v, dict) and v.get("state") in FULL_EDIT else None
 
 
 def save_from_page(kit, body):
@@ -2392,6 +2482,9 @@ def save_from_page(kit, body):
         for k, v in clean.items():
             if k == "edges" and not v:
                 rec.pop("edges", None)                     # ours (Dec 3): none moved, as a record before them
+                continue
+            if k == "me_look":                             # v41: every talking reel's, so it is kept beside the settings,
+                _write_box(v)                              # never in this reel's record (None starts it over)
                 continue
             rec[k] = v
             if k in CLEARS:
@@ -2644,7 +2737,8 @@ def library_into_post(kit, ids, reel=None):
         elif x["kind"] == "video":
             v = vids.get(name) or next((y for k2, y in vids.items() if k2.startswith(Path(name).stem)), None)
             if v is not None:
-                clips[x["id"]] = {"key": v["key"], "from": float((x.get("clip") or {}).get("start") or 0)}
+                # ours (v41 fix, Dec 13): its name too, so the page can send the clip back as {key, name} like every other
+                clips[x["id"]] = {"key": v["key"], "name": v["name"], "from": float((x.get("clip") or {}).get("start") or 0)}
     return photos, clips
 
 
@@ -3164,6 +3258,11 @@ def cmd_status(kit, reel=None):
         say("  No video has been turned into a script yet (on the page: Edit my video).")
         return 0
     vs = video_state(kit, rec)
+    fe = full_edit_state(rec)
+    if fe:
+        say("  The full edit: " + {"asked": "asked for on the page (Edit my video): yours to do now",
+                                   "cut": "you started it (cutting)", "place": "you started it (placing)",
+                                   "done": "done and showing on the page"}[fe] + ".")
     say(f"  Video: {rec['video']}" + {"gone": " (no longer in the Talking folder)",
                                      "changed": " (exported again since its script was made: Edit my video again)"}.get(vs, ""))
     if open_reel and job_running(kit):
@@ -3514,6 +3613,10 @@ def main(argv=None):
                                       "(without it: the one being worked on on the page)")
         if name == "listen":
             s.add_argument("--off", action="store_true", help="the way back: the pauses the sound closed play again")
+    s = sub.add_parser("editing", help="v41: tell the page where the full edit stands (cut, place, done)")
+    s.add_argument("shoot")
+    s.add_argument("--step", required=True, choices=("cut", "place", "done"))
+    s.add_argument("--reel")
     s = sub.add_parser("setup", help="where turning talking into words stands on this computer, and set it up")
     s.add_argument("--check", action="store_true", help="only say where it stands; set nothing up")
     s = sub.add_parser("job", help="(the Assistant's own) turn a video into words; started by Edit my video")
@@ -3546,6 +3649,11 @@ def main(argv=None):
             return cmd_status(kit, reel)
         if a.cmd == "listen":
             return cmd_listen(kit, reel, off=a.off)
+        if a.cmd == "editing":
+            set_full_edit(kit, a.step, reel)
+            say({"cut": "The page now shows that you're editing (cutting).", "place": "The page now shows that you're placing the photos and videos.",
+                 "done": "The page now shows the edit."}[a.step])
+            return 0
         if a.cmd == "cut":
             n, secs = save_cut(kit, read_json(a.file), a.replace, reel)
             if on_page:

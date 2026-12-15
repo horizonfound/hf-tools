@@ -883,6 +883,90 @@ def circle_crop(face, w, h):
     return {"x": round(cx / w, 4), "y": round((top + side / 2) / h, 4), "s": round(side / w, 4)}
 
 
+# ---------- the corner box, framed on them (v41, Nicole, Dec 13) ----------
+#
+# "You in the corner" was a small copy of the whole talking video: lots of wall above the head, and its bottom
+# under Instagram's caption and buttons. Now it is a box framed on them, top of the head to the shoulders, with a
+# little room above ("you shouldn't be cut off... get rid of the negative space on top"), in one of three shapes,
+# and they can make themselves bigger or smaller inside it and move themselves in it. ONE function says which part
+# of the talking video the box shows (box_region); the page's preview and the CapCut project both use it.
+BOX_FACE = 0.44            # the face's width as a share of the square: face and shoulders (the circle's own)
+BOX_ABOVE = 0.75           # how far above the face box the square starts, in face heights: the face finder's box
+#                            stops at the forehead and the hair goes on about 0.6 above it, so a little room is left
+BOX_ASPECT = {"sq": 1.0, "tall": 1.25, "circ": 1.0}  # the box's height over its width: Square, Rectangle (4:5), Circle
+ME_BOX_W = 0.30            # the box's width before they size it, as a part of the screen's width
+ME_BOX_LEFT = 0.05         # ... its left edge, as a part of the screen's width
+ME_BOX_BOTTOM = 0.765      # ... and its bottom, as a part of the screen's height: just above the phone guides'
+#                            caption area (it starts 22% up from the bottom)
+LOOK_DEFAULT = {"shape": "sq", "zoom": 1.0, "dx": 0.0, "dy": 0.0}
+LOOK_ZOOM = (0.6, 1.8)     # "You in the box": smaller (more around them) to bigger
+
+
+def box_crop(face, w, h):
+    """The square of the talking video the corner box starts from: {"x", "y": its middle, as parts of the video's
+    width and height; "s": its side, as a part of the video's WIDTH}. circle_crop's sum, with more room above the
+    head (BOX_ABOVE), so the top of the head is never cut off."""
+    w, h = _num(w) or 0, _num(h) or 0
+    if w <= 0 or h <= 0:
+        return dict(CIRCLE_NO_FACE)
+    most = min(w, h)
+    ok = (isinstance(face, (list, tuple)) and len(face) == 4 and all(_num(v) is not None for v in face)
+          and face[2] > 0 and face[3] > 0)
+    if ok:
+        fx, fy, fw, fh = (float(v) for v in face)
+        side = min(most, max(fw * w / BOX_FACE, fw * w * 1.2, fh * h * 1.2))
+        cx = (fx + fw / 2) * w
+        top = (fy - BOX_ABOVE * fh) * h
+    else:
+        side = min(most, CIRCLE_NO_FACE["s"] * w)
+        cx = CIRCLE_NO_FACE["x"] * w
+        top = CIRCLE_NO_FACE["y"] * h - side / 2
+    cx = min(w - side / 2, max(side / 2, cx))
+    top = min(h - side, max(0.0, top))
+    return {"x": round(cx / w, 4), "y": round((top + side / 2) / h, 4), "s": round(side / w, 4)}
+
+
+def look_clean(v):
+    """A corner box's look as stored: {"shape", "zoom", "dx", "dy"}; anything missing or wrong is the default.
+    dx, dy move them inside the box, as parts of the video's width and height."""
+    v = v if isinstance(v, dict) else {}
+    shape = v.get("shape") if v.get("shape") in BOX_ASPECT else LOOK_DEFAULT["shape"]
+    z = _num(v.get("zoom"))
+    z = min(LOOK_ZOOM[1], max(LOOK_ZOOM[0], z)) if z else 1.0
+    dx, dy = _num(v.get("dx")) or 0.0, _num(v.get("dy")) or 0.0
+    out = {"shape": shape, "zoom": round(z, 3), "dx": round(min(0.5, max(-0.5, dx)), 4), "dy": round(min(0.5, max(-0.5, dy)), 4)}
+    me = v.get("me")                                   # where the box sits and how wide (Dec 13: one place for every corner photo)
+    if isinstance(me, dict) and all(_num(me.get(k)) is not None for k in ("x", "y", "w")):
+        out["me"] = {"x": round(min(1.0, max(0.0, float(me["x"]))), 4), "y": round(min(1.0, max(0.0, float(me["y"]))), 4),
+                     "w": round(min(1.0, max(0.12, float(me["w"]))), 4)}
+    return out
+
+
+def box_region(crop, look, w, h):
+    """The part of the talking video (w x h) the corner box shows: {"x", "y", "w", "h"}: its top left and its size,
+    as parts of the video's width and height. The starting square (box_crop) made smaller or bigger by the look's
+    zoom about its middle, moved by dx, dy, as tall as the shape asks (a Rectangle goes on down), kept inside."""
+    look = look_clean(look)
+    w, h = _num(w) or 1080, _num(h) or 1920
+    c = crop if isinstance(crop, dict) and _num(crop.get("s")) else CIRCLE_NO_FACE
+    asp = BOX_ASPECT[look["shape"]]
+    side = min(float(c["s"]) * w / look["zoom"], w, h / asp)
+    tall = side * asp
+    cx = (float(c["x"]) + look["dx"]) * w
+    top = (float(c["y"]) + look["dy"]) * h - side / 2
+    left = min(w - side, max(0.0, cx - side / 2))
+    top = min(h - tall, max(0.0, top))
+    return {"x": round(left / w, 5), "y": round(top / h, 5), "w": round(side / w, 5), "h": round(tall / h, 5)}
+
+
+def me_box_default(shape, cw=1080, ch=1920):
+    """Where the corner box sits before it is moved: {x, y (its middle), w}, as parts of the screen: bottom left,
+    just above the phone guides' caption area."""
+    asp = BOX_ASPECT.get(shape, 1.0)
+    hh = ME_BOX_W * cw * asp / ch
+    return {"x": round(ME_BOX_LEFT + ME_BOX_W / 2, 4), "y": round(ME_BOX_BOTTOM - hh / 2, 4), "w": ME_BOX_W}
+
+
 def _caption_text(ws):
     """The words of one caption: a space between words, none before a word that begins with an apostrophe (ours:
     every such word; hers closed up only "'s"), and none before a comma standing alone (hers)."""

@@ -91,6 +91,10 @@ W = {
     # v40 (her approved mock-up, version 10, Dec 8)
     "v40_lede": "Here are some ideas from what's trending, your post kits and your behind the scenes. They're only suggestions: change any words, swap any photo, or take anything out, so it feels like you. Tap a reel to watch it, and swipe a carousel. Tap the circle or the words to pick the ones you love, and I'll put them on your posting calendar.",
     "cnote": "(Photos are shown in order. Your carousel designer lays them out when it's made.)",
+    "dcnote": "(Laid out the way it'll be made. You can change anything in your carousel designer.)",
+    "dsnote": "(Laid out the way it'll be made. You can change anything in your stories designer.)",
+    "snote": "(Photos are shown in order. Your stories designer lays them out when it's made.)",   # v41 (Nicole, Dec 14)
+    "rnote": "(Photos are shown in order. They're cut to the beat when you add your song.)",   # v41 (Nicole, Dec 14)
     "on_screen": "On screen, something like", "trend": "Trend: {t}",
     "picked": "{n} picked", "put_one": "Put it on my calendar", "put_many": "Put them on my calendar",
     "on_cal": "On your calendar · {day}", "open_cal": "Open",
@@ -443,7 +447,8 @@ def state():
                 "thumbs": _thumbs(x["photos"], rows), "from": W["from"].format(src=_from(x["photos"], rows)) if x["photos"] else "",
                 "made": {"day": _day(made.get("at")), "post": made.get("post")} if made else None,
                 # v40: the preview (reels play, carousels swipe), the feel, the trend, the song tip, the text on screen
-                "items": _items(x, rows, vname), "slides": _slides(x, rows) if x["kind"] in ("carousel",) else None,
+                "items": _items(x, rows, vname), "slides": _slides(x, rows) if x["kind"] in ("carousel", "stories") else None,
+                "dcard": _dcard(x, v),            # v41: its design as it will be made, drawn slide by slide
                 "feel": x.get("feel") or "", "trend": x.get("trend") or "", "sound": x.get("sound") or "",
                 "words": x.get("words") or [], "cal": oncal.get(x["id"])}
     bs = [b for b in d["batches"] if any(not x.get("removed") for x in b["ideas"])]
@@ -521,8 +526,9 @@ def _items(x, rows, vname):
 
 
 def _slides(x, rows):
-    """v40: a carousel's photos as its slides (its design's grouping when it has one), each a list of addresses."""
-    if isinstance(x.get("design"), list) and x["design"]:
+    """v40: a carousel's photos as its slides (its design's grouping when it has one), each a list of addresses.
+    v41: stories, one photo to a slide, in order (they swipe like a carousel)."""
+    if x.get("kind") not in ("stories", "carousel") and isinstance(x.get("design"), list) and x["design"]:   # v41: photos in order on the card
         out = []
         for p in x["design"]:
             us = [u for u in (_pic(i, rows) for i in p.get("photos") or []) if u]
@@ -531,6 +537,28 @@ def _slides(x, rows):
         if out:
             return out
     return [[u] for u in (_pic(i, rows) for i in x["photos"]) if u]
+
+
+def _dcard(x, v):
+    """v41 (Nicole, Dec 14): a carousel's or stories' design, drawn slide by slide for its card, as a post kit idea's
+    is (ideas.card_slides_design, from the library's own photos). None while it is being drawn, or when its photos
+    aren't all the library's (the card shows the photos in order then)."""
+    if v is None or x.get("kind") not in ("carousel", "stories") or not isinstance(x.get("design"), list) or not x["design"]:
+        return None
+    try:
+        parts = []
+        for p_ in x["design"]:
+            ns = []
+            for i in p_.get("photos") or []:
+                m = re.fullmatch(r"p([0-9]+)", str(i))
+                if not m:
+                    return None
+                ns.append(int(m.group(1)))
+            parts.append({"layout": p_.get("layout"), "photos": ns})
+        import ideas
+        return ideas.card_slides_design(v, x["id"], x["kind"], parts)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _on_calendar():
@@ -995,6 +1023,8 @@ V40_CSS = r"""
 .car .sl.n1{gap:0}.car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}
 .car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
 .car .sl img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
+.car .sl.dsl{padding:0;display:block}.car .sl.dsl img{width:calc(100% + 2px);height:calc(100% + 2px);margin:-1px}
+.car:has(.dsl){background:transparent}.car.dst,.car.dst .sl.dsl{background:#d9d5ce}.car.dst .sl.dsl img{object-fit:contain;width:100%;height:100%;margin:0}
 .dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none;z-index:3}
 .dots b{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 0 2px rgba(0,0,0,.4)}.dots b.on{background:#fff}
 .arw{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.88);font:16px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:4}
@@ -1065,7 +1095,10 @@ V40_JS = r"""
     const tags = `<span class="tag${x.kind === 'talking' || x.kind === 'broll' ? ' film' : ''}">${esc(x.kindname)}</span>${x.feel ? `<span class="tag feel">${esc(x.feel)}</span>` : ''}${x.trend ? `<span class="tag tr">${esc(fmt(W.trend, {t: x.trend}))}</span>` : ''}`;
     const cover = (x.items.find(i => i.u) || {}).u || (x.slides && x.slides[0] && x.slides[0][0]) || '';
     let pic;
-    if (x.kind === 'carousel' && x.slides && x.slides.length) {
+    if ((x.kind === 'carousel' || x.kind === 'stories') && x.dcard && x.dcard.urls && x.dcard.urls.length) {   // v41: its design, slide by slide
+      pic = `<div class="car${x.kind === 'stories' ? ' dst' : ''}">${x.dcard.urls.map(u => `<div class="sl dsl"><img src="${esc(u)}" alt="" loading="lazy"></div>`).join('')}</div>`
+        + (x.dcard.urls.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.dcard.urls.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
+    } else if ((x.kind === 'carousel' || x.kind === 'stories') && x.slides && x.slides.length) {      // v41: stories swipe too
       pic = `<div class="car">${x.slides.map(sl => { const n = Math.min(4, sl.length); return `<div class="sl n${n}">${sl.slice(0, 4).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`; }).join('')}</div>`
         + (x.slides.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.slides.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
     } else if (x.items.length) {
@@ -1078,7 +1111,7 @@ V40_JS = r"""
       <div class="tx"><div class="tags">${tags}</div>
       ${placed ? `<div class="oncal"><span>${esc(fmt(W.on_cal, {day: x.cal.day}))}</span><a href="/single-idea-open?id=${encodeURIComponent(x.id)}">${esc(W.open_cal)}</a></div>` : ''}
       <h3>${esc(x.title)}</h3>
-      ${x.kind === 'carousel' ? `<div class="cnote">${esc(W.cnote)}</div>` : ''}
+      ${x.dcard ? `<div class="cnote">${esc(x.kind === 'stories' ? W.dsnote : W.dcnote)}</div>` : x.kind === 'carousel' ? `<div class="cnote">${esc(W.cnote)}</div>` : x.kind === 'stories' ? `<div class="cnote">${esc(W.snote)}</div>` : x.kind === 'photos' ? `<div class="cnote">${esc(W.rnote)}</div>` : ''}
       <p>${esc(x.why)}</p>
       ${words.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${words.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : ''}
       ${x.sound ? `<div class="snd">♪ ${esc(x.sound)}</div>` : ''}</div></div>`;
@@ -1469,6 +1502,21 @@ def main():
         return 1
     say(f"SAVED: {len(b['ideas'])} idea{'s' if len(b['ideas']) != 1 else ''} for a single post ({b['asked']}). "
         "The Ideas for a single post page shows them within a few seconds.")
+    # v41 (Nicole, Dec 14): every card opens on a picture of its own, as post kit ideas are checked (ideas.save)
+    seen, same = {}, []
+    for x in b["ideas"]:
+        d_ = x.get("design")
+        o = d_[0]["photos"][0] if x.get("kind") in ("carousel", "stories") and isinstance(d_, list) and d_ and d_[0].get("photos") \
+            else (x.get("photos") or [None])[0]
+        if o is None or x.get("kind") == "talking":
+            continue
+        if o in seen:
+            same.append(f"\"{seen[o]}\" and \"{x['title']}\" both open on {o}")
+        else:
+            seen[o] = x["title"]
+    if same:
+        say("WARNING: two ideas open on the same picture (" + "; ".join(same) + "). Give each its own opener (its first photo, or"
+            " its design's first photo) so the cards don't look alike.")
     return 0
 
 

@@ -130,7 +130,24 @@ WORDS = {
     "mode_vis_none": "Add photos or videos to this post first, then the Assistant can place them.",
     "vis_lab": "Anything about the visuals?", "vis_opt": "(optional)",
     "vis_ph": "For example: the behind-the-scenes clip when I talk about the shoot, only the baby photos, or open on my favorite photo.",
-    "go_cuts": "Cuts it. You add any visuals yourself.", "go_vis": "Cuts it and places your photos and videos.", "go_first": "Choose your video first.",
+    "go_cuts": "The Assistant cuts it like an editor. You add any visuals yourself.",
+    "go_vis": "The Assistant cuts it like an editor and places your photos and videos.", "go_first": "Choose your video first.",
+    # v41 (Nicole's approved mock-up, Dec 13): no quick edit; Edit my video gives the line for the Assistant's full edit
+    "ask_h": "Copy this into the chat, and the Assistant edits your video.",
+    "ask_vis": "It cuts it like an editor, then places your photos and videos by what you mean.",
+    "ask_vis_note": "It cuts it like an editor, then places your photos and videos by what you mean, following your note.",
+    "ask_cuts": "It cuts it like an editor. You add any photos or videos yourself after.",
+    "line_vis": "Edit my talking reel for {short}",
+    "line_vis_note": "Edit my talking reel for {short}. About the visuals: {note}",
+    "line_cuts": "Edit my talking reel for {short}, just the cuts",
+    "copied_btn": "Copied",
+    "ask_copied": "Copied. Paste it into the chat. Your edit shows up below when it's done.",
+    "ed_h": "Editing your video…", "ed_say": "It takes a few minutes. You can leave this page open and come back.",
+    "ed_words": "Writing down your words", "ed_cut": "Cutting it like an editor", "ed_place": "Placing your photos and videos",
+    "ready2_h": "Your edit is ready below.",
+    "ready2_vis": "Cut like an editor, with your photos and videos placed by what you mean. Watch it, and change anything you like.",
+    "ready2_cuts": "Cut like an editor. Highlight any words in your script, then Add photos or Add video.",
+    "wait2_h": "Your edited video shows up here when it's done.", "wait2_say": "Nothing to do here until then.",
     "ready_cuts": "Your edit is ready below: cut, no visuals yet.", "ready_cuts_say": "Highlight any words in your script, then Add photos or Add video.",
     "ready_vis": "Your quick edit is ready below: cut, with photos and videos placed by matching your words.",
     "ready_vis_say": "Want the full edit? The Assistant cuts it like an editor and places everything by what you mean, with a shape that builds. Nothing happens until you ask:",
@@ -173,7 +190,7 @@ WORDS = {
     "didnt_work": "That didn't work",
     # step 2: the script and the preview
     "s2_h2": "Watch it and make it yours",
-    "s2_say": "Click any word to play from there; the spacebar plays and pauses. {b}Highlight words{eb} to add photos or "
+    "s2_say": "Click any word to go to it; the spacebar plays and pauses. {b}Highlight words{eb} to add photos or "
               "a video there, cut them, bring them back, or add a punch in or a slow zoom. Each photo sits above the "
               "words it goes with: click it for where it goes, drag its ends to stretch or shrink it, or drag it to move "
               "it. On the preview, drag a photo, yourself in the corner or the caption to move it; the round handle "
@@ -444,6 +461,16 @@ OUR_WORDS["finer_cut_say"] = (
 OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
                             "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
 OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
+# v41 (Nicole, Dec 13): the corner box, framed on them, in the photo menu ("Your corner box")
+OUR_WORDS["box_head"] = ("Your corner box", "the heading over the corner box's settings in a photo's menu")
+OUR_WORDS["box_sq"] = ("Square", "a corner box shape")
+OUR_WORDS["box_tall"] = ("Rectangle", "a corner box shape (4:5)")
+OUR_WORDS["box_circ"] = ("Circle", "a corner box shape")
+OUR_WORDS["box_zoom"] = ("You in the box", "the slider: smaller or bigger inside the box")
+OUR_WORDS["box_pan"] = ("Move yourself inside the box", "the tick: dragging the box on the preview moves them inside it")
+OUR_WORDS["box_tip"] = ("Drag the box on the phone to move it. Drag its dot to make it bigger or smaller. "
+                        "It's the same box on every corner photo, in all your talking reels.", "under the corner box settings")
+OUR_WORDS["box_reset"] = ("Put it back", "puts the shape, the framing and where the box sits back to how they start")
 OUR_WORDS["made_circle_square"] = (
     "One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click that small clip of "
     "you, then Mask, then Circle.",
@@ -579,6 +606,18 @@ def open_talking(body):
 
 
 def start_from_page(body):
+    """v41: Edit my video also asks for the Assistant's full edit (talking_rec.set_full_edit "asked"): the page shows
+    the line to copy, and keeps the edit hidden until the Assistant says it is done."""
+    code, ans = _start_from_page(body)
+    if code == 200 and isinstance(ans, dict) and ans.get("ok"):
+        try:
+            TR.set_full_edit(arrange.kit_by_name(body.get("kit")), "asked")
+        except Exception as e:  # noqa: BLE001  (the video is started either way; the page says so)
+            TR.log(f"Edit my video: the full edit could not be marked as asked for ({e.__class__.__name__}: {e})")
+    return code, ans
+
+
+def _start_from_page(body):
     """POST /talking-start {kit, video}: Edit my video. `video` is the key the state gave for a video in the
     Talking folder (never a name, never a path).
       - the video the page is already on, its script ready and made from the file as it is now: nothing to do
@@ -1162,11 +1201,21 @@ def _step1(w, short):
         + ("<p class='pcsetup' id='pcSetup' hidden><b>" + e(this_computer.TALKING_SETUP_SAY) + "</b> <button class='btn' id='copySetup' "
            "type='button'>" + e(w["copy"]) + "</button></p>" if addons.needed() else "") +
         "<div class='ready' id='ready' hidden><b id='readyB'></b><p id='readyP'></p><span class='go-chat' id='goChat' hidden>" + e(w["go_chat"]) + "</span></div>"
+        # v41 (Nicole's approved mock-up, Dec 13): the line for the full edit, the Assistant working, and done
+        "<div class='ask2' id='ask2' hidden><b class='h'>" + e(w["ask_h"]) + "</b><p id='askSay'></p>"
+        "<div class='line2'><span id='editLine'></span><button type='button' id='copyEdit'>" + e(w["copy"]) + "</button></div>"
+        "<div class='after2' id='askAfter' hidden>" + e(w["ask_copied"]) + "</div></div>"
+        "<div class='ask2' id='edWork' hidden><div class='work2'><i class='spin2' aria-hidden='true'></i><div><b class='h'>" + e(w["ed_h"]) + "</b>"
+        "<p>" + e(w["ed_say"]) + "</p><ul class='steps2' id='edSteps'><li id='edWords'><i></i>" + e(w["ed_words"]) + "</li>"
+        "<li id='edCut'><i></i>" + e(w["ed_cut"]) + "</li><li id='edPlace'><i></i>" + e(w["ed_place"]) + "</li></ul></div></div></div>"
+        "<div class='ask2' id='edDone' hidden><b class='h'>" + e(w["ready2_h"]) + "</b><p id='edDoneSay'></p></div>"
         # her copy lines, kept for nothing else to break; never shown since v37
         "<div hidden><div id='askCut'><span id='cutLine'></span><button id='copyCut' type='button'></button></div>"
         "<div id='askFiner'><span id='finerLine'></span><button id='copyFiner' type='button'></button></div>"
         "<div id='placeAsk'><p id='placeSay'></p><span id='placeLine'></span><button id='copyPlace' type='button'></button></div></div>"
-        "</div></section>")
+        "</div></section>"
+        "<section class='step wait2' id='wait2' hidden><h2><span class='num'>2</span>" + e(w["s2_h2"]) + "</h2>"
+        "<div class='wait2box'><b>" + e(w["wait2_h"]) + "</b>" + e(w["wait2_say"]) + "</div></section>")
 
 
 def _step2(w):
@@ -1321,7 +1370,10 @@ def page_html(kit_name, idea=None):
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
-            "previewDone": list(reel_page.DONE_STATES), "circle": circle}
+            "previewDone": list(reel_page.DONE_STATES), "circle": circle,
+            # v41 (Nicole, Dec 13): the corner box framed on them; where it starts for each shape, and its look's limits
+            "box": {"aspect": dict(eng.BOX_ASPECT), "def": {k: eng.me_box_default(k) for k in eng.BOX_ASPECT},
+                    "look": dict(eng.LOOK_DEFAULT), "zoom": list(eng.LOOK_ZOOM)}}
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"

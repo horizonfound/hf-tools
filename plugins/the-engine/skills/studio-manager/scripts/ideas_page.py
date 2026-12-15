@@ -359,6 +359,11 @@ KIT_JS = r"""
   // the pop-up right after the post kit is made (once per kit; Nicole, Dec 3); ?ask=ideas shows it on any kit (to look at it)
   const kp = $('kp');
   if (live && S.popup) setTimeout(() => { kp.hidden = false; }, 400);      // round 13: never now (the New post kit box asks)
+  // v41 (Nicole, Dec 14): the New post kit box sends #ideas after "Yes, add my videos", so the question it was asking
+  // comes back here; only while the kit has no ideas and none are being made or were asked for
+  if (live && location.hash === '#ideas') {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (!ideasOnly().length && !S.making_ideas && !S.copied_ideas && S.unreadable !== 'ideas') setTimeout(() => { kp.hidden = false; }, 400); }
   $('kpCp').onclick = async () => { const code = $('kpLine');
     const ok = await copyText(code.textContent);
     HAND.ideas = !ok; S.copied_ideas = true; drawAll(); post({action: 'popup', how: 'copy'});    // ours (v38 fix): answered, copied by hand or not (round 18: copied, not started)
@@ -391,6 +396,13 @@ def kit_words(kit, rec_kit=None):
     w["colors"] = ideas.COLORS
     # v40 (her approved mock-ups, Dec 8)
     w["cnote"] = "(Photos are shown in order. Your carousel designer lays them out when it's made.)"
+    w["v_video"] = "VIDEO"; w["v_photo"] = "PHOTO"
+    w["bnote"] = "(Your videos play in order. They're cut to the beat when you add your song.)"
+    w["vnote"] = "(Your videos play first, then the photos. They're cut to the beat when you add your song.)"   # v41 (Nicole, Dec 14): "it should say video, photo"
+    w["dcnote"] = "(Laid out the way it'll be made. You can change anything in your carousel designer.)"
+    w["dsnote"] = "(Laid out the way it'll be made. You can change anything in your stories designer.)"
+    w["snote"] = "(Photos are shown in order. Your stories designer lays them out when it's made.)"   # v41 (Nicole, Dec 14): stories swipe, like a carousel
+    w["rnote"] = "(Photos are shown in order. They're cut to the beat when you add your song.)"   # v41 (Nicole, Dec 14): the same kind of note on a photo reel
     w["on_screen"] = "On screen, something like"
     w["trend_tag"] = "Trend: {t}"
     return w
@@ -743,6 +755,12 @@ CAL_JS = r"""
           + `<button class="pk" type="button" title="${esc(p.stage === 'posted' ? W.pk_off : W.pk_on)}">✓</button>`;
         // (v38 fix) the posted ✓ also works from a click the pointer didn't make (the keyboard, a screen reader)
         c.querySelector('.pk').addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (D.pkAt || 0) > 800) togglePosted(p); });
+        // v41 (Nicole, Dec 14, her approved mock-up): three dots, Open it / Take it off my calendar; a tap on the post still opens it
+        c.insertAdjacentHTML('beforeend', `<button class="dt" type="button" aria-label="${esc(OFF.more + ', ' + p.title)}" aria-expanded="false">•••</button>`);
+        const dt = c.querySelector('.dt');
+        dt.addEventListener('pointerdown', e => e.stopPropagation());
+        dt.addEventListener('keydown', e => e.stopPropagation());
+        dt.addEventListener('click', e => { e.stopPropagation(); if (dt.getAttribute('aria-expanded') === 'true') offClose(); else offMenu(dt, p); });
         c.addEventListener('dragstart', e => e.preventDefault());
         c.addEventListener('contextmenu', e => { if (D.p) e.preventDefault(); });      // ours (v38 fix): a held press is a drag, not a menu
         c.addEventListener('pointerdown', e => { if (e.button !== 0) return; D.p = p; D.el = c; D.sx = e.clientX; D.sy = e.clientY;
@@ -784,6 +802,47 @@ CAL_JS = r"""
     p.date = d.dataset.k; drawAll();
     const j = await send({action: 'move', id: p.id, day: d.dataset.k}); if (j) toast(fmt(W.moved, {day: DAYNAME(d.dataset.k)})); refresh(true); });
   document.addEventListener('pointercancel', () => { if (D.lift) D.lift.remove(); D.lift = null; if (D.el) D.el.style.opacity = ''; D.p = null; D.scroll = false; overDay(null); });
+  // v41: Take it off my calendar (the three dots), with Undo for a few seconds. Nothing made is touched.
+  const OFF = {more: 'More', open: 'Open it', off: 'Take it off my calendar', posted: 'This one is marked posted. Take the ✓ off first.',
+               gone: 'Taken off your calendar. It’s still in your post kit.', gone_idea: 'Taken off your calendar. The idea is back with your ideas.',
+               undo: 'Undo', back: 'Back on your calendar.'};
+  let OFFM = null, OFFT = null;
+  function offClose(){ if (OFFM) { OFFM.remove(); OFFM = null; } document.querySelectorAll('.post .dt[aria-expanded=true]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+  function offToast(said, undo){
+    const old = document.querySelector('.offtoast'); if (old) old.remove(); clearTimeout(OFFT);
+    const t = document.createElement('div'); t.className = 'offtoast'; t.setAttribute('role', 'status');
+    t.innerHTML = `<span>${esc(said)}</span>` + (undo ? `<button type="button">${esc(OFF.undo)}</button>` : '');
+    document.body.appendChild(t);
+    if (undo) t.querySelector('button').onclick = () => { t.remove(); clearTimeout(OFFT); undo(); };
+    OFFT = setTimeout(() => t.remove(), 7000);
+  }
+  function offMenu(btn, p){
+    offClose();
+    const posted = p.stage === 'posted';
+    const m = document.createElement('div'); m.className = 'offmenu'; m.setAttribute('role', 'menu');
+    m.innerHTML = `<button type="button" role="menuitem" data-a="open">${esc(OFF.open)}</button>`
+      + (posted ? `<button type="button" role="menuitem" disabled>${esc(OFF.off)}</button><div class="why">${esc(OFF.posted)}</div>`
+                : `<button type="button" role="menuitem" class="rm" data-a="off">${esc(OFF.off)}</button>`);
+    document.body.appendChild(m); OFFM = m;
+    const r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    m.style.left = (Math.max(8, Math.min(r.left, vw - m.offsetWidth - 8)) + window.scrollX) + 'px';
+    m.style.top = (r.bottom + 4 + window.scrollY) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+    m.querySelector('[data-a=open]').onclick = () => { offClose(); location.href = p.open; };
+    const o = m.querySelector('[data-a=off]'); if (o) o.onclick = () => { offClose(); takeOff(p); };
+    m.querySelector('button').focus();
+  }
+  async function takeOff(p){
+    const day = p.date, wasIdea = p.stage === 'idea';
+    const j = await send({action: 'off', id: p.id}); if (!j) return;
+    C.posts = C.posts.filter(x => x.id !== p.id); drawAll(); refresh(true);
+    offToast(wasIdea ? OFF.gone_idea : OFF.gone, async () => {
+      const k = await send({action: 'back', id: p.id, day}); if (!k) return;
+      await refresh(true); toast(OFF.back); });
+  }
+  document.addEventListener('click', e => { if (OFFM && !OFFM.contains(e.target) && !e.target.closest('.dt')) offClose(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && OFFM) offClose(); });
+  window.addEventListener('resize', offClose);
   async function togglePosted(p){
     if (p.stage !== 'ready' && p.stage !== 'posted') return;
     const on = p.stage !== 'posted'; const j = await send({action: on ? 'posted' : 'unposted', id: p.id});
@@ -1947,13 +2006,25 @@ BIG_CSS = r"""
 /* v40 (Nicole, Dec 8): reels and stories play in their picture, carousels swipe */
 .idea .pic{overflow:hidden}
 .idea .rp{position:absolute;inset:0;z-index:1;cursor:pointer}
-.idea .rp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
-.idea .rp img.on{opacity:1}
+.idea .rp img,.idea .rp video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+.idea .rp img.on,.idea .rp video.on{opacity:1}
+.idea .rp .vtag{position:absolute;left:8px;top:8px;z-index:3;background:rgba(0,0,0,.55);color:#fff;font:700 10px/1 var(--sans);padding:4px 6px;letter-spacing:.04em}
+.idea .rp .vtag:empty{display:none}
 .idea .rp .cap{position:absolute;left:9%;right:9%;top:9%;text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
 .idea .rp .bars{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;z-index:3}.idea .rp .bars i{flex:1;height:2.5px;background:rgba(255,255,255,.4)}.idea .rp .bars i.d{background:#fff}
 .idea .pp{position:absolute;left:10px;bottom:10px;z-index:5;width:34px;height:34px;border-radius:50%;background:rgba(22,22,26,.6);color:#fff;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .idea .tick{z-index:6}
 .idea .car{position:absolute;inset:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#fff;z-index:1}
+/* v41: the design as it will be made, slide by slide (the designer's own positions) */
+.idea .car.dz{background:#1b1b1b}
+.idea .car.dz.st{left:50%;right:auto;width:auto;height:100%;aspect-ratio:9/16;transform:translateX(-50%)}
+.idea .dstrip{position:relative;flex:0 0 auto;height:100%}
+.idea .car .sl.dsl{padding:0;display:block;overflow:hidden}.idea .car .sl.dsl img{width:calc(100% + 2px);height:calc(100% + 2px);margin:-1px;object-fit:cover;display:block}
+.idea .car:has(.dsl){background:transparent}   /* v41: no thin line where a slide meets the card's edge */
+/* v41 (Nicole, Dec 14): a story is shown whole, tall, with gray around it, so it reads as a story and nothing is trimmed */
+.idea .car.dst,.idea .car.dst .sl.dsl{background:#d9d5ce}.idea .car.dst .sl.dsl img{object-fit:contain}
+.idea .dstrip .snp{position:absolute;top:0;bottom:0;scroll-snap-align:start}
+.idea .dstrip .blk{position:absolute;background-size:cover;background-repeat:no-repeat}
 .idea .car::-webkit-scrollbar{display:none}
 .idea .car .sl{flex:0 0 100%;scroll-snap-align:start;position:relative;overflow:hidden;background:#fff;display:grid;gap:4px}
 .idea .car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.idea .car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}.idea .car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
@@ -2004,19 +2075,35 @@ BIG_JS = r"""
       let pic;
       // v40 (Nicole, Dec 8): a reel or stories plays in its picture (a tap plays, a tap pauses), a carousel swipes;
       // ideas to film keep their card and their Example photos
-      const plays = !d.film && d.kind !== 'carousel' && (d.photos || []).length > 1, swipes = !d.film && d.kind === 'carousel' && (d.photos || []).length > 1;
+      // v41 (Nicole, Dec 14): stories swipe like a carousel, one story at a time, never play by themselves
+      const flips = d.kind === 'carousel' || d.kind === 'stories';
+      const plays = !d.film && !flips && ((d.photos || []).length > 1 || (d.clips || []).length > 0), swipes = !d.film && flips && (d.photos || []).length > 1;
       if (d.film) pic = `<div class="pic film"><div><span class="cam">${d.kind === 'voice' ? '🎙️' : '🎥'}</span>${esc(d.kind === 'voice' ? W.record_pic : W.film_pic)}</div>${tick}</div>`;
+      else if (swipes && d.dcard && d.dcard.urls && d.dcard.urls.length) {
+        // v41: each slide of the design, drawn as it will be made, filling the card edge to edge
+        pic = `<div class="pic"><div class="car${d.kind === 'stories' ? ' dst' : ''}">${d.dcard.urls.map(u => `<div class="sl dsl"><img src="${esc(u)}" alt="" loading="lazy"></div>`).join('')}</div>`
+          + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${d.dcard.urls.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
+      else if (false) {            // (v41 first try: the design drawn by the page; replaced by the slides drawn as pictures)
+        // v41: the design it will be made with: one long strip of slides, each photo in its frame as the designer puts it
+        const D = d.dstate, n = D.slides, W_ = D.w * n;
+        const blk = D.blocks.map(b => `<div class="blk" data-bd="${+b.bd || 0}" data-bc="${esc(b.bc || '')}" style="left:${b.x / W_ * 100}%;top:${b.y / D.h * 100}%;width:${b.w / W_ * 100}%;height:${b.h / D.h * 100}%;background-image:url('${ph(b.n)}');background-position:${(b.ox ?? 0.5) * 100}% ${(b.oy ?? 0.5) * 100}%"></div>`).join('');
+        const snp = Array.from({length: n}, (_, i) => `<i class="snp" style="left:${i / n * 100}%;width:${100 / n}%"></i>`).join('');
+        pic = `<div class="pic"><div class="car dz${d.kind === 'stories' ? ' st' : ''}"><div class="dstrip" style="width:${n * 100}%;background:${esc(D.bg || '#fff')}">${snp}${blk}</div></div>`
+          + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${Array.from({length: n}, (_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
       else if (swipes) { const sl = slidesOf(d);
         pic = `<div class="pic"><div class="car">${sl.map(g2 => `<div class="sl n${Math.min(4, g2.length)}">${g2.slice(0, 4).map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}</div>`).join('')}</div>`
           + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${sl.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
-      else if (plays) pic = `<div class="pic" style="background-image:url('${ph(d.cover || d.photos[0])}')"><div class="rp">${d.photos.map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}`
+      else if (plays) pic = `<div class="pic" style="background-image:url('${ph(d.cover || d.photos[0])}')"><div class="rp">`
+          // v41 (Nicole, Dec 14): the shoot's own clips play first, then the photos, each marked Video or Photo
+          + (d.clips || []).map(c => `<video muted playsinline preload="metadata" data-s="${+c.s || 0}" data-e="${+c.e || 0}" src="${esc(c.u)}#t=${+c.s || 0},${+c.e || 0}"></video>`).join('')
+          + `${(d.kind === 'broll' && d.clips && d.clips.length ? [] : d.photos).map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}`   // v41: B-roll is only its videos
           + (d.kind === 'stories' ? `<div class="bars">${d.photos.map(() => '<i></i>').join('')}</div>` : '') + `<div class="cap"></div></div><span class="pp" aria-hidden="true">▶</span>${tick}</div>`;
       else if (d.cover2) pic = `<div class="pic"><div class="half" style="background-image:url('${ph(d.cover)}')"></div><div class="half" style="background-image:url('${ph(d.cover2)}')"></div>${tick}</div>`;
       else pic = `<div class="pic" style="background-image:url('${ph(d.cover || (d.photos || [])[0])}')">${tick}</div>`;
       const lines = [...new Set((d.text || []).map(w => w.text))];
       el.innerHTML = pic + `<div class="tx"><div class="tags"><span class="tag ${d.film ? 'film' : ''}">${esc(d.tag)}</span>${d.feel ? `<span class="tag feel">${esc(d.feel)}</span>` : ''}${d.trend ? `<span class="tag tr">${esc(fmt(W.trend_tag, {t: d.trend}))}</span>` : ''}</div>`
         + (d.on ? `<div class="onrow"><a class="oncal" href="${go}">${esc(fmt(W.on_cal, {day: dayw(d.on)}))}</a><a class="openit" href="${go}">${esc(W.open_idea)}</a></div>` : '')   // round 22
-        + `<h3>${esc(d.title)}</h3>` + (swipes ? `<div class="cnote">${esc(W.cnote)}</div>` : '') + `<p>${esc(d.why)}</p>`
+        + `<h3>${esc(d.title)}</h3>` + (swipes ? `<div class="cnote">${esc(d.dcard ? (d.kind === 'stories' ? W.dsnote : W.dcnote) : (d.kind === 'stories' ? W.snote : W.cnote))}</div>` : (plays && (d.kind === 'photos' || d.kind === 'trend')) ? `<div class="cnote">${esc(W.rnote)}</div>` : (plays && d.clips && d.clips.length) ? `<div class="cnote">${esc(d.kind === 'broll' ? W.bnote : W.vnote)}</div>` : '') + `<p>${esc(d.why)}</p>`
         + (lines.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${lines.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : '')
         + (d.sound ? `<div class="snd2">♪ ${esc(d.sound)}</div>` : '')
         + ((d.photos || []).length && !plays && !swipes ? `<button class="see" type="button">${esc(W.see)}</button><div class="strip">${OPEN.has(d.id) ? d.photos.map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('') : ''}</div>` : '')
@@ -2036,29 +2123,45 @@ BIG_JS = r"""
   }
   // v40: a carousel's slides (its design's grouping when it has one), a reel's play
   function slidesOf(d){
+    // v41 (Nicole, Dec 14: "it's just showing the photos in order"): a card shows the photos one to a slide, in order,
+    // never the layout; the carousel designer lays them out when it's made
+    if (d.kind === 'stories' || d.kind === 'carousel') return d.photos.map(n => [n]);
     if (Array.isArray(d.design) && d.design.length) { const out = d.design.map(p => (p.photos || []).filter(n => typeof n === 'number')).filter(x => x.length); if (out.length) return out; }
     return d.photos.map(n => [n]);
   }
   function swiper(el){
+    // v41: a design's white borders, drawn at the card's own size
+    el.querySelectorAll('.dstrip .blk').forEach(b => { const bw = +b.dataset.bd || 0; if (!bw || !b.dataset.bc) return;
+      const s = el.querySelector('.car').clientWidth / ((el.querySelector('.car').classList.contains('st')) ? 1080 : 1080);
+      b.style.boxShadow = `inset 0 0 0 ${Math.max(1, Math.round(bw * s))}px ${b.dataset.bc}`; });
     const car = el.querySelector('.car'), dots = [...el.querySelectorAll('.dots b')], at = () => Math.round(car.scrollLeft / car.clientWidth);
     car.addEventListener('scroll', () => { const i = at(); dots.forEach((x, k) => x.classList.toggle('on', k === i)); }, {passive: true});
     el.querySelector('.arw.l').onclick = e => { e.stopPropagation(); car.scrollTo({left: (at() - 1) * car.clientWidth, behavior: 'smooth'}); };
     el.querySelector('.arw.r').onclick = e => { e.stopPropagation(); const n = at() + 1 >= dots.length ? 0 : at() + 1; car.scrollTo({left: n * car.clientWidth, behavior: 'smooth'}); };
   }
   function player(el, d){
-    const rp = el.querySelector('.rp'), els = [...rp.querySelectorAll('img')], cap = rp.querySelector('.cap'), bars = [...rp.querySelectorAll('.bars i')], pp = el.querySelector('.pp');
+    const rp = el.querySelector('.rp'), els = [...rp.querySelectorAll('video, img')], cap = rp.querySelector('.cap'), bars = [...rp.querySelectorAll('.bars i')], pp = el.querySelector('.pp');
+    const vt = rp.querySelector('.vtag'), nv = rp.querySelectorAll('video').length;       // v41: clips first, then photos
     const mk = {}; String(d.marks || '').split(',').forEach(t => { const m = t.trim().match(/^(\d+)([+-]?)$/); if (m) mk[+m[1]] = m[2]; });
     const story = d.kind === 'stories', BEAT = 0.5;
-    const wordAt = k => { const w = (d.text || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
-    const dur = k => story ? 1.6 : (mk[d.photos[k]] === '+' ? BEAT * 2.2 : mk[d.photos[k]] === '-' ? BEAT * 0.7 : BEAT * 1.3);
+    const wordAt = k => { k -= nv; if (k < 0) return ''; const w = (d.text || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
+    const dur = k => { if (k < nv) { const v = els[k]; return Math.max(0.5, (+v.dataset.e || 0) - (+v.dataset.s || 0)); }
+      k -= nv; return story ? 1.6 : (mk[d.photos[k]] === '+' ? BEAT * 2.2 : mk[d.photos[k]] === '-' ? BEAT * 0.7 : BEAT * 1.3); };
     let i = -1, t = null, playing = false;
     function show(k){
-      els.forEach((m, j) => m.classList.toggle('on', j === k));
-      if (k < 0) { bars.forEach(b => b.classList.remove('d')); const w0 = wordAt(0); if (w0) els[0].classList.add('on'); cap.textContent = w0; return; }
+      els.forEach((m, j) => { m.classList.toggle('on', j === k);
+        if (m.tagName === 'VIDEO') { if (j === k) { try { m.currentTime = +m.dataset.s || 0; } catch (e) {} m.play().catch(() => {}); } else m.pause(); } });
+      if (vt) vt.textContent = k < 0 ? '' : (k < nv ? W.v_video : W.v_photo);
+      if (k < 0) { bars.forEach(b => b.classList.remove('d')); const w0 = wordAt(0); if (w0) els[0].classList.add('on'); cap.textContent = w0;
+        if (nv) { const v0 = els[0]; v0.classList.add('on'); v0.pause(); const at0 = () => { try { v0.currentTime = +v0.dataset.s || 0; } catch (e) {} };   // v41: a card with videos opens on its first one
+          if (v0.readyState >= 1) at0(); else v0.addEventListener('loadedmetadata', at0, {once: true}); if (vt) vt.textContent = W.v_video; }
+        return; }
       cap.textContent = wordAt(k); bars.forEach((b, j) => b.classList.toggle('d', j <= k));
     }
     function stop(){ playing = false; clearTimeout(t); i = -1; show(-1); pp.textContent = '▶'; }
-    function step(){ if (!playing) return; i += 1; if (i >= els.length) { stop(); return; } show(i); t = setTimeout(step, dur(i) * 1000); }
+    function step(){ if (!playing) return; i += 1; if (i >= els.length) { stop(); return; }
+      if (i < nv && els[i].error) { step(); return; }        // v41: a clip whose small copy isn't made yet: on to the next
+      show(i); t = setTimeout(step, dur(i) * 1000); }
     rp.addEventListener('click', e => { e.stopPropagation(); if (playing) { playing = false; clearTimeout(t); pp.textContent = '▶'; } else { playing = true; pp.textContent = '❚❚'; if (i >= 0) t = setTimeout(step, 700); else step(); } });
     show(-1);
   }

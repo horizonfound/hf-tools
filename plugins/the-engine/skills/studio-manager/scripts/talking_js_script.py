@@ -7,8 +7,8 @@ talking_js_core.py (window.Talk); the two pickers are talking_js_pick.py.
 Hers, kept (each has its check in tests/talking_page_check.py --only script):
   - a sentence is a box of words; a cut word is crossed out, a punch in underlined, a slow zoom dashed, a sped-up
     word blue; a sentence that is all cut is faint and has no Move row;
-  - a click on a word jumps to 0.05 s before it and plays (in the cut version, a cut word starts at the next
-    piece kept); it does nothing while words are highlighted, or when it lands on a bar;
+  - a click on a word jumps to 0.05 s before it and stops there (v41, Nicole: only the spacebar or play plays; in
+    the cut version, a cut word plays from the next piece kept); it does nothing while words are highlighted, or when it lands on a bar;
   - highlight words and the bar comes up above them: + Add photos, + Add video | Cut, Bring back | Punch in,
     Slow zoom, No zoom. Adding is ONLY from there: no plus, no "add" that shows on hover;
   - under a sentence the only row is Move: None / Punch in / Slow zoom, with "on part of it". No Photo row;
@@ -267,10 +267,13 @@ $('script').addEventListener('click', function(e){
   }
   var s = t.closest('span[data-i]');
   if (!s || t.closest('.seg') || String(window.getSelection()).trim()) return;
+  // ours (v41 fix, Dec 13, Nicole): a click on a word stops the video there and stays stopped, so they can highlight
+  // and work from that spot; only the spacebar or the play button plays (before, a click started it playing)
+  var v = $('vid');
+  if (!v.paused) { try { v.pause(); } catch (err) {} }
   jumpToWord(+s.getAttribute('data-i'));
-  if ($('vid').paused) T.togglePlay();
 });
-// double-click a word: type the right one (her v27). The first click of the two played from it; the box pauses.
+// double-click a word: type the right one (her v27). The first click of the two stops on it; the box stays paused.
 $('script').addEventListener('dblclick', function(e){
   var t = e.target, s = t && t.closest && t.closest('span[data-i]');
   if (!s || t.closest('.seg')) return;
@@ -393,6 +396,10 @@ $('script').addEventListener('pointerdown', function(e){
   if (!g || e.button !== 0 || e.ctrlKey) return;      // a Control-click is the Mac's right click: its release may never come
   e.preventDefault();
   var x = findShot(+g.getAttribute('data-a')); if (!x) return;
+  // ours (v41 fix, Dec 13): words still highlighted from before kept the script from being drawn again (never under
+  // their cursor), so a bar dragged to its new place was saved but drawn back where it was until the highlight went:
+  // it looked like it bounced back (Nicole). Pressing a bar means they're done with the highlight.
+  if (selectedWords()) doneSel();
   var h = e.target.closest('.sh');
   rects = null;
   gdrag = {a: x.a, b: x.b, el: g, mode: h ? (h.classList.contains('l') ? 'a' : 'b') : 'move', anchor: nearestWord(e.clientX, e.clientY, 'mid'),
@@ -456,7 +463,9 @@ function openMenu(a, j, anchor){
   m.appendChild(el('p', 'pm-w', T.fill(W.pm_words, {words: T.wordsOf(x.a, x.b, 70)})));
   var spots = el('div', 'pm-s');
   SPOTS.forEach(function(s){
-    var b = button('chip' + (x.spot === s[0] ? ' on' : ''), s[1], function(){
+    if (s[0] === 'circle') return;                  // v41: the circle is one of the corner box's shapes now
+    var on = x.spot === s[0] || (s[0] === 'pip' && x.spot === 'circle');
+    var b = button('chip' + (on ? ' on' : ''), s[1], function(){
       closeMenu();
       // a new spot: where it sits starts afresh, they stay where they put themselves; but between the corner's
       // tall box and the circle (ours, v34) their own box starts afresh too: the two are sized differently
@@ -466,6 +475,7 @@ function openMenu(a, j, anchor){
     spots.appendChild(b);
   });
   m.appendChild(spots);
+  if (x.spot === 'pip' || x.spot === 'circle') m.appendChild(boxSettings(a));
   var acts = el('div', 'pm-a');
   var ch = button('btn small', x.v ? W.change_video : many ? W.change_photos : W.change_photo, function(){
     closeMenu();
@@ -504,10 +514,46 @@ function openMenu(a, j, anchor){
   m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.left)) + 'px';
   m.style.top = Math.max(8, top) + 'px';
 }
-function closeMenu(){ $('pmenu').classList.remove('open'); }
+// v41 (Nicole, Dec 13): the corner box's own settings, for the whole reel: its shape, them bigger or smaller inside
+// it, and "Move yourself inside the box" (then a drag on the phone moves them in it, not the box)
+function boxSettings(a){
+  var box = el('div', 'pm-box'), lk = T.lookNow();
+  box.appendChild(el('div', 'pm-bh', W.box_head));
+  var shapes = el('div', 'pm-s');
+  var saveLook = function(change){ return T.save(function(){ var l = T.REC.me_look || T.DATA.box.look; var n = {shape: l.shape, zoom: l.zoom, dx: l.dx, dy: l.dy}; if (l.me) n.me = l.me; change(n); return {me_look: n}; }); };
+  [['sq', W.box_sq], ['tall', W.box_tall], ['circ', W.box_circ]].forEach(function(o){
+    var b = button('chip' + (lk.shape === o[0] ? ' on' : ''), o[1], function(){
+      [].forEach.call(shapes.children, function(c){ c.classList.toggle('on', c === b); });
+      saveLook(function(n){                        // a new shape keeps the box's bottom where it was (taller goes up)
+        if (n.me) { var sw = $('screen').clientWidth || 1, sh = $('screen').clientHeight || 1, A = T.DATA.box.aspect;
+          var bot = n.me.y + n.me.w * (A[n.shape] || 1) * sw / sh / 2; n.me = {x: n.me.x, y: bot - n.me.w * (A[o[0]] || 1) * sw / sh / 2, w: n.me.w}; }
+        n.shape = o[0];
+      });
+    });
+    b.setAttribute('data-box', o[0]); shapes.appendChild(b);
+  });
+  box.appendChild(shapes);
+  var row = el('label', 'pm-zoom'); row.appendChild(el('span', '', W.box_zoom));
+  var z = el('input'); z.type = 'range'; z.min = Math.round(T.DATA.box.zoom[0] * 100); z.max = Math.round(T.DATA.box.zoom[1] * 100); z.value = Math.round((+lk.zoom || 1) * 100);
+  z.addEventListener('input', function(){ var l = T.lookNow(); T.holdLook({shape: l.shape, zoom: z.value / 100, dx: l.dx, dy: l.dy, me: l.me}); });
+  z.addEventListener('change', function(){ var v = z.value / 100; saveLook(function(n){ n.zoom = v; }).then(function(){ T.holdLook(null); }); });
+  row.appendChild(z); box.appendChild(row);
+  var pan = el('label', 'pm-ck'), ck = el('input'); ck.type = 'checkbox'; ck.checked = !!T.mePan;
+  ck.addEventListener('change', function(){ T.mePan = ck.checked; $('screen').classList.toggle('mepan', ck.checked); });
+  pan.appendChild(ck); pan.appendChild(document.createTextNode(' ' + W.box_pan)); box.appendChild(pan);
+  box.appendChild(el('p', 'pm-tip', W.box_tip));
+  var back = button('pm-link', W.box_reset, function(){
+    T.save(function(){ return {me_look: null}; });
+    closeMenu();
+  });
+  box.appendChild(back);
+  return box;
+}
+function closeMenu(){ $('pmenu').classList.remove('open'); T.mePan = false; $('screen').classList.remove('mepan'); }
 document.addEventListener('pointerdown', function(e){
   if (!$('pmenu').classList.contains('open') || !e.target.closest) return;
-  if (!e.target.closest('#pmenu') && !e.target.closest('.seg')) closeMenu();
+  // v41: a press on the phone keeps the menu open (they size or move the corner box, or themselves in it, there)
+  if (!e.target.closest('#pmenu') && !e.target.closest('.seg') && !e.target.closest('#screen')) closeMenu();
 });
 document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeMenu(); });
 

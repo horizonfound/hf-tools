@@ -34,11 +34,15 @@ JS = r"""
 // v37 (Nicole's approved mock-up, Dec 2): Choose video, Just the cuts / Cuts and visuals, the visuals note, Edit my video,
 // the ready card. Hers kept: Edit my video asks once before switching videos; the status line; a long refusal stays.
 var T = window.Talk, W = T.W, $ = T.$;
-var chosen = null, swapAsk = null, said = null, pressed = false, troubled = null, placing = false, tried = {};
+var chosen = null, swapAsk = null, said = null, pressed = false, troubled = null, copiedFor = null;
 function hasWords(){ return !!(T.REC.words && T.REC.words.length); }
 function names(){ return (T.ST.videos || []).map(function(v){ return v.name; }); }
 function keyOf(name){ var v = (T.ST.videos || []).filter(function(x){ return x.name === name; })[0]; return v ? v.key : null; }
-function toEdit(){ $('editStep').scrollIntoView({behavior: 'smooth', block: 'start'}); }
+function toEdit(){ var el = T.edPending() ? $('ask2') : $('editStep'); if (el.hidden) el = $('ask2'); el.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+// v41: the line for the Assistant's full edit, with the visuals note in it (Nicole, Dec 13)
+function editLine(){ var n = ($('visNote').value || '').trim(), sh = T.DATA.short;
+  if (mode() !== 'assistant') return T.fill(W.line_cuts, {short: sh});
+  return n ? T.fill(W.line_vis_note, {short: sh, note: n}) : T.fill(W.line_vis, {short: sh}); }
 function nothingToPlace(){ if (document.body.dataset.single === '1') return false;   // v37: a single post draws from the library
   var noPhotos = !!(T.ST && T.ST.photos && !T.ST.photos.length), vids = (T.ST && T.ST.footage) || 0; return noPhotos && !vids; }
 function mode(){ var m = T.REC.photo_mode || ''; if (!m) m = nothingToPlace() ? 'me' : 'assistant'; if (m === 'assistant' && nothingToPlace()) m = 'me'; return m; }
@@ -67,7 +71,8 @@ function showVideos(){
   coming.textContent = '';
   late.forEach(function(c, i){ if (i) coming.appendChild(document.createElement('br')); coming.appendChild(document.createTextNode(T.fill(W.coming, {name: c.name}))); });
   coming.hidden = !late.length;
-  $('startBtn').disabled = !chosen || !!st.working;
+  var fe0 = T.edState();
+  $('startBtn').disabled = !chosen || !!st.working || fe0 === 'cut' || fe0 === 'place';   // v41: not while the Assistant edits
   var s = $('status');
   s.classList.remove('bad');
   if (swapAsk) T.rich(s, W.swap_ask, {'new': swapAsk, old: rec.video});
@@ -77,6 +82,7 @@ function showVideos(){
   else if (said) { s.textContent = said; s.classList.add('bad'); }
   else if (rec.status === 'problem' || rec.problem) { s.textContent = rec.problem || W.didnt_work; s.classList.add('bad'); }
   else if (hasWords() && st.video_state === 'changed') { s.textContent = W.job_changed; s.classList.add('bad'); }
+  else if (hasWords() && T.edPending()) s.textContent = '';                   // v41: the cards say where it stands
   else if (hasWords())
     T.rich(s, W.status_ready + (T.P().length ? W.status_after : '.'),
            {video: rec.video, n: rec.words.length, dur: T.secs((rec.info || {}).dur || 0), after: T.secs(T.total())});
@@ -93,37 +99,29 @@ function showMode(){
   $('vis').hidden = m !== 'assistant';
   var note = $('visNote'); if (document.activeElement !== note && note.value !== (T.REC.visual_note || '')) note.value = T.REC.visual_note || '';
   $('goSay').textContent = !chosen ? W.go_first : (m === 'assistant' ? W.go_vis : W.go_cuts);
-  // the ready card, once there is a script
-  var ready = hasWords() && !T.ST.working && T.REC.status !== 'problem' && T.ST.video_state !== 'changed';
-  $('ready').hidden = !ready;
-  if (ready) {
-    if (m === 'assistant') {
-      // v37: only says they are placed when they really are (Nicole: "it said ... placed, but it's not")
-      var n = (T.REC.visual_note || '').trim(), mark0 = (T.REC.video || '') + ':' + ((T.REC.words || []).length);
-      if (placing) { $('readyB').textContent = W.ready_placing; $('readyP').textContent = ''; $('goChat').hidden = true; }
-      else if (hasShots()) { $('readyB').textContent = W.ready_vis; $('readyP').textContent = n ? T.fill(W.ready_vis_note, {note: n}) : W.ready_vis_say; $('goChat').hidden = false; }
-      else if (nothingToPlace()) { $('readyB').textContent = W.ready_none; $('readyP').textContent = W.ready_none_say; $('goChat').hidden = true; }
-      else if (tried[mark0]) { $('readyB').textContent = W.ready_unplaced; $('readyP').textContent = n ? T.fill(W.ready_vis_note, {note: n}) : W.ready_vis_say; $('goChat').hidden = false; }
-      else { $('readyB').textContent = W.ready_placing; $('readyP').textContent = ''; $('goChat').hidden = true; }
-    } else {
-      $('readyB').textContent = W.ready_cuts; $('readyP').textContent = W.ready_cuts_say; $('goChat').hidden = true;
-    }
+  // v41 (Nicole's approved mock-up, Dec 13): no quick edit and no "go". Edit my video gives the line to copy; the
+  // page shows the Assistant working once it has started (never before: it can't know the line was pasted), then done
+  var fe = T.edState(), vis = m === 'assistant', line = editLine();
+  var bad = T.REC.status === 'problem' || T.ST.video_state === 'changed';
+  $('ready').hidden = true;
+  $('ask2').hidden = !(fe === 'asked') || bad;
+  $('editLine').textContent = line;
+  var n = ($('visNote').value || '').trim();
+  $('askSay').textContent = !vis ? W.ask_cuts : (n ? W.ask_vis_note : W.ask_vis);
+  var copied = copiedFor === line;
+  $('askAfter').hidden = !copied;
+  $('copyEdit').textContent = copied ? W.copied_btn : W.copy; $('copyEdit').classList.toggle('done', copied);
+  var working = (fe === 'cut' || fe === 'place') && !bad;
+  $('edWork').hidden = !working;
+  if (working) {
+    var w = hasWords() && T.REC.status === 'ready';
+    var steps = [['edWords', w ? 'ok' : 'now'], ['edCut', !w ? '' : (fe === 'place' ? 'ok' : 'now')], ['edPlace', fe === 'place' && w ? 'now' : '']];
+    steps.forEach(function(x){ var li = $(x[0]); li.className = x[1]; });
+    $('edPlace').hidden = !vis && fe !== 'place';
   }
-  // Cuts and visuals: the page places them by itself, once, when the script is ready and nothing is placed yet
-  var mark = (T.REC.video || '') + ':' + ((T.REC.words || []).length);
-  if (ready && m === 'assistant' && !hasShots() && !placing && !tried[mark]) {
-    tried[mark] = true; placing = true; showMode();
-    // ours (v18 fix): in the saves' line, and the state it answers with put on the page before any save after it
-    // goes out, so a press made while it places is never refused as "changed somewhere else"
-    var got = false;
-    T.own(function(){
-      return T.post('/talking-autoplace', {kit: T.KIT}).then(function(res){
-        var st = (res.j || {}).state;
-        placing = false;
-        if (st && st.ok && st.rec) { got = true; T.apply(st, 'load'); } else showMode();
-      }, function(){ placing = false; showMode(); });
-    }).then(function(){ if (!got) return T.poll(true); });
-  }
+  $('edDone').hidden = !(fe === 'done' && T.ready());
+  $('edDoneSay').textContent = vis ? W.ready2_vis : W.ready2_cuts;
+  $('wait2').hidden = !(T.edPending() && !bad);
 }
 
 T.on('apply', function(){ troubled = null; if (T.ST.working) said = null; showVideos(); showMode(); });
@@ -144,7 +142,7 @@ $('whoMe').addEventListener('click', function(){ if (T.loaded) saveMode('me').th
 $('whoAsst').addEventListener('click', function(){ if (T.loaded && !nothingToPlace()) saveMode('assistant').then(showMode); });
 var noteT = null;
 $('visNote').addEventListener('input', function(){
-  clearTimeout(noteT); var v = this.value;
+  clearTimeout(noteT); var v = this.value; showMode();
   noteT = setTimeout(function(){ T.save(function(){ return {visual_note: v}; }, {quiet: true}); }, 700);
 });
 
@@ -152,7 +150,7 @@ $('startBtn').addEventListener('click', function(){
   if (!chosen || T.ST.working || !T.loaded) return;
   var rec = T.REC, done = hasWords(), same = done && rec.video === chosen;
   if (!T.REC.photo_mode) saveMode(mode());                 // the choice they see is the one kept
-  if (same && rec.status === 'ready' && T.ST.video_state !== 'changed') { toEdit(); return; }
+  // v41: pressing it again on a video that is ready still asks for the full edit (the server answers "already")
   if (done && !same && swapAsk !== chosen) { swapAsk = chosen; said = null; showVideos(); return; }
   var key = keyOf(chosen);
   if (!key) return;
@@ -164,13 +162,18 @@ $('startBtn').addEventListener('click', function(){
     pressed = false;
     if (j.ok) {
       if (!j.already && !j.back) $('status').textContent = W.job_ready_video;
-      return T.poll(true).then(function(){ if (j.already || j.back) toEdit(); });
+      copiedFor = null;
+      return T.poll(true).then(function(){ toEdit(); });
     }
     if (j.why === 'gone' || j.why === 'working') T.toast(j.words || W.didnt_work);
     else said = j.words || W.didnt_work;
     showVideos();
     return T.poll(true);
   }, function(){ pressed = false; T.toast(W.cant_reach); showVideos(); });
+});
+$('copyEdit').addEventListener('click', function(){
+  var line = editLine();
+  T.copy(line).then(function(ok){ if (ok) { copiedFor = line; showMode(); } });
 });
 if ($('copySetup')) $('copySetup').addEventListener('click', function(){ T.copy($('pcSetup').querySelector('b').textContent); });
 T.step1 = {show: showVideos, chosen: function(){ return chosen; }};

@@ -12,7 +12,7 @@ It says "You already have a shoot called "<name>". Type a new name for this one.
 
 ## The New post kit box (+ New post kit, + A new shoot, + Add photos)
 
-**Choose your photos and videos**: no dragging into the box; a drag is answered with "Use Choose photos, so the Assistant can find your photos where they are. It's opening now." **Choose photos** (any number, from anywhere on the computer, in the computer's own window) or **Choose a folder** ("A folder adds everything in it, and you can untick any you don't want."); every one shows as a small picture with a tick, with "14 of 16 selected", **Select all** and **Add more**. For a new post kit the **Name** fills in from the folder ("You can change it any time.") and the one button is **Make my post kit**: the kit shows first with a bar while the photos come in ("Bringing your photos in. You can keep working."), then opens (on the page the tile was going to, when it came from a home tile).
+**Choose your photos and videos**: no dragging into the box; a drag is answered with "Use Add photos and videos, so the Assistant can find your photos where they are. It's opening now." **Add photos and videos** (any number, from anywhere on the computer, in the computer's own window) or **Choose a folder** ("A folder adds everything in it, and you can untick any you don't want."); every one shows as a small picture with a tick, with "14 of 16 selected", **Select all** and **Add more**. For a new post kit the **Name** fills in from the folder ("You can change it any time.") and the one button is **Make my post kit**: the kit shows first with a bar while the photos come in ("Bringing your photos in. You can keep working."), then opens (on the page the tile was going to, when it came from a home tile).
 
 What a chosen folder holds that isn't a finished photo or a video is named in the box, for example: "2 left where they are: not a finished photo or a video (big.tif, IMG_0001.CR3)."
 
@@ -21,7 +21,7 @@ What a chosen folder holds that isn't a finished photo or a video is named in th
 The box is titled "New single post", in this order:
 
 - **1 · What do you want to make?** A reel, four across with the reel page's own kinds (**Just photos**, **Behind the scenes**, **B-roll**, **Talking to camera**), or **Carousel** or **Stories**. From Create a reel only the four reel kinds show; from Create a carousel or Create your stories that kind is already picked.
-- **2 · Add your photos and videos**, two ways side by side: **Your own photos and videos** (**Choose photos**; "They're saved to your library too, so you can find them again."; no folder button, no name to type) and **Choose from your library** ("Your post opens with your whole library beside it."), which makes the post at once and opens its page with **From your library** under its photos.
+- **2 · Add your photos and videos**, two ways side by side: **Your own photos and videos** (**Add photos and videos**; "They're saved to your library too, so you can find them again."; no folder button, no name to type) and **Choose from your library** ("Your post opens with your whole library beside it."), which makes the post at once and opens its page with **From your library** under its photos.
 - Each small picture says where it came from (Library, Yours).
 - A **← Back** goes back to where the box was opened.
 - The one button is **Make it**. Under the kind, a line says what waits in the library when the files don't all fit it ("B-roll is only clips, so the photos wait in your library.").

@@ -162,6 +162,33 @@ h1{margin:0;font:600 clamp(22px,2.6vw,30px)/1.1 var(--sans);letter-spacing:-.03e
 .ready p{margin:.35rem 0 0;color:#d6d8de;font-size:14px;line-height:1.45}
 .ready .go-chat{display:inline-block;margin-top:.6rem;background:#fff;color:#1F2430;border-radius:999px;padding:6px 14px;font:700 14px/1 var(--sans)}
 .ready .go-chat[hidden]{display:none}
+.ask2{border-radius:16px;background:#1F2430;color:#fff;padding:18px 20px;margin-top:14px}
+.ask2[hidden]{display:none}
+.ask2 b.h{display:block;font:600 16px/1.3 var(--sans)}
+.ask2 p{margin:.35rem 0 0;color:#d6d8de;font-size:14px;line-height:1.45}
+.ask2 .line2{display:flex;align-items:center;gap:10px;margin-top:12px;background:#fff;color:#1F2430;border-radius:12px;padding:10px 10px 10px 14px}
+.ask2 .line2 span{flex:1;min-width:0;font:600 14.5px/1.4 var(--sans);overflow-wrap:anywhere}
+.ask2 .line2 button{flex:none;background:var(--coral);color:#fff;border:0;border-radius:999px;padding:.6rem 1.2rem;font:700 14px/1 var(--sans);cursor:pointer}
+.ask2 .line2 button:hover{background:var(--coral-2)}
+.ask2 .line2 button.done{background:#2f7d57}
+.ask2 .after2{margin-top:10px;color:#fff;font:600 14px/1.4 var(--sans)}
+.ask2 .after2[hidden]{display:none}
+.work2{display:flex;gap:16px;align-items:flex-start}
+.spin2{flex:none;width:26px;height:26px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--coral);animation:spin2 1s linear infinite;margin-top:2px}
+@keyframes spin2{to{transform:rotate(360deg)}}
+.steps2{list-style:none;margin:.7rem 0 0;padding:0;display:grid;gap:6px;font-size:14px}
+.steps2 li{display:flex;gap:9px;align-items:center;color:#8d93a0}
+.steps2 li[hidden]{display:none}
+.steps2 li i{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid #5a6170;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700}
+.steps2 li.ok{color:#d6d8de}.steps2 li.ok i{background:#2f7d57;border-color:#2f7d57;color:#fff}
+.steps2 li.ok i::after{content:"\2713"}
+.steps2 li.now{color:#fff;font-weight:600}.steps2 li.now i{border-color:var(--coral);background:var(--coral)}
+.steps2 li.now i::after{content:"";width:6px;height:6px;border-radius:50%;background:#fff;animation:pulse2 1s ease-in-out infinite}
+@keyframes pulse2{50%{opacity:.3}}
+.wait2 h2{opacity:.45}
+.wait2[hidden]{display:none}
+.wait2box{border:1.5px dashed var(--line);border-radius:18px;padding:40px 20px;text-align:center;color:var(--ink-2);background:rgba(255,255,255,.5)}
+.wait2box b{display:block;color:var(--ink);font:600 17px/1.3 var(--sans);margin-bottom:4px}
 .who-row .opt{margin-top:.35rem}
 @media(max-width:820px){.s1{grid-template-columns:1fr}}
 .who{background:#F7F5FC;border-radius:14px;padding:.7rem .8rem}
@@ -192,6 +219,15 @@ h1{margin:0;font:600 clamp(22px,2.6vw,30px)/1.1 var(--sans);letter-spacing:-.03e
 .vplayer{margin-top:.8rem}.vplayer video{width:100%;max-height:46vh;border-radius:12px;background:#111}
 .pmenu{position:fixed;z-index:65;background:var(--paper);border-radius:14px;padding:.6rem .7rem;box-shadow:0 0 0 1px var(--line),0 14px 34px -12px rgba(31,36,48,.45);width:300px;display:none}
 .pmenu.open{display:block}
+/* v41 (Nicole, Dec 13): the corner box's settings in a photo's menu, and the phone while they move themselves in it */
+.pmenu .pm-box{margin-top:.55rem;padding-top:.5rem;border-top:1px solid var(--line)}
+.pmenu .pm-bh{font:700 11px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin:0 0 .4rem}
+.pmenu .pm-zoom{display:flex;align-items:center;gap:.6rem;margin-top:.55rem;font-size:13px}
+.pmenu .pm-zoom input{flex:1;accent-color:var(--coral)}
+.pmenu .pm-ck{display:flex;align-items:center;gap:.4rem;margin-top:.45rem;font-size:13px}
+.pmenu .pm-tip{font-size:12.5px;color:var(--ink-2);margin:.45rem 0 0;line-height:1.35}
+.pmenu .pm-link{border:0;background:none;padding:0;margin-top:.4rem;font:inherit;font-size:13px;color:var(--ink-2);text-decoration:underline;cursor:pointer}
+.screen.mepan #vid{cursor:move;outline:none}
 .pmenu .pm-w{font:italic 400 14px/1.3 var(--sans);margin:0 0 .45rem}
 .pmenu .pm-s{display:flex;flex-wrap:wrap;gap:.3rem}
 .pmenu .pm-a{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.55rem;padding-top:.5rem;border-top:1px solid var(--line)}

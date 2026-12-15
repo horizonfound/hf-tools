@@ -424,6 +424,31 @@ NEXT_CSS = """
 .next-step b{color:var(--ink);font-weight:600}
 """
 CSS += NEXT_CSS
+CSS += """
+/* v41: step 3, Ready to edit? (under the shoots, after the report's steps 1 and 2) */
+.e3{background:var(--paper);border-radius:22px;box-shadow:0 18px 40px -30px rgba(31,36,48,.45);padding:18px 24px;margin:.6rem 0 1.6rem;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 20px;align-items:center}
+.e3[data-many='1']{grid-template-columns:1fr}
+.e3step{display:grid;grid-template-columns:34px minmax(0,1fr);gap:16px;align-items:center}
+.e3n{width:30px;height:30px;border-radius:50%;background:var(--coral);color:#fff;display:grid;place-items:center;font:700 14px/1 var(--sans)}
+.e3t b{display:block;font:600 19px/1.25 var(--sans);margin-bottom:4px;color:var(--ink)}
+.e3t b.e3done{color:#2f7d57}
+.e3t span{display:block;font-size:14px;color:var(--ink-2);line-height:1.45}
+.e3t .e3bridge{margin-top:6px;color:var(--ink)}.e3t .e3bridge[hidden]{display:none}
+.e3rows{display:grid;gap:10px;max-width:360px;justify-self:end}
+.e3[data-many='1'] .e3rows{max-width:none;justify-self:stretch}
+.e3 .qstate:not(.bad){display:none}
+.e3row .queue{justify-content:flex-end;text-align:right}
+.e3[data-many='1'] .e3row .queue{justify-content:flex-start;text-align:left}
+.e3[data-many='1'] .e3rows{padding-left:50px}
+.e3row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:flex-end}
+.e3[data-many='1'] .e3row{justify-content:flex-start;border-top:1px solid var(--line);padding-top:10px}
+.e3name{font:600 15px var(--sans);margin-right:auto}
+.e3row .queue{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:auto;margin:0}
+.e3row .queue .queued{display:inline;width:auto;font-size:14px}
+.e3row .queue .qstate:empty{display:none}
+.e3row .open-row{margin:0}.e3row .open-row .open-state{flex-basis:auto}.e3row .open-row .open-state:empty{display:none}
+@media (max-width:640px){.e3{grid-template-columns:1fr}.e3rows{padding-left:50px;max-width:none;justify-self:stretch}.e3row,.e3row .queue{justify-content:flex-start;text-align:left}}
+"""
 
 PICKER = r"""<script>
 // "Show me more" (Dustin, Nov 5, third pass). Your six sit in numbered spots, in order. Drag one to move it,
@@ -609,9 +634,18 @@ document.querySelectorAll('.queue').forEach(q=>{
    pick.hidden=true;
    const span=document.createElement('span');span.className='queued';span.innerHTML='In your editing queue, due <b>'+niceDate(d.due)+'</b>. <button class="change" type="button">Change the date</button> <a class="show-queue" href="#">Show my editing queue <span aria-hidden="true">↗</span></a>';
    q.insertBefore(span,pick);span.querySelector('.change').addEventListener('click',open);wireShow(span.querySelector('.show-queue'),st);
-   st.textContent=d.words||'';st.className='qstate';}
+   st.textContent=d.words||'';st.className='qstate';q.dataset.due=d.due||'';if(window.E3_SAVED)window.E3_SAVED();}
   catch(e){st.textContent='Could not add it. Tell the Assistant instead.';st.className='qstate bad';save.disabled=false;}});
 });
+// v41: step 3's heading follows the queue: every shoot in it, and it says what comes next
+window.E3_SAVED=function(){const box=document.getElementById('edit3'),wd=document.getElementById('e3-words');if(!box||!wd)return;
+ const W=JSON.parse(wd.textContent),qs=[...box.querySelectorAll('.queue')];if(!qs.length||!qs.every(q=>q.querySelector('.queued')))return;
+ const t=document.getElementById('e3t'),many=box.dataset.many==='1',b=t.querySelector('.e3bridge');
+ const head=document.createElement('b');head.className='e3done';
+ const due=qs[0].dataset.due,name=(document.querySelector("input[name='"+qs[0].dataset.shoot+"']")||{}).value||'';
+ head.textContent=many||!due||!name?W.done_many:W.done_one.replace('{name}',name).replace('{due}',niceDate(due));
+ const sp=document.createElement('span');sp.textContent=W.go;
+ [...t.children].forEach(c=>{if(c!==b)c.remove();});t.insertBefore(sp,b);t.insertBefore(head,sp);if(b)b.hidden=false;};
 // "Open this folder" on each shoot (Nicole, Nov 13): the report's server opens that shoot's own folder, worked out
 // from the backup's records by the shoot's id (the page never has a place on the drive), and what happened is
 // said right under the button.
@@ -861,6 +895,60 @@ def peek_marks(studio):
     return out
 
 
+# v41 (Nicole, Dec 14, her approved mock-up "ready to edit (Dec 14)"): after the card steps 1 and 2 and the shoots,
+# step 3, "Ready to edit?", is the one place to add each shoot to the editing queue and open its folder. Once added,
+# it says where the path goes next: the editing queue offers to make the posts when the shoot is delivered.
+STEP3 = True
+E3 = {
+    "q": "Ready to edit?",
+    "p": "Add it to your editing queue so you don't miss its due date, then open the folder and start.",
+    "p_many": "Add each shoot to your editing queue so you don't miss its due date, then open its folder and start.",
+    "done_one": "\u2713 {name} is in your editing queue, due {due}.",
+    "done_one_nodate": "\u2713 {name} is in your editing queue.",
+    "no_date": "In your editing queue, no due date yet.",
+    "add_date": "Add a due date",
+    "done_many": "\u2713 Your shoots are in your editing queue.",
+    "go": "Open the folder and start editing whenever you're ready.",
+    "bridge": "When you've delivered it, tick it off in your editing queue, and it'll offer to make your posts.",
+    "bridge_many": "When you've delivered a shoot, tick it off in your editing queue, and it'll offer to make its posts.",
+    "add": "Add to my editing queue",
+    "open": "Open the folder",
+    "see": "See my editing queue",
+    "change": "Change the date",
+}
+
+
+def step3_html(rows):
+    """Step 3 under the shoots: rows are (shoot id, its name, filed in a folder, due date or None). The queue and
+    folder buttons keep their classes and data-shoot, so the page's script works them as it always has."""
+    e = html.escape
+    many = len(rows) > 1
+    all_in = bool(rows) and all(r[3] is not None for r in rows)
+    if all_in:
+        one = (E3["done_one"].format(name=rows[0][1], due=nice_date(rows[0][3])) if rows[0][3] else E3["done_one_nodate"].format(name=rows[0][1]))
+        head = (f"<b class='e3done'>{e(E3['done_many'] if many else one)}</b>"
+                f"<span>{e(E3['go'])}</span>")
+    else:
+        head = f"<b>{e(E3['q'])}</b><span>{e(E3['p_many'] if many else E3['p'])}</span>"
+    bridge = f"<span class='e3bridge'{'' if all_in else ' hidden'}>{e(E3['bridge_many'] if many else E3['bridge'])}</span>"
+    lines = []
+    for sid, name, filed, due in rows:
+        q = (f"<div class='queue' data-shoot='{e(sid)}'>"
+             + (f"<span class='queued'>In your editing queue, due <b>{e(nice_date(due))}</b>. <button class='change' type='button'>{e(E3['change'])}</button> "
+                f"<a class='show-queue' href='#'>{e(E3['see'])} <span aria-hidden='true'>↗</span></a></span>" if due
+                else f"<span class='queued'>{e(E3['no_date'])} <button class='change' type='button'>{e(E3['add_date'])}</button> "
+                f"<a class='show-queue' href='#'>{e(E3['see'])} <span aria-hidden='true'>↗</span></a></span>" if due == ""
+                else f"<button class='add' type='button'>{e(E3['add'])}</button>")
+             + f"<span class='pick' hidden><label>Due <input type='date' min='{e(today_iso())}'></label><button class='save' type='button' disabled>Save</button><button class='never' type='button'>Never mind</button></span>"
+             "<span class='qstate'></span></div>")
+        o = (f"<div class='open-row' data-shoot='{e(sid)}'><button class='open-shoot' type='button' title='Open this folder in {this_computer.FILES_APP}'>"
+             f"{e(E3['open'])} <span aria-hidden='true'>↗</span></button><span class='open-state' aria-live='polite'></span></div>") if filed else ""
+        lines.append(f"<div class='e3row' data-shoot='{e(sid)}'>" + (f"<b class='e3name'>{e(name)}</b>" if many else "") + q + o + "</div>")
+    return (f"<div class='e3' id='edit3' data-many='{1 if many else 0}'><div class='e3step'><span class='e3n'>3</span>"
+            f"<div class='e3t' id='e3t'>{head}{bridge}</div></div><div class='e3rows'>{''.join(lines)}</div></div>"
+            "<script type='application/json' id='e3-words'>" + json.dumps(E3).replace("</", "<\\/") + "</script>")
+
+
 def shoots_section(studio, closing=True):
     """(html, script) for the shoots, or None when the card has not been grouped and decided yet.
     Each shoot is one block that builds downward: three photos framing the recap and the name box, then the
@@ -884,12 +972,15 @@ def shoots_section(studio, closing=True):
         notes = all_notes(studio)
     except ImportError:
         notes = {}
+    e3rows = []   # v41: step 3's rows (shoot id, name, filed, due: the date, "" in the queue with no date, None not in it)
+    inq = set()
     queued = {}   # shoot id -> due date (ISO), for shoots already in the editing queue
     try:
         import edit_queue
         for x in edit_queue.load()["shoots"]:
             if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") and edit_queue.is_waiting(x):
                 queued[x["shoot"]] = x.get("due")
+                inq.add(x["shoot"])
     except Exception:  # noqa: BLE001  the queue is a convenience; the report still builds without it
         pass
 
@@ -1024,14 +1115,17 @@ def shoots_section(studio, closing=True):
                        f"<button type='button' class='fl-link fl-cancel'>{e(V35['cancel'])}</button></div>"
                        "<p class='fl-note fl-pv' hidden></p>"
                        f"<p class='fl-note fl-state' data-for='files:{sid}' role='status' aria-live='polite'></p></div>")
+        if STEP3 and closing:      # v41: the folder and the editing queue are step 3, under the shoots
+            e3rows.append((s["id"], " ".join(str(s.get("name") or s.get("suggested") or "").split()) or s["id"], bool(s.get("folder")), queued.get(s["id"]) or ("" if s["id"] in inq else None)))
         # the shoot's own folder, right here with the shoot (Nicole, Nov 13), once it is filed in one
-        if s.get("folder"):
+        if s.get("folder") and not (STEP3 and closing):
             out.append(f"<div class='open-row' data-shoot='{e(s['id'])}'><button class='open-shoot' type='button' "
                        f"title='Open this folder in {this_computer.FILES_APP}'>{e(WORDS['open_folder'])} <span aria-hidden='true'>↗</span></button>"
                        "<span class='open-state' aria-live='polite'></span></div>")
         # the editing queue, one button: click, pick a date on the calendar, done (Dustin, Oct 28)
         due = queued.get(s["id"])
-        out.append(f"<div class='queue' data-shoot='{e(s['id'])}'>"
+        if not (STEP3 and closing):
+          out.append(f"<div class='queue' data-shoot='{e(s['id'])}'>"
                    + (f"<span class='queued'>In your editing queue, due <b>{e(nice_date(due))}</b>. <button class='change' type='button'>Change the date</button> <a class='show-queue' href='#'>Show my editing queue <span aria-hidden='true'>↗</span></a></span>" if due
                       else f"<span class='q-ask'>{e(WORDS['look_right'])}</span><button class='add' type='button'>Add to my editing queue</button>")
                    + f"<span class='pick' hidden><label>Due <input type='date' min='{e(today_iso())}'></label><button class='save' type='button' disabled>Save</button><button class='never' type='button'>Never mind</button></span>"
@@ -1057,7 +1151,9 @@ def shoots_section(studio, closing=True):
             out.append(card)
         out.append("</article>")
     out.append("</div>")   # no how-to paragraph under the shoots: not needed (Dustin, Oct 28)
-    if closing:
+    if closing and STEP3:
+        out.append(step3_html(e3rows))
+    elif closing:
         out.append(closing_html(photos=any(a for a, _ in counts.values()), wrap=False))
     open_words = json.dumps({k: OUR_WORDS[k] for k in ("opening", "not_live", "not_running", "no_shoot")}).replace("</", "<\\/")
     v35 = dict(V35, **OUR_V35)

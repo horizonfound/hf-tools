@@ -2907,6 +2907,46 @@ def page_for_server(kit):
 
 
 FAN_MOST = 9          # hers: 9 photos pile up and fan out
+HEAD_PHOTOS = 4       # v41 (Nicole, Dec 14, her pick "Fanned photos"): beside the post kit's name, so you know the shoot
+HEAD_CSS = """
+header.head{position:relative}
+.kcol{position:absolute;right:0;top:50%;transform:translateY(-50%);width:300px;height:190px;pointer-events:none}
+.kcol img{position:absolute;width:118px;height:148px;object-fit:cover;border:5px solid #fff;box-shadow:0 14px 30px -16px rgba(31,36,48,.55);background:#eee}
+.kcol img:nth-child(1){left:0;top:26px;transform:rotate(-7deg)}
+.kcol img:nth-child(2){left:62px;top:4px;transform:rotate(3deg);z-index:2}
+.kcol img:nth-child(3){left:128px;top:30px;transform:rotate(-2deg);z-index:3}
+.kcol img:nth-child(4){left:186px;top:10px;transform:rotate(6deg);z-index:4}
+@media (prefers-reduced-motion: no-preference){.kcol img{opacity:0;animation:kcolin .45s ease-out forwards}
+ .kcol img:nth-child(2){animation-delay:.08s}.kcol img:nth-child(3){animation-delay:.16s}.kcol img:nth-child(4){animation-delay:.24s}}
+@keyframes kcolin{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
+@media (min-width:821px){header.head:has(.kcol) .lede{max-width:calc(100% - 320px)}}
+@media (max-width:820px){.kcol{position:relative;transform:none;margin:6px 0 10px}}
+"""
+
+
+def head_photos(kit, rec):
+    """v41: HEAD_PHOTOS small photos spread through the whole shoot (start, middle, end), for the fan beside the
+    post kit's name. The pickers' own /kit-photo addresses (never a path); a photo that can't be shown is skipped.
+    None at all: the header is drawn as before. Reads only."""
+    import arrange
+    try:
+        rows = arrange.sheet_rows(kit)
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    if not rows:
+        return []
+    k, want = len(rows), HEAD_PHOTOS * 2
+    idx = sorted({round(i * (k - 1) / (want - 1)) for i in range(want)}) if k > 1 else [0]
+    try:
+        photos, _ = arrange.page_photos(kit, rec, [rows[i] for i in idx])
+    except (Exception, SystemExit):  # noqa: BLE001  (the fan is a nicety; the page opens without it)
+        return []
+    # photos whose small copy is made already (a photo just added may still be waiting for one): never a blank print
+    shown = [ph for ph in photos if not ph["missing"] and ph["have"]]
+    if len(shown) > HEAD_PHOTOS:
+        shown = [shown[round(i * (len(shown) - 1) / (HEAD_PHOTOS - 1))] for i in range(HEAD_PHOTOS)]
+    kq = quote(kit.name)
+    return [f"/kit-photo?kit={kq}&n={ph['n']}&size=s&v={quote(ph['v'] or '')}" for ph in shown]
 
 
 def fan_facts(kit, rec, reel_order):
@@ -3238,11 +3278,17 @@ def build_page(kit):
         except (Exception, SystemExit) as e:  # noqa: BLE001  (the ideas never stop the post kit page from opening)
             say(f"kit page: the ideas couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
             ideas_html = ideas_css = ideas_tail = ""
+    head_fan = ""                 # v41: a few of the shoot's photos, fanned beside its name (real post kits only)
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True:
+        srcs = head_photos(kit, rec)
+        if srcs:
+            head_fan = "<div class='kcol' aria-hidden='true'>" + "".join(f"<img src='{html.escape(u, quote=True)}' alt=''>" for u in srcs) + "</div>"
+            style += HEAD_CSS
     page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
             + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
             + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
-            f"<p class='lede'>{html.escape(lede)}</p>{folders}</header>{pw_html}"
+            f"<p class='lede'>{html.escape(lede)}</p>{folders}{head_fan}</header>{pw_html}"
             f"<div id='pieces'>{cards}</div>{ideas_html}{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"

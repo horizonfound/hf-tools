@@ -315,7 +315,7 @@ V35 = {
     "new_btn": "Back up a new shoot",
     "two_q": "Want a second backup, for extra security?",
     "two_btn": "Make a second copy",
-    "two_h": ("Make a ", "second copy"),          # the second part in the report's coral
+    "two_h": ("Make a ", "second backup"),        # v41: the same words as step 2's button          # the second part in the report's coral
     "two_p": "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it's done.",
     "two_plug": "Don't see your drive? Plug it in and it shows up here.",
     "two_go": "Make the second copy",
@@ -341,6 +341,32 @@ OUR_V35 = {
     "own_disk": ("Your photos are on this {computer}'s own disk. An external drive is safer: if anything happens to "
                  "the computer, the photos on it go too. Plug one in before your next backup and pick it in Back up a card."),
 }
+# v41 (Nicole, Dec 14, her approved mock-up "backup flow (Dec 14)"): after a backup there is one clear path. Under
+# the numbers, two numbered steps: 1, another card from this shoot; 2, no more cards, so a second backup. Under the
+# shoots, "Have a different shoot to back up?". Each button opens Back up a card right here on the report.
+V41 = {
+    "step1_q": "Do you have another card from this shoot?",
+    "step1_btn": "Back up the next card",
+    "step2_q": "No more cards? Make a second backup for extra security.",
+    "step2_small": "Best once every card from this shoot is in. The same folders and photos go on another drive, checked one by one.",
+    "step2_btn": "Make a second backup",
+    "new_q": "Have a different shoot to back up?",
+    "new_small": "It gets its own folder and its own report.",
+    "new_btn": "Back up a new shoot",
+    "ctg": ("Your camera also keeps {n} small file{s} on the card ({kinds}) to track its photo numbers. {it_isnt} a photo, so "
+            "{it} kept with the backup's records instead of in your shoot's folder. You don't need to do anything with {them}."),
+    "fold_q": "Which folder on {drive}?",
+    "fold_in": "It goes in {where}. Each shoot gets a folder there, named the same as on {main}.",
+    "fold_new": "+ New folder",
+    "fold_make": "Make it",
+    "fold_name": "Name the new folder",
+    "fold_none": "No folders in here yet. It can go right here.",
+    "fold_more": "There are more folders in here than fit. Open one, or make a new one.",
+    "loading": "Loading…",
+    "other_files": ("{n} file{s} on the card {isnt} a photo or a video clip ({kinds}). {it_was} copied and checked, and kept with "
+                    "the backup's records instead of in your shoot's folder. Nothing was deleted."),
+}
+CAMERA_FILES = {"ctg", "thm", "lrv", "bdm", "cpi", "mpl"}   # small files a camera keeps for itself
 NEXT_CARD_BOX = True    # the "Got another card from this shoot?" box under the numbers (v35, item 4)
 NEXT_CARD_AT = "/backups#backup"   # where Back up the next card / Back up a new shoot go: Your backups, with the Back
                                    # up a card box already open (backup_popup.py opens it on that hash, on either page);
@@ -483,6 +509,35 @@ V35_CSS = """
 .two-go{display:flex;gap:10px;margin-top:16px;align-items:center;flex-wrap:wrap}
 .two-bar{height:6px;background:var(--line);border-radius:6px;margin-top:16px;overflow:hidden}.two-bar i{display:block;height:100%;width:0;background:var(--coral);transition:width .25s}
 .where-card .path{word-break:normal;overflow-wrap:anywhere}
+.two-fold{margin-top:14px;background:#fff;border-radius:16px;padding:12px 14px}.two-fold[hidden]{display:none}
+.two-fold .fq{margin:0 0 6px;font:600 14px var(--sans);color:var(--ink)}
+.two-fold .fcr{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px;color:var(--ink-2);margin-bottom:6px}
+.two-fold .fcr button{border:0;background:none;padding:2px 4px;font:600 13px var(--sans);color:var(--ink);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.two-fold .flist{display:grid;gap:4px;max-height:220px;overflow:auto}
+.two-fold .frow{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--cream);border:0;border-radius:10px;padding:9px 12px;font:inherit;color:var(--ink);cursor:pointer}
+.two-fold .frow i{width:18px;height:14px;background:#C9A86A;border-radius:2px;flex:none}.two-fold .frow .ar{margin-left:auto;color:var(--ink-2)}
+.two-fold .fnew{display:flex;gap:8px;margin-top:8px}.two-fold .fnew input{flex:1;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:10px;font:15px var(--sans)}
+.two-fold .rp-link{margin-top:8px}
+.two-fold .fin{margin:10px 0 0;font-size:13.5px;color:var(--ink-2)}
+/* v41: the two numbered steps, "Have a different shoot to back up?", and Back up a card opened on the report */
+.nx2{background:var(--paper);border-radius:22px;box-shadow:0 18px 40px -30px rgba(31,36,48,.45);padding:6px 24px;margin:28px 0 8px}
+.nx2-step{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:16px;align-items:center;padding:16px 0}
+.nx2-step+.nx2-step{border-top:1px solid var(--line)}
+.nx2-step [hidden]{display:none}
+.nx2-n{width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font:700 14px/1 var(--sans)}
+.nx2-step+.nx2-step .nx2-n{background:var(--line);color:var(--ink)}
+.nx2-t b{display:block;font:600 19px/1.25 var(--sans);margin-bottom:4px}
+.nx2-t span{display:block;font-size:14px;color:var(--ink-2);line-height:1.45}
+.nx2-t .ok{color:#2f7d57;font-weight:600;margin-top:4px}
+.nx2 .nx-say{padding:0 0 12px}
+.nx2-new{display:flex;gap:16px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:18px;padding:16px 20px;margin:26px 0 8px}
+.nx2-new b{display:block;font:600 16px/1.25 var(--sans)}
+.nx2-new span{display:block;font-size:13.5px;color:var(--ink-2);margin-top:2px}
+.ctg{font-size:14px;line-height:1.5}
+@media (max-width:640px){.nx2-step{grid-template-columns:34px minmax(0,1fr)}.nx2-step .rp-pill{grid-column:2;justify-self:start}.nx2-new{flex-direction:column;align-items:flex-start}}
+.bkfr{position:fixed;inset:0;z-index:95;background:transparent}
+.bkfr[hidden]{display:none}
+.bkfr iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}
 """
 # The "another card" box, right under the numbers (v35, item 4). Each button asks this report's server, which
 # notes which backup the next card belongs with (Back up the next card) or clears that note (Back up a new shoot)
@@ -490,15 +545,28 @@ V35_CSS = """
 NEXT_SCRIPT = r"""<script>
 (function(){
   var box=document.getElementById('nx'); if(!box) return;
-  var W=JSON.parse(document.getElementById('nx-words').textContent), say=document.getElementById('nx-say');
-  var live=location.protocol==='http:'||location.protocol==='https:', busy=false;
-  box.addEventListener('click',function(ev){
+  var W=JSON.parse(document.getElementById('nx-words').textContent), live=location.protocol==='http:'||location.protocol==='https:', busy=false, fr=null, from='';
+  // v41 (Nicole, Dec 14): Back up a card opens right here, over the report (the home page's own box, on a page of
+  // its own: /backup-box); closing it comes back to the report, and starting goes to the home page, which shows
+  // the backup coming in. Anything else: the old way, the home page's Your backups with the box open.
+  function shut(){ if(fr){ fr.remove(); fr=null; } }
+  window.addEventListener('message',function(ev){
+    if(!fr||ev.origin!==from||!ev.data||typeof ev.data!=='object') return;
+    if(ev.data.bk==='close') shut();
+    else if(ev.data.bk==='started'&&typeof ev.data.home==='string'&&ev.data.home.indexOf(from+'/')===0){ (window.top||window).location.href=ev.data.home; }
+  });
+  document.addEventListener('click',function(ev){
     var b=ev.target.closest('button[data-k]'); if(!b||busy) return;
+    var say=b.closest('section,.nx2')&&b.closest('section,.nx2').querySelector('.nx-say')||document.getElementById('nx-say');
     if(!live){ say.textContent=W.next_not_live; return; }
     busy=true; say.textContent=W.next_opening;
     fetch('next-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:b.dataset.k})})
       .then(function(r){ return r.json(); }).then(function(j){ busy=false;
-        if(j&&j.ok&&j.url&&/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(j.url)){ (window.top||window).location.href=j.url; }
+        if(j&&j.ok&&j.url&&/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(j.url)){
+          say.textContent=''; from=j.url.match(/^http:\/\/[^\/]+/)[0]; shut();
+          fr=document.createElement('div'); fr.className='bkfr'; var f=document.createElement('iframe'); f.title=b.textContent;
+          f.src=from+'/backup-box'; fr.appendChild(f); document.body.appendChild(fr); try{ f.focus(); }catch(e){}
+        }
         else say.textContent=(j&&j.words)||W.next_cant;
       }).catch(function(){ busy=false; say.textContent=W.next_cant; });
   });
@@ -525,17 +593,48 @@ TWO_SCRIPT = r"""<script>
       b.type='button'; b.className='two-drv'; b.dataset.i=String(d.i); i.setAttribute('aria-hidden','true');
       n.textContent=d.name; f.textContent=W.free.replace('{free}',String(d.free||'').replace(/ free$/,'')); t.appendChild(n); t.appendChild(f); b.appendChild(i); b.appendChild(t);
       var on=!!pick&&pick.i===d.i&&pick.name===d.name; b.setAttribute('aria-pressed',on?'true':'false');
-      b.addEventListener('click',function(){ pick={i:d.i,name:d.name}; draw(); });
+      b.addEventListener('click',function(){ if(!(pick&&pick.i===d.i&&pick.name===d.name)){ pick={i:d.i,name:d.name}; fpath=[]; flist=null; loadF(); } draw(); });
       list.appendChild(b);
     });
     go.disabled=!pick||copying;
+    drawF();
   }
+  // v41 (Nicole, Dec 14): which folder on the second drive: open a folder, make one, or leave it at the top
+  var fold=$('sc-fold'), fpath=[], flist=null, fnew=false;
+  function el(t,c,x){ var n=document.createElement(t); if(c) n.className=c; if(x!=null) n.textContent=x; return n; }
+  function drawF(){
+    if(!fold) return; fold.textContent=''; fold.hidden=!pick||copying; if(!pick||copying) return;
+    fold.appendChild(el('p','fq',W.fold_q.replace('{drive}',pick.name)));
+    var cr=el('div','fcr'); var c0=el('button','',pick.name); c0.type='button'; c0.onclick=function(){ fpath=[]; flist=null; loadF(); drawF(); }; cr.appendChild(c0);
+    fpath.forEach(function(n,i){ cr.appendChild(el('span','','\u203a')); var c=el('button','',n); c.type='button'; c.onclick=function(){ fpath=fpath.slice(0,i+1); flist=null; loadF(); drawF(); }; cr.appendChild(c); });
+    fold.appendChild(cr);
+    var l=el('div','flist');
+    if(!flist) l.appendChild(el('p','small',W.loading));
+    else { flist.folders.forEach(function(n){ var r=el('button','frow'); r.type='button'; r.appendChild(el('i')); r.appendChild(el('span','',n)); r.appendChild(el('span','ar','\u203a'));
+        r.onclick=function(){ fpath=fpath.concat([n]); flist=null; loadF(); drawF(); }; l.appendChild(r); });
+      if(!flist.folders.length) l.appendChild(el('p','small',W.fold_none)); if(flist.more) l.appendChild(el('p','small',W.fold_more)); }
+    fold.appendChild(l);
+    if(fnew){ var nf=el('div','fnew'), inp=el('input'), mk=el('button','rp-pill',W.fold_make); inp.type='text'; inp.maxLength=80; inp.placeholder=W.fold_name; inp.setAttribute('aria-label',W.fold_name); mk.type='button';
+      var make=function(){ var v=(inp.value||'').trim(); if(!v) return; mk.disabled=true;
+        fetch('second-folder-new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:pick.i,name:pick.name,path:fpath,'new':v})})
+          .then(function(r){ return r.json(); }).then(function(j){ mk.disabled=false; if(j&&j.ok){ fpath=j.path; fnew=false; flist=null; loadF(); drawF(); } else msg.textContent=(j&&j.words)||W.sc_cant; })
+          .catch(function(){ mk.disabled=false; msg.textContent=W.sc_cant; }); };
+      mk.onclick=make; inp.onkeydown=function(e){ if(e.key==='Enter'){ e.preventDefault(); make(); } };
+      nf.appendChild(inp); nf.appendChild(mk); fold.appendChild(nf); setTimeout(function(){ try{ inp.focus(); }catch(e){} },0); }
+    else { var nb=el('button','rp-link',W.fold_new); nb.type='button'; nb.onclick=function(){ fnew=true; drawF(); }; fold.appendChild(nb); }
+    fold.appendChild(el('p','fin',W.fold_in.replace('{where}',[pick.name].concat(fpath).join(' \u203a ')).replace('{main}',W.main||'')));
+  }
+  function loadF(){ if(!pick) return; var at=pick, p=fpath.slice();
+    fetch('second-folders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:at.i,name:at.name,path:p})})
+      .then(function(r){ return r.json(); }).then(function(j){ if(pick!==at||JSON.stringify(fpath)!==JSON.stringify(p)) return;
+        if(j&&j.ok){ flist={folders:j.folders||[],more:!!j.more}; } else { fpath=[]; flist={folders:[],more:false}; msg.textContent=(j&&j.words)||W.sc_cant; } drawF(); })
+      .catch(function(){ flist={folders:[],more:false}; drawF(); }); }
   function look(){
     fetch('second-drives',{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
       var now=j.drives||[], key=JSON.stringify(now); if(key===last&&list.childNodes.length===now.length) return;
       last=key; drives=now;
       if(pick&&!drives.some(function(d){ return d.i===pick.i&&d.name===pick.name; })) pick=null;
-      if(!pick&&drives.length===1) pick={i:drives[0].i,name:drives[0].name};
+      if(!pick&&drives.length===1){ pick={i:drives[0].i,name:drives[0].name}; fpath=[]; flist=null; loadF(); }
       draw();
     }).catch(function(){});
   }
@@ -575,7 +674,7 @@ TWO_SCRIPT = r"""<script>
   go.addEventListener('click',function(){
     if(!pick) return; var d=pick;
     go.disabled=true; msg.textContent='';
-    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:d.i,name:d.name,always:false})})
+    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:d.i,name:d.name,path:fpath,always:false})})
       .then(function(r){ return r.json(); }).then(function(j){
         if(j.ok){ copying=true; row.hidden=true; bar.hidden=false; msg.textContent=j.words||''; open.disabled=true; tell(j.words); timer=setTimeout(ask,800); }
         else { msg.textContent=j.words||W.sc_cant; go.disabled=false; last=''; look(); }
@@ -606,17 +705,39 @@ def path_words(place):
         return Path(str(place)).name or ""
 
 
-def next_card_box():
-    """The "another card" box under the numbers: her two questions, each with its button."""
+def next_card_box(manifest=None, studio=None):
+    """v41: the two numbered steps under the numbers (her mock-up, Dec 14): 1, another card from this shoot;
+    2, no more cards, so a second backup (its button is the second-copy line's own, which opens its box). A backup
+    that already has its second copy says so in step 2."""
     e = html.escape
     words = {k: OUR_V35[k] for k in ("next_opening", "next_cant", "next_not_live")}
-    return ("<div class='wrap'><div class='nx' id='nx'>"
-            f"<div class='nx-line'><div><b>{e(V35['next_q'])}</b><span>{e(V35['next_small'] if NEXT_CARD_SAME_FOLDER else OUR_V35['next_small_report'])}</span></div>"
-            f"<button type='button' class='rp-pill coral' data-k='next'>{e(V35['next_btn'])}</button></div>"
-            f"<div class='nx-line'><div><b>{e(V35['new_q'])}</b><span>{e(V35['new_small'])}</span></div>"
-            f"<button type='button' class='rp-pill' data-k='new'>{e(V35['new_btn'])}</button></div>"
+    step2 = ""
+    try:
+        import second_copy
+        if manifest is not None and not second_copy.whole(manifest):
+            had = second_copy.has_second(manifest)
+            step2 = (f"<div class='nx2-step' id='opt-second'><span class='nx2-n'>2</span><div class='nx2-t'><b id='sc-q'>{e(V41['step2_q'])}</b>"
+                     f"<span>{e(V41['step2_small'])}</span>"
+                     f"<span class='ok' id='sc-made'{'' if had else ' hidden'}>{e(two_copies_words(manifest, had) if had else '')}</span>"
+                     "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>"
+                     f"<button type='button' class='rp-pill' id='sc-open'{' hidden' if had else ''}>{e(V41['step2_btn'])}</button></div>")
+    except Exception:  # noqa: BLE001  (the steps never break the report)
+        step2 = ""
+    return ("<div class='wrap'><div class='nx2' id='nx'>"
+            f"<div class='nx2-step'><span class='nx2-n'>1</span><div class='nx2-t'><b>{e(V41['step1_q'])}</b>"
+            f"<span>{e(V35['next_small'] if NEXT_CARD_SAME_FOLDER else OUR_V35['next_small_report'])}</span></div>"
+            f"<button type='button' class='rp-pill coral' data-k='next'>{e(V41['step1_btn'])}</button></div>"
+            + step2 +
             "<p class='nx-say' id='nx-say' role='status' aria-live='polite'></p></div></div>"
             "<script type='application/json' id='nx-words'>" + json.dumps(words).replace("</", "<\\/") + "</script>")
+
+
+def new_shoot_line():
+    """v41: "Have a different shoot to back up?" under the shoots, where the small second-backup line was."""
+    e = html.escape
+    return ("<section class='wrap'><div class='nx2-new'><div><b>" + e(V41["new_q"]) + "</b><span>" + e(V41["new_small"]) + "</span></div>"
+            f"<button type='button' class='rp-pill' data-k='new'>{e(V41['new_btn'])}</button></div>"
+            "<p class='nx-say' id='nx-say2' role='status' aria-live='polite'></p></section>")
 
 
 def two_copies_words(manifest, second):
@@ -625,7 +746,7 @@ def two_copies_words(manifest, second):
     return V35["two_both"].format(main=second_copy.drive_name(manifest.get("dest") or ""), second=second_copy.drive_name(second))
 
 
-def second_line(manifest, studio):
+def second_line(manifest, studio, in_steps=False):
     """(html, script) for the one line the options became (v35, item 9): "Want a second backup, for extra
     security?" with Make a second copy, which opens its own box. A backup that already has a second copy, every
     file checked, says "Two copies" in place of the question. Nothing on a backup that has not finished clean or
@@ -644,13 +765,17 @@ def second_line(manifest, studio):
     # a second copy made before Nov 23 is laid out as the card was, not as their shoots: said plainly, once, here
     old = second_copy.OUR_WORDS["card_layout"] if had and manifest.get("second_layout") != second_copy.LAYOUT_MAIN else ""
     a_folder = manifest.get("source_kind") == "folder"
-    words = dict({k: W[k] for k in ("sc_cant", "sc_not_live")}, free=V35["free"])
+    words = dict({k: W[k] for k in ("sc_cant", "sc_not_live")}, free=V35["free"],
+                 **{k: V41[k] for k in ("fold_q", "fold_in", "fold_new", "fold_make", "fold_name", "fold_none", "fold_more", "loading")},
+                 main=second_copy.drive_name(manifest.get("dest") or ""))
     h1, h2 = V35["two_h"]
-    out = ["<section class='wrap' id='opts'><div class='two' id='opt-second'>",
+    line = [] if in_steps else [   # v41: on a backup with the numbered steps, step 2 is this line
+           "<div class='two' id='opt-second'>",
            f"<span id='sc-q'{' hidden' if had else ''}>{e(V35['two_q'])}</span>",
            f"<button type='button' class='rp-pill' id='sc-open'{' hidden' if had else ''}>{e(V35['two_btn'])}</button>",
            f"<span class='ok' id='sc-made'{'' if had else ' hidden'}>{e(two_copies_words(manifest, had) if had else '')}</span>",
-           "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>",
+           "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>"]
+    out = ["<section class='wrap' id='opts'>", *line,
            "<div class='two-notes'>",
            f"<p id='sc-keep' hidden>{e(second_copy.OUR_WORDS['keep_card'])}</p>",
            f"<p id='sc-behind' role='status'{'' if behind else ' hidden'}>{e(behind)}</p>",
@@ -660,6 +785,7 @@ def second_line(manifest, studio):
            f"<h3 id='sc-h'>{e(h1)}<em>{e(h2)}</em></h3>",
            f"<p>{e(OUR_V35['two_p_folder'] if a_folder else V35['two_p'])}</p>",
            "<div class='two-drives' id='sc-drives'></div>",
+           "<div class='two-fold' id='sc-fold' hidden></div>",
            f"<p class='small' id='sc-none'>{e(V35['two_plug'])}</p>",
            f"<div class='two-go' id='sc-gorow'><button type='button' class='rp-pill coral' id='sc-go' disabled>{e(V35['two_go'])}</button>"
            f"<button type='button' class='rp-link' id='sc-cancel'>{e(V35['two_cancel'])}</button></div>",
@@ -1263,7 +1389,7 @@ def build(manifest, studio, card=None):
     # sample, never one card inside a shoot's page
     next_box = NEXT_CARD_BOX and all_good and not manifest.get("sample") and not card and not a_folder and bool(files)
     if next_box:
-        out.append(next_card_box())
+        out.append(next_card_box(manifest, studio))
 
     # the shoots, with their previews, recaps and name boxes (one page, not two)
     # (one card of a shoot leaves the next-step line to the shoot's page, which says it once for every card)
@@ -1291,11 +1417,13 @@ def build(manifest, studio, card=None):
     # what used to be asked before the copy is an option here, afterwards (Dustin, Nov 19)
     # (v35, item 9: one line now, "Want a second backup, for extra security?", and Make a second copy in its own box)
     try:
-        options_html, options_script = (options_section if OLD_OPTIONS else second_line)(manifest, studio)
+        options_html, options_script = options_section(manifest, studio) if OLD_OPTIONS else second_line(manifest, studio, in_steps=next_box)
     except Exception:  # noqa: BLE001  (the options never break the report itself)
         options_html, options_script = "", ""
     if options_html:
         out.append(options_html)
+    if next_box:
+        out.append(new_shoot_line())      # v41: "Have a different shoot to back up?", where the small line was
 
     # the details
     out.append("<div class='wrap'><div class='cards'>")
@@ -1324,8 +1452,20 @@ def build(manifest, studio, card=None):
         n = len(undated)
         out.append("<p>" + e(OUR_WORDS["aside_undated"].format(n=f"{n:,} photo{'s' if n != 1 else ''} or video clip{'s' if n != 1 else ''}")) + "</p>")
     if aside:
-        out.append(f"<p>{len(aside)} file{'s that are' if len(aside) != 1 else ' that is'} not a photo or a video clip "
-                   f"({', '.join(sorted({Path(a).suffix.lower().lstrip('.') for a in aside}))}) set aside, not deleted.</p>")
+        # v41 (Nicole, Dec 14: the ctg line "will freak people out"): the camera's own small files said for what they
+        # are; anything else not a photo or a clip (a PDF, a Photoshop file in a folder) named plainly as before
+        kinds = sorted({Path(a).suffix.lower().lstrip('.') for a in aside})
+        cam = [a for a in aside if Path(a).suffix.lower().lstrip('.') in CAMERA_FILES] if manifest.get("source_kind") != "folder" else []
+        rest = [a for a in aside if a not in cam]
+        if cam:
+            n, ks = len(cam), sorted({Path(a).suffix.lower().lstrip('.') for a in cam})
+            out.append("<p class='ctg'>" + e(V41["ctg"].format(n="one" if n == 1 else f"{n:,}", s="" if n == 1 else "s",
+                       kinds=", ".join("a ." + k + " file" if n == 1 else "." + k for k in ks), it_isnt="It isn't" if n == 1 else "They aren't",
+                       it="it's" if n == 1 else "they're", them="it" if n == 1 else "them")) + "</p>")
+        if rest:
+            n, ks = len(rest), sorted({Path(a).suffix.lower().lstrip('.') for a in rest})
+            out.append("<p>" + e(V41["other_files"].format(n=f"{n:,}", s="" if n == 1 else "s", isnt="that isn't" if n == 1 else "that aren't",
+                       kinds=", ".join(ks), it_was="It was" if n == 1 else "They were")) + "</p>")
     turned = clips.turned_words(studio)   # sideways clips turned upright in the backup copy (Dustin, Nov 11)
     if turned:
         out.append(f"<p>{e(turned)}</p>")
