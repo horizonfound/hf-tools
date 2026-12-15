@@ -1,0 +1,30 @@
+{
+  "description": "Never touch another program: a command that would stop a program found by its name (pkill, killall, taskkill, kill fed by a search) is not run.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/never-touch.sh",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/never-touch.ps1"],
+            "timeout": 15,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ]
+  }
+}

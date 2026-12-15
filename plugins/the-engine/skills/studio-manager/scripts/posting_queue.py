@@ -3454,9 +3454,13 @@ def serve(port):
 
 # ---------- status changes ----------
 
+OFF_CAL = "off_cal"      # ours (v41 fix): on a post the calendar's "Take it off my calendar" took out of line: {"date", "date_by", "at"}
+
+
 def set_status(p, x, status, by="claude", where=None):
     old = x["status"]
     x["status"] = status
+    x.pop(OFF_CAL, None)     # ours (v41 fix): any change of its own ends the calendar's Undo (ideas.take_off notes it again, after)
     if status == "yellow":
         x.setdefault("made_at", now())
         if where:

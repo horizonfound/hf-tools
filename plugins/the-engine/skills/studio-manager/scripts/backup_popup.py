@@ -867,6 +867,11 @@ def live_preview():
             import pictures
             if not src.is_file() or src.is_symlink():
                 return _LIVE["body"]
+            # ours (v41 fix): the picture is only ever read from the copy itself. A link anywhere on the way (a
+            # folder in the backup's folder that points somewhere else, the card included) is never followed.
+            real, top = src.resolve(), session.resolve()
+            if top not in real.parents:
+                return _LIVE["body"]
             if ext in pictures.RAW:
                 body = pictures.embedded_jpeg(src, LIVE_EDGE)
             elif ext in (".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff") and time.time() - _LIVE["made"] >= LIVE_SLOW:
@@ -1590,7 +1595,7 @@ CSS = r"""
 .bkpan .bkbig img.on{opacity:1}
 .bkpan .fn{position:absolute;left:8px;bottom:8px;z-index:2;background:rgba(0,0,0,.55);color:#fff;font:600 11px/1 ui-monospace,Menlo,monospace;padding:5px 7px}
 .bkpan .fn:empty{display:none}
-.bkpan .ok{position:absolute;right:8px;top:8px;z-index:2;width:26px;height:26px;border-radius:50%;background:#2F7D4F;color:#fff;display:grid;place-items:center;font:700 14px/1 var(--sans);transform:scale(.6);opacity:0;transition:transform .15s,opacity .15s}
+.bkpan .ok{position:absolute;right:8px;top:8px;z-index:2;width:26px;height:26px;border-radius:50%;background:#2F7D4F;color:#fff;display:grid;place-items:center;font:700 14px/1 var(--sans);transform:scale(.6);opacity:0}
 .bkpan .ok.pop{transform:scale(1);opacity:1}
 .bkpan .bkmid{min-width:0;align-self:center}
 .bkpan .bkeye{margin:0 0 6px;font:700 11px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
@@ -1600,7 +1605,7 @@ CSS = r"""
 .bkpan .bkcount{font:700 44px/1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .bkpan .bkcount small{font:500 16px var(--sans);color:var(--ink-2);letter-spacing:0;margin-left:6px}
 .bkpan .bkbar{height:8px;background:#E2DED6;margin:14px 0 10px;overflow:hidden}
-.bkpan .bkbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s linear}
+.bkpan .bkbar i{display:block;height:100%;width:0;background:var(--accent)}
 .bkpan .bkleft{margin:0;font:600 15px/1.4 var(--sans)}
 .bkpan .bkleft span{color:var(--ink-2);font-weight:400}
 .bkpan .bkwhere{margin:10px 0 0;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
@@ -1610,7 +1615,8 @@ CSS = r"""
 .bkpan .bkstrip{grid-column:1/-1;display:flex;gap:4px;height:86px;overflow:hidden}
 .bkpan .bkstrip:empty{display:none}
 .bkpan .bkstrip img{height:86px;width:69px;object-fit:cover;flex:0 0 auto}
-@media (prefers-reduced-motion: no-preference){.bkpan .bkstrip img:first-child{animation:bkslin .2s ease-out}}
+/* ours (v41 fix): the tick's pop and the bar's glide only where motion is welcome, as every other movement of this page */
+@media (prefers-reduced-motion: no-preference){.bkpan .bkstrip img:first-child{animation:bkslin .2s ease-out}.bkpan .ok{transition:transform .15s,opacity .15s}.bkpan .bkbar i{transition:width .4s linear}}
 @keyframes bkslin{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
 .bkpan .bkgo{display:inline-block;margin-top:16px;background:#16161A;color:#fff;padding:14px 22px;font:700 16px var(--sans);border:0;cursor:pointer}
 .bkpan .bkthen{margin:14px 0 0;font-size:13px;color:var(--ink-2);line-height:1.5}

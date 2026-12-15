@@ -278,7 +278,11 @@ class Progress:
         try:
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(info), encoding="utf-8")
-            this_computer.replace(tmp, self.path)
+            # ours (v41 fix): ONE try, never this_computer.replace's patient three seconds. On a PC a program that
+            # has the file open right then (the job reading it, a virus checker) makes the replace refuse, and the
+            # patient way made the COPY wait about three seconds for every photo while that lasted. This write is
+            # simply skipped instead; the next one, a moment later, tells the page.
+            this_computer.replace(tmp, self.path, tries=1)
         except Exception:  # noqa: BLE001  (the panel is a nicety; the copy never waits on it)
             pass
 

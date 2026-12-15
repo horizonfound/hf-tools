@@ -173,7 +173,8 @@ def check_save(e):
     by = {x["id"]: x for x in r["ideas"]}
     case("kinds kept as the short codes: photos, carousel, stories, talk, voice, bts",
          [by[i]["kind"] for i in ids] == ["photos", "carousel", "stories", "talk", "voice", "bts"], [by[i]["kind"] for i in ids])
-    case("a Photo reel's title is as written, with no 'You could' in front", by["i1"]["title"] == "The whole Katie story, start to finish", by["i1"]["title"])
+    # v41: the whole shoot's reel, carousel and stories take the same set titles on every shoot, whatever was written
+    case("a Photo reel's title has no 'You could' in front (v41: the whole shoot's reel takes its set title)", by["i1"]["title"] == "The images that stood out the most to me", by["i1"]["title"])
     case("a talking idea's title gets \"You could film this: \" in front", by["i4"]["title"] == "You could film this: what sparked doing something this different?", by["i4"]["title"])
     case("a voiceover idea's title gets \"You could record this: \" in front", by["i5"]["title"] == "You could record this: read them the letter you wrote", by["i5"]["title"])
     case("a film idea (\"film\": true on a behind the scenes reel) gets \"You could film this: \"", by["i6"]["title"] == "You could film this: the quiet minute before the shoot", by["i6"]["title"])
@@ -205,7 +206,7 @@ def check_save(e):
         ("a \"Caption\" field in capitals", dict(ONE_GOOD, title="With a Caption", Caption="Look"), "no captions"),
         ("a hashtag in the why", dict(ONE_GOOD, title="Hashtag why", why=WHY + " #maternityshoot"), "hashtag"),
         ("a hashtag in the title", dict(ONE_GOOD, title="Golden hour #mood"), "hashtag"),
-        ("a title given before (Katie's first idea)", dict(ONE_GOOD, title="The whole Katie story, start to finish"), "already given"),
+        ("a title given before (Katie's voiceover idea; v41: the whole shoot's three set titles are never \"given before\")", dict(ONE_GOOD, title="Read them the letter you wrote"), "already given"),
         ("a title given before, written without the 'You could film this' a film idea got", dict(ONE_GOOD, title="What sparked doing something this different?"), "already given"),
         ("an unknown field (\"mood\")", dict(ONE_GOOD, title="With a mood", mood="happy"), "unknown field"),
         ("a photo twice", dict(ONE_GOOD, title="Photo twice", photos=[3, 3]), "twice"),
@@ -259,7 +260,7 @@ def check_save(e):
     case("look lists the 8 ideas already in this kit", code == 0 and "ALREADY IN THIS POST KIT (8)" in out and "i8" in out, out[-400:])
     code, out = e.ideas("look", "Beach")
     case("look on another kit lists Katie's ideas under GIVEN BEFORE, OTHER SHOOTS",
-         code == 0 and "GIVEN BEFORE, OTHER SHOOTS (8" in out and "Katie Maternity: The whole Katie story" in out, out[-500:])
+         code == 0 and "GIVEN BEFORE, OTHER SHOOTS (8" in out and "Katie Maternity: " in out and "the letter you wrote" in out, out[-500:])   # v41: i1 has its set title
     code, out = e.ideas("given")
     case("given lists every idea given so far (8)", code == 0 and out.startswith("8 ideas given so far"), out[:200])
     code, out = e.ideas("show", "Katie")

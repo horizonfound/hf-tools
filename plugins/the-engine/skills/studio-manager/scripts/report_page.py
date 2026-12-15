@@ -1464,8 +1464,12 @@ def build(manifest, studio, card=None):
                        it="it's" if n == 1 else "they're", them="it" if n == 1 else "them")) + "</p>")
         if rest:
             n, ks = len(rest), sorted({Path(a).suffix.lower().lstrip('.') for a in rest})
-            out.append("<p>" + e(V41["other_files"].format(n=f"{n:,}", s="" if n == 1 else "s", isnt="that isn't" if n == 1 else "that aren't",
-                       kinds=", ".join(ks), it_was="It was" if n == 1 else "They were")) + "</p>")
+            said = V41["other_files"].format(n=f"{n:,}", s="" if n == 1 else "s", isnt="that isn't" if n == 1 else "that aren't",
+                                             kinds=", ".join(ks), it_was="It was" if n == 1 else "They were")
+            if manifest.get("source_kind") == "folder":
+                # ours (v41 fix): a folder that was backed up is not a card, and its report never says "on the card"
+                said = said.replace(" on the card ", " in the folder ", 1)
+            out.append("<p>" + e(said) + "</p>")
     turned = clips.turned_words(studio)   # sideways clips turned upright in the backup copy (Dustin, Nov 11)
     if turned:
         out.append(f"<p>{e(turned)}</p>")

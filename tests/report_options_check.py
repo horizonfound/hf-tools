@@ -196,8 +196,10 @@ def the_words(w, b):
                   "Change how my shoots are named", "How should a shoot folder be named?", "Rename this backup&#x27;s shoots to match",
                   "Use a different drive next time", "Where should your next backup go?", "Anything you&#x27;d like to change?"):
         check(f"the report no longer says: {words.replace('&#x27;', chr(39))}", words not in page)
-    check("Make a second copy is what is left of the section: one line, her question and the button",
-          "id='opt-second'" in section and "Want a second backup, for extra security?" in section and "id='sc-open'>Make a second copy</button>" in section
+    # v41: on a card's report the question and its button are step 2 (above the shoots); the section keeps the box
+    step = page[page.find("id='opt-second'"):page.find("</button>", page.find("id='opt-second'"))]
+    check("Make a second backup is what is left of the options: step 2, her question and the button (v41), its box in the section",
+          page.count("id='opt-second'") == 1 and "No more cards? Make a second backup for extra security." in step and "id='sc-open'>Make a second backup" in step and "id='sc-panel'" in section
           and all(f"id='{i}'" not in page for i in ("opt-card", "opt-naming", "opt-drive", "oc-open", "nm-open", "nd-open")))
     check("its box starts closed", "id='sc-panel' hidden" in section)
     check("no path, no em dash, no 'Claude' in the section", no_path(w, section) and "\u2014" not in section and "Claude" not in section)
@@ -561,7 +563,7 @@ def in_a_browser(work):
             # are pressed in tests/report_v35_check.py.)
             check("the three options are not on the page any more; Make a second copy is, as one line",
                   c.js("['oc','nm','nd'].every(i => !document.getElementById(i+'-open') && !document.getElementById(i+'-panel'))")
-                  and c.js("document.getElementById('sc-q').textContent") == "Want a second backup, for extra security?")
+                  and c.js("document.getElementById('sc-q').textContent") == "No more cards? Make a second backup for extra security.")    # (v41: step 2's words)
             check("no Write a note to my client button anywhere on the page",
                   c.js("document.querySelectorAll('.note-open, .note-ask, .note-wrap').length") == 0
                   and c.js("!/Write a note/.test(document.body.innerText)") is True)

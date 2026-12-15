@@ -239,13 +239,15 @@ def check_layouts(work):
     car = {"kind": "Carousel", "feel": "warm", "title": "Laid out", "why": WHY, "photos": [1, 2, 3, 4, 5]}
     c, o = save(e, [dict(car, title="Two side by side", design=[{"layout": "cs-2t", "photos": [1, 2]}, {"layout": "full", "photos": [3]},
                                                                   {"layout": "full", "photos": [4]}, {"layout": "full", "photos": [5]}])])
+    # v41: the designer's own templates are back for a carousel the Assistant lays out; only cs-2t and cs-three stay out
     case("a carousel idea saved with Two stacked (cs-2t): refused in plain words, nothing saved",
-         c == 1 and "isn't one I may use" in o and "\"full\"" in o and "\"cs-4\"" in o and not rec(e.a).exists(), o[-300:])
+         c == 1 and "\"cs-2t\"" in o and "Use another of the designer's templates" in o and not rec(e.a).exists(), o[-300:])
     c, o = save(e, [dict(car, design=[{"layout": "full", "photos": [1]}, {"layout": "cs-4", "photos": [2, 3, 4, 5]}]),
-                    {"kind": "Stories", "title": "Stories keep their layouts", "why": WHY, "photos": [6, 7], "design": [{"layout": "sg-2", "photos": [6, 7]}]}])
+                    {"kind": "Stories", "title": "Stories keep their layouts", "why": WHY, "photos": [6, 7], "design": [{"layout": "sg-border1", "photos": [6]}, {"layout": "full", "photos": [7]}]}])
     by = ideas_of(e.a) if c == 0 else {}
-    case("full and cs-4 save; a stories idea keeps any of its own layouts (sg-2)", c == 0 and [p["layout"] for p in by["i1"]["design"]] == ["full", "cs-4"]
-         and by["i2"]["design"][0]["layout"] == "sg-2", o[-300:])
+    # v41: stories keep their own layouts but for the strips (sg-2, sg-3, sg-full, sg-peek: tests/v41_ideas_check.py)
+    case("full and cs-4 save; a stories idea keeps its own layouts (sg-border1)", c == 0 and [p["layout"] for p in by["i1"]["design"]] == ["full", "cs-4"]
+         and by["i2"]["design"][0]["layout"] == "sg-border1", o[-300:])
     # the review round: what the commands tell the Assistant about a carousel's design is what the check takes
     import re as _re
     told = {}
@@ -255,22 +257,30 @@ def check_layouts(work):
     out = ask(e, "out = [ideas.our_carousel_layouts('carousel', d) for d in json.loads(sys.argv[1])]", json.dumps([d for _c, ds, _o in told.values() for d in ds]))
     case("OURS: look's and layouts --kind carousel's own example designs are ones a carousel may use (they showed tp-layered and cs-border, which save refuses)",
          all(c == 0 and ds for c, ds, _o in told.values()) and isinstance(out, list) and out and all(x is None for x in out), (out, {k: v[1] for k, v in told.items()}))
-    case("... and both say which two a carousel may use", all('only "full"' in o and '"cs-4"' in o for _c, _ds, o in told.values()), [v[2][-300:] for v in told.values()])
+    case("... and both say which two a carousel may NOT use (v41: every other template of the designer's is back)",
+         all('"cs-2t"' in o and '"cs-three"' in o and "refused" in o and 'only "full"' not in o for _c, _ds, o in told.values()), [v[2][-300:] for v in told.values()])
     c, o = e.ideas("layouts", "--kind", "stories")
     case("... stories are told what they were", c == 0 and "sg-" in o and 'only "full"' not in o, o[-200:])
     out = ask(e, """
 res = {}
-for n in list(range(1, 41)):
+k = arrange.kit_by_name(sys.argv[1]); rows = {x['n']: x for x in arrange.sheet_rows(k)}
+for n in list(range(1, 21)):
     parts = ideas.auto_design('carousel', list(range(1, n + 1)))
-    lays = {p['layout'] for p in parts}
     used = [x for p in parts for x in p['photos']]
-    res[n] = [sorted(lays - {'full', 'cs-4'}), used == list(range(1, n + 1)), parts[0]['layout'], len(parts)]
+    try:
+        slides = ideas.design_state('carousel', parts, rows)['slides']
+    except ValueError as ex:
+        slides = str(ex)
+    res[n] = [ideas.our_carousel_layouts('carousel', parts), used == list(range(1, n + 1)), parts[0]['layout'], slides]
 st = ideas.auto_design('stories', list(range(1, 9)))
-out = {'res': res, 'stories': sorted({p['layout'] for p in st}), 'twelve': [p['layout'] for p in ideas.auto_design('carousel', list(range(1, 13)))]}""")
+out = {'res': res, 'stories': sorted({p['layout'] for p in st}), 'twelve': [p['layout'] for p in ideas.auto_design('carousel', list(range(1, 13)))]}""", e.a.name)
     res = out.get("res") or {}
-    case("the rule's own carousel (auto_design), 1 to 40 photos: only full and cs-4, every photo once in order (ours: 36 lost its last two), a full slide first, 20 slides at the most",
-         len(res) == 40 and all(v[0] == [] and v[1] and v[2] == "full" and v[3] <= 20 for v in res.values()), {k: v for k, v in res.items() if v[0] or not v[1]} or out.get("error"))
-    case("...with a Four now and then, never one flat photo after another all the way", (out.get("twelve") or []).count("cs-4") >= 1, out.get("twelve"))
+    # v41: the rule lays a carousel out with the designer's sets again (not only full and cs-4). What this protected stays:
+    # every photo once, in order, nothing a save refuses, a design the designer takes, 20 slides at the most. An idea
+    # with no design holds 20 photos at the most (ideas.PHOTOS_MOST), so 1 to 20 is every case there is.
+    case("the rule's own carousel (auto_design), 1 to 20 photos: every photo once in order, no layout a save refuses, a design of 20 slides at the most",
+         len(res) == 20 and all(v[0] is None and v[1] and isinstance(v[3], int) and v[3] <= 20 for v in res.values()), {k: v for k, v in res.items() if v[0] or not v[1] or not isinstance(v[3], int)} or out.get("error"))
+    case("...never one flat photo after another all the way", len(set(out.get("twelve") or [])) > 1 or (out.get("twelve") or ["full"])[0] != "full", out.get("twelve"))
     case("...stories are laid out by their own sets, as before", any(x.startswith("sg-") for x in out.get("stories") or []), out.get("stories"))
 
     # an OLDER saved idea (version 20) whose design uses layouts the Assistant may no longer choose
@@ -298,7 +308,7 @@ out = {'res': res, 'stories': sorted({p['layout'] for p in st}), 'twelve': [p['l
     f = e.file([{"layout": "cs-2t", "photos": [16, 17]}, {"layout": "full", "photos": [18]}, {"layout": "full", "photos": [19]}, {"layout": "full", "photos": [20]}])
     c, o = e.ideas("draft", "Katie", "--idea", "i11", "--design", f)
     case("(ours) a carousel design the Assistant gives at draft time (draft --design) with Two stacked: refused the same way, no draft made",
-         c != 0 and "isn't one I may use" in o and not ideas_of(e.a)["i11"].get("draft"), (c, o[-300:]))
+         c != 0 and "\"cs-2t\"" in o and not ideas_of(e.a)["i11"].get("draft"), (c, o[-300:]))
     f = e.file([{"layout": "full", "photos": [16]}, {"layout": "cs-4", "photos": [17, 18, 19, 20]}])
     c, o = e.ideas("draft", "Katie", "--idea", "i11", "--design", f)
     case("...and with full and cs-4 it is made", c == 0 and o.startswith("DRAFT:") and ideas_of(e.a)["i11"].get("draft", {}).get("design"), o[-300:])
@@ -311,9 +321,9 @@ def t(kind, parts):
     except ValueError as ex:
         return str(ex)
 out = [t(design.CAROUSEL, [{'layout': 'cs-2t', 'photos': [1, 2]}]), t(design.CAROUSEL, [{'layout': 'full', 'photos': [1]}, {'layout': 'cs-4', 'photos': [2, 3, 4, 5]}]),
-       t(design.STORIES, [{'layout': 'sg-2', 'photos': [1, 2]}])]""", e.a.name)
-    case("the designer's fill by the Assistant (design.layout_state) goes by the same rule: cs-2t refused, full and cs-4 fine, stories fine",
-         isinstance(out, list) and "isn't one I may use" in out[0] and out[1:] == ["ok", "ok"], out)
+       t(design.STORIES, [{'layout': 'sg-4', 'photos': [1, 2, 3, 4]}]), t(design.STORIES, [{'layout': 'sg-2', 'photos': [1, 2]}])]""", e.a.name)
+    case("the designer's fill by the Assistant (design.layout_state) goes by the same rule: cs-2t refused, full and cs-4 fine, stories fine (v41: but for strips)",
+         isinstance(out, list) and "cs-2t" in out[0] and out[1:3] == ["ok", "ok"] and "sg-2" in out[3], out)
 
 
 # ---------- Just added, and a single post idea on the calendar ----------
@@ -528,7 +538,10 @@ def chrome_part(work, e, s, base, go, just, weird, junk, sk):
              t.get("rp") and t.get("tr") == "Trend: Lately on my SD card" and t.get("os") and "first line" in t["os"] and "last" in t["os"] and t.get("snd", "").endswith("any upbeat song.")
              and t.get("cap") == "first line" and not t.get("see") and t.get("html") == 0, t)
         cz = r.get("A carousel to swipe", {})
-        case("a carousel swipes by its design's slides (2), with the italic note and no Example photos", cz.get("car") and cz.get("slides") == 2 and cz.get("cnote") and not cz.get("see") and not cz.get("os"), cz)
+        # v41: a carousel's card shows its design drawn slide by slide (tests/v41_ideas_check.py --chrome, on a post kit with
+        # real pictures); while that isn't drawn (this pretend kit has no picture files) it swipes its photos in order, one a slide
+        case("a carousel swipes (v41: its 5 photos in order while its design isn't drawn), with the italic note and no Example photos",
+             cz.get("car") and cz.get("slides") == 5 and cz.get("cnote") and not cz.get("see") and not cz.get("os"), cz)
         np = r.get("Not picked", {})
         case("an idea with no text, trend or song tip shows none of them", np.get("rp") and np.get("os") is None and np.get("tr") is None and np.get("snd") is None, np)
         c.js("(function(){ var el = [].slice.call(document.querySelectorAll('.idea')).filter(function(x){ return x.querySelector('h3').textContent === 'Not picked'; })[0]; el.querySelector('.rp').click(); })()")

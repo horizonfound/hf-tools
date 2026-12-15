@@ -818,9 +818,10 @@ def _cal_follow(iid, gone):
             if not mine or any(c.get("sidea") == iid for c in cal["posts"]):
                 return
             y = mine[-1]
-            cal["off"] = [z for z in cal.get("off") or [] if z is not y]
-            cal["posts"].append({k: v for k, v in y.items() if k not in ("off_at", "off_by")})
-            ideas.save_cal(cal)
+            # ours (v41 fix): put back the way the calendar's own Undo puts a post back (ideas.put_back): since v41
+            # take_off notes what else it changed on the post (its reel taken out of line), and this copy of the Undo
+            # left those notes on the post and the reel out of line
+            ideas.put_back(y["id"], off_by=OFF_BY)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"single ideas: the calendar didn't follow {iid} ({e.__class__.__name__}: {str(e)[:120]})")
 

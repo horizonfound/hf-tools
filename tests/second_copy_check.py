@@ -1068,10 +1068,13 @@ def the_page(b):
     start_at = page.find("<section class='wrap' id='opts'>")
     section = page[start_at:page.find("</section>", start_at)] if start_at >= 0 else ""
     # (v35: "Anything you'd like to change?" became one line, and Make a second copy opens a box of its own)
-    check("the report has the one line under the shoots: her question and the button",
-          "Want a second backup, for extra security?" in section and ">Make a second copy</button>" in section
-          and "like to change?" not in page and 0 < page.find("class='shoot") < start_at, section[:300])
-    for words in ("Make a <em>second copy</em>", "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it&#x27;s done.",
+    # v41: on a card's report the question and its button are step 2, above the shoots; the box and its notes stay in the section
+    step_at = page.find("id='opt-second'")
+    step = page[step_at:page.find("</button>", step_at)] if step_at >= 0 else ""
+    check("the report has step 2 above the shoots: her question and the button (v41), and its box under the shoots",
+          "No more cards? Make a second backup for extra security." in step and "id='sc-open'>Make a second backup" in step
+          and "like to change?" not in page and 0 < step_at < page.find("class='shoot") < start_at, step[:400])
+    for words in ("Make a <em>second backup</em>", "The same folders and photos, on another drive, checked one by one the same way. Keep your card in until it&#x27;s done.",
                   "Don&#x27;t see your drive? Plug it in and it shows up here.", "Make the second copy", "Cancel", "Keep your card in until this is done."):
         check(f"the box says: {words.replace('&#x27;', chr(39))}", words in section)
     check("Do this after every backup is no longer offered (Nicole, Nov 23: the second drive is asked each time)",
@@ -1153,8 +1156,8 @@ def the_page(b):
         check("a press that asks for 'always' (an older page still open) saves nothing: no second drive in the Studio File",
               not sf.get("drives", {}).get("second"), str(sf.get("drives")))
         code, page = get("/report.html")
-        check("the report now says Two copies, by both drives' names, in place of the question and the button",
-              "\u2713 Two copies: Big Kahuna and LaCie Page" in page and "id='sc-open' hidden" in page and "id='sc-q' hidden" in page)
+        check("the report now says Two copies, by both drives' names, in place of the button (v41: step 2's heading stays)",
+              "\u2713 Two copies: Big Kahuna and LaCie Page" in page and "id='sc-open' hidden" in page and "id='sc-made'>" in page)
         code, body = get("/second-drives")
         me = next(r for r in json.loads(body)["drives"] if r["name"] == "LaCie Page")
         code, body = post("/second-copy", {"drive": me["i"], "name": "LaCie Page", "always": False})
@@ -1184,7 +1187,7 @@ def the_page_in_a_browser(b, work):
         with chrome_drive.Chrome(work=str(work / "chrome"), size=(1280, 900)) as c:
             c.open(base + "/report.html")
             check("the one line is on the page, its box closed and nothing said yet",
-                  c.js("document.getElementById('sc-q').textContent") == "Want a second backup, for extra security?"
+                  c.js("document.getElementById('sc-q').textContent") == "No more cards? Make a second backup for extra security."    # (v41: step 2's words)
                   and c.js("document.getElementById('sc-panel').hidden && !document.getElementById('sc-open').hidden && document.getElementById('sc-say').textContent === ''"),
                   c.js("JSON.stringify([document.getElementById('sc-q').textContent, document.getElementById('sc-panel').hidden, document.getElementById('sc-open').hidden, document.getElementById('sc-say').textContent])"))
             c.js("document.getElementById('sc-open').click(); true")

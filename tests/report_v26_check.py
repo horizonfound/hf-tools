@@ -287,10 +287,15 @@ def check_pages(work):
          p.count("class='open-row' data-shoot='s1'") == 1 and p.count("class='open-row' data-shoot='s2'") == 1
          and p.count("class='open-shoot'") == 2 and str(two_days) not in "".join(re.findall(r"<div class='open-row'.*?</div>", p, re.S)))
     case("the where-box at the bottom is still there", "where-card" in p and "Open photo folder" in p)
-    order = [m.start() for m in (re.search(r"class='name'", p), re.search(r"class='open-row'", p), re.search(r"class='queue'", p))]
-    case("on a shoot: the name box, then Open this folder, then the editing queue", order == sorted(order), order)
-    case("above Add to my editing queue: her line, once per shoot, right before the button",
-         p.count("<span class='q-ask'>" + HERS["look_right"] + "</span><button class='add' type='button'>Add to my editing queue</button>") == 2)
+    # v41: the editing queue and Open the folder moved out of each shoot into step 3, Ready to edit?, under the shoots:
+    # one row per shoot, by the shoot's id, the queue button and then the folder button
+    E3 = first_look.E3
+    step3 = p[p.find("id='edit3'"):]
+    order = [m.start() if m else -1 for m in (re.search(r"class='name'", p), re.search(r"id='edit3'", p), re.search(r"class='queue'", p), re.search(r"class='open-row'", p))]
+    case("the name box on each shoot; then step 3 under the shoots: the editing queue, then Open the folder (v41)", -1 not in order and order == sorted(order) and p.rfind("</article>") < order[1], order)
+    case("step 3 asks once, in her words, with Add to my editing queue once per shoot, each under its shoot's name (v41)",
+         p.count("<b>" + E3["q"] + "</b>") == 1 and E3["p_many"] in step3 and step3.count("<button class='add' type='button'>Add to my editing queue</button>") == 2
+         and p.count("class='add'") == 2 and step3.count("class='e3name'") == 2 and "class='q-ask'" not in p)
     lines = text_of(p, "peeks-line")
     # (her v35: the first look's line and its two buttons are gone; the six picks are simply the shoot's pictures)
     case("RAW shooters: no first-look line any more; the six picks are the shoot's pictures",
@@ -298,8 +303,8 @@ def check_pages(work):
     case("nothing on the page says sneak peek, Lightroom or a note to a client",
          not re.search(r"sneak peek|Lightroom|note to (my|your) client", re.sub(r"<(style|script)[^>]*>.*?</\1>", "", p, flags=re.S), re.I))
     case("Pick again and Show me more are gone (v35)", "class='pk again'" not in p and "class='pk more'" not in p and "peekPicker" not in p)
-    case("under the shoots, once: open the folder to start editing, and where to come back to",
-         text_of(p, "next-step") == [W["start"] + " " + O["come_back"]], text_of(p, "next-step"))
+    case("under the shoots, once: step 3 says to open the folder and start (v41: in place of the next-step line), and what comes after is there for when they are in the queue",
+         text_of(p, "next-step") == [] and p.count("id='edit3'") == 1 and "then open its folder and start." in step3 and p.count(E3["bridge_many"]) >= 1, text_of(p, "next-step"))
     case("the page never says Claude, never offers a reel, and has no em dash in its new lines",
          "Claude" not in p and "into a reel" not in p and "—" not in "".join(text_of(p, "next-step") + lines + text_of(p, "why-folders")))
 
@@ -326,8 +331,8 @@ def check_pages(work):
          text_of(p, "why-folders") == [] and "Each one is already in its own folder" not in p and "<span class='n'>" not in p)
     lines = text_of(p, "peeks-line")
     case("four RAW picks and two JPEG: no first-look line, and nothing about marks", lines == [] and p.count("<div class='pics six'>") == 1, lines)
-    case("one shoot still has its Open this folder, the look-right line and the next step",
-         p.count("class='open-shoot'") == 1 and p.count("class='q-ask'") == 1 and len(text_of(p, "next-step")) == 1)
+    case("one shoot still has its folder button, Add to my editing queue and the next step, all in step 3 (v41)",
+         p.count("class='open-shoot'") == 1 and p.count("class='add'") == 1 and first_look.E3["p"] in p and "class='e3name'" not in p)
 
     four = make_backup(work / "2026-06-24 four picks", [
         {"name": "Minis", "day": "2026-06-24", "n": 10, "ext": "cr3", "peeks": ["cr3"] * 4}])
@@ -342,8 +347,9 @@ def check_pages(work):
     p = page(clips_only)
     case("a card of only video clips: no sneak peeks line, its own words kept (video clips, See all, Open video folder)",
          text_of(p, "peeks-line") == [] and "5 video clips" in p and "See all 5 video clips" in p and "Open video folder" in p and "photos" not in "".join(text_of(p, "next-step")))
-    case("... its shoot still has Open this folder and the look-right line; the next step says only to open the folder",
-         p.count("class='open-shoot'") == 1 and p.count("class='q-ask'") == 1 and text_of(p, "next-step") == [W["start"]], text_of(p, "next-step"))
+    step3 = p[p.find("id='edit3'"):p.find("id='e3-words'")]
+    case("... its shoot still has its folder button and Add to my editing queue in step 3, and step 3 never says photos (v41)",
+         p.count("class='open-shoot'") == 1 and p.count("class='add'") == 1 and "photo" not in step3.lower() and first_look.E3["q"] in step3, step3[:300])
 
     unfiled = make_backup(work / "2026-06-24 unfiled", [
         {"name": "One", "day": "2026-06-24", "n": 6, "ext": "cr3", "filed": False},
@@ -356,8 +362,8 @@ def check_pages(work):
     case("(a shoot is put in the editing queue)", code == 0, said[-300:])
     run("report_page.py", str(two_days))
     p = page(two_days)
-    case("a shoot already in the queue: no 'Does everything look right?' on it; the other shoot keeps the line",
-         p.count("class='q-ask'") == 1 and "In your editing queue, due" in p and p.count("class='add'") == 1)
+    case("a shoot already in the queue: step 3 says so on its row with its day; the other shoot keeps its button, and step 3 still asks (v41)",
+         "In your editing queue, due <b>" in p and p.count("class='add'") == 1 and first_look.E3["q"] in p and "class='e3done'" not in p)
     before = p
     run("report_page.py", str(two_days))
     case("the report built twice is the same page", page(two_days) == before)
@@ -381,7 +387,7 @@ def check_cards(work):
     shoot = page(c1, "shoot-report.html")
     case("the shoot's page says the next step once, for every card", text_of(shoot, "next-step") == [W["start"] + " " + O["come_back"]]
          and ".next-step{" in shoot, text_of(shoot, "next-step"))
-    case("a card's own full report still has the next step", len(text_of(page(c1), "next-step")) == 1)
+    case("a card's own full report still has the next step (v41: step 3)", page(c1).count("id='edit3'") == 1 and first_look.E3["q"] in page(c1))
     return c1, c2
 
 
@@ -468,36 +474,42 @@ def check_browser(c, base, night):
     c.wait_for("document.querySelectorAll('article.shoot').length === 2", 15)
     shown = lambda sel: c.js("(() => { const e = document.querySelector(%s); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; })()" % json.dumps(sel))   # noqa: E731
     case("in the browser: her line about the two folders shows above the shoots", shown(".why-folders") and c.text(".why-folders") == first_look.V35["two_days"].format(n=2), c.text(".why-folders"))
-    case("each shoot shows its Open this folder button, inside that shoot's own block, above its queue line",
-         c.js("Array.from(document.querySelectorAll('article.shoot')).every(a => { const o = a.querySelector('.open-row .open-shoot'), q = a.querySelector('.queue');"
-              " return o && q && o.textContent.trim().startsWith('Open this folder') && (o.compareDocumentPosition(q) & Node.DOCUMENT_POSITION_FOLLOWING) && o.getBoundingClientRect().height > 20; })"))
-    c.click("article.shoot:nth-of-type(2) .open-shoot")
-    c.wait_for("document.querySelector('article.shoot:nth-of-type(2) .open-state').textContent.startsWith('Opened')", 10)
-    said = c.text("article.shoot:nth-of-type(2) .open-state")
-    case("a press on it: what happened is said right under that button, and only there", said == "Opened 2026-06-25 Palm grove in %s." % APP
-         and c.text("article.shoot:nth-of-type(1) .open-state") == "" and c.js("document.getElementById('open-toast').textContent") == "", said)
-    r1, r2 = c.rect("article.shoot:nth-of-type(2) .open-shoot"), c.rect("article.shoot:nth-of-type(2) .open-state")
-    case("... the line sits directly under the button it belongs to", 0 <= r2["y"] - r1["bottom"] < 24, (r1, r2))
-    # the first shoot is in the queue already; the second has the line and the button
-    case("the shoot already in the queue has no look-right line; the other has it right above its button",
-         c.js("!document.querySelector('article.shoot:nth-of-type(1) .q-ask') && (() => { const k = document.querySelector('article.shoot:nth-of-type(2) .q-ask'), b = document.querySelector('article.shoot:nth-of-type(2) .add');"
-              " return k.textContent === %s && k.nextElementSibling === b && k.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1; })()" % json.dumps(HERS["look_right"])))
-    c.click("article.shoot:nth-of-type(2) .add")
-    case("Add to my editing queue still opens the calendar right there", shown("article.shoot:nth-of-type(2) .pick"))
-    c.set_value("article.shoot:nth-of-type(2) .pick input[type=date]", "2027-02-03")
-    c.click("article.shoot:nth-of-type(2) .save")
-    c.wait_for("!!document.querySelector('article.shoot:nth-of-type(2) .queued')", 15)
-    case("Save: the shoot is in the queue, the card says so, and the look-right line is gone with the button",
-         "In your editing queue, due" in c.text("article.shoot:nth-of-type(2) .queued")
-         and c.js("!document.querySelector('article.shoot:nth-of-type(2) .q-ask') && !document.querySelector('article.shoot:nth-of-type(2) .add')"))
+    # v41: the folder button and the editing queue are step 3's now (Ready to edit?, under the shoots), a row per shoot
+    R1, R2 = "#edit3 .e3row[data-shoot='s1'] ", "#edit3 .e3row[data-shoot='s2'] "
+    E3 = first_look.E3
+    case("each shoot has its Open the folder button in its own row of step 3, under the shoots, after its queue line (v41)",
+         c.js("['s1','s2'].every(i => { const a = document.querySelector(\"#edit3 .e3row[data-shoot='\" + i + \"']\"); const o = a && a.querySelector('.open-row .open-shoot'), q = a && a.querySelector('.queue');"
+              " return o && q && o.textContent.trim().startsWith(%s) && (q.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING) && o.getBoundingClientRect().height > 20; })"
+              " && document.getElementById('edit3').getBoundingClientRect().top >= document.querySelector('.shoots article.shoot:last-of-type').getBoundingClientRect().bottom - 1"
+              " && !document.querySelector('article.shoot .open-shoot, article.shoot .queue')" % json.dumps(E3["open_it"])))
+    c.click(R2 + ".open-shoot")
+    c.wait_for("document.querySelector(%s).textContent.startsWith('Opened')" % json.dumps(R2 + ".open-state"), 10)
+    said = c.text(R2 + ".open-state")
+    case("a press on it: what happened is said right by that button, and only there", said == "Opened 2026-06-25 Palm grove in %s." % APP
+         and c.text(R1 + ".open-state") == "" and c.js("document.getElementById('open-toast').textContent") == "", said)
+    r1, r2 = c.rect(R2 + ".open-shoot"), c.rect(R2 + ".open-state")
+    case("... the line sits right beside or directly under the button it belongs to", -6 <= r2["y"] - r1["y"] < r1["h"] + 24, (r1, r2))
+    # the first shoot is in the queue already; the second has its button; step 3 still asks
+    case("the shoot already in the queue says so on its row; the other has Add to my editing queue; step 3 still asks, in her words (v41)",
+         c.js("!document.querySelector(%s) && !!document.querySelector(%s) && !!document.querySelector(%s)" % (json.dumps(R1 + ".add"), json.dumps(R1 + ".queued"), json.dumps(R2 + ".add")))
+         and E3["q"] in c.text("#e3t") and E3["p_many"] in c.text("#e3t"), c.text("#e3t"))
+    c.click(R2 + ".add")
+    case("Add to my editing queue still opens the calendar right there", shown(R2 + ".pick"))
+    c.set_value(R2 + ".pick input[type=date]", "2027-02-03")
+    c.click(R2 + ".save")
+    c.wait_for("!!document.querySelector(%s)" % json.dumps(R2 + ".queued"), 15)
+    c.wait_for("document.getElementById('e3t').innerText.indexOf(%s) >= 0" % json.dumps(E3["done_many"]), 15)
+    case("Save: the shoot is in the queue, its row says so, the button is gone, and step 3's heading says every shoot is in, and what comes next (v41)",
+         "In your editing queue, due" in c.text(R2 + ".queued") and c.js("!document.querySelector(%s)" % json.dumps(R2 + ".add"))
+         and E3["go"] in c.js("document.getElementById('e3t').innerText") and E3["bridge_many"] in c.js("document.getElementById('e3t').innerText"), c.js("document.getElementById('e3t').innerText"))
     q = json.loads((Path(ENV["STUDIO_HOME"]) / "queue.json").read_text(encoding="utf-8"))
     case("... and it really is in the scratch queue with that date", any(x.get("shoot") == "s2" and x.get("due") == "2027-02-03" for x in q["shoots"]))
     # (her v35: the first-look line, Pick again and Show me more are gone from the page; the picks are the shoot's pictures)
     case("no first-look line and no Pick again or Show me more on the page; the six picks are the shoot's pictures",
          c.js("document.querySelectorAll('.peeks-line, .pk.again, .pk.more, .peeks-wrap').length") == 0
          and c.js("document.querySelectorAll('article.shoot:nth-of-type(1) .pics.six .ph').length") == 6)
-    case("the next step is under the shoots and above the details", c.text(".next-step") == W["start"] + " " + O["come_back"]
-         and c.js("(() => { const n = document.querySelector('.next-step').getBoundingClientRect(), s = document.querySelector('.shoots').getBoundingClientRect(), d = document.querySelector('.cards').getBoundingClientRect(); return n.top >= s.bottom - 1 && n.bottom <= d.top + 1; })()"))
+    case("the next step (v41: step 3) is under the shoots and above the details", c.count(".next-step") == 0
+         and c.js("(() => { const n = document.getElementById('edit3').getBoundingClientRect(), s = document.querySelector('.shoots article.shoot:last-of-type').getBoundingClientRect(), d = document.querySelector('.cards').getBoundingClientRect(); return n.top >= s.bottom - 1 && n.bottom <= d.top + 1; })()"))
     case("nothing the page shows says Claude or offers a reel", c.js("!/Claude|into a reel/.test(document.body.innerText)"))
     c.click("a.where")
     c.wait_for("document.getElementById('open-toast').classList.contains('on')", 10)
@@ -505,16 +517,16 @@ def check_browser(c, base, night):
     case("the page asked for nothing outside this computer and threw no error", not c.outside_requests() and not c.page_errors(), (c.outside_requests(), c.page_errors()))
     # the server gone: the button says so in place
     c.js("window.__f = window.fetch; window.fetch = () => Promise.reject(new Error('gone'))")
-    c.click("article.shoot:nth-of-type(1) .open-shoot")
-    c.wait_for("document.querySelector('article.shoot:nth-of-type(1) .open-state').textContent.length > 12", 10)
-    case("the Assistant not answering: the line under the button says so, with 'the Assistant'", c.text("article.shoot:nth-of-type(1) .open-state") == O["not_running"])
+    c.click(R1 + ".open-shoot")
+    c.wait_for("document.querySelector(%s).textContent.length > 12" % json.dumps(R1 + ".open-state"), 10)
+    case("the Assistant not answering: the line by the button says so, with 'the Assistant'", c.text(R1 + ".open-state") == O["not_running"])
     c.js("window.fetch = window.__f")
     for width in (390, 336):
         c.phone(width, 844)
         c.open(base + "/report.html")
         c.wait_for("document.querySelectorAll('article.shoot').length === 2", 15)
         case("a phone (%d wide): no sideways scroll, and Open this folder is big enough to press" % width,
-             no_sideways(c, width) and c.rect("article.shoot:nth-of-type(1) .open-shoot")["h"] >= 36,
+             no_sideways(c, width) and c.rect("#edit3 .e3row[data-shoot='s1'] .open-shoot")["h"] >= 36,
              c.js("[document.documentElement.scrollWidth, window.innerWidth]"))
     c.desktop()
 
@@ -562,10 +574,10 @@ def check_fake_night(c, work, port):
         said = c.text(".state[data-for='s1']")
         case("Rename on the page still reaches the Assistant, and what stopped it is said with 'the Assistant', never Claude",
              "Tell the Assistant and it'll sort it out." in said and "Claude" not in said, said)
-        c.click("article.shoot:nth-of-type(1) .open-shoot")
-        c.wait_for("document.querySelector('article.shoot:nth-of-type(1) .open-state').textContent.startsWith('Opened')", 10)
-        case("Open this folder works on the pretend backup with pictures too", c.text("article.shoot:nth-of-type(1) .open-state") == "Opened 2026-06-24 Beach in %s." % APP,
-             c.text("article.shoot:nth-of-type(1) .open-state"))
+        c.click("#edit3 .e3row[data-shoot='s1'] .open-shoot")      # (v41: the folder button is in step 3)
+        c.wait_for("document.querySelector(\"#edit3 .e3row[data-shoot='s1'] .open-state\").textContent.startsWith('Opened')", 10)
+        case("Open the folder works on the pretend backup with pictures too", c.text("#edit3 .e3row[data-shoot='s1'] .open-state") == "Opened 2026-06-24 Beach in %s." % APP,
+             c.text("#edit3 .e3row[data-shoot='s1'] .open-state"))
     finally:
         srv.stop()
 

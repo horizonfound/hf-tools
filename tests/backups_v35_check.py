@@ -320,8 +320,9 @@ def whole_checks(work, port, chrome=False):
         check("... the job says its shoots by name, and that the next card would be card 2", v.get("shoots") == 3 and len(v.get("names") or []) == 3 and v.get("next_card") == 2
               and nw.no_path(w, v), str(v)[:500])
         page = w.http("GET", "/home")[1].decode("utf-8", "replace")
+        # (v41: the button has an arrow)
         check("the home page's card, drawn by the server: Done, with See the report as its link and no \"Name them\"",
-              "data-bk='report'>See the report</button>" in page and "Name them" not in page and "Name it" not in page and "name-shoots" not in page, page[-0:200])
+              ("data-bk='report'>See the report</button>" in page or "data-bk='report'>See the report \u2192</button>" in page) and "Name them" not in page and "Name it" not in page and "name-shoots" not in page, page[-0:200])
         rec1 = Path(w.record()["records"])
         code, raw = w.http("GET", "/name-shoots.html?backup=" + rec1.name.replace(" ", "%20"))
         check("the Name your shoots page still answers at its own address (an old link works)", code == 200 and b"Name your" in raw)

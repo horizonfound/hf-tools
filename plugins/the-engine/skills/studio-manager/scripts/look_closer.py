@@ -314,9 +314,11 @@ def twin_lines(pairs):
 
 # ---------- the proof ----------
 
-def design_strip(kit, kind, state, scale=None):
+def design_strip(kit, kind, state, scale=None, missed=None):
     """v41: a designer state's slides drawn side by side, as people swipe them: (the canvas, one slide's width and
-    height, how many slides). What proof() and the ideas cards both draw from."""
+    height, how many slides). What proof() and the ideas cards both draw from.
+    ours (v41 fix) missed: a list that is given every photo number this could not draw (not on the sheet, or its
+    file can't be read right now), so a caller that keeps the drawing can tell a whole one from one with holes."""
     import design
     K = design.KINDS[design.STORIES if kind == "stories" else design.CAROUSEL]
     SW, SH = K["w"], K["h"]
@@ -333,6 +335,8 @@ def design_strip(kit, kind, state, scale=None):
         for b in state["blocks"]:
             if b.get("type") == "text" or b.get("n") is None or b.get("logo"):
                 continue
+            if missed is not None:
+                missed.append(b["n"])            # taken off again below, once it is really drawn
             if b["n"] not in paths:
                 continue
             p, row = paths[b["n"]]
@@ -370,6 +374,8 @@ def design_strip(kit, kind, state, scale=None):
             skip = x0 - fx
             crop = [r[(cx + skip) * 3:(cx + cw) * 3] for r in rws[cy:cy + ch]]
             strip.paste(x0, fy, cw - skip, len(crop), crop)
+            if missed is not None:
+                missed.pop()
             bd = b.get("border") if isinstance(b.get("border"), dict) else None
             if bd and (bd.get("w") or 0) > 0 and isinstance(bd.get("color"), str) and len(bd["color"]) == 7:
                 col = tuple(int(bd["color"][i:i + 2], 16) for i in (1, 3, 5))
@@ -388,7 +394,13 @@ def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
     """v41 (Nicole, Dec 14: the card showed the design wrong): each slide of a design as its own small JPEG, drawn
     exactly as proof() draws it, for an idea's card. Returns the files, in slide order. Only our own drawings are
     written or replaced (out_dir/<stem>-<n>.jpg), never a photo."""
-    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale)
+    # ours (v41 fix): a photo that couldn't be read right now (its drive unplugged, an export still being written) was
+    # simply left out, and the slides were kept with empty frames as the idea's card for good, also once the photo was
+    # back. Nothing is kept unless every photo was drawn: the card shows the photos in order and this is tried again.
+    missed = []
+    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale, missed)
+    if missed:
+        raise OSError("photo %s couldn't be drawn" % missed[0])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     files = []

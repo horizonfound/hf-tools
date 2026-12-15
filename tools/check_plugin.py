@@ -149,6 +149,46 @@ def main():
         for name, target in sorted(wanted):
             if not target.is_file():
                 stops.append(f"{rel(src)}: names {name}, which is not in the plugin")
+    # the hooks (Dec 15): hooks/hooks.json is what stops the chat from typing pkill and its like. It must be JSON in the
+    # shape Claude Code reads (a top-level "hooks" key holding the event map; a file with only the event map does not
+    # load), and every file of the plugin it names must be there, so the upload file always carries them.
+    hooks_file = PLUGIN / "hooks" / "hooks.json"
+    if (PLUGIN / "hooks").is_dir() and not hooks_file.is_file():
+        stops.append("hooks/ has no hooks.json; Claude Code reads the hooks from hooks/hooks.json")
+    if hooks_file.is_file():
+        try:
+            hd = json.loads(hooks_file.read_text(encoding="utf-8"))
+            events = hd.get("hooks") if isinstance(hd, dict) else None
+            if not isinstance(events, dict) or not events:
+                stops.append('hooks/hooks.json: no top-level "hooks" key holding the events; Claude Code does not load the file without it')
+                events = {}
+            for event, groups in events.items():
+                if not isinstance(groups, list):
+                    stops.append(f"hooks/hooks.json: {event} must be a list")
+                    continue
+                for g in groups:
+                    handlers = g.get("hooks") if isinstance(g, dict) else None
+                    if not isinstance(handlers, list) or not handlers:
+                        stops.append(f'hooks/hooks.json: a {event} entry has no "hooks" list')
+                        continue
+                    for h in handlers:
+                        if not isinstance(h, dict) or h.get("type") != "command" or not isinstance(h.get("command"), str) or not h.get("command"):
+                            stops.append(f'hooks/hooks.json: a {event} hook is not {{"type": "command", "command": "..."}}')
+                            continue
+                        if "args" in h and not (isinstance(h["args"], list) and all(isinstance(a, str) for a in h["args"])):
+                            stops.append(f'hooks/hooks.json: "args" of a {event} hook must be a list of words')
+                        if h.get("onFailure") == "block":
+                            stops.append(f'hooks/hooks.json: a {event} hook sets "onFailure": "block"; a hook of ours that cannot start must never stop every command')
+                        words = [h["command"]] + [a for a in h.get("args") or [] if isinstance(a, str)]
+                        for w in words:
+                            for m in re.finditer(r'\$\{CLAUDE_PLUGIN_ROOT\}"?/([A-Za-z0-9_./-]+)', w):
+                                if not (PLUGIN / m.group(1)).is_file():
+                                    stops.append(f"hooks/hooks.json: names {m.group(1)}, which is not in the plugin")
+        except ValueError as e:
+            stops.append(f"hooks/hooks.json is not valid JSON: {e}")
+        for ps in sorted((PLUGIN / "hooks").glob("*.ps1")):
+            if any(b > 126 for b in ps.read_bytes()):
+                stops.append(f"{rel(ps)}: a letter outside plain ASCII; the PowerShell every PC has misreads such a file")
     # files
     total = count = 0
     for p in sorted(PLUGIN.rglob("*")):

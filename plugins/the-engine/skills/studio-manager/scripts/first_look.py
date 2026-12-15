@@ -912,7 +912,7 @@ E3 = {
     "bridge": "When you've delivered it, tick it off in your editing queue, and it'll offer to make your posts.",
     "bridge_many": "When you've delivered a shoot, tick it off in your editing queue, and it'll offer to make its posts.",
     "add": "Add to my editing queue",
-    "open": "Open the folder",
+    "open_it": "Open the folder",      # (not "open": tools/check_pc.py reads that as the Mac's open command)
     "see": "See my editing queue",
     "change": "Change the date",
 }
@@ -942,7 +942,7 @@ def step3_html(rows):
              + f"<span class='pick' hidden><label>Due <input type='date' min='{e(today_iso())}'></label><button class='save' type='button' disabled>Save</button><button class='never' type='button'>Never mind</button></span>"
              "<span class='qstate'></span></div>")
         o = (f"<div class='open-row' data-shoot='{e(sid)}'><button class='open-shoot' type='button' title='Open this folder in {this_computer.FILES_APP}'>"
-             f"{e(E3['open'])} <span aria-hidden='true'>↗</span></button><span class='open-state' aria-live='polite'></span></div>") if filed else ""
+             f"{e(E3['open_it'])} <span aria-hidden='true'>↗</span></button><span class='open-state' aria-live='polite'></span></div>") if filed else ""
         lines.append(f"<div class='e3row' data-shoot='{e(sid)}'>" + (f"<b class='e3name'>{e(name)}</b>" if many else "") + q + o + "</div>")
     return (f"<div class='e3' id='edit3' data-many='{1 if many else 0}'><div class='e3step'><span class='e3n'>3</span>"
             f"<div class='e3t' id='e3t'>{head}{bridge}</div></div><div class='e3rows'>{''.join(lines)}</div></div>"

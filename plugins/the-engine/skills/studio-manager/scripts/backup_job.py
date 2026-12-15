@@ -738,6 +738,26 @@ class Job:
             moved = True
         return moved
 
+    def day_folder_would_take(self, typed, date, today):
+        """ours (v41 fix): would the folder the photos land in while they copy ("2026-12-14 Aurora") carry the very
+        name the shoot's own folder gets at the end? It does when folders are named year first ("2026-12-14 Aurora")
+        and the photos were taken today. The sort then found that name taken, by the backup's own day folder, and
+        filed the shoot as "2026-12-14 Shoot 1": the name they typed was lost. True: the day folder keeps the
+        weekday's name, as it had before v41, and the shoot gets its name."""
+        try:
+            import night
+            import studio_file
+            from sort import safe_folder
+            naming = studio_file.load().get("naming") or {}
+            if not naming.get("folder_pattern"):
+                return False
+            base = this_computer.safe_name(typed, limit=80, fallback="")
+            shoot = safe_folder(studio_file.render(naming, typed, today))
+            return night.same_name(shoot) in {night.same_name(f"{date} {base}"), night.same_name(safe_folder(f"{date} {base}"))}
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (then the typed name is used, as v41 has it)
+            self.log(f"could not compare the day folder's name with the shoot's: {e}")
+            return False
+
     def finished_facts(self):
         """What a finished backup's own records say (facts_of)."""
         return facts_of(self.p)
@@ -832,7 +852,7 @@ class Job:
         # "monday card". It still becomes the shoot's own folder at the end ("Aurora_12-09-26": the date is the
         # shoot's, read from the photos). A name already taken today gets the next free one ("Aurora 2").
         typed = " ".join(str(self.p.get("shoot_name") or "").split())
-        if typed and this_computer.safe_name(typed, limit=80, fallback=""):
+        if typed and this_computer.safe_name(typed, limit=80, fallback="") and not self.day_folder_would_take(typed, date, today):
             base = this_computer.safe_name(typed, limit=80, fallback="")
         session = name = None
         res = self.p.get("resume")

@@ -2066,6 +2066,13 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
     photos_gone = sorted({k for x in shots for k in x["ns"] if k not in on_sheet})
     out = {k: rec.get(k) for k in PAGE_REC if k in rec}
     out["me_look"] = box_look()                            # v41: the corner box, the same for every talking reel
+    # ours (v41 fix): a reel whose corner photos were placed before the corner box was framed on the face has never
+    # had its face looked for (only a save of the photos, a place or a make looks). The page then drew the box from
+    # the plain middle while Make it in CapCut, which looks first, framed it on the face: the preview and the
+    # project disagreed, and went on disagreeing (the 3-second look sends no whole state while nothing changes).
+    # So a whole state looks once, as a save does: once per video, never waited for behind another video job.
+    if has_circle(shots) and isinstance(rec.get("video"), str) and face_known(kit, rec["video"], rec.get("video_key")) is None:
+        look_for_face(kit, rec["video"], patient=False)    # never raises
     # her page shows Open CapCut in the bar once this reel was made (REC.made.length, v27): ours sends only whether
     # it was, never the project names (the route names the one to click)
     out["made"] = any(isinstance(m, dict) and isinstance(m.get("project"), str) and m["project"] for m in _lst(rec, "made"))
@@ -2396,6 +2403,8 @@ def _stored(rec, k):
 # where that stands: "asked" (Edit my video was pressed; the page shows the line), "cut" and "place" (the Assistant
 # started: the page shows it working), "done" (the edit is shown). A reel with none is shown as it always was.
 FULL_EDIT = ("asked", "cut", "place", "done")
+NO_VIDEO_TO_EDIT = ("this talking reel has no video yet, so there is nothing to edit (on the page: Edit my video). "
+                    "Nothing was changed.")
 
 
 def set_full_edit(kit, state, reel=None):
@@ -2404,6 +2413,11 @@ def set_full_edit(kit, state, reel=None):
         raise Stop("the step is one of: " + ", ".join(FULL_EDIT))
 
     def fn(rec):
+        # ours (v41 fix): a reel with no video chosen has nothing to edit. Before, `editing --step cut` on one (a
+        # wrong shoot or reel named) wrote a record that said "being edited": its page showed "Editing your video…"
+        # for good, with Edit my video switched off, and nothing on the page could undo it.
+        if state != "asked" and not (isinstance(rec.get("video"), str) and rec["video"]):
+            raise Stop(NO_VIDEO_TO_EDIT)
         if isinstance(rec.get("full_edit"), dict) and rec["full_edit"].get("state") == state:
             return False
         rec["full_edit"] = {"state": state, "t": round(time.time())}

@@ -531,6 +531,22 @@ def add_paths(tray, paths, base=None):
     return " ".join(notes)
 
 
+def _already_in(tray, paths):
+    """ours (v41 fix): how many of these chosen files the tray holds already. v41's line "Those were already in." was
+    said whenever a choice brought nothing new, also when nothing of it was in the box at all (a file left out as not
+    a finished photo, or one of the Assistant's own). The page says that line only when this is more than 0. A
+    number, never a path."""
+    have = {it.get("src") for it in tray["items"] if it.get("from") == "picked"}
+    n = 0
+    for p in paths:
+        try:
+            if str(Path(p).expanduser().resolve()) in have:
+                n += 1
+        except (OSError, RuntimeError):
+            pass
+    return n
+
+
 def folder_files(folder):
     """Every finished photo and video under a folder they chose (posts.walk: hidden files, catalogs and libraries
     skipped), and the names of what is left where it is."""
@@ -1793,7 +1809,9 @@ def handle_post(handler, path, query):
                 if tray is None:
                     return _send(handler, {"ok": False, "gone": True, "words": OUR_WORDS["gone"]})
                 before = len(tray["items"])
+                already = None
                 if what == "photos":
+                    already = _already_in(tray, got)        # ours (v41 fix): see _already_in
                     note = add_paths(tray, got)
                     if len(tray["items"]) == before and not note:
                         note = ""
@@ -1816,6 +1834,7 @@ def handle_post(handler, path, query):
                     use, left = folder_files(folder)
                     if not use:
                         return _send(handler, {"ok": False, "words": OUR_WORDS["none_in_folder"]})
+                    already = _already_in(tray, [folder / r for r in use])      # ours (v41 fix)
                     note = add_paths(tray, [folder / r for r in use], base=folder)
                     if left:
                         # what the folder holds that is not a finished photo or a video is NAMED, and left where it is
@@ -1825,7 +1844,7 @@ def handle_post(handler, path, query):
                                 + (" " + note if note else ""))
                     tray["suggest"] = suggest_name(folder.name) or tray.get("suggest") or ""
                 tray_save(tray)
-                return _send(handler, tray_for_page(tray, note))
+                return _send(handler, dict(tray_for_page(tray, note), already=already))
 
         if path == "/box-library":
             # Choose from your library (v36 section 13): ids only; the files are found by library_page, never a path

@@ -24,6 +24,7 @@ When they ask what something on the reel page does or says (the song step, Remov
 5. **Whole sheets, not photo by photo.** The closer sheets (Step 2) are how you see the shoot, once per shoot; the strip is how you check the order. Open a single photo larger only to settle a close call, and never more than a handful.
 6. **Nothing posts, nothing sends.**
 7. **A clip is never left out; a photo only when the song is too short:** then the last photos in their order wait until the rest fit, and the page says so ("I left out your last 2 photos").
+8. **Never touch another program.** Never stop, quit, restart, update or change any program on the photographer's computer: their browser, Lightroom, Photoshop, Camera Raw, CapCut, Canva, the Claude app, anything. Never use `pkill`, `killall`, `taskkill`, or `kill` on a process found by searching for a name. Never move, edit or delete another program's files or settings (no lock files, no profile folders). To stop something the Assistant started, use the Assistant's own command for it, or the exact process number it started. If something looks stuck or frozen, say so in one plain line and let the photographer quit and reopen it themselves. (Opening a program with the Assistant's own command is fine, and so is what its scripts make for one: a new CapCut project, a calendar reminder.)
 
 ## A talking reel is its own thing
 

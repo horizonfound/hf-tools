@@ -804,7 +804,15 @@ def record_part():
     faces_file.write_text(json.dumps(d), encoding="utf-8")
     check("a face kept for the video as it WAS (another key: exported again) is not used", TR.face_known(KIT, "talk.mp4", key) is None)
     faces_file.write_text("{ this is not json", encoding="utf-8")
-    check("a faces file nobody can read is no face, never an error: the sensible middle", TR.state_for_page(KIT)["circle"] == eng.circle_crop(None, 1080, 1920))
+    # v41: a whole state now looks for the face itself when none is known for the video (ours: a corner photo placed
+    # before the box was framed on the face had never been looked for). So an unreadable faces file is still "no face
+    # known", never an error, and the state then looks once and keeps a file that can be read again.
+    unread = TR.face_known(KIT, "talk.mp4", key)
+    st_ = TR.state_for_page(KIT)
+    again = TR.face_known(KIT, "talk.mp4", key)
+    check("a faces file nobody can read is no face, never an error; the state then looks once more and the faces file can be read again (v41)",
+          unread is None and st_.get("ok") is True and isinstance(again, dict) and st_["circle"] == eng.circle_crop(again["face"], again["w"], again["h"])
+          and isinstance(json.loads(faces_file.read_text(encoding="utf-8")), dict), (unread, st_.get("circle"), again))
     faces_file.unlink()
     # the review of Nov 30: while another video job has this computer's video turn, the look can't be made. A save
     # the page is waiting on waits for the turn ONCE (FACE_WAIT), then not again for FACE_AGAIN; it used to wait on
@@ -1009,19 +1017,25 @@ def maker_part(TR, key):
     r = subprocess.run([sys.executable, str(REEL / "talking_make.py"), "make", "--kit", str(KIT), "--store", str(store), "--ignore-open", "--status", str(status)],
                        capture_output=True, text=True, encoding="utf-8", env=ENV)
     st = json.loads(status.read_text(encoding="utf-8")) if status.is_file() else {}
-    check("made with no Circle in that CapCut: ONE line, her made line and then, honestly, that the circle came in as a small square and how to make it a circle there",
-          r.returncode == 0 and r.stdout.strip().endswith(talking_make.CIRCLE_SQUARE) and r.stdout.strip().startswith('Made "Assistant ohotos talking reel" in CapCut.')
-          and len(r.stdout.strip().splitlines()) == 1 and st.get("circle") == "square" and st.get("ok") is True, r.stdout + r.stderr)
+    # v41: an older "you in a circle" stretch is drawn and made as their ONE corner box, so the line that owns up is
+    # the box's (BOX_PLAIN: the whole small copy, not framed), no longer the circle's
+    check("made with no mask in that CapCut: ONE line, her made line and then, honestly, that the corner box came in as a small copy of the whole video and how to frame it there (v41)",
+          r.returncode == 0 and r.stdout.strip().endswith(talking_make.BOX_PLAIN) and talking_make.CIRCLE_SQUARE not in r.stdout
+          and r.stdout.strip().startswith('Made "Assistant ohotos talking reel" in CapCut.')
+          and len(r.stdout.strip().splitlines()) == 1 and st.get("ok") is True, r.stdout + r.stderr)
     cache = TMP / "CapCut2" / "User Data" / "Cache" / "effect" / "9" / "abc"
     cache.mkdir(parents=True)
     mask_ini(store, {"Circle": {"effectID": "9", "name": "Circle", "path": str(cache), "resourceID": "7374021188315517456"}})
+    TR._write_box({"shape": "circ", "zoom": 1, "dx": 0, "dy": 0})      # v41: the circle is a SHAPE of their corner box now
     r = subprocess.run([sys.executable, str(REEL / "talking_make.py"), "make", "--kit", str(KIT), "--store", str(store), "--ignore-open", "--status", str(status)],
                        capture_output=True, text=True, encoding="utf-8", env=ENV)
     st = json.loads(status.read_text(encoding="utf-8"))
     draft = json.loads((store / st["project"] / capcut.draft_file_name()).read_text(encoding="utf-8")) if st.get("project") else {}
     check("made with CapCut's Circle there: her made line alone, a NEW project (talking reel 2), and the mask is in it",
-          r.returncode == 0 and talking_make.CIRCLE_SQUARE not in r.stdout and st.get("circle") == "mask" and st["project"] == "Assistant ohotos talking reel 2"
-          and len(draft.get("materials", {}).get("common_mask", [])) >= 1, r.stdout + r.stderr)
+          r.returncode == 0 and talking_make.CIRCLE_SQUARE not in r.stdout and talking_make.BOX_PLAIN not in r.stdout and st["project"] == "Assistant ohotos talking reel 2"
+          and len(draft.get("materials", {}).get("common_mask", [])) >= 1
+          and all(m.get("resource_id") == "7374021188315517456" for m in draft["materials"]["common_mask"]), r.stdout + r.stderr)
+    TR._write_box(None)                                                # as the scene had it
     check("no path of CapCut's or of theirs was printed", str(TMP) not in r.stdout)
 
 

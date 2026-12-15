@@ -542,12 +542,18 @@ try:
                               and speed_item(t)["speed"] == speed_item(s)["speed"] for s, t in zip(C, twins)), len(C))
     check("...muted, never zoomed", all(s["volume"] == 0.0 and not s["common_keyframes"] for s in C))
     first = [s for s in C if s["target_timerange"]["start"] == pip["target_timerange"]["start"]]
-    check("...where it starts when they haven't moved themselves: 0.36 at (-0.547407, -0.5775)",
-          len(first) == 1 and first[0]["clip"]["scale"] == {"x": 0.36, "y": 0.36} and first[0]["clip"]["transform"] == {"x": -0.547407, "y": -0.5775}, first and first[0]["clip"])
+    # v41 (the corner box, framed on them): every corner copy sits where THEIR one box is, 30% wide, bottom left above
+    # the caption area (talking.me_box_default). This pretend CapCut names no Rectangle mask, so the copy is the
+    # whole small video there (tests/v41_talking_check.py holds the masked, framed one).
+    BOXME = TR._engine().me_box_default("sq")
+    BOXAT = capcut.canvas_xy(BOXME["x"] * 1080, BOXME["y"] * 1920)
+    check("...where it starts when they haven't moved their box (v41): 0.3 at the box's own place, bottom left above the caption area",
+          len(first) == 1 and first[0]["clip"]["scale"] == {"x": 0.3, "y": 0.3} and first[0]["clip"]["transform"] == BOXAT == {"x": -0.6, "y": -0.3612}, first and first[0]["clip"])
     onvid = [s for s in C if v1["target_timerange"]["start"] <= s["target_timerange"]["start"]]
-    # theirs: (0.7, 0.2), a quarter wide -> x (756 - 540) / 540 = 0.4; y (960 - 384) / 960 = 0.6
-    check("a video stretch in \"you in the corner\" gets its corner copies too, where they put themselves: 0.25 at (0.4, 0.6)",
-          len(onvid) == 2 and all(s["clip"]["scale"] == {"x": 0.25, "y": 0.25} and s["clip"]["transform"] == {"x": 0.4, "y": 0.6} for s in onvid),
+    # v41: ONE box for every corner photo of every talking reel; the place this stretch carried ((0.7, 0.2), a quarter
+    # wide) is no longer used for it
+    check("a video stretch in \"you in the corner\" gets its corner copies too, in the same one box as every corner photo (v41), not where the stretch itself said",
+          len(onvid) == 2 and all(s["clip"]["scale"] == {"x": 0.3, "y": 0.3} and s["clip"]["transform"] == BOXAT for s in onvid),
           [s["clip"] for s in onvid])
     check("...one of them on the sped-up piece, at its speed", sorted(s["speed"] for s in onvid) == [1.0, 1.5])
     mine = [s for s, p in zip(main["segments"], pcs) if 8 <= p["words"][0] <= 9 or 20 <= p["words"][0] <= 25]
@@ -660,7 +666,7 @@ try:
     TR.change(KIT, lambda rec: rec.update(cap_size=None))      # as the scene had it
     NAME = f"{SHORT} talking reel"
     check("a make prints ONE line, hers: Made \"<short> talking reel\" in CapCut. Open CapCut and it's at the top of your projects.",
-          r.returncode == 0 and r.stdout.splitlines() == [f"Made \"{NAME}\" in CapCut. Open CapCut and it's at the top of your projects."] and not r.stderr.strip(),
+          r.returncode == 0 and r.stdout.splitlines() == [f"Made \"{NAME}\" in CapCut. Open CapCut and it's at the top of your projects. " + TM.BOX_PLAIN] and not r.stderr.strip(),   # v41: this scene has a corner photo and its pretend CapCut names no mask, so the line says so
           (r.returncode, r.stdout, r.stderr[-400:]))
     check("...no path in what it prints", "/" not in r.stdout.replace("</", "") and "\\" not in r.stdout and str(TMP) not in r.stdout)
     check("...a new project by that name in CapCut's folder, with nothing half-made left beside it",
@@ -689,7 +695,7 @@ try:
     first_bytes = (STORE / NAME / files[1]).read_bytes()
     r = maker("--kit", str(KIT), "--store", str(STORE), "--ignore-open")
     check("a second make is \"<short> talking reel 2\": a new project, the first one untouched",
-          r.returncode == 0 and r.stdout.splitlines() == [f"Made \"{NAME} 2\" in CapCut. Open CapCut and it's at the top of your projects."]
+          r.returncode == 0 and r.stdout.splitlines() == [f"Made \"{NAME} 2\" in CapCut. Open CapCut and it's at the top of your projects. " + TM.BOX_PLAIN]
           and projects().count(NAME) == 1 and f"{NAME} 2" in projects() and (STORE / NAME / files[1]).read_bytes() == first_bytes, (r.stdout, projects()))
     check("...and the record now holds both", [x["project"] for x in TR.load(KIT)["made"]] == [NAME, f"{NAME} 2"])
 
@@ -717,8 +723,8 @@ try:
     check("...no piece shows the video past its end (3 s)", all(end(s["source_timerange"]) <= 3 * US for s in dw["tracks"][0]["segments"]),
           max(end(s["source_timerange"]) for s in dw["tracks"][0]["segments"]))
     wcopies = dw["tracks"][2]["segments"]
-    check("...its corner copy is 0.36, as hers: the whole video, small (389 px across), never wider than the frame; captions off wrote no caption layer",
-          [t["type"] for t in dw["tracks"]] == ["video", "video", "video"] and bool(wcopies) and all(s["clip"]["scale"] == {"x": 0.36, "y": 0.36} for s in wcopies)
+    check("...its corner copy is 0.3 (v41: their box's width; no mask in this pretend CapCut, so the whole video, small), never wider than the frame; captions off wrote no caption layer",
+          [t["type"] for t in dw["tracks"]] == ["video", "video", "video"] and bool(wcopies) and all(s["clip"]["scale"] == {"x": 0.3, "y": 0.3} for s in wcopies)
           and all(320 * capcut.fit_scale(320, 180) * s["clip"]["scale"]["x"] <= capcut.CANVAS[0] for s in wcopies),
           [s["clip"]["scale"] for s in wcopies])
 
@@ -754,8 +760,9 @@ try:
         c4 = d4["tracks"][2]["segments"][0]["clip"]
         p4 = [s for s in d4["tracks"][1]["segments"] if s["clip"]["scale"]["x"] != capcut.cover_scale(40, 60)]
         t4 = d4["tracks"][-1]["segments"][0]["clip"]
-        check("a record changed by hand (a corner box at 1e308, 0 wide; captions -3 big): every number is held to the page's own limits",
-              r.returncode == 0 and c4["scale"] == {"x": 0.08, "y": 0.08} and c4["transform"] == capcut.canvas_xy(1.5 * 1080, -0.5 * 1920)
+        check("a record changed by hand (a corner box at 1e308, 0 wide; captions -3 big): every number is held to the page's own limits "
+              "(v41: the stretch's own corner place is not used at all; the copy sits in their one box)",
+              r.returncode == 0 and c4["scale"] == {"x": 0.3, "y": 0.3} and c4["transform"] == BOXAT
               and t4["scale"] == {"x": 0.4, "y": 0.4} and t4["transform"] == {"x": 0.96, "y": 0.0}, (c4, t4))
         check("...a box with a place that is no number at all (Infinity) goes back to where the photo sits by itself (Center: 0.704 at y 0.12)",
               len(p4) == 1 and p4[0]["clip"]["transform"] == {"x": 0.0, "y": 0.12} and p4[0]["clip"]["scale"]["x"] == 0.704, [s["clip"] for s in p4])
@@ -936,7 +943,7 @@ try:
     j = wait_make(KIT)
     n_now = len(TR.load(KIT)["made"])
     check("the job ends done, with the maker's one line for her result box and the project's name",
-          j["state"] == "done" and j["words"] == [f"Made \"{j['project']}\" in CapCut. Open CapCut and it's at the top of your projects."]
+          j["state"] == "done" and j["words"] == [f"Made \"{j['project']}\" in CapCut. Open CapCut and it's at the top of your projects. " + TM.BOX_PLAIN]
           and j["project"].startswith(NAME) and j["project"] in projects() and j["problem"] is None, j)
     check("...it wrote into the pretend CapCut folder, and the record noted it", n_now in (3, 4) and TR.load(KIT)["made"][-1]["project"] == j["project"], n_now)
     check("...nothing the page is handed holds a path or a process number", str(TMP) not in json.dumps(j) and "pid" not in j and "/" not in "".join(j["words"]))

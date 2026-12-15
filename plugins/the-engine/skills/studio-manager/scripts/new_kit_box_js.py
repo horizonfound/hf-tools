@@ -430,8 +430,10 @@ async function choose(what){
     // v41: what came in is said, outlined for a moment, and scrolled to (new ones are at the end of the strip)
     const had = new Set(S.items.map(i => i.id).filter(Boolean)); merge(d);
     const fresh = S.items.filter(i => i.id && !had.has(i.id)); S.items.forEach(i => { i.fresh = fresh.includes(i); });
-    const n = fresh.length, said = n === 0 ? W.added_none : n === 1 ? W.added_one : W.added_n;
-    $('nkbNote').textContent = [had.size ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
+    // ours (v41 fix): "Those were already in." only when the server says some were (d.already); a choice that brought nothing
+    // because it was left out says only why (d.note), never that it was in
+    const n = fresh.length, said = n === 0 ? (d.already === 0 ? '' : W.added_none) : n === 1 ? W.added_one : W.added_n;
+    $('nkbNote').textContent = [had.size && said ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
     draw();
     if (n && had.size) { const th = $('nkbThumbs'); try { th.scrollTo({top: th.scrollHeight, behavior: 'smooth'}); } catch (e) { th.scrollTop = th.scrollHeight; } }
     setTimeout(() => { S.items.forEach(i => { i.fresh = false; }); document.querySelectorAll('#nkbThumbs .nkb-new').forEach(t => t.classList.remove('nkb-new')); }, 2500);

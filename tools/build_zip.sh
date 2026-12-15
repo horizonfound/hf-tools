@@ -14,6 +14,12 @@ git archive --format=zip -o "$OUT" HEAD:plugins/the-engine || exit 1
 # check the file itself, unpacked, the same way
 TMP="$(mktemp -d)"
 unzip -q "$OUT" -d "$TMP" && python3 tools/check_plugin.py "$TMP" >/dev/null || { echo "Not built: the zip itself fails the check."; rm -rf "$TMP" "$OUT"; exit 1; }
+# the hooks folder (what stops the chat from typing pkill and its like) must be inside the file too
+if [ -f plugins/the-engine/hooks/hooks.json ]; then
+  for f in hooks/hooks.json hooks/never-touch.sh hooks/never-touch.ps1 hooks/never_touch.py; do
+    [ -f "$TMP/$f" ] || { echo "Not built: the zip is missing $f."; rm -rf "$TMP" "$OUT"; exit 1; }
+  done
+fi
 rm -rf "$TMP"
 echo "Built $OUT from $(git log -1 --format='%h, %cd' --date=format:'%b %e %H:%M')"
 ls -la "$OUT"

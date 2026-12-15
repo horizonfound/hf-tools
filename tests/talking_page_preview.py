@@ -189,6 +189,27 @@ def run_page(t, c, s):
         c.drag((x0, y0), (x0 + dx, y0 + dy), steps=steps, release=release, check=False)
         return b
 
+    # v41: "you in the corner" is ONE box for every corner photo of every talking reel, drawn by clipping the talking
+    # video; its place and size are kept with their look (beside the settings), never in a stretch or the reel's record
+    CBOX = ("window.__cbox = function(){ var v = document.getElementById('vid'), s = document.getElementById('screen').getBoundingClientRect(), r = v.getBoundingClientRect(),"
+            " n = '([-+0-9.e]+)px', m = (function(cp){ if (cp.indexOf('inset(') !== 0) return null; var a = cp.slice(6).split(' round ')[0].split(')')[0].trim().split(' ').map(parseFloat), T = a[0], R = a.length > 1 ? a[1] : T, B = a.length > 2 ? a[2] : T, L = a.length > 3 ? a[3] : R; return [0, T, R, B, L]; })(v.style.clipPath || v.style.webkitClipPath || '');"
+            " if (!m) return null; var l = r.left + +m[4], t = r.top + +m[1], w = r.width - +m[4] - +m[2], h = r.height - +m[1] - +m[3];"
+            " return {l: (l - s.left) / s.width, t: (t - s.top) / s.height, w: w / s.width, h: h / s.height,"
+            "         cx: (l + w / 2 - s.left) / s.width, cy: (t + h / 2 - s.top) / s.height, sq: s.width / s.height, shown: true}; }; 1")
+
+    def cbox():
+        c.js(CBOX)
+        c.wait_for("window.__cbox() !== null", 10, tell="JSON.stringify([window.Talk.SH, document.getElementById('vid').currentTime, document.getElementById('vid').style.clipPath,"
+                                              " document.getElementById('screen').className, window.Talk.previewHeld(), document.getElementById('toast').textContent])")
+        return c.js("window.__cbox()")
+
+    def box_me():
+        return c.js("(window.Talk.REC.me_look || {}).me || null")
+
+    def box_saved(before):
+        c.wait_for("JSON.stringify((window.Talk.REC.me_look || {}).me || null) !== %s && window.Talk.previewHeld() === null"
+                   % json.dumps(json.dumps(before, separators=(",", ":"))), 10, tell="JSON.stringify(window.Talk.REC.me_look)")
+
     def tiny_press(start):
         r = c.rect(start)
         c.mouse_move(r["cx"], r["cy"])
@@ -375,10 +396,12 @@ def run_page(t, c, s):
          box_is(rel("#phFront"), 1 - 0.046 - 0.352, 0.073, 0.352, wide) and near(k["cx"], 1 - 0.046) and near(k["cy"], 0.073 + wide), (rel("#phFront"), k))
     save_js({"shots": [stretch(spot="pip")], "zooms": [{"a": 1, "b": 3, "kind": "punch"}]})
     at(mid)
-    me = capcut.ME_DEFAULT
-    v, k, pic = rel("#vid"), rel("#meKnob"), c.js("window.__pic()")
-    case("Full screen, you in the corner: the photo fills the screen and they are a box 36% of the screen wide and 36% tall, 50 px from the left and 60 px from the bottom of a 1080x1920 frame, with its own handle",
-         pic["pip"] and box_is(rel("#phFront"), 0, 0, 1, 1) and box_is(v, 50 / 1080, 1 - 60 / 1920 - 0.36, 0.36, 0.36) and near(k["cx"], me["x"] + 0.18) and near(k["cy"], me["y"] + 0.18)
+    me = c.js("window.Talk.DATA.box.def.sq")
+    v, k, pic = cbox(), rel("#meKnob"), c.js("window.__pic()")
+    case("Full screen, you in the corner (v41): the photo fills the screen and they are their corner box: 30% of the screen wide, square, 5% in from the left, "
+         "its bottom 76.5% down (above Instagram's caption), with its own handle on its bottom right corner",
+         pic["pip"] and box_is(rel("#phFront"), 0, 0, 1, 1) and box_is(v, 0.05, 0.765 - 0.30 * v["sq"], 0.30, 0.30 * v["sq"]) and near(k["cx"], me["x"] + 0.15) and near(k["cy"], 0.765)
+         and near(v["cx"], me["x"]) and near(v["cy"], me["y"])
          and c.js("document.getElementById('vid').classList.contains('movable')") and not rel("#phKnob")["shown"], (v, k, pic))
     case("...and a zoom is not shown while they are in the corner", c.js("document.getElementById('vid').style.transform") == "")
     save_js({"shots": [stretch()]})
@@ -594,36 +617,35 @@ def run_page(t, c, s):
     case("a photo that is Full screen can't be moved: a drag on it saves nothing", rev() == was and shot(1)["pos"] is None)
     pause()
 
-    # ---- themselves in the corner
-    save_js({"shots": [stretch(spot="pip")]})
+    # ---- themselves in the corner (v41: their one corner box; what is moved and sized is the box, for every corner photo)
+    save_js({"shots": [stretch(spot="pip")], "me_look": None})
     at(mid)
     was = rev()
-    bx = drag_by("#vid", 30, -90)
-    now = rel("#vid")
-    moved(was)
-    got = shot(1)
-    want = {"x": me["x"] + 30 / bx["w"], "y": me["y"] - 90 / bx["h"], "w": 0.36}
-    case("drag themselves in the corner: they go where they were dropped; the photo is not moved",
-         all(near(got["me"][k_], want[k_], 0.0003) for k_ in want) and got["pos"] is None and near(now["cx"], want["x"]) and near(now["cy"], want["y"]) and paused(), (got, want, now))
-    c.wait_for("window.Talk.previewHeld() === null", 5)
-    before = rel("#vid")
-    was = rev()
+    b0 = cbox()
+    bx = drag_by((b0["cx"], b0["cy"]), 30, -90)
+    box_saved(None)
+    now, got, gme = cbox(), shot(1), box_me()
+    want = {"x": me["x"] + 30 / bx["w"], "y": me["y"] - 90 / bx["h"], "w": 0.3}
+    case("drag themselves in the corner: the box goes where it was dropped; the photo is not moved, and (v41) it is the box that is saved, not the stretch or the reel's counter",
+         all(near(gme[k_], want[k_], 0.0003) for k_ in want) and got["pos"] is None and got["me"] is None and rev() == was
+         and near(now["cx"], want["x"]) and near(now["cy"], want["y"]) and paused(), (gme, want, now))
+    before, bm = cbox(), box_me()
     bx = drag_by("#meKnob", 40, 0)
-    moved(was)
-    after, got = rel("#vid"), shot(1)["me"]
-    case("their round handle: bigger by the distance dragged, as wide a share of the screen as it is tall a share, the top left corner staying put",
-         near(got["w"], 0.36 + 40 / bx["w"], 0.0003) and near(after["l"], before["l"], 0.004) and near(after["t"], before["t"], 0.004) and near(after["w"], got["w"]) and near(after["h"], got["w"]), (got, before, after))
-    c.wait_for("window.Talk.previewHeld() === null", 5)
-    was = rev()
+    box_saved(bm)
+    after, got = cbox(), box_me()
+    case("their round handle: bigger by the distance dragged, still square, the top left corner staying put",
+         near(got["w"], 0.3 + 40 / bx["w"], 0.0003) and near(after["l"], before["l"], 0.004) and near(after["t"], before["t"], 0.004) and near(after["w"], got["w"])
+         and near(after["h"], got["w"] * after["sq"]), (got, before, after))
+    bm = box_me()
     drag_by("#meKnob", -0.9 * b["w"], 0)
-    moved(was)
-    small = shot(1)["me"]["w"]
-    c.wait_for("window.Talk.previewHeld() === null", 5)
-    was = rev()
+    box_saved(bm)
+    small = box_me()["w"]
+    bm = box_me()
     drag_by("#meKnob", 1.2 * b["w"], 0)
-    moved(was)
-    case("...held to 12% to 100% of the screen", small == 0.12 and shot(1)["me"]["w"] == 1, (small, shot(1)["me"]))
-    c.wait_for("window.Talk.previewHeld() === null", 5)
+    box_saved(bm)
+    case("...held to 12% to 100% of the screen", small == 0.12 and box_me()["w"] == 1, (small, box_me()))
+    c.js("window.Talk.save({me_look: null})")                # the box where it starts again, for what follows (the reel's counter does not move for it)
+    c.wait_for("!window.Talk.REC.me_look || !window.Talk.REC.me_look.me", 10)
 
     # ---- ours: the look waits during a drag; a drag let go over a change from the chat wipes nothing; a cancelled drag saves nothing
     save_js({"shots": [stretch(spot="center")]})

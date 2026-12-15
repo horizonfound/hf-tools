@@ -6,7 +6,7 @@ Look-up for `parts/post-kit.md`. Read this only when they ask what something on 
 
 At the very top of every page but home, one bar: **THE ASSISTANT** by Horizon Found, **Home · Post kits · Single posts · Calendar · Grid · Library** (the page they are on underlined in coral; every page of a shoot underlines Post kits), and today's date. Inside a shoot (its ideas page, reel pages, carousel and stories designer; not the post kit page) a second row: the shoot's small cover and name, then **Post kit · Ideas · Reels · Carousel · Stories**. There are no Back pills. When they ask how to get back, say the bar: "Press Home at the top of the page", "Press Post kit in the row with Beach's name".
 
-Under its name: **Open the kit folder**, **Open the Photos folder** and **My posting calendar →**. Then three cards.
+Under its name: **Open the kit folder**, **Open the Photos folder** and **My posting calendar →**. Then three cards. Four of the shoot's own photos, spread from its first to its last, sit beside the post kit's name like prints (under the name in a narrow window), so they know the shoot at a glance; they are only for looking, and a photo that was just added joins once its small copy is made. My vault, a single post and Single posts have none.
 
 The **Reels** and **Carousel** cards each have two numbered steps.
 

@@ -161,6 +161,10 @@ window.__multi = function(){
 """
 
 
+def typeof_own(c):
+    return c.js("typeof window.Talk.own") == "function"
+
+
 def set_range(lst, a, b, extra):
     """Her setRange, in Python (what one clip's press has always sent)."""
     out = []
@@ -357,7 +361,7 @@ def run_page(c, s):
         end = time.time() + seconds
         while True:
             got = c.js("[window.__placing, window.Talk.rev, window.Talk.SH.length]")
-            if got[0] == 0 and got[2] > 0 and got[1] == rec().get("rev"):
+            if got[0] == 0 and got[1] == rec().get("rev"):      # v41: nothing is placed by the page any more, so no photo is waited for
                 return
             if time.time() > end:
                 raise AssertionError("waited %d s for the page's own placing to land; last saw %r, stored rev %r, toast %r"
@@ -382,24 +386,24 @@ def run_page(c, s):
     # GitHub, Dec 4: on a slow Mac the page's own placing had written the record and its answer had not come back, so
     # the next press went out on the old counter and was refused ("This was changed somewhere else"): the press was
     # lost. Now the placing takes its turn in the page's line of saves and the press waits for it and builds on it.
+    # v41: the page no longer places photos by matching words (Edit my video asks for the Assistant's full edit
+    # instead), so there is no placing of the page's own for a press to race: the page never asks for one, and a
+    # press made the moment it opens is taken. (T.own, the fix's line of saves, is still in the page.)
     open_it(hold=True)
-    c.wait_for("window.__placing === 1", 10)
-    end = time.time() + 15
-    while rec().get("rev") == c.js("window.Talk.rev") and time.time() < end:
-        time.sleep(0.05)                                   # the Assistant has placed (and written) by now
+    time.sleep(1.5)
     ahead = (c.js("window.__placing"), c.js("window.Talk.rev"), rec().get("rev"), len(rec().get("shots") or []))
     click(3)
     click(9, shift=True)
     n0 = c.js("window.__saves.length")
     chip("tlZoom", "z", "zoom")
-    c.wait_for("window.__placing === 0 && window.__saves.length > %d" % n0, 15, tell="[window.__placing, window.__saves.length]")
+    c.wait_for("window.__saves.length > %d" % n0, 15, tell="[window.__placing, window.__saves.length]")
     end = time.time() + 20                                 # the press's own save written, and its answer on the page
     while not (rec().get("rev", 0) > ahead[2] and c.js("window.Talk.rev") == rec().get("rev")) and time.time() < end:
-        time.sleep(0.1)                                    # (refused, it never is: the case below then says why)
-    case("a press made while the page's own placing is still on its way: it is not refused, and it lands on top of the placing (the photos stay, the zoom is saved)",
-         ahead[0] == 1 and ahead[2] > ahead[1] and ahead[3] > 0 and toast() != s.TR.NEWER
-         and rec().get("zooms") == [{"a": 3, "b": 11, "kind": "zoom"}] and len(rec().get("shots") or []) == ahead[3]
-         and m()["n"] == [1, 0], (ahead, toast(), rec().get("zooms"), m()["n"]))
+        time.sleep(0.1)
+    case("v41: the page places nothing by itself as it opens (no placing is asked for, no photo is put on the words), and a press made as it opens is not refused (the zoom is saved)",
+         ahead[0] == 0 and c.js("window.__placing") == 0 and ahead[1] == ahead[2] and ahead[3] == 0 and toast() != s.TR.NEWER
+         and rec().get("zooms") == [{"a": 3, "b": 11, "kind": "zoom"}] and len(rec().get("shots") or []) == 0
+         and m()["n"] == [1, 0] and typeof_own(c), (ahead, toast(), rec().get("zooms"), m()["n"]))
 
     # ================= as it opens =================
     open_it()

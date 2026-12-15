@@ -339,6 +339,13 @@ def check_faces(w, faces):
 
 # ---------------------------------------------------------------- what the page reads and draws
 
+def unguarded(css):
+    """The styles with every 'only where motion is welcome' block and every @keyframes taken out (v41: the Backing up
+    panel slides a photo in, inside that guard; what is left must not move at all)."""
+    css = re.sub(r"@media \(prefers-reduced-motion: no-preference\)\{(?:[^{}]|\{[^{}]*\})*\}", "", css)
+    return re.sub(r"@keyframes [\w-]+\{(?:[^{}]|\{[^{}]*\})*\}", "", css)
+
+
 def check_page_words(w, home):
     at(TODAY, "EOS_DIGITAL:233")
     page = home.page_html()
@@ -351,13 +358,17 @@ def check_page_words(w, home):
     case("none of her test-only bits: no test-copy line, no samples link, no port of hers, nothing of the recap kept in the browser",
          not re.search(r"test copy|samples\.html|:8799|:8790|home=test|assistantRecapHide", page))
     stores = re.findall(r"(?:localStorage|sessionStorage)\.\w+\([^)]*\)", page)
-    case("nothing is kept in the browser (v30: the hello's choice is kept by the Assistant, hello_lines.py)", not stores, stores)
+    # v41: the Backing up panel keeps two small notes of its own in the browser (which finished backup's panel was closed,
+    # which one's "done" card was already shown), through one pair of calls; nothing else, and nothing of the hello's
+    case("nothing is kept in the browser but the Backing up panel's two notes (v41; v30: the hello's choice is kept by the Assistant, hello_lines.py)",
+         sorted(stores) == ["localStorage.getItem(k)", "localStorage.setItem(k, v)"] and "sessionStorage" not in page
+         and sorted(set(re.findall(r"store\.(?:get|set)\('(\w+)'", page))) == ["bkNoteSeen", "bkPanShut"], stores)
     # every animation only where motion is welcome
     css = page.split("<style>", 1)[1].split("</style>", 1)[0]
     mine = css.split(home.home_base.CSS, 1)[1] if home.home_base.CSS in css else css
     calm, moving = mine.split("@media (prefers-reduced-motion: no-preference){", 1)
     case("every movement of the page (the photo's fade, the arrow) is inside prefers-reduced-motion: no-preference; no animation at all (v30)",
-         "animation" not in mine and "@keyframes" not in mine and "transition" not in calm and "transition:opacity 1.6s" in moving)
+         "transition" not in calm and "transition:opacity 1.6s" in moving and not re.search(r"transition|animation", unguarded(mine)), re.findall(r"[^}]*(?:transition|animation)[^}]*\}", unguarded(mine))[:3])
     case("... and with reduced motion the hello's photo does not change", "if (P.length < 2 || STILL) return;" in page and "prefers-reduced-motion: reduce" in page)
     # her four cards, her exact words, posts first (her v29; tests/home_v29_check.py holds the new layout itself)
     order = [page.find(x) for x in ("Turn your shoots <em>into posts</em>", "Back up <em>a card</em>", "My editing <em>queue</em>", "Your <em>grid</em>")]

@@ -193,7 +193,7 @@ try:
     check("state: rec holds what her page reads (made, v27: whether this reel was made, never which project), and of ours only cut_by and (v39) edges, the clip ends moved by time "
           "(v33: 'rule' while the cut is the first cut by rule; empty here, where nothing cut this script)",
           set(st["rec"]) == {"words", "sentences", "cut", "video", "status", "step", "problem", "info", "transcribed", "claude_cut",
-                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made", "cut_by", "edges"} and st["rec"]["made"] is False
+                             "photo_mode", "cap_size", "captions", "updated", "kept_for", "made", "cut_by", "edges", "me_look"} and st["rec"]["made"] is False   # v41: me_look, their one corner box (kept beside the settings, never in the record)
           and st["rec"]["cut_by"] == "" and st["tight"] is False and set(st["circle"]) == {"x", "y", "s"}
           and set(st["rec"]["words"][0]) == {"w", "start", "end"} and st["rec"]["info"] == {"dur": 3.0}, sorted(st["rec"]))
     check("state: videos are {key, name}; the record's video is its name; it is the one the script was made from",
@@ -1236,7 +1236,10 @@ try:
     check("nothing of theirs was changed: the videos are byte for byte the fixture",
           all((KIT / d / n).read_bytes() == CLIP.read_bytes() for d, n in (("Talking", "my talk.mp4"), ("Talking", "second take.MOV"), ("Footage", "clip one.mp4"))))
     check("the scratch Assistant folder holds no talking file (nothing of theirs is kept there)",
-          not any("talking" in p.name.lower() and p.name != "talking.log" for p in STUDIO.rglob("*")), [p.name for p in STUDIO.rglob("*")])
+          # v41: a corner photo is framed on the face too, so the face is looked for (as for a circle since v34): the
+          # stills' scratch folder is made under the Assistant folder and emptied again; no FILE is kept there
+          not any("talking" in p.name.lower() and p.name != "talking.log" for p in STUDIO.rglob("*") if p.is_file())
+          and not [p for p in (STUDIO / "talking").rglob("*") if p.is_file()], [p.name for p in STUDIO.rglob("*") if p.is_file()])
     check("the real Assistant folder on this computer is exactly as it was", real_listing() == REAL_BEFORE)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

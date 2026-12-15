@@ -2921,6 +2921,11 @@ header.head{position:relative}
 @keyframes kcolin{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
 @media (min-width:821px){header.head:has(.kcol) .lede{max-width:calc(100% - 320px)}}
 @media (max-width:820px){.kcol{position:relative;transform:none;margin:6px 0 10px}}
+/* ours (v41 fix): beside the fan, the name, the buttons and the lines under them keep clear of it (the fourth button sat
+   under the prints in a window 821 to about 1180 px wide); and in a narrow window the fan sits where it is put, under the
+   header's own lines (top:50% was still on it there, so it lay over the first card's heading) */
+@media (min-width:821px){header.head:has(.kcol)>:not(.kcol):not(.lede){max-width:calc(100% - 320px)}}
+@media (max-width:820px){.kcol{top:auto;right:auto}}
 """
 
 

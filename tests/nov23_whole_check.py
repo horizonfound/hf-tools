@@ -361,7 +361,7 @@ def whole_checks(work, port, chrome=False):
               len([x for x in q.get("shoots", []) if x.get("status") == "waiting"]) == 0 and len(q.get("shoots", [])) == 3, str([(x.get("name"), x.get("status")) for x in q.get("shoots", [])]))
         home = w.http("GET", "/home")[1].decode("utf-8", "replace")
         check("the home page after a reload: Done on the card with See the report as a button (never Name them)",
-              "Done. Every photo checked." in home and "data-bk='report'>See the report</button>" in home and "Name them" not in home)
+              "Done. Every photo checked." in home and ("data-bk='report'>See the report</button>" in home or "data-bk='report'>See the report \u2192</button>" in home) and "Name them" not in home)    # (v41: the button has an arrow)
 
         # ---- the Name your shoots page still answers for THIS backup by its name (an old link; nothing leads to it since v35)
         name_q = "?backup=" + __import__("urllib.parse").parse.quote(v["backup"])
@@ -520,7 +520,7 @@ def trouble_checks(w):
             rec = w.record()
             check("... and it finishes under the same name (one backup, not two), every photo once",
                   v.get("state") == "done" and name_before and (rec.get("private") or {}).get("name") in str(name_before) + str(rec.get("backup"))
-                  and len([p for p in (w.dest / ".studio").iterdir() if "card" in p.name.lower()]) == 2
+                  and len([p for p in (w.dest / ".studio").iterdir() if p.is_dir()]) == 2    # (v41: the earlier backup is named for the shoot name typed, so the count is of every backup, not of names with "card")
                   and len([k for k in shoots_tree(w.dest) if "_08-04-26/" in k]) == 7, f"{name_before} {rec.get('backup')} {[p.name for p in (w.dest / '.studio').iterdir()]}")
         rec = w.record()
         steps = {x["t"]: x for x in v.get("steps", [])}
