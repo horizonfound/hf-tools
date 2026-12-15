@@ -469,6 +469,9 @@ def footage_line(kit):
     """v38 section 4, with this: while the post kit has no clips, one plain line under its buttons."""
     if ideas.footage_clips(kit):
         return ""
+    import kit_points
+    if kit_points.is_pointing(kit) and kit_points.why_unreadable(kit):
+        return ""                               # ours (kit points): a record that can't be read is never "no clips yet"
     return f"<p class='ifoot'>{html.escape(ideas.WORDS['footage_line'])}</p>"
 
 

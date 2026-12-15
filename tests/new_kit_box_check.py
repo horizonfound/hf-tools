@@ -57,6 +57,9 @@ from urllib.parse import quote
 # links still work. A NEW post kit now points (tests/kit_points_box_check.py holds that road), so the kits here
 # are made the older way, by the one switch only a test sets.
 os.environ["STUDIO_BOX_COPIES_FOR_TESTS"] = "1"
+# the pop-ups that cover a page at the first press (get to know you on home, ideas on a kit page) are off here, as they
+# are in GitHub's check: this file presses a tile on home first
+os.environ.setdefault("STUDIO_IDEAS_POPUP_FOR_TESTS", "off")
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent

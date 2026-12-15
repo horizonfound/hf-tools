@@ -261,6 +261,9 @@ OUR_WORDS = {
     "talking_pc": this_computer.NO_TALKING_PC,
     # ours (kit points): the pointing road's own words (a new post kit, and + Add photos on a kit that points). Drafts.
     "kp_folder": "Pick the folder with your finished photos and videos. The Assistant uses them where they are. Nothing is copied or moved.",
+    "kp_keep": "The Assistant uses them right where they are, so keep them there.",
+    "kp_done_cut": "Your post kit is made, but the pictures of {n} are still to come: {drive} was unplugged. Plug it in and they finish by themselves.",
+    "kp_added_cut": " The pictures of {n} are still to come: {drive} was unplugged. Plug it in and they finish by themselves.",
     "kp_note": "Getting your post kit ready. Your photos stay where they are, and you can keep working.",
     "kp_working": "Adding {n} of {of}…",
     "kp_warming": "Getting your photos ready: {n} of {of}",
@@ -1354,11 +1357,12 @@ def _finish_points(h, log, run, progress, kit):
     except kit_points.Trouble as t:
         raise Trouble(str(t))
     try:
-        kit_points.warm(kit, ids=res["ids"], progress=lambda what, i, n: progress(
+        warmed = kit_points.warm(kit, ids=res["ids"], progress=lambda what, i, n: progress(
             state="working", words=OUR_WORDS["kp_warming"].format(n=i, of=n) if what == "photos" else OUR_WORDS["numbering"],
             done=of + (i * of // max(1, n) if what == "photos" else of), of=2 * of))
     except (Exception, SystemExit) as e:  # noqa: BLE001  (a small copy is never why a kit isn't made: the next look makes it)
         say(f"(the small copies of {kit.name!r} are still to make: {e.__class__.__name__})")
+        warmed = {"waiting": res["ids"]}
     try:
         names = kit_points.photo_names(kit)
     except (Exception, SystemExit):  # noqa: BLE001
@@ -1391,7 +1395,27 @@ def _finish_points(h, log, run, progress, kit):
         shown = ", ".join(gone[:3]) + ("…" if len(gone) > 3 else "")
         raise Waiting(OUR_WORDS["kp_waiting_one" if len(gone) == 1 else "kp_waiting_many"].format(n=n_in, of=of, k=len(gone), names=shown))
     words = OUR_WORDS["kp_done"] if mode == "kit" else (OUR_WORDS["kp_none_new"] if not res["added"] else res["words"])
+    cut = _cut_short(kit, warmed["waiting"])
+    if cut:                             # the drive went before the pictures were made: never called simply ready
+        words = OUR_WORDS["kp_done_cut"].format(**cut) if mode == "kit" else words + OUR_WORDS["kp_added_cut"].format(**cut)
     return {"go": go, "copied": res["added"], "there": res["there"], "words": words, "kit": kit.name, "points": True}
+
+
+def _cut_short(kit, waiting):
+    """ours (kit points): {"n": "6 photos", "drive"} when photos just added have no small pictures yet because their
+    drive was unplugged meanwhile; else None (a video's always finish afterwards, in a job of their own)."""
+    import kit_points
+    try:
+        kit_points.forget_drives()
+        pts = kit_points.load(kit)
+        out = [kit_points.where(kit, pts[i]) for i in waiting if i in pts and pts[i]["what"] == "photo"]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    away = [x for x in out if x["state"] == "away"]
+    if not away:
+        return None
+    names = sorted({x["drive"] for x in away if x["drive"]})
+    return {"n": f"{len(away):,} photo{'' if len(away) == 1 else 's'}", "drive": names[0] if len(names) == 1 else "the drive"}
 
 
 def _clear_staged(run):
@@ -1452,8 +1476,8 @@ def start_run(tray, ask):
     if points:
         items = [it for it in items if it.get("from") != "picked"]
     if road == "points":
-        if not points:
-            raise Trouble(OUR_WORDS["kp_no_drag"])      # only a dragged file: a page can't say where it is, so it can't be pointed at
+        if not points or items:
+            raise Trouble(OUR_WORDS["kp_no_drag"])      # a dragged file: a page can't say where it is, so it can't be pointed at. Said, never left out in silence
         items = []                      # nothing is ever copied into a kit that points
     done_before = {m.get("item") for m in (run or {}).get("moves", []) if m.get("done")}
     room_at = h if there else h.parent

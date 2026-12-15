@@ -251,6 +251,8 @@ def check_batch(data):
                 return None, f"idea {k}: design: {dwhy}"
         items, left = library_page.resolve(ids)
         if left:
+            items, left = _with_pointed(ids, items, rows)       # ours (kit points): an idea is saved wherever a drive is
+        if left:
             return None, f"idea {k}: {left} of its photos can't be found in the library right now"
         kept, _ = library_page.fit("talking" if kind == "talking" else kind, items)
         if kind != "talking" and library_page.need_line(kind, kept):
@@ -267,6 +269,83 @@ def check_batch(data):
         y.update(extra)
         out.append(y)
     return {"asked": asked.strip(), "ideas": out}, None
+
+
+def _member_pointing(member):
+    """ours (kit points): the post kit of this folder name when it points at its photos and videos, else None."""
+    import kit_points
+    k = arrange.kit_by_name(member) if isinstance(member, str) and member else None
+    return k if k is not None and kit_points.is_pointing(k) else None
+
+
+def _pointed_clip(i):
+    """ours (kit points): a library clip ("c:<shoot folder>:<clip>") of a shoot whose post kit points at its videos:
+    (that kit, the video's name in it, the clip as the shoot's reel keeps it), wherever its drive is, and while that
+    kit's record can't be read (then nothing says it is gone); else None."""
+    import kit_points
+    if not isinstance(i, str) or not i.startswith("c:"):
+        return None
+    member, _, cid = i[2:].rpartition(":")
+    kit = _member_pointing(member)
+    if kit is None:
+        return None
+    try:
+        import reel_page
+        import vault
+        m, _name = reel_page.source_clip(vault.find(), member, cid)
+        v = kit_points.video_by_vname(kit, m["video"])
+        if v is None and not kit_points.why_unreadable(kit):
+            return None
+        return kit, v["name"] if v is not None else m["video"], m
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def _pointed_photo(i, rows):
+    """ours (kit points): a library photo ("p12") of a shoot whose post kit points at its photos: (that kit, its number
+    there) while that kit's record holds it or can't be read, wherever its drive is; else None."""
+    import kit_points
+    m = re.fullmatch(r"p([0-9]+)", str(i))
+    r = rows.get(int(m.group(1))) if m else None
+    kit = _member_pointing(r.get("kit")) if r else None
+    if kit is None or type(r.get("src")) is not int:
+        return None
+    held = any(p["what"] == "photo" and p["n"] == r["src"] for p in kit_points.load(kit).values())
+    return (kit, r["src"]) if held or kit_points.why_unreadable(kit) else None
+
+
+def _with_pointed(ids, items, rows):
+    """ours (kit points): the items library_page.resolve found, and those it could not reach only because a pointing
+    post kit's file is out of reach right now (nothing is read for an idea; making it is what needs the files).
+    (items in the idea's order, how many still name nothing)."""
+    by = {x["id"]: x for x in items}
+    for i in ids:
+        if i not in by:
+            if _pointed_photo(i, rows):
+                by[i] = {"id": i, "kind": "photo", "src": i, "name": "", "clip": None}
+            elif _pointed_clip(i):
+                got = _pointed_clip(i)
+                by[i] = {"id": i, "kind": "video", "src": f"{got[0].name}/{got[1]}", "name": "", "clip": None}
+    return [by[i] for i in ids if i in by], sum(1 for i in ids if i not in by)
+
+
+def _gate(x):
+    """ours (kit points): the plain words when a full-size file this idea's post is made from can't be used right now
+    (it is in a post kit that points at it, on a drive that is unplugged, say), else "". Checks only."""
+    import kit_points
+    _, rows, _ = _vault()
+    need = {}
+    for i in x.get("photos") or []:
+        photo, clip = _pointed_photo(i, rows), _pointed_clip(i)
+        if photo or clip:
+            k = (photo or clip)[0]
+            need.setdefault(str(k), (k, set(), set()))[1 if photo else 2].add((photo or clip)[1])
+    said = []
+    for k, ns, vs in need.values():
+        g = kit_points.check(k, numbers=sorted(ns), vnames=sorted(vs))
+        if not g["ok"] and g["words"] not in said:
+            said.append(g["words"])
+    return " ".join(said)
 
 
 MARK_KINDS = ("photos", "bts")
@@ -515,7 +594,7 @@ def _items(x, rows, vname):
     for i in x["photos"]:
         if i.startswith("c:"):
             member, _, cid = i[2:].rpartition(":")
-            c = clips.get(i) or {}
+            c = clips.get(i) or (_pointed_clip(i) or (None, None, {}))[2]      # ours (kit points): its seconds are the shoot's record's, with its drive out too
             out.append({"clip": 1, "vc": f"{member}:{cid}", "s": c.get("start", 0), "e": c.get("end", 0),
                         "st": f"/reel-vault-still?kit={quote(vname)}&from={quote(member)}&id={quote(cid)}" if vname else None})
         else:
@@ -686,6 +765,9 @@ def _again(x):
         return None
     if B.job(tid)["state"] == "working":
         return 200, {"ok": True, "tray": tid}
+    words = _gate(x)
+    if words:
+        return 200, {"ok": False, "words": words}       # ours (kit points): its copy is carried on once the files are there
     with B._TRAY:
         tray = B.tray_load(tid)
         if tray is None or not isinstance(tray.get("ask"), dict):
@@ -715,6 +797,9 @@ def _make(iid):
     begun = _again(x)
     if begun is not None:
         return begun
+    words = _gate(x)
+    if words:
+        return 200, {"ok": False, "words": words}       # ours (kit points): nothing made, nothing written
     # round 9: the idea's own order, marks and layouts go with it (a carousel or stories idea with no design: laid out
     # by rule, never one flat photo a slide)
     plan = {"order": list(x["photos"])}

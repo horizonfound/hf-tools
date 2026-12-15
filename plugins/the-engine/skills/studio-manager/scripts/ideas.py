@@ -500,6 +500,10 @@ def kit_by_words(words):
 def footage_clips(kit):
     """The kit's own clips (its Footage folder), by name: what an idea may lean on."""
     out = []
+    import kit_points
+    if kit_points.is_pointing(kit):             # ours (kit points): its videos are in its record, the same with the drive unplugged
+        return sorted(n for n in (p.get("vname") or p["name"] for p in kit_points.load(kit).values()
+                                  if p["what"] == "video" and "footage" in kit_points._roles(p)) if n.lower().endswith((".mov", ".mp4", ".m4v")))
     d = kit / "Footage"
     try:
         for f in sorted(d.iterdir()):
@@ -510,9 +514,19 @@ def footage_clips(kit):
     return out
 
 
+def record_trouble(kit):
+    """ours (kit points): the plain words when a post kit that points at its photos and videos has a record that can't
+    be relied on right now (kit_points.why_unreadable), else "": its clips are then unknown, never "none". "" for every
+    other kit."""
+    import kit_points
+    return (kit_points.why_unreadable(kit) or "") if kit_points.is_pointing(kit) else ""
+
+
 def _clip_facts(kit):
     """ours (v41 fix): {a clip's name, as the reel page matches it: its facts (length, refused)} for the kit's own
-    Footage, read the way the reel page reads them. {} when they can't be read right now (the names are still checked)."""
+    Footage, read the way the reel page reads them. {} when they can't be read right now (the names are still checked).
+    ours (kit points): a kit that points answers the same way with its drive unplugged (reel_page.list_videos: every
+    video in its record, from the facts the kit keeps)."""
     try:
         import reel_page
         return {arrange._nfc(v["name"]).casefold(): (v.get("facts") or {}) for v in reel_page.list_videos(kit)}
@@ -803,6 +817,7 @@ def check_file(kit, data):
         if x.get("title"):
             given.setdefault(norm_title(x["title"]), f"{shown(kit)}, {str(x.get('at') or '')[:10]}")
     clips = footage_clips(kit)
+    trouble = record_trouble(kit)                # ours (kit points)
     vfacts = None
     seen, out = set(), []
     for i, x in enumerate(data["ideas"], 1):
@@ -810,6 +825,8 @@ def check_file(kit, data):
             y = check_idea(x, rows, given, seen)
         except ValueError as e:
             return None, f"idea {i}: {e}"
+        if trouble and (y.get("clips") or (y["kind"] in ("bts", "broll") and not y["film"])):
+            return None, f"idea {i}: {trouble.rstrip('.')}"     # ours (kit points): which clips there are can't be told: never "there's no clip"
         if y.get("clips"):
             # ours (v41 fix): a name is matched the way the reel page matches it (an accent typed one way and stored the
             # other is the same file), and kept as the file is really called
@@ -1550,6 +1567,17 @@ def new_clip_since(kit, when):
         t = datetime.fromisoformat(str(when)).timestamp() if when else 0
     except ValueError:
         t = 0
+    import kit_points
+    if kit_points.is_pointing(kit):
+        # ours (kit points): when it was added to the kit is in the kit's record, the same with its drive unplugged (a
+        # video filmed last year and added today is new here, as a copy made today was)
+        for v in kit_points.videos(kit):
+            try:
+                if v["name"].lower().endswith((".mov", ".mp4", ".m4v")) and datetime.fromisoformat(v["added"]).timestamp() > t:
+                    return True
+            except ValueError:
+                continue
+        return False
     d = kit / "Footage"
     try:
         for f in d.iterdir():
@@ -3929,6 +3957,9 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
         # v41: the idea's own clips (chosen when it was written, from the sheet of steadiest seconds) are its draft's
         # ours (v41 fix): a clip that has left the Footage folder since (or been cut shorter) is left out, as its card
         # leaves it out, so the rest of the idea still becomes its draft; with none left it waits at "add your video"
+        trouble = record_trouble(kit)
+        if trouble:
+            return False, trouble                   # ours (kit points): before a reel is started and left empty
         facts = _clip_facts(kit)
         moments = _OwnClips()
         for c in idea["clips"]:
@@ -3946,6 +3977,9 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
                 continue
         moments = moments or None
     if moments_file:
+        trouble = record_trouble(kit)
+        if trouble:
+            return False, trouble                   # ours (kit points)
         try:
             moments = _load_moments(moments_file)
         except ValueError as e:
@@ -4423,6 +4457,22 @@ def card_design(kit, x, cache=None):
 def clip_urls(kit, clips, cache=None):
     """v41: an idea's clips as the page plays them: [{"u": the reel page's own /reel-video address, "s", "e"}], never a
     path. A clip that isn't in the kit any more is left out."""
+    import kit_points
+    if kit_points.is_pointing(kit):
+        # ours (kit points): from the kit's record. With the drive unplugged a clip plays from the kit's own small copy;
+        # one that has none yet is left off the card until the drive is back (the photos still play)
+        out = []
+        vids = (cache or {}).get("_vids")
+        if vids is None:
+            vids = kit_points.videos(kit)
+            if cache is not None:
+                cache["_vids"] = vids
+        by = {arrange._nfc(v["name"]).casefold(): v for v in vids}
+        for c in clips:
+            v = by.get(arrange._nfc(re.sub(r"^Footage/", "", str(c.get("video") or ""))).casefold())
+            if v is not None and (v["state"] == "here" or kit_points.kept_video(kit, v["key"]) is not None):
+                out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0)})
+        return out
     try:
         import reel_page
         vids = (cache or {}).get("_vids")
@@ -5011,7 +5061,17 @@ def cmd_look(kit, notes=False):
     say(f"SHEETS: ideas.py closer \"{kit.name}\" draws every photo big, 12 to a sheet (round 16; kit.py sheet's 48 to a sheet are"
         " too small to pick a carousel from). Ideas come only from what is really in the photos."
         + (" Give it a 10-minute timeout; run again, it carries on." if len(rows) > 150 else ""))
-    say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
+    trouble = record_trouble(kit)                # ours (kit points)
+    if trouble:
+        say(f"CLIPS: not known right now. {trouble}")
+    else:
+        say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
+        import kit_points
+        if clips and kit_points.is_pointing(kit):
+            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False)
+            if not g["ok"]:
+                say(f"  RIGHT NOW: {g['words']} (The clips are still this shoot's, and everything else here works without them; only a"
+                    " new look at the videos themselves, steady.py, waits. Say that line to them if an idea needs one.)")
     if not notes:                      # what only new ideas need
         try:
             rec = load_ideas(kit)
@@ -5163,6 +5223,10 @@ def cmd_closer(kit, a):
                 " the twins (which of each to keep) and the in-between blinks, so later ideas read the notes, not the photos.")
         return code
     if a.cmd == "twins":
+        away, _wait, words = lc.out_of_reach(kit)
+        if away:                           # ours (kit points): "none found" only when every photo was looked at
+            say(f"STOP: {words or 'Try again in a moment.'}")
+            return 1
         for line in lc.twin_lines(lc.twins(kit)):
             say(line)
         return 0
@@ -5210,6 +5274,11 @@ def cmd_closer(kit, a):
             st = des if isinstance(des, dict) else design_state(kind, des, rows)
         except ValueError as e:
             say(f"{what}: STOP: {e}")
+            stopped = True
+            continue
+        away, _wait, words = lc.out_of_reach(kit, {b.get("n") for b in st.get("blocks") or [] if isinstance(b, dict)})
+        if away:                           # ours (kit points): never a proof with empty frames to judge
+            say(f"{what}: STOP: {words or 'Try again in a moment.'}")
             stopped = True
             continue
         pages = lc.proof(kit, kind, st, lc.closer_dir(kit) / f"proof-{n}")

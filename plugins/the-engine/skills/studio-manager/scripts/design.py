@@ -2070,6 +2070,72 @@ def _set_there(kit, j, kind=CAROUSEL):
     return True
 
 
+# ---------- ours (kit points): a post kit that POINTS at its photos where they are (kit_points.py) ----------
+# The designers draw on the kit's own small copies, so everything but Save slides / Save stories goes on as ever with a
+# drive unplugged. Three things are asked of the kit's record instead of the disk:
+#   * a photo's mark: from the record, never from the file. A drive that is out, a file found again in another folder or
+#     a time that shifted is the same photo; only Use the new versions (the record's own word) makes it another edit, so
+#     "exported again" is never said because a drive is out.
+#   * the gate before slides are drawn (_post_need): the page sends the copies it is about to draw from, and one whose
+#     copy of that size is already kept doesn't need its file.
+#   * the gate before slides go into the folder (_points_stop): by then they are drawn, so a drive pulled meanwhile
+#     stops nothing; a photo saved again and not looked at yet does.
+
+def _points(kit):
+    """kit_points for a kit that points, else None: every new branch here sits behind this."""
+    try:
+        if not kit_mod.is_pointing(kit):
+            return None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    import kit_points
+    return kit_points
+
+
+def _points_marks(kp, kit, rows):
+    """{number: mark} for the photos the record knows. One it can't name is left out, never guessed."""
+    pts, out = kp.load(kit), {}
+    for x in rows:
+        pt = pts.get(x.get("kp"))
+        if pt is None:
+            continue
+        was = [v for v in (pt.get("versions") or []) if isinstance(v, dict)]
+        of = f"{pt['id']}|{was[-1].get('until') or len(was) if was else ''}"
+        out[x["n"]] = hashlib.sha1(of.encode("utf-8")).hexdigest()[:8]
+    return out
+
+
+def _on_slides(state):
+    return sorted({b["n"] for b in state["blocks"] if b.get("type") != "text" and type(b.get("n")) is int})
+
+
+def _points_gate(kit, need):
+    """The gate for what slides are about to be drawn from. need: {photo number: [the copies' sizes]}. kit_points.check's
+    answer: ok when every file can be read now, or the very copies that are needed are already kept."""
+    kp = _points(kit)
+    if kp is None or not need:
+        return {"ok": True, "words": "", "find": False, "accept": False, "state": "ok"}
+    got = None
+    for i in range(max(len(v) for v in need.values())):     # one photo may be drawn large on one slide and small on another
+        sizes = {n: sorted(v, reverse=True)[min(i, len(v) - 1)] for n, v in need.items()}
+        got = kp.check(kit, numbers=sorted(need), vnames=[], sizes=sizes)
+        if not got["ok"]:
+            return got
+    return got
+
+
+def _points_stop(kit, state):
+    """The gate before a set that is already drawn goes into the folder: the plain words, or "". A photo whose small
+    copy is kept is never in the way because its drive is out; one that was saved again (the slides are of the version
+    before), or a record that can't be read, is."""
+    kp = _points(kit)
+    nums = _on_slides(state) if kp is not None else []
+    if not nums:
+        return ""
+    got = kp.check(kit, numbers=nums, vnames=[], sizes=arrange.SIZES["s"])
+    return "" if got["ok"] else got["words"]
+
+
 def photo_marks(kit, state, rows=None, rec=None):
     """{a photo's number, as text: the mark of that photo as it is on the drive now}, for the photos a layout
     uses. The mark is the one the page is given with each photo (arrange.state_for_page's "v"): it changes
@@ -2080,6 +2146,10 @@ def photo_marks(kit, state, rows=None, rec=None):
         return {}
     rows = rows if rows is not None else arrange.sheet_rows(kit)
     rec = rec if rec is not None else kit_mod.load_rec(kit)
+    kp = _points(kit)
+    if kp is not None:                  # ours (kit points): the record's word, whatever the drive does
+        marks = _points_marks(kp, kit, rows)
+        return {str(n): marks[n] for n in used if n in marks}
     by = {x["n"]: x for x in rows}
     listings, out = {}, {}
     for n in used:
@@ -2626,6 +2696,9 @@ def _commit(kit, did, token, rev, drawn=None, kind=CAROUSEL, one=None):
         return _result("done", mine, words=_saved_words(mine, kind))
     if rev is not None and rev != d["rev"]:
         return _result("problem", why="changed", words=KW(kind, CHANGED))
+    stop = _points_stop(kit, d["state"])        # ours (kit points): before the marks, so a drive that is out is never "exported again"
+    if stop:
+        return _result("problem", why="points", words=stop)
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, PHOTO_NEWER))
@@ -2676,6 +2749,9 @@ def _commit_one(kit, d, token, rev, drawn, mine, i, kind=CAROUSEL):
         return _result("problem", why="changed", words=KW(kind, ONE_WHY["changed"]))
     if not 1 <= i <= d["state"]["slides"]:
         return _result("problem", why="slide", words=KW(kind, ONE_WHY["slide"]))
+    stop = _points_stop(kit, d["state"])        # ours (kit points)
+    if stop:
+        return _result("problem", why="points", words=stop)
     marks = photo_marks(kit, d["state"])
     if drawn is not None and drawn["photos"] != marks:
         return _result("problem", why="photos", words=KW(kind, ONE_WHY["photos"]))
@@ -2896,6 +2972,12 @@ def state_for_page(kit, want=None, kind=CAROUSEL):
     if story:
         out["kind"] = STORIES
         out["handle"] = story_handle()
+    kp = _points(kit)
+    if kp is not None:
+        # ours (kit points): each photo's mark from the record (as photo_marks), and how the kit stands
+        marks = _points_marks(kp, kit, rows)
+        out["photos"] = [dict(x, v=marks.get(x["n"], x["v"])) for x in out["photos"]]
+        out["pts"] = kp.status(kit)
     if rec.get("singles") is True:
         # the standing Single posts kit (v35, single_posts.py): every single post is a design of its own in ONE post
         # kit, so the tray shows the photos of the single post this design is, not every single post's. Only what
@@ -2972,7 +3054,16 @@ def _get_page(handler, q):
         in_vault = kit_mod.load_rec(kit).get("vault") is True      # My vault: its tray is grouped by shoot (Nov 23)
     except (OSError, ValueError):
         in_vault = False
-    _send_page(handler, design_page.page_html(kit.name, kind, vault=in_vault, idea=_one(q, "idea") or None))
+    page = design_page.page_html(kit.name, kind, vault=in_vault, idea=_one(q, "idea") or None)
+    kp = _points(kit)
+    if kp is not None:
+        # ours (kit points): the strip under the top bar, and the box that adds photos (there is no Photos folder to
+        # open). Written INTO the page, as a single post's is (PAGE_CSP lets no script be loaded by address).
+        import new_kit_box_js
+        box = "<script>" + new_kit_box_js.script().replace("</script", "<\\/script") + "</script>"
+        page = page.replace("<header class='head'>", kp.banner_tag(kit) + "<header class='head'>", 1)
+        page = page.replace("<script>window.DESIGN_LIMITS=", box + "<script>window.DESIGN_LIMITS=", 1)
+    _send_page(handler, page)
 
 
 def _get_state(handler, q):
@@ -3147,6 +3238,35 @@ def _post_new(body):
                       name=body.get("name") if "name" in body else None, token=token, copy=copy, kind=kind)
 
 
+def _need_ok(v):
+    """What a page says its slides are drawn from: {"<photo number>": [sizes]} -> {n: [sizes]}, or None."""
+    if not isinstance(v, dict) or len(v) > MAX_BLOCKS:
+        return None
+    sizes, out = set(arrange.SIZES.values()), {}
+    for k, got in v.items():
+        if not re.fullmatch(r"[0-9]{1,6}", k) or not isinstance(got, list) or not 1 <= len(got) <= len(sizes):
+            return None
+        if not all(type(x) is int and x in sizes for x in got):
+            return None
+        out[int(k)] = sorted(set(got))
+    return out
+
+
+def _post_need(kit, body):
+    """ours (kit points): the page asks, before it draws a slide, whether the files its slides need can be read
+    ("need": the copies it will draw from). Makes nothing. The words, and which buttons belong beside them."""
+    need = _need_ok(body.get("need"))
+    if need is None:
+        return 400, {"ok": False, "why": "need", "words": NOT_UNDERSTOOD}
+    got = _points_gate(kit, need)
+    out = {"ok": got["ok"], "words": got["words"], "state": got["state"], "find": "", "accept": ""}
+    if not got["ok"]:
+        import kit_points
+        out["find"] = kit_points.WORDS["find"] if got["find"] else ""
+        out["accept"] = kit_points.WORDS["accept"] if got["accept"] else ""
+    return 200, {"ok": True, "gate": out}
+
+
 def _post_photos(body):
     """+ Add photos (hers, v27): the page asks, every few seconds while its line is showing, whether photos have joined
     the shoot's Photos folder. The folder is compared with the numbered list and, when it differs, the list is made
@@ -3161,13 +3281,19 @@ def _post_photos(body):
         return 404, {"ok": False, "words": CANT_FIND}
     if kind_ok(body.get("kind")) is None:
         return 400, {"ok": False, "why": "kind", "words": NOT_UNDERSTOOD}
+    if "need" in body:
+        return _post_need(kit, body)
     before = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
     if not before and not _waits_for_library(kit):
         return 404, {"ok": False, "words": kit_ready.words(kit)}
     relisted = False
     try:
-        import reel_page
-        relisted = bool(reel_page.relist_if_changed(kit))
+        kp = _points(kit)
+        if kp is not None:
+            relisted = not kp.relist(kit)["same"]       # ours (kit points): the list is the record's; no folder is compared with it
+        else:
+            import reel_page
+            relisted = bool(reel_page.relist_if_changed(kit))
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"design photos: the Photos folder couldn't be compared with the list: {e.__class__.__name__}: {str(e)[:160]}")
     after = {x["n"]: arrange.photo_name(x) for x in arrange.sheet_rows(kit)}
@@ -3345,7 +3471,7 @@ def _drive_words(path, e, kind=CAROUSEL):
 
 
 _STATUS = {"changed": 409, "missing": 400, "busy": 503, "still": 503, "design": 404, "clash": 409, "redo": 409, "drive": 500,
-           "photos": 409, "long": 409, "deep": 409, "slide": 400}
+           "photos": 409, "points": 409, "long": 409, "deep": 409, "slide": 400}
 
 
 def _answer_for(res, kind=CAROUSEL):
@@ -3392,6 +3518,9 @@ def _post_commit(body):
             return _answer_for(_result("problem", why="changed", words=KW(kind, ONE_WHY["changed"])), kind)
         if one > d["state"]["slides"]:
             return _answer_for(_result("problem", why="slide", words=KW(kind, ONE_WHY["slide"])), kind)
+        stop = _points_stop(kit, d["state"])            # ours (kit points)
+        if stop:
+            return _answer_for(_result("problem", why="points", words=stop), kind)
         if drawn is not None and drawn["photos"] != photo_marks(kit, d["state"]):
             return _answer_for(_result("problem", why="photos", words=KW(kind, ONE_WHY["photos"])), kind)
         stag = staging_dir(kit, kind) / f"{did}-{token}"
@@ -3410,6 +3539,9 @@ def _post_commit(body):
             return _answer_for(_result("done", mine, words=_saved_words(mine, kind)), kind)
         if rev != d["rev"] or (count is not None and count != d["state"]["slides"]):
             return _answer_for(_result("problem", why="changed", words=KW(kind, CHANGED)), kind)
+        stop = _points_stop(kit, d["state"])            # ours (kit points)
+        if stop:
+            return _answer_for(_result("problem", why="points", words=stop), kind)
         if drawn is not None and drawn["photos"] != photo_marks(kit, d["state"]):
             return _answer_for(_result("problem", why="photos", words=KW(kind, PHOTO_NEWER)), kind)
         last = last_done(kit, did, kind)
@@ -3607,13 +3739,20 @@ def _fill_cmd(kind):
     return "story-fill" if kind == STORIES else "fill"
 
 
+def _cant_number(kit):
+    """Why a kit has no numbered list, for the chat. A kit that points says what its record says."""
+    if _points(kit) is not None:
+        return kit_ready.words(kit, start=False)
+    return "couldn't number this shoot's photos. Are they where the kit says they are?"
+
+
 def cmd_note(kit, did=None, kind=STORIES):
     """Print what the assistant picks from: their note, and the frames of the set of stories (carousel design) that
     is to be filled. Changes nothing but what opening the page would (a shoot with no stories yet gets its one empty
     set; a shoot with no carousel design yet gets its first, one photo a slide)."""
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
+            say("STOP: " + _cant_number(kit))
             return 1
     deep = too_deep(kit, kind)
     if deep:
@@ -3920,7 +4059,7 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
+            say("STOP: " + _cant_number(kit))
             return 1
     got = arrange.make_previews(kit)
     # The four below are arrange.cmd_open's own, word for word, and only ever come from a PC (no Pillow yet, a kit
@@ -3933,6 +4072,13 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
     if deep:
         say(f"STOP: {deep}")
         return 1
+    kp = _points(kit)
+    if kp is not None:
+        # ours (kit points): a file that can't be reached is said as what it is, and it keeps nothing from opening
+        words = (kp.status(kit) or {}).get("words") or ""
+        if words:
+            say(f"({words} The page opens all the same, from the small copies; only saving needs the photos themselves.)")
+        got["missing"] = 0
     if got["missing"] or got["failed"]:
         say(f"({got['missing'] + got['failed']} of {got['of']} photos couldn't be read right now; the page will say so.)")
         if got.get("why"):

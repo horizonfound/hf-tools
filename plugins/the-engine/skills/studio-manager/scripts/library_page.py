@@ -278,7 +278,10 @@ def link_into(kit_folder, ids, sub, piece=None):
         raise B.Trouble(B.OUR_WORDS["no_kit"])
     if piece is not None and SP.post_of_piece(kit, piece) is None:
         raise B.Trouble(SP.OUR_WORDS["gone"])          # a piece that is no single post's: nothing is linked for it
-    items, _left = resolve(ids)
+    held = []
+    items, _left = resolve(ids, held)
+    if held:                                            # ours (kit points): one is on a drive that isn't plugged in: said, and nothing is put in
+        raise B.Trouble(vault.stuck_words([x["at"] for x in held]))
     if not items:
         return []
     out = []
@@ -391,7 +394,8 @@ def data():
         photos.append(one)
     clips = [{"id": "c:" + vault.clip_out_key(c["kit"], c["id"]), "key": c["kit"], "cid": c["id"], "label": c["label"],
               "named": bool(c["named"]), "start": c["start"], "end": c["end"], "len": round(float(c["end"]) - float(c["start"]), 1),
-              "text": vault.fold(c["text"])} for c in cat["clips"]]
+              "text": vault.fold(c["text"]),
+              **({"away": True, "at": c["at"]} if c.get("at") else {})} for c in cat["clips"]]      # ours (kit points): its video can't be used right now
     # what was dragged into single posts is in the library too (Nicole: "if you drag a file in, yes, it gets saved
     # to your library"): the standing Single posts kit's own photos, as one group. A photo that is a link to a file
     # the library already has (a single post made from it) is shown once, where it is.
@@ -409,6 +413,7 @@ def data():
             group = {"key": key, "name": name, "date": "", "iso": "9998", "own": True}
             rec = kit_mod.load_rec(kit)
             from_lib = _from_library(kit)
+            out_now = _places_away(v) if from_lib else frozenset()
             for x in rows:
                 f = arrange.photo_path(kit, rec, x)
                 try:
@@ -418,7 +423,7 @@ def data():
                 except OSError:
                     continue
                 src = from_lib.get(f.name.casefold())
-                if src is not None and (_is_file(src) or names > 1):
+                if src is not None and (_is_file(src) or names > 1 or os.path.realpath(src) in out_now):
                     # came from the library (a link, or a checked copy where no link could be made) and the library
                     # still has it (its file is there, or the link's other name is, renamed in its shoot): shown once,
                     # where it is. Its library file gone (and no other name): shown here, so it is never in no group.
@@ -438,6 +443,23 @@ def data():
         s.pop("iso", None)
     return {"ok": True, "vault": v.name, "shoots": shoots, "photos": photos, "clips": clips, "everyday": sorted(vault.EVERYDAY),
             "reading": reading(v)}
+
+
+def _places_away(v):
+    """ours (kit points): where the shoots' pointed files are that can't be reached only because a drive isn't plugged
+    in, or that are waiting in iCloud: still the library's, so a single post's copy of one is not listed beside it."""
+    out = set()
+    try:
+        import kit_points
+        for m in vault.members(v):
+            if not vault.points_at(m["path"]):
+                continue
+            for pt in kit_points.load(m["path"]).values():
+                if pt["what"] == "photo" and kit_points.where(m["path"], pt)["state"] in ("away", "cloud"):
+                    out.add(os.path.realpath(pt["place"]))
+    except (Exception, SystemExit):  # noqa: BLE001  (a nicety: it would show twice, never go missing)
+        pass
+    return out
 
 
 def _is_file(p):
@@ -470,17 +492,34 @@ def _from_library(kit):
 ID_P = re.compile(r"p([0-9]{1,6})")
 
 
-def resolve(ids):
+def _clip_item(i, mom, src, name):
+    import reel_page
+    label = " ".join(str(mom.get("label") or "").split())
+    named = bool(label) and not label.startswith(reel_page.PICK_AT)
+    return {"id": i, "kind": "video", "src": src, "name": name,
+            "clip": {"start": round(float(mom["start"]), 2), "end": round(float(mom["end"]), 2),
+                     "label": label if named else "", "named": named}}
+
+
+def resolve(ids, held=None):
     """The library items these ids name, as files where they are right now. Returns (items, left): each item
     {"id", "kind": "photo" | "video", "src": a Path, "name", "clip": {start, end, label, named} or None}; `left`
     counts the ids that name nothing usable now (gone, away, not of our shape). Never trusts a path from a page:
     every place comes from the vault's list, a kit's own list or a shoot's own reel record. For the Assistant's own
-    use only: nothing here reaches a page."""
+    use only: nothing here reaches a page.
+
+    ours (kit points): one that IS in the library and can't be used only as it stands right now (its drive isn't plugged
+    in, it is in iCloud, it was saved again or moved) is never "not in your library anymore". It counts in `left` as
+    before; given a list as `held`, each is added there as an item with "src" None and "at": {"s": state, "w": the
+    plain line, "l", "d"} (vault.stuck_words makes one line of several), so the caller can stop and say it."""
     import arrange
     import kit as kit_mod
+    import kit_points
     import new_shoot
     import reel_page
+    import vault_points
     v = vault.find()
+    kit_points.forget_drives()                          # a press or a command: which drives are plugged in is asked afresh
     items, left = [], 0
     vrows = None
     standing = {k.name: k for k in _standing()}
@@ -501,6 +540,13 @@ def resolve(ids):
                 f = vault.row_file(v, row) if row else None
                 if f is None or not f.is_file():
                     left += 1
+                    at = vault.member_at(v, row, ask=True) if row else None
+                    pt = vault_points.load(v).get(row["pt"]) if row and not at and isinstance(row.get("pt"), str) else None
+                    if pt is not None:                  # a photo the library itself points at: the library's own line
+                        w = vault_points.where(v, pt)
+                        at = {"s": w["state"], "w": vault_points.line(v, pt, w, ask=True), "l": vault_points.label(w), "d": w["drive"]}
+                    if at and held is not None:
+                        held.append({"id": i, "kind": "photo", "src": None, "name": Path(row["file"]).name, "clip": None, "at": at})
                     continue
                 items.append({"id": i, "kind": "photo", "src": f.resolve(), "name": f.name, "clip": None})
                 continue
@@ -531,20 +577,40 @@ def resolve(ids):
                 # either way, as reel_page.shoot_clip and vault._clips_of read it. Before, a bare name was looked
                 # for beside the kit's folders and the clip was "gone"
                 rel = re.sub(r"^Footage/", "", str(mom["video"]).replace("\\", "/"))
+                if member and vault.points_at(home):
+                    # ours (kit points): the shoot points at its videos: its record says where this one is right now
+                    pt = vault.video_point(home, rel)
+                    at = vault._point_at(home, pt, ask=True)
+                    f = None if at else kit_points.where(home, pt)["path"]
+                    if f is None or f.suffix.lower() not in VIDEO_EXTS:
+                        left += 1
+                        if at and held is not None:
+                            held.append(dict(_clip_item(i, mom, None, Path(rel).name), at=at))
+                        continue
+                    f = f.resolve()
+                    items.append(_clip_item(i, mom, f, f.name))
+                    continue
                 f = (Path(home) / "Footage" / rel).resolve()
                 if not new_shoot._inside(f.parent, Path(home).resolve()) or not f.is_file() or f.suffix.lower() not in VIDEO_EXTS:
                     left += 1
                     continue
-                label = " ".join(str(mom.get("label") or "").split())
-                named = bool(label) and not label.startswith(reel_page.PICK_AT)
-                items.append({"id": i, "kind": "video", "src": f, "name": f.name,
-                              "clip": {"start": round(float(mom["start"]), 2), "end": round(float(mom["end"]), 2),
-                                       "label": label if named else "", "named": named}})
+                items.append(_clip_item(i, mom, f, f.name))
                 continue
         except (Exception, SystemExit):  # noqa: BLE001  (one that can't be read is left out, never a stop)
             pass
         left += 1
     return items, left
+
+
+def why_held(kind, ids, items, held):
+    """ours (kit points): the plain line when something this post would hold can't be used right now, else "". What this
+    kind would leave in the library anyway (a clip for a carousel) stops nothing."""
+    if not held:
+        return ""
+    at = {i: k for k, i in reversed(list(enumerate(ids))) if isinstance(i, str)}
+    both = sorted(list(items) + list(held), key=lambda x: at.get(x["id"], 0))
+    kept = both if kind is None else fit(kind, both)[0]
+    return vault.stuck_words([x["at"] for x in kept if x.get("at")])
 
 
 def fit(kind, items):
@@ -618,7 +684,12 @@ def make(kind, ids, plan=None):
         return 400, {"ok": False, "words": OUR_WORDS["pick_first"]}
     if kind == "talking" and not addons.talking_possible():
         return 200, {"ok": False, "words": this_computer.NO_TALKING_PC}
-    items, left = resolve(ids)
+    held = []
+    items, left = resolve(ids, held)
+    why = why_held(kind, ids, items, held)
+    if why:                                             # ours (kit points): before anything is started or written
+        return 200, {"ok": False, "words": why}
+    left -= len(held)
     kept, _line = fit(kind, items)
     need = need_line(kind, kept)
     if need:
@@ -671,7 +742,12 @@ def add_to_post(kit_name, piece, ids):
     if post is None:
         return 404, {"ok": False, "words": SP.OUR_WORDS["gone"]}
     before = {SP._fold(str(n)) for n in (post.get("photos") or []) + (post.get("videos") or [])}
-    items, left = resolve(ids)
+    held = []
+    items, left = resolve(ids, held)
+    why = why_held(None if post["kind"] == "talking" else post["kind"], ids, items, held)
+    if why:                                             # ours (kit points): before anything is put in
+        return 200, {"ok": False, "words": why}
+    left -= len(held)
     kept, line = (list(items), "") if post["kind"] == "talking" else fit(post["kind"], items)   # v37: clips over a talking video
     if not kept:
         words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
@@ -763,10 +839,12 @@ def box_library(tray_id, ids):
             return 200, {"ok": False, "gone": True, "words": B.OUR_WORDS["gone"]}
         if not B.library_ok(tray) or isinstance(tray.get("ask"), dict):
             return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
-        items, left = resolve(ids)
+        held = []
+        items, left = resolve(ids, held)
         into_tray(tray, items)
         B.tray_save(tray)
-        note = OUR_WORDS["gone_some"].format(n=left) if left else ""
+        left -= len(held)                               # ours (kit points): away is never "not in your library anymore"
+        note = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", vault.stuck_words([x["at"] for x in held])) if t)
         return 200, B.tray_for_page(tray, note)
 
 
@@ -938,7 +1016,7 @@ function tile(it){
   var b = el('button', 't' + (clip ? '' : ' ph') + (sel ? ' sel' : '')); b.type = 'button'; b.dataset.id = it.id;
   var im = el('div', 'im'); im.appendChild(picture(picUrl(it), it.id));
   if (selecting) im.appendChild(el('span', 'tick', sel ? '✓' : ''));
-  if (clip) { im.appendChild(el('span', 'len', mmss(it.len))); b.appendChild(im); b.appendChild(el('b', '', it.label)); b.appendChild(el('small', '', s.name)); }
+  if (clip) { if (it.away) { b.classList.add('vaway'); if (it.at && it.at.l) im.appendChild(el('span', 'atl', it.at.l)); else im.appendChild(el('span', 'len', mmss(it.len))); } else im.appendChild(el('span', 'len', mmss(it.len))); b.appendChild(im); b.appendChild(el('b', '', it.label)); b.appendChild(el('small', '', s.name)); }
   else { if (it.away) { b.classList.add('vaway'); if (it.at && it.at.l) im.appendChild(el('span', 'atl', it.at.l)); } b.dataset.n = it.n; b.appendChild(im); b.appendChild(el('small', '', s.name)); b.setAttribute('aria-label', it.words || fill(W.photo_of, {shoot: s.name})); }
   b.setAttribute('aria-pressed', selecting ? String(sel) : 'false');
   b.addEventListener('click', function(){
@@ -1029,6 +1107,8 @@ function openView(it){
   $('vmake').disabled = !!it.away; if (it.away) $('vnote').textContent = (it.at && it.at.w) || W.away;
   else if (it.pt === 'kept') $('vnote').textContent = W.kept_note;
   $('vkeep').hidden = !(!clip && it.pt === 'points' && !it.away); $('vkeep').disabled = false; $('vkeep').title = W.keep_say;
+  // ours (kit points): its drive may be back since this page was drawn: looked at again as it is opened
+  if (it.away && !it.looked) { it.looked = 1; load(function(){ var now = byId(it.id); if (viewing === it && now && !now.away) openView(now); }); }
   if (clip) {
     m.appendChild(picture(stillUrl(it), 'v' + it.id));
     var asked = 0, mine = it;
@@ -1040,11 +1120,11 @@ function openView(it){
           v.src = '/reel-video?kit=' + encodeURIComponent(D.vault) + '&key=' + encodeURIComponent(j.key) + '#t=' + it.start + ',' + it.end;
           v.addEventListener('loadedmetadata', function(){ try { v.currentTime = it.start; } catch (e) {} });
           v.addEventListener('timeupdate', function(){ if (v.currentTime >= it.end || v.currentTime < it.start - 0.3) { v.currentTime = it.start; var p = v.play(); if (p && p.catch) p.catch(function(){}); } });
-          m.textContent = ''; m.appendChild(v); $('vnote').textContent = '';
+          m.textContent = ''; m.appendChild(v); $('vnote').textContent = it.away ? (it.at && it.at.w) || W.away : '';
           var p = v.play(); if (p && p.catch) p.catch(function(){});
         } else if (j.ok && j.wait && asked++ < 60) { $('vnote').textContent = W.getting_clip; pollClip = setTimeout(ask, 1500); }
-        else $('vnote').textContent = W.cant_play;
-      }).catch(function(){ if (viewing === mine) $('vnote').textContent = W.cant_play; });
+        else $('vnote').textContent = (j && j.words) || (it.away ? (it.at && it.at.w) || W.away : W.cant_play);
+      }).catch(function(){ if (viewing === mine) $('vnote').textContent = it.away ? (it.at && it.at.w) || W.away : W.cant_play; });
     })();
   } else {
     // version 14: a photo with no post kit of its own has its big copy made the first time it is opened, so a
@@ -1309,6 +1389,8 @@ TRAY_CSS = r"""
 .ltray .lbox.ph{padding-top:125%}
 .ltray .lbox img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block}
 .ltray .lbox .ltk{position:absolute;right:4px;top:4px;width:20px;height:20px;border-radius:50%;border:1.5px solid #fff;background:rgba(0,0,0,.25);font:700 12px/17px var(--sans,Helvetica,Arial,sans-serif);color:#fff;text-align:center}
+.ltray .lt.laway img{opacity:.45}
+.ltray .lbox .lat{position:absolute;left:3px;right:3px;bottom:3px;font:600 10px/1.25 var(--sans,Helvetica,Arial,sans-serif);color:#fff;background:rgba(20,22,30,.74);border-radius:5px;padding:2px 4px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ltray .lt.on .lbox{box-shadow:inset 0 0 0 3px var(--accent,#D9603A)}
 .ltray .lt.on .ltk{background:var(--accent,#D9603A);border-color:var(--accent,#D9603A)}
 .ltray .lbox .llen{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.6);color:#fff;font-size:10px;padding:2px 4px;border-radius:3px}
@@ -1396,13 +1478,23 @@ function draw(p){
         b.appendChild(bx);
         if (clip) b.appendChild(el('b', '', it.label));
         b.title = clip ? it.label : (it.words || s.name);
+        if (it.away) { b.classList.add('laway'); if (it.at && it.at.l) bx.appendChild(el('span', 'lat', it.at.l)); }
         b.setAttribute('aria-pressed', String(p.chosen.indexOf(it.id) > -1));
         if (C.where === 'talk' && !clip) {            // v37: drag a photo onto a sentence of the talking script
-          b.draggable = true;
+          b.draggable = !it.away;
           b.addEventListener('dragstart', function(e){ e.dataTransfer.setData('text/x-lib', it.id); e.dataTransfer.effectAllowed = 'copy'; document.body.classList.add('libdrag'); });
           b.addEventListener('dragend', function(){ document.body.classList.remove('libdrag'); });
         }
         b.addEventListener('click', function(){
+          if (it.away) {                               // ours (kit points): said, never put in; looked at again, since its drive may be back
+            p.say.textContent = (it.at && it.at.w) || W.away;
+            fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+              if (!j || !j.ok || j.none) return;
+              var now = (clip ? j.clips : j.photos).filter(function(x){ return x.id === it.id; })[0];
+              if (now && !now.away) { D = j; p.say.textContent = ''; P.forEach(function(q){ draw(q); }); p.chosen.push(it.id); draw(p); clearTimeout(p.autoT); p.autoT = setTimeout(function(){ add(p); }, 900); }
+            }).catch(function(){});
+            return;
+          }
           var i = p.chosen.indexOf(it.id); if (i > -1) p.chosen.splice(i, 1); else p.chosen.push(it.id);
           var onNow = p.chosen.indexOf(it.id) > -1; b.classList.toggle('on', onNow); b.querySelector('.ltk').textContent = onNow ? '✓' : '';
           b.setAttribute('aria-pressed', String(onNow)); count(p);
@@ -1566,6 +1658,11 @@ def ensured():
         return None
 
 
+def _held_note(x):
+    """ours (kit points): what `find` adds to a line whose file can't be used right now (its drive, say)."""
+    return f" | can't be used right now: {x['at']['w']}" if x.get("at") else ""
+
+
 def cmd_find(query, photos=True, clips=True, every=False):
     ensured()
     d = data()
@@ -1596,23 +1693,23 @@ def cmd_find(query, photos=True, clips=True, every=False):
         if photos:
             say(f"Photos in the library: {len(d['photos'])}" + (f" (the first {ALL_MOST} listed)" if len(d["photos"]) > ALL_MOST else ""))
             for p in d["photos"][:ALL_MOST]:
-                say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}")
+                say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}{_held_note(p)}")
         if clips:
             say(f"Clips in the library: {len(d['clips'])}" + (f" (the first {ALL_MOST} listed)" if len(d["clips"]) > ALL_MOST else ""))
             for c in d["clips"][:ALL_MOST]:
-                say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}")
+                say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}{_held_note(c)}")
         say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
         return 0
     if photos:
         got = [p for p in d["photos"] if vault.found(pw, p["text"])] if pw else []
         say(f"Photos matching \"{' '.join(pw)}\": {len(got)}" if pw else "Photos: no word to search by. (find --all lists the whole library.)")
         for p in got:
-            say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}")
+            say(f"  {p['id']} | {names.get(p['key'], p['key'])} | {p['words'][:160]}{_held_note(p)}")
     if clips:
         got = [c for c in d["clips"] if vault.found(cw, c["text"])] if cw else []
         say(f"Clips matching \"{' '.join(cw)}\": {len(got)}" if cw else "Clips: no word to search by. (find --all lists the whole library.)")
         for c in got:
-            say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}")
+            say(f"  {c['id']} | {names.get(c['key'], c['key'])} | {c['label']} | {c['len']:g} s{where.get(c['id'], '')}{_held_note(c)}")
     say("Mark the best ones chosen on the page: library_page.py pick --for \"<their words>\" <ids>")
     return 0
 

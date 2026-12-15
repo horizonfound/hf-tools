@@ -1287,8 +1287,11 @@ def page_photos(kit, rec, rows):
         made += 1 if have else 0
         # "missing" is what the page calls a photo it can't show the real thing of: it can't be reached right
         # now, or it is there and can't be read
+        missing = src is None or unreadable
+        if have and isinstance(row.get("kp"), str):
+            missing = False         # ours (kit points): its small copy is shown, so the page looks as ever with the drive unplugged; the strip (kit_points.banner_tag) says where the photos are
         photos.append({"n": row["n"], "way": row.get("way") or "", "w": row.get("w") or 0, "h": row.get("h") or 0,
-                       "v": v, "missing": src is None or unreadable, "have": have})
+                       "v": v, "missing": missing, "have": have})
     return photos, made
 
 
@@ -1612,7 +1615,12 @@ def _get_page(handler, q):
             return _send_page(handler, arrange_page.plain_page(cant[1] + " Tell the Assistant and it'll sort it out."))
     if st["previews"]["made"] < st["previews"]["of"] and to_make:
         start_previews(kit)
-    _send_page(handler, arrange_page.page_html(kit.name, piece))
+    page = arrange_page.page_html(kit.name, piece)
+    if kit_mod.is_pointing(kit):
+        # ours (kit points): the strip under the top bar, when this kit's photos are somewhere that can't be reached
+        import kit_points
+        page = page.replace("<header class='head'>", kit_points.banner_tag(kit) + "<header class='head'>", 1)
+    _send_page(handler, page)
 
 
 def our_host(handler):

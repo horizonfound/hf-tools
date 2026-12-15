@@ -208,6 +208,39 @@ def check_waiting(w, src):
          o and o["job"]["state"] == "done" and run.get("status") == "done" and sorted(by_n(kit)) == [1, 2, 3] and by_n(kit)[3]["name"] == "fashion 3.jpg", (o and o["job"], sorted(by_n(kit))))
 
 
+def check_pulled(w, d, src):
+    """The drive pulled after the photos are in the record and before their small copies are made."""
+    code, o, said = nb.py(w, """
+import kit_points
+t = B.tray_new("kit", None)
+use, _ = B.folder_files(args["src"])
+B.add_paths(t, [args["src"] + "/" + r for r in use], base=B.Path(args["src"]))
+t["ask"] = {"ticked": [i["id"] for i in t["items"]], "name": "Pulled early", "make": None, "kind": None}
+B.tray_save(t)
+was = kit_points.relist
+def pulled(k):
+    r = was(k)
+    os.rename(args["at"], args["away"])
+    open(args["drives"], "w").write("[]")
+    return r
+kit_points.relist = pulled
+import os
+B.run_job(t["id"])
+kit = B.Path(args["content"]) / B.job(t["id"])["kit"]
+kit_points._STATUS.clear()
+print(json.dumps({"job": B.job(t["id"]), "pts": kit_points.status(kit)}))
+""", {"src": str(src), "at": str(d.at), "away": str(d.at.parent / "pulled"), "drives": str(d.file), "content": str(w.content)})
+    if (d.at.parent / "pulled").exists():
+        d.replug()
+    j = (o or {}).get("job") or {}
+    case("the drive pulled before the small copies were made: the box says the kit is made and its pictures are still to come, on which drive (never simply 'ready')",
+         j.get("state") == "done" and "6 photos" in j.get("words", "") and "G PAPA was unplugged" in j["words"] and "is ready" not in j["words"], (j, said[-400:]))
+    warm = ((o or {}).get("pts") or {}).get("warm") or {}
+    case("... and the kit's standing carries the line for its page, in plain words", warm.get("state") == "waiting" and "small pictures for 6 photos" in warm.get("words", "")
+         and "G PAPA" in warm["words"] and "ready to play" not in warm["words"], warm)
+    return j.get("kit")
+
+
 def check_add(w, src, kit, old):
     nums = {p["id"]: p["n"] for p in by_n(kit).values()}
     other = w.work / "Elsewhere"
@@ -238,6 +271,20 @@ def check_add(w, src, kit, old):
          == {k: v for k, v in old0.items() if k not in ("photos", "numbered")}, nb.rec(old))
     run = [x for x in nb.log(w)["runs"] if x["kit"] == old.name][-1]
     case("... its run in the log is a copying one (a hash for the copy, no road)", "road" not in run and len(run["moves"]) == 1 and len(run["moves"][0].get("sha256", "")) == 64, run)
+    # a dragged file (no page sends one any more) ticked beside a picked one: said, never left out in silence
+    content0 = nb.names(w.content)
+    code, out, said = nb.py(w, """
+t = B.tray_new("kit", None)
+B.add_paths(t, [args["file"]])
+t["items"].append({"id": "a" * 10, "name": "dragged.jpg", "kind": "photo", "size": 10, "from": "dropped", "got": 10, "ready": True, "src": args["file"]})
+t["ask"] = {"ticked": [i["id"] for i in t["items"]], "name": "Mixed", "make": None, "kind": None}
+B.tray_save(t)
+B.run_job(t["id"])
+print(json.dumps(B.job(t["id"])))
+""", {"file": str(sorted(src.glob("*.jpg"))[0])})
+    case("a dragged file beside a picked one: the box stops and says how, before anything is made (a file is never left out in silence)",
+         out and out.get("state") != "done" and "Use Add photos and videos" in str(out.get("words")) and nb.names(w.content) == content0, (out, said[-300:]))
+
 
 
 def get_pts(w, kit_name, **kw):
@@ -284,6 +331,16 @@ def check_routes(w, d, src, kit, old):
     page_old = page_old.decode("utf-8", "replace")
     case("an older kit's page has none of it: no strip, no Find my photos, and Open the Photos folder as ever",
          code == 200 and "kpStrip" not in page_old and "kpFind" not in page_old and "kp-strip" not in page_old and "data-sub='Photos'" in page_old, code)
+    code, o1 = w.get_json("/open?kit=" + quote(kit.name) + "&sub=")
+    code, o2 = w.get_json("/open?kit=" + quote(kit.name) + "&sub=Photos")
+    code, o3 = w.get_json("/open?kit=" + quote(old.name) + "&sub=")
+    case("Open the kit folder on a pointing kit says why the folder looks empty (an older kit's answer is the old one); its Photos folder is never 'is the drive plugged in?'",
+         o1["ok"] and "Your photos and videos stay where they are" in o1["words"] and "stay where they are" not in o3["words"]
+         and not o2["ok"] and "where they are" in o2["words"] and "plugged in" not in o2["words"], (o1, o2, o3))
+    case("its page doesn't ask for clips it already has", "class='ifoot'" not in page and "class='ifoot'" in w.http("GET", "/content/" + quote(old.name) + "/Post%20kit.html")[1].decode("utf-8", "replace"))
+    code, mk = w.http("GET", "/make-posts")
+    case("the post kits page, the door to the box, never says the Assistant makes copies: it says to keep the files where they are",
+         code == 200 and b"own copies" not in mk and b"uses them where they are, so keep them there" in mk, code)
     code, data = w.get_json("/post-kits-data")
     count0 = json.dumps(data)
 
@@ -309,6 +366,11 @@ def check_routes(w, d, src, kit, old):
     case("... every photo's small copies (520 and 1600) are still served from the kit", all(v == 200 for v in got_small.values()), got_small)
     code, state = w.get_json("/arrange-state?kit=%s&page=carousel" % quote(kit.name))
     case("... the picker still lists all 7 photos", code == 200 and isinstance(state, dict) and len(state.get("photos") or []) == 7, (code, state and list(state)[:8]))
+    case("... with none of them marked 'can't be read right now'", all(x["have"] and not x["missing"] for x in (state or {}).get("photos") or [{"have": 0}]))
+    code, pick = w.http("GET", "/arrange.html?kit=%s&piece=carousel" % quote(kit.name))
+    case("... the carousel picker opens, with the same strip under its top bar, and no path", code == 200 and b"id='kpStrip'" in pick and str(w.work).encode() not in pick, code)
+    code, pick_old = w.http("GET", "/arrange.html?kit=%s&piece=carousel" % quote(old.name))
+    case("... an older kit's picker has no strip", code == 200 and b"kpStrip" not in pick_old, code)
     case("... and not a byte of the kit's record, list or picks moved while it was away", raw(kit / ".kit" / "kit.json") == kitjson and raw(kit / ".kit" / "sheet.json") == sheet_b
          and raw(kit / ".kit" / "kit-points.json") == rec_b)
     d.replug()
@@ -342,6 +404,12 @@ def check_find_route(w, d, kit, moved_to):
 STRIP = ("(() => { const s = document.getElementById('kpStrip'); if (!s) return null; const v = e => !!e && !e.hidden && e.offsetParent !== null;"
          "return {shown: v(s), say: s.querySelector('.kp-say').textContent, find: v(s.querySelector('.kp-find')), small: v(s.querySelector('.kp-small')),"
          "accept: v(s.querySelector('.kp-accept')), went: s.querySelector('.kp-went').textContent}; })()")
+SLOT = "document.getElementById('folderWent').textContent"
+SEEN = ("(q => { const r = document.querySelector(q).getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })")
+
+
+def at_width(c, x, y):
+    c.cdp("Emulation.setDeviceMetricsOverride", {"width": x, "height": y, "deviceScaleFactor": 1, "mobile": False})
 
 
 def check_browser_box(c, w, d, src2):
@@ -350,6 +418,8 @@ def check_browser_box(c, w, d, src2):
     c.wait_for("typeof open_new_kit_box === 'function'", 20)
     c.js("open_new_kit_box({mode: 'kit'}); 1")
     c.wait_for("!!document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on') && !document.getElementById('nkbPickFolder').disabled", 15)
+    case("before anything is chosen the box says its files are used where they are, and to keep them there",
+         "uses them right where they are, so keep them there" in c.js("document.getElementById('nkbLede').textContent"), c.js("document.getElementById('nkbLede').textContent"))
     c.click("#nkbPickFolder")
     c.wait_for("document.querySelectorAll('.nkb-th').length === 4", 30)
     c.js("(() => { const i = document.getElementById('nkbNm'); i.value = 'Browser kit'; i.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
@@ -381,9 +451,35 @@ def check_browser_page(c, w, d, kit):
     case("the drive pulled while the page is open: within a few seconds the strip says where the photos are, with the small Find link beside the line (the button right there)",
          s["shown"] and "on G PAPA. Plug it in to keep going." in s["say"] and s["small"] and not s["find"] and not s["accept"], s)
     case("... and the page shows no path anywhere", c.js("document.body.innerText.indexOf('/private/') < 0 && document.body.innerText.indexOf('/mnt/') < 0"))
+    for x, y in ((390, 700), (800, 700)):
+        at_width(c, x, y)
+        c.js("scrollTo(0, 0); 1")
+        case(f"... the strip is on the screen at {x} wide without scrolling (right under the top bar)", c.js(SEEN + "('#kpStrip')"), c.js("document.getElementById('kpStrip').getBoundingClientRect().top"))
+    c.cdp("Emulation.clearDeviceMetricsOverride", {})
+    c.click("#kpStrip .kp-small")
+    c.wait_for("/can't see that folder/.test(document.querySelector('#kpStrip .kp-went').textContent)", 30)
     d.replug()
     c.wait_for("document.getElementById('kpStrip').hidden", 25)
-    case("plugged back in: the strip clears by itself", True)
+    case("plugged back in: the strip clears by itself, with what the last press said", c.js(STRIP)["went"] == "", c.js(STRIP))
+    c.click("#kpFind")
+    c.wait_for("/already found/.test(" + SLOT + ")", 30)
+    case("Find my photos on the page with nothing the matter: answered right under the button, and no warning box appears", not c.js(STRIP)["shown"], c.js(STRIP))
+    d.unplug()
+    c.wait_for("!document.getElementById('kpStrip').hidden", 25)
+    s = c.js(STRIP)
+    case("... the drive pulled after that: 'already found' is gone, not left beside 'plug it in'", "Plug it in" in s["say"] and s["went"] == "" and c.js(SLOT) == "", (s, c.js(SLOT)))
+    d.replug()
+    c.wait_for("document.getElementById('kpStrip').hidden", 25)
+
+
+def check_browser_pulled(c, w, d, kit_name):
+    """A kit whose small copies are still to make, its drive out."""
+    d.unplug()
+    c.open(w.url("/content/" + quote(kit_name) + "/Post%20kit.html"))
+    c.wait_for("(() => { const s = document.getElementById('kpStrip'); return !!s && !s.hidden; })()", 25)
+    s = c.js(STRIP)
+    case("the strip says where the photos are AND that their small pictures are still to come", "Plug it in to keep going." in s["say"] and "small pictures for 6 photos" in s["say"], s)
+    d.replug()
 
 
 def check_browser_find(c, w, kit, moved_to):
@@ -392,13 +488,20 @@ def check_browser_find(c, w, kit, moved_to):
     s = c.js(STRIP)
     case("the folder renamed: the strip says it can't find the photos, with the Find my photos button beside the line", s["shown"] and s["find"] and "Find my photos" in s["say"], s)
     c.click("#kpStrip .kp-find")
-    c.wait_for("document.querySelector('#kpStrip .kp-went').textContent.length > 0", 30)
+    c.wait_for("/\\S/.test(document.querySelector('#kpStrip .kp-went').textContent) && !/^Pick the folder in the window/.test(document.querySelector('#kpStrip .kp-went').textContent)", 30)     # (while it works: pick the folder in the window that opens)
     s = c.js(STRIP)
     case("Find my photos pressed: what was found is said right there in the strip, with the folder's name; the trouble line is gone",
          "Found" in s["went"] and moved_to.name in s["went"] and s["say"] == "" and not s["find"], s)
-    c.click("#kpFind")
-    c.wait_for("document.querySelector('#kpStrip .kp-went').textContent.indexOf('already found') > 0", 30)
-    case("the page's own Find my photos button (always there) does the same press: everything is already found", True)
+    case("... said quietly, not in the warning's colours", c.js("document.getElementById('kpStrip').classList.contains('quiet')"))
+    for x, y in ((390, 700), (800, 700)):
+        at_width(c, x, y)
+        c.open(w.url("/content/" + quote(kit.name) + "/Post%20kit.html"))
+        c.wait_for("!!document.getElementById('kpFind')", 20)
+        c.click("#kpFind")
+        c.wait_for("/already found/.test(" + SLOT + ")", 30)
+        case(f"the page's own Find my photos button (always there) does the same press, and its answer is on the screen right under it at {x} wide",
+             c.js(SEEN + "('#folderWent') && " + SEEN + "('#kpFind')"), c.js("document.getElementById('folderWent').getBoundingClientRect().top"))
+    c.cdp("Emulation.clearDeviceMetricsOverride", {})
     case("no page error on the way", not c.page_errors(), c.page_errors())
 
 
@@ -437,6 +540,7 @@ def main():
         kit = group("+ New post kit points at what was chosen", check_new, w, d, src)
         group("a run cut off part way", check_cut_off, w, src)
         group("a file that can't be read when the box goes to add it", check_waiting, w, src)
+        early = group("the drive pulled before the small copies are made", check_pulled, w, d, src)
         group("+ Add photos: on a kit that points, and on an older kit", check_add, w, src, kit, old)
         w.start(STUDIO_PICK_FOLDER_FOR_TESTS=str(src))
         group("the routes, the kit page, and the drive pulled", check_routes, w, d, src, kit, old)
@@ -457,6 +561,8 @@ def main():
                 c.__enter__()
                 bkit = group("the box in a browser", check_browser_box, c, w, d, src2)
                 group("the strip on the kit's page, in a browser", check_browser_page, c, w, d, bkit or kit)
+                if early:
+                    group("a kit whose small copies are still to make, in a browser", check_browser_pulled, c, w, d, early)
             # the folder is renamed on the drive; the server comes up again with the new folder as the one "chosen"
             moved_to = d.at / "Clients 2026"
             (d.at / "Exports").rename(moved_to)

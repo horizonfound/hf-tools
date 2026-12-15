@@ -3285,11 +3285,12 @@ def build_page(kit):
         # and Find my photos where Open the Photos folder would be (there is no such folder: nothing was copied)
         import kit_points
         points_strip = ("<style>body:not(.live) #kpFind,body:not(.live) #kpStrip{display:none}</style>"
-                        + kit_points.banner_tag(kit) + "<script>" + FIND_SCRIPT + "</script>")
+                        + kit_points.banner_tag(kit))             # right under the top bar, where it is seen at every width
+        add_tail = "<script>" + FIND_SCRIPT + "</script>"            # (after the button it belongs to)
     if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True and photos_dir(kit, rec) == kit / "Photos":
         folders = folders.replace(f"<a class='go' id='queueLink'", f"<button class='go' type='button' id='kitAdd'>{html.escape(OUR_KIT_WORDS['add_photos'])}</button> "
                                   "<a class='go' id='queueLink'", 1)
-        add_tail = ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
+        add_tail += ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
 
     lede, style, tail, trail = KIT_WORDS["lede"], "", "", None
     # v29: "Getting your photos ready to search: 40 of 72." while this kit's photos are looked at, then the line to
@@ -3367,9 +3368,9 @@ def build_page(kit):
             style += HEAD_CSS
     page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
-            + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
+            + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail) + points_strip
             + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
-            f"<p class='lede'>{html.escape(lede)}</p>{folders}{head_fan}</header>{points_strip}{pw_html}"
+            f"<p class='lede'>{html.escape(lede)}</p>{folders}{head_fan}</header>{pw_html}"
             f"<div id='pieces'>{cards}</div>{ideas_html}{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
@@ -3399,16 +3400,15 @@ REEL_OPEN_CSS = (".onereel[data-reel]{cursor:pointer;border-radius:12px;padding:
 
 # ours (kit points): Find my photos on the post kit's own page, always there for a kit that points. The press is the
 # strip's own (kit_points.banner_tag gives window.kit_points_find): the computer's folder window, then what was found,
-# said in the strip right under the buttons.
+# said right under the button that was pressed.
 FIND_SCRIPT = r"""
 (function(){
   const b = document.getElementById('kpFind'), went = document.getElementById('folderWent');
   if (!b) return;
   b.onclick = async function(){
     if (typeof window.kit_points_find !== 'function') return;
-    if (went) went.textContent = '';
     b.disabled = true;
-    try { await window.kit_points_find(); } catch (e) {}
+    try { await window.kit_points_find(went); } catch (e) {}
     b.disabled = false;
   };
 })();

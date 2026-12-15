@@ -500,6 +500,9 @@ def check_words(pk):
         notes = re.sub(r"\s+", " ", f.read_text(encoding="utf-8"))
     missing = []
     for k, v in pk.WORDS.items():
+        if k == "first_1s":         # ours (kit points): hers promised copies, and a new post kit makes none any more
+            case("the first step never promises copies: it says the files are used where they are", "copies" not in v and "keep them there" in v, v)
+            continue
         for piece in [p for p in re.split(r"\{\w+\}", re.sub(r"</?em>", "", v)) if p.strip(" ()")]:
             p = re.sub(r"\s+", " ", piece).strip(" ()")
             if p in ("photo", "photos", "reel", "reels", "carousel", "carousels", "story", "stories", "talking reel", "talking reels", "posts", "←"):

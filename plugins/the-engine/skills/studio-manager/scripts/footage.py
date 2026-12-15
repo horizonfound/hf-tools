@@ -354,7 +354,12 @@ def take_stills(vm, v, times, into, name, shape):
     """Stills of one video at these times, fitted to the sheet's cells, in a new folder. (cells, answer)."""
     f = v["facts"]
     edge = fit_edge(f.get("w"), f.get("h"), shape[1], shape[2])
-    r = vm.stills(v["path"], times, into, name=name, edge=edge, f=f, deadline=time.time() + 60 + vm.still_secs() * len(times))
+    path = v["path"]
+    if v.get("kp") and not reel_page._reachable(v):      # ours (kit points): its drive is out: the small copy the kit kept
+        path, f = reel_page._kept_copy(v.get("in_kit"), v), None
+        if path is None:
+            return None, {"words": v.get("away") or ""}
+    r = vm.stills(path, times, into, name=name, edge=edge, f=f, deadline=time.time() + 60 + vm.still_secs() * len(times))
     if not r.get("ok"):
         return None, r
     folder = Path(r["folder"])
@@ -407,9 +412,14 @@ def cmd_scan(kit, every=None, reel=None):
         coming = [c for c in coming if (c.get("name") if isinstance(c, dict) else str(c)) in own["videos"]]
     if not vids and coming:
         return stop("the only footage is still being copied in. Run the scan again once it's done.")
+    if not vids and reel_page.is_pointing(kit):
+        return stop("there's no footage in this post kit yet. On the reel page, Add my footage lets them choose their videos.")   # ours (kit points)
     if not vids:
         return stop(f"there's no footage yet. Videos go in the Footage folder inside {reel_page.short_name(kit.name)}: "
                     "on the reel page, Add my footage opens it.")
+    why = reel_page.points_gate(kit, vnames=[v["name"] for v in vids])
+    if why:                                     # ours (kit points): a look needs the videos themselves; nothing is made or written without them
+        return stop(why + " Then run the scan again.")
     ask, feel = their_notes(kit, reel)
     # their notes and their feel first, then the rules (SELECTS.md: "the photographer's notes and feel, then the rules")
     if ask:
@@ -441,6 +451,9 @@ def cmd_scan(kit, every=None, reel=None):
     ok_pics, why_pics = pictures.ready()
     look = vm.fresh_folder(looks_dir(kit), "look")
     times_of = photo_times(kit)
+    unseen = reel_page.points_gate(kit, [x["n"] for x in arrange.sheet_rows(kit)]) if reel_page.is_pointing(kit) else ""
+    if unseen:                                  # ours (kit points): the videos are here, some of the photos aren't
+        say("NOTE: I can't match every photo to these videos by the clock right now. " + unseen)
     report = {"kit": kit.name, "when": arrange.now_iso(), "notes": ask, "feel": feel, "videos": []}
     say(f"\nThis look: {look}  (a new folder; earlier looks are kept as they were)")
     if coming:
@@ -514,6 +527,8 @@ def cmd_scan(kit, every=None, reel=None):
         if during:
             say("  Photos taken while this was recording (if the camera's and phone's clocks agree): "
                 + ", ".join(during_words(x, length) for x in during))
+        elif unseen and start:
+            say("  None of the photos I can reach right now were taken while this was recording.")
         elif times_of and start:
             say("  No photos were taken while this was recording, going by the clocks (they may not agree).")
         elif not start:
@@ -539,6 +554,10 @@ def cmd_close(kit, given, a, b, every=CLOSE_EVERY, photo=None):
     if v is None:
         return stop(f"there's no video \"{given}\" in this shoot's Footage folder. Use the key the scan printed.")
     f = v["facts"]
+    why = v["away"] if v.get("kp") and v.get("away") else ""
+    why = why or reel_page.points_gate(kit, [photo] if photo is not None else [], [v["name"]])
+    if why:                                     # ours (kit points): the video itself (and the photo) is what is looked at
+        return stop(why + " Then run close again.")
     if f.get("refused"):
         return stop(f"{v['name']}: {f['refused']}")
     length = float(f.get("length") or 0)
@@ -629,6 +648,8 @@ def check_moments(d, vids, on_sheet, pick):
         if f.get("refused"):
             raise Wrong(f"moment {i}: {v['name']} can't be used ({f['refused']})")
         length = float(f.get("length") or 0)
+        if v.get("away") and v.get("kp") and not length:
+            raise Wrong(f"moment {i}: {v['away']}")          # ours (kit points): never looked at yet, so nothing can be checked
         s, e = secs(m.get("start")), secs(m.get("end"))
         if s is None or e is None:
             raise Wrong(f"moment {i}: give its start and end as seconds (42.0) or minutes and seconds (\"0:42\").")
@@ -877,7 +898,7 @@ def cmd_picks(kit, all_of_them=False):
             times.append(round(t, 3))
             t += every
         cols, cw, ch, per = layout(v["facts"].get("w") or 0, v["facts"].get("h") or 0)
-        cells, r = take_stills(vm, v, times, look, m["id"], (cols, cw, ch))
+        cells, r = take_stills(vm, dict(v, in_kit=kit), times, look, m["id"], (cols, cw, ch))
         if cells is None:
             say(head + f"  (no sheet: {r.get('words') or 'the stills could not be taken'})")
             continue

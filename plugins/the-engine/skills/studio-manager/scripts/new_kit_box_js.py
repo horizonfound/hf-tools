@@ -304,7 +304,7 @@ function setMode(m){
   const f = S.facts || {};
   const lib = single || (m === 'add' && !!f.library);       // v36 section 13: only single posts draw from Your library
   $('nkbT').innerHTML = single ? W.single_title_new : kit ? W.kit_title : (f.title || W.kit_title);   // markup of ours (an <em>); a kit's name comes escaped
-  $('nkbLede').textContent = single ? '' : kit ? W.kit_lede : (f.lede || ''); $('nkbLede').hidden = single;
+  $('nkbLede').textContent = single ? '' : (kit ? W.kit_lede : (f.lede || '')) + (f.points ? ' ' + W.kp_keep : ''); $('nkbLede').hidden = single;
   $('nkbNameRow').hidden = !kit; $('nkbMakeRow').hidden = !single;
   // round 5: "Not sure what to post?" opens Ideas for a single post; "Or make your own" above the steps
   $('nkbIdeas').hidden = !single; $('nkbOr').hidden = !single;

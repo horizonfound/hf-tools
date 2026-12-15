@@ -76,6 +76,7 @@ import brand            # noqa: E402
 import look             # noqa: E402
 import reel_page        # noqa: E402
 import kit_ready        # noqa: E402
+import kit_points       # noqa: E402  (ours: a post kit that points at its photos and videos where they are)
 import addons           # noqa: E402
 import this_computer    # noqa: E402
 import talking_rec as TR  # noqa: E402
@@ -514,7 +515,50 @@ OUR_WORDS["s1_say_single"] = (
 # (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
 # that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
+# ours (kit points): a post kit that points has no Photos, Talking or Footage folder to open, so on such a kit these
+# lines of the page say what is really there. Each stands in for the word of the same name, on that kit only. Drafts.
+POINTS_WORDS = {
+    "s1_say": "Press {b}Choose video{eb} and pick the one where you're talking to the camera, then press {b}Edit my video{eb}.",
+    "vc_say": "{dur}Used where it is. Nothing is copied.",
+    "vc_none_say": "The one where you're talking to the camera. It's used where it is, nothing is copied.",
+    "no_videos": "No talking video yet. Press Choose video.",
+    "add_photos_title": "Opens a box where you choose more photos for this shoot",
+    "vp_say": "Your videos come from this post kit. Pick one, find where it should start, and press {b}Use from here{eb}. "
+              "It plays without its sound, under what you're saying.",
+    "vp_none": "No videos in this post kit yet. Press {b}Add videos{eb} and choose them. They're used where they are, nothing is copied.",
+    "vp_open": "Add videos",
+    "vp_refresh": "Look again",
+}
+# what the two presses answer there
+POINTS_CHOSE_INSIDE = ("That one is inside the Assistant's own folder, so it can't be used from there. Choose the one on your "
+                       "computer or your drive.")
+POINTS_NO_FOLDER = "This post kit uses your videos where they are, so there's no folder to open. Press Choose video."
 OUR_WORDS.update({"make_" + k: v for k, v in TR.OUR_MAKE_WORDS.items()})
+
+# ours (kit points): on a pointing kit + Add more photos and Add videos open the one box that adds (there is no folder
+# to open), and the page looks again the moment its files can be reached, or can't. Each press is taken before the
+# page's own handler for that button, which opens a folder.
+POINTS_JS = r"""
+(function(){
+  var T = window.Talk, kit = document.body.dataset.kit;
+  function box(after){
+    if (!window.open_new_kit_box) return false;
+    window.open_new_kit_box({mode: 'add', kit: kit, onDone: function(j){ after((j && j.words) || ''); return false; }});
+    return true;
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('#addPhotos, #vpOpen') : null;
+    if (!b) return;
+    var photos = b.id === 'addPhotos';
+    var open = box(photos ? function(words){ document.getElementById('addPhotosSay').textContent = words; T.poll(true); }
+                          : function(words){ if (words) T.toast(words); document.getElementById('vpRefresh').click(); });
+    if (open) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  function again(){ if (T.quiet()) T.poll(true); }
+  document.addEventListener('kit-points', again);
+  document.addEventListener('kit-points-found', again);
+})();
+"""
 
 CANT_FIND = arrange.CANT_FIND
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
@@ -590,6 +634,8 @@ def open_talking(body):
     if bad:
         return bad
     w = page_words()
+    if TR.pointing(kit):                      # ours (kit points): it has no Talking folder, and none is made
+        return 200, {"ok": False, "words": POINTS_NO_FOLDER}
     if not TR.talking_ok(kit):                # a link, or not a folder: never opened, never written into
         arrange.log("talking page: the shoot's Talking folder is a link or not a folder, so it isn't opened")
         return 200, {"ok": False, "words": w["cant_open"]}
@@ -635,13 +681,16 @@ def _start_from_page(body):
     try:
         talks = TR.list_talks(kit)
         talk = TR.talk_by_key(kit, key, talks)
+        if talk is None and TR.pointing(kit):
+            return TR.start(kit, key)          # ours (kit points): it says why, and writes nothing
         if talk is None:
             return 404, {"ok": False, "why": "gone", "words": TR.JOB_WORDS["not_in_folder"]}
         if TR.job_running(kit) or TR._starting(TR.read_job(kit)):
             return 409, {"ok": False, "why": "working", "words": TR.JOB_WORDS["still_working"]}
         rec = TR.load(kit)
         on_it = rec.get("video") == talk["name"]
-        if on_it and rec.get("words") and rec.get("status") == "ready" and TR.video_state(kit, rec, talks) == "here":
+        # ours (kit points): "away" (only ever a pointing kit's): its script is made, and needs nothing from the drive
+        if on_it and rec.get("words") and rec.get("status") == "ready" and TR.video_state(kit, rec, talks) in ("here", "away"):
             return 200, {"ok": True, "already": True}
         if not on_it:                          # no transcriber is needed for this: it works on a PC too
             entry = TR.words_for(kit, talk["name"])
@@ -695,12 +744,14 @@ def choose_video(body):
     if bad:
         return bad
     w = page_words()
-    if not TR.talking_ok(kit):
+    if not TR.talking_ok(kit) and not TR.pointing(kit):
         return 200, {"ok": False, "words": w["cant_open"]}
     got, why = this_computer.pick_files(w["choosing"], this_computer.VIDEO_PICKS)
     if not got:
         return 200, {"ok": False, "cancelled": why == "cancelled", "words": "" if why == "cancelled" else w["chose_cant"]}
     src = Path(got[0])
+    if TR.pointing(kit):
+        return _point_at(kit, src, w)          # ours (kit points)
     d = TR.talking_dir(kit)
     try:
         d.mkdir(exist_ok=True)
@@ -725,6 +776,28 @@ def choose_video(body):
     except OSError as e:
         arrange.log(f"talking page: a chosen video couldn't come in: {e.__class__.__name__}")
         return 200, {"ok": False, "words": w["chose_cant"]}
+    return 200, {"ok": True, "name": name}
+
+
+def _point_at(kit, src, w):
+    """choose_video on a pointing kit (ours): the video is POINTED AT as a talking video, where it is: no Talking
+    folder, no link, no copy. Its facts are read now, while it can be reached. Answers {ok, name}, as choose_video."""
+    try:
+        res = kit_points.point(kit, [src], role="talking")
+    except kit_points.Trouble as e:
+        return 200, {"ok": False, "words": str(e)}
+    except OSError as e:
+        arrange.log(f"talking page: a chosen video couldn't be pointed at: {e.__class__.__name__}")
+        return 200, {"ok": False, "words": w["chose_cant"]}
+    if not res["ids"]:
+        # inside the Assistant's own folder (the one kind of video the box leaves out), or not readable right now
+        return 200, {"ok": False, "words": POINTS_CHOSE_INSIDE if res["left"] and not res["unread"] and not src.is_symlink() else w["chose_cant"]}
+    pid = res["ids"][0]
+    try:
+        kit_points.warm(kit, ids=[pid])
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (its facts are read again when it is listed)
+        arrange.log(f"talking page: a chosen video couldn't be read yet: {e.__class__.__name__}")
+    name = next((v["name"] for v in kit_points.videos(kit, "talking") if v["kp"] == pid), src.name)
     return 200, {"ok": True, "name": name}
 
 
@@ -784,6 +857,11 @@ def _with_make(kit, st):
         st["make"] = TR.make_for_page(kit)
     except (OSError, ValueError):
         st["make"] = None
+    if TR.pointing(kit):                       # ours (kit points): where its files stand, for the strip (never a path)
+        try:
+            st["pts"] = kit_points.status(kit)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     if isinstance(st.get("rec"), dict):
         _to_draw(kit, st)
     return st
@@ -833,6 +911,8 @@ def _to_draw(kit, st):
 def footage_count(kit):
     """How many videos are in this post kit's own Footage folder, from a plain listing (nothing opened, nothing
     made): what "The Assistant places them" goes by (her v33: it means photos and videos). 0 when it can't tell."""
+    if TR.pointing(kit):                       # ours (kit points): its record's, the same with the drive unplugged
+        return len(kit_points.videos(kit, "footage"))
     try:
         d = Path(kit) / reel_page.FOOTAGE
         if not reel_page._own_folder(Path(kit), reel_page.FOOTAGE) or not d.is_dir():
@@ -1361,6 +1441,10 @@ def page_html(kit_name, idea=None):
         if post:
             title = doc_title = post                    # (v36 fix round) the post's own name, as its reel page has
             short = w["single_short"].replace("{post}", post)
+    kdir = arrange.kit_by_name(kit_name)
+    points = kdir is not None and TR.pointing(kdir)    # ours (kit points)
+    if points:
+        w = dict(w, **{k: reel_page.pc_words(v) for k, v in POINTS_WORDS.items()})
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
@@ -1379,7 +1463,7 @@ def page_html(kit_name, idea=None):
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>" + e(doc_title) + "</title>"
         "<style>" + look.head_css() + talking_css.css() + idea_css + "</style></head>"
-        "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + ">"
+        "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + (" data-points='1'" if points else "") + ">"
         "<div class='wrap'>"
         # her v27 bar: her Back pill kept and hidden (style="display:none", as hers), then the path at the top
         # (look.crumbs: every link a path of this server, the kit by its folder name, never a path on the disk)
@@ -1387,7 +1471,7 @@ def page_html(kit_name, idea=None):
         + e(w["back_kit"]) + "</a>"
         + look.crumbs(reel_page.single_trail(kit_name, "talking", what="talk")
                       or look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
-        + brand.bar() + "</div>"
+        + brand.bar() + "</div>" + (kit_points.banner_tag(kdir) if points else "") +      # ours (kit points): the strip
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(title) + "<em>.</em></h1>"
         "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
@@ -1396,9 +1480,9 @@ def page_html(kit_name, idea=None):
         "<div class='result' id='result'></div></div>"
         + _floating(w) + _dock(w) +
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
-        + ("<script src='/box.js'></script>" if single else "") +       # + Add more photos opens the one box, for this single post
+        + ("<script src='/box.js'></script>" if single or points else "") +       # + Add more photos opens the one box, for this single post
         "<script>" + reel_page.REELS_JS + "</script>"
-        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script>"
+        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + (POINTS_JS if points else "") + "</script>"
         + _putday() + "</body></html>")       # round 4: "Put it on your calendar?" once it's made
 
 

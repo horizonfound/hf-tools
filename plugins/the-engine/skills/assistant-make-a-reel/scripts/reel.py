@@ -104,6 +104,10 @@ def slug(s):
 
 def edited_photos(folder):
     folder = Path(folder)
+    if not folder.is_dir() and _pointing(folder.parent):        # ours (kit points)
+        say(f"STOP: this post kit uses its photos where they are, so it has no Photos folder. Give --kit \"{folder.parent.name}\" "
+            "(the kit's own folder) and the numbers are the ones on its list.")
+        sys.exit(2)
     if not folder.is_dir():
         say(f"STOP: no folder at {folder}")
         sys.exit(2)
@@ -113,6 +117,17 @@ def edited_photos(folder):
         say(f"STOP: no photos in {folder}")
         sys.exit(2)
     return out
+
+
+def _pointing(kit):
+    """Does this post kit point at its photos and videos where they are (kit_points.py)? ours (kit points)."""
+    if not kit:
+        return False
+    try:
+        import kit_points
+        return bool(kit_points.is_pointing(Path(kit).expanduser()))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
 
 
 def kit_reel_name(folder_name, short):
@@ -338,6 +353,11 @@ def kit_numbers(kit, folder):
         rows = [x for x in d.get("photos", []) if isinstance(x, dict) and type(x.get("n")) is int and isinstance(x.get("file"), str)]
     except (OSError, ValueError, AttributeError, TypeError):
         return None
+    if rows and _pointing(kit):
+        # ours (kit points): the kit holds no photos. Each row's photo is where the photographer keeps it; one that
+        # can't be used right now gets a place that is never there, so no other file is ever used for it.
+        import kit_points
+        return kit_points.with_files(Path(kit).expanduser(), rows)
     same = os.path.normcase
     if not rows or same(str(d.get("folder") or "")) != same(str(Path(folder))):
         return None
@@ -402,12 +422,34 @@ def read_picks(a, n_clips=0):
     return by_n, picks, hints, order
 
 
+def _strip_files(kit, rows):
+    """ours (kit points): a picture for each of these photos: the photo, or the small copy the kit kept when its drive is
+    out. One with neither stops the strip, naming the drive."""
+    import arrange
+    import kit_points
+    out, none = [], []
+    for x in rows:
+        f = Path(x["file"])
+        if not f.is_file():
+            f = arrange.earlier_copy(kit, x, arrange.SIZES["s"]) or arrange.earlier_copy(kit, x, arrange.SIZES["l"])
+        if f is None:
+            none.append(x["n"])
+        out.append(f)
+    if none:
+        say("STOP: " + (kit_points.check(kit, numbers=none, vnames=[])["words"] or "some of these photos can't be read right now."))
+        sys.exit(2)
+    return out
+
+
 def cmd_strip(a):
     """The picks in play order, one or two rows, numbered as on the sheet: read the flow in one look."""
     by_n, picks, _, _ = read_picks(a)
     wd = workdir(a.shoot, a.folder, a.kit)
     per_row = len(picks) if len(picks) <= 8 else (len(picks) + 1) // 2
-    out = make_sheets([by_n[n]["file"] for n in picks], wd, cell=260, per_row=per_row, labels=picks, name="strip")
+    files = [by_n[n]["file"] for n in picks]
+    if _pointing(a.kit):
+        files = _strip_files(Path(a.kit).expanduser(), [by_n[n] for n in picks])
+    out = make_sheets(files, wd, cell=260, per_row=per_row, labels=picks, name="strip")
     say(f"Strip: {out[0]}  (left to right, top row then bottom, the order the reel plays)")
     note = _pictures_note()
     if note:
@@ -764,9 +806,26 @@ def _vault_use(a):
         sys.exit(2)
 
 
+def _points_use(a, clips):
+    """--kit a post kit that points at its photos and videos (ours, kit points): every photo picked, and every clip's
+    video that is one of the kit's, must be there as it was added. One that isn't stops the make in plain words that
+    name its drive, before anything is written. A dry run needs none of them."""
+    if a.dry_run or not _pointing(a.kit):
+        return
+    import kit_points
+    kit = Path(a.kit).expanduser()
+    used = {os.path.normcase(str(c.get("path") or "")) for c in clips}
+    names = [v["name"] for v in kit_points.videos(kit, None) if os.path.normcase(str(v["path"])) in used]
+    got = kit_points.check(kit, numbers=pick_numbers(a.picks), vnames=names)
+    if not got["ok"]:
+        say("STOP: " + got["words"])
+        sys.exit(2)
+
+
 def cmd_make(a):
     _vault_use(a)
     clips = read_clips(a.clips) if a.clips else []
+    _points_use(a, clips)
     by_n, picks, hints, order = read_picks(a, len(clips))
     frames = {}
     if getattr(a, "frames", None):                     # v37: where each photo sits in the tall frame (the reel page's Move)

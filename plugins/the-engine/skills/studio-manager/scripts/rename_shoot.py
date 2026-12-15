@@ -17,6 +17,9 @@ move written to _studio/rename-log.json before it happens; every renamed
 photo re-read against the backup's hash for its original frame. The
 `original` path kept in index.json is what makes this safe to do any
 number of times.
+
+A post kit that points at photos in here (kit_points.py) follows a folder's rename, and keeps a shoot's files from
+being renamed while it points at them: see "post kits that POINT" below.
 """
 import argparse
 import json
@@ -363,6 +366,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
         entry["files_only"], entry["file_base"] = True, files_base   # the folder and the shoot's name are not this entry's
     if GONE.get(shoot["id"]):
         entry["gone"] = list(GONE[shoot["id"]])     # photos no longer in the folder when this rename was planned
+    note_kits(session, entry, {old_folder.as_posix()})    # ours (kit points): written down with the moves, before the first one
     log["renames"].append(entry)
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
 
@@ -428,6 +432,9 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
     write_records(session, studio, shoot["id"], new_folder, moves, None if files_base else new_name)
     entry["finished"] = datetime.now().isoformat(timespec="seconds")
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    _cut_for_tests("before-kits")
+    if tell_kits(session, studio, entry):     # ours (kit points): problem or not, the files are where the records say
+        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     if entry["problems"]:
         say("  PROBLEMS (every move is in rename-log.json):")
         for p in entry["problems"][:10]:
@@ -540,6 +547,194 @@ def follow_kits(session, studio):
             say("  The post kit made from this shoot now reads its photos from the renamed folder.")
     except (Exception, SystemExit) as e:  # noqa: BLE001
         say(f"  (the post kit made from this shoot could not be told about the new folder just now: {e.__class__.__name__})")
+
+
+# ---------------------------------------------------------------- post kits that POINT   # ours (kit points)
+#
+# A post kit made by the box points at each photo and video where it is (kit_points.py), and that can be inside a
+# shoot folder of a backup: a JPEG shooter's photos, the clips, an Exports folder they made in there.
+#   the shoot's FOLDER is renamed, or shoots are joined   every kit that pointed at one of those files follows it
+#                  (kit_points.follow: only the very same file, by its size and first megabyte)
+#   the shoot's FILES are renamed                         refused while a kit points at one of those very files
+# Looked for before the first move and noted in the same log as the moves ("kits": {"waiting": true}), so a rename
+# cut off before the kits were told, or a kit that could not be read at that moment, is put right by the next
+# rename or join of this backup. Where no kit points into the shoot nothing is noted and nothing is different.
+# Only a kit's own record is ever written, by kit_points; nothing of theirs is touched.
+
+POINT_WORDS = {   # ours, drafts: plain, never a path
+    "followed": 'The post kit "{kit}" follows its {n} to where they are now.',
+    "followed_one": 'The post kit "{kit}" follows its {n} to where it is now.',
+    "not_sure": ('{n} in your post kits had been saved again since you added them, so they did not follow. '
+                 "Add them to the post kit again."),
+    "unread": ('The Assistant can\'t read the post kit "{kit}" right now, so it may not know where its photos went. '
+               "If it can't find them, open it and press Find my photos."),
+    "away": ("Your post kits are on a drive that isn't plugged in, so the Assistant couldn't check whether one uses "
+             "these photos. If one can't find its photos later, open it and press Find my photos."),
+    "files_unread": ('The Assistant can\'t read the post kit "{kit}" right now, and it may use these photos. '
+                     "So the file names stay as they are, and nothing was renamed."),
+    "files_away": ("Your post kits are on a drive that isn't plugged in, and one may use these photos. "
+                   "So the file names stay as they are, and nothing was renamed. Plug it in and try again."),
+}
+
+
+_SAID = set()
+
+
+def _say_once(line):
+    """A kit that can't be read is named once in a run, however many earlier renames it still has to hear about."""
+    if line not in _SAID:
+        _SAID.add(line)
+        say("  " + line)
+
+
+def _fold(rel):
+    """A place as a drive that ignores capitals and spells accents two ways would compare it."""
+    return unicodedata.normalize("NFC", str(rel)).casefold()
+
+
+def pointing_kits():
+    """([every post kit that points], were they to be seen?). False: their drive is out, or the folder can't be
+    listed right now. That is never "there are none"."""
+    import kit_points
+    import posts
+    h = posts.home()
+    if h is None:
+        return [], True
+    content = h / posts.CONTENT_NAME
+    try:
+        names = sorted(os.listdir(content))
+    except (FileNotFoundError, NotADirectoryError):
+        return [], h.parent.is_dir()        # the drive is in and there is no such folder: no kits. Else: its drive is out
+    except OSError:
+        return [], False
+    return [content / n for n in names if not n.startswith(".") and (content / n).is_dir() and kit_points.is_pointing(content / n)], True
+
+
+def pointed_under(kit, root):
+    """[(point, its place under root)] for what this kit points at inside root, by where each file should be right
+    now (its drive may have come back under another letter). One whose own drive is out is nowhere, so left out."""
+    from vault_points import place_now
+    import kit_points
+    top_ = Path(os.path.realpath(root)).parts
+    out, real = [], {}
+    for pt in kit_points.load(kit).values():
+        now, _away = place_now(pt)
+        if now is None:
+            continue
+        folder = str(now.parent)
+        if folder not in real:
+            real[folder] = Path(os.path.realpath(folder)).parts
+        parts = real[folder] + (now.name,)
+        if len(parts) > len(top_) and [_fold(x) for x in parts[:len(top_)]] == [_fold(x) for x in top_]:
+            out.append((pt, "/".join(parts[len(top_):])))
+    return out
+
+
+def note_kits(session, entry, folders):
+    """Before the first move: does a kit point at anything in these folders of the shoot(s)? Then the entry says its
+    kits are waiting to be told. A kit that can't be read, or kits that can't be seen, are waited for too."""
+    if "kits" in entry:
+        return
+    try:
+        import kit_points
+        kits, seen = pointing_kits()
+        tops = {_fold(f) for f in folders}
+        if not seen or any(kit_points.why_unreadable(k) or any(_fold(rel.split("/")[0]) in tops for _, rel in pointed_under(k, session))
+                           for k in kits):
+            entry["kits"] = {"waiting": True}
+    except (Exception, SystemExit):  # noqa: BLE001  (never stops a rename; looked at again after it)
+        entry["kits"] = {"waiting": True}
+
+
+def tell_kits(session, studio, entry):
+    """The files of this entry (a rename's or a join's) are where they are going: every kit that pointed at one of
+    them is told. Each file is looked up in the backup's own records (where it is NOW, whatever was renamed since).
+    Run again it changes nothing. Never stops a rename: that is done. True when the entry changed."""
+    if not (entry.get("kits") or {}).get("waiting"):
+        return False
+    try:
+        import kit_points
+        kits, seen = pointing_kits()
+        if not seen:
+            _say_once(POINT_WORDS["away"])
+            return False
+        session, studio = Path(session), Path(studio)
+        now_at = {p.get("original"): p["file"] for p in load(studio, "index.json")["photos"] if p.get("original")}
+        moves = [m for m in entry.get("moves", []) if not m.get("phantom")]
+        files, folders = {}, {}
+        for m in moves:
+            to = now_at.get(m.get("original")) or m["to"]
+            files[_fold(m["from"])] = to
+            if entry.get("staging"):        # a join cut off while the files were gathered: pointed at in there
+                files.setdefault(_fold((Path(entry["staging"]) / inside(m["to"])).as_posix()), to)
+        if entry.get("shoot") and moves:    # a whole folder was renamed: what else they keep in it went along
+            here = next((s.get("folder") for s in load(studio, "shoots.json")["shoots"] if s["id"] == entry["shoot"]), None)
+            folders[_fold(top(moves[0]["from"]))] = [f for f in (here, top(moves[0]["to"]).as_posix()) if f]
+        pairs, unread = [], []
+        for kit in kits:
+            if kit_points.why_unreadable(kit):
+                unread.append(kit)
+                continue
+            for pt, rel in pointed_under(kit, session):
+                head, _, rest = rel.partition("/")
+                places = [files[_fold(rel)]] if _fold(rel) in files else [f"{f}/{rest}" for f in folders.get(_fold(head), []) if rest]
+                if not places or kit_points.where(kit, pt)["state"] in ("here", "away"):
+                    continue
+                to = next((x for x in places if on_disk(session / x)), None)
+                if to and (pt["place"], str(session / to)) not in pairs:
+                    pairs.append((pt["place"], str(session / to)))
+        got = kit_points.follow(pairs) if pairs else {"kits": {}, "unread": [], "n": 0}
+        unread += [k for k in kits if k.name in got["unread"] and k not in unread]
+        for name, n in got["kits"].items():
+            shown = kit_points.shoot_name(next(k for k in kits if k.name == name))
+            say("  " + POINT_WORDS["followed_one" if n == 1 else "followed"].format(kit=shown, n="file" if n == 1 else f"{n:,} files"))
+        for kit in unread:
+            _say_once(POINT_WORDS["unread"].format(kit=kit_points.shoot_name(kit)))
+        left = sum(1 for a, _ in pairs for k in kits if k not in unread and any(this_computer.same_place(p["place"], a) for p in kit_points.load(k).values()))
+        if left:
+            say("  " + POINT_WORDS["not_sure"].format(n="1 file" if left == 1 else f"{left:,} files"))
+        had = dict((entry["kits"].get("followed") or {}))
+        for name, n in got["kits"].items():
+            had[name] = had.get(name, 0) + n
+        entry["kits"] = {"waiting": bool(unread), "followed": had}
+        return True
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        say(f"  (the post kits that use these photos could not be told just now: {e.__class__.__name__})")
+        return False
+
+
+def told_later(session, studio):
+    """Kits still waiting to be told about an earlier rename or join of this backup (it was cut off right after the
+    files moved, the kit could not be read, the kits' drive was out): told now, oldest first."""
+    from join_shoots import LOG, read_json, write_json
+    rows = []
+    for name, key in (("rename-log.json", "renames"), (LOG, "joins")):
+        log = read_json(Path(studio) / name)
+        for e in (log.get(key) or [] if isinstance(log, dict) else []):
+            if isinstance(e, dict) and e.get("finished") and isinstance(e.get("kits"), dict) and e["kits"].get("waiting"):
+                rows.append((str(e.get("started") or ""), len(rows), name, log, e))
+    for _, _, name, log, e in sorted(rows, key=lambda x: x[:2]):
+        if tell_kits(session, studio, e):
+            write_json(Path(studio) / name, log)
+
+
+def pointed_files(session, moves):
+    """Why these files keep their names: a post kit points at one of the very files this rename would rename, or one
+    can't be read right now (it may). The words, or None when they may be renamed."""
+    import kit_points
+    names = {_fold(m["from"]) for m in moves if not same_text(m["from"], m["to"])}
+    if not names:
+        return None
+    kits, seen = pointing_kits()
+    if not seen:
+        return POINT_WORDS["files_away"]
+    unread = None
+    for kit in kits:
+        if any(_fold(rel) in names for _, rel in pointed_under(kit, session)):
+            return FILES_WORDS["has_kit"]
+        if unread is None and kit_points.why_unreadable(kit):
+            unread = kit
+    return POINT_WORDS["files_unread"].format(kit=kit_points.shoot_name(unread)) if unread else None
 
 
 def _cut_for_tests(where):
@@ -739,6 +934,8 @@ def finish_unfinished(session, studio):
         entry["problems"] = [p for p in entry.get("problems", [])
                              if not p.startswith("after the rename, ") and not any(ph in p for ph in phantom_names)]
         entry["verified"] = 0
+        if new_folder:
+            note_kits(session, entry, {new_folder.as_posix(), old_folder.as_posix()})    # ours (kit points)
         folder_moved = bool(new_folder) and (same_text(new_folder, old_folder) or on_disk(session / new_folder))
         try:
             if new_folder and not folder_moved and on_disk(session / old_folder):
@@ -817,6 +1014,8 @@ def finish_unfinished(session, studio):
         resolve_phantoms(session, entry)
         entry["finished"] = datetime.now().isoformat(timespec="seconds") + " (finished on a later run)"
         log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+        if tell_kits(session, studio, entry):     # ours (kit points)
+            log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         say(f"  {entry['verified']} of {len(real)} verified" + (f"; problems: {entry['problems'][:5]}" if entry["problems"] else ""))
         if entry["problems"]:
             sys.exit(1)
@@ -885,6 +1084,7 @@ def work(a, session, studio, join_shoots):
         join_shoots.finish_unfinished(session, studio)
     if not a.dry_run:
         follow_kits(session, studio)   # (a rename cut off after its files moved and before the kit was told)
+        told_later(session, studio)    # ours (kit points): the same, for a kit that points
 
     jobs = []
     if a.from_names:
@@ -907,6 +1107,10 @@ def work(a, session, studio, join_shoots):
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, a.shoot, keep, files_base=base)
         if KIT_KEEPS_FILE_NAMES and moves and kit_reads(session, studio, a.shoot, moves):
             say("STOP: " + FILES_WORDS["has_kit"])
+            sys.exit(2)
+        why = pointed_files(session, moves) if KIT_KEEPS_FILE_NAMES and moves else None    # ours (kit points)
+        if why:
+            say("STOP: " + why)
             sys.exit(2)
         apply(session, studio, shoot, old_folder, new_folder, moves, keep, a.dry_run, files_base=base)
         if not a.dry_run:

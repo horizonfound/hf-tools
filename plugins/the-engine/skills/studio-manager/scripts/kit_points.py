@@ -24,9 +24,11 @@ RECORDS, all in <kit>/.kit/ (nothing is ever written anywhere else but the Assis
                               "added", "run": the box run that added it, "was": the last 12 earlier places,
                               photo:  "n" (its number, for life), "w", "h", "way",
                               video:  "role": "footage" | "talking", "vname": its name in the kit (unique),
-                                      "vkey": its key on the pages (made once at add, never recomputed, so
-                                      .kit/footage/<vkey>/ outlives a relink or a time shift)}}}
-    kit-points.prev.json   the version before, kept at every write
+                                      "vkey": its key on the pages (made at add and kept, so
+                                      .kit/footage/<vkey>/ outlives a relink or a time shift; only Use the new
+                                      versions gives a new one, since that is another film),
+                              "also": a second role, when the same video was added on the other page too}}}
+    kit-points.prev.json   the version before, kept at every write (the very first write keeps a second copy of itself)
     kit-points.damaged-<date>-<pid>.json   a damaged record, kept aside (the version before carries on)
     kit-points-finds.json  {"runs": [...]}: every Find my photos and every rename followed, written BEFORE the
                            record changes (last 20)
@@ -39,7 +41,9 @@ RECORDS, all in <kit>/.kit/ (nothing is ever written anywhere else but the Assis
 
 "Can't read it" is never "it is empty": a record that is there and can't be read stops every writer (Trouble),
 a damaged one falls back to the version before, and a reader gets {} with why_unreadable() saying why; the
-numbered list stays as it is, so every page keeps the photos it has.
+numbered list stays as it is, so every page keeps the photos it has. A version before that no longer holds a photo
+the list names is never written from as it is: every writer stops, and why_unreadable() says so, until the same
+photos are added again (point() gives each the number the list has for it).
 
 WHAT A READER (a page, a maker) ASKS. `kit` is the post kit's folder (a Path) everywhere.
 
@@ -47,13 +51,15 @@ WHAT A READER (a page, a maker) ASKS. `kit` is the post kit's folder (a Path) ev
     status(kit) -> None for a kit that does not point, else
         {"points": True, "state": "ok" | "away" | "cloud" | "changed" | "gone" | "mixed" | "unreadable",
          "drive": the drive's name ("" unless away), "words": the plain line ("" when ok), "find": bool (show Find
-         my photos big), "find_small": bool (show it as a small link: a drive is away), "accept": bool (show Use
+         my photos big: some are gone, or another file sits where one was), "find_small": bool (show it as a small link: a drive is away), "accept": bool (show Use
          the new versions), "warm": {"state", "done", "of", "videos_done", "videos_of", "words"} | None,
          "photos": n, "videos": n}
         Kept for STATUS_FOR seconds. No path and no file name. This is the "pts" every page's state answer carries.
     banner_tag(kit) -> the strip for under a page's top bar ("" for a kit that does not point): one self-contained
         piece of markup (its own style and script) that shows status()'s line with its button beside it and asks
-        GET /box-status?points=<kit folder> every few seconds. Also gives the page window.kit_points_find().
+        GET /box-status?points=<kit folder> every few seconds. Also gives the page window.kit_points_find(slot):
+        the press of Find my photos, its answer written into `slot` (an element beside the page's own button), or
+        into the strip when none is given.
     check(kit, numbers=None, vnames=None, sizes=None) -> THE GATE before anything that needs full-size files
         {"ok": bool, "state": "ok" | "away" | "cloud" | "changed" | "gone" | "mixed" | "unreadable", "drive",
          "stuck": [{"n" | "vname", "what", "state", "drive"}], "words", "find": bool, "accept": bool}
@@ -68,8 +74,11 @@ WHAT A READER (a page, a maker) ASKS. `kit` is the post kit's folder (a Path) ev
     with_files(kit, rows) -> the rows with "file" as the real file, or <kit>/.kit/not-usable/<name> (never there)
     count(kit) -> (photos, videos) from the record;  photo_names(kit) -> the photos' names in number order
     videos(kit, role="footage") -> [{"kp", "name": vname, "key": vkey, "path", "size", "state", "words", "drive",
-                                     "role", "added"}] in name order (path may not be there: go by state)
+                                     "role", "added"}] in name order (path may not be there: go by state). One added as
+        footage and as a talking video is listed for both. `key` names the kept facts, stills and small copy
     video_by_vname(kit, vname, role=None) -> one of those, or None
+    capcut_words(kit, numbers=None, vnames=None) -> the line to say beside "made in CapCut": it names the drive to
+        keep plugged in ("" for a kit that does not point)
     kept_video(kit, vkey) -> the small 540p copy the kit keeps of a footage video, or None
     load(kit) -> {id: point};  why_unreadable(kit) -> words | None;  class Trouble(Exception)
 
@@ -83,7 +92,7 @@ WHAT A WRITER CALLS (the box, the kit page, the renamers):
     accept_changed(kit) -> {"ok", "n", "words"}              Use the new versions
     follow(moves, by="rename") -> {"kits": {kit folder: n}, "unread": [kit folders], "n": total}
         moves: [(old place, new place)] of files or of whole folders; a point moves only when its place is the
-        old one exactly and the file at the new one has the recorded size
+        old one exactly and the file at the new one has the recorded size and the recorded first megabyte
     pointing_into(folder) -> [{"kit", "shown", "photos", "videos"}]   the post kits that point into a folder
 
 Routes (they ride new_kit_box's paths; the same guard): GET /box-status?points=<kit folder> -> status;
@@ -138,8 +147,10 @@ WAS_KEEP = 12
 FINDS_KEEP = 20
 STATUS_FOR = 3.0                    # seconds status() is kept
 CLOUD_AGAIN = 120.0                 # seconds before the computer is asked a second time to fetch a cloud-only file
+ASK_DRIVES_EVERY = 0.5              # seconds between two looks at the drives made for a file that isn't where it was
 WARM_AGAIN = 60.0                   # seconds before a page's look starts the small copies again
 POLL_MS = 4000                      # how often the strip asks
+SHOWN_MS = 15000                    # how long what a press did stays once nothing is the matter
 KEEP_A_COPY = False                 # theirs to decide: a "Keep a copy" choice on a kit, as the library has (not built)
 FOLLOW_RESAVED = False              # theirs to decide: True, and a photo saved again under the same name is simply used
 NO_JOB_FOR_TESTS = "STUDIO_KIT_POINTS_NO_JOB_FOR_TESTS"   # only a test sets it: no background job is started by a look
@@ -152,7 +163,8 @@ WORDS = {
     "away_many": "{what} for {shoot} {are} on drives that aren't plugged in ({drives}). Plug them in to keep going.",
     "gone": ("The Assistant can't find {what} for {shoot} where {they} {were}. If {theyre} on a drive, plug it in. "
              "If you moved or renamed the folder, press Find my photos."),
-    "changed": "{n} in {shoot} {were} saved again since you added {them}. Press Use the new versions to use {them} as {they} {are} now.",
+    "changed": ("{n} in {shoot} {were} saved again since you added {them}, or another file has that name now. If you saved {them} again, "
+                "press Use the new versions. If you moved or renamed the folder, press Find my photos."),
     "cloud": "{what} for {shoot} {are} in iCloud. The Assistant has asked for {them}; try again in a moment.",
     "cloud_offline": "{what} for {shoot} {are} in iCloud. Connect to the internet to use {them}.",
     "cloud_pc": "{what} for {shoot} {are} in the cloud, not on this PC yet. Open {them} once in File Explorer so {they} download.",
@@ -161,12 +173,15 @@ WORDS = {
                        "on. Nothing was changed. Tell the Assistant."),
     "record_missing": ("This post kit's record of its photos isn't where it should be, so nothing was changed. "
                        "Tell the Assistant."),
+    "lost": ("This post kit's record lost track of {n}. Press + Add photos and videos and pick the same {photos} "
+             "again: {they} back under {its} own {numbers}."),
     "busy": "This post kit is being changed right now. Try again in a moment.",
     "fewer": ("This post kit's record holds fewer photos than its list, so the list was left as it is. Nothing was "
               "changed. Tell the Assistant."),
     "find": "Find my photos",
     "find_small": "Moved them? Find my photos",
     "accept": "Use the new versions",
+    "find_wait": "Pick the folder in the window that opens. Looking through it can take a moment.",
     "find_prompt": "Pick the folder your photos and videos are in now. The Assistant only reads them: nothing is copied or moved.",
     "find_busy": "A window is already open for picking. Finish there first.",
     "find_no_window": "The window didn't open. Press Find my photos again.",
@@ -176,21 +191,25 @@ WORDS = {
     "found_rest": " {rest} there, so {they} as {they2}.",
     "found_none": "None of them are in that folder. Nothing was changed.",
     "found_all_already": "Everything is already found. Nothing was changed.",
+    "found_cloud": "{n} {are} in the cloud, not on this computer yet, so there is nothing to find. Nothing was changed.",
     "accepted": "Using the new {versions} of {n}.",
     "accepted_none": "No photo here was saved again since you added it. Nothing was changed.",
     "warm_photos": "Getting your photos ready: {n} of {of}",
     "warm_videos": "Getting your videos ready to play: {n} of {of}",
-    "warm_cut": "{n} {were} ready to play before {drive} was unplugged. Plug it in and {they} finish by {selves}.",
-    "warm_cut_noname": "{n} {were} ready to play before the drive was unplugged. Plug it in and {they} finish by {selves}.",
+    "warm_cut": "The small pictures for {n} weren't finished before {drive} was unplugged. They finish by themselves once it's plugged in.",
+    "warm_cut_noname": "The small pictures for {n} weren't finished before the drive was unplugged. They finish by themselves once it's plugged in.",
     "added": "Added {what}. {they} where {are}: nothing was copied or moved.",
     "already_some": " {n} {were} already in.",
     "already_all": "{those} already in this post kit. Nothing was changed.",
     "unread": " {n} could not be read and {were} left out ({names}).",
     "none": "No finished photos or videos there. Nothing was added.",
     "capcut": "CapCut uses your photos and videos where they are. Keep {drive} plugged in while you work in CapCut.",
+    "capcut_here": "CapCut uses your photos and videos where they are, so leave them there while you work in CapCut.",
     "no_item": "That isn't in this post kit.",
     "not_pointing": "This post kit keeps its own copies of its photos, so there is nothing to find.",
     "didnt": "That didn't work. Try again in a moment.",
+    "open_kit": " The reels, carousels and stories you make are kept here. Your photos and videos stay where they are.",
+    "open_photos": "This post kit uses your photos where they are, so it has no Photos folder of its own.",
 }
 
 
@@ -260,11 +279,18 @@ def _clean(d):
 
 
 def _record(raw):
+    """What a record file holds, or None when it is damaged: it doesn't read as a record, or one of its points
+    doesn't (a point is never dropped in silence: its number would be free to give to another photo), or two photos
+    have one number."""
     try:
         d = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, AttributeError):
         return None
-    return d if isinstance(d, dict) and isinstance(d.get("points"), dict) else None
+    if not (isinstance(d, dict) and isinstance(d.get("points"), dict)):
+        return None
+    got = _clean(d)["points"]
+    ns = [p["n"] for p in got.values() if p["what"] == "photo"]
+    return d if len(got) == len(d["points"]) and len(set(ns)) == len(ns) else None      # guard: every point, or it is damaged
 
 
 def _state(kit):
@@ -301,26 +327,54 @@ def load(kit):
     return _state(kit)["points"]
 
 
+def _lost(listed, pts):
+    """{id: number} of the photos the numbered list names that these points do not hold."""
+    return {k: n for k, n in listed.items() if k not in pts}
+
+
+def _lost_words(lost):
+    one = len(lost) == 1
+    return WORDS["lost"].format(n=f"{len(lost):,} photo{_s(len(lost))}", photos="photo" if one else "photos", they="it goes" if one else "they go",
+                                its="its" if one else "their", numbers="number" if one else "numbers")
+
+
+def _should_be_there(kit):
+    """No record file: was there one (the list names pointed photos, or can't be read; a version before is kept)?"""
+    if _listed_ids(kit) or _sheet(kit)[1] == "bad":
+        return True
+    try:
+        return (Path(kit) / ".kit" / PREV).exists()
+    except OSError:
+        return True
+
+
 def why_unreadable(kit):
-    """The plain words when the record is there and can't be relied on right now (it can't be read, or it is
-    damaged with no version before), else None. No record at all on a kit that points and has a list: the words
-    too (a list is never re-made from "nothing")."""
+    """The plain words when the record is there and can't be relied on right now (it can't be read, it is damaged
+    with no version before, or what is left of it no longer holds a photo the list names), else None. No record at
+    all on a kit that points and has a list: the words too (a list is never re-made from "nothing")."""
     hid = Path(kit) / ".kit"
+    listed = _listed_ids(kit)           # the list first: a photo being added right now is in the record before it is on the list
     try:
         raw = (hid / POINTS).read_bytes()
     except FileNotFoundError:
-        return WORDS["record_missing"] if _listed_ids(kit) else None
+        return WORDS["record_missing"] if _should_be_there(kit) else None
     except OSError:
         return WORDS["record"]
-    if _record(raw) is not None:
-        return None
+    d = _record(raw)
+    if d is not None:
+        lost = _lost(listed, d["points"])
+        return _lost_words(lost) if lost else None
     try:
         before = (hid / PREV).read_bytes()
     except FileNotFoundError:
         return WORDS["record_damaged"]
     except OSError:
         return WORDS["record"]
-    return None if _record(before) is not None else WORDS["record_damaged"]
+    d = _record(before)
+    if d is None or _sheet(kit)[1] == "bad":
+        return WORDS["record_damaged"]
+    lost = _lost(listed, d["points"])
+    return _lost_words(lost) if lost else None
 
 
 def _sheet(kit):
@@ -349,19 +403,40 @@ def _listed_ids(kit):
     return out
 
 
-def _for_write(kit):
+def _aside(hid, raw):
+    """A damaged record kept beside the good one under a dated name (once: the same bytes are not kept twice)."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    try:
+        for n in os.listdir(hid):
+            if n.startswith("kit-points.damaged-") and n.endswith(".json") and (hid / n).read_bytes() == raw:
+                return
+        tmp = hid / f".kit-points.damaged-{stamp}.tmp"
+        tmp.write_bytes(raw)
+        for i in range(1, 100):                         # never over one already kept
+            if this_computer.rename_new(tmp, hid / f"kit-points.damaged-{stamp}{'' if i == 1 else f'-{i}'}.json"):
+                break
+        else:
+            tmp.unlink()                                # our own scratch copy
+    except OSError:
+        pass
+
+
+def _for_write(kit, heal=False):
     """The record for whoever is about to WRITE it, under the lock. There and not readable this moment: Trouble,
     nothing is written. Damaged: the version before is used, and the damaged file is kept beside it under a
     dated name. Damaged with no version before, or gone while the kit's list still names pointed photos: Trouble
-    (never "empty": every number would be given again)."""
+    (never "empty": every number would be given again). And a photo the list names that this record does not hold
+    (the version before didn't have it yet): Trouble, before anything is saved, for its number would be given to
+    another photo. `heal` (point(), the one writer that can put it back): no stop for that; "lost" says which, and
+    the next number is above every number on the list."""
     hid = Path(kit) / ".kit"
     f = hid / POINTS
     try:
         raw = f.read_bytes()
     except FileNotFoundError:
-        if _listed_ids(kit):                                # guard: a missing record is never an empty one
+        if _should_be_there(kit):                           # guard: a missing record is never an empty one
             raise Trouble(WORDS["record_missing"])
-        return {"next": 1, "points": {}}
+        return {"next": 1, "points": {}, "lost": {}}
     except OSError:
         raise Trouble(WORDS["record"])                      # guard: can't read it is never "it is empty"
     d = _record(raw)
@@ -373,21 +448,16 @@ def _for_write(kit):
         except OSError:
             raise Trouble(WORDS["record"])
         d = _record(before_raw)
-        if d is None:
+        if d is None or _sheet(kit)[1] == "bad":            # (and with the list unreadable too, nobody can say what the version before lacks)
             raise Trouble(WORDS["record_damaged"])
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
-        try:
-            tmp = hid / f".kit-points.damaged-{stamp}.tmp"
-            tmp.write_bytes(raw)
-            for i in range(1, 100):                         # never over one already kept
-                if this_computer.rename_new(tmp, hid / f"kit-points.damaged-{stamp}{'' if i == 1 else f'-{i}'}.json"):
-                    break
-            else:
-                tmp.unlink()                                # our own scratch copy
-        except OSError:
-            pass
+        _aside(hid, raw)
     got = _clean(d)
-    return {"next": got["next"], "points": {k: dict(v) for k, v in got["points"].items()}}
+    listed = _listed_ids(kit)
+    lost = _lost(listed, got["points"])
+    if lost and not heal:
+        raise Trouble(_lost_words(lost))                    # guard: never written from a record that lost a listed photo
+    return {"next": max([got["next"]] + [n + 1 for n in listed.values()]), "lost": lost,
+            "points": {k: dict(v) for k, v in got["points"].items()}}
 
 
 def _write_whole(path, obj):
@@ -428,9 +498,19 @@ def _keep_prev(f, prev):
 
 def _save(kit, st):
     f = Path(kit) / ".kit" / POINTS
-    _keep_prev(f, PREV)
-    _write_whole(f, {"v": 1, "next": st["next"],
-                     "points": {k: {a: b for a, b in p.items() if a != "id"} for k, p in sorted(st["points"].items())}})
+    d = {"v": 1, "next": st["next"], "points": {k: {a: b for a, b in p.items() if a != "id"} for k, p in sorted(st["points"].items())}}
+    try:
+        good = _record(f.read_bytes()) is not None
+    except OSError:
+        good = False
+    if good:                                                # a damaged record never takes the place of the version before
+        _keep_prev(f, PREV)
+    _write_whole(f, d)
+    try:
+        if not (f.with_name(PREV)).exists():                # the first write: a second copy, so a kit made in one go has one to fall back on
+            _write_whole(f.with_name(PREV), d)
+    except OSError:
+        pass
     _CACHE.pop(str(f), None)
     _STATUS.pop(str(Path(kit)), None)
 
@@ -487,9 +567,16 @@ def _where_now(pt):
         return {"state": "gone", "path": None, "drive": ""}
     if st.st_size != pt["size"]:
         return {"state": "changed", "path": None, "drive": ""}
+    if pt.get("cloud") is True and not pt.get("head"):
+        # only an iCloud placeholder was seen when it was added, and coming down to this computer may give it another
+        # time: nothing says it was saved again. warm() writes down its first megabyte and its time now
+        return {"state": "here", "path": p, "drive": ""}
     if int(st.st_mtime) != pt.get("mtime") and not _same_head(p, st, pt):
         return {"state": "changed", "path": None, "drive": ""}     # guard: a re-export is never used silently
     return {"state": "here", "path": p, "drive": ""}
+
+
+_ASKED = {}                         # a drive's (id, name) -> when where() last asked again whether it is plugged in
 
 
 def where(kit, pt):
@@ -499,8 +586,13 @@ def where(kit, pt):
     if w["state"] == "gone" and isinstance(pt.get("drive"), dict):
         # "which drives are plugged in" is remembered for a moment: a drive pulled a second ago is asked about
         # again before its file is called gone
-        vault_points._ROOTS.pop((pt["drive"].get("id"), pt["drive"].get("name")), None)
-        w = _where_now(pt)
+        # (once a moment for each drive: seventy photos that were moved are not seventy looks at the drives)
+        key = (pt["drive"].get("id"), pt["drive"].get("name"))
+        hit = vault_points._ROOTS.get(key)
+        if not hit or not 0 <= time.monotonic() - _ASKED.get(key, -9.0) < ASK_DRIVES_EVERY:
+            vault_points._ROOTS.pop(key, None)
+            w = _where_now(pt)
+            _ASKED[key] = time.monotonic()
     return w
 
 
@@ -554,13 +646,14 @@ def files_here(kit):
 
 def _what(photos, videos, all_photos=False, all_videos=False, owner="your "):
     """"Your photos", "3 of your photos", "your photos and videos", "1 of your videos"... (starts a sentence)."""
+    one_p, one_v = f"photo{_s(photos)}", f"video{_s(videos)}"          # (just one was asked for, and it is out: "your photo ... is")
     parts = []
     if photos:
-        parts.append(f"{owner}photos" if all_photos else f"{photos:,} of {owner}photos")
+        parts.append(f"{owner}{one_p}" if all_photos else f"{photos:,} of {owner}photos")
     if videos:
-        parts.append(f"{owner}videos" if all_videos else f"{videos:,} of {owner}videos")
+        parts.append(f"{owner}{one_v}" if all_videos else f"{videos:,} of {owner}videos")
     if photos and videos and all_photos and all_videos:
-        parts = [f"{owner}photos and videos"]
+        parts = [f"{owner}{one_p} and {one_v}"]
     return " and ".join(parts)
 
 
@@ -713,7 +806,7 @@ def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
     drives = sorted({x["drive"] for x in stuck if x["state"] == "away" and x["drive"]})
     return {"ok": False, "state": states.pop() if len(states) == 1 else "mixed", "drive": drives[0] if len(drives) == 1 else "",
             "stuck": stuck, "words": _words(kit, stuck, len(want_p), len(want_v), ask_cloud, cloud_items),
-            "find": any(x["state"] == "gone" for x in stuck), "accept": any(x["state"] == "changed" for x in stuck)}
+            "find": any(x["state"] in ("gone", "changed") for x in stuck), "accept": any(x["state"] == "changed" for x in stuck)}
 
 
 def file_of(kit, n=None, vname=None, vkey=None, kp=None):
@@ -741,14 +834,30 @@ def file_of(kit, n=None, vname=None, vkey=None, kp=None):
 def videos(kit, role="footage"):
     """The pointed videos of one role (None: every role), in name order. See the top."""
     out = []
-    for p in sorted((p for p in load(kit).values() if p["what"] == "video" and (role is None or (p.get("role") or "footage") == role)),
+    for p in sorted((p for p in load(kit).values() if p["what"] == "video" and (role is None or role in _roles(p))),
                     key=lambda p: _fold(p.get("vname") or p["name"])):
         w = where(kit, p)
         words = "" if w["state"] == "here" else _words(kit, [{"what": "video", "state": w["state"], "drive": w["drive"]}], 0, 0)
-        out.append({"kp": p["id"], "name": p.get("vname") or p["name"], "key": p.get("vkey") or "", "role": p.get("role") or "footage",
+        out.append({"kp": p["id"], "name": p.get("vname") or p["name"], "key": p.get("vkey") or "", "role": role or _roles(p)[0],
                     "path": w["path"] if w["path"] is not None else Path(p["place"]), "size": p["size"], "state": w["state"],
                     "words": words, "drive": w["drive"], "added": str(p.get("added") or "")})
     return out
+
+
+def capcut_words(kit, numbers=None, vnames=None):
+    """The line to say beside "made in CapCut" (a CapCut project uses the files where they are): it names the drive
+    or drives the reel's own photos and videos are on. "" for a kit that does not point."""
+    if not is_pointing(kit):
+        return ""
+    want_v = None if vnames is None else {_fold(_strip_footage(v)) for v in vnames}
+    drives = set()
+    for p in load(kit).values():
+        wanted = (numbers is None or p.get("n") in set(numbers)) if p["what"] == "photo" else (
+            want_v is None or _fold(p.get("vname") or p["name"]) in want_v)
+        if wanted and isinstance(p.get("drive"), dict):
+            drives.add(str(p["drive"].get("shown") or p["drive"].get("name") or ""))
+    names = sorted(d for d in drives if d)
+    return WORDS["capcut"].format(drive=" and ".join(names)) if names else WORDS["capcut_here"]
 
 
 def video_by_vname(kit, vname, role=None):
@@ -775,7 +884,14 @@ def _assistant_places():
         h = posts.home()
     except (Exception, SystemExit):  # noqa: BLE001
         h = None
-    return [h / posts.CONTENT_NAME, h / ".studio"] if h is not None else []
+    out = [h / posts.CONTENT_NAME, h / ".studio"] if h is not None else []
+    for p in list(out):                                     # ... and spelled without links, as a picked folder is
+        try:
+            if p.resolve() not in out:
+                out.append(p.resolve())
+        except (OSError, RuntimeError):
+            pass
+    return out
 
 
 def _inside(child, parent):
@@ -810,6 +926,21 @@ def _vkey(vname, size, mtime):
     return hashlib.sha1(f"{vname}|{int(size)}|{int(mtime)}".encode("utf-8")).hexdigest()[:12]
 
 
+def _roles(pt):
+    """The pages a pointed video is for: its role, and the other one when it was added there too."""
+    r = [pt.get("role") if pt.get("role") in ROLES else "footage"]
+    return r + [x for x in (pt.get("also") if isinstance(pt.get("also"), list) else []) if x in ROLES and x not in r]
+
+
+def _take_role(pt, role):
+    """The same video added on the other page too (a talking video that is also footage): one line, both roles.
+    True when the line changed."""
+    if pt["what"] != "video" or role in _roles(pt):
+        return False
+    pt["also"] = _roles(pt)[1:] + [role]
+    return True
+
+
 def _moved_to(pt, p, st):
     """The record's line follows the file to where it is now; where it was goes onto "was"."""
     was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
@@ -822,7 +953,10 @@ def point(kit, paths, role="footage", run="", progress=None):
     """Add files to a post kit by POINTING at them where they are: nothing is copied, nothing is moved, the files
     are only read (their first megabyte, to know them again; a photo's size). Only the kit's own record is
     written, whole, once. Safe to run twice (the second adds nothing and writes nothing). New photos take the
-    next numbers, in name order; a number is never given twice.
+    next numbers, in name order; a number is never given twice. A file already in, offered from another place while
+    the one it was added from is gone, unplugged or not that file any more, is followed there (same id, same number).
+    When the record had lost photos the list still names, only those go back in first (each under its own number), and
+    Trouble says so while any is still missing.
 
     Left out, and counted in "left": a link, anything that is not a finished photo or a video, a file inside the
     Assistant's own folders. Named in "unread": a file that can't be read right now (nothing is numbered for it).
@@ -834,13 +968,19 @@ def point(kit, paths, role="footage", run="", progress=None):
            "numbers": [], "by_path": {}}
     own = _assistant_places()
     paths = [Path(str(p)).expanduser() for p in paths]
+    forget_drives()
     with _Held(kit):
-        st = _for_write(kit)
-        _finish_logged(kit, st)
+        st = _for_write(kit, heal=True)
+        lost = st["lost"]
+        if not lost:
+            _finish_logged(kit, st)
         pts = st["points"]
-        by_place = {}
+        by_place = {}                           # by where each file is RIGHT NOW: the same words on another drive are another place
         for p in pts.values():
-            by_place.setdefault(str(p["place"]), p)
+            now, away = place_now(p)
+            if now is not None:                 # guard: a file whose drive is out is nowhere, whatever sits at its old place
+                by_place.setdefault(str(now), p)
+        as_now = {new_id(p["name"], p["size"], p.get("head"), p.get("mtime") or 0): p for p in pts.values()}   # (a file taken as a new version since)
         vnames = {_fold(p.get("vname") or p["name"]) for p in pts.values() if p["what"] == "video"}
         fresh, changed = [], False
         if progress:
@@ -863,28 +1003,39 @@ def point(kit, paths, role="footage", run="", progress=None):
                 old = by_place.get(str(p))
                 if old is None and this_computer.WINDOWS:   # a PC: the same place may be spelled with other capitals or slashes
                     old = next((x for k, x in by_place.items() if this_computer.same_place(k, str(p))), None)
-                if old is not None and old["what"] == what and old["size"] == size and (old.get("mtime") == mtime or (not cloud and _same_head(p, fs, old))):
-                    res["there"] += 1
-                    res["ids"].append(old["id"])
-                    res["by_path"][str(p)] = old["id"]
-                    continue
                 if old is not None and old["what"] == what:
-                    # the same place, a file saved again since: it stays "changed" until Use the new versions
+                    # the same place: the same file, or one saved again since (it stays "changed" until Use the new versions)
+                    changed = _take_role(old, role) or changed
                     res["there"] += 1
                     res["ids"].append(old["id"])
                     res["by_path"][str(p)] = old["id"]
                     continue
                 head = None if cloud else head_hash(p)
                 pid = new_id(p.name, size, head, mtime)
-                had = pts.get(pid) or next((x for x in fresh if x["id"] == pid), None)
+                if pid not in lost and new_id(p.name, size, None, mtime) in lost:
+                    pid = new_id(p.name, size, None, mtime)     # a lost photo that was only an iCloud placeholder when it was added
+                had, first, i = as_now.get(pid), pid, 1
+                while had is None:
+                    x = pts.get(pid) or next((x for x in fresh if x["id"] == pid), None)
+                    if x is None:
+                        break                                   # nobody's id: a new photo
+                    if x["size"] == size and (x.get("head") == head or not x.get("head") or not head):
+                        had = x
+                        break
+                    i += 1                                      # guard: that item is another version of this file now, not this one
+                    pid = new_id(f"{first}#{i}", size, head, mtime)
                 if had is not None:
-                    if pid in pts and where(kit, had)["state"] in ("gone", "away") and not cloud:
+                    changed = _take_role(had, role) or changed
+                    if had["id"] in pts and not cloud and where(kit, had)["state"] in ("gone", "away", "changed"):
+                        was = next((k for k, x in by_place.items() if x is had), None)
                         _moved_to(had, p, fs)           # the very same file, found again somewhere else: the line follows it
+                        if was is not None:
+                            del by_place[was]           # (another file may sit where it was, and it is not this one)
                         by_place[str(p)] = had
                         changed = True
                     res["there"] += 1
-                    res["ids"].append(pid)
-                    res["by_path"][str(p)] = pid
+                    res["ids"].append(had["id"])
+                    res["by_path"][str(p)] = had["id"]
                     continue
                 pt = {"id": pid, "what": what, "name": p.name, "place": str(p), "drive": this_computer.drive_of(p), "size": size,
                       "mtime": mtime, "head": head, "added": now_iso(), "run": str(run or ""), "was": []}
@@ -908,8 +1059,16 @@ def point(kit, paths, role="footage", run="", progress=None):
             finally:
                 if progress and (i % 10 == 0 or i == len(paths)):
                     progress(i, len(paths))
+        back = {x["id"] for x in fresh} & set(lost)
+        short = _lost(lost, back)
+        if short:                                       # photos the list names are still missing: only they can come back first
+            fresh = [x for x in fresh if x["id"] in back]
         # numbers: once, here, in name order; `next` only ever rises
         for pt in sorted((x for x in fresh if x["what"] == "photo"), key=lambda x: (_fold(x["name"]), x["place"])):
+            if pt["id"] in back:
+                pt["n"] = lost[pt["id"]]                # guard: a photo the record had lost gets the number the list has for it
+                res["numbers"].append(pt["n"])
+                continue
             pt["n"] = st["next"]
             st["next"] += 1
             res["numbers"].append(pt["n"])
@@ -921,6 +1080,8 @@ def point(kit, paths, role="footage", run="", progress=None):
         if fresh or changed:
             _save(kit, st)                              # one save
             _warm_note(kit, add_ids=[pt["id"] for pt in fresh])
+        if short:
+            raise Trouble(_lost_words(short))
     res["ok"] = not res["unread"]
     res["words"] = point_words(res)
     return res
@@ -1033,9 +1194,11 @@ def _photo_copies(kit, pt, path):
 
 def _video_facts(kit, pt, path):
     import reel_page
-    folder = reel_page.FOOTAGE if (pt.get("role") or "footage") == "footage" else "Talking"
-    fx = reel_page._facts(kit, path, pt["vkey"], folder)
-    return fx if isinstance(fx, dict) else None
+    fx = None
+    for role in reversed(_roles(pt)):                       # each page keeps its facts in a place of its own
+        got = reel_page._facts(kit, path, pt["vkey"], reel_page.FOOTAGE if role == "footage" else "Talking")
+        fx = got if isinstance(got, dict) else fx
+    return fx
 
 
 def _video_copies(kit, pt, path):
@@ -1045,7 +1208,7 @@ def _video_copies(kit, pt, path):
     fx = _video_facts(kit, pt, path)
     if fx is None or fx.get("refused"):
         return True                                         # not a video this computer reads: nothing to make
-    if (pt.get("role") or "footage") != "footage":
+    if "footage" not in _roles(pt):
         return True                                         # a talking video's copies are the talking page's own
     v = {"key": pt["vkey"], "name": pt.get("vname") or pt["name"], "path": Path(path), "size": pt["size"], "facts": fx}
     reel_page._make_preview(kit, v)
@@ -1109,6 +1272,8 @@ def warm(kit, ids=None, progress=None, background=False):
         ok = False
         if w["state"] == "here":
             try:
+                if not pt.get("head"):
+                    heads[pt["id"]] = w["path"]             # only a cloud placeholder when added: known now, so Find my photos can know it again
                 ok = _video_copies(kit, pt, w["path"]) if background else _video_facts(kit, pt, w["path"]) is not None
             except (Exception, SystemExit):  # noqa: BLE001
                 ok = False
@@ -1230,9 +1395,7 @@ def _warm_for_status(kit, state, drive):
     p, v = sum(1 for x in waiting if x["what"] == "photo"), sum(1 for x in waiting if x["what"] == "video")
     n = " and ".join(x for x in (f"{p:,} photo{_s(p)}" if p else "", f"{v:,} video{_s(v)}" if v else "") if x)
     if state in ("away", "mixed"):
-        one = p + v == 1
-        gram = {"were": "wasn't" if one else "weren't", "they": "it'll" if one else "they'll", "selves": "itself" if one else "themselves"}
-        out["words"] = (WORDS["warm_cut"].format(n=n, drive=drive, **gram) if drive else WORDS["warm_cut_noname"].format(n=n, **gram))
+        out["words"] = WORDS["warm_cut"].format(n=n, drive=drive) if drive else WORDS["warm_cut_noname"].format(n=n)
     return out
 
 
@@ -1283,8 +1446,10 @@ def _log_find(kit, log):
 
 
 def _fits(pt, to, need_head):
-    """Is the file at `to` the one this point was added as: the recorded size, and (Find my photos) the recorded
-    first megabyte? A cloud placeholder is never opened; a link is never taken."""
+    """Is the file at `to` the one this point was added as: the recorded size and the recorded first megabyte? A
+    point that has no first megabyte written down (it was only in iCloud) fits only a rename the Assistant made
+    (need_head False), and only with its own time, which a rename never changes. A cloud placeholder is never
+    opened; a link is never taken."""
     try:
         p = Path(to)
         if p.is_symlink() or not p.is_file() or this_computer.cloud_only(p):
@@ -1292,8 +1457,11 @@ def _fits(pt, to, need_head):
         fs = p.stat()
         if fs.st_size != pt["size"]:
             return None                                     # guard: never a file of another size
-        if need_head and not (isinstance(pt.get("head"), str) and pt["head"] and head_hash(p) == pt["head"]):
-            return None                                     # guard: never a file whose first megabyte differs
+        if isinstance(pt.get("head"), str) and pt["head"]:
+            if head_hash(p) != pt["head"]:
+                return None                                 # guard: never a file whose first megabyte differs
+        elif need_head or int(fs.st_mtime) != pt.get("mtime"):
+            return None
         return fs
     except OSError:
         return None
@@ -1314,6 +1482,18 @@ def _apply(st, plan, need_head):
     return n
 
 
+def _still_to_see(st, step):
+    """Is this step of a plan still to take, and the folder it goes to not there to look in right now (its drive
+    unplugged)? A plan is never called finished on a file that could not be looked at."""
+    pt = st["points"].get(step.get("id"))
+    if pt is None or not this_computer.same_place(pt["place"], str(step.get("from"))):
+        return False
+    try:
+        return not Path(str(step.get("to"))).parent.is_dir()
+    except OSError:
+        return True
+
+
 def _finish_logged(kit, st):
     """A find or a follow that was written down and cut off before the record was saved is finished now (under the
     lock; the same checks). The caller saves."""
@@ -1326,11 +1506,13 @@ def _finish_logged(kit, st):
         if run.get("done"):
             continue
         n += _apply(st, run["plan"], run.get("by") == "find")
+        if any(_still_to_see(st, step) for step in run["plan"]):
+            continue                    # its drive isn't plugged in right now: the plan stays written down for the next writer
         run["done"] = True
         run["finished_by_a_later_run"] = now_iso()
+    if n:
+        _save(kit, st)
     if any("finished_by_a_later_run" in r for r in log["runs"]):
-        if n:
-            _save(kit, st)
         try:
             _log_find(kit, log)
         except OSError:
@@ -1346,7 +1528,9 @@ def find(kit, folder):
     """Find my photos: the folder was moved or renamed. Every finished photo and video under the folder they picked
     is listed (never opened unless its name and size are a missing item's); an item that is not where it was is
     pointed at the file there that has its NAME, its SIZE and its FIRST MEGABYTE, and at nothing else. An item
-    that is where it was, or that was saved again (changed), is not touched. The plan is written down first, then
+    that is where it was is not touched; one whose place holds another file now (changed: saved again, or another
+    shoot's photo of that name) is pointed at the one that was added when it is there, else left as it is. Nothing
+    inside the Assistant's own folders is ever taken (another post kit's copies). The plan is written down first, then
     the record is saved once. Twice changes nothing."""
     kit = Path(kit)
     if not is_pointing(kit):
@@ -1360,7 +1544,8 @@ def find(kit, folder):
     none = {"ok": False, "found": 0, "already": 0, "not_found": 0, "names_missing": []}
     if not ok:
         return dict(none, words=WORDS["find_no_folder"])
-    if any(_inside(src, o) for o in _assistant_places()):
+    own = _assistant_places()
+    if any(_inside(src, o) for o in own):
         return dict(none, words=WORDS["find_inside"])
     forget_drives()
     index = {}
@@ -1369,7 +1554,7 @@ def find(kit, folder):
             continue
         p = src / rel
         try:
-            if p.is_symlink():
+            if p.is_symlink() or any(_inside(p, o) for o in own):      # guard: never a copy in another post kit
                 continue
             index.setdefault((_fold(p.name), p.stat().st_size), []).append(p)
         except OSError:
@@ -1377,30 +1562,38 @@ def find(kit, folder):
     with _Held(kit):
         st = _for_write(kit)
         _finish_logged(kit, st)
-        plan, already, missing = [], 0, []
+        plan, already, missing, taken, clouds, others = [], 0, [], set(), 0, 0
         found_p = found_v = lost_p = lost_v = 0
         for pt in sorted(st["points"].values(), key=lambda p: (p["what"], p.get("n") or 0, p["name"])):
             w = where(kit, pt)
             if w["state"] == "here":
                 already += 1
                 continue
-            if w["state"] not in ("gone", "away"):
-                continue                                    # changed, or in the cloud where it is: not Find's to move
-            cands = sorted(index.get((_fold(pt["name"]), pt["size"]), []), key=lambda p: (-_tail_alike(p, pt["place"]), str(p)))
+            if w["state"] == "cloud":
+                clouds += 1                                 # in the cloud where it is: not Find's to move
+                continue
+            names = {_fold(pt["name"]), _fold(Path(pt["place"]).name)}      # its name when it was added, and the one it has had since a rename was followed
+            cands = sorted((c for nm in names for c in index.get((nm, pt["size"]), [])),
+                           key=lambda p: (str(p) in taken, -_tail_alike(p, pt["place"]), str(p)))
             hit = next((c for c in cands if _fits(pt, c, True) is not None), None)
+            if hit is None and w["state"] == "changed":
+                others += 1                                 # it stays as it is: Use the new versions is theirs to press
+                continue
             if hit is None:
                 missing.append(pt)
                 lost_p += pt["what"] == "photo"
                 lost_v += pt["what"] == "video"
                 continue
+            taken.add(str(hit))
             plan.append({"id": pt["id"], "from": pt["place"], "to": str(hit)})
             found_p += pt["what"] == "photo"
             found_v += pt["what"] == "video"
         res = {"ok": True, "found": len(plan), "already": already, "not_found": len(missing),
                "names_missing": [p["name"] for p in missing[:5]]}
         if not plan:
-            res["words"] = WORDS["found_all_already"] if not missing else WORDS["found_none"]
-            res["ok"] = not missing
+            res["ok"] = not (missing or others or clouds)
+            res["words"] = (WORDS["found_none"] if missing or others else WORDS["found_cloud"].format(
+                n=f"{clouds:,} of them", are="is" if clouds == 1 else "are") if clouds else WORDS["found_all_already"])
             return res
         log = _finds(kit)
         run = {"id": hashlib.sha1(f"{time.time()}|{os.getpid()}".encode()).hexdigest()[:10], "when": now_iso(), "by": "find",
@@ -1459,8 +1652,9 @@ def _stop_for_tests(where_):
 
 def accept_changed(kit):
     """Use the new versions: every item that was saved again under its name where it was (changed) is recorded as
-    it is now (its size, time and first megabyte; a photo's size as a picture). Same id, same number. New small
-    copies are made; the earlier ones stay where they are."""
+    it is now (its size, time and first megabyte; a photo's size as a picture). Same id, same number, same name in
+    the kit; a video gets a new key (its length and stills are another film's). New small copies are made; the
+    earlier ones stay where they are."""
     kit = Path(kit)
     if not is_pointing(kit):
         return {"ok": False, "n": 0, "words": WORDS["not_pointing"]}
@@ -1486,6 +1680,11 @@ def accept_changed(kit):
             pt.update(size=fs.st_size, mtime=int(fs.st_mtime), head=head, versions=vers[-WAS_KEEP:])
             if pt["what"] == "photo":
                 pt["w"], pt["h"], pt["way"] = _measure(p)
+            else:
+                # another film under the same name: a key of its own, so its length, stills and small copy are the new
+                # one's (the earlier ones stay under the earlier key). Clips name their video, so they keep it.
+                vers[-1]["vkey"] = pt.get("vkey")
+                pt["vkey"] = _vkey(pt.get("vname") or pt["name"], fs.st_size, int(fs.st_mtime))
             ids.append(pt["id"])
             p_n += pt["what"] == "photo"
             v_n += pt["what"] == "video"
@@ -1531,7 +1730,7 @@ def _under(place, folder):
 def follow(moves, by="rename"):
     """Files (or whole folders) were renamed or moved by the Assistant itself: every post kit that points at one of
     them follows it. moves: [(old place, new place)]. A point moves only when its place is the old one exactly
-    (or sits under an old folder) and the file at the new one has the recorded size. Written down first in each
+    (or sits under an old folder) and the file at the new one has the recorded size and first megabyte. Written down first in each
     kit's own log, then that kit's record is saved once; safe twice; a run cut off is finished by the next writer
     of that kit. A kit whose record can't be read right now is NAMED in "unread" and nothing of it is guessed.
     Returns {"kits": {kit folder: how many followed}, "unread": [kit folders], "n": total}."""
@@ -1554,8 +1753,11 @@ def follow(moves, by="rename"):
                 _finish_logged(kit, st)
                 plan = []
                 for pt in st["points"].values():
+                    now, _away = place_now(pt)          # its drive may be plugged in under another letter or name than when it was added
                     for a, b in pairs:
                         rel = _under(pt["place"], a)
+                        if rel is None and now is not None:
+                            rel = _under(now, a)
                         if rel is None:
                             continue
                         to = b if rel == "" else str(Path(b).joinpath(*rel.split("/")))
@@ -1625,15 +1827,22 @@ BANNER_JS = r"""
   var el = document.getElementById('kpStrip'); if (!el) return;
   var kit = el.dataset.kit, W = JSON.parse(el.dataset.words), EVERY = __EVERY__;
   var say = el.querySelector('.kp-say'), find = el.querySelector('.kp-find'), small = el.querySelector('.kp-small'),
-      acc = el.querySelector('.kp-accept'), went = el.querySelector('.kp-went'), busy = false, last = '';
-  function draw(s){
+      acc = el.querySelector('.kp-accept'), went = el.querySelector('.kp-went'), busy = false, last = '', out = null, gone = 0, now = null;
+  // what a press did stays in sight until the kit stands differently, or (all is well) for a while
+  function clear(){ clearTimeout(gone); if (out) out.textContent = ''; out = null; }
+  function draw(s, pressed){
     if (!s || !s.points) { el.hidden = true; return; }
+    now = s;
+    if (!pressed && last && last !== (s.state || '') + '|' + (s.drive || '')) clear();
     var words = s.words || '', quiet = false;
-    if (!words && s.warm && s.warm.words) { words = s.warm.words; quiet = true; }
-    el.classList.toggle('quiet', quiet);
+    if (s.warm && s.warm.words) {
+      if (!words) { words = s.warm.words; quiet = true; }
+      else if (s.warm.state === 'waiting') words += ' ' + s.warm.words;
+    }
+    el.classList.toggle('quiet', quiet || !words);
     say.textContent = words;
     find.hidden = !s.find; small.hidden = !s.find_small; acc.hidden = !s.accept;
-    el.hidden = !words && !went.textContent;
+    el.hidden = !words && !went.textContent;   // (what a press did stays in sight)
     var mark = (s.state || '') + '|' + (s.drive || '');
     if (last && last !== mark) { try { document.dispatchEvent(new CustomEvent('kit-points', {detail: s})); } catch (e) {} }
     last = mark; window.kit_points_now = s;
@@ -1642,18 +1851,20 @@ BANNER_JS = r"""
     if (busy) return;
     try { var r = await fetch('/box-status?points=' + encodeURIComponent(kit), {cache: 'no-store'}); draw((await r.json()).pts); } catch (e) {}
   }
-  async function press(what, b){
-    if (busy) return; busy = true; [find, small, acc].forEach(function(x){ x.disabled = true; }); went.textContent = '';
+  async function press(what, slot){
+    if (busy) return; busy = true; clear(); out = slot || went;
+    [find, small, acc].forEach(function(x){ x.disabled = true; }); out.textContent = what === 'find' ? W.find_wait : '';
     var j = null;
     try { j = await (await fetch('/box-open', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({what: what, kit: kit})})).json(); } catch (e) {}
     busy = false; [find, small, acc].forEach(function(x){ x.disabled = false; });
-    went.textContent = (j && j.cancelled) ? '' : ((j && j.words) || W.didnt);
-    if (j && j.pts) draw(j.pts); else ask();
+    if (out) out.textContent = (j && j.cancelled) ? '' : ((j && j.words) || W.didnt);
+    if (j && j.pts) draw(j.pts, true); else ask();
+    gone = setTimeout(function(){ if (now && !now.words) { clear(); draw(now); } }, __SHOWN__);
     try { document.dispatchEvent(new CustomEvent('kit-points-found', {detail: j})); } catch (e) {}
     return j;
   }
-  find.onclick = function(){ press('find', find); }; small.onclick = function(){ press('find', small); }; acc.onclick = function(){ press('accept', acc); };
-  window.kit_points_find = function(){ el.hidden = false; return press('find', find); };
+  find.onclick = small.onclick = function(){ press('find'); }; acc.onclick = function(){ press('accept'); };
+  window.kit_points_find = function(slot){ if (!slot) el.hidden = false; return press('find', slot); };
   try { draw(JSON.parse(el.dataset.now)); } catch (e) {}
   setInterval(ask, EVERY);
 })();
@@ -1671,7 +1882,7 @@ def banner_tag(kit):
         s = None
     if s is None:
         return ""
-    words = {k: WORDS[k] for k in ("find", "find_small", "accept", "didnt")}
+    words = {k: WORDS[k] for k in ("find", "find_small", "accept", "didnt", "find_wait")}
     def attr(o):
         return html.escape(json.dumps(o, ensure_ascii=True), quote=True)
     return ("<style>" + BANNER_CSS + "</style>"
@@ -1681,7 +1892,7 @@ def banner_tag(kit):
             f"<button type='button' class='kp-accept' hidden>{html.escape(WORDS['accept'])}</button>"
             f"<button type='button' class='kp-link kp-small' hidden>{html.escape(WORDS['find_small'])}</button>"
             "<p class='kp-went'></p></div>"
-            "<script>" + BANNER_JS.replace("__EVERY__", str(POLL_MS)) + "</script>")
+            "<script>" + BANNER_JS.replace("__EVERY__", str(POLL_MS)).replace("__SHOWN__", str(SHOWN_MS)) + "</script>")
 
 
 # ---------------------------------------------------------------- the routes (they ride new_kit_box's paths)

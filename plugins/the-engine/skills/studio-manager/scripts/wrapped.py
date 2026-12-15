@@ -304,7 +304,10 @@ def _kits():
             # does: the reels made in it count, and it is never a shoot (no photos, no date, in no list of shoots)
             is_vault = rec.get("vault") is True or rec.get("single") is True
             try:                        # the vault's photos are the shoots' own: counted there, never twice
-                photos = 0 if is_vault else len(kit_mod.photo_files(kit_mod.photos_dir(d)))
+                if not is_vault and kit_mod.is_pointing(d):
+                    photos = k["photos"]        # ours (kit points): its own record's count (posts.kits), the same with its drive unplugged: a shoot never leaves the home page or a recap because a drive is out
+                else:
+                    photos = 0 if is_vault else len(kit_mod.photo_files(kit_mod.photos_dir(d)))
             except (Exception, SystemExit):  # noqa: BLE001
                 photos = 0
             day = "" if is_vault else (_day(k.get("date")) or _day(k["folder"]) or "")
@@ -735,6 +738,9 @@ def _photos_ready(d):
         try:
             rows = {r["n"]: r for r in arrange.sheet_rows(kit)}
             rec = kit_mod.load_rec(kit)
+            if kit_mod.is_pointing(kit, rec):
+                # ours (kit points): a photo with no small copy that can't be read right now (its drive is out) is not one to wait for: the stories draw without it
+                rows = {n: r for n, r in rows.items() if n in s["favs"] and arrange.photo_path(kit, rec, r) is not None}
             missing = any(n in rows and arrange.copy_to_serve(kit, rec, rows[n], arrange.SIZES["s"]) is None for n in s["favs"])
             if s["name"] == d["top"] and s["favs"][0] in rows:
                 missing = missing or arrange.copy_to_serve(kit, rec, rows[s["favs"][0]], arrange.SIZES["l"]) is None

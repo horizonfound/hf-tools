@@ -1143,6 +1143,14 @@ def _behind():
 
 OUR_WORDS["behind"] = _behind()
 
+# ours (kit points): a post kit that points at its photos and videos where they are has no Photos or Footage folder of
+# its own. Only such a kit's page says these. Drafts.
+KP_WORDS = {
+    "foot_say_html": "Press <b>Add my footage</b> and choose your behind-the-scenes videos. They stay where they are, and they show up here.",
+    "add_footage": "This post kit uses your videos where they are, so it has no Footage folder. Press Add my footage to choose more.",
+    "add_photos": "This post kit uses your photos where they are, so it has no Photos folder. Press + Add photos to choose more.",
+}
+
 
 def _capcut_words(key):
     """OUR_WORDS["waiting"] or ["not_listed"] with what you do to make CapCut stop on this computer (quit on a Mac,
@@ -1762,6 +1770,16 @@ def open_brought(kit):
         return to
 
 
+def _pts_for_page(kit):
+    """ours (kit points): {"pts": how the kit's files stand} for the strip at the top; {} for every other kit."""
+    try:
+        import kit_points
+        pts = kit_points.status(kit) if is_pointing(kit) else None
+        return {"pts": pts} if pts else {}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
+
+
 def state(kit, reel=None):
     """Everything the page draws from. No path and no file name is in it. None when the numbered list can't be
     read right now. `reel` (a chat command naming another reel): that reel's choices, read only."""
@@ -1781,6 +1799,7 @@ def state(kit, reel=None):
     if own is not None:                 # the standing Single posts kit (v35): this single post's own photos only
         photos = [x for x in photos if x["n"] in own["photos"]]
     return {
+        **_pts_for_page(kit),                   # ours (kit points): "pts", only for a kit that points
         "ok": True,
         "short": look.kit_shown(kit.name),      # the name the Assistant shows (its rename), as the path at the top
         # the kit page is built on every request from the kit's record (v19 stage d), so every kit has one
@@ -2149,10 +2168,12 @@ def list_songs(kit, rec=None):
     rec = rec if rec is not None else kit_mod.load_rec(kit)
     folders = [("Music", music_dir(kit) if music_ok(kit) else None), ("Photos", kit_mod.photos_dir(kit, rec))]
     folders = [(w, d) for w, d in folders if d is not None]
+    if is_pointing(kit):                 # ours (kit points): their own folders are never looked through for songs
+        folders = [x for x in folders if x[0] == "Music"]
     videos = {}
     for where, d in folders:
         videos[where] = {Path(f).stem.casefold() for f in _listing(d) if f.lower().endswith(VIDEO_EXTS) and not f.startswith(".")}
-    outside = not _inside_content(folders[-1][1])
+    outside = bool(folders) and not _inside_content(folders[-1][1])
     videos.setdefault("Music", set())
     out = []
     for where, d in folders:
@@ -2993,6 +3014,133 @@ def foot_work(kit):
     return kit / ".kit" / FOOT_WORK
 
 
+# ---- ours (kit points): a post kit that POINTS at its photos and videos where they are (kit_points.py) ----
+
+def is_pointing(kit):
+    """Does this post kit point at its photos and videos instead of holding them? False when that can't be asked."""
+    try:
+        import kit_points
+        return bool(kit_points.is_pointing(kit))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def _reachable(v):
+    """Can this video's own file be opened right now?"""
+    try:
+        return not v.get("away") and Path(v["path"]).is_file()
+    except OSError:
+        return False
+
+
+def _out_of_reach(kit, v):
+    """A POINTED video (this kit's, or a pointing shoot's in the vault) whose file can't be reached now: nothing may be
+    written down about it (a drive pulled while its stills were being made is no broken video)."""
+    return (bool(v.get("kp")) or is_pointing(kit)) and not _reachable(v)
+
+
+def _prev_at(kit, v):
+    """(post kit, key) of the stills and the small copy to show for this video: the kit's own; for a pointing shoot's
+    video in the vault, that shoot's own when they are ready (only read), so nothing is made twice and it still
+    plays with the drive unplugged."""
+    home = v.get("home")
+    if home is not None and not _prev_ready(kit, v["key"], _prev_rec(kit, v["key"]), v["facts"]) \
+            and _prev_ready(home, v["hkey"], _prev_rec(home, v["hkey"]), v["facts"]):
+        return home, v["hkey"]
+    return kit, v["key"]
+
+
+def _kept_copy(kit, v):
+    """The small copy kept of this video, or None."""
+    for k, key in (_prev_at(kit, v), (v.get("home"), v.get("hkey"))):
+        if k is not None:
+            p = _prev_dir(k, key) / "preview.mp4"
+            if p.is_file() and not p.is_symlink():
+                return p
+    return None
+
+
+def _kit_videos(kit, coming, folder):
+    """A pointing kit's videos, from its record (never a folder): [{key, name, path, size, facts, kp}] as _videos_in
+    gives them. One whose file can't be used right now (its drive out, in iCloud, changed, gone) is ALWAYS still
+    listed, from the facts the kit kept, with "away": the plain line."""
+    import kit_points
+    out = []
+    for p in kit_points.videos(kit, "footage" if folder == FOOTAGE else "talking"):
+        here = p["state"] == "here"
+        fx = _facts(kit, p["path"], p["key"], folder) if here else None
+        if here and fx.get("refused"):
+            if not p["path"].is_file():
+                here, p["words"] = False, kit_points.file_of(kit, kp=p["kp"])["words"]   # its drive went while it was being read
+            elif _just_changed(p["path"]):
+                if coming is not None:
+                    coming.append({"name": p["name"], "size": p["size"]})
+                continue
+        if not here:
+            fx = _facts_kept(kit, p["key"], folder)
+            if fx is None or fx.get("refused"):
+                fx = {"length": 0, "w": 0, "h": 0}      # never read yet, and it can't be now: listed all the same
+        one = {"key": p["key"], "name": p["name"], "path": Path(p["path"]), "size": p["size"], "facts": fx, "kp": p["kp"]}
+        if not here:
+            one["away"] = p["words"]
+        out.append(one)
+    return out
+
+
+def _member_videos(kit, home, member):
+    """One of the vault's shoots that POINTS: its videos from its own record, named and keyed for the vault. The key is
+    made of the shoot's folder and the shoot's own key for the video, so it is the same with the drive unplugged."""
+    import kit_points
+    out = []
+    try:
+        theirs = kit_points.videos(home, "footage")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return out
+    for p in theirs:
+        key = hashlib.sha1(f"{member}|{p['key']}".encode("utf-8")).hexdigest()[:12]
+        here = p["state"] == "here"
+        fx = (_read(foot_work(home) / "facts.json") or {}).get(p["key"])
+        if not isinstance(fx, dict) or (fx.get("refused") and here):
+            fx = _facts(kit, p["path"], key) if here else _facts_kept(kit, key)
+        if not isinstance(fx, dict) or (fx.get("refused") and not here):
+            fx = {"length": 0, "w": 0, "h": 0}
+        one = {"key": key, "name": member + "/" + p["name"], "path": Path(p["path"]), "size": p["size"], "facts": fx,
+               "member": member, "kp": p["kp"], "home": Path(home), "hkey": p["key"]}
+        if not here:
+            one["away"] = p["words"]
+        out.append(one)
+    return out
+
+
+def points_gate(kit, numbers=(), vnames=()):
+    """Before anything that needs the full-size files: "" when every one of these photos and videos can be used as it is
+    right now, else the plain line naming the drive. Always "" for a kit that holds its own files. Writes nothing."""
+    if not is_pointing(kit):
+        return ""
+    import kit_points
+    got = kit_points.check(kit, numbers=sorted(set(numbers)), vnames=sorted(set(vnames)))
+    return "" if got["ok"] else got["words"]
+
+
+def _clip_names(page_rec, ask):
+    """The videos (their names on the page) this ask's clips are cut from; every clip's when it names none."""
+    if not ask.get("footage"):
+        return []
+    want = set(ask["clips"]) if isinstance(ask.get("clips"), list) else None
+    return [re.sub(r"^Footage/", "", m["video"]) for m in moments_of(page_rec) if want is None or m["id"] in want]
+
+
+def make_gate(kit, page_rec, ask):
+    """points_gate for one make: its photos and its clips' videos. In the vault, a clip whose video a pointing shoot
+    keeps on a drive that is out stops it too."""
+    names = _clip_names(page_rec, ask)
+    why = points_gate(kit, _pick_numbers(ask.get("picks")), names)
+    if not why and names and is_vault_kit(kit):
+        want = {arrange._nfc(n).casefold() for n in names}
+        why = next((v["away"] for v in list_videos(kit) if v.get("kp") and v.get("away") and arrange._nfc(v["name"]).casefold() in want), "")
+    return why
+
+
 def _video():
     return _reel_module("video")
 
@@ -3035,8 +3183,8 @@ def _facts(kit, p, key, folder=FOOTAGE):
             got = {"refused": str(e)}
         except OSError:
             return {"refused": WORDS["video_not_here"] if folder == FOOTAGE else NOT_IN_TALKING}
-        if got.get("refused") and _just_changed(p):
-            return got                     # maybe still coming in: asked again on the next look, never kept
+        if got.get("refused") and (_just_changed(p) or (is_pointing(kit) and not Path(p).is_file())):
+            return got                     # maybe still coming in (or its drive just went): asked again on the next look, never kept
         try:
             with arrange.locked(work / "facts.lock"):
                 kept = _read(f) or {}
@@ -3098,12 +3246,14 @@ def list_videos(kit, coming=None, folder=FOOTAGE, members=True):
     vault's own .kit/footage, made on first ask: nothing is written into the shoot's post kit. `members` False
     (the footage look, the talking page's picker): the vault's own videos only. A plain post kit: exactly as
     before."""
+    if is_pointing(kit):
+        return _kit_videos(kit, coming, folder)      # ours (kit points): from the record; there is no folder to list
     out = _videos_in(kit, kit, coming, folder, "")
     if folder == FOOTAGE and is_vault_kit(kit):
         out = _pointed_videos(kit, out)        # v35: the videos the vault points at, wherever they are
         if members:
             for name, home in vault_members(kit):
-                out += _videos_in(kit, home, coming, FOOTAGE, name)
+                out += _member_videos(kit, home, name) if is_pointing(home) else _videos_in(kit, home, coming, FOOTAGE, name)
     return out
 
 
@@ -3134,12 +3284,13 @@ def _pointed_videos(kit, own):
     return out
 
 
-def _facts_kept(kit, key):
+def _facts_kept(kit, key, folder=FOOTAGE):
     """A video's facts as the kit kept them (never reads the video), or None."""
+    key_mem = key if folder == FOOTAGE else (folder, key)
     with _FACTS_LOCK:
-        if key in _FACTS:
-            return _FACTS[key]
-    kept = _read(_folder_work(kit, FOOTAGE) / "facts.json") or {}
+        if key_mem in _FACTS:
+            return _FACTS[key_mem]
+    kept = _read(_folder_work(kit, folder) / "facts.json") or {}
     return kept.get(key) if isinstance(kept.get(key), dict) else None
 
 
@@ -3247,7 +3398,19 @@ def _make_preview(kit, v):
         _make_preview_now(kit, v)
 
 
+def _preview_later(kit, v):
+    """ours (kit points): its drive is out, so nothing is said to have failed: asked for again once it is back."""
+    rec = _prev_rec(kit, v["key"])
+    if rec.get("state") == "making":
+        rec["state"] = "waiting"
+        _prev_write(kit, v["key"], rec)
+    with _PREV_LOCK:
+        _PREV_TRIED.discard((str(kit), v["key"]))
+
+
 def _make_preview_now(kit, v):
+    if _out_of_reach(kit, v):
+        return _preview_later(kit, v)       # ours (kit points)
     vm = _video()
     key, f = v["key"], v["facts"]
     d = _prev_dir(kit, key)
@@ -3273,6 +3436,8 @@ def _make_preview_now(kit, v):
         times = [round(i * STRIP_EVERY, 1) for i in range(n)]
         r = vm.stills(v["path"], times, d, name="strip", f=f, deadline=time.time() + 60 + max(2, vm.still_secs()) * n)
         if not r.get("ok"):
+            if _out_of_reach(kit, v):
+                return _preview_later(kit, v)       # ours (kit points)
             st = r.get("state") if r.get("state") in ("pc", "hevc_pc") else "failed"
             _prev_write(kit, key, {"state": st, "words": r.get("words") if st != "failed" else WORDS["vid_failed"]})
             return
@@ -3282,6 +3447,8 @@ def _make_preview_now(kit, v):
     if not f.get("plays_as_is"):
         r = vm.preview_copy(v["path"], d / "preview.mp4", f=f)
         if not r.get("ok"):
+            if _out_of_reach(kit, v):
+                return _preview_later(kit, v)       # ours (kit points)
             st = r.get("state") if r.get("state") in ("lowspace", "pc", "hevc_pc") else "failed"
             _prev_write(kit, key, {"state": st, "words": r.get("words") if st in ("pc", "hevc_pc") else
                                    WORDS["vid_lowspace" if st == "lowspace" else "vid_failed"]})
@@ -3317,7 +3484,10 @@ def _preview_worker():
         except Exception as e:  # noqa: BLE001  (a preview is a nice-to-have; the reel never depends on it, hers)
             arrange.log(f"reel page: a preview couldn't be made: {e.__class__.__name__}: {str(e)[:200]}")
             try:
-                _prev_write(kit, v["key"], {"state": "failed", "words": WORDS["vid_failed"]})
+                if _out_of_reach(kit, v):
+                    _preview_later(kit, v)          # ours (kit points)
+                else:
+                    _prev_write(kit, v["key"], {"state": "failed", "words": WORDS["vid_failed"]})
             except OSError:
                 pass
 
@@ -3342,6 +3512,11 @@ def preview_state(kit, v):
     _look_changed()
     if _prev_ready(kit, key, rec, v["facts"]):
         return "ready", None
+    if v.get("kp"):                        # ours (kit points)
+        if _prev_at(kit, v)[0] != kit:
+            return "ready", None           # the shoot's own are ready: shown from there
+        if v.get("away"):
+            return "pc", v["away"]         # nothing can be made while its drive is out, and nothing failed
     tag = (str(kit), key)
     with _PREV_LOCK:
         if tag in _PREV_TRIED:
@@ -3396,6 +3571,12 @@ def strip_for_page(kit, key):
     return [{"n": s["n"], "t": s["t"]} for s in rec.get("stills") or [] if isinstance(s, dict) and "n" in s and "t" in s]
 
 
+def _away_plays(kit, v):
+    """ours (kit points): can the page still play this video with its own file out of reach?"""
+    at = _prev_at(kit, v)
+    return _prev_rec(*at).get("state") == "ready" and _kept_copy(kit, v) is not None
+
+
 def videos_for_page(kit, vids=None, coming=None):
     """Hers (footage_list): each video as the page draws it. No path. Ours: a video still being copied in is
     listed by its name with preview "coming" and nothing else (no key, nothing made for it yet)."""
@@ -3409,6 +3590,12 @@ def videos_for_page(kit, vids=None, coming=None):
     wanted = None
     for v in vids:
         f = v["facts"]
+        if v.get("away") and v.get("kp") and _away_plays(kit, v):     # ours (kit points): the kit kept its small copy and stills
+            at = _prev_at(kit, v)
+            out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
+                        "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
+                        "preview": "ready", "words": None, "strip": strip_for_page(*at)})
+            continue
         if v.get("away"):                  # v35: a pointed video that can't be used right now says why (her "Plug it in" line)
             out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
                         "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
@@ -3421,7 +3608,7 @@ def videos_for_page(kit, vids=None, coming=None):
             st, words = preview_state(kit, v)
         out.append({"key": v["key"], "name": v["name"], "length": round(float(f.get("length") or 0), 1),
                     "w": int(f.get("w") or 0), "h": int(f.get("h") or 0), "mb": int(round(v["size"] / 1e6)),
-                    "preview": st, "words": words, "strip": strip_for_page(kit, v["key"]) if st == "ready" else []})
+                    "preview": st, "words": words, "strip": strip_for_page(*_prev_at(kit, v)) if st == "ready" else []})
     own = single_scope(kit)
     if own is not None:                 # the standing Single posts kit (v35): this single post's own videos only
         out = [x for x in out if x["name"] in own["videos"]]
@@ -3512,7 +3699,12 @@ def _moment_still(kit, mid, v, at, wait=MOMENT_WAIT):
         d = foot_work(kit) / "moments" / mid
         if d.is_dir() and any(x.lower().endswith(".jpg") for x in _listing(d)):
             return                         # made already
-        r = vm.stills(v["path"], [at], foot_work(kit) / "moments", name=mid, f=v["facts"],
+        path, f = v["path"], v["facts"]
+        if v.get("kp") and not _reachable(v):      # ours (kit points): from the small copy the kit kept, or later
+            path, f = _kept_copy(kit, v), None
+            if path is None:
+                return
+        r = vm.stills(path, [at], foot_work(kit) / "moments", name=mid, f=f,
                       deadline=time.time() + 30 + wait, wait=wait)
         if r.get("state") == "busy" and wait < PREVIEW_WAIT:
             _queue(("still", kit, mid, v, at))
@@ -3533,13 +3725,14 @@ def moment_still_file(kit, mid):
     v = video_by_name(kit, m["video"]) if m else None
     if not v:
         return None
-    pr = _prev_rec(kit, v["key"])
+    at = _prev_at(kit, v)
+    pr = _prev_rec(*at)
     stills = [s for s in pr.get("stills") or [] if isinstance(s, dict) and s.get("file")]
     if not stills or not pr.get("strip"):
         return None
     mid_t = (float(m["start"]) + float(m["end"])) / 2
     s = min(stills, key=lambda s: abs(float(s["t"]) - mid_t))
-    p = _prev_dir(kit, v["key"]) / pr["strip"] / s["file"]
+    p = _prev_dir(*at) / pr["strip"] / s["file"]
     return p if p.is_file() else None
 
 
@@ -3876,6 +4069,8 @@ def vault_still_file(kit, from_kit, from_id):
 
 def open_footage(kit):
     """Makes <kit>/Footage if it isn't there and opens it (hers: /footage/open)."""
+    if is_pointing(kit):                 # ours (kit points): it has no folder of its own, and none is ever made
+        return 200, {"ok": False, "words": KP_WORDS["add_footage"]}
     if not footage_ok(kit):
         arrange.log("reel page: the shoot's Footage folder is a link or not a folder, so it isn't opened")
         return 200, {"ok": False, "words": WORDS["cant_open"]}
@@ -3948,10 +4143,12 @@ class NoFootage(Exception):
     """Her ValueError from footage_items: str() is her plain words."""
 
 
-def footage_order(kit, rec, style, clips, order, on_sheet, vids=None):
+def footage_order(kit, rec, style, clips, order, on_sheet, vids=None, kept=False):
     """Her footage_items, our way: the reel's pieces as reel.py's --picks ("c1,7+,2,c2,11-,4") and --clips (one
     entry per clip as it plays, so Bookends with one clip has it twice, c1 and c2). order: the photos [(n, mark)].
-    Raises NoFootage with her words."""
+    Raises NoFootage with her words. `kept` (the watch step's preview, ours, kit points): a pointed video whose drive
+    is out may be used when the kit kept its small copy (the page plays that one)."""
+    small_ok = kept
     ms = moments_of(rec)
     if not ms:
         raise NoFootage(WORDS["no_moments"].replace("{_}", ""))
@@ -3973,6 +4170,8 @@ def footage_order(kit, rec, style, clips, order, on_sheet, vids=None):
         v = video_by_name(kit, m["video"], vids)
         if v is None or v["facts"].get("refused"):
             raise NoFootage(WORDS["video_not_here"])
+        if v.get("kp") and v.get("away") and not (small_ok and _kept_copy(kit, v) is not None):
+            raise NoFootage(v["away"])           # ours (kit points): its drive is named, nothing is made without it
         f = v["facts"]
         dur = max(0.5, float(m["end"]) - float(m["start"]))   # exactly the length on the card (hers)
         entries.append({"path": str(v["path"]), "src": round(float(m["start"]), 2), "seconds": round(dur, 2),
@@ -4418,6 +4617,12 @@ def _ask_from_page(body, kit, allowed):
     return ask, page_rec
 
 
+def _points_stop(kit, page_rec, ask):
+    """ours (kit points): the route's answer when this make can't have its full-size files right now, or None."""
+    why = make_gate(kit, page_rec, ask)
+    return _bad(why, 409, why="drive") if why else None
+
+
 def start_make(body):
     """POST /reel-make: {kit, stamp, picks: [{n, h}], song: an id, "" for No song, vibe, test, footage, style,
     clips, variation, song_start}. Checked the way a save is; then the job is written down and its process
@@ -4437,6 +4642,9 @@ def start_make(body):
     if type(test) is not bool:
         return _bad()
     ask["dry"] = test
+    stop = None if test else _points_stop(kit, page_rec, ask)
+    if stop:
+        return stop                        # ours (kit points): said at the press, before a job is written down
     with _JOB_ROUTE:
         j = read_job(kit) or {}
         if job_running(kit) or (j.get("state") == "queued" and not j.get("pid") and time.time() - float(j.get("t") or 0) < JOB_BOOT):
@@ -4656,6 +4864,10 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
         page_rec = as_reel(page_rec, which)
     except reels.Wrong:
         return {"state": "problem", "problem": reels.GONE}
+    if not preview and not ask.get("dry"):
+        why = make_gate(kit, page_rec, ask)           # ours (kit points): asked again here, before anything is written
+        if why:
+            return {"state": "problem", "problem": why}
     made = page_rec.get("made") or []
     style = ask.get("footage") if ask.get("footage") in STYLES or ask.get("footage") == BROLL_STYLE else None
     # hers: the next reel of the same photos, vibe and footage style is the next mix (of the same reel, ours:
@@ -4680,6 +4892,10 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 return {"state": "problem", "problem": stuck["words"]}
         for one, x in zip(listing, vault.with_files(kit, rows)):
             one["file"] = x["file"]
+    elif is_pointing(kit):                        # ours (kit points): each photo is where the photographer keeps it
+        import kit_points
+        for one, x in zip(listing, kit_points.with_files(kit, rows)):
+            one["file"] = x["file"]
     work = (kit / ".kit" / (work or PREVIEW_WORK)) if preview else (reel.kit_workdir(kit) or reel.workdir(rec_kit.get("name") or short, str(photos)))
     work.mkdir(parents=True, exist_ok=True)
     arrange.write_whole(work / "photos.json", {"folder": str(photos), "photos": listing})
@@ -4687,11 +4903,14 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     if style:                                     # behind the scenes: her order for the style, clips among the photos
         order = [(int(x.rstrip("+-")), x[-1] if x[-1] in "+-" else "") for x in picks.split(",") if x]
         try:
-            tokens, clip_list = footage_order(kit, page_rec, style, ask.get("clips"), order, {x["n"] for x in rows})
+            tokens, clip_list = footage_order(kit, page_rec, style, ask.get("clips"), order, {x["n"] for x in rows},
+                                              kept=preview and work.name == PREVIEW_WORK)
         except NoFootage as e:
             return {"state": "problem", "problem": str(e)}
         arrange.write_whole(work / "clips.json", {"clips": clip_list})
         known += [footage_dir(kit)]
+        if is_pointing(kit):
+            known += [c["path"] for c in clip_list]
     status = (work if preview else kit / ".kit") / JOB_STATUS
     arrange.write_whole(status, {"for": jid, "pending": True})     # reel.py keeps "for" when it writes what happened
     cmd = [sys.executable, str(kit_mod.REEL_PY), "make", "--folder", str(photos), "--shoot", rec_kit.get("name") or short,
@@ -4804,7 +5023,21 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 arrange.log(f"reel page: kit.py reel-made said: {(k.stdout + k.stderr).strip()[-300:]}")
         except (OSError, subprocess.SubprocessError) as e:
             arrange.log(f"reel page: kit.py reel-made could not run: {e}")
-    return {"state": "done", "words": words, "project": project, "capcut_say": None if dry else capcut_say(st)}
+    return {"state": "done", "words": words, "project": project, "capcut_say": None if dry else _capcut_line(kit, page_rec, ask, st)}
+
+
+def _capcut_line(kit, page_rec, ask, st):
+    """capcut_say; for a kit that points, with the line saying where the project's files are (a CapCut project uses
+    them where they are, so it needs that drive). ours (kit points)."""
+    line = capcut_say(st)
+    if not is_pointing(kit):
+        return line
+    try:
+        import kit_points
+        more = kit_points.capcut_words(kit, _pick_numbers(ask.get("picks")), _clip_names(page_rec, ask))
+    except (Exception, SystemExit):  # noqa: BLE001
+        more = ""
+    return f"{line} {more}" if more else line
 
 
 # ---------- v37 (Nicole, Dec 2): where a photo sits in the tall frame ----------
@@ -5030,6 +5263,9 @@ def save_video_from_page(body):
         ask["song"] = ""                       # hers: no song picked plays the clips' own sound
     ask["dry"] = True
     ask["video"] = True
+    stop = _points_stop(kit, page_rec, ask)
+    if stop:
+        return stop                            # ours (kit points)
     if ons is not None:
         ask["onscreen"] = ons
     with _JOB_ROUTE:
@@ -5056,6 +5292,14 @@ def _make_video(kit, ask, jid, t0):
     chosen first and never written over; the made entry carries the video's file name (Lane D's contract). What
     goes in the job record: {state, video, seconds, words} or {state: problem, problem}."""
     deadline = t0 + VIDEO_LIMIT
+    with arrange.locked(lock_path(kit)):          # ours (kit points): the full-size videos first, before anything is written
+        rec0 = load(kit)
+    try:
+        why = make_gate(kit, as_reel(rec0, ask.get("reel") if isinstance(ask.get("reel"), str) else None), ask)
+    except reels.Wrong:
+        why = ""                                  # (the plan below says which reel is gone)
+    if why:
+        return {"state": "problem", "problem": why}
     plan_ask = {k: v for k, v in ask.items() if k not in ("video", "onscreen")}
     res = _make(kit, plan_ask, jid, t0, preview=True, work=VIDEO_WORK, limit=VIDEO_LIMIT)
     if res.get("state") != "done":
@@ -5268,6 +5512,8 @@ def _open_folder(path):
 def open_photos(kit):
     """Her v27 + Add photos: opens the shoot's Photos folder (the one the kit's record names; read only, never
     made here) and says her line. The page then notices the new photos by itself (relist_if_changed)."""
+    if is_pointing(kit):                 # ours (kit points)
+        return 200, {"ok": False, "words": KP_WORDS["add_photos"]}
     try:
         folder = kit_mod.photos_dir(kit, kit_mod.load_rec(kit))
         ok_folder = folder.is_dir() and not folder.is_symlink()
@@ -5429,7 +5675,7 @@ def _get_page(handler, q):
                     return arrange._send_page(handler, arrange_page.plain_page(str((out or {}).get("words") or CANT_FIND)))
             return _see_other(handler, kind_address(kit.name, kinds_w[want] or (asked if asked in KINDS else "photos")))
     if asked not in KINDS:
-        return arrange._send_page(handler, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use))
+        return arrange._send_page(handler, _for_points(kit, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use)))
     # Nicole's v36 (sections 1 and 9): the card she presses always wins. The open reel's kind no longer wins over
     # the address: a reel of the asked kind is opened (the shoot's, when it has one) or started, and only then is the
     # page drawn, as that kind. Nothing is written when the open reel already is that kind (or has no kind yet).
@@ -5452,8 +5698,9 @@ def _get_page(handler, q):
             return arrange._send_page(handler, arrange_page.plain_page(
                 OUR_WORDS["cant_open_kind"].format(kind=KIND_WORDS["kind_%s_b" % asked])))
         return _see_other(handler, kind_address(kit.name, asked))   # the page by its own address, the reel now open
-    arrange._send_page(handler, page_html(kit.name, st["short"], st["kit_page"], asked, in_vault,
-                                          away=not in_vault and photos_away(kit), idea=_one(q, "idea") or None))
+    arrange._send_page(handler, _for_points(kit, page_html(
+        kit.name, st["short"], st["kit_page"], asked, in_vault,
+        away=not in_vault and photos_away(kit), idea=_one(q, "idea") or None)))
 
 
 def _see_other(handler, where):
@@ -5653,6 +5900,8 @@ def relist_if_changed(kit):
                 return False
             arrange.start_previews(kit)
             return True
+        if is_pointing(kit):
+            return False                      # ours (kit points): what is in it is its record's to say, never a folder's
         rows = arrange.sheet_rows(kit)
         if not rows and not (kit_mod.is_single(rec) and has_list(kit, rows)):
             return False
@@ -5756,16 +6005,19 @@ def _get_footage(handler, path, q):
         return handler.send_error(404)
     if path == "/reel-strip":
         n = _one(q, "n")
-        pr = _prev_rec(kit, v["key"])
+        at = _prev_at(kit, v)
+        pr = _prev_rec(*at)
         s = next((x for x in pr.get("stills") or [] if isinstance(x, dict) and str(x.get("n")) == n and x.get("file")), None) \
             if re.fullmatch(r"[0-9]{1,5}", n) else None
-        f = (_prev_dir(kit, v["key"]) / str(pr.get("strip") or "") / s["file"]) if s and pr.get("strip") else None
+        f = (_prev_dir(*at) / str(pr.get("strip") or "") / s["file"]) if s and pr.get("strip") else None
         if f is None or Path(s["file"]).name != s["file"] or not f.is_file():
             return handler.send_error(404)
         return _send_small(handler, f, "image/jpeg")
-    if v["facts"].get("plays_as_is"):
+    if v["facts"].get("plays_as_is") and not (v.get("kp") and not _reachable(v)):
         return send_range(handler, v["path"], "video/mp4")          # the original, only read (hers)
     copy = _prev_dir(kit, v["key"]) / "preview.mp4"
+    if v.get("kp"):
+        copy = _kept_copy(kit, v) or copy      # ours (kit points): the small copy the kit kept, with the drive out too
     if copy.is_file():
         return send_range(handler, copy, "video/mp4")
     return handler.send_error(404)
@@ -7026,6 +7278,39 @@ def photos_away(kit):
         return bool(new_kit_box.add_refusal(Path(kit)))
     except (Exception, SystemExit):  # noqa: BLE001
         return False
+
+
+# ours (kit points): on a pointing kit's page, Add my footage opens the one box that adds photos and videos anywhere.
+# It only runs there, after the page's own scripts; the list looks again by itself every few seconds.
+KP_JS = r"""
+(function(){
+  'use strict';
+  var b = document.getElementById('addFootage'), say = document.getElementById('footWaiting'), R = window.Reel;
+  if (!b || !R || !window.open_new_kit_box) return;
+  b.onclick = function(){
+    window.open_new_kit_box({mode: 'add', kit: R.kit, onDone: function(j){ if (say) say.textContent = (j && j.words) || ''; return false; }});
+  };
+})();
+"""
+
+
+def _for_points(kit, page):
+    """A reel page (or the chooser) as a pointing kit shows it: the strip that says where its photos are right under the
+    top bar, step 1's line, and its Add my footage. Every other kit's page comes back as it went in."""
+    if not is_pointing(kit):
+        return page
+    try:
+        import kit_points
+        strip = kit_points.banner_tag(kit)
+    except (Exception, SystemExit):  # noqa: BLE001
+        strip = ""
+    page = page.replace("<header class='head'>", strip + "<header class='head'>", 1)
+    page = page.replace("<p class='say'>" + pc_words(trash_words(WORDS["foot_say2_html"])) + "</p>",
+                        "<p class='say'>" + KP_WORDS["foot_say_html"] + "</p>", 1)
+    if "id='addFootage'" in page:
+        at = page.rfind("</body>")
+        page = page[:at] + "<script>" + KP_JS + "</script>" + page[at:]
+    return page
 
 
 def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=False, idea=None):
@@ -10265,7 +10550,8 @@ def cmd_open(kit):
     elif not arrange.sheet_rows(kit):
         # (the vault with no photo yet still opens: its list reads and is empty, and B-roll needs clips alone)
         if kit_mod.sheet(kit) != 0 or not has_list(kit):
-            say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
+            why = points_gate(kit)              # ours (kit points)
+            say(f"STOP: {why}" if why else "STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
             return 1
     got = arrange.make_previews(kit)
     if got.get("cant"):
@@ -10465,9 +10751,11 @@ def cmd_show(kit, reel=None):
         say("  Footage: " + ("Just photos" if foot is False else "not chosen on the page yet"))
     vids = list_videos(kit)
     if vids or ms:
-        say(f"  In the Footage folder: {len(vids)} video{'s' if len(vids) != 1 else ''}"
+        say(("  Its videos, where they are" if is_pointing(kit) else "  In the Footage folder") + f": {len(vids)} video{'s' if len(vids) != 1 else ''}"
             + (f" ({', '.join(v['name'] for v in vids)})" if vids else "") + f"; moments: {len(ms)}"
             + (f", {sum(1 for m in ms if m.get('by') == 'you')} of them theirs" if ms else ""))
+    if (st.get("pts") or {}).get("words"):          # ours (kit points): why Make my reel can't run right now
+        say(f"  Where its photos and videos are: {st['pts']['words']}")
     looks = foot_work(kit) / "looks"
     n_looks = sum(1 for x in _listing(looks) if re.fullmatch(r"look(?: \d+)?", x)) if looks.is_dir() else 0
     if n_looks:
@@ -10529,6 +10817,14 @@ def cmd_make(kit, a):
     if len([x for x in picks.split(",") if x]) > MAX_PICKS:
         say("STOP: " + OUR_WORDS["too_many"])
         return 1
+    if not a.dry_run:                           # ours (kit points): the full-size files first, before anything is written
+        with arrange.locked(lock_path(kit)):
+            one = as_reel(load(kit), vid)
+        foot = saved.get("footage") is True
+        why = make_gate(kit, one, {"picks": picks, "footage": foot, "clips": chosen_clips(saved, moments_of(one)) if foot else None})
+        if why:
+            say(f"STOP: {why} Nothing was made.")
+            return 1
     vibe = saved.get("vibe") if saved.get("vibe") in VIBES else default_vibe()
     ask = {"picks": picks, "vibe": vibe, "dry": bool(a.dry_run), "stamp": st["stamp"]}
     if len(st["versions"]) > 1:
@@ -10738,6 +11034,12 @@ def shoot_clip(folder, cid):
         for m in moments_of(d):
             if m["id"] == cid and _from_of(m) is None:
                 name = Path(re.sub(r"^Footage/", "", str(m.get("video") or ""))).name
+                if is_pointing(shoot):            # ours (kit points): the video where it is; its drive named when it is out
+                    import kit_points
+                    got = kit_points.file_of(shoot, vname=name)
+                    if got["path"] is None:
+                        return None, (got["words"] if got["state"] != "none" else VAULT_OUR_WORDS["vc_video_gone"])
+                    return m, got["path"]
                 vp = shoot / FOOTAGE / name
                 if not name or not vp.is_file():
                     return None, VAULT_OUR_WORDS["vc_video_gone"]

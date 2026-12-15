@@ -481,17 +481,65 @@ def _home(kit, row):
     return d, str(src)
 
 
+# ours (kit points): a photo of a post kit that POINTS at its photos (kit_points.py) may be on a drive that is
+# unplugged right now. Its small copies are the kit's own, so it is looked at, searched and described from those; and
+# what it is known by (its key here) comes from the kit's record, not from the file, so a drive that is out, a drive that
+# keeps times its own way or Find my photos never makes a description read as "the photo was exported again". Only Use
+# the new versions does. None of this is reached by any other kit's photo (no other row carries "kp").
+
+def pointed(kit, row):
+    """(the post kit that points at this photo, its own row for it, what the photo is known by there: "" while its
+    record can't be relied on), or None for every other kit's photo. The library's row for such a kit's photo: the
+    same, one level only (arrange.copy_home)."""
+    try:
+        home, theirs = _arrange().copy_home(kit, row)
+        if not isinstance(theirs.get("kp"), str):
+            return None
+        import kit_points
+        if not kit_points.is_pointing(home):
+            return None
+        pt = kit_points.load(home).get(theirs["kp"])
+        return home, theirs, f"kp-{theirs['kp']}-{pt['size']}-{str(pt.get('head') or '')[:12]}" if pt is not None else ""
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def pointed_copy(kit, row):
+    """The kit's own small copy of a pointed photo (the 1600, else the 520), or None: what is read when the photo itself can't be."""
+    arrange = _arrange()
+    p = pointed(kit, row)
+    if p is None:
+        return None
+    try:
+        return arrange.earlier_copy(p[0], p[1], arrange.SIZES["l"]) or arrange.earlier_copy(p[0], p[1], arrange.SIZES["s"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _key_now(kit, row, src):
+    """What a description or a tag is kept with: the photo as it is now. "" when it can't be told right now."""
+    p = pointed(kit, row)
+    if p is not None:
+        return p[2]
+    try:
+        return _arrange()._key(src) if src is not None else ""
+    except OSError:
+        return ""
+
+
 def survey(kit):
     """Every photo on the kit's list, against what is kept. {"total", "done", "described", "need", "nowords",
     "stale"}: need is the photos with no tags for the photo as it is now, each (row, where the photo is, its key,
     the kit whose file it goes in, its number there); nowords and stale are the list's own numbers with no words,
     and with words written before the photo was exported again. A photo that can't be reached right now counts
-    only if it was looked at before. Reads only."""
+    only if it was looked at before. Reads only.
+    ours (kit points): a photo a post kit points at always counts, wherever its drive is; "kept" is which of need are
+    to be read from the kit's own small copy ({(that kit, its number there)}: where the photo is, is then that copy)."""
     arrange = _arrange()
     kit = Path(kit)
     rec = _kit().load_rec(kit)
     stores = {}
-    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": [], "smile_only": set()}
+    out = {"total": 0, "done": 0, "described": 0, "need": [], "nowords": [], "stale": [], "smile_only": set(), "kept": set()}
     smile_here = here()
     for row in arrange.sheet_rows(kit):
         home = _home(kit, row)
@@ -502,6 +550,29 @@ def survey(kit):
             stores[str(hk)] = read(hk)
         e = stores[str(hk)].get(num)
         src = arrange.photo_path(kit, rec, row)
+        point = pointed(kit, row)
+        if point is not None:                           # ours (kit points)
+            key = point[2]
+            out["total"] += 1
+            if src is None and key:
+                src = pointed_copy(kit, row)
+                if src is not None:
+                    out["kept"].add((str(hk), num))
+            tagged = bool(e and e.get("tags_at")) and (not key or e.get("key") == key)
+            smiled = tagged and (not smile_here or bool(e.get("smiles_at") or e.get("unread")))
+            if smiled or (tagged and (src is None or not key)):
+                out["done"] += 1
+            elif src is not None and key:
+                out["need"].append((row, src, key, hk, num))
+                if tagged:
+                    out["smile_only"].add((str(hk), num))
+            if e and e.get("words"):
+                out["described"] += 1
+                if key and e.get("words_key") and e["words_key"] != key:
+                    out["stale"].append(row["n"])
+            else:
+                out["nowords"].append(row["n"])
+            continue
         key = None
         if src is not None:
             try:
@@ -675,11 +746,15 @@ def run_job(kit):
             pause = 0.0
         need = s["need"]
         smile_only = s["smile_only"]
+        kept = s["kept"]                                # ours (kit points): read from the kit's own small copy
         for i in range(0, len(need), BATCH):
             batch = need[i:i + BATCH]
             look, results = [], {}
             for j, (row, src, key, _hk, _num) in enumerate(batch):
                 copy = None
+                if (str(_hk), _num) in kept:            # ours (kit points): its drive is out; its small copy is here
+                    look.append((j, src, arrange.photo_name(row)))
+                    continue
                 try:
                     got = arrange.make_one(kit, row, arrange.SIZES["s"], src, rec)
                     if got == "later":              # a PC only: something holds the copy; not looked at this time
@@ -689,6 +764,13 @@ def run_job(kit):
                     copy = p if p.is_file() else None
                 except OSError:
                     copy = None
+                if copy is None and pointed(kit, row) is not None and arrange.photo_path(kit, rec, row) is None:
+                    # ours (kit points): its drive was pulled while this was running: never written down as a photo
+                    # that can't be read. Its small copy is read when there is one, else it is tried next time
+                    copy = pointed_copy(kit, row)
+                    if copy is None:
+                        results[j] = "later"
+                        continue
                 if copy is None:
                     # no picture of this photo can be made: looked at, nothing read; a photo tagged before v36 keeps
                     # its tags (never written over with nothing) and is tried for smiles next time
@@ -968,11 +1050,7 @@ def describe(kit, file):
     keys = {}
     for row in own:
         if str(row["n"]) in words:
-            src = arrange.photo_path(kit, rec, row)
-            try:
-                keys[str(row["n"])] = arrange._key(src) if src is not None else ""
-            except OSError:
-                keys[str(row["n"])] = ""
+            keys[str(row["n"])] = _key_now(kit, row, arrange.photo_path(kit, rec, row))
     at = now_iso()
     changed = []
 
@@ -1146,11 +1224,7 @@ def save_notes(kit, file, again=False):
     for row in own:
         k = str(row["n"])
         if k in words and k not in have:
-            src = arrange.photo_path(kit, rec, row)
-            try:
-                keys[k] = arrange._key(src) if src is not None else ""
-            except OSError:
-                keys[k] = ""
+            keys[k] = _key_now(kit, row, arrange.photo_path(kit, rec, row))
     at = now_iso()
     added, kept = [], [k for k in words if k in have]
 
@@ -1246,6 +1320,10 @@ def smiles_again(kit):
     for row in arrange.sheet_rows(kit):
         home = _home(kit, row)
         src = arrange.photo_path(kit, rec, row)
+        if home is not None and src is None:
+            small = pointed_copy(kit, row)              # ours (kit points): its drive is out; its small copy is here
+            if small is not None:
+                todo.append((home, small, arrange.photo_name(row)))
         if home is None or src is None:
             continue
         try:

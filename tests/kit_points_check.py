@@ -244,9 +244,9 @@ def main():
          len(rows) == 7 and all(arrange.photo_path(kit, rec, x) == Path(pts[x["kp"]]["place"]) for x in rows)
          and len({arrange.photo_key(x) for x in rows}) == 7 and all(Path(v["file"]).is_file() for v in K.numbered(kit).values()))
     w_out = KP.warm(kit)
-    prev = sorted(os.listdir(kit / ".kit" / "previews"))
+    prev = sorted(n for n in os.listdir(kit / ".kit" / "previews") if n.endswith(".jpg") and not n.startswith("."))     # (the photo tags' own job may be writing a scratch copy beside them)
     case("warm: a 520 and a 1600 of every photo, in the kit's own hidden folder, and nothing waits",
-         w_out["photos"] == 7 and not w_out["waiting"] and sum(1 for n in prev if "-520-" in n) == 7 and sum(1 for n in prev if "-1600-" in n) == 7, (w_out, len(prev)))
+         w_out["photos"] == 7 and not w_out["waiting"] and sum(1 for n in prev if "-520-" in n) == 7 and sum(1 for n in prev if "-1600-" in n) == 7, (w_out, prev))
     case("... and the originals are still byte for byte what they were", tree(src) == src0)
     code, out = w.cmd("kit.py", "picks", str(kit), "--reel", "1,3,5", "--carousel", "2,4,6")
     picks0 = K.load_rec(kit).get("picks")
@@ -278,17 +278,26 @@ def main():
     rec = K.load_rec(kit)
     case("every photo's small copies are still served from the kit (the page looks the same), though no file can be read",
          all(arrange.photo_path(kit, rec, x) is None for x in rows) and all(arrange.earlier_copy(kit, x, 520) is not None and arrange.earlier_copy(kit, x, 1600) is not None for x in rows))
+    page = arrange.page_photos(kit, rec, rows)[0]
+    case("... and no page marks one as 'can't be read right now' (page_photos: have, not missing): the strip says where they are",
+         len(page) == 7 and all(x["have"] and not x["missing"] for x in page), page[:2])
     g = KP.check(kit, numbers=[2, 4, 6], vnames=[])
     case("the gate: not ok, state away, the drive named, the stuck numbers listed, no path",
          not g["ok"] and g["state"] == "away" and g["drive"] == "G PAPA" and [x["n"] for x in g["stuck"]] == [2, 4, 6] and "G PAPA" in g["words"] and no_path(w, g), g)
     case("file_of: a plain state, no path", KP.file_of(kit, n=1)["state"] == "away" and KP.file_of(kit, n=1)["path"] is None and KP.file_of(kit, n=99)["state"] == "none")
-    before_kit = tree(kit)
+    one, four = KP.check(kit, numbers=[2], vnames=[]), KP.check(kit, numbers=[2, 4, 6, 7], vnames=[])
+    case("just one photo asked for: 'Your photo for ... is', several: 'Your photos for ... are'",
+         one["words"] == "Your photo for Rachel Family is on G PAPA. Plug it in to keep going." and four["words"].startswith("Your photos for Rachel Family are on"), (one["words"], four["words"]))
+    before_kit = settled(kit)                               # (the photo tags' own job, started above, ends first)
     code, out = w.cmd("kit.py", "build", str(kit))
     case("kit.py build with the drive away: refused in the gate's words, and NOTHING is made or changed in the kit",
          code == 2 and "G PAPA" in out and "Nothing was made" in out and tree(kit) == before_kit, out[-300:])
     res = K._rebuild_carousel(kit, [2, 4, 6])
     case("the carousel rebuild says why: points", res.get("state") == "problem" and res.get("why") == "points" and "G PAPA" in str(res.get("detail")), res)
     w.replug()
+    case("capcut_words: names the drive to keep plugged in; a photo on the computer itself gets the line without one",
+         "Keep G PAPA plugged in" in KP.capcut_words(kit, numbers=[1], vnames=[]) and KP.capcut_words(kit, numbers=[], vnames=[]) == KP.WORDS["capcut_here"]
+         and KP.capcut_words(copied) == "")
     case("plugged back in: ok again, every file found, nothing was written meanwhile",
          KP.status(kit)["state"] == "ok" and KP.check(kit)["ok"] and raw(kit / ".kit" / "kit-points.json") == rec_bytes and raw(kit / ".kit" / "sheet.json") == sheet_bytes)
 
@@ -349,12 +358,15 @@ def main():
     case("the version before is kept beside the record at every write", raw(kit / ".kit" / "kit-points.prev.json") == good)
     f.write_bytes(b"{ this is not a record")
     KP._CACHE.clear()
-    case("damaged: a reader falls back to the version before (7 photos), and says nothing is unreadable", len(KP.load(kit)) == 7 and KP.why_unreadable(kit) is None)
+    w.forget()
+    g = KP.check(kit, numbers=[8], vnames=[])
+    case("damaged: a reader falls back to the version before (7 photos), and it is SAID that photo 8 was lost: the strip, and the gate",
+         len(KP.load(kit)) == 7 and "lost track of 1 photo." in str(KP.why_unreadable(kit)) and KP.status(kit)["state"] == "unreadable" and not g["ok"] and "lost track" in g["words"], g)
     try:
         KP.relist(kit)
         stopped = False
     except KP.Trouble as t:
-        stopped = KP.WORDS["fewer"] == str(t)
+        stopped = "lost track of 1 photo." in str(t)
     case("... a writer with the version before would lose photo 8 from the list, so the list is LEFT (it never loses a photo)", stopped and b'"n": 8' in raw(sheet_file))
     kept = [n for n in os.listdir(kit / ".kit") if n.startswith("kit-points.damaged-")]
     case("... and the damaged record is kept aside under a dated name, never deleted", len(kept) == 1 and raw(kit / ".kit" / kept[0]) == b"{ this is not a record", kept)
@@ -446,6 +458,12 @@ def main():
     w.forget()
     st = KP.status(kit)
     case("the folder was renamed: gone (the drive is there, the files are not), and Find my photos is offered", st["state"] in ("gone", "mixed") and st["find"] and "Find my photos" in st["words"], st)
+    looks, real = [], this_computer.drive_there
+    this_computer.drive_there = lambda d: (looks.append(1), real(d))[1]
+    KP._ASKED.clear()
+    KP.check(kit)
+    this_computer.drive_there = real
+    case("seven photos that aren't where they were are not seven looks at the drives (two at most)", 0 < len(looks) <= 2, len(looks))
     decoy = w.drive / "Decoy"
     decoy.mkdir()
     n2 = KP._by_number(kit)[2]
@@ -481,6 +499,13 @@ def main():
     KP._CACHE.clear()
     case("a find cut off right after its plan was written down: the record is what it was, the plan is in the log, not done",
          code == 9 and raw(f) == rec_found and log["runs"][-1]["done"] is False and len(log["runs"][-1]["plan"]) == 7, (code, out[-200:]))
+    w.unplug()
+    KP.point(kit, [])
+    KP._CACHE.clear()
+    log = json.loads(raw(kit / ".kit" / "kit-points-finds.json"))
+    case("... a writer that comes while the drive is out leaves the plan to finish (it is not called done on files nobody could look at)",
+         log["runs"][-1]["done"] is False and raw(f) == rec_found, log["runs"][-1].get("done"))
+    w.replug()
     r = KP.point(kit, [])
     KP._CACHE.clear()
     w.forget()
@@ -513,15 +538,37 @@ def main():
     w.forget()
     case("a whole folder renamed: every point under it follows", fol["n"] == 7 and all(KP.where(kit, p)["state"] == "here" for p in KP.load(kit).values()), fol)
     src = renamed / "Rachel"
+    by_hand = moved2.parent / "Clients by hand"
+    renamed.rename(by_hand)                                     # and now by hand, in Finder: nobody told us
+    w.forget()
+    r = KP.find(kit, by_hand)
+    w.forget()
+    case("a photo whose rename was followed is found again by the name it has NOW (Find my photos after a later move by hand)",
+         r["found"] == 7 and r["not_found"] == 0 and KP._by_number(kit)[3]["id"] == p3["id"] and KP.where(kit, KP._by_number(kit)[3])["state"] == "here", r)
+    by_hand.rename(renamed)
+    w.forget()
+    KP.find(kit, renamed)
+    w.forget()
     into = KP.pointing_into(renamed)
     case("pointing_into: the kit is named with how many it points at there; a folder nothing points into names none",
          len(into) == 1 and into[0]["kit"] == kit.name and into[0]["photos"] == 7 and KP.pointing_into(decoy) == [], into)
 
     group("a drive that comes back somewhere else (a PC's new letter)")
+    rec_letter = raw(f)
     w.drive.rename(w.mnt / "F drive")
     w.plug(w.mnt / "F drive")
     case("the same drive (its own number) mounted at another place: every file on it is found there, nothing written",
-         all(KP.where(kit, p)["state"] == "here" for p in KP.load(kit).values() if p["drive"]) and KP.check(kit)["ok"] and raw(f) == raw(f))
+         all(KP.where(kit, p)["state"] == "here" for p in KP.load(kit).values() if p["drive"]) and KP.check(kit)["ok"] and raw(f) == rec_letter)
+    p2 = KP._by_number(kit)[2]
+    now2 = KP.where(kit, p2)["path"]
+    then2 = now2.with_name("followed there.jpg")
+    now2.rename(then2)
+    w.forget()
+    fol = KP.follow([(str(now2), str(then2))])
+    w.forget()
+    case("a rename made while the drive sits at that other place is followed too", fol["n"] == 1 and KP.file_of(kit, n=2)["path"] == then2, fol)
+    then2.rename(now2)
+    KP.follow([(str(then2), str(now2))])
     (w.mnt / "F drive").rename(w.drive)
     w.plug(w.drive)
 
@@ -563,6 +610,239 @@ def main():
          KP.where(kit, pb)["state"] == "changed" and KP.file_of(kit, kp=pb["id"])["path"] is None, KP.where(kit, pb))
     case("... Use the new versions takes it as it is now", KP.accept_changed(kit)["n"] == 1 and KP.where(kit, KP.load(kit)[pb["id"]])["state"] == "here")
 
+    def new_kit(name):
+        k = w.content / name
+        (k / ".kit").mkdir(parents=True)
+        K.save_rec(k, {"name": name, "date": "2026-12-15", "folder": name, "source": "box", "photos": [], "points": True, "made": "2026-12-15T10:00:00"})
+        return k
+
+    def shots(folder, tag, n=3, names=None):
+        out = []
+        for i in range(1, n + 1):
+            p = folder / (names[i - 1] if names else f"IMG_{i}.jpg")
+            other_bytes(jpgs[i % len(jpgs)], p, f"{tag} {i} ".encode() + tag.encode() * i)
+            out.append(p)
+        return out
+
+    def by(k):
+        return {n: (p["name"], Path(p["place"]).parent.name) for n, p in sorted(KP._by_number(k).items())}
+
+    def trouble(fn):
+        try:
+            fn()
+            return ""
+        except KP.Trouble as t:
+            return str(t)
+
+    group("a damaged record whose earlier version lacks the last photos: no number is ever given to another photo")
+    k1 = new_kit("Heals")
+    first, second = shots(w.drive / "Heals", "first"), shots(w.drive / "Heals", "second", 2, ["b one.jpg", "b two.jpg"])
+    KP.point(k1, first)
+    f1 = k1 / ".kit" / "kit-points.json"
+    case("a kit made in one go has a second copy of its record to fall back on", raw(k1 / ".kit" / "kit-points.prev.json") == raw(f1))
+    KP.relist(k1)
+    KP.point(k1, second)
+    KP.relist(k1)
+    want = by(k1)
+    f1.write_bytes(b"{ broken")
+    KP._CACHE.clear()
+    new = shots(w.drive / "Heals", "zz", 1, ["zz new.jpg"])[0]
+    prev1, said = raw(k1 / ".kit" / "kit-points.prev.json"), trouble(lambda: KP.point(k1, [new]))
+    case("a new photo is NOT taken in (its number would be photo 4's): stopped in plain words, and nothing is saved",
+         "lost track of 2 photos." in said and raw(f1) == b"{ broken" and raw(k1 / ".kit" / "kit-points.prev.json") == prev1 and KP.file_of(k1, n=4)["state"] == "none", said)
+    case("... Find and Use the new versions stop too", "lost track" in trouble(lambda: KP.find(k1, w.drive / "Heals")) and "lost track" in trouble(lambda: KP.accept_changed(k1)))
+    case("... and the damaged record is kept aside once, not once a try", len([n for n in os.listdir(k1 / ".kit") if n.startswith("kit-points.damaged-")]) == 1)
+    said = trouble(lambda: KP.point(k1, [second[1], new]))
+    KP._CACHE.clear()
+    case("one of the two added again: it is back under ITS number (5), the new photo waits, and the line still says one is lost",
+         "lost track of 1 photo." in said and by(k1) == {n: v for n, v in want.items() if n != 4}, (said, by(k1)))
+    r = KP.point(k1, [second[0], new])
+    KP._CACHE.clear()
+    case("the other one added again: every photo has the number it had, the new one is 6, and the kit is well again",
+         by(k1) == {**want, 6: ("zz new.jpg", "Heals")} and KP.relist(k1)["rows"] == 6 and KP.why_unreadable(k1) is None and KP.check(k1)["ok"], (r, by(k1)))
+    d = json.loads(raw(f1))
+    six = next(i for i, p in d["points"].items() if p.get("n") == 6)
+    d["points"][six]["size"] = float(d["points"][six]["size"])
+    f1.write_bytes(json.dumps(d).encode())
+    KP._CACHE.clear()
+    case("one point that doesn't read is a damaged record, never a photo dropped in silence", "lost track of 2 photos." in trouble(lambda: KP.relist(k1)) and "lost track" in str(KP.why_unreadable(k1)))
+    KP.point(k1, [new, second[0]])
+    KP._CACHE.clear()
+    case("... and the photos the version before lacks, added again, heal it with their numbers", {**want, 6: by(k1)[6]} == by(k1) and by(k1)[6] == ("zz new.jpg", "Heals") and KP.relist(k1)["rows"] == 6)
+    s1 = k1 / ".kit" / "sheet.json"
+    for what, hide in (("gone", lambda: s1.rename(k1 / ".kit" / "s.aside")), ("unreadable", lambda: os.chmod(s1, 0))):
+        f1.rename(k1 / ".kit" / "r.aside")
+        hide()
+        KP._CACHE.clear()
+        said = trouble(lambda: KP.point(k1, [new]))
+        case(f"the record gone and the list {what} too: writers stop (numbers never start again from 1)", said == KP.WORDS["record_missing"] and not f1.exists(), said)
+        (k1 / ".kit" / "r.aside").rename(f1)
+        if what == "gone":
+            (k1 / ".kit" / "s.aside").rename(s1)
+        else:
+            os.chmod(s1, 0o644)
+    KP._CACHE.clear()
+
+    def holds(k, n):
+        p = KP.file_of(k, n=n)["path"]
+        return p.read_bytes() if p is not None else b""
+
+    group("another file at the old place")
+    k2 = new_kit("Same names")
+    ex = w.drive / "Finals"
+    KP.point(k2, shots(ex, "rachel"))
+    KP.relist(k2)
+    ids2 = {n: p["id"] for n, p in KP._by_number(k2).items()}
+    ex.rename(w.drive / "Rachel finals")
+    shots(ex, "ANOTHER SHOOT")                  # the camera gave them the same names
+    w.forget()
+    g = KP.check(k2)
+    case("the folder renamed and its old name used by another shoot: the line allows for another file of that name, and offers Find my photos beside Use the new versions",
+         g["state"] == "changed" and g["find"] and g["accept"] and "another file has that name now" in g["words"] and "Find my photos" in g["words"], g)
+    empty = w.drive / "Empty"
+    empty.mkdir()
+    r = KP.find(k2, empty)
+    case("Find in a folder without them never says everything is already found", r["words"] == KP.WORDS["found_none"] and r["ok"] is False, r)
+    r = KP.find(k2, w.drive / "Rachel finals")
+    w.forget()
+    case("Find in the folder that holds them: all three are found, the same ids and numbers, their own bytes",
+         r["found"] == 3 and {n: p["id"] for n, p in KP._by_number(k2).items()} == ids2 and all(b"rachel" in holds(k2, n) for n in ids2), r)
+    (w.drive / "Rachel finals").rename(w.drive / "Rachel last")
+    shots(w.drive / "Rachel finals", "A THIRD SHOOT")
+    w.forget()
+    r = KP.point(k2, sorted((w.drive / "Rachel finals").iterdir())[:1] + sorted((w.drive / "Rachel last").iterdir()) + sorted((w.drive / "Rachel finals").iterdir())[1:])
+    w.forget()
+    case("the same files added again from where they are now: each photo follows its own file, and a file that took a freed place is a photo of its own",
+         all(b"rachel" in holds(k2, n) for n in ids2) and {n: KP._by_number(k2)[n]["id"] for n in ids2} == ids2 and r["added"] == 2, (r, by(k2)))
+
+    group("another drive at the same place")
+    k3 = new_kit("Two drives")
+    u = w.mnt / "Untitled"
+
+    def stick(number):
+        w.drives_file.write_text(json.dumps([{"path": str(w.drive), "name": "G PAPA", "id": "GP-1", "total": 10 ** 12, "free": 10 ** 11},
+                                             {"path": str(u), "name": "Untitled", "id": number, "total": 10 ** 12, "free": 10 ** 11}]))
+        w.forget()
+    u.mkdir()
+    stick("U-1")
+    KP.point(k3, shots(u / "Ex", "one", 1))
+    u.rename(w.mnt / "first stick")
+    u.mkdir()
+    stick("U-2")
+    r = KP.point(k3, shots(u / "Ex", "the other stick", 1))
+    case("a photo on another drive of the same name, at the very same place: a photo of its own, never 'already in'", r["added"] == 1 and r["numbers"] == [2]
+         and KP.where(k3, KP._by_number(k3)[1])["state"] == "away" and KP.where(k3, KP._by_number(k3)[2])["state"] == "here", r)
+    w.plug(w.drive)
+    k4 = new_kit("New letter")
+    KP.point(k4, shots(w.drive / "Letter", "letter", 1))
+    w.drive.rename(w.mnt / "H drive")
+    w.plug(w.mnt / "H drive")
+    at = w.mnt / "H drive" / "Letter" / "IMG_1.jpg"
+    at.write_bytes(at.read_bytes() + b"saved again")
+    w.forget()
+    r = KP.point(k4, [at])
+    case("the same drive at another place, and the photo saved again: adding it again is the photo it has (changed), not a second number", r["added"] == 0 and r["there"] == 1 and len(by(k4)) == 1, r)
+    (w.mnt / "H drive").rename(w.drive)
+    w.plug(w.drive)
+
+    group("the earlier version of a photo, after Use the new versions")
+    k5 = new_kit("Versions")
+    here = shots(w.drive / "Versions", "v", 1)[0]
+    early = w.work / "Earlier" / here.name
+    early.parent.mkdir()
+    shutil.copy2(here, early)
+    KP.point(k5, [here])
+    here.write_bytes(here.read_bytes() + b" and edited")
+    w.forget()
+    KP.accept_changed(k5)
+    w.unplug()
+    r = KP.point(k5, [early])
+    p1 = KP._by_number(k5)[1]
+    case("the earlier version added while the drive is out: photo 1 stays with the newer edit on the drive; the earlier one is a photo of its own",
+         r["numbers"] == [2] and p1["place"] == str(here) and KP.where(k5, p1)["state"] == "away" and KP._by_number(k5)[2]["id"] != p1["id"], (r, by(k5)))
+    r = KP.point(k5, [early])
+    case("... added once more: already in", r["added"] == 0 and r["there"] == 1, r)
+    w.replug()
+    case("... and with the drive back, both are here", all(KP.where(k5, p)["state"] == "here" for p in KP.load(k5).values()))
+    early.rename(early.with_name("gone for a moment"))
+    again = w.work / "Earlier" / "copy" / here.name
+    again.parent.mkdir()
+    (early.with_name("gone for a moment")).rename(again)
+    w.forget()
+    r = KP.point(k5, [again])
+    case("... and the earlier one, moved and added again, is followed by its own number", r["added"] == 0 and KP.file_of(k5, n=2)["path"] == again, (r, by(k5)))
+
+    group("Find never takes a copy inside another post kit; follow never another photo")
+    k6 = new_kit("Elsewhere")
+    mine = w.target / "Mine"                    # beside the Assistant folder: the folder they pick holds both
+    three = [mine / p.name for p in sorted((copied / "Photos").iterdir()) if p.name in {x.name for x in jpgs[:3]}]
+    mine.mkdir()
+    for p in three:
+        shutil.copy2(copied / "Photos" / p.name, p)
+    KP.point(k6, three)
+    KP.relist(k6)
+    mine.rename(w.work / "Mine moved away")
+    w.forget()
+    rb = raw(k6 / ".kit" / "kit-points.json")
+    r = KP.find(k6, w.target)
+    case("the folder picked holds the Assistant folder, and another post kit in it holds copies of the same photos: none is taken, nothing is written",
+         r["found"] == 0 and r["not_found"] == 3 and raw(k6 / ".kit" / "kit-points.json") == rb, r)
+    KP.find(k6, w.work / "Mine moved away")
+    w.forget()
+    pa = KP._by_number(k6)[1]
+    body = bytearray(Path(pa["place"]).read_bytes())
+    body[50] ^= 0xFF
+    other = Path(pa["place"]).with_name("other.jpg")
+    other.write_bytes(bytes(body))                      # the same size and the same time, another photo
+    os.utime(other, (pa["mtime"], pa["mtime"]))
+    Path(pa["place"]).rename(w.work / "set aside.jpg")
+    w.forget()
+    r = KP.follow([(pa["place"], str(other))])
+    w.forget()
+    case("follow never moves a point onto another photo of the very same size and time", r["n"] == 0 and KP._by_number(k6)[1]["place"] == pa["place"] and KP.file_of(k6, n=1)["path"] is None, r)
+
+    group("a photo that comes down from iCloud with another time")
+    k7 = new_kit("Lands")
+    cl7 = shots(plain / "icloud", "cloud", 1)[0]
+    os.utime(cl7, (1700000000, 1700000000))
+    w.cloud([cl7])
+    w.forget()
+    KP.point(k7, [cl7])
+    KP.relist(k7)
+    r = KP.find(k7, empty)
+    case("Find while it is in the cloud says so (never 'everything is already found')", "in the cloud" in r["words"] and r["ok"] is False, r)
+    w.cloud([])
+    os.utime(cl7, (1700000500, 1700000500))
+    w.forget()
+    case("it landed with another time: here, never called saved again", KP.where(k7, KP._by_number(k7)[1])["state"] == "here" and KP.check(k7)["ok"], KP.check(k7))
+    wr = KP.warm(k7)
+    KP._CACHE.clear()
+    p7 = KP._by_number(k7)[1]
+    case("... its small copies are made, its first megabyte and its time now written down", not wr["waiting"] and p7["head"] and p7["mtime"] == 1700000500, (wr, p7))
+    cl7.write_bytes(cl7.read_bytes()[:-1] + b"!")
+    w.forget()
+    case("... and from then on, saved again at the same size is changed, as for any photo", KP.where(k7, KP._by_number(k7)[1])["state"] == "changed")
+
+    group("a kit that points has its clips, and they are never asked for again")
+    import ideas
+    import ideas_page
+    k8 = new_kit("Clips")
+    case("no video yet: the line that asks for clips is there", ideas_page.footage_line(k8) != "")
+    vid = w.drive / "Clips" / "behind.mov"
+    vid.parent.mkdir()
+    vid.write_bytes(b"not a real film")
+    KP.point(k8, [vid])
+    case("a video in its record: the line is gone, and an idea may lean on it", ideas_page.footage_line(k8) == "" and ideas.footage_clips(k8) == ["behind.mov"])
+    w.unplug()
+    case("... the same with the drive unplugged", ideas_page.footage_line(k8) == "" and ideas.footage_clips(k8) == ["behind.mov"])
+    w.replug()
+    f8 = k8 / ".kit" / "kit-points.json"
+    os.chmod(f8, 0)
+    KP._CACHE.clear()
+    case("... and a record that can't be read is never 'no clips yet'", ideas_page.footage_line(k8) == "")
+    os.chmod(f8, 0o644)
+    KP._CACHE.clear()
+
     group("videos")
     if a.no_video:
         skip("videos: not asked for")
@@ -592,6 +872,53 @@ def main():
             w.forget()
             vids = KP.videos(kit)
             case("a video whose time moved: here, and its key is the one it was given (never recomputed)", vids[0]["state"] == "here" and vids[0]["key"] == keys["clip.mov"])
+            # the same video added on the talking page too: one line, both pages
+            r = KP.point(kit, [str(clips["clip.mov"])], role="talking")
+            case("a footage video added as a talking video too: one point, the same key, listed on both pages; asked again writes nothing",
+                 r["added"] == 0 and r["there"] == 1 and [v["name"] for v in KP.videos(kit, "talking")] == ["clip.mov"] and len(KP.videos(kit)) == 2
+                 and KP.videos(kit, "talking")[0]["key"] == keys["clip.mov"] and KP.count(kit)[1] == 2)
+            rb = raw(f)
+            KP.point(kit, [str(clips["clip.mov"])], role="talking")
+            case("... (nothing written the second time)", raw(f) == rb)
+            # saved again as another film: changed, then Use the new versions
+            was_film, t_was = clips["clip.mov"].read_bytes(), clips["clip.mov"].stat()
+            clips["clip.mov"].write_bytes(clips["sideways.mov"].read_bytes())
+            w.forget()
+            st_v = KP.video_by_vname(kit, "clip.mov")["state"]
+            KP.accept_changed(kit)
+            KP._CACHE.clear()
+            nv = KP.video_by_vname(kit, "clip.mov")
+            KP.warm(kit, background=True)
+            facts = json.loads(raw(kit / ".kit" / "footage" / "facts.json") or b"{}")
+            case("a video saved again as another film: changed; Use the new versions keeps its name and gives it a new key, so its length, stills and small copy are the new film's",
+                 st_v == "changed" and nv["state"] == "here" and nv["key"] != keys["clip.mov"] and nv["kp"] == vids[0]["kp"] and nv["key"] in facts
+                 and KP.kept_video(kit, nv["key"]) is not None, nv)
+            case("... and the earlier film's small copies are still there (nothing is deleted)", KP.kept_video(kit, keys["clip.mov"]) is not None)
+            clips["clip.mov"].write_bytes(was_film)
+            os.utime(clips["clip.mov"], (t_was.st_atime, t_was.st_mtime))
+            w.forget()
+            KP.accept_changed(kit)
+            KP._CACHE.clear()
+            keys["clip.mov"] = KP.video_by_vname(kit, "clip.mov")["key"]
+            KP.warm(kit, background=True)
+            # a video that was only in iCloud when it was added
+            cv = w.drive / "Video" / "cloud film.mov"
+            cv.write_bytes(clips["sideways.mov"].read_bytes() + b"\x00\x00\x00\x08free")
+            w.cloud([cv])
+            w.forget()
+            rc = KP.point(kit, [str(cv)])
+            head0 = KP.load(kit)[rc["ids"][0]]["head"]
+            w.cloud([])
+            w.forget()
+            KP.warm(kit, ids=rc["ids"], background=True)
+            KP._CACHE.clear()
+            pv = KP.load(kit)[rc["ids"][0]]
+            case("a video that was only in iCloud when it was added: once it is here its first megabyte is written down (so Find my photos can know it again)",
+                 head0 is None and bool(pv["head"]) and "cloud" not in pv, pv)
+            d = json.loads(raw(f))
+            d["points"].pop(rc["ids"][0])                   # the test takes its own extra video off again
+            f.write_bytes(json.dumps(d, indent=1).encode())
+            KP._CACHE.clear()
             w.unplug()
             vids = KP.videos(kit)
             g = KP.check(kit, numbers=[], vnames=["Footage/clip.mov"])
