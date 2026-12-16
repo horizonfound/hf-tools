@@ -18,7 +18,7 @@ TMP="$(mktemp -d)"
 unzip -q "$OUT" -d "$TMP" && python3 tools/check_plugin.py "$TMP" >/dev/null || { echo "Not built: the zip itself fails the check."; rm -rf "$TMP" "$OUT"; exit 1; }
 # the hooks folder (what stops the chat from typing pkill and its like) must be inside the file too
 if [ -f plugins/the-engine/hooks/hooks.json ]; then
-  for f in hooks/hooks.json hooks/never-touch.sh hooks/never-touch.ps1 hooks/never_touch.py; do
+  for f in hooks/hooks.json hooks/hello.sh hooks/never-touch.sh hooks/never-touch.ps1 hooks/never_touch.py; do
     [ -f "$TMP/$f" ] || { echo "Not built: the zip is missing $f."; rm -rf "$TMP" "$OUT"; exit 1; }
   done
   # ours (v22 ci): a shell script with Windows line ends will not run
