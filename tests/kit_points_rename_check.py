@@ -57,6 +57,11 @@ def world(work, name, groups=(4, 3), shoots=("Beach", "Palms")):
     """One whole pretend backup on Big Kahuna; the Assistant's folder on another pretend drive, G PAPA; a folder of
     their own, Exports, inside the first shoot with two photos and a video in it."""
     w = r.new_world(work, name)
+    # ours (v22 ci): a home of its own with a pretend CapCut, so a reel this test makes is never written into the
+    # real CapCut on this Mac (it was, eleven times on Dec 15), and GitHub's Mac, which has no CapCut, can make one
+    w["env"]["HOME"] = str(w["base"] / "user-home")
+    w["env"]["ASSISTANT_TEST_CAPCUT"] = "1"
+    (w["base"] / "user-home" / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft").mkdir(parents=True)
     w["drive"], w["papa"] = r.new_drive(w, "Big Kahuna", 2000), r.new_drive(w, "G PAPA", 2000)
     t.run("studio_file.py", "set", "--drive", w["drive"], "--offered", "1", env=w["env"])
     b = r.a_backup(w, "CARD", "first card", r.DAY1, groups, list(shoots), w["drive"])
@@ -354,8 +359,15 @@ def saved_again(work):
     got = now(w, k)
     check("OURS: after the rename, Use the new versions takes it: the same number, reading the new version where it is now",
           acc.get("n") == 1 and got["items"]["1"] == ["here", sha(new)] and got["sheet"] == was["sheet"] and got["picks"] == was["picks"], [acc, got])
+    real = Path.home() / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft"   # only ever listed
+    real_before = sorted(os.listdir(real)) if real.is_dir() else None
     c, o = t.run("reel_page.py", "make", k, "--no-song", env=w["env"])
     check("OURS: ...and the reel that picked it makes again", c == 0 and "Made:" in o, o[-300:])
+    pretend = Path(w["env"]["HOME"]) / "Movies" / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft"
+    # ours (v22 ci): the project is in this world's pretend CapCut, and the real one on this computer is as it was
+    check("... into the test's own pretend CapCut, never this computer's real one",
+          any(p.is_dir() for p in pretend.iterdir()) and (sorted(os.listdir(real)) if real.is_dir() else None) == real_before,
+          sorted(os.listdir(pretend)))
     # saved again, then the folder moved by hand: Find my photos points at it, still told as saved again
     w, b = world(work, "again-by-hand")
     ex = folder_of(w, b, "s1") / "Exports"

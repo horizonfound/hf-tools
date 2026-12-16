@@ -8835,7 +8835,7 @@ SONG_JS = r"""
   R.songName = function(){ var s = songs.filter(function(x){ return x.id === song; })[0]; return s ? s.name : ''; };
   R.songs = function(){ return songs.slice(); };
   // the watch step's song drop-down (v27) picks the song as step 3's does
-  R.setSong = function(id){ song = id; stopSong(); renderSongs(); R.save(); if (R.changed) R.changed(); };
+  R.setSong = function(id){ song = id; before(); stopSong(); renderSongs(); R.save(); if (R.changed) R.changed(); };
   // hers (renderSongPick): "Choose a song…" until one is picked, each song (a recording says so), then No song
   function renderSongs(){
     var keep = sel.value;
@@ -8851,6 +8851,10 @@ SONG_JS = r"""
     $('step3').classList.toggle('done', song !== null);
   }
   function stopSong(){ try { audio.pause(); } catch (e) {} play.textContent = W.listen; }
+  // ours (v22 ci): a song picked before the page has its record is that choice still once the record comes in
+  // (the record used to put the saved song back over it, with nothing said; slow on a busy computer)
+  var early = null;
+  function before(){ if (!R.state()) early = {v: song}; }
   sel.onchange = function(){
     if (sel.value === '__') return;
     if (/^x[0-9a-f]{12}$/.test(sel.value)) {             // v37: a song from another reel comes in, then is picked
@@ -8863,7 +8867,7 @@ SONG_JS = r"""
       }).catch(function(){ sel.disabled = false; $('waiting').textContent = W.no_server_short; renderSongs(); });
       return;
     }
-    song = sel.value; stopSong(); renderSongs(); R.save(); if (R.changed) R.changed();
+    song = sel.value; before(); stopSong(); renderSongs(); R.save(); if (R.changed) R.changed();
   };
   // Listen: the song as it is, or a recording's sound, by its id (hers: /reel/song)
   play.onclick = function(){
@@ -8940,6 +8944,10 @@ SONG_JS = r"""
       song = (sv.song === undefined || sv.song === null) ? null : sv.song;
       if (first) seen = null;
       take(st.songs || []);
+      if (first && early) {                          // ours (v22 ci): their early choice, kept and saved
+        var v = early.v; early = null;
+        if (v === '' || songs.some(function(x){ return x.id === v; })) { song = v; renderSongs(); R.save(); if (R.changed) R.changed(); }
+      }
     }
   });
 })();
@@ -8956,11 +8964,14 @@ VIBE_JS = r"""
     cards.forEach(function(b){ b.classList.toggle('on', b.dataset.vibe === vibe); });
     $('step4').classList.add('done');
   }
-  cards.forEach(function(b){ b.onclick = function(){ vibe = b.dataset.vibe; renderVibes(); R.save(); if (R.changed) R.changed(); }; });
-  R.setVibe = function(v){ if (R.data.vibes.indexOf(v) < 0) return; vibe = v; renderVibes(); R.save(); if (R.changed) R.changed(); };   // the watch step's chips (v27)
+  var early = null;                                  // ours (v22 ci): as the song's, a vibe picked before the record came in
+  cards.forEach(function(b){ b.onclick = function(){ vibe = b.dataset.vibe; if (!R.state()) early = vibe; renderVibes(); R.save(); if (R.changed) R.changed(); }; });
+  R.setVibe = function(v){ if (R.data.vibes.indexOf(v) < 0) return; vibe = v; if (!R.state()) early = vibe; renderVibes(); R.save(); if (R.changed) R.changed(); };   // the watch step's chips (v27)
   R.part({
     fields: function(){ return {vibe: vibe}; },
-    adopt: function(st){ var sv = st.saved || {}; vibe = sv.vibe || R.data.defaultVibe; renderVibes(); }
+    adopt: function(st, first){ var sv = st.saved || {}; vibe = sv.vibe || R.data.defaultVibe;
+      if (first && early) { vibe = early; early = null; renderVibes(); R.save(); if (R.changed) R.changed(); return; }
+      renderVibes(); }
   });
   renderVibes();
 })();

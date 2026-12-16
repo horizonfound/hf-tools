@@ -1907,6 +1907,9 @@ const BK = (function(){
       mk.onclick = make; cn.onclick = () => { SECNEW = false; draw(); };
       inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); make(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); SECNEW = false; draw(); } };
       nf.append(fo(), inp, mk, cn); w.append(nf); }
+    // ours (v22 ci): nothing to press under the list while its folders are on their way. The list grows when they
+    // come in and pushed "Put it at the top" down from under a press already aimed at it: the press opened a folder.
+    if (!SECLIST) return w;
     const fh = el('div', 'bkfhere'), put = btn('bkstart sm', here ? fill(BW.sec_here, {folder: here}) : fill(BW.sec_top, {drive: SECF.name}), 'bkSecHere');
     put.onclick = () => { SECOND = {d: SECF.d, name: SECF.name, path: SECF.path.slice()}; SECF = null; SECLIST = null; draw(); }; fh.append(put);
     if (!SECNEW) { const nb = btn('lk', here ? fill(BW.new_folder_in, {folder: here}) : BW.new_folder); nb.onclick = () => { SECNEW = true; draw(); const n = $('bkSecName'); if (n) n.focus(); }; fh.append(nb); }

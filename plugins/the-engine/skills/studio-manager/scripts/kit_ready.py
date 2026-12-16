@@ -290,7 +290,8 @@ def settle(kit, wait=WAIT_IN_REQUEST, start=True):
         return got
     t = _being_made(kit)
     if t is None:
-        return got
+        # ours (v22 ci): the try already over (a list that fails at once can be): how it ended, never "making"
+        return look(kit, start)
     t.join(wait)
     return look(kit, False) if t.is_alive() else look(kit, start)
 

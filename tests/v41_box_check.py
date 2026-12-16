@@ -348,6 +348,16 @@ def settled(c):
     chrome_drive.wait_until(same, 6, every=0.25, what="the strip to stop scrolling")
 
 
+# ours (v22 ci): the box's outline timers (2.5 s) are kept for the test to end by hand: __runOut(true) ends every
+# one but the newest (the earlier choices'), __runOut(false) ends them all. Other timers run as they are.
+OUTLINE_HOOK = ("(() => { const st = window.setTimeout, ct = window.clearTimeout; window.__out = new Map(); let k = 0;"
+                "window.setTimeout = function (f, ms, ...a) { if (ms === 2500 && typeof f === 'function' && String(f).indexOf('nkb-new') > -1) {"
+                " const id = 'out' + (++k); window.__out.set(id, f); return id; } return st.call(window, f, ms, ...a); };"
+                "window.clearTimeout = function (id) { if (typeof id === 'string' && window.__out.has(id)) { window.__out.delete(id); return; } return ct.call(window, id); };"
+                "window.__runOut = keepNewest => { const ids = [...window.__out.keys()]; const run = keepNewest ? ids.slice(0, -1) : ids;"
+                " run.forEach(id => { const f = window.__out.get(id); window.__out.delete(id); f(); }); return run.length; }; return 1; })()")
+
+
 def check_box_browser(c, w, src, big, heic):
     n0 = len([p for p in big.iterdir() if p.suffix.lower() in (".jpg", ".heic")])
     c.open(w.url("/make-posts"))
@@ -363,6 +373,7 @@ def check_box_browser(c, w, src, big, heic):
     c.wait_for("(() => { const t = document.querySelector('.nkb-th:not(.v)'); return !!t && t.style.backgroundImage.includes('/box-thumb'); })()", 10)
     case("... each photo shows as a small picture the Assistant made (never the file's own address)", c.js("[...document.querySelectorAll('.nkb-th')].every(t => !/file:|Exports/.test(t.outerHTML))"))
     new = more(big, src / "fashion 3.jpg", 5, "c")
+    c.js(OUTLINE_HOOK)          # ours (v22 ci): the outline's 2.5 s timers wait for the test, so a slow computer cannot race them
     c.click("#nkbPickFolder")
     c.wait_for("document.querySelectorAll('.nkb-th').length === %d" % (n0 + 5), 30)
     s = c.js(BOX)
@@ -371,14 +382,20 @@ def check_box_browser(c, w, src, big, heic):
     settled(c)
     s = c.js(BOX)
     case("... and the strip has scrolled down to them (they are at the end)", s["end"] > 0 and s["top"] >= s["end"] - 2 and s["more"] == "Scroll to see all %d" % (n0 + 5), s)
-    c.wait_for("document.querySelectorAll('.nkb-th.nkb-new').length === 0", 6)
-    case("... the outline goes after a moment; every tick stays as it was", c.js("document.querySelectorAll('.nkb-th.on').length") == n0 + 5)
-    more(big, src / "fashion 5.jpg", 1, "d")
+    # ours (v22 ci): a second choice made before the first one's outline has gone. The first choice's timer must
+    # not take the outline off the photos the second one brought (GitHub's slow Mac met this: the five new ones
+    # came back outlined by nothing, since the first pick's timer fired just after they were drawn).
+    one = more(big, src / "fashion 5.jpg", 1, "d")
     c.click("#nkbPickFolder")
     c.wait_for("document.querySelectorAll('.nkb-th').length === %d" % (n0 + 6), 30)
     s = c.js(BOX)
     case("v41: one more: \"Added 1 more. You have %d in now.\"" % (n0 + 6), s["note"].startswith("Added 1 more. You have %d in now." % (n0 + 6)) and len(s["fresh"]) == 1, s["note"])
+    c.js("window.__runOut(true)")            # the earlier choice's moment ends now
+    s = c.js(BOX)
+    case("OURS: the earlier choice's moment ending leaves the new choice's photo outlined", s["fresh"] == [one[0].name], s["fresh"])
+    c.js("window.__runOut(false)")
     c.wait_for("document.querySelectorAll('.nkb-th.nkb-new').length === 0", 6)
+    case("... the outline goes after a moment; every tick stays as it was", c.js("document.querySelectorAll('.nkb-th.on').length") == n0 + 6)
     c.click("#nkbPickFolder")
     c.wait_for("document.getElementById('nkbNote').textContent.indexOf('already in') > -1", 30)
     s = c.js(BOX)

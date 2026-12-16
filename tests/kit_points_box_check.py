@@ -95,6 +95,12 @@ class Drive:
         (self.at.parent / "pulled").rename(self.at)
         self.plug()
 
+    def back_in(self):
+        """ours (v22 ci): put the drive back if a step that pulled it stopped part way, so one failure can't stop
+        every case after it (it did on GitHub: the next unplug, and the rename in main, found no drive)."""
+        if (self.at.parent / "pulled").exists() and not self.at.exists():
+            self.replug()
+
 
 def exports(w, d):
     """The folder they choose, on the drive: five photos (one again in a subfolder under the same name), two videos,
@@ -412,6 +418,14 @@ def at_width(c, x, y):
     c.cdp("Emulation.setDeviceMetricsOverride", {"width": x, "height": y, "deviceScaleFactor": 1, "mobile": False})
 
 
+def wide_again(c):
+    """ours (v22 ci): the window back to its own size, and wait until the page is laid out at it. Right after the
+    override is cleared the page can still be 800 wide for a moment; a press aimed then (the strip's Find link at
+    x 558) lands at 1280 wide on nothing, so its answer never came (GitHub's slower Mac)."""
+    c.cdp("Emulation.clearDeviceMetricsOverride", {})
+    c.wait_for("innerWidth >= 1000", 10)
+
+
 def check_browser_box(c, w, d, src2):
     content0 = nb.names(w.content)
     c.open(w.url("/make-posts"))
@@ -440,6 +454,13 @@ def check_browser_box(c, w, d, src2):
 
 
 def check_browser_page(c, w, d, kit):
+    try:
+        _browser_page(c, w, d, kit)
+    finally:
+        d.back_in()
+
+
+def _browser_page(c, w, d, kit):
     c.open(w.url("/content/" + quote(kit.name) + "/Post%20kit.html"))
     c.wait_for("!!document.getElementById('kpStrip') && !!document.getElementById('kpFind')", 20)
     s = c.js(STRIP)
@@ -455,7 +476,7 @@ def check_browser_page(c, w, d, kit):
         at_width(c, x, y)
         c.js("scrollTo(0, 0); 1")
         case(f"... the strip is on the screen at {x} wide without scrolling (right under the top bar)", c.js(SEEN + "('#kpStrip')"), c.js("document.getElementById('kpStrip').getBoundingClientRect().top"))
-    c.cdp("Emulation.clearDeviceMetricsOverride", {})
+    wide_again(c)
     c.click("#kpStrip .kp-small")
     c.wait_for("/can't see that folder/.test(document.querySelector('#kpStrip .kp-went').textContent)", 30)
     d.replug()
@@ -474,6 +495,13 @@ def check_browser_page(c, w, d, kit):
 
 def check_browser_pulled(c, w, d, kit_name):
     """A kit whose small copies are still to make, its drive out."""
+    try:
+        _browser_pulled(c, w, d, kit_name)
+    finally:
+        d.back_in()
+
+
+def _browser_pulled(c, w, d, kit_name):
     d.unplug()
     c.open(w.url("/content/" + quote(kit_name) + "/Post%20kit.html"))
     c.wait_for("(() => { const s = document.getElementById('kpStrip'); return !!s && !s.hidden; })()", 25)
@@ -501,7 +529,7 @@ def check_browser_find(c, w, kit, moved_to):
         c.wait_for("/already found/.test(" + SLOT + ")", 30)
         case(f"the page's own Find my photos button (always there) does the same press, and its answer is on the screen right under it at {x} wide",
              c.js(SEEN + "('#folderWent') && " + SEEN + "('#kpFind')"), c.js("document.getElementById('folderWent').getBoundingClientRect().top"))
-    c.cdp("Emulation.clearDeviceMetricsOverride", {})
+    wide_again(c)
     case("no page error on the way", not c.page_errors(), c.page_errors())
 
 
@@ -544,6 +572,7 @@ def main():
         group("+ Add photos: on a kit that points, and on an older kit", check_add, w, src, kit, old)
         w.start(STUDIO_PICK_FOLDER_FOR_TESTS=str(src))
         group("the routes, the kit page, and the drive pulled", check_routes, w, d, src, kit, old)
+        d.back_in()                             # ours (v22 ci): a group above that pulled it and stopped
         browser = not a.no_chrome and bool(chrome_drive.find_chrome())
         if not browser:
             print("SKIP  the box and the strip in a browser: " + ("not asked for" if a.no_chrome else "no Chrome on this computer"), flush=True)
@@ -563,6 +592,7 @@ def main():
                 group("the strip on the kit's page, in a browser", check_browser_page, c, w, d, bkit or kit)
                 if early:
                     group("a kit whose small copies are still to make, in a browser", check_browser_pulled, c, w, d, early)
+            d.back_in()                         # ours (v22 ci): whatever stopped above, the drive is in for what follows
             # the folder is renamed on the drive; the server comes up again with the new folder as the one "chosen"
             moved_to = d.at / "Clients 2026"
             (d.at / "Exports").rename(moved_to)

@@ -341,6 +341,11 @@ page = studio / "report.html"
 whole = lambda p: (lambda x: x.lstrip().lower().startswith("<!doctype") and x.rstrip().endswith("</html>") and "class='shoot'" in x)(Path(p).read_text(encoding="utf-8"))
 seen = {"swaps": 0, "straight": []}
 real_replace, real_write = this_computer.replace, Path.write_text
+# ours (v22 ci): a report that is already exactly what a rebuild would write is left alone (no new time for the open
+# page to reload on), so the one on disk is made an older build first: this rebuild has something to put in place
+_old = page.read_text(encoding="utf-8")
+_i = _old.rindex("</html>")
+page.write_text(_old[:_i] + "<!-- an older build -->" + _old[_i:], encoding="utf-8")
 def swap(src, dst, *a, **k):
     if Path(dst).name == "report.html":
         seen["swaps"] += 1
@@ -355,6 +360,10 @@ Path.write_text = write
 report_page.write_page(studio)
 seen["after_whole"] = whole(page)
 seen["left"] = sorted(n for n in os.listdir(studio) if n.endswith(".tmp"))
+_t = page.stat().st_mtime_ns
+_n = seen["swaps"]
+report_page.write_page(studio)          # ours (v22 ci): again, with nothing changed: nothing written, nothing swapped
+seen["again_untouched"] = page.stat().st_mtime_ns == _t and seen["swaps"] == _n
 print(json.dumps(seen))
 """
 
@@ -417,6 +426,8 @@ def naming(w, b, base):
     check("a rebuilt report takes its place whole: the old one is whole until the swap, the new one whole before it, no scratch file left",
           seen.get("swaps") == 1 and seen.get("old_whole") is True and seen.get("new_whole") is True and seen.get("left") == []
           and seen.get("after_whole") is True, str(seen))
+    check("OURS: rebuilt again with nothing changed, the report is left as it is (no new time for an open page to reload on)",
+          seen.get("again_untouched") is True, str(seen))
     check("no report page is ever opened to be written over while it is the report (only our scratch file is written)",
           seen.get("straight") == [], str(seen))
     # pressed again: nothing to do

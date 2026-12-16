@@ -789,6 +789,26 @@ def check_chrome(s, work):
         c.click(".offtoast button")
         ok = c.wait_for("document.querySelectorAll('.post').length === %d" % n0, 15)
         case("Undo: it is back on its day, the same post", ok and sorted(posts(s)) == ids and offs(s) == [], (sorted(posts(s)), ids))
+        # ours (v22 ci): the page redraws its month every few seconds when something changed elsewhere. A press on the
+        # three dots that is still down when that happens must still open the menu (GitHub's slow Mac lost the click).
+        last = ids[-1]
+        day0 = posts(s)[last]["date"]
+        s.http("POST", "/ideas", {"action": "off", "id": last})           # changed elsewhere: the next look redraws
+        x, y = c.point(".post .dt")
+        c.mouse_move(x, y)
+        c.mouse_press()
+        time.sleep(4.0)                                                    # the page's 3-second look comes while it is held
+        c.mouse_release()
+        try:
+            opened = c.wait_for("!!document.querySelector('.offmenu .rm')", 3)
+        except chrome_drive.Timeout:
+            opened = False
+        case("OURS: a press on the three dots held while the page looks again still opens the menu", bool(opened))
+        c.key("Escape")
+        c.wait_for("!document.querySelector('.offmenu') && document.querySelectorAll('.post').length === %d" % (n0 - 1), 10)
+        s.http("POST", "/ideas", {"action": "back", "id": last, "day": day0})
+        c.wait_for("document.querySelectorAll('.post').length === %d" % n0, 10)
+        case("... and once it is let go and the menu closed, the month is drawn as it is now", sorted(posts(s)) == ids and offs(s) == [], (sorted(posts(s)), offs(s)))
         first = ids[0]
         s.http("POST", "/ideas", {"action": "off", "id": first})          # the page is now a step behind
         c.click(".post .dt")

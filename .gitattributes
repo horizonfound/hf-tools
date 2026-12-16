@@ -1,0 +1,4 @@
+# ours (v22 ci): a shell script with Windows line ends will not run (sh stops at the first \r).
+# Git on a PC turns LF into CRLF on checkout unless told otherwise; this keeps every .sh LF on every computer,
+# in a clone, in a zip made by git archive, and in the copy Claude Code makes from GitHub.
+*.sh text eol=lf

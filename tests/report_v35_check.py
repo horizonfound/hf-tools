@@ -782,6 +782,13 @@ def browser(work, port=None):
             wait(lambda: time.time() - (st / "report.html").stat().st_mtime > 5, 120, 0.5)
             c.open(base + "/report.html")
             c.wait_for("document.querySelectorAll('article.shoot').length === 2", 20)
+            # ours (v22 ci): a rebuild that changes nothing gives the open report no reason to reload itself (GitHub's
+            # slow Mac: the second copy's own rebuild, the same page again, landed after the 5 s and the reload shut
+            # the one-folder question under the press). Rebuilt now, the page must still be the one open here.
+            c.js("window.__stay = 1")
+            t.run("report_page.py", st, env=w["env"])
+            time.sleep(5.5)                                      # past the page's own 4-second look
+            check("OURS: the report rebuilt with nothing changed: the open page does not reload itself", c.js("window.__stay === 1"))
             c.click(".tg-open")
             check("Put them in one folder instead asks first: her question, Yes and Cancel", c.js("!document.querySelector('.tg-ask').hidden && document.querySelector('.tg-open').hidden")
                   and c.text(".tg-ask").startswith(HERS["one_ask"]) and c.text(".tg-yes") == HERS["one_yes"] and c.text(".tg-no") == "Cancel")

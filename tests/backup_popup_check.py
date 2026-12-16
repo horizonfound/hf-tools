@@ -851,8 +851,24 @@ def check_browser(c, w, shot=None):
     time.sleep(0.2)
     c.click("#bkHere")
     c.wait_for("!!document.getElementById('bkAdd2')", 10)
+    # ours (v22 ci): the second drive's folders slow to come (GitHub's slow Mac): a press aimed at "Put it at the top"
+    # while they were on their way landed on a folder the list pushed under it.
+    c.hold_requests("*backup-folders*")
     c.click("#bkAdd2")
-    c.wait_for("!!document.getElementById('bkSecHere')", 10)
+    c.wait_for("!!document.getElementById('bkSecPick')", 10)
+    chrome_drive.wait_until(lambda: c.held(), 10, what="the second drive's folders to be asked for")
+    early = c.js("(() => { const b = document.getElementById('bkSecHere'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    c.let_go()
+    c.wait_for("document.querySelectorAll('#bkSecFl .bkfrow, #bkSecFl .bkfnone').length > 0 && !!document.getElementById('bkSecHere')", 10)
+    if early:                                       # a press aimed while they were loading lands now
+        c.mouse_press(*early)
+        c.mouse_release()
+        time.sleep(0.3)
+    crumbs = c.js("document.querySelectorAll('#bkSecPick .bkcrumbs button').length") if c.js("!!document.getElementById('bkSecPick')") else 1
+    case("OURS: while the second drive's folders are on their way nothing below the list can be pressed, so none is opened by mistake", not early and crumbs == 1, (early, crumbs))
+    if crumbs != 1:
+        c.click("#bkSecPick .bkcrumbs button")
+        c.wait_for("document.querySelectorAll('#bkSecPick .bkcrumbs button').length === 1 && !!document.getElementById('bkSecHere')", 10)
     c.click("#bkSecHere")
     c.wait_for("!!document.getElementById('bkNo2')", 10)
     case("(the shoot's name they typed is kept through Change: it is about the shoot, not the place)", c.js("document.getElementById('bkWho').value") == "Aurora")

@@ -149,6 +149,22 @@ def check_page(w, srv, q, store):
     made = lambda: sum(1 for x in store.iterdir() if x.is_dir() and not x.name.startswith("."))      # noqa: E731  (CapCut's own list and its copy aside)
     n0 = made()
     with chrome_drive.Chrome(work=str(w.work), size=(1280, 1000)) as c:
+        # ours (v22 ci): a song chosen before the page has its record (held back here, slow on GitHub's Mac) is kept
+        # once the record comes in, and saved; it used to be put back to the saved song with nothing said
+        was_song = (srv.http("GET", "/reel-state?" + q)[1].get("saved") or {}).get("song")
+        c.hold_requests("*reel-state*")
+        c.open("http://127.0.0.1:%d/reel.html?%s&kind=broll" % (srv.port, q))
+        c.wait_for("!!window.Reel && !!document.querySelector('#songSel')", 20)
+        c.set_value("#songSel", "")
+        c.let_go()
+        c.wait_for("!!Reel.state()", 20)
+        time.sleep(1.5)
+        kept = c.js("JSON.stringify(Reel.song())")
+        on_disk = c.js("fetch('/reel-state?' + Reel.q, {cache: 'no-store'}).then(r => r.json()).then(j => JSON.stringify((j.saved || {}).song))")
+        case("No song chosen before the page had its record is still the choice once it comes in, and is saved", kept == '""' and on_disk == '""', [kept, on_disk])
+        if was_song:                        # the song the rest of this test was picked with, put back
+            c.set_value("#songSel", was_song)
+            c.wait_for("fetch('/reel-state?' + Reel.q, {cache: 'no-store'}).then(r => r.json()).then(j => (j.saved || {}).song === %s)" % json.dumps(was_song), 20)
         c.open("http://127.0.0.1:%d/reel.html?%s&kind=broll" % (srv.port, q))
         c.wait_for("(document.getElementById('kpStrip') || {}).hidden === false", 20)
         case("the strip is in sight and names the drive", DRIVE in c.js(strip), c.js(strip))
@@ -162,10 +178,25 @@ def check_page(w, srv, q, store):
         c.click("#pvSaveVid")
         c.wait_for("/%s/.test(document.getElementById('pvSaved').textContent)" % DRIVE, 20)
         case("Save my video too, beside its own button", clean(w, c.text("#pvSaved")), c.text("#pvSaved"))
+        # ours (v22 ci): the box's own answer held back, so its x is aimed at before the answer comes in and pressed
+        # after (as on GitHub's slow Mac): the box must not move under the press, and the press closes it
+        c.hold_requests("*box-open*")
         c.click("#addFootage")
         c.wait_for("!!document.querySelector('.nkb-pop.on')", 10)
         case("Add my footage opens the box", True)
-        c.click("#nkbX")
+        x, y = c.point("#nkbX")
+        c.let_go()
+        c.wait_for("!document.getElementById('nkbPickFiles').disabled", 20)
+        c.mouse_move(x, y)
+        c.mouse_press()
+        c.mouse_release()
+        try:
+            c.wait_for("!document.querySelector('.nkb-pop.on')", 5)
+            shut = True
+        except chrome_drive.Timeout:
+            shut = False
+            c.click("#nkbX")
+        case("... its x stays where it was aimed at when its answer comes in, and the press closes it", shut, [x, y, c.js("JSON.stringify(document.getElementById('nkbX').getBoundingClientRect())")])
         w.replug()
         c.wait_for("(document.getElementById('kpStrip') || {}).hidden === true", 40)
         case("the drive back: the strip goes by itself", c.js(strip) == "")

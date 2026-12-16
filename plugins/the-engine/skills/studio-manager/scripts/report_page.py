@@ -1554,6 +1554,14 @@ def put_whole(page, text):
     the new one take the name (a PC, with the page held open for longer than a moment), it is written the old
     way, so the report is never left out of date."""
     page = Path(page)
+    # ours (v22 ci): a report already exactly this is left as it is. A rebuild that changes nothing (the second
+    # copy's own rebuild lands just after the page's) used to give the open report a new time, and it reloaded
+    # itself under a press: "Put them in one folder instead" opened its question and the reload shut it.
+    try:
+        if page.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
     tmp = page.with_name(f".{page.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")

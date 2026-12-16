@@ -8,6 +8,7 @@ and one plain line on stderr, a command that would stop a program found by its n
   pkill, killall, taskkill, tskill      whatever follows them
   kill fed by a search                  kill $(pgrep ...), pgrep ... | xargs kill, PID=$(pgrep ...); kill $PID
   osascript telling an app to quit      'tell application "X" to quit', 'quit app "X"'
+  wmic ... delete / call terminate      stops whatever its search finds (Git Bash on a PC)
 
 Everything else goes ahead (exit 0, nothing printed): kill 12345, kill $PID from a pid the Assistant
 kept, grep pkill, echo "killall", a file called pkill-notes.md, a commit message that says pkill.
@@ -46,6 +47,8 @@ WRAPPERS = {
 # the ways an AppleScript (or its JavaScript twin) tells a program to quit
 QUIT = re.compile(r"""\bto\s+quit\b | \bquit\s+(app|application|every|the\s+app|it\b|me\b) | ^\s*quit\s*(saving\b.*)?$
                       | \.quit\s*\(""", re.I | re.X | re.M)
+WMIC_ENDS = {"delete", "terminate"}                                          # ours (v22 ci)
+WMIC_STOP = re.compile(r"\bwmic(\.exe)?\b.*\b(delete|terminate)\b", re.I | re.S)    # ours (v22 ci)
 PS_STOP = re.compile(r"\b(taskkill|tskill|pkill|killall)(\.exe)?\b|\b(stop-process|spps)\b(?![^|;]*\s-id\b)", re.I)
 
 
@@ -467,10 +470,17 @@ def scan(text, depth=0, tainted=None):
                     inner = cmd.heredoc
             if inner:
                 scan(inner, depth + 1, tainted)
+        # ours (v22 ci): wmic process where "name='chrome.exe'" delete (or ... call terminate) stops what
+        # its search finds; never-touch.ps1 refused it on the PowerShell tool, this file let it through Bash
+        if name == "wmic" and any(a.text.lower() in WMIC_ENDS for a in args):
+            raise Found("wmic", "wmic")
         if name in ("cmd", "powershell", "pwsh"):
-            m = PS_STOP.search(" ".join(a.text for a in args))
+            joined = " ".join(a.text for a in args)
+            m = PS_STOP.search(joined)
             if m:
                 raise Found((m.group(1) or m.group(3)).lower(), "name")
+            if WMIC_STOP.search(joined):                            # ours (v22 ci)
+                raise Found("wmic", "wmic")
         if name == "find":
             for k, a in enumerate(args):
                 if a.text in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(args):
@@ -486,6 +496,8 @@ def scan(text, depth=0, tainted=None):
 def line_for(found):
     if found.kind == "quit":
         did = "it tells another program to quit (osascript)"
+    elif found.kind == "wmic":                                                  # ours (v22 ci)
+        did = "it stops programs found by a search (wmic), and that can be someone else's program"
     elif found.kind == "search":
         did = "it stops whatever a search for processes finds (kill fed by a search), and that can be someone else's program"
     else:

@@ -256,7 +256,9 @@ def whole_checks(work, port, chrome=False):
     before = t.card_snapshot(card)
     w.drives(card)
     # slow enough to be seen step by step: a pause per file while copying, and per file of the second copy
-    w.start(STUDIO_BACKUP_PAUSE_FOR_TESTS="0.25", STUDIO_SECOND_COPY_PAUSE_FOR_TESTS="0.6")
+    # ours (v22 ci): and a job slow to come up (3 s before it takes its lock), as GitHub's Windows machine once was:
+    # "backup now" in the chat in that moment must still be refused, and the page's own backup must go on.
+    w.start(STUDIO_BACKUP_PAUSE_FOR_TESTS="0.25", STUDIO_SECOND_COPY_PAUSE_FOR_TESTS="0.6", STUDIO_BACKUP_JOB_LATE_FOR_TESTS="3")
     try:
         code, d = w.get("/backup-popup")
         check("the box is told the card that is in, the two drives by name, and that nothing is saved yet (never a path)",
@@ -326,6 +328,10 @@ def whole_checks(work, port, chrome=False):
             skip("a rename while the backup is still sorting", "the sorting step was over before it could be tried (unit checks hold the rule)")
 
         rec = w.record()
+        if not rec.get("records"):      # ours (v22 ci): say so, never a Traceback, when the job made no backup
+            check("the page's job made a backup (its record names one)", False, str(rec)[:600])
+            w.stop()
+            return None
         records = Path(rec["records"])
         check("the job's own record: done, every file, three shoots, the second copy made, and what was asked kept for the server only",
               rec.get("state") == "done" and rec.get("done") == rec.get("total") and rec["total"] >= 15 and rec.get("shoots") == 3

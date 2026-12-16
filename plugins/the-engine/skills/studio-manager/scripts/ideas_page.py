@@ -716,8 +716,17 @@ CAL_JS = r"""
   async function refresh(force){
     const asked = MONTH;    // round 32: an answer for a month they've already moved past is dropped
     try { const r = await fetch(asked ? '/calendar-state?month=' + asked : '/calendar-state', {cache:'no-store'}); if (!r.ok || asked !== MONTH) return;
-          const j = await r.json(); if (asked !== MONTH) return; if (force || j.stamp !== C.stamp) { mark(j); C = j; drawAll(); } } catch (e) {}
+          const j = await r.json(); if (asked !== MONTH) return;
+          // ours (v22 ci): never redraw the month under a press or an open three-dots menu: a click whose press and
+          // release fell either side of a redraw was lost (the menu never opened). It is drawn the moment they let go.
+          if (HELD.down || OFFM) { HELD.later = HELD.later || force || j.stamp !== C.stamp; return; }
+          if (force || j.stamp !== C.stamp) { mark(j); C = j; drawAll(); } } catch (e) {}
   }
+  const HELD = {down: false, later: false};      // ours (v22 ci)
+  function heldLater(){ if (HELD.later && !HELD.down && !OFFM) { HELD.later = false; setTimeout(() => refresh(true), 0); } }
+  document.addEventListener('pointerdown', () => { HELD.down = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { HELD.down = false; setTimeout(heldLater, 0); }, true));
+  window.addEventListener('blur', () => { HELD.down = false; setTimeout(heldLater, 0); });
   function mark(j){
     j.posts.forEach(p => { const was = prev[p.id], now = p.stage + '|' + p.words;
       if (was && was !== now) { p.flash = true; if (was.startsWith('idea') && p.stage === 'draft') toast(fmt(W.drafted, {title: p.title})); }
@@ -810,7 +819,7 @@ CAL_JS = r"""
                gone: 'Taken off your calendar. It’s still in your post kit.', gone_idea: 'Taken off your calendar. The idea is back with your ideas.',
                undo: 'Undo', back: 'Back on your calendar.'};
   let OFFM = null, OFFT = null;
-  function offClose(){ if (OFFM) { OFFM.remove(); OFFM = null; } document.querySelectorAll('.post .dt[aria-expanded=true]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+  function offClose(){ if (OFFM) { OFFM.remove(); OFFM = null; } document.querySelectorAll('.post .dt[aria-expanded=true]').forEach(b => b.setAttribute('aria-expanded', 'false')); heldLater(); }
   function offToast(said, undo){
     const old = document.querySelector('.offtoast'); if (old) old.remove(); clearTimeout(OFFT);
     const t = document.createElement('div'); t.className = 'offtoast'; t.setAttribute('role', 'status');

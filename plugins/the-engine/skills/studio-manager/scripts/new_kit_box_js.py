@@ -226,6 +226,9 @@ function build(){
   if (pop) return;
   const st = document.createElement('style'); st.id = 'nkbLook'; st.textContent = LOOK; document.head.appendChild(st);
   pop = document.createElement('div'); pop.className = 'nkb-pop'; pop.id = 'nkbPop'; pop.innerHTML = MARKUP; document.body.appendChild(pop);
+  // ours (v22 ci): a change of size keeps the box in sight; a new window size puts it back in the middle
+  try { new ResizeObserver(keepInSight).observe(pop.querySelector('.nkb-box')); } catch (e) {}
+  window.addEventListener('resize', () => { if (pop.classList.contains('on')) pin(); });
   $('nkbX').textContent = '×'; $('nkbX').setAttribute('aria-label', W.close);
   $('nkbLab').textContent = W.lab; $('nkbDropB').textContent = W.drop;
   $('nkbPickFiles').textContent = W.choose_photos; $('nkbPickFolder').textContent = W.choose_folder;
@@ -298,6 +301,22 @@ function close(){
   if (window.__ideasHold) { window.__ideasHold = null; if (window.__ideasNoteLook) window.__ideasNoteLook(); }   // round 13: the corner note may show now
   if (S) { S.open = false; S.items.forEach(i => { if (i.url) { try { URL.revokeObjectURL(i.url); } catch (e) {} i.url = null; } });
     if (S.opts && typeof S.opts.onClose === 'function') { try { S.opts.onClose(); } catch (e) {} } }
+}
+// ours (v22 ci): the box keeps its top where it first appeared. It used to sit in the middle of the window, so when
+// its own answer came in (the title, the line under it) or photos were chosen it grew both ways and its x jumped
+// up under a press already on its way: a close the photographer aimed went to the box instead.
+function pin(){
+  const box = pop.querySelector('.nkb-box');
+  box.style.marginTop = ''; pop.style.alignItems = '';
+  const top = box.getBoundingClientRect().top, pad = parseFloat(getComputedStyle(pop).paddingTop) || 0;
+  pop.style.alignItems = 'start'; box.style.marginTop = Math.max(0, top - pad) + 'px';
+}
+function keepInSight(){
+  // grown past the bottom of the window: up only as far as it must go (never moves while it fits)
+  if (!pop || !pop.classList.contains('on')) return;
+  const box = pop.querySelector('.nkb-box'), r = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(pop).paddingBottom) || 0;
+  const over = r.bottom - (window.innerHeight - pad);
+  if (over > 0.5) box.style.marginTop = Math.max(0, (parseFloat(box.style.marginTop) || 0) - over) + 'px';
 }
 function setMode(m){
   S.mode = m; const single = m === 'single', kit = m === 'kit';
@@ -436,7 +455,10 @@ async function choose(what){
     $('nkbNote').textContent = [had.size && said ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
     draw();
     if (n && had.size) { const th = $('nkbThumbs'); try { th.scrollTo({top: th.scrollHeight, behavior: 'smooth'}); } catch (e) { th.scrollTop = th.scrollHeight; } }
-    setTimeout(() => { S.items.forEach(i => { i.fresh = false; }); document.querySelectorAll('#nkbThumbs .nkb-new').forEach(t => t.classList.remove('nkb-new')); }, 2500);
+    // ours (v22 ci): one outline timer at a time. A second choice answered within 2.5 s of the first had its own new
+    // photos un-outlined at once by the first choice's timer; a new choice starts the moment again.
+    clearTimeout(S.freshTimer);
+    S.freshTimer = setTimeout(() => { S.items.forEach(i => { i.fresh = false; }); document.querySelectorAll('#nkbThumbs .nkb-new').forEach(t => t.classList.remove('nkb-new')); }, 2500);
     return; }
   $('nkbNote').textContent = (d && d.cancelled) ? '' : ((d && d.words) || W.didnt); ready();     // a closed window changes nothing
 }
@@ -681,7 +703,7 @@ function follow(words){
 window.open_new_kit_box = async function(opts){
   opts = opts || {};
   build();
-  if (S && S.following && S.open === false) { pop.classList.add('on'); S.open = true; S.opts.onBack = opts.onBack; $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry(); return; }    // a copy still running: back to its bar
+  if (S && S.following && S.open === false) { pop.classList.add('on'); pin(); S.open = true; S.opts.onBack = opts.onBack; $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry(); return; }    // a copy still running: back to its bar
   S = {opts, mode: 'kit', tray: null, items: [], suggest: '', named: false, kind: opts.kind || null, following: false, picking: false, facts: null, open: true};
   const mode = ['kit', 'single', 'add', 'vault'].includes(opts.mode) ? opts.mode : 'kit';
   $('nkbNote').textContent = ''; $('nkbSay').textContent = ''; $('nkbNmSay').textContent = ''; $('nkbMakeSay').textContent = '';
@@ -690,7 +712,7 @@ window.open_new_kit_box = async function(opts){
   const pickers = off => ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = off; });
   pickers(true);                                              // until the box has its tray, a press would do nothing
   pop.querySelector('.nkb-box').classList.remove('nkb-no'); $('nkbThere').hidden = true;
-  form(true); setMode(mode); draw(); pop.classList.add('on');
+  form(true); setMode(mode); draw(); pop.classList.add('on'); pin();
   $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry();
   setTimeout(() => { try { $('nkbPickFiles').focus(); } catch (e) {} }, 30);
   const mine = S;

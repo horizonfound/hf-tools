@@ -123,6 +123,10 @@ REFUSE = [
     HEREDOC_COMMIT + " && pkill -f x",
     "cmd /c taskkill /IM x.exe",
     'powershell -Command "Stop-Process -Name chrome"',
+    # ours (v22 ci): wmic stops whatever its search finds; through Bash (Git Bash on a PC) too
+    "wmic process where \"name='chrome.exe'\" delete",
+    "wmic.exe process where name=chrome.exe call terminate",
+    "cmd /c wmic process where name=x.exe delete",
     # kill fed by a search
     "kill $(pgrep -f serve_report.py)",
     "kill -9 `pgrep Chrome`",
@@ -184,6 +188,8 @@ ALLOW = [
     "which killall",
     "command -v pkill",
     "type taskkill",
+    "wmic logicaldisk get name,freespace",        # ours (v22 ci): wmic that only reads
+    "wmic process list brief",
     'export NOTE="taskkill is not for us"',
     "printf 'tell application \"X\" to quit\\n' > note.txt",
     "echo 'osascript -e \"quit app X\"'",
@@ -323,6 +329,16 @@ def run_allow(nt):
         skip("through never-touch.sh", "no sh on this computer")
     check("the PowerShell tool's commands are left to never-touch.ps1 (this file reads only Bash)",
           nt.verdict(hook_input("taskkill /IM x.exe", tool="PowerShell")) is None)
+    # ours (v22 ci): the PC twin. never-touch.ps1's first look is a regular expression; the same one,
+    # read out of the file, must pass every PowerShell line it has to refuse (it let wmic ... delete through)
+    ps_text = (HOOKS / "never-touch.ps1").read_text(encoding="utf-8")
+    m = re.search(r"\$raw -notmatch '([^']+)'", ps_text)
+    pat = m.group(1).replace("(?i)", "") if m else None
+    missed = [c for c in PS_REFUSE if not (pat and re.search(pat, hook_input(c, tool="PowerShell"), re.I))]
+    check("never-touch.ps1's first look lets every line it must refuse through to the real look (%d)" % len(PS_REFUSE), not missed, missed)
+    check("never-touch.ps1 reads only the PowerShell tool's command (another tool's, or Bash's, goes ahead): as never_touch.py reads only Bash's",
+          re.search(r"\$tool = \$data\.tool_name", ps_text) is not None
+          and re.search(r"if \(\$null -ne \$tool -and -not \(\$tool -is \[string\] -and \$tool -ceq 'PowerShell'\)\) \{ exit 0 \}", ps_text) is not None)
 
 
 def run_odd(nt):
@@ -491,7 +507,12 @@ def run_json(nt):
     for n in ("never-touch.ps1", "never-touch.sh", "hooks.json"):
         check("%s is plain ASCII (the PowerShell every PC has misreads anything else)" % n, all(b < 127 for b in (HOOKS / n).read_bytes()))
     check("never-touch.sh has no Windows line ends (sh would stop on them)", b"\r" not in (HOOKS / "never-touch.sh").read_bytes())
+    run_line_ends()
     sh_text = (HOOKS / "never-touch.sh").read_text(encoding="utf-8")
+    # ours (v22 ci): a newer bash (Git Bash on a PC) warns on stderr about a null in $(cat); only on GitHub's
+    # Windows machine does the odd-input part see it, so here the read itself must sit in braces sent to /dev/null
+    check("never-touch.sh reads its input inside braces whose own stderr goes nowhere (no bash warning can leak)",
+          re.search(r"(?m)^\{ input=\$\(cat 2>/dev/null\); \} 2>/dev/null \|\| exit 0$", sh_text) is not None)
     check("never-touch.sh can only end 0 or 2", set(re.findall(r"\bexit (\S+)", sh_text)) == {"0", "2"}, set(re.findall(r"\bexit (\S+)", sh_text)))
     ps_text = (HOOKS / "never-touch.ps1").read_text(encoding="utf-8")
     code_only = "\n".join(l for l in ps_text.splitlines() if not l.strip().startswith("#"))
@@ -507,6 +528,51 @@ def run_json(nt):
           not re.search(r"(?m)^\s*(pkill|killall|taskkill|kill|rm|mv)\b", sh_text))
     check("never-touch.ps1 runs no program and stops none",
           not re.search(r"(?m)^\s*(Stop-Process|taskkill|kill|spps|Start-Process|Remove-Item|&)\s", code_only) and ".Kill()" not in code_only)
+
+
+def run_line_ends():
+    """ours (v22 ci): git on a PC turns LF into CRLF on checkout unless .gitattributes says otherwise, and
+    git archive of a sub-folder (build_zip.sh) follows the root .gitattributes only with --worktree-attributes.
+    Played here with core.autocrlf=true, which does the same on a Mac."""
+    git = shutil.which("git")
+    if not git:
+        skip("every .sh keeps LF in a PC's clone and in the zip", "no git on this computer")
+        return
+    attr = subprocess.run([git, "check-attr", "eol", "--", "plugins/the-engine/hooks/never-touch.sh"], cwd=str(ROOT),
+                          capture_output=True, text=True).stdout
+    check("git keeps never-touch.sh LF on every computer (.gitattributes: *.sh eol=lf)", attr.strip().endswith("eol: lf"), attr)
+    zip_text = (ROOT / "tools" / "build_zip.sh").read_text(encoding="utf-8")
+    check("build_zip.sh follows .gitattributes for the plugin's folder and refuses a .sh with Windows line ends",
+          "git archive --worktree-attributes " in zip_text and "Windows line ends" in zip_text)
+    gattr = ROOT / ".gitattributes"
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        (repo / "plugins" / "the-engine" / "hooks").mkdir(parents=True)
+        shutil.copy(str(HOOKS / "never-touch.sh"), str(repo / "plugins" / "the-engine" / "hooks" / "never-touch.sh"))
+        if gattr.is_file():
+            shutil.copy(str(gattr), str(repo / ".gitattributes"))
+        empty = Path(tmp) / "empty.gitconfig"
+        empty.write_text("", encoding="utf-8")
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(empty), GIT_AUTHOR_NAME="t",
+                   GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+
+        def g(cwd, *a):
+            return subprocess.run([git] + list(a), cwd=str(cwd), capture_output=True, env=env)
+        g(repo, "init", "-q")
+        g(repo, "add", "-A")
+        g(repo, "commit", "-qm", "a")
+        g(tmp, "-c", "core.autocrlf=true", "clone", "-q", str(repo), str(Path(tmp) / "clone"))
+        got = Path(tmp) / "clone" / "plugins" / "the-engine" / "hooks" / "never-touch.sh"
+        check("a clone by a PC's git (core.autocrlf=true) gets never-touch.sh with LF line ends",
+              got.is_file() and b"\r" not in got.read_bytes())
+        z = Path(tmp) / "a.zip"
+        g(repo, "-c", "core.autocrlf=true", "archive", "--worktree-attributes", "--format=zip", "-o", str(z), "HEAD:plugins/the-engine")
+        import zipfile
+        try:
+            data = zipfile.ZipFile(str(z)).read("hooks/never-touch.sh")
+        except Exception:      # noqa: BLE001
+            data = b"\r"
+        check("...and so does the zip build_zip.sh makes there", b"\r" not in data)
 
 
 def run_ps1(nt):
@@ -543,6 +609,8 @@ def run_ps1(nt):
             if code != 0:
                 wrong.append((name, code, err[:120]))
         check("never-touch.ps1 on odd input: exit 0", not wrong, wrong[:4])
+        code, out, err = run(hook_input("taskkill /IM x.exe", tool="Bash").encode("utf-8"))      # ours (v22 ci)
+        check("never-touch.ps1 leaves the Bash tool's command to never-touch.sh: exit 0, silently", code == 0 and not err.strip(), (code, err[:120]))
 
 
 RULE_BITS = [
@@ -633,7 +701,7 @@ def run_tools(nt):
     here = sorted(p.name for p in HOOKS.iterdir() if p.name != "__pycache__")
     check("build_zip.sh will not hand over a zip without each of the hook's files", all(("hooks/" + n) in build for n in here), here)
     check("build_zip.sh still makes the zip from what is committed, the whole plugin folder (so hooks/ rides along)",
-          "git archive --format=zip" in build and "HEAD:plugins/the-engine" in build)
+          re.search(r"git archive (--worktree-attributes )?--format=zip", build) is not None and "HEAD:plugins/the-engine" in build)
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "the-engine"
         (copy / ".claude-plugin").mkdir(parents=True)

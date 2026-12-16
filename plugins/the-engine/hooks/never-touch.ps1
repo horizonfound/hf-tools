@@ -10,8 +10,12 @@ $ErrorActionPreference = 'Stop'
 try {
     $raw = [Console]::In.ReadToEnd()
     if (-not $raw) { exit 0 }
-    if ($raw -notmatch '(?i)kill|stop-process|spps|terminate|closemainwindow') { exit 0 }
+    # ours (v22 ci): wmic too (wmic ... delete has none of the other words)
+    if ($raw -notmatch '(?i)kill|stop-process|spps|terminate|closemainwindow|wmic') { exit 0 }
     $data = $raw | ConvertFrom-Json
+    # ours (v22 ci): only the PowerShell tool's own command, as never_touch.py reads only Bash's
+    $tool = $data.tool_name
+    if ($null -ne $tool -and -not ($tool -is [string] -and $tool -ceq 'PowerShell')) { exit 0 }
     $cmd = $data.tool_input.command
     if (-not ($cmd -is [string])) { exit 0 }
     if ($cmd.Length -eq 0 -or $cmd.Length -gt 1000000) { exit 0 }

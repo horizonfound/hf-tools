@@ -162,6 +162,28 @@ def job_running():
     return _read(JOB) or {}
 
 
+STARTING_SECONDS = 30   # as backup_job.STARTING_SECONDS: a job record this fresh with no process yet is on its way up
+
+
+def job_starting():
+    """# ours (v22 ci) A page-started job that has been started (its record says running) whose process has not
+    yet taken its lock: Start was pressed a moment ago and the job is still on its way up (a PC can take a second
+    or more to start it). It counts as a backup running, so "backup now" in the chat in that moment is refused
+    instead of starting its own copy and leaving the page's job to stop with "A backup is already running."
+    Found on GitHub's Windows machine. A record older than STARTING_SECONDS with no process is a job that never
+    came up, and does not count (backup_job.status() says so)."""
+    rec = _read(JOB)
+    if not rec or rec.get("state") != "running":
+        return None
+    if (rec.get("private") or {}).get("pid"):
+        return None                       # it has its process: job_running() says whether it is alive
+    try:
+        age = (datetime.now() - datetime.fromisoformat(rec.get("started") or "")).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return rec if -5 <= age <= STARTING_SECONDS else None
+
+
 def _same(a, b):
     if not a or not b:
         return False
@@ -215,6 +237,8 @@ def reading_card(card):
     if info is not None and (not info.get("source") or _same(info.get("source"), card)):
         return True
     job = job_running()
+    if job is None:
+        job = job_starting()      # ours (v22 ci): Start pressed a moment ago, its job still coming up
     src = ((job or {}).get("private") or {}).get("source")
     if job is not None and (not src or _same(src, card)):
         return True

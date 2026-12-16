@@ -944,6 +944,7 @@ class Job:
 def run_job():
     """The detached process. Holds the job's lock for its whole life."""
     this_computer.utf8_output()
+    time.sleep(_for_tests("LATE") or 0)   # ours (v22 ci), tests only: a job slow to come up, as on a busy PC
     f, got = backup_lock._try(backup_lock.JOB_LOCK)
     if got is False:
         return 0                    # another job is already at work: this one was never needed
