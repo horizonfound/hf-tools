@@ -634,6 +634,16 @@ def check_idea(x, rows, given_titles, seen_titles):
             if not isinstance(w, dict):
                 raise ValueError(f"text line {j}: {{\"text\", \"on\", \"to\"}}")
             t = _text(w.get("text"), 80, f"text line {j}")
+            if w.get("clip") is not None:
+                # v42 (Nicole, Dec 15: text over behind the scenes and B-roll "helps to better tell the story"): a line on
+                # the idea's own clips, "clip": 1 is its first clip ("to_clip" the last it stays on). The card shows it
+                # over the clip; the draft reel takes only the lines on photos.
+                n_cl = len(x["clips"]) if isinstance(x.get("clips"), list) else 0
+                ca, cb = w.get("clip"), w.get("to_clip", w.get("clip"))
+                if type(ca) is not int or type(cb) is not int or not 1 <= ca <= cb <= n_cl:
+                    raise ValueError(f"text line {j}: \"clip\" (and \"to_clip\") are this idea's clips, 1 for its first, in order")
+                lines.append({"text": t, "ca": ca - 1, "cb": cb - 1})
+                continue
             a = w.get("on")
             b = w.get("to", a)
             if type(a) is not int or type(b) is not int or a not in ph or b not in ph or ph.index(b) < ph.index(a):
@@ -4333,7 +4343,7 @@ def _idea_texts(idea):
         out.append({"t": str(w["text"]).strip()[:80], "from": f"p:{ph[a]}", "to": f"p:{ph[b]}", "r": r, "_a": a, "_b": b})
     for o in out:
         o.pop("_a"), o.pop("_b")
-    return {"lines": out, "x": 0.5, "y": 0.16, "size": 1.0, "font": "clean"} if out else None
+    return {"lines": out, "x": 0.5, "y": 0.5, "size": 1.0, "font": "clean"} if out else None     # v42 (Nicole, Dec 15): text in the middle, not over faces at the top
 
 
 def _notes_filled(kit, idea, vid):

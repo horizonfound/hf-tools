@@ -162,6 +162,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .what b{display:block;margin-bottom:2px}
 .tools{display:flex;gap:10px;align-items:center;margin:22px 0 14px}
 #vault{margin-top:22px}
+#single{margin-top:24px}   /* v42 (Nicole, Dec 15): the same space above the row as under it */
 .find{flex:1;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid var(--edge);background:#fff;border-radius:0}
 .find:focus{outline:0;border-color:var(--ink)}
 .count{margin-left:auto;font-size:13px;color:var(--ink-2)}
@@ -320,8 +321,8 @@ function rowPics(id, pics){
 }
 function drawRows(){
   const v = VAULT;
-  $('vault').hidden = !v;          // (v36 fix round) always there, even before the first post kit (her section 13)
-  if (v) { $('vSmall').textContent = v.photos === 1 ? W.v_small_one : fill(W.v_small, {n: many(v.photos)}); rowPics('vIms', v.pics); }
+  if ($('vault')) $('vault').hidden = !v;          // (v42: the library row is off this page)
+  if (v && $('vault')) { $('vSmall').textContent = v.photos === 1 ? W.v_small_one : fill(W.v_small, {n: many(v.photos)}); rowPics('vIms', v.pics); }
   const s = SINGLES;
   $('spSmall').textContent = W.sp_small + (s.count ? ' · ' + (s.count === 1 ? W.sp_one : fill(W.sp_n, {n: many(s.count)})) : '');
   rowPics('spIms', s.pics);
@@ -386,8 +387,8 @@ $('find').oninput = draw;
 $('archBtn').onclick = () => { archOn = !archOn; draw(); };
 $('whatBtn').onclick = () => { const w = $('what'); w.hidden = !w.hidden; $('whatBtn').setAttribute('aria-expanded', w.hidden ? 'false' : 'true'); };
 $('newBtn').onclick = newKit; $('firstBtn').onclick = newKit;
-$('vault').onclick = openVault;
-$('vault').onkeydown = e => { if (e.key === 'Enter' && e.target === $('vault')) openVault(); };
+if ($('vault')) { $('vault').onclick = openVault;
+  $('vault').onkeydown = e => { if (e.key === 'Enter' && e.target === $('vault')) openVault(); }; }
 $('single').onclick = e => { if (e.target.closest('#spIdeas')) { e.stopPropagation(); return; }      // round 5: its own link
   if (e.target.closest('#spBtn')) { e.stopPropagation(); newSingle(); return; } openSingles(); };
 $('single').onkeydown = e => { if (e.key === 'Enter' && e.target === $('single')) openSingles(); };
@@ -425,13 +426,12 @@ def page_html():
         f"<button class='new' type='button' id='firstBtn'>{e(W('first_go'))}</button></div>"
         # Your library, then Single posts (v36 section 13): two cards above the shoots, the two buttons the same size
         # and lined up; the search and the count belong to the post kits under them
-        f"<div class='rowc' id='vault' tabindex='0' role='link' hidden><div class='ims' id='vIms'></div>"
-        f"<div><b>{e(W('v_name'))}</b><small id='vSmall'></small></div>"
-        f"<button class='go' type='button' id='vGo'>{e(W('v_open'))}</button></div><p class='rowsaid' id='vSay' role='status'></p>"
+        # v42 (Nicole, Dec 15: "why is the library on the post kit page?"): Your library is off this page (post kits use
+        # their own shoot's photos; the library is in the top bar and is what single posts are made from)
         f"<div class='rowc' id='single' tabindex='0' role='button' aria-expanded='false' aria-label='{e(W('sp_row_aria'), quote=True)}'><div class='ims' id='spIms'></div>"
         f"<div><b>{e(W('sp_name'))}</b><small id='spSmall'>{e(W('sp_small'))}</small>"
-        # round 5 (Nicole, Dec 3): the way to Ideas for a single post from here too
-        f"<a class='spideas' id='spIdeas' href='/single-ideas'>{e(W('sp_ideas'))}</a></div>"
+        # v42 (Nicole, Dec 15): no "Not sure what to post? Get ideas" here; the ideas are on the Single posts page
+        f"</div>"
         f"<button class='go' type='button' id='spBtn'>{e(W('sp_add'))}</button></div>"
         f"<p class='rowsaid' id='spSay' role='status'></p>"
         f"<div class='tools'><input class='find' id='find' type='search' placeholder='{e(W('find'), quote=True)}' aria-label='{e(W('find'), quote=True)}'>"

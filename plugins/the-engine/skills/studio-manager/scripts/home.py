@@ -384,12 +384,12 @@ WORDS = {
     "how_h": "How it <span>works.</span>",
     "how_sub": "Here's how we'll work together, from the card to your feed.",
     "how_1": "Back up your card", "how_1p": "Put your card in and press Start. I copy every photo to your drive, check each one, and sort your shoots.",
-    "how_2": "Edit", "how_2p": "Edit wherever you edit. Your editing queue keeps track of every shoot and when it's due.",
-    "how_3": "Make your posts", "how_3p": "Bring your finished photos and videos into a post kit. Make the posts yourself, or ask me for ideas and I'll draft them for you.",
+    "how_2": "Add it to your editing queue", "how_2p": "Edit wherever you edit. Your editing queue keeps track of every shoot and when it's due.",
+    "how_3": "Make your posts", "how_3p": "Bring your finished photos and videos into a post kit or a single post. Make the posts yourself, or ask me for ideas and I'll draft them for you.",
     "how_4": "Post", "how_4p": "Your posting calendar shows what goes out when, and your grid shows how your feed will look. You post it yourself.",
     "how_home": "<b>Your home screen and every page it opens</b> are where you see and make everything.",
     "how_chat": "<b>The chat box</b> is where you type or talk to your Assistant.",
-    "how_think": "The chat box is where I do the thinking: ideas for a shoot, drafts, picking your best photos. When a page needs you to ask me something, it shows a short line for you to copy into your chat box.",
+    "how_think": "The chat box is where I do the thinking: ideas for a shoot, drafts, editing your videos, picking your best photos and going through your footage. When a page needs you to ask me something, it shows a short line for you to copy into your chat box.",
     "how_line": "Give me ideas for <u>your shoot</u>",
     "how_copy": "Copy", "how_done": "✓ Your ideas are ready",
     "how_s1": "1. Press Copy on the page", "how_s2": "2. Paste it in your chat box and press Enter", "how_s3": "3. It shows up back on the page",
@@ -1008,7 +1008,7 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 .wc{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 @media(max-width:760px){.wc{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .wc li{background:#fff;padding:0 0 14px;position:relative}
-.wi{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#E6E2DA}
+.wi{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;object-position:50% 22%;background:#E6E2DA}
 .wg{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;aspect-ratio:4/3;overflow:hidden;background:#E6E2DA}.wg img{width:100%;height:100%;object-fit:cover;display:block}
 .wn{position:absolute;top:8px;left:8px;background:#16161A;color:#fff;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;width:22px;height:22px;display:grid;place-items:center}
 .wc b{display:block;margin:12px 14px 4px;font-size:17px}
@@ -1658,8 +1658,11 @@ def how_box(f):
         grid = ["/home-sample?name=" + quote(str(n)) for ts in (sm.get("tiles") or []) for n in ts][:6]
     img = lambda i: (f"<img class='wi' src='{e(pics[i], quote=True)}' alt=''>" if i < len(pics) else "<span class='wi'></span>")
     six = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])
+    # v42 (Nicole, Dec 15: step 4's "4 verticals... looks like shit", and the photos weren't centered): one photo a
+    # step, the fourth tile's (or the feed's first), square and set a little high so faces aren't cut off
+    four = img(3) if len(pics) > 3 else (f"<img class='wi' src='{e(grid[0], quote=True)}' alt=''>" if grid else img(3))
     cards = "".join(f"<li>{pic}<span class='wn'>{n}</span><b>{e(W(f'how_{n}'))}</b><p>{e(W(f'how_{n}p'))}</p></li>"
-                    for n, pic in ((1, img(0)), (2, img(1)), (3, img(2)), (4, f"<span class='wg'>{six}</span>")))
+                    for n, pic in ((1, img(0)), (2, img(1)), (3, img(2)), (4, four)))
     line = W("how_line")      # her fill-in, "your shoot", lightly highlighted (markup of ours, no words of theirs)
     url = brand.COURSE_URL if isinstance(getattr(brand, "COURSE_URL", ""), str) and brand.COURSE_URL.startswith("https://") else ""
     course = f"<a class='skip' href='{e(url, quote=True)}' target='_blank' rel='noopener'>{e(W('how_course'))}</a>" if url else ""

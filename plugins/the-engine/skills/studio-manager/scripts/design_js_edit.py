@@ -73,9 +73,28 @@ DESIGN_EDIT_JS = r"""
   // is off the strip is not drawn either, while one on the strip's very edge shows whole.
   var selbox = el('div', 'selbox'), ring = el('i', 'ring'), handles = [];
   selbox.appendChild(ring);
-  ['tl', 'tr', 'bl', 'br'].forEach(function(c){ var h = el('div', 'h ' + c); h.dataset.h = c; selbox.appendChild(h); handles.push(h); });
+  // ml, mr (v42): a text box's two sides, which change its width; its corners size its words (the CSS shows them)
+  ['tl', 'tr', 'bl', 'br', 'ml', 'mr'].forEach(function(c){ var h = el('div', 'h ' + c); h.dataset.h = c; selbox.appendChild(h); handles.push(h); });
   var slidemark = el('div', 'slidemark');
   over.appendChild(slidemark); over.appendChild(selbox);
+  // v42 (Nicole, Dec 16): while a photo is dragged, an orange line with a + between two slides ("New slide here"), and
+  // after the last slide a slide-sized spot that takes a dropped photo as a new slide, or adds a blank slide when clicked
+  var newline = el('div', 'newline');
+  over.appendChild(newline);
+  var endspot = el('button', 'endspot');
+  endspot.type = 'button'; endspot.title = WORDS.blankTitle;
+  endspot.appendChild(el('i', '', '+')); endspot.appendChild(el('span', '', WORDS.blankSpot));
+  wrap.appendChild(endspot);
+  function addBlankAtEnd(){ if (!D.st || D.blocked) return false; return insertSlide(D.st.slides, 'slides'); }
+  D.addBlankAtEnd = addBlankAtEnd;
+  endspot.addEventListener('click', addBlankAtEnd);
+  D.on('render', function(){
+    if (!D.st || !D.scale) return;
+    var w = W * D.scale;
+    endspot.style.left = (D.st.slides * w + 14) + 'px'; endspot.style.width = w + 'px'; endspot.style.height = H * D.scale + 'px';
+    endspot.disabled = !!D.blocked;
+    wrap.style.marginRight = (w + 22) + 'px';
+  });
   var G = null;         // the press or drag in hand
   var view = 0;         // how wide one slide is drawn, in screen pixels (0 until the first state arrives)
 
@@ -182,7 +201,7 @@ DESIGN_EDIT_JS = r"""
     var cut = function(v){ return (v > 0 ? v * s : -3) + 'px'; };
     ring.style.clipPath = 'inset(' + cut(-b.y) + ' ' + cut(b.x + b.w - sw) + ' ' + cut(b.y + b.h - H) + ' ' + cut(-b.x) + ')';
     handles.forEach(function(h){
-      var c = h.dataset.h, px = c.charAt(1) === 'l' ? b.x : b.x + b.w, py = T.widthOnly ? b.y + b.h / 2 : (c.charAt(0) === 't' ? b.y : b.y + b.h);
+      var c = h.dataset.h, px = c.charAt(1) === 'l' ? b.x : b.x + b.w, py = c.charAt(0) === 'm' ? b.y + b.h / 2 : (c.charAt(0) === 't' ? b.y : b.y + b.h);
       h.classList.toggle('out', px < -0.5 || px > sw + 0.5 || py < -0.5 || py > H + 0.5);
     });
   }
@@ -216,6 +235,10 @@ DESIGN_EDIT_JS = r"""
   }
   function clearDropMarks(){
     slidemark.style.display = 'none';
+    newline.style.display = 'none';
+    endspot.classList.remove('hot');
+    Array.prototype.forEach.call(document.querySelectorAll('.blk .dropprev'), function(e){ e.remove(); });
+    Array.prototype.forEach.call(document.querySelectorAll('.d-lift.seethru'), function(e){ e.classList.remove('seethru'); });
     Object.keys(nodes).forEach(function(id){ nodes[id].classList.remove('droptarget'); });
   }
   // What a thing on the strip is called for someone who cannot see it: "Photo 5 on slide 2".
@@ -707,6 +730,8 @@ DESIGN_EDIT_JS = r"""
         var p = stripPoint(G.cx, G.cy), dx = p.x - p0.x, dy = p.y - p0.y;
         var o = {snap: snapOn() && !G.alt, thr: M.RULES.snapPx / D.scale, cthr: M.RULES.centerPx / D.scale, shift: G.shift, widthOnly: !!T.widthOnly, minW: T.minW, minH: T.minH, maxH: T.maxH};
         if (mode === 'move') res = M.move(D.st, b0, dx, dy, o);
+        // a text box's corner sizes its words (v42); its sides, and every other thing's corners, resize as ever
+        else if (mode === 'resize' && T.cornerScale && corner.charAt(0) !== 'm') res = M.scaleBox(b0, corner, dx, dy, {size: T.cornerScale.size, minW: T.minW, maxW: D.st.slides * W});
         else if (mode === 'resize') res = M.resize(D.st, b0, corner, dx, dy, o);
         else { var nat = T.natural(node, b0); res = M.pan(b0, dx, dy, nat.w, nat.h); }
         show();
@@ -716,6 +741,7 @@ DESIGN_EDIT_JS = r"""
       drop: function(){
         if (!res) { D.render(); return; }
         var p = mode === 'pan' ? {ox: res.ox, oy: res.oy} : mode === 'move' ? {x: res.x, y: res.y} : {x: res.x, y: res.y, w: res.w, h: res.h};
+        if (mode === 'resize' && res.size != null) { p.size = res.size; p.ls = res.ls; }
         if (!D.setState(function(st){ return M.patch(st, b0.id, p); })) D.render();
       }
     });
@@ -811,6 +837,46 @@ DESIGN_EDIT_JS = r"""
     if (stage.scrollLeft !== was) e.preventDefault();
   }, {passive: false});
 
+  // ---------- copy and paste (v42) ----------
+  // Cmd+C copies what is selected (one thing, or the several selected); Cmd+V puts a copy on the slide they are on (the
+  // selected thing's, else the one clicked last, else the first in view), where it sat on its own slide; pasted onto
+  // the slide it came from, it sits a little down and to the right so it is never hidden exactly on top. Kept in this
+  // page only. A short word says what happened.
+  var clip = null, toastEl = null, toastT = null;
+  function toast(words){
+    if (!toastEl) { toastEl = el('div', 'd-toast'); toastEl.setAttribute('role', 'status'); document.body.appendChild(toastEl); }
+    toastEl.textContent = words; toastEl.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(function(){ toastEl.classList.remove('on'); }, 1400);
+  }
+  function copySel(){
+    if (!D.st || D.blocked) return false;
+    var ids = D.multi.length > 1 ? D.multi.slice() : (D.sel != null ? [D.sel] : []);
+    var list = ids.map(function(i){ return M.find(D.st, i); }).filter(Boolean);
+    if (!list.length) return false;
+    clip = {blocks: list.map(function(b){ return M.copy(b); }), from: slideOf(list[0]) - 1};
+    toast(WORDS.copied(list.length, list.length === 1 && M.isText(list[0])));
+    return true;
+  }
+  function pasteClip(){
+    if (!clip || !D.st || D.blocked) return false;
+    var st = D.st, to = D.oneSlideAt(), TT = window.DesignType;
+    if (to == null) to = D.firstSlide();
+    var texts = clip.blocks.filter(M.isText).length;
+    if (st.blocks.length + clip.blocks.length > M.RULES.blocks) { toast(WORDS.many); return true; }
+    if (texts && TT && st.blocks.filter(M.isText).length + texts > TT.RULES.texts) { toast(WORDS.many); return true; }
+    var shift = (to - clip.from) * W, off = 0, blocks = st.blocks.slice(), made = [], id = M.nextId(st);
+    function taken(o){ return clip.blocks.some(function(b){ return blocks.some(function(x){ return Math.abs(x.x - (b.x + shift + o)) < 2 && Math.abs(x.y - (b.y + o)) < 2; }); }); }
+    while (taken(off) && off < 10 * M.RULES.dup) off += M.RULES.dup;
+    clip.blocks.forEach(function(b){
+      var c = M.clampXY(b.x + shift + off, b.y + off, b.w, b.h, st.slides);
+      var nb = M.merge(M.copy(b), {id: id++, x: M.r2(c.x), y: M.r2(c.y)});
+      blocks.push(nb); made.push(nb.id);
+    });
+    var opts = made.length > 1 ? {sel: made[made.length - 1], multi: made} : {sel: made[0], adjust: false};
+    if (D.setState(M.merge(st, {blocks: blocks}), opts)) { toast(WORDS.pasted(made.length)); reveal(made[made.length - 1]); }
+    return true;
+  }
+
   // ---------- keys ----------
   document.addEventListener('keydown', function(e){
     if (G || !D.st || D.keysOff()) return;
@@ -821,6 +887,9 @@ DESIGN_EDIT_JS = r"""
     // Redo (hers, v26): Cmd+Shift+Z or Cmd+Y; Ctrl on a PC
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); D.redo(); return; }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); D.redo(); return; }
+    // Copy and paste (v42, Nicole: "if I press C V... shouldn't it copy and paste it?"): Cmd+C / Cmd+V, Ctrl on a PC
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'C')) { if (copySel()) e.preventDefault(); return; }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'v' || e.key === 'V')) { if (pasteClip()) e.preventDefault(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // a tray photo reached with the Tab key is put in with Return, so nothing here needs a mouse
     if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('th')) { e.preventDefault(); tapPhoto(Number(t.dataset.n)); return; }
@@ -894,7 +963,7 @@ DESIGN_EDIT_JS = r"""
 
   function clickPhoto(n){
     if (!D.st || D.blocked || !D.by[n]) return;
-    var r = M.clickPhoto(D.st, D.sel, n);
+    var r = M.clickPhoto(D.st, D.sel, n, D.oneSlideAt());
     if (r.why) { lines('tray', why(r)); return; }
     var added = D.sel == null || r.sel !== D.sel;
     if (!D.setState(r.st, {sel: added && !CLICK_ADD_SELECTS ? null : r.sel})) lines('', '');
@@ -930,7 +999,11 @@ DESIGN_EDIT_JS = r"""
   // big, does not also put it in. The second click of a double-click cancels the first's wait. Return on a tile reached
   // with the Tab key puts the photo in at once, as it did.
   var CLICK_WAIT = 230, clickT = null;
+  // Two photos clicked quickly one after the other both go in (v42; before, the second click cancelled the first).
+  var clickN = null;
   function clickLater(n){
+    if (clickT && clickN != null && clickN !== n) { clearTimeout(clickT); clickT = null; tapPhoto(clickN); }
+    clickN = n;
     clearTimeout(clickT);
     clickT = setTimeout(function(){ clickT = null; tapPhoto(n); }, CLICK_WAIT);
   }
@@ -958,10 +1031,32 @@ DESIGN_EDIT_JS = r"""
       clearDropMarks();
       target = null;
       var text = '';
-      if (inside(stage.getBoundingClientRect(), G.cx, G.cy)) {
+      if (!endspot.disabled && inside(endspot.getBoundingClientRect(), G.cx, G.cy)) {
+        target = {kind: 'newslide', at: D.st.slides};
+        endspot.classList.add('hot'); text = WORDS.newSlideEnd;
+      } else if (inside(stage.getBoundingClientRect(), G.cx, G.cy)) {
         var p = stripPoint(G.cx, G.cy);
         target = M.dropAt(D.st, p.x, p.y);
-        if (target && target.kind === 'frame' && nodes[target.id]) { nodes[target.id].classList.add('droptarget'); text = WORDS.intoFrame; }
+        // close to the line between two slides: a new slide there
+        var kk = Math.round(p.x / W);
+        if (kk >= 1 && kk <= D.st.slides - 1 && Math.abs(p.x - kk * W) < W * 0.09 && p.y >= 0 && p.y <= H) target = {kind: 'newslide', at: kk};
+        if (target && target.kind === 'frame' && nodes[target.id]) {
+          // the frame it would go in: in front, a thick orange edge, the rest dimmed, this photo shown inside it, and the
+          // lifted photo see-through so the frame shows (v42, Nicole: "it just says put it in this frame, but what frame")
+          var fn = nodes[target.id], src = t.querySelector('img'), pv = fn.querySelector('.dropprev');
+          fn.classList.add('droptarget');
+          if (src && src.getAttribute('src')) {
+            if (!pv) { pv = document.createElement('img'); pv.className = 'dropprev'; pv.alt = ''; fn.appendChild(pv); }
+            if (pv.getAttribute('src') !== src.getAttribute('src')) pv.setAttribute('src', src.getAttribute('src'));
+          }
+          lift.classList.add('seethru');
+          var tb = M.find(D.st, target.id);
+          text = tb && tb.n != null ? WORDS.swapFrame : WORDS.intoFrame;
+        }
+        else if (target && target.kind === 'newslide') {
+          newline.style.left = target.at * W * D.scale + 'px'; newline.style.display = 'block';
+          text = WORDS.newSlideHere;
+        }
         else if (target) {
           slidemark.style.left = target.i * W * D.scale + 'px'; slidemark.style.width = W * D.scale + 'px'; slidemark.style.display = 'block';
           text = WORDS.ontoSlide(target.i + 1);
@@ -989,6 +1084,12 @@ DESIGN_EDIT_JS = r"""
       click: function(){ clickLater(n); },
       drop: function(){
         if (!target || D.blocked) { D.render(); return; }
+        if (target.kind === 'newslide') {
+          var rn = M.newSlideWith(D.st, n, target.at);
+          if (rn.why) { lines('tray', why(rn)); D.render(); return; }
+          if (D.setState(rn.st, {sel: rn.sel})) { putAt(n, rn.sel); D.revealSlide(target.at); }
+          return;
+        }
         if (target.kind === 'frame') {
           // onto a frame: that frame's photo is swapped for this one, its crop back to the middle
           if (!D.setState(function(st){ return M.swapPhoto(st, target.id, n); })) D.render();

@@ -366,6 +366,7 @@ DESIGN_TEXT_JS = r"""
   var drawn = new WeakMap();        // a box's element -> what its lines were last built from
   D.blockTypes.text = {
     widthOnly: true, minW: T.RULES.wMin,
+    cornerScale: {size: T.RULES.size},      // v42: its corners size its words; its two sides change its width
     make: function(){ var n = el('div', 'blk words'); n.appendChild(el('div', 'tx-in')); return n; },
     // live = true while the box is being dragged or resized: b is then a stand-in the drag made.
     draw: function(node, b, s, live){
@@ -443,6 +444,37 @@ DESIGN_TEXT_JS = r"""
     return p ? edit(p, name ? run(name) : undefined) : false;
   }
 
+  // The style of the text used last (v42, Nicole, Dec 16: "whatever you last used should be what gets made for the next
+  // ones... the same font, the same color, the same spacing"): + Add text starts from the text box selected or changed
+  // last in this design, else the newest text box in it, else the last one used in this browser (kept on this computer
+  // only), else the Assistant's own start. Only how it looks is copied; the new box's words and place are its own.
+  var STYLE_KEYS = ['font', 'size', 'weight', 'italic', 'upper', 'al', 'ls', 'lh', 'color', 'look', 'boxColor', 'w'];
+  var lastTextId = null, lastSaved = '';
+  function styleOf(b){ var s = {}; STYLE_KEYS.forEach(function(k){ if (b[k] != null) s[k] = b[k]; }); return s; }
+  D.on('render', function(){
+    var b = selText();
+    if (!b) return;
+    lastTextId = b.id;
+    var s = JSON.stringify(styleOf(b));
+    if (s !== lastSaved) { lastSaved = s; try { localStorage.setItem('assistant-last-text-style', s); } catch (e) {} }
+  });
+  D.on('design', function(){ lastTextId = null; });
+  function lastStyle(b){
+    var src = null, cur = lastTextId != null ? M.find(D.st, lastTextId) : null;
+    if (cur && M.isText(cur)) src = styleOf(cur);
+    if (!src) { var all = D.st.blocks.filter(M.isText); if (all.length) src = styleOf(all[all.length - 1]); }
+    if (!src) { try { src = JSON.parse(localStorage.getItem('assistant-last-text-style') || 'null'); } catch (e) { src = null; } }
+    if (!src || typeof src !== 'object') return b;
+    var slide = Math.floor((b.x + b.w / 2) / M.W), nb = M.copy(b);
+    STYLE_KEYS.forEach(function(k){ if (src[k] == null) return; var p = k === 'w' ? null : T.style(nb, k === 'boxColor' ? 'boxColor' : k, src[k]); if (k === 'w') nb.w = M.clamp(Number(src.w) || nb.w, T.RULES.wMin, M.W); else if (p) Object.keys(p).forEach(function(q){ nb[q] = p[q]; }); });
+    if (src.color && T.style(nb, 'color', src.color)) nb.color = String(src.color).toLowerCase();   // its own color, after any box color
+    if (src.look == null) delete nb.look;
+    if (src.boxColor == null) delete nb.boxColor;
+    nb.x = M.r2(slide * M.W + (M.W - nb.w) / 2);
+    nb.h = M.r2(nb.size * nb.lh);
+    return nb;
+  }
+
   // + Add text, in the row of tools for the whole carousel, before the Size slider
   var gAdd = D.tools.group('g-text', '', 'tools-main', 'g-view');
   var addBtn = D.tools.button(gAdd, TW.addText, 'add-text');
@@ -456,7 +488,7 @@ DESIGN_TEXT_JS = r"""
     if (D.st.blocks.filter(M.isText).length >= T.RULES.texts) { D.say(addLine, TW.manyTexts(T.RULES.texts)); return; }
     // on the slide of whatever is selected (they are working there), else on the first slide in sight
     var cur = D.selected();
-    var b = T.newText(M.nextId(D.st), cur ? D.slideOf(cur) : D.firstSlide(), D.st.bg, D.S.text);
+    var b = lastStyle(T.newText(M.nextId(D.st), cur ? D.slideOf(cur) : D.firstSlide(), D.st.bg, D.S.text));
     D.setState(function(st){
       var next = fit(M.merge(st, {blocks: st.blocks.concat([b])})), mine = M.find(next, b.id);
       // never exactly on top of a text box that is already there: under it (above it when there is no room)
@@ -603,7 +635,7 @@ DESIGN_TEXT_JS = r"""
   D.on('render', function(){
     fontLine();
     var b = selText();
-    // a text box changes in width only, so its handles sit on its two sides (the left one and the right one)
+    // a text box (v42): its four corners size its words, and a bar on each side changes its width
     if (selbox) selbox.classList.toggle('tx-sides', !!b);
     if (!b) { if (open) closeFonts(); return; }
     if (ta.value !== b.text) ta.value = b.text;
@@ -780,9 +812,12 @@ DESIGN_TEXT_CSS = """
 .blk.words{overflow:visible;background:transparent}
 .blk.words.blank{outline:1.5px dashed rgba(100,107,120,.7);outline-offset:-1px}
 .tx-in{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
-.selbox.tx-sides .h.tr,.selbox.tx-sides .h.bl{display:none}
-.selbox.tx-sides .h.tl{top:calc(50% - 7px);cursor:ew-resize}
-.selbox.tx-sides .h.br{bottom:auto;top:calc(50% - 7px);cursor:ew-resize}
+.selbox .h.ml,.selbox .h.mr{display:none}
+.selbox.tx-sides .h.tl,.selbox.tx-sides .h.br{cursor:nwse-resize}
+.selbox.tx-sides .h.tr,.selbox.tx-sides .h.bl{cursor:nesw-resize}
+.selbox.tx-sides .h.ml,.selbox.tx-sides .h.mr{display:block;width:8px;height:24px;border-radius:4px;top:calc(50% - 12px);cursor:ew-resize}
+.selbox.tx-sides .h.ml{left:-5px}.selbox.tx-sides .h.mr{right:-5px}
+.selbox.tx-sides .h.ml.out,.selbox.tx-sides .h.mr.out{display:none}
 .tx-ln{position:absolute;white-space:pre;pointer-events:none;font-kerning:auto}
 .tx-words{font:400 14px/1.35 var(--sans);width:220px;max-width:100%;height:26px;min-height:26px;max-height:160px;resize:vertical;white-space:pre;overflow:hidden;border:1px solid var(--line);border-radius:8px;padding:2px 8px;background:#fff;color:var(--ink)}
 .tx-num{width:60px;font:400 13.5px/1.2 var(--sans);border:1px solid var(--line);border-radius:8px;padding:3px 6px;background:#fff;color:var(--ink)}

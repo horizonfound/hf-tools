@@ -149,7 +149,7 @@ MARKUP = r"""
   <button class="nkb-x" type="button" id="nkbX"></button>
   <button class="nkb-back" type="button" id="nkbBack" hidden></button>
   <h2 id="nkbT"></h2>
-  <a class="spcard" id="nkbIdeas" href="/single-ideas" hidden><span><b id="nkbIdeasB"></b><small id="nkbIdeasS"></small></span><span class="spgo" id="nkbIdeasGo"></span></a>
+  <a class="spcard" id="nkbIdeas" href="/single-ideas#ask" hidden><span><b id="nkbIdeasB"></b><small id="nkbIdeasS"></small></span><span class="spgo" id="nkbIdeasGo"></span></a>
   <div class="spor" id="nkbOr" hidden></div>
   <p class="nkb-lede" id="nkbLede"></p>
   <div class="nkb-form" id="nkbForm">
@@ -327,7 +327,7 @@ function setMode(m){
   // round 5: "Not sure what to post?" opens Ideas for a single post; "Or make your own" above the steps
   $('nkbIdeas').hidden = !single; $('nkbOr').hidden = !single;
   $('nkbIdeasB').textContent = W.ideas_b; $('nkbIdeasS').textContent = W.ideas_s; $('nkbIdeasGo').textContent = W.ideas_go; $('nkbOr').textContent = W.ideas_or;
-  $('nkbIdeas').onclick = e => { e.preventDefault(); leaveTo('/single-ideas'); };
+  $('nkbIdeas').onclick = e => { e.preventDefault(); leaveTo('/single-ideas#ask'); };   // v42 (Nicole, Dec 15): lands with Get new ideas open
   // a new single post (her mock-up): 1 · What do you want to make?  2 · Add your photos and videos (two ways)
   const form = $('nkbForm'), filesRow = $('nkbLab').parentNode, makeRow = $('nkbMakeRow');
   if (single && makeRow.nextElementSibling !== filesRow) form.insertBefore(makeRow, filesRow);

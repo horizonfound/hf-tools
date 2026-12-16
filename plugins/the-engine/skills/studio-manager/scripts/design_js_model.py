@@ -619,11 +619,47 @@ DESIGN_MODEL_JS = r"""
     var b = {id: nextId(st), n: n, x: si * W, y: 0, w: W, h: H, ox: 0.5, oy: 0.5, zoom: 1};
     return {st: withBlocks(st, st.blocks.concat([b]), {slides: slides}), sel: b.id};
   }
-  // A click on a tray photo: it goes into the selected frame, or else is added.
-  function clickPhoto(st, sel, n){
+  // A click on a tray photo ADDS it where they are working and never replaces a photo (Nicole, Dec 16: "you should
+  // be able to click them and more should add without replacing it"; "no matter which one I'm selected on, it's adding
+  // it to slide 2"). slide = the slide (from 0) of the selected thing, else the one clicked last, else null.
+  //   - the selected frame is empty: it goes there;
+  //   - else an empty frame on that slide (by its slot, then left to right, then top to bottom);
+  //   - else a new slide right after that slide, the photo filling it (nothing known: a new slide at the end).
+  // An empty frame on another slide is left for when they are on that slide. {st, sel} or {st, why}.
+  function clickPhoto(st, sel, n, slide){
     var b = sel != null ? find(st, sel) : null;
-    if (isFrame(b)) return {st: swapPhoto(st, b.id, n), sel: b.id};
-    return addPhoto(st, n, null);
+    if (isHole(b)) return {st: swapPhoto(st, b.id, n), sel: b.id};
+    var k = slide == null ? null : clamp(Math.floor(Number(slide)), 0, st.slides - 1);
+    if (k != null) {
+      var holes = st.blocks.filter(function(x){ return isHole(x) && clamp(Math.floor((x.x + x.w / 2) / W), 0, st.slides - 1) === k; });
+      holes.sort(function(a, c){ return (a.slot || 0) - (c.slot || 0) || a.x - c.x || a.y - c.y || a.id - c.id; });
+      if (holes.length) return {st: swapPhoto(st, holes[0].id, n), sel: holes[0].id};
+    }
+    return newSlideWith(st, n, k == null ? st.slides : k + 1);
+  }
+  // A new blank slide at `at` (from 0) with photo n filling it, as one change. {st, sel} or {st, why} ('most',
+  // 'across', 'many').
+  function newSlideWith(st, n, at){
+    var r = insertSlide(st, at);
+    if (r.why) return {st: st, why: r.why};
+    var r2 = addPhoto(r.st, n, r.at);
+    return r2.why ? {st: st, why: r2.why} : r2;
+  }
+  // Pull a corner of a text box (Nicole, Dec 16: "drag the corner so the text gets bigger or smaller"): the box and
+  // its words grow or shrink together, evenly, the opposite corner staying where it is. How far the corner moved is
+  // measured along the box's own diagonal, so it grows the same whichever way the hand goes. o: {size: [least, most]
+  // letter size, minW, maxW}. -> {x, y, w, h, size, ls, gx: [], gy: []}
+  function scaleBox(b0, corner, dx, dy, o){
+    o = o || {};
+    var left = corner.indexOf('l') >= 0, top = corner.indexOf('t') >= 0;
+    var sx = left ? -dx : dx, sy = top ? -dy : dy;
+    var f = 1 + (sx * b0.w + sy * b0.h) / (b0.w * b0.w + b0.h * b0.h);
+    var sz = o.size || [8, 600], size0 = b0.size || 1;
+    f = Math.max(f, sz[0] / size0, (o.minW || 1) / b0.w);
+    f = Math.min(f, sz[1] / size0, (o.maxW || Infinity) / b0.w);
+    var w = b0.w * f, h = b0.h * f;
+    return {x: r2(left ? b0.x + b0.w - w : b0.x), y: r2(top ? b0.y + b0.h - h : b0.y), w: r2(w), h: r2(h),
+            size: r2(size0 * f), ls: r2((b0.ls || 0) * f), gx: [], gy: []};
   }
   // What a photo let go at strip point x, y lands on: the topmost frame there, else the slide. Off the strip: null.
   function dropAt(st, x, y){
@@ -701,7 +737,7 @@ DESIGN_MODEL_JS = r"""
     act: act, fitFrame: fitFrame, onSlide: onSlide, fewerSlides: fewerSlides, moreSlides: moreSlides, setBg: setBg,
     EVEN: EVEN, members: members, evenOut: evenOut, sameSize: sameSize, lineTops: lineTops, removeMany: removeMany, moveMany: moveMany,
     used: used, firstEmptySlide: firstEmptySlide, nextHole: nextHole, swapPhoto: swapPhoto, addPhoto: addPhoto,
-    clickPhoto: clickPhoto, dropAt: dropAt, pickSize: pickSize, screenCopy: screenCopy,
+    clickPhoto: clickPhoto, newSlideWith: newSlideWith, scaleBox: scaleBox, dropAt: dropAt, pickSize: pickSize, screenCopy: screenCopy,
     history: history, viewStart: viewStart, viewLow: viewLow, viewStep: viewStep
   };
 })(typeof window !== 'undefined' ? window : this);

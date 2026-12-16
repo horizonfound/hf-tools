@@ -2977,7 +2977,7 @@ FAN_MOST = 9          # hers: 9 photos pile up and fan out
 HEAD_PHOTOS = 4       # v41 (Nicole, Dec 14, her pick "Fanned photos"): beside the post kit's name, so you know the shoot
 HEAD_CSS = """
 header.head{position:relative}
-.kcol{position:absolute;right:0;top:50%;transform:translateY(-50%);width:300px;height:190px;pointer-events:none}
+.kcol{position:absolute;right:0;top:22px;width:300px;height:190px;pointer-events:none}
 .kcol img{position:absolute;width:118px;height:148px;object-fit:cover;border:5px solid #fff;box-shadow:0 14px 30px -16px rgba(31,36,48,.55);background:#eee}
 .kcol img:nth-child(1){left:0;top:26px;transform:rotate(-7deg)}
 .kcol img:nth-child(2){left:62px;top:4px;transform:rotate(3deg);z-index:2}
@@ -2986,7 +2986,8 @@ header.head{position:relative}
 @media (prefers-reduced-motion: no-preference){.kcol img{opacity:0;animation:kcolin .45s ease-out forwards}
  .kcol img:nth-child(2){animation-delay:.08s}.kcol img:nth-child(3){animation-delay:.16s}.kcol img:nth-child(4){animation-delay:.24s}}
 @keyframes kcolin{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
-@media (min-width:821px){header.head:has(.kcol) .lede{max-width:calc(100% - 320px)}}
+@media (min-width:821px){header.head:has(.kcol) .lede,header.head:has(.kcol) h1{max-width:calc(100% - 320px)}}
+/* (Nicole, Dec 15: the fan sat over the buttons) it stays up in the blank space beside the name, above the buttons */
 @media (max-width:820px){.kcol{position:relative;transform:none;margin:6px 0 10px}}
 /* ours (v41 fix): beside the fan, the name, the buttons and the lines under them keep clear of it (the fourth button sat
    under the prints in a window 821 to about 1180 px wide); and in a narrow window the fan sits where it is put, under the

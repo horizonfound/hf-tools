@@ -474,6 +474,10 @@ DESIGN_DESIGNS_JS = r"""
   var addBtn = null;
   if (!STORY) { addBtn = D.tools.button(gNew, DW.addSlides, 'add-slides'); addBtn.title = DW.addTitle; D.label(addBtn, DW.addSlides); }
   var newBtn = D.tools.button(gNew, DW.newDesign, 'new-design'); newBtn.title = DW.newTitle; D.label(newBtn, DW.newDesign);
+  // v42 (Nicole, Dec 16: "there should also be like the ability to add a page... a blank page"): + Blank slide / story
+  var blankBtn = D.tools.button(gNew, D.WORDS.blankSlide, 'blank-slide'); blankBtn.title = D.WORDS.blankTitle; D.label(blankBtn, D.WORDS.blankSlide);
+  blankBtn.addEventListener('click', function(){ if (D.addBlankAtEnd) D.addBlankAtEnd(); });
+  D.on('render', function(){ blankBtn.disabled = !!D.blocked; });
   var tplBtn = D.tools.button(gNew, DW.saveTpl, 'save-template');
   // Fill empty frames and its line: in the first line of the bar for the selected thing, shown only while there is
   // an empty frame to fill, so it takes no room (and moves nothing) when there is none

@@ -3273,6 +3273,10 @@ class Handler(SimpleHTTPRequestHandler):
             # round 33: the get-to-know-you answers; about_you.py checks each the way arrange.py does
             import about_you
             return about_you.handle_post(self, path, urlsplit(self.path).query)
+        if path == "/first-time":
+            # v42 (Nicole, Dec 15): a page's first-time how-to was seen, or Got it; first_time.py checks it the same way
+            import first_time
+            return first_time.handle_post(self, path, urlsplit(self.path).query)
         if path in ("/box-open", "/box-choose", "/box-drop-start", "/box-drop", "/box-make", "/single-rename", "/single-open", "/single-archive", "/box-library"):   # v36 L; round 35: /single-archive
             # + New post kit and Single posts (Nicole's v35). new_kit_box.py checks each the way arrange.py does
             import new_kit_box

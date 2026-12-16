@@ -197,6 +197,23 @@ label.hint{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-s
 .blk .bd{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none}
 .blk.adj{cursor:grab}
 .blk.droptarget{outline:3px solid var(--accent);outline-offset:-3px}
+/* v42 (Nicole, Dec 16): the frame a photo is dragged over comes to the front with a thick edge, everything else on the
+   strip dims, the photo shows inside it, and the lifted photo goes see-through so the frame can be seen */
+.blk.droptarget{z-index:8000!important;outline:4px solid var(--accent);outline-offset:-4px;box-shadow:0 0 0 3000px rgba(22,22,26,.45)}
+.blk .dropprev{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:.92;pointer-events:none;z-index:2}
+.d-lift.seethru .pic{opacity:.25}
+/* a new slide between two: an orange line with a + near its top */
+.newline{position:absolute;top:0;bottom:0;width:6px;margin-left:-3px;background:var(--accent);border-radius:3px;pointer-events:none;display:none;z-index:9600;box-shadow:0 0 0 4px rgba(212,100,63,.25)}
+.newline::after{content:'+';position:absolute;top:22px;left:50%;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font:700 20px/26px var(--sans);text-align:center}
+/* the slide-sized spot after the last slide: a blank slide when clicked, a new slide when a photo is dropped on it */
+.endspot{position:absolute;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:2px dashed #C9C2B6;border-radius:4px;background:rgba(255,255,255,.5);color:var(--soft);font:700 13px/1.2 var(--sans);text-align:center;cursor:pointer;box-sizing:border-box;padding:8px}
+.endspot i{font-style:normal;font-size:28px;line-height:1;color:var(--accent)}
+.endspot:hover,.endspot:focus-visible{border-color:var(--accent);color:var(--ink)}
+.endspot.hot{border:3px solid var(--accent);background:rgba(212,100,63,.14);color:var(--ink)}
+.endspot[disabled]{opacity:.5;cursor:default}
+/* Copied / Pasted (v42) */
+.d-toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#16161A;color:#fff;font:600 13px/1 var(--sans);padding:10px 14px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99999}
+.d-toast.on{opacity:1}
 .blk.other{background:transparent;outline:1.5px dashed rgba(100,107,120,.7);outline-offset:-1px;color:var(--ink);white-space:pre-wrap;text-align:center;line-height:1.15}
 .selbox{position:absolute;display:none;pointer-events:none}
 .selbox.on{display:block}
@@ -292,8 +309,9 @@ SWATCHES = (("White", "#ffffff"), ("Cream", "#f4efe6"), ("Sand", "#e9e1d6"), ("B
 
 LEDE = ("Each box is one Instagram slide. A photo can stretch across slides, so they join up when people swipe. "
         "One slide on its own is a single post.")     # her last sentence (v19, pages/carousel-designer.html)
-TRAY_HINT = ("Drag a photo onto a slide to add it, or onto a frame to put it there. "
-             "Click one to put it in the selected frame, or in the next empty spot. Click it again to take it out.")  # v39: hers
+TRAY_HINT = ("Click a photo to add it: it goes in an empty spot on the slide you're on, or on a new slide right after it. "
+             "Drag it onto a photo to swap them, or onto + Blank slide or the line between two slides for a new slide. "
+             "Click it again to take it out.")  # v42 (her approved mock-up, Dec 16); v39's was hers
 # The key that turns snapping off for a moment is Option on a Mac and Alt on a PC. A Mac's line is word for word
 # what it was; a PC's names only its own key (unproven on a real PC: read from the browser's altKey, which is Alt there).
 SNAP_TITLE = ("Photos line up with the slides and with each other as you drag. "

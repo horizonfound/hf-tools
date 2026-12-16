@@ -1701,9 +1701,17 @@ async function send(body){
 function render(order){
   // order: ids to show while a moved shoot waits for its new due date (nothing is saved until a date is picked)
   const w = order ? order.map(id => Q.waiting.find(s => s.id == id)) : Q.waiting, list = $('#list'), first = Q.waiting[0];
-  $('#count').innerHTML = w.length ? `${w.length} shoot${w.length==1?'':'s'} to edit` : 'All caught up';
+  // v42 (Nicole, Dec 15): the first time (nothing ever in the queue, delivered or archived), "Your editing queue" and
+  // its how-to in place of "All caught up", the long paragraph and "Nothing waiting"; it goes once a shoot is added
+  // v42 round 2: also shown the first time the page is opened even with shoots in it, until Got it or a later visit
+  // (first_time.py: seen and done are remembered, so it never comes back)
+  const fresh = !Q.waiting.length && !(Q.delivered || []).length && !(Q.stored || []).length;
+  const ft = document.getElementById('ft');
+  const showing = order ? !!(ft && !ft.hidden) : (window.FTSYNC ? window.FTSYNC(ft, fresh) : false);
+  document.querySelectorAll('.head .talk').forEach(t => t.hidden = showing);
+  $('#count').innerHTML = w.length ? `${w.length} shoot${w.length==1?'':'s'} to edit` : (fresh && showing ? 'Your editing queue' : 'All caught up');
   $('#next').innerHTML = first ? `Next up: <em>${esc(first.name)}</em>, ${esc(dueWords(first.due))}.` : '';
-  list.innerHTML = w.length ? '' : '<li class="empty"><b>Nothing waiting.</b><span>Shoots land here when you add them after a backup.</span></li>';
+  list.innerHTML = w.length || (fresh && showing) ? '' : '<li class="empty"><b>Nothing waiting.</b><span>Shoots land here when you add them after a backup.</span></li>';
   w.forEach((s, i) => {
     const li = document.createElement('li');
     li.className = 'card'; li.dataset.id = s.id; li.draggable = true;
@@ -2021,17 +2029,27 @@ def home_link():
     return ""
 
 
+# v42 (Nicole, Dec 15, her approved mock-up): the first-time how-to (first_time.py's look), her words
+FIRST_LEAD = "Your editing queue keeps every shoot you need to edit in one place, so you always know what’s due next and nothing gets forgotten."
+FIRST_STEPS = [("Add your shoots.", "Press + Add a shoot below and type the client’s name. Shoots you back up with your Assistant show up below too, so you can easily add them to your queue."),
+               ("Give each one a due date.", "The one due soonest is always at the top, and I’ll remind you when a due date is coming up."),
+               ("Check it off when the gallery is delivered.", "It moves to Delivered, and you can make posts from it whenever you’re ready.")]
+FIRST_NOTE = "These steps go away once you add your first shoot."
+
+
 def page_html(q):
+    import first_time
     # Dustin's editing queue look (version 10, Nov 23) is back (Nicole, Dec 1, her v36 section 15); her v35 to-do list is page_html_v35
     data = json.dumps(state(q)).replace("</", "<\\/")
     words = json.dumps(page_words(), ensure_ascii=False).replace("</", "<\\/")
     when = today().strftime("%A, %B ") + str(today().day)
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(brand.title('Your shoots'))}</title><style>{look.head_css()}{V10_CSS}</style></head><body>"
+            f"<title>{html.escape(brand.title('Your shoots'))}</title><style>{look.head_css()}{V10_CSS}{first_time.CSS}.head .talk[hidden]{{display:none}}</style></head><body>"
             f"<div class='wrap'><div class='bar'>{home_link()}{brand.bar()}"
             f"<span class='when'>{html.escape(when)}</span></div>"
             "<header class='head'><span class='eyebrow'>Editing queue</span><h1 id='count'></h1><p class='lede' id='next'></p>"
             "<span class='talk'>This is your editing queue: the client shoots you need to edit and deliver. The soonest due date is always on top, and shoots with no due date keep the order you put them in. Press Set a due date on any shoot, or drag one up or down. When a gallery is delivered, press the check mark. Not a client shoot? Take it out of your queue and it goes back to your uploaded shoots below.</span>"
+            + first_time.block(FIRST_LEAD, FIRST_STEPS, FIRST_NOTE, page="queue") +
             "<div class='addrow'><button class='addbtn' id='addbtn' type='button'><span class='plus'>+</span> Add a shoot</button>"
             "<form class='addform' id='addform' hidden><input type='text' id='addname' placeholder='Client or shoot name' maxlength='80' autocomplete='off'>"
             "<input type='date' id='adddue' title='Due date (optional)'><button type='submit' class='go'>Add to the queue</button><button type='button' class='cancel' id='addcancel'>Cancel</button>"
@@ -2052,6 +2070,9 @@ def page_html(q):
             "<div class='toast' id='toast'></div>"
             f"<script type='application/json' id='data'>{data}</script>"
             f"<script type='application/json' id='words'>{words}</script>"
+            "<script>window.FT_POST = (page, what) => fetch('/queue', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'first_time', page, what})}).catch(() => {});"
+            "window.FT_AFTER = () => { if (typeof render === 'function') render(); };</script>"
+            + first_time.script_tag() +
             f"<script>{V10_SCRIPT}</script></body></html>")
 
 
@@ -2186,6 +2207,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if s.get("status") != "finished":
                     return self.answer(state(q), HTTPStatus.CONFLICT)
                 return self.answer(dict(state(q), posts=posts_for_page(sid)))
+            if body.get("action") == "first_time":
+                # v42 round 2: the first-time how-to was seen, or Got it (first_time.py keeps it, not the queue)
+                import first_time
+                if set(body) - {"action", "page", "what"} or not first_time.mark(body.get("page"), body.get("what")):
+                    raise ValueError("not a how-to we know")
+                return self.answer({"ok": True})
             with _QUEUE_LOCK:               # two presses at once: the second reads the queue the first saved
                 q = load()
                 alike = None

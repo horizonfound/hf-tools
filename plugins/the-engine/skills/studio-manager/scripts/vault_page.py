@@ -370,6 +370,22 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": True, "url": "/library", "made": made})   # v36 section 13: My vault is Your library now (library_page)
 
         v = vault.find()
+        if v is None and path == "/vault-add":
+            # v42 (Nicole, Dec 15): Open my library is off Your post kits, so + Add to my library makes the library
+            # (and a brand-new Assistant's folder) itself, the way /vault-open did, before it asks for the folder
+            try:
+                import posts
+                if posts.home() is None:
+                    import new_shoot
+                    try:
+                        new_shoot.ensure_home()
+                    except new_shoot.Trouble as t:
+                        return _send(handler, {"ok": False, "words": str(t)})
+                v, made = vault.ensure()
+                if made:
+                    _log(f"made the vault ({v.name}) for + Add to my library")
+            except vault.Trouble as t:
+                return _send(handler, {"ok": False, "words": str(t)})
         if v is None:
             return _send(handler, {"ok": False, "words": OUR_WORDS["no_vault"]})
 

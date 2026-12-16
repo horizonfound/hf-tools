@@ -374,7 +374,10 @@ def design_strip(kit, kind, state, scale=None, missed=None):
     bgc = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5)) if isinstance(bg, str) and len(bg) == 7 and bg.startswith("#") else (255, 255, 255)
     strip = sheet.Canvas(n_sl * sw, sh, bg=bgc)
     paths = {n: (p, r) for n, p, r in _rows(kit)}
-    tmp = closer_dir(kit) / ".proof.bmp"
+    # (Nicole, Dec 15: Naya's carousels lost their first photo) the page draws several ideas' cards at once, each in
+    # its own thread: one shared scratch file let them overwrite and delete each other's photo, so each gets its own
+    import threading
+    tmp = closer_dir(kit) / f".proof-{os.getpid()}-{threading.get_ident()}.bmp"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     try:
         for b in state["blocks"]:
