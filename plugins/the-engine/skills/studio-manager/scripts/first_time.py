@@ -92,16 +92,27 @@ def mark(page, what):
         return False
     import arrange
     import ideas
-    HOME.mkdir(parents=True, exist_ok=True)
-    with arrange.locked(HOME / "first-time.lock"):
-        d = read_all()
-        entry = d.get(page) if isinstance(d.get(page), dict) else {}
-        d[page] = entry
-        if not entry.get(what):
-            entry[what] = datetime.now().isoformat(timespec="seconds")
-            if what == "done" and not entry.get("seen"):
-                entry["seen"] = entry["done"]
-            ideas._write(_path(), d)
+    # ours (v42 pc): on a PC the virus checker or another page server can hold first-time.json open while it is
+    # saved, and Windows then refuses the save (os.replace: PermissionError, WinError 5 or 32) even after
+    # this_computer.replace has waited its few seconds; another writer can keep the lock too long (arrange.Busy).
+    # Both are "busy just now", like a record that can't be read: CantRead, nothing lost (os.replace either puts
+    # the whole new record in place or leaves the one there as it was; ideas._write clears its own scratch copy),
+    # and the page keeps the how-to hidden for that visit.
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        with arrange.locked(HOME / "first-time.lock"):
+            d = read_all()
+            entry = d.get(page) if isinstance(d.get(page), dict) else {}
+            d[page] = entry
+            if not entry.get(what):
+                entry[what] = datetime.now().isoformat(timespec="seconds")
+                if what == "done" and not entry.get("seen"):
+                    entry["seen"] = entry["done"]
+                ideas._write(_path(), d)
+    except CantRead:
+        raise
+    except (PermissionError, arrange.Busy) as e:                     # ours (v42 pc)
+        raise CantRead("first-time.json can't be saved just now (%s)" % e.__class__.__name__)
     return True
 
 
@@ -121,8 +132,11 @@ def handle_post(handler, path, query):
             body = json.loads(handler.rfile.read(n).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return about_you._send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-        if not isinstance(body, dict) or set(body) - {"page", "what"} or not mark(body.get("page"), body.get("what")):
-            return about_you._send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        try:
+            if not isinstance(body, dict) or set(body) - {"page", "what"} or not mark(body.get("page"), body.get("what")):
+                return about_you._send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+        except CantRead:   # ours (v42 pc): the record is busy just now: a quiet answer, the how-to stays hidden this visit
+            return about_you._send(handler, {"ok": False, "busy": True}, 503)
         return about_you._send(handler, {"ok": True})
     except (Exception, SystemExit):  # noqa: BLE001  (not noted this time: the how-to just shows once more)
         return about_you._send(handler, {"ok": False}, 500)

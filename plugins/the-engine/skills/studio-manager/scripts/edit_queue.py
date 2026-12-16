@@ -2211,9 +2211,12 @@ class Handler(SimpleHTTPRequestHandler):
             if body.get("action") == "first_time":
                 # v42 round 2: the first-time how-to was seen, or Got it (first_time.py keeps it, not the queue)
                 import first_time
-                if (set(body) - {"action", "page", "what"} or body.get("page") != "queue"   # ours (v42): this page's how-to only
-                        or not first_time.mark(body.get("page"), body.get("what"))):
-                    raise ValueError("not a how-to we know")
+                try:
+                    if (set(body) - {"action", "page", "what"} or body.get("page") != "queue"   # ours (v42): this page's how-to only
+                            or not first_time.mark(body.get("page"), body.get("what"))):
+                        raise ValueError("not a how-to we know")
+                except first_time.CantRead:   # ours (v42 pc): first-time.json busy just now: a quiet answer, not the queue's "couldn't be saved"
+                    return self.answer({"ok": False, "busy": True}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return self.answer({"ok": True})
             with _QUEUE_LOCK:               # two presses at once: the second reads the queue the first saved
                 q = load()

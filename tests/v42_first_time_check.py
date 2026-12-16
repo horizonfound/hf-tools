@@ -67,8 +67,39 @@ def tree(folder):
     out = []
     for d, ds, fs in os.walk(folder):
         for x in ds + fs:
-            out.append(os.path.relpath(os.path.join(d, x), folder))
+            out.append(Path(os.path.relpath(os.path.join(d, x), folder)).as_posix())   # the same spelling on a Mac and a PC
     return sorted(out)
+
+
+import contextlib
+
+
+@contextlib.contextmanager
+def held(f):
+    """first-time.json held so another program can't read it or save over it just now. A Mac: no one may read it
+    (chmod 0). A PC: chmod only makes a file read-only there (reading still works), so the file is held open with a
+    byte-range lock, as a virus checker or another page server holds it: reading it fails (lock violation) and so
+    does saving over it (os.replace, WinError 5 or 32)."""
+    if os.name == "nt":
+        import msvcrt
+        size = max(1, f.stat().st_size)
+        fh = open(f, "rb+")
+        try:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, size)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, size)
+        finally:
+            fh.close()
+    else:
+        os.chmod(f, 0)
+        try:
+            yield
+        finally:
+            os.chmod(f, stat.S_IRUSR | stat.S_IWUSR)
 
 
 class World:
@@ -223,10 +254,9 @@ def check_damaged(w):
     case("a page name this version doesn't know is kept when the record is written", code == 0 and d2.get("someday") and d2.get("ideas"), d2)
     # held: a record that is there and can't be read is never written over
     keep = f.read_bytes()
-    os.chmod(f, 0)
-    try:
+    with held(f):
         code, out = w.py(r"""
-import json, first_time as F
+import json, first_time as F, this_computer
 F.READ_GAP = 0.01
 try:
     F.mark('library', 'seen'); r = 'wrote'
@@ -234,13 +264,37 @@ except F.CantRead:
     r = 'refused'
 print(json.dumps({'mark': r, 'block': F.block('lead', [('a', 'b')], 'note', page='grid')}))
 """)
-    finally:
-        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR)
     r = json.loads(out.splitlines()[-1]) if code == 0 else {}
     case("a record that can't be read: mark refuses (CantRead) and the file is byte for byte as it was",
          r.get("mark") == "refused" and f.read_bytes() == keep, (code, out[-300:]))
     case("... and the page draws the how-to hidden for that visit (data-done='1'), never shown again by mistake",
          "data-done='1'" in r.get("block", ""), r.get("block", "")[:200])
+    # ours (v42 pc): a record that reads fine but can't be SAVED over just now (a PC: the virus checker or another page
+    # server has it open, so os.replace says WinError 5 even after this_computer.replace has waited) is busy too:
+    # CantRead, the file as it was, no scratch copy left behind. Played here on either computer by Windows' refusal.
+    keep = f.read_bytes()
+    code, out = w.py(r"""
+import errno, json, os, first_time as F, this_computer
+real = os.replace
+def refuse(src, dst):
+    if str(dst).endswith('first-time.json'):
+        raise PermissionError(errno.EACCES, 'Access is denied (played)', str(dst))
+    return real(src, dst)
+os.replace = refuse
+# (a Mac passes the refusal on at once; a PC's this_computer.replace waits its few seconds first)
+try:
+    F.mark('library', 'seen'); r = 'wrote'
+except F.CantRead:
+    r = 'refused'
+except PermissionError:
+    r = 'crashed'
+print(json.dumps({'mark': r}))
+""")
+    r = json.loads(out.splitlines()[-1]) if code == 0 and out else {}
+    left = [x.name for x in w.studio.iterdir() if x.name.startswith("first-time.json.") and x.name.endswith(".tmp")]
+    case("OURS (v42 pc): a record that can't be saved over (a PC's WinError 5): mark refuses (CantRead), the file is byte "
+         "for byte as it was, and no scratch copy is left", r.get("mark") == "refused" and f.read_bytes() == keep and not left,
+         (code, out[-300:], left))
 
 
 # ---------- 2. the routes ----------
@@ -260,6 +314,36 @@ def check_routes(w):
     case("the editing queue's server notes its own how-to", code == 200 and (j or {}).get("ok") and (w.ft().get("queue") or {}).get("seen"), (code, j))
     code, j, _ = w.http("POST", "/queue", {"action": "first_time", "page": "calendar", "what": "done"}, port=w.qport)
     case("OURS: ... and refuses any other page's (the calendar's here)", code == 400 and not (w.ft().get("calendar") or {}).get("done"), (code, j))
+
+
+def check_busy_routes(w):
+    group("OURS (v42 pc): both routes answer quietly when first-time.json is busy, and change nothing")
+    f = w.studio / "first-time.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d.pop("queue", None)              # this test's own scratch record: the queue's how-to not noted yet, so a save is due
+    d.pop("grid", None)
+    f.write_text(json.dumps(d), encoding="utf-8")
+    keep = f.read_bytes()
+    with held(f):                     # can't be read (a Mac) / held open (a PC)
+        code, j, _ = w.http("POST", "/first-time", {"page": "grid", "what": "done"})
+        case("held: POST /first-time answers busy (503, ok false, busy), not an error", code == 503 and (j or {}).get("busy") is True
+             and (j or {}).get("ok") is False, (code, j))
+        code, j, _ = w.http("POST", "/queue", {"action": "first_time", "page": "queue", "what": "done"}, port=w.qport)
+        case("held: the editing queue's server answers busy too (not 'the editing queue couldn't be saved')", code == 503
+             and (j or {}).get("busy") is True, (code, j))
+    case("... and the record is byte for byte as it was", f.read_bytes() == keep)
+    if os.name == "nt":
+        skip("a folder that can't be written: chmod on a folder does nothing on a PC (the held file above covers it)")
+        return
+    os.chmod(w.studio, stat.S_IRUSR | stat.S_IXUSR)      # readable, nothing can be saved in it: the PC's refused save
+    try:
+        code, j, _ = w.http("POST", "/first-time", {"page": "grid", "what": "done"})
+        case("can't be saved: POST /first-time answers busy (503), not a 500", code == 503 and (j or {}).get("busy") is True, (code, j))
+        code, j, _ = w.http("POST", "/queue", {"action": "first_time", "page": "queue", "what": "done"}, port=w.qport)
+        case("can't be saved: the editing queue's server answers busy too", code == 503 and (j or {}).get("busy") is True, (code, j))
+    finally:
+        os.chmod(w.studio, stat.S_IRWXU)
+    case("... and the record is byte for byte as it was", f.read_bytes() == keep)
 
 
 # ---------- 3. Your library: + Add to my library, and the drive away ----------
@@ -412,6 +496,7 @@ def main():
         w.setup_home()
         w.start()
         check_routes(w)
+        check_busy_routes(w)
         check_library(w)
         if a.chrome and chrome_drive.find_chrome():
             with chrome_drive.Chrome(work=str(work), size=(1280, 1000)) as c:
