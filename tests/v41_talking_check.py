@@ -826,6 +826,22 @@ window.__wide = function(){ return [document.documentElement.scrollWidth, window
 """
 
 
+def still_then_click(c, sel, seconds=15):
+    """ours (v22 ci2): press `sel` once the page has stopped scrolling (still for half a second). The page glides by
+    itself after some presses; a press aimed mid-glide lands on whatever slid under it. AIM_DELAY_FOR_TESTS (seconds)
+    puts a slow computer's gap between aiming and pressing, to show the wait is what keeps the press on target."""
+    end = time.time() + seconds
+    y, still = c.js("window.scrollY"), time.time()
+    while time.time() - still < 0.5 and time.time() < end:
+        time.sleep(0.05)
+        now = c.js("window.scrollY")
+        if now != y:
+            y, still = now, time.time()
+    x, yy = c.point(sel)
+    time.sleep(float(os.environ.get("AIM_DELAY_FOR_TESTS") or 0))
+    c.click((x, yy))
+
+
 def page_part(port):
     print("\nthe real page, in a hidden Chrome")
     import chrome_drive
@@ -973,7 +989,10 @@ def page_part(port):
             r1 = rec()
             check("...and nothing of their edit was touched by the press: the cuts and photos in the record are what they were",
                   r1.get("cut") == before.get("cut") and r1.get("shots") == before.get("shots") and r1["full_edit"]["state"] == "asked")
-            c.click("#whoAsst")
+            # ours (v22 ci2): Edit my video glides the page to the card by itself (its own smooth scroll). On GitHub's slow
+            # Mac the press below was aimed while that glide was still going and landed on the script under it, so
+            # Cuts and visuals was never pressed. A person presses what they see: wait for the page to stop first.
+            still_then_click(c, "#whoAsst")
             c.wait_for("document.getElementById('editLine').textContent === %s" % json.dumps("Edit my talking reel for %s" % short), 10, tell="document.getElementById('editLine').textContent")
             note = "open on <b>my</b> favorite & \"best\" photo"
             c.set_value("#visNote", note)

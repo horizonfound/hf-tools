@@ -150,6 +150,42 @@ def py(code, *args, env=None):
     return t.run_python(["-c", f"import sys; sys.path.insert(0, {str(t.SCRIPTS)!r})\n" + code, *map(str, args)], env=env)
 
 
+def follow_job_done(b, limit=60):
+    """Wait until no second-copy job holds this computer's one lock (the follow the report's server started by itself
+    runs detached, and goes on writing the mirror's own record on the second drive after the report's page is
+    rewritten). On a PC a folder with a file open inside it cannot be renamed, so the test's pretend unplugging
+    waits for that job first. True once the lock was free."""  # ours (v22 ci2)
+    code, out = py("import time, second_copy, this_computer\n"
+                   "end = time.time() + float(sys.argv[1])\n"
+                   "while time.time() < end:\n"
+                   "    h = second_copy._held_lock()\n"
+                   "    if h is not None:\n"
+                   "        lock, got = h\n"
+                   "        if got:\n"
+                   "            this_computer.unlock(lock)\n"
+                   "        lock.close()\n"
+                   "        print('FREE')\n"
+                   "        break\n"
+                   "else:\n"
+                   "    print('HELD')", limit, env=b["env"])
+    return out.strip().endswith("FREE")
+
+
+def unplug(b, to, away):
+    """The pretend drive taken out: once no job of ours is still at work on it, and (a PC letting go of a closed
+    handle a moment late) a few tries more."""  # ours (v22 ci2)
+    check("no second-copy job is still at work on the drive before it is taken out", follow_job_done(b))
+    end = time.time() + 15
+    while True:
+        try:
+            os.rename(to, away)
+            return
+        except PermissionError:
+            if time.time() > end:
+                raise
+            time.sleep(0.25)
+
+
 def status_of(b):
     code, out = py("import json, second_copy; print(json.dumps(second_copy.status(sys.argv[1])))", b["records"], env=b["env"])
     try:
@@ -903,7 +939,7 @@ def waits_for_the_drive(b, to, before):
           and any("Lopez family" in k for k in got), str(sorted(set(got) ^ set(want))))
 
     print("follow --all, as a backup runs it: every copy that was waiting for its drive")
-    os.rename(to, away)
+    unplug(b, to, away)     # ours (v22 ci2): the follow the report's server started may still be writing on the drive
     rename(b, "s2", "Waiting again")
     os.rename(away, to)
     code, out = t.run("second_copy.py", "follow", "--all", env=b["env"])

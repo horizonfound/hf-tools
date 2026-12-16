@@ -1114,11 +1114,15 @@ function ppLabel(){ $('pp').textContent = P.paused ? WORDS.play : WORDS.pause; }
 $('next').onclick = () => go(1); $('prev').onclick = () => go(-1);
 $('again').onclick = () => { P.i = 0; P.t = 0; P.paused = false; ppLabel(); };
 $('pp').onclick = () => { P.paused = !P.paused; ppLabel(); };
-let downAt = 0;
+// ours (v22 ci2): a press is judged by when the finger went down and came up (the events' own times), not by when
+// the page got round to them. On a slow computer a heavy story frame drawn between the two made a quick tap
+// read as a hold, and the tap did nothing (GitHub's Mac, Dec 15).
+let down = false, downAt = 0;
+const when = e => (e && e.timeStamp) || performance.now();
 ['tapL', 'tapR'].forEach(id => {
-  $(id).addEventListener('pointerdown', () => { downAt = Date.now(); setTimeout(() => { if (downAt) P.hold = true; }, 220); });
-  $(id).addEventListener('pointerup', () => { const quick = Date.now() - downAt < 220; downAt = 0; P.hold = false; if (quick) go(id === 'tapR' ? 1 : -1); });
-  $(id).addEventListener('pointerleave', () => { downAt = 0; P.hold = false; });
+  $(id).addEventListener('pointerdown', e => { down = true; downAt = when(e); setTimeout(() => { if (down) P.hold = true; }, 220); });
+  $(id).addEventListener('pointerup', e => { const quick = down && when(e) - downAt < 220; down = false; P.hold = false; if (quick) go(id === 'tapR' ? 1 : -1); });
+  $(id).addEventListener('pointerleave', () => { down = false; P.hold = false; });
 });
 document.addEventListener('keydown', e => { if (e.target && e.target.tagName === 'BUTTON' && e.key === ' ') return; if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === ' ') { e.preventDefault(); $('pp').click(); } });
 

@@ -8077,6 +8077,7 @@ CORE_JS = r"""
     clearTimeout(timer); clearTimeout(retryT); retryT = null;
     if (saving || blocked || !dirty || !S) return;
     saving = true; dirty = false;
+    var sent = performance.now();                    // ours (v22 ci2): a "newer" answer's state is at least this fresh
     fetch('/reel-save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body()})
       .then(function(r){
         if (r.status >= 500) throw new Error('no answer');
@@ -8094,6 +8095,7 @@ CORE_JS = r"""
         if (res.code === 409 && j.why === 'photos') { photosChanged(); return; }
         if (res.code === 409 && j.why === 'newer' && j.state && j.state.ok) {
           dirty = false;
+          R.stateAsked = sent;
           adopt(j.state, false);
           notice(W.newer);
           return;
@@ -8120,9 +8122,10 @@ CORE_JS = r"""
   }
   function follow(){
     if (document.hidden || !idle()) return;
-    var asked = rev;
+    var asked = rev, sent = performance.now();       // ours (v22 ci2): when it was asked, for R.stateAsked
     getState().then(function(st){
       if (!st || !st.ok || !idle() || rev !== asked) return;
+      R.stateAsked = sent;
       if (st.stamp !== stamp) {
         if (!onlyGrew(st)) { photosChanged(); return; }
         var k = st.photos.length - S.photos.length;
@@ -8136,8 +8139,10 @@ CORE_JS = r"""
     }).catch(function(){});
   }
   function start(){
+    var sent = performance.now();                    // ours (v22 ci2)
     getState().then(function(st){
       if (!st || !st.ok) throw new Error('not ready');
+      R.stateAsked = sent;
       notice('');
       adopt(st, true);
       if (!followT) followT = setInterval(follow, DATA.followEvery);
@@ -9118,9 +9123,17 @@ FOOTAGE_JS = r"""
     var keep = {}; moments.forEach(function(m){ keep[m.id] = m.keep; });
     return (list || []).map(function(m){ var c = {}; for (var k in m) c[k] = m[k]; if (keep[m.id] !== undefined) c.keep = keep[m.id]; return c; });
   }
-  function takeMoments(list){ moments = merge(list); renderMoments(); summary(); R.save(); }
+  // ours (v22 ci2): when this page last took the clips from the Assistant's answer to its own change (add, x, Undo,
+  // a trim). A look at the footage or the state asked BEFORE that (the 4 s looks) was read before the change and
+  // would put an x'd clip back on the page (its tile then said ✓ Added and a press on it added nothing), or hide one
+  // just added: such an answer leaves the clips as they are; the next look brings anything newer.
+  var changedAt = -1;
+  function mine(){ changedAt = performance.now(); }
+  function stale(asked){ return typeof asked === 'number' && asked < changedAt; }
+  function takeMoments(list){ mine(); moments = merge(list); renderMoments(); summary(); R.save(); }
   function sig(list){ return JSON.stringify((list || []).map(function(m){ return [m.id, m.key, m.start, m.end, m.label, m.photo, m.named]; })); }
-  function fromServer(list){        // the moments as the Assistant has them now (Claude's look, a name from the chat, or another window)
+  function fromServer(list, asked){        // the moments as the Assistant has them now (Claude's look, a name from the chat, or another window)
+    if (stale(asked)) return;
     if (!Array.isArray(list) || sig(list) === sig(moments)) return;
     moments = merge(list); renderMoments(); summary();
   }
@@ -9411,7 +9424,7 @@ FOOTAGE_JS = r"""
     R.post('/reel-moment', {kit: R.kit, do: 'add', video: ED.v.key, start: a, seconds: tenth(end - a)}).then(function(res){
       var r = res.j || {};
       if (!r.ok) { $('edSay').textContent = r.words || W.didnt_work; $('edAdd').disabled = false; return; }
-      moments = merge(r.moments);
+      mine(); moments = merge(r.moments);
       var added = moments.filter(function(m){ return !before[m.id]; })[0];
       if (added && style !== 'reveal') {
         var ids = chosen(), max = (STYLE_PICK[style] || STYLE_PICK.first).max;
@@ -9435,13 +9448,14 @@ FOOTAGE_JS = r"""
   var waiting = [];
   function loadFootage(){
     if (footage !== true) return;
+    var asked = performance.now();                   // ours (v22 ci2)
     fetch('/reel-footage?' + R.q, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(f){
       if (!f || !f.ok) { waiting = []; return; }
       vids = f.videos || [];
       var s = JSON.stringify(vids.map(function(v){ return [v.key, v.name, v.preview, (v.strip || []).length, v.words]; }));
       if (s !== vsig) { vsig = s; renderVideos(); }
       R.setClaudeBts(f.claude_bts || []);
-      fromServer(f.moments);
+      fromServer(f.moments, asked);
       var w = waiting; waiting = []; w.forEach(function(fn){ fn(); });
     }).catch(function(){ waiting = []; });
   }
@@ -9481,12 +9495,12 @@ FOOTAGE_JS = r"""
       ask = typeof sv.ask === 'string' ? sv.ask : ''; feel = typeof sv.feel === 'string' ? sv.feel : '';
       if (first || document.activeElement !== $('askIn')) $('askIn').value = ask;
       if (first || document.activeElement !== $('feelOwn')) feelOwnOpen = false;
-      moments = merge(st.moments);
+      if (first || !stale(R.stateAsked)) moments = merge(st.moments);      // ours (v22 ci2)
       showFeel(); pasteLine();
       setFootage(footage);
       if (footage) loadFootage();
     },
-    follow: function(st){ fromServer(st.moments); }
+    follow: function(st){ fromServer(st.moments, R.stateAsked); }
   });
 })();
 """

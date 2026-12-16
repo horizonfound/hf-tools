@@ -527,6 +527,13 @@ def chrome_checks(w, work):
         c.wait_for("!!%s('Aurora at home') && %s('Aurora at home').querySelector('.rsay').textContent.length > 0" % (ROW, ROW), 90)
         said = in_row(c, "Aurora at home", "({t: r.querySelector('.rsay').textContent, ok: r.querySelector('.rsay').classList.contains('ok')})")
         check("Save renames it, and \"✓ Saved. The folder is renamed.\" is said right beside the name", said == {"t": "✓ Saved. The folder is renamed.", "ok": True}, said)
+        # ours (v22 ci2): the page looks again every 4 s, and the rename itself changes what it sees, so a look can come
+        # right after "Saved" is written; that redraw used to wipe the line (GitHub's slow Mac, Dec 16)
+        c.js("load()")
+        c.wait_for("!!%s('Aurora at home')" % ROW, 10)
+        time.sleep(0.3)
+        kept = in_row(c, "Aurora at home", "r.querySelector('.rsay').textContent")
+        check("... and the line stays beside the name when the page looks again", kept == "✓ Saved. The folder is renamed.", kept)
         check("... and the folder on the drive really is", any(p.name.startswith("Aurora at home") for p in w.dest.iterdir()), [p.name for p in w.dest.iterdir()])
         c.js("%s('Aurora at home').querySelector('.pen').click()" % ROW)
         taken = c.js("[...document.querySelectorAll('.srow .nm b')].map(b => b.textContent)")
