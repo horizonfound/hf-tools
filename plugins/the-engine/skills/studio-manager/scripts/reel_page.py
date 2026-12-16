@@ -10178,8 +10178,12 @@ TEXT_JS = r"""
   function fits(a, b, r, skip){ return TX.lines.every(function(l){ if (l === skip || l.r !== r) return true; var s2 = span(l); return !s2 || s2[1] < a || s2[0] > b; }); }
   function freeRow(a, b, skip){ var r = 0; while (!fits(a, b, r, skip)) r++; return r; }
   function closeRows(){ var used = []; TX.lines.forEach(function(l){ if (used.indexOf(l.r) < 0) used.push(l.r); }); used.sort(function(p, q){ return p - q; }); TX.lines.forEach(function(l){ l.r = used.indexOf(l.r); }); }
+  // ours (v42 ci): a redraw while a text box is in the hand (the preview a change asked for, answered late on a slow
+  // computer) rebuilt the rows under it, so the box snapped back and its outline vanished mid-drag. It waits for the drop.
+  var inHand = false, drawLater = false;
   function draw(){
     if (!plan) return;
+    if (inHand) { drawLater = true; return; }
     var Wd = tot * PX;
     $('txInner').style.width = (Wd + 20) + 'px';
     var r = '', st = PX < 70 ? 1 : 0.5; for (var t = 0; t <= tot + 0.001; t += st) r += '<span style="left:' + (10 + t * PX) + 'px">' + fmt(t).replace(/\.0$/, '') + '</span>';
@@ -10211,6 +10215,7 @@ TEXT_JS = r"""
     $('txTf').classList.add('on'); $('txIn').value = L.t;
     var el = $('txRows').querySelector('.tb[data-i="' + i + '"]'); el.classList.add('drag');
     try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+    inHand = true; drawLater = false;                    // ours (v42 ci)
     var left0 = parseFloat(el.style.left), w0 = parseFloat(el.style.width);
     var ghost = document.createElement('div'); ghost.className = 'ghost'; $('txRows').appendChild(ghost);
     var moved = false, done = false, tgt = {a: s0[0], b: s0[1], r: L.r};
@@ -10229,7 +10234,11 @@ TEXT_JS = r"""
       if (done) return; done = true;
       ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(n){ el.removeEventListener(n, n === 'pointermove' ? aim : up); });
       removeEventListener('pointermove', aim); removeEventListener('pointerup', up); ghost.remove();
+      inHand = false; drawLater = false;                 // ours (v42 ci): every way out of here draws the rows afresh
       if (!moved) { draw(); R.pv.stop(); R.pv.show(s0[0]); seek(starts[s0[0]] + 0.01); return; }
+      // ours (v42 ci): a cut with fewer pieces that arrived while the box was in the hand leaves no place to drop on;
+      // the line stays where it was (a line with no place stopped every save)
+      if (typeof keys[tgt.a] !== 'string' || typeof keys[tgt.b] !== 'string') { draw(); return; }
       L.from = keys[tgt.a]; L.to = keys[tgt.b]; L.r = tgt.r; closeRows();
       TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(L);
       changed(before);

@@ -521,6 +521,33 @@ def check_page(c, s, sid):
     c.drag((p0["x"], p0["y"]), (p0["x"] + (tgt["l"] - p0["l"]) + 4, p0["y"]), steps=10)
     ok = until(lambda: (lambda ls: len(ls) == 2 and sorted(x["r"] for x in ls) == [0, 1] and next(x for x in ls if x["t"] == NASTY)["from"] == keys[5])(texts_of(s)["lines"]) or None, 8)
     case("a line dragged onto photos another line covers goes on a row below: both kept", bool(ok) and len(tl(c)["boxes"]) == 2, (texts_of(s), tl(c)["boxes"]))
+    # ours (v42 ci): the preview a change asked for, answered while a text box is in the hand (GitHub's slow Mac, Dec 16):
+    # its answer redrew the timeline, so the box in the hand snapped back and its outline vanished mid-drag (and the
+    # next check, pressing right after the last drop's preview, found no drag at all: (0, 0, 0, 0)). Held here, then let go.
+    time.sleep(1.5)
+    c.js("(function(){ var R = window.Reel; window.__held = []; window.__post = R.post; R.post = function(u, b){ if (u === '/reel-preview') return new Promise(function(res, rej){ window.__held.push(function(){ window.__post(u, b).then(res, rej); }); }); return window.__post(u, b); }; R.save(); })()")
+    held = wait(c, "window.__held.length >= 1", 8)
+    flat = [b for r in tl(c)["boxes"] for b in r]
+    p0 = box_point(c, flat.index(NASTY))
+    c.mouse_move(p0["x"], p0["y"])
+    c.mouse_press(p0["x"], p0["y"])
+    c.mouse_move(p0["x"] - 30, p0["y"])
+    before = tl(c)
+    left_before = c.js("(document.querySelector('#txRows .tb.drag') || {style: {}}).style.left || ''")
+    c.js("(function(){ var R = window.Reel; R.post = window.__post; window.__held.splice(0).forEach(function(f){ f(); }); })()")
+    wait(c, "document.getElementById('pvWords').textContent !== window.Reel.words.pv_working", 30)
+    time.sleep(0.4)
+    during = tl(c)
+    left_during = c.js("(document.querySelector('#txRows .tb.drag') || {style: {}}).style.left || ''")
+    c.mouse_move(p0["x"] - 31, p0["y"])
+    c.mouse_release(p0["x"] - 31, p0["y"])
+    time.sleep(0.5)
+    after_t = tl(c)
+    case("ours (v42 ci): a preview answered while a text box is in the hand leaves the box where the hand has it and its outline on",
+         bool(held) and before["ghost"] == 1 and before["dragging"] == 1 and during["ghost"] == 1 and during["dragging"] == 1
+         and left_during == left_before and after_t["ghost"] == 0 and after_t["dragging"] == 0,
+         (held, before["ghost"], before["dragging"], during["ghost"], during["dragging"], left_before, left_during, after_t["ghost"], after_t["dragging"]))
+    time.sleep(1.5)
     # a drag whose button is let go where the page can't see it ends at the next move
     flat = [b for r in tl(c)["boxes"] for b in r]
     i_n = flat.index(NASTY)

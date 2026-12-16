@@ -1764,6 +1764,9 @@ function wireMenu(root){
   dots.onclick = e => { e.stopPropagation(); closeMenus(menu); const on = menu.classList.toggle('on'); dots.setAttribute('aria-expanded', on ? 'true' : 'false') };
 }
 function calm(){ return matchMedia('(prefers-reduced-motion: reduce)').matches }
+// ours (v42 ci): every scroll the page makes itself is instant when the computer asks for reduced motion (some
+// glided anyway, and a press aimed while the page was still moving landed on the wrong card)
+function glide(){ return calm() ? 'auto' : 'smooth' }
 // an animation's end, or a little after it should have ended: a page that is not in front may never play it,
 // and nothing here may wait on one for ever
 function played(a, ms){ return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, ms + 500))]) }
@@ -1789,7 +1792,7 @@ function renderArchive(fresh){
   // (the "No shoot by that name." line is decided once every section has been searched: searchAll)
   box.querySelectorAll('.open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
   box.querySelectorAll('.requeue').forEach(b => b.onclick = async () => {
-    if(await send({action:'requeue', id:b.dataset.id})){render(); toast('Added to your editing queue. No due date yet.'); window.scrollTo({top:0, behavior:'smooth'})}});
+    if(await send({action:'requeue', id:b.dataset.id})){render(); toast('Added to your editing queue. No due date yet.'); window.scrollTo({top:0, behavior:glide()})}});
 }
 // Delivered and Archived (Nicole, v26): the galleries they delivered, then the ones they put away. Nothing is deleted.
 function smallCard(s, acts){
@@ -1818,7 +1821,7 @@ function renderFolds(){
   document.querySelectorAll('#dlist .open-folder, #slist .open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
   document.querySelectorAll('#dlist .mk').forEach(b => { const li = b.closest('.acard'), s = d.find(x => x.id == li.dataset.id); if(!s) return;
     const note = li.querySelector('.pnote'); if(JUST[s.id]){ note.textContent = JUST[s.id] } b.onclick = () => makePosts(s, b, note) });
-  document.querySelectorAll('#dlist .requeue').forEach(b => b.onclick = async () => { if(await send({action:'requeue', id:b.dataset.id})){render(); toast(W.toast_requeued); window.scrollTo({top:0, behavior:'smooth'})} });
+  document.querySelectorAll('#dlist .requeue').forEach(b => b.onclick = async () => { if(await send({action:'requeue', id:b.dataset.id})){render(); toast(W.toast_requeued); window.scrollTo({top:0, behavior:glide()})} });
   document.querySelectorAll('#dlist .store').forEach(b => b.onclick = () => {
     const acts = b.closest('.acts'); if(acts.querySelector('.sure')) return;
     const box = document.createElement('div'); box.className = 'sure';
@@ -1974,7 +1977,7 @@ function askDue(id, dir){
   };
   input.oninput = () => { go.disabled = !input.value || input.value == s.due };
   go.onclick = async () => { if(input.value && await send({action:'due', id, due:input.value})){render();toast('Due date changed to ' + nice(input.value))} };
-  li.scrollIntoView({block:'nearest', behavior:'smooth'});
+  li.scrollIntoView({block:'nearest', behavior:glide()});
 }
 function pickDue(li, s){
   // "Set a due date" on a card (Dustin, Oct 31): the calendar opens right there; a date moves the shoot into date order.
@@ -1989,7 +1992,7 @@ function pickDue(li, s){
   input.oninput = () => { go.disabled = !input.value || input.value == s.due };
   go.onclick = async () => { if(input.value && await send({action:'due', id:s.id, due:input.value})){render();toast(s.name + ' due ' + nice(input.value))} };
   box.querySelector('.keep').onclick = () => box.remove();
-  li.scrollIntoView({block:'nearest', behavior:'smooth'});
+  li.scrollIntoView({block:'nearest', behavior:glide()});
 }
 // "Add a shoot" (Dustin, Oct 31): a name and an optional date, right under the heading. No photos behind it yet.
 $('#addbtn').onclick = () => { const f = $('#addform'); f.hidden = !f.hidden; if(!f.hidden){ $('#addname').focus() } };
@@ -2014,9 +2017,9 @@ function searchAll(){
 if(!LIVE) $('#offline').hidden = false;
 render();
 if(new URLSearchParams(location.search).get('try') === 'delivered' && Q.waiting.length) setTimeout(tryDelivered, 1800);
-if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:'smooth'}), 200);
+if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:glide()}), 200);
 // #delivered and #stored open that section and scroll to it ("show what I've delivered", "show my archived shoots")
-if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:'smooth'}) }, 200);
+if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:glide()}) }, 200);
 { const h = document.querySelector('.homelink'); if(h && LIVE) h.onclick = e => { e.preventDefault(); goTo('/home-url', h.getAttribute('href')) } }
 """
 
