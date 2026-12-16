@@ -169,6 +169,35 @@ def run_page(c, s):
         """How many px right of the preview's middle this thing's middle is."""
         return c.js("(window.__mid(%s) - 0.5) * document.getElementById('screen').getBoundingClientRect().width" % json.dumps(sel))
 
+    # v41: "you in the corner" is ONE box for every corner photo of every talking reel. Dragging it moves the box
+    # (kept with the look, beside the settings), never the stretch's own place, and the reel's counter does not move.
+    BOX = ("(function(){ var v = document.getElementById('vid'), s = document.getElementById('screen').getBoundingClientRect(), r = v.getBoundingClientRect(),"
+           " m = (function(cp){ if (cp.indexOf('inset(') !== 0) return null; var a = cp.slice(6).split(' round ')[0].split(')')[0].trim().split(' ').map(parseFloat), T = a[0], R = a.length > 1 ? a[1] : T, B = a.length > 2 ? a[2] : T, L = a.length > 3 ? a[3] : R; return [0, T, R, B, L]; })(v.style.clipPath || v.style.webkitClipPath || '');"
+           " if (!m) return null; var l = r.left + +m[4], t = r.top + +m[1], w = r.width - +m[4] - +m[2], h = r.height - +m[1] - +m[3];"
+           " return {cx: l + w / 2, cy: t + h / 2, mid: (l + w / 2 - s.left) / s.width}; })()")
+
+    def box_me():
+        return c.js("(window.Talk.REC.me_look || {}).me || null")
+
+    def set_box(me):
+        """Their one corner box put somewhere (None: where it starts), as a save from the page."""
+        c.js("Promise.resolve(window.Talk.save(%s)).then(function(){ return 1; })"
+             % json.dumps({"me_look": None if me is None else {"shape": "sq", "zoom": 1, "dx": 0, "dy": 0, "me": me}}))
+        c.wait_for("JSON.stringify((window.Talk.REC.me_look || {}).me || null) === %s" % json.dumps(json.dumps(me, separators=(",", ":"))), 10,
+                   tell="JSON.stringify(window.Talk.REC.me_look)")
+
+    def grab_box():
+        c.wait_for(BOX + " !== null", 10)
+        b = c.js(BOX)
+        x, y = float(round(b["cx"])), float(round(b["cy"]))
+        c.mouse_move(x, y)
+        c.mouse_press()
+        return x, y
+
+    def box_moved(before, seconds=10):
+        c.wait_for("JSON.stringify((window.Talk.REC.me_look || {}).me || null) !== %s && window.Talk.previewHeld() === null"
+                   % json.dumps(json.dumps(before, separators=(",", ":"))), seconds, tell="JSON.stringify(window.Talk.REC.me_look)")
+
     def stretch(**more):
         x = {"a": 1, "b": 3, "ns": [1], "v": None, "from": 0, "spot": "full", "pos": None, "me": None}
         x.update(more)
@@ -386,37 +415,37 @@ def run_page(c, s):
 
     # ================= themselves in the corner =================
     save_js({"shots": [stretch(spot="pip")]})
+    set_box(None)
     at(mid)
-    me = c.js("window.Talk.ME")
-    off = px_to_middle("#vid")
+    me = c.js("window.Talk.DATA.box.def.sq")                 # v41: where their box starts (30% wide, bottom left, above the caption area)
+    off = (c.js(BOX)["mid"] - 0.5) * c.js("document.getElementById('screen').getBoundingClientRect().width")
     was = rev()
-    p = grab("#vid")
+    p = grab_box()
     to(p, 30, -20)
-    m0 = [on(), held()["me"]["x"], old(me["x"], 30)]
+    m0 = [on(), held()["boxme"]["x"], old(me["x"], 30)]
     to(p, round(-off) + 3, -40)
-    m1 = [on(), held()["me"]["x"], abs(c.js("window.__mid('#vid')") - 0.5) < 0.002, line()["off"]]
+    m1 = [on(), held()["boxme"]["x"], abs(c.js(BOX)["mid"] - 0.5) < 0.002, line()["off"]]
     c.mouse_release()
-    moved(was)
-    got = shot()
-    case("themselves in the corner: away from the middle no line and the old sum; dragged to it, exactly centered with the line; saved x is 0.5, the same size, the photo not moved",
+    box_moved(None)
+    got, gme = shot(), box_me()
+    case("themselves in the corner (v41: their one box): away from the middle no line and the old sum; dragged to it, exactly centered with the line; "
+         "the box's saved x is 0.5, the same size, the photo not moved, and neither the stretch nor the reel's counter changed",
          m0[0] is False and m0[1] == m0[2] and m1[0] is True and m1[1] == 0.5 and m1[2] and abs(m1[3]) <= 0.6
-         and got["me"]["x"] == 0.5 and got["me"]["w"] == 0.36 and got["pos"] is None and not on(), (off, m0, m1, got))
-    was = rev()
-    p = grab("#vid")
+         and gme["x"] == 0.5 and gme["w"] == me["w"] == 0.3 and got["pos"] is None and got["me"] is None and rev() == was and not on(), (off, m0, m1, got, gme))
+    p = grab_box()
     to(p, 2, 0, alt=True); to(p, 5, 0, alt=True)
     al = on()
     c.mouse_release(alt=True)
-    moved(was)
-    case("...with Option held: no snap, no line, the old number", al is False and shot()["me"]["x"] == old(0.5, 5) and not on(), shot()["me"])
-    save_js({"shots": [stretch(spot="pip", me={"x": 0.5, "y": 0.7, "w": 0.36})]})
+    box_moved(gme)
+    case("...with Option held: no snap, no line, the old number", al is False and box_me()["x"] == old(0.5, 5) and not on(), box_me())
+    set_box({"x": 0.5, "y": 0.7, "w": 0.36})
     at(mid)
-    was = rev()
     p = grab("#meKnob")
     to(p, 3, 0); to(p, 4, 0)
     kn = on()
     c.mouse_release()
-    moved(was)
-    got = shot()["me"]
+    box_moved({"x": 0.5, "y": 0.7, "w": 0.36})
+    got = box_me()
     case("their round handle is as it was: sizing through the middle does not snap and shows no line", kn is False and got["x"] != 0.5 and got["w"] == old(0.36, 4) and not on(), (kn, got))
 
     # ================= set a little off the middle on purpose, then moved straight up or down =================
@@ -457,15 +486,15 @@ def run_page(c, s):
     moved(was)
     case("...and a photo set 4 px off the middle, dragged straight down, keeps its spot too: no line, the old number",
          pd == [False, old(offx, 1)] and shot()["pos"]["x"] == old(offx, 1) and shot()["pos"]["x"] != 0.5 and not on(), (pd, shot()["pos"]))
-    save_js({"shots": [stretch(spot="pip", me={"x": offx, "y": 0.7, "w": 0.36})]})
+    save_js({"shots": [stretch(spot="pip")]})
+    set_box({"x": offx, "y": 0.7, "w": 0.36})
     at(mid)
-    was = rev()
-    p = grab("#vid")
+    p = grab_box()
     to(p, 0, -10); to(p, -1, -22)
-    md = [on(), held()["me"]["x"]]
+    md = [on(), held()["boxme"]["x"]]
     c.mouse_release()
-    moved(was)
-    case("...and so does themselves in the corner", md == [False, old(offx, -1)] and shot()["me"]["x"] == old(offx, -1) and shot()["me"]["x"] != 0.5 and not on(), (md, shot()["me"]))
+    box_moved({"x": offx, "y": 0.7, "w": 0.36})
+    case("...and so does themselves in the corner (v41: their box)", md == [False, old(offx, -1)] and box_me()["x"] == old(offx, -1) and box_me()["x"] != 0.5 and not on(), (md, box_me()))
 
     # ================= left to right only: nothing snaps up and down =================
     def to_vertical_middle(start_y):
@@ -489,15 +518,15 @@ def run_page(c, s):
          "brought to the middle left to right there, only x is centered and y is still the old sum",
          v0 == [False, old(0.44, dy, True)] and v0[1] != 0.5 and abs(v0[1] - 0.5) * scr[1] < 3 and v1 == [True, 0.5, old(0.44, dy, True)]
          and got["x"] == 0.5 and got["y"] == old(0.44, dy, True) and got["y"] != 0.5, (dy, v0, v1, got))
-    save_js({"shots": [stretch(spot="pip", me={"x": 0.3, "y": 0.44, "w": 0.36})]})
+    save_js({"shots": [stretch(spot="pip")]})
+    set_box({"x": 0.3, "y": 0.44, "w": 0.36})                # v41: their one box
     at(mid)
-    was = rev()
-    p = grab("#vid")
+    p = grab_box()
     to(p, 0, dy // 2); to(p, 0, dy)
-    v0 = [on(), held()["me"]["y"]]
+    v0 = [on(), held()["boxme"]["y"]]
     c.mouse_release()
-    moved(was)
-    got = shot()["me"]
+    box_moved({"x": 0.3, "y": 0.44, "w": 0.36})
+    got = box_me()
     case("...themselves in the corner likewise: 2 px from the middle top to bottom, y is the old sum, never 0.5, and no line",
          v0 == [False, old(0.44, dy, True)] and got == {"x": 0.3, "y": old(0.44, dy, True), "w": 0.36} and got["y"] != 0.5 and abs(got["y"] - 0.5) * scr[1] < 3, (v0, got))
     save_js({"shots": [], "captions": True, "cap_pos": {"x": 0.3, "y": 0.44}, "cap_size": 1})

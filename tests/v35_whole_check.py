@@ -46,6 +46,9 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# ours (kit points): these checks are of the COPYING road, how every post kit was made before post kits pointed at
+# their photos (tests/kit_points_box_check.py holds the pointing road), so the kits here are made the older way.
+os.environ["STUDIO_BOX_COPIES_FOR_TESTS"] = "1"
 import nov23_whole_check as nw  # noqa: E402  (its pretend computer; it also points STUDIO_HOME at a scratch folder first)
 t = nw.t
 SCRIPTS = nw.SCRIPTS

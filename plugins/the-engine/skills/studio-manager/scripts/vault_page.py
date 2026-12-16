@@ -575,6 +575,7 @@ function tile(it){
   if (kind === 'clips') {
     b.dataset.id = it.id;
     im.appendChild(picture(stillUrl(it), 'c' + it.id)); im.appendChild(el('span', 'len', mmss(it.len)));
+    if (it.at) { b.classList.add('vaway'); if (it.at.l) { im.lastChild.remove(); im.appendChild(el('span', 'atl', it.at.l)); } }
     b.appendChild(im); b.appendChild(el('b', '', it.label)); b.appendChild(el('small', '', s.name));
   } else {
     b.dataset.n = it.n;
@@ -664,7 +665,7 @@ function openView(what, it){
           var p = v.play(); if (p && p.catch) p.catch(function(){});
         } else if (j.ok && j.wait && asked++ < 60) {
           $('vnote').textContent = W.getting_clip; pollClip = setTimeout(ask, 1500);
-        } else { $('vnote').textContent = W.cant_play; }
+        } else { $('vnote').textContent = (j && j.words) || W.cant_play; }
       }).catch(function(){ if (open === mine) $('vnote').textContent = W.cant_play; });
     })();
   } else {
@@ -780,7 +781,7 @@ def every_data(vault_kit):
                "own": s["group"] == "added"} for s in cat["shoots"] if s["photos"] or s["clips"]]
     clips = [{"id": vault.clip_out_key(c["kit"], c["id"]), "kit": c["kit"], "cid": c["id"], "label": c["label"],
               "named": bool(c["named"]), "start": c["start"], "end": c["end"], "len": round(float(c["end"]) - float(c["start"]), 1),
-              "text": vault.fold(c["text"])} for c in cat["clips"]]
+              "text": vault.fold(c["text"]), **({"at": c["at"]} if c.get("at") else {})} for c in cat["clips"]]   # ours (kit points): "at", as a photo's
     photos = []
     for p in cat["photos"]:
         one = {"n": p["n"], "kit": p["kit"], "words": p.get("words") or "", "text": vault.fold(p["text"])}
@@ -875,6 +876,20 @@ def clip_for_page(vault_kit, ident):
     except (reel_page.Refused, reel_page.NotThere):
         return {"ok": False}
     v = reel_page.video_by_name(vault_kit, vname)
+    home = Path(vault_kit).parent / member if member else None
+    if home is not None and vault.points_at(home):
+        # ours (kit points): the shoot points at its videos: one whose drive is out plays from the small copy made
+        # before, or says which drive to plug in; never "this can't be played"
+        import kit_points
+        kit_points.forget_drives()
+        pt = vault.video_point(home, str(vname).rpartition("/")[2])
+        at = vault._point_at(home, pt)
+        small = v is not None and ((reel_page._prev_dir(vault_kit, v["key"]) / "preview.mp4").is_file()
+                                   or kit_points.kept_video(home, pt.get("vkey") if pt else None) is not None)
+        if small and (at or not v["facts"].get("plays_as_is")):
+            return {"ok": True, "key": v["key"], "play": True, "wait": False}     # /reel-video sends that copy
+        if at:
+            return {"ok": False, "words": at["w"]}
     if v is None or v["facts"].get("refused"):
         return {"ok": False}
     if v["facts"].get("plays_as_is"):

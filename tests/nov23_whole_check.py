@@ -256,7 +256,9 @@ def whole_checks(work, port, chrome=False):
     before = t.card_snapshot(card)
     w.drives(card)
     # slow enough to be seen step by step: a pause per file while copying, and per file of the second copy
-    w.start(STUDIO_BACKUP_PAUSE_FOR_TESTS="0.25", STUDIO_SECOND_COPY_PAUSE_FOR_TESTS="0.6")
+    # ours (v22 ci): and a job slow to come up (3 s before it takes its lock), as GitHub's Windows machine once was:
+    # "backup now" in the chat in that moment must still be refused, and the page's own backup must go on.
+    w.start(STUDIO_BACKUP_PAUSE_FOR_TESTS="0.25", STUDIO_SECOND_COPY_PAUSE_FOR_TESTS="0.6", STUDIO_BACKUP_JOB_LATE_FOR_TESTS="3")
     try:
         code, d = w.get("/backup-popup")
         check("the box is told the card that is in, the two drives by name, and that nothing is saved yet (never a path)",
@@ -326,6 +328,10 @@ def whole_checks(work, port, chrome=False):
             skip("a rename while the backup is still sorting", "the sorting step was over before it could be tried (unit checks hold the rule)")
 
         rec = w.record()
+        if not rec.get("records"):      # ours (v22 ci): say so, never a Traceback, when the job made no backup
+            check("the page's job made a backup (its record names one)", False, str(rec)[:600])
+            w.stop()
+            return None
         records = Path(rec["records"])
         check("the job's own record: done, every file, three shoots, the second copy made, and what was asked kept for the server only",
               rec.get("state") == "done" and rec.get("done") == rec.get("total") and rec["total"] >= 15 and rec.get("shoots") == 3
@@ -361,7 +367,7 @@ def whole_checks(work, port, chrome=False):
               len([x for x in q.get("shoots", []) if x.get("status") == "waiting"]) == 0 and len(q.get("shoots", [])) == 3, str([(x.get("name"), x.get("status")) for x in q.get("shoots", [])]))
         home = w.http("GET", "/home")[1].decode("utf-8", "replace")
         check("the home page after a reload: Done on the card with See the report as a button (never Name them)",
-              "Done. Every photo checked." in home and "data-bk='report'>See the report</button>" in home and "Name them" not in home)
+              "Done. Every photo checked." in home and ("data-bk='report'>See the report</button>" in home or "data-bk='report'>See the report \u2192</button>" in home) and "Name them" not in home)    # (v41: the button has an arrow)
 
         # ---- the Name your shoots page still answers for THIS backup by its name (an old link; nothing leads to it since v35)
         name_q = "?backup=" + __import__("urllib.parse").parse.quote(v["backup"])
@@ -520,7 +526,7 @@ def trouble_checks(w):
             rec = w.record()
             check("... and it finishes under the same name (one backup, not two), every photo once",
                   v.get("state") == "done" and name_before and (rec.get("private") or {}).get("name") in str(name_before) + str(rec.get("backup"))
-                  and len([p for p in (w.dest / ".studio").iterdir() if "card" in p.name.lower()]) == 2
+                  and len([p for p in (w.dest / ".studio").iterdir() if p.is_dir()]) == 2    # (v41: the earlier backup is named for the shoot name typed, so the count is of every backup, not of names with "card")
                   and len([k for k in shoots_tree(w.dest) if "_08-04-26/" in k]) == 7, f"{name_before} {rec.get('backup')} {[p.name for p in (w.dest / '.studio').iterdir()]}")
         rec = w.record()
         steps = {x["t"]: x for x in v.get("steps", [])}

@@ -15,7 +15,7 @@ Without --chrome nothing here needs a browser. Standard library only, both Pytho
              nothing nags, the page lands on the empty question, the counts say 12, the routes take it, and nothing in
              the parts or the home page still says eleven.
   * design   the designer: no Carousel / Stories switch by the title (the top bar still has both), the scrollbar and the
-             wheel are on the page, the Assistant may lay a carousel out with full slides and Four only, while every
+             wheel are on the page, the Assistant may lay a carousel out with any template but the two side-by-side ones (v41), while every
              layout the photographer can press is still saved as before, and stories are as they were.
   * steady   steady.py: the PC line, a file that is no video, a video under two seconds, more videos than one sheet
              holds, where its sheet goes, what it leaves behind, and that the instructions call it as it is.
@@ -526,9 +526,12 @@ def check_design(w):
             taken.append(t["id"])
         except ValueError as ex:
             refused.append((t["id"], str(ex)))
-    case("the Assistant may lay a carousel out with full slides and Four only: every other layout of the designer is refused",
-         sorted(taken) == ["cs-4", "full"] and len(refused) == len(lays) - 2 and len(lays) > 10, (taken, len(lays)))
-    case("... in plain words that name the two it may use", all('"full"' in why and '"cs-4"' in why and "isn't one I may use" in why for _, why in refused), refused[:1])
+    # v41 (Nicole, Dec 14, "switch it back"): the designer's own templates again; only the two that squeeze people side
+    # by side stay the photographer's alone (ideas.NOT_OUR_CAROUSEL_LAYOUTS). Her v40 rule (full and Four only) is history.
+    NOT = set(ideas.NOT_OUR_CAROUSEL_LAYOUTS)
+    case("the Assistant may lay a carousel out with any of the designer's templates but the two that squeeze people side by side (v41)",
+         {"full", "cs-4"} <= set(taken) and sorted(i for i, _ in refused) == sorted(NOT) and len(taken) == len(lays) - len(NOT) and len(lays) > 10, (refused, len(lays)))
+    case("... in plain words that say why and what to use instead", refused and all("squeezes photos side by side" in why and "Use another of the designer's templates" in why for _, why in refused), refused[:1])
     slays, _ = ideas._layouts_of("stories")
     ok = []
     for t in slays:
@@ -538,16 +541,19 @@ def check_design(w):
             ok.append(True)
         except ValueError as ex:
             ok.append((t["id"], str(ex)))
-    case("stories are as they were: every stories layout is still the Assistant's to use", all(x is True for x in ok) and len(ok) > 5, [x for x in ok if x is not True][:2])
+    SNOT = set(ideas.NOT_OUR_STORIES_LAYOUTS)      # v41: stories the Assistant lays out never put photos in strips on one story
+    case("stories: every layout is the Assistant's to use but the ones that put photos in strips on one story (v41)",
+         len(ok) > 5 and all((x is True) == (t["id"] not in SNOT) for t, x in zip(slays, ok)) and all("side by side on one story" in x[1] for x in ok if x is not True),
+         [x for x in ok if x is not True][:2])
     autos = []
     for n in range(1, 21):
         p_ = design.auto_layout("carousel", list(range(1, n + 1)))
         try:
             st = design.layout_state("carousel", p_, rows) if p_ else None
-            autos.append(bool(st) and {x["layout"] for x in p_} <= {"full", "cs-4"} and sum(len(x["photos"]) for x in p_) == n)
+            autos.append(bool(st) and not {x["layout"] for x in p_} & set(ideas.NOT_OUR_CAROUSEL_LAYOUTS) and sum(len(x["photos"]) for x in p_) == n)
         except ValueError as ex:
             autos.append(str(ex))
-    case("a carousel laid out by rule (1 to 20 photos) is full slides with a Four now and then, and never trips the new refusal", all(x is True for x in autos), autos)
+    case("a carousel laid out by rule (1 to 20 photos) takes every photo and never trips the refusal", all(x is True for x in autos), autos)
     # ---- the photographer's own designer is untouched: every layout they can press is saved as before
     stamp = w.http("GET", f"/design-state?kit={KQ}")[1].get("stamp")
     made, k = [], 0
@@ -565,7 +571,7 @@ def check_design(w):
     case(f"every other layout ({k} of them: two side by side, layered, across two slides, her templates) is still saved from the page as it was laid out",
          made and all(x is True for x in made), [x for x in made if x is not True][:3])
     # an older design with such a layout: opened, changed and saved from the page, and its own frames filled by the Assistant
-    side = next(t for t in lays if t["id"] not in ("full", "cs-4") and len(ideas._frames(t)) == 2)
+    side = next(t for t in lays if t["id"] in ideas.NOT_OUR_CAROUSEL_LAYOUTS and len(ideas._frames(t)) == 2)
     st = ideas.design_state("carousel", [{"layout": side["id"], "photos": [1, 2]}, {"layout": "full", "photos": [3]}], {x["n"]: x for x in rows})
     for b in st["blocks"]:
         if b.get("n") == 2:
@@ -584,7 +590,7 @@ def check_design(w):
          and sorted(b["n"] for b in back["blocks"] if not b.get("type")) == [1, 3, 9] and len(back["blocks"]) == 3, (res, words))
     res, words, _ = design.fill(kit, [], did, replace=True, kind="carousel", layouts=[{"layout": side["id"], "photos": [4, 5]}])
     case("... while a side-by-side layout of the Assistant's own choosing is refused, and nothing is changed",
-         res == "problem" and "isn't one I may use" in words and "Nothing was changed" in words and design.load_design(kit, did)["state"] == back, (res, words))
+         res == "problem" and "squeezes photos side by side" in words and "Nothing was changed" in words and design.load_design(kit, did)["state"] == back, (res, words))
     res, words, _ = design.fill(kit, [], did, replace=True, kind="carousel", layouts=[{"layout": "CS-4", "photos": [4, 5, 6, 7]}, {"layout": "full", "photos": [8]}])
     case("full and Four, by their ids in any case, are laid out", res == "done" and sorted(b["n"] for b in design.load_design(kit, did)["state"]["blocks"]) == [4, 5, 6, 7, 8], (res, words))
     for junk in ("junk", [None], [{"photos": [1]}], [], [{"layout": 7, "photos": [1]}]):

@@ -141,7 +141,8 @@ def words(work):
     for k, want in HERS.items():
         if k in got:
             check(f"hers, word for word: {want}", got[k] == want, got[k])
-    check("the heading of her box: Make a second copy, the last two words in the report's coral", "".join(R["two_h"]) == "Make a second copy" and R["two_h"][1] == "second copy")
+    check("the heading of her box: Make a second backup (v41, the same words as step 2's button), the last two words in the report's coral",
+          "".join(R["two_h"]) == "Make a second backup" == report_page.V41["step2_btn"] and R["two_h"][1] == "second backup")
     check("after a copy is made: her 'Two copies' line", R["two_both"].format(main="G PAPA", second="Big Kahuna") == "✓ Two copies: G PAPA and Big Kahuna")
     check("one file is 'file'", F["files_saved_one"] == "✓ Saved. 1 file renamed.")
     check("the next step the instructions and every other reader take is hers too", first_look.OUR_WORDS["come_back"] == HERS["come_back"])
@@ -204,9 +205,14 @@ def page(work):
     at_stats, at_nx, at_shoots = html_.find("<div class='stats'>"), html_.find("id='nx'"), html_.find("class='shoots-head'")
     check("4. the another-card box is right under the numbers, above the shoots", 0 < at_stats < at_nx < at_shoots)
     box = html_[at_nx:html_.find("</div></div>", html_.find("id='nx-say'"))]
-    check("4. her two questions, each with its line and its button, the first one coral",
-          all(HERS[k] in box for k in ("next_q", "next_btn", "new_q", "new_small", "new_btn"))
-          and "class='rp-pill coral' data-k='next'" in box and "class='rp-pill' data-k='new'" in box, box)
+    # v41: the box is steps 1 and 2 (another card, then a second backup); a different shoot is its own line under the shoots
+    V41 = report_page.V41
+    new_at = html_.find("class='nx2-new'")
+    new_line = html_[new_at:html_.find("</section>", new_at)]
+    check("4. her two questions, each with its line and its button, the first one coral (v41: step 1 in the box, a different shoot under the shoots)",
+          V41["step1_q"] in box and HERS["next_btn"] in box and "class='rp-pill coral' data-k='next'" in box
+          and html_.rfind("</article>") < new_at and all(HERS[k] in new_line for k in ("new_q", "new_small", "new_btn")) and "class='rp-pill' data-k='new'" in new_line
+          and html_.count("data-k='next'>") == 1 and html_.count("data-k='new'>") == 1, box)
     # (review of Dec 1) the small line says what really happens: the same report, a folder of its own. Her sentence
     # ("...the same folder as these") is kept in the table for the day it is true, behind one switch.
     check("4. under 'Got another card', the page says what happens today (same report, its own folder), not 'the same folder as these'",
@@ -255,10 +261,15 @@ def page(work):
     check("7. ... which opens a box with its own Save and Cancel, hidden until then, starting from the shoot's name as a file can carry it",
           "class='fl-ed' hidden" in files and "data-start='Beach'" in files and "fl-save'>Save</button>" in files and "fl-cancel'>Cancel</button>" in files
           and "data-suffix='.JPG'" in files and "class='fl-note fl-pv' hidden" in files and "data-for='files:s1'" in files, files)
-    order = [a.find(x) for x in ("class='recap'", "<div class='name'>", "<div class='files'", "<div class='open-row'", "<div class='queue'")]
-    check("7. in his order: the description, Folder name, File names, Open this folder, the editing queue line", order == sorted(order) and min(order) > 0, order)
-    check("7. kept: the date tag, Open this folder, and 'Does everything look right? If so, add it to your editing queue.'",
-          "class='tag sun'" in a and "Open this folder" in a and "Does everything look right? If so, add it to your editing queue." in a and "Add to my editing queue" in a)
+    # v41: the folder button and the editing queue moved out of each shoot into step 3 under the shoots
+    order = [a.find(x) for x in ("class='recap'", "<div class='name'>", "<div class='files'")]
+    check("7. in his order: the description, Folder name, File names (v41: the folder button and the queue are step 3's)", order == sorted(order) and min(order) > 0
+          and "<div class='open-row'" not in a and "<div class='queue'" not in a, order)
+    e3 = html_[html_.find("id='edit3'"):html_.find("id='e3-words'")]
+    check("7. kept: the date tag on the shoot; and in step 3, under the shoots, a folder button and Add to my editing queue for each shoot, by its id",
+          "class='tag sun'" in a and html_.rfind("</article>") < html_.find("id='edit3'") and first_look.E3["q"] in e3
+          and all(f"class='queue' data-shoot='{i}'" in e3 and f"class='open-row' data-shoot='{i}'" in e3 for i in ("s1", "s2"))
+          and e3.count("Add to my editing queue") == 2 and e3.count("class='open-shoot'") == 2, e3[:600])
     # one shoot: no number
     w1, b1 = world(work, "page-one", groups=(4,), shoots=("Beach",))
     if b1:
@@ -267,10 +278,13 @@ def page(work):
         check("6. one shoot: no two-folders sentence and no button", "<div class='together'" not in one and "class='tg-pill tg-open'" not in one and "<p class='lede why-folders'>" not in one)
     # 9. one line, and its own box
     at_two = html_.find("id='opt-second'")
-    line = html_[at_two:html_.find("</section>", at_two)]
-    check("9. one line: her question and Make a second copy", HERS["two_q"] in line and f"id='sc-open'>{HERS['two_btn']}</button>" in line, line[:400])
+    line = html_[at_two:html_.find("</button>", at_two)]
+    check("9. one line: her question and its button (v41: step 2, Make a second backup)", V41["step2_q"] in line and f"id='sc-open'>{V41['step2_btn']}" in line
+          and html_.count("id='sc-open'") == 1, line[:400])
+    at_box = html_.find("<section class='wrap' id='opts'>")
+    line = html_[at_box:html_.find("</section>", at_box)]
     check("9. its own box, closed until pressed: her heading, her sentence, the plug-it-in line, Make the second copy, Cancel, a bar",
-          "id='sc-panel' hidden" in line and "<h3 id='sc-h'>Make a <em>second copy</em></h3>" in line and HERS["two_p"].replace("'", "&#x27;") in line
+          "id='sc-panel' hidden" in line and "<h3 id='sc-h'>Make a <em>second backup</em></h3>" in line and HERS["two_p"].replace("'", "&#x27;") in line
           and HERS["two_plug"].replace("'", "&#x27;") in line and f"id='sc-go' disabled>{HERS['two_go']}</button>" in line
           and "id='sc-cancel'>Cancel</button>" in line and "id='sc-bar' hidden" in line, line)
     check("9. gone from the report: Anything you'd like to change?, Use a different drive next time, Change how my shoots are named, This shoot continues on another card, Do this after every backup",
@@ -280,8 +294,9 @@ def page(work):
           all(x in (t.SCRIPTS / "serve_report.py").read_text(encoding="utf-8") for x in ('"/next-drive"', '"/naming"', '"/link-card"')))
     # 10. the next step
     at_next = html_.find("<p class='next-step'>")
-    check("10. the next step in her words, under the shoots and above the second-copy line",
-          f"<p class='next-step'><b>{HERS['start']}</b> {HERS['come_back']}</p>" in html_ and html_.rfind("</article>") < at_next < at_two, html_[at_next:at_next + 300])
+    at_next = html_.find("id='edit3'")
+    check("10. the next step in her words, under the shoots (v41: step 3, Ready to edit?, in place of the next-step line; above a different shoot)",
+          first_look.E3["q"] in html_[at_next:at_next + 400] and "<p class='next-step'>" not in html_ and html_.rfind("</article>") < at_next < new_at, html_[at_next:at_next + 300])
     # 11. the folder, never a path
     where = html_[html_.find("where-card"):]
     check("11. Where your photos are says the drive and the folder as names: G PAPA › CLIENT WORK",
@@ -311,7 +326,7 @@ def page(work):
     made = report_page.build(both, b["records"])
     seg = made[made.find("id='opt-second'"):]
     check("a backup with a second copy, every file checked: 'Two copies: G PAPA and Big Kahuna' in place of the question and the button",
-          "<span class='ok' id='sc-made'>✓ Two copies: G PAPA and Big Kahuna</span>" in seg and "id='sc-q' hidden" in seg and "id='sc-open' hidden" in seg, seg[:500])
+          "<span class='ok' id='sc-made'>✓ Two copies: G PAPA and Big Kahuna</span>" in seg and "id='sc-open' hidden" in seg, seg[:500])    # (v41: step 2's heading stays, the button goes)
 
 
 def routes(work):
@@ -645,8 +660,10 @@ def browser(work, port=None):
             check("the two sentences under it are two lines, the card sentence on its own", l1 == 2 and c.js("!!document.querySelector('.hero .lede br')"), l1)
             nx, stats, head = c.rect("#nx"), c.rect(".stats"), c.rect(".shoots-head")
             check("the another-card box sits right under the numbers and above What's on the card", stats["bottom"] <= nx["y"] < nx["bottom"] <= head["y"] + 1, (stats, nx, head))
-            check("its two buttons are there, the first one coral", c.text("#nx button[data-k=next]") == HERS["next_btn"] and c.text("#nx button[data-k=new]") == HERS["new_btn"]
-                  and c.js("getComputedStyle(document.querySelector('#nx button[data-k=next]')).backgroundColor !== getComputedStyle(document.querySelector('#nx button[data-k=new]')).backgroundColor"))
+            # (v41: Back up a new shoot is on a line of its own under the shoots; the box above them is steps 1 and 2)
+            check("its two buttons are there, the first one coral", c.text("#nx button[data-k=next]") == HERS["next_btn"] and c.text(".nx2-new button[data-k=new]") == HERS["new_btn"]
+                  and c.count("button[data-k=new]") == 1
+                  and c.js("getComputedStyle(document.querySelector('#nx button[data-k=next]')).backgroundColor !== getComputedStyle(document.querySelector('.nx2-new button[data-k=new]')).backgroundColor"))
             # the fall ran with her numbers and put the real numbers back
             c.wait_for("document.querySelector('.fall-again') && document.querySelector('.fall-again').classList.contains('on') && !document.querySelector('.stat b span')", 20)
             check("the numbers end as the real ones", c.js("[...document.querySelectorAll('.stat b')].map(b => b.textContent)")[0] == "10", c.js("[...document.querySelectorAll('.stat b')].map(b => b.textContent)"))
@@ -655,7 +672,7 @@ def browser(work, port=None):
             c.wait_for("document.getElementById('nx-say').textContent.length > 20 && document.getElementById('nx-say').textContent.indexOf('Opening') < 0", 15)
             check("Back up the next card: with no page server to go to, the box says so right there; the note is written",
                   c.text("#nx-say") == report_page.OUR_V35["next_cant"] and Path(jread(w["home"] / "next-card.json", {}).get("with") or "x").resolve() == st.resolve(), c.text("#nx-say"))
-            c.click("#nx button[data-k=new]")
+            c.click(".nx2-new button[data-k=new]")
             c.wait_for("true", 1)
             wait(lambda: jread(w["home"] / "next-card.json", {}).get("with") is None, 10)
             check("Back up a new shoot: the note is emptied", jread(w["home"] / "next-card.json", {}).get("with") is None)
@@ -734,11 +751,11 @@ def browser(work, port=None):
             # the second copy: its own box
             c.wait_for("!!document.getElementById('sc-open')", 10)
             c.js("document.getElementById('sc-open').scrollIntoView({block:'center'}); true")
-            check("one line: her question, and the box closed", c.text("#sc-q") == HERS["two_q"] and c.js("document.getElementById('sc-panel').hidden"))
+            check("one line: her question (v41: step 2), and the box closed", c.text("#sc-q") == report_page.V41["step2_q"] and c.js("document.getElementById('sc-panel').hidden"))
             c.click("#sc-open")
             c.wait_for("document.querySelectorAll('#sc-drives .two-drv').length === 1", 20)
             check("the box: her heading and sentence, the drive by name with its room, the plug-it-in line, the button ready (one drive, already picked)",
-                  c.text("#sc-h") == "Make a second copy" and c.text(".two-box p") == HERS["two_p"] and c.text("#sc-drives .two-drv b") == "Big Kahuna"
+                  c.text("#sc-h") == "Make a second backup" and c.text(".two-box p") == HERS["two_p"] and c.text("#sc-drives .two-drv b") == "Big Kahuna"
                   and c.text("#sc-drives .two-drv small") == "2.1 TB free" and c.text("#sc-none") == HERS["two_plug"]
                   and c.js("!document.getElementById('sc-go').disabled") and c.js("document.querySelector('#sc-drives .two-drv').getAttribute('aria-pressed')") == "true",
                   c.js("document.querySelector('.two-box').innerText"))
@@ -752,8 +769,8 @@ def browser(work, port=None):
             c.wait_for("document.querySelectorAll('#sc-drives .two-drv').length === 2", 20)
             c.click("#sc-go")
             c.wait_for("!document.getElementById('sc-made').hidden", 120)
-            check("Make the second copy: when it is done the line on the report says 'Two copies: G PAPA and Big Kahuna', the question and the button gone",
-                  c.text("#sc-made") == "✓ Two copies: G PAPA and Big Kahuna" and c.js("document.getElementById('sc-open').hidden && document.getElementById('sc-q').hidden"), c.text("#sc-made"))
+            check("Make the second copy: when it is done the line on the report says 'Two copies: G PAPA and Big Kahuna', the button gone (v41: step 2's heading stays)",
+                  c.text("#sc-made") == "✓ Two copies: G PAPA and Big Kahuna" and c.js("document.getElementById('sc-open').hidden"), c.text("#sc-made"))
             check("... and the second drive really has the same folders and the same file names",
                   [x for x in listing(second) if x.endswith(".JPG")] == [x for x in listing(w["place"]) if x.endswith(".JPG")], listing(second))
             check("... nothing was copied onto the drive that was not picked", not [x for x in listing(lacie)])
@@ -765,6 +782,13 @@ def browser(work, port=None):
             wait(lambda: time.time() - (st / "report.html").stat().st_mtime > 5, 120, 0.5)
             c.open(base + "/report.html")
             c.wait_for("document.querySelectorAll('article.shoot').length === 2", 20)
+            # ours (v22 ci): a rebuild that changes nothing gives the open report no reason to reload itself (GitHub's
+            # slow Mac: the second copy's own rebuild, the same page again, landed after the 5 s and the reload shut
+            # the one-folder question under the press). Rebuilt now, the page must still be the one open here.
+            c.js("window.__stay = 1")
+            t.run("report_page.py", st, env=w["env"])
+            time.sleep(5.5)                                      # past the page's own 4-second look
+            check("OURS: the report rebuilt with nothing changed: the open page does not reload itself", c.js("window.__stay === 1"))
             c.click(".tg-open")
             check("Put them in one folder instead asks first: her question, Yes and Cancel", c.js("!document.querySelector('.tg-ask').hidden && document.querySelector('.tg-open').hidden")
                   and c.text(".tg-ask").startswith(HERS["one_ask"]) and c.text(".tg-yes") == HERS["one_yes"] and c.text(".tg-no") == "Cancel")

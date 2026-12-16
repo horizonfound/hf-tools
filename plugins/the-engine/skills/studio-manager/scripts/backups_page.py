@@ -291,7 +291,7 @@ body.empty .head .go,body.empty .where,body.empty .tools,body.empty #list{displa
 # The page's script. W is this page's words; $, live, esc, fill, many, niceDay, monthOf, watch are home_base.JS_SHARED's.
 # A name only ever reaches the page as text (esc, or textContent).
 JS = r"""
-const STATE = {rows: [], got: false, filter: '', editing: null, closed: '', job: null};
+const STATE = {rows: [], got: false, filter: '', editing: null, closed: '', job: null, said: {}};   // said: ours (v22 ci2), a rename's line per shoot, kept across redraws
 // the Back up a card box (backup_popup.py's script, further down this same page): BK once it has been made
 const theBox = () => { try { return BK; } catch (e) { return null; } };
 const seg = t => String(t).split('/').map(encodeURIComponent).join('/');
@@ -323,7 +323,7 @@ function rowHtml(s){
   return `<div class="srow" data-id="${esc(s.id)}">
     <button class="ims" type="button" ${can ? 'data-a="rep"' : 'disabled'} title="${esc(W.see_report)}" aria-label="${esc(W.see_report)}">${ims}</button>
     <div><div class="nm"><b>${esc(s.name)}</b>${s.can_rename ? `<button class="pen" type="button" data-a="pen" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: s.name}))}">✎</button>` : ''}</div>
-      <span class="rsay" role="status"></span>
+      <span class="rsay${STATE.said[s.id] && STATE.said[s.id].ok ? ' ok' : ''}" role="status">${STATE.said[s.id] ? esc(STATE.said[s.id].t) : ''}</span>
       <div class="when2">${when}</div></div>
     <div class="num">${countCell(s)}</div>
     ${checkCell(s)}
@@ -357,13 +357,16 @@ async function ask(path, row, wait){
 function rename(row){
   const s = shootOf(row); if (!s || STATE.editing) return;
   const nm = row.querySelector('.nm'), say = row.querySelector('.rsay'); say.textContent = ''; say.className = 'rsay';
+  delete STATE.said[s.id];                         // ours (v22 ci2): a new rename starts with no old line
   nm.textContent = '';
   const inp = document.createElement('input'), save = document.createElement('button'), cancel = document.createElement('button');
   inp.className = 'rn'; inp.type = 'text'; inp.maxLength = NAME_MAX; inp.setAttribute('aria-label', W.new_name); inp.value = s.name; inp.autocomplete = 'off';
   save.className = 'rsave'; save.type = 'button'; save.textContent = W.save;
   cancel.className = 'lnk rcancel'; cancel.type = 'button'; cancel.textContent = W.cancel;
   nm.append(inp, save, cancel); STATE.editing = s.id; inp.focus(); inp.select();
-  const back = words => { STATE.editing = null; draw(); if (words) { const r = document.querySelector('.srow[data-id="' + CSS.escape(s.id) + '"]'); if (r) { const y = r.querySelector('.rsay'); y.textContent = words.t; y.className = 'rsay' + (words.ok ? ' ok' : ''); } } };
+  // ours (v22 ci2): the line is kept with the shoot, so the page's next look (every 4 s, and the rename itself
+  // changes what it sees) draws it again instead of wiping it
+  const back = words => { STATE.editing = null; if (words) STATE.said[s.id] = words; draw(); if (words) { const r = document.querySelector('.srow[data-id="' + CSS.escape(s.id) + '"]'); if (r) { const y = r.querySelector('.rsay'); y.textContent = words.t; y.className = 'rsay' + (words.ok ? ' ok' : ''); } } };
   const fail = t => { say.textContent = t; say.className = 'rsay'; save.disabled = false; inp.disabled = false; inp.focus(); };
   async function follow(){
     for (let i = 0; i < 600; i++) {

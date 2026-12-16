@@ -9,6 +9,10 @@ are moving bytes, and that is what this script is for, on the photographer's own
     python3 canva_kit.py upload "<file>" --url "<single-use upload link from the connector>"
         POSTs the file's bytes to Canva. Prints {"mediaId": ...} on success (the asset id for autofill).
         One link, one file, once. Ask the connector for a fresh link for each file.
+    python3 canva_kit.py upload "<kit>" --photo 12 --url "<link>"
+        The same for photo 12 of a post kit, by its number on the kit's numbered list, wherever the kit keeps it.
+        A post kit that uses its photos where they are has no Photos folder, so this is the way to name one there.
+        A photo that can't be reached right now (its drive is out) stops it in plain words, and nothing is sent.
 
     python3 canva_kit.py fetch "<kit>" --into Carousel --urls urls.json [--names "Slide {n}"]
         Downloads a design export's files (the connector's list of download links, good for a day)
@@ -114,6 +118,44 @@ def upload(path, url):
         return 1
     say(json.dumps(d))
     return 0
+
+
+def kit_photo(kit, n):
+    """ours (kit points): the full-size file of photo n of a post kit: (its place, ""), or (None, the plain words). For
+    a kit that points at its photos the words are the gate's (the drive is named, never a path); nothing is made,
+    sent or changed on the way."""
+    import arrange
+    rec = kit_mod.load_rec(kit)
+    row = next((r for r in arrange.sheet_rows(kit) if r["n"] == n), None)
+    if row is not None and kit_mod.is_pointing(kit, rec):
+        import kit_points
+        got = kit_points.check(kit, numbers=[n], vnames=[])
+        if not got["ok"]:
+            # (the words for this one item: "1 of your photos for Rachel Family is on G PAPA. ...")
+            return None, kit_points.file_of(kit, n=n)["words"] or got["words"]
+    f = arrange.photo_path(kit, rec, row) if row is not None else None
+    if f is None:
+        return None, (f"There's no photo {n} in this post kit's numbered list." if row is None
+                      else f"Photo {n} of this post kit can't be reached right now. Is its drive plugged in?")
+    return f, ""
+
+
+def photo_asked(path):
+    """ours (kit points): "<a kit that points>/Photos/<name>" is a place that is never there. When it names one photo of
+    that kit, that photo: (kit, its number, ""); when it names several (two folders may both hold IMG_0001.jpg), or
+    none, (kit, None, the plain words). None for any other file."""
+    import arrange
+    p = Path(path)
+    kit = p.parent.parent
+    if p.parent.name != "Photos" or os.path.lexists(p) or not kit_mod.is_pointing(kit):
+        return None
+    ns = [r["n"] for r in arrange.sheet_rows(kit) if _fold(arrange.photo_name(r)) == _fold(p.name)]
+    if len(ns) == 1:
+        return kit, ns[0], ""
+    if ns:
+        return kit, None, (f"This post kit has {len(ns)} photos called {p.name} (numbers {', '.join(map(str, ns))}). "
+                           f"Say which by its number: upload \"<kit>\" --photo {ns[0]}.")
+    return kit, None, f"This post kit has no photo called {p.name}."
 
 
 def _fold(name):
@@ -457,7 +499,8 @@ def main():
     this_computer.utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    u = sub.add_parser("upload"); u.add_argument("file"); u.add_argument("--url", required=True)
+    u = sub.add_parser("upload"); u.add_argument("file", help="the file, or with --photo the post kit"); u.add_argument("--url", required=True)
+    u.add_argument("--photo", type=int, help="with a post kit: the photo's number on its numbered list")
     f = sub.add_parser("fetch"); f.add_argument("kit"); f.add_argument("--into", required=True, choices=["Carousel", "Covers", "Singles", "Stories"])
     f.add_argument("--urls", required=True, help="a JSON file holding the list of download links, or the list itself")
     f.add_argument("--names", default=None, help='name pattern with {n}, e.g. "Slide {n}"')
@@ -468,6 +511,14 @@ def main():
     w = sub.add_parser("which"); w.add_argument("kit"); w.add_argument("--piece", required=True, choices=["carousel", "cover", "single", "story"]); w.add_argument("--n", type=int)
     a = ap.parse_args()
     if a.cmd == "upload":
+        # ours (kit points): a photo by its number, or by the Photos place a pointing kit doesn't have
+        asked = (kit_mod.find_kit(a.file), a.photo, "") if a.photo is not None else photo_asked(a.file)
+        if asked is not None:
+            f, why = kit_photo(asked[0], asked[1]) if asked[1] is not None else (None, asked[2])
+            if f is None:
+                say(f"STOP: {why} Nothing was sent to Canva.")
+                return 2
+            return upload(f, a.url)
         return upload(a.file, a.url)
     if a.cmd == "templates":
         templates(a.carousel, a.cover, a.story); return 0

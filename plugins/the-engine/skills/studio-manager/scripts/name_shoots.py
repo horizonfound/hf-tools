@@ -112,6 +112,8 @@ OUR_WORDS = {
     "unknown_safe": "I can't read this backup's records just now, so I can't say whether the card is safe to format.",
     "no_backup": "I can't find that backup. If it is on a drive, plug the drive in and open this again.",
     "no_shoots": "This backup has not been sorted into shoots yet. Ask the Assistant to finish it.",
+    # ours (v41 fix): its list of shoots is there and could not be read for a moment (a PC, while it is being saved)
+    "reading_again": "One moment: reading this backup again.",
     "back_home": "Back to home",
     "saving": "Saving the names: {done} of {total}.",
     "saving_one": "Renaming {name} now.",
@@ -308,9 +310,12 @@ function draw(){
   }
   form();
 }
+let UNREAD_TRIES = 0;   // ours (v41 fix): the list could not be read for a moment: asked again, and the page keeps what it shows
 async function load(){
   try {
     const r = await fetch('/name-shoots-data' + q, {cache: 'no-store'}); const j = await r.json();
+    if (!j.ok && j.again){ if (++UNREAD_TRIES > 3) $('sub').textContent = j.words || W.reading_again; timer = setTimeout(load, 1000); return; }
+    UNREAD_TRIES = 0;
     if (!j.ok){ $('sub').textContent = j.words || W.cant; return; }
     D = j; draw();
   } catch (e) { timer = setTimeout(load, 2000); }
@@ -429,11 +434,28 @@ def tag_of(studio):
 
 # ---------------------------------------------------------------- what the page draws from
 
-def _json(p, default=None):
-    try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+READ_TRIES = 12                     # ours (v41 fix): about three quarters of a second in all
+
+
+def _json(p, default=None, unread=None):
+    """A record, or `default` when it is not there or not a record. On a PC a record can't be opened in the instant
+    another program is putting a newer one in its place (a join or a rename saving shoots.json while the page asks):
+    that is asked again for a moment before it is believed, and if it still can't be read the answer is `unread`
+    (when given), never "there is nothing". Found on GitHub's PC, where the page was told the backup had not been
+    sorted into shoots yet in the middle of a join. ours (v41 fix)"""
+    for i in range(READ_TRIES):
+        try:
+            return json.loads(Path(p).read_text(encoding="utf-8"))
+        except PermissionError:
+            if i == READ_TRIES - 1:
+                return default if unread is None else unread
+            time.sleep(0.01 * (i + 1))
+        except (OSError, ValueError):
+            return default
+    return default
+
+
+UNREAD = object()                   # ours (v41 fix): _json's "it is there and can't be read right now"
 
 
 def when_words(start, end):
@@ -896,7 +918,7 @@ def page_html(backup):
     words = {k: W(k) for k in ("title", "title_done", "found", "found_one", "mini", "placeholder", "mini_placeholder",
                                "mini_default", "folder", "save", "later", "another", "another_note", "see_all",
                                "each_own", "one_folder", "saving", "saving_one", "saving_mini", "leave", "cant", "change", "half", "finish", "finishing",
-                               "needs_look", "found_folder", "found_one_folder", "typed_before")}
+                               "needs_look", "found_folder", "found_one_folder", "typed_before", "reading_again")}
     data = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -984,6 +1006,8 @@ def handle_get(handler, path, query):
         if path == "/name-shoots-data":
             d = facts(studio)
             if not d["shoots"]:
+                if _json(studio / "shoots.json", None, unread=UNREAD) is UNREAD:   # ours (v41 fix): can't read it is never "not sorted"
+                    return _answer(handler, {"ok": False, "again": True, "words": OUR_WORDS["reading_again"]})
                 return _answer(handler, {"ok": False, "words": OUR_WORDS["no_shoots"]})
             d["backup"] = name
             return _answer(handler, d)

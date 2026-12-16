@@ -465,7 +465,7 @@ def job_checks(work):
         return None
     n_files = len(before)
     check("the record: every file counted, three shoots, when it finished, the backup's name, and where its records are",
-          r["done"] == r["total"] == n_files and r["shoots"] == 3 and r["finished"] and r["backup"].endswith(" card")
+          r["done"] == r["total"] == n_files and r["shoots"] == 3 and r["finished"] and (r["backup"].endswith(" card") or r["backup"].endswith(" Garcia"))    # v41: the backup is named for the shoot name they typed
           and Path(r["records"]).is_dir() and (Path(r["records"]) / "report.html").is_file(), str(r))
     page = job(env, "status", "--page")[1]
     check("the record as a page may have it holds no path at all (no records, nothing private)",
@@ -775,7 +775,8 @@ def folder_checks(work):
           "The folder you backed up is exactly as it was" in text and "Everything is copied and checked" in text
           and "What was in the folder" in text and "checked against the original, byte for byte" in text, text[:600])
     check("... and names the undated photo as a photo, apart from the three files that are not",
-          "1 photo or video clip with no date" in text and "3 files that are not a photo or a video clip (pdf, psd, txt)" in text, text[-900:])
+          "1 photo or video clip with no date" in text and "3 files in the folder that aren't a photo or a video clip (pdf, psd, txt)" in text.replace("&#x27;", "'")
+          and "on the card" not in text, text[-900:])    # v41: her plainer words for the files that are not photos; a folder is never called a card
     plain = (records / "morning-report.md").read_text(encoding="utf-8") if (records / "morning-report.md").exists() else ""
     check("the plain-text report says the same (no memory card, nothing safe to format)",
           "the folder you backed up is exactly as it was" in plain and "memory card" not in plain and "safe to format" not in plain, plain[-500:])

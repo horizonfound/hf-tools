@@ -196,8 +196,10 @@ def the_words(w, b):
                   "Change how my shoots are named", "How should a shoot folder be named?", "Rename this backup&#x27;s shoots to match",
                   "Use a different drive next time", "Where should your next backup go?", "Anything you&#x27;d like to change?"):
         check(f"the report no longer says: {words.replace('&#x27;', chr(39))}", words not in page)
-    check("Make a second copy is what is left of the section: one line, her question and the button",
-          "id='opt-second'" in section and "Want a second backup, for extra security?" in section and "id='sc-open'>Make a second copy</button>" in section
+    # v41: on a card's report the question and its button are step 2 (above the shoots); the section keeps the box
+    step = page[page.find("id='opt-second'"):page.find("</button>", page.find("id='opt-second'"))]
+    check("Make a second backup is what is left of the options: step 2, her question and the button (v41), its box in the section",
+          page.count("id='opt-second'") == 1 and "No more cards? Make a second backup for extra security." in step and "id='sc-open'>Make a second backup" in step and "id='sc-panel'" in section
           and all(f"id='{i}'" not in page for i in ("opt-card", "opt-naming", "opt-drive", "oc-open", "nm-open", "nd-open")))
     check("its box starts closed", "id='sc-panel' hidden" in section)
     check("no path, no em dash, no 'Claude' in the section", no_path(w, section) and "\u2014" not in section and "Claude" not in section)
@@ -339,6 +341,11 @@ page = studio / "report.html"
 whole = lambda p: (lambda x: x.lstrip().lower().startswith("<!doctype") and x.rstrip().endswith("</html>") and "class='shoot'" in x)(Path(p).read_text(encoding="utf-8"))
 seen = {"swaps": 0, "straight": []}
 real_replace, real_write = this_computer.replace, Path.write_text
+# ours (v22 ci): a report that is already exactly what a rebuild would write is left alone (no new time for the open
+# page to reload on), so the one on disk is made an older build first: this rebuild has something to put in place
+_old = page.read_text(encoding="utf-8")
+_i = _old.rindex("</html>")
+page.write_text(_old[:_i] + "<!-- an older build -->" + _old[_i:], encoding="utf-8")
 def swap(src, dst, *a, **k):
     if Path(dst).name == "report.html":
         seen["swaps"] += 1
@@ -353,6 +360,10 @@ Path.write_text = write
 report_page.write_page(studio)
 seen["after_whole"] = whole(page)
 seen["left"] = sorted(n for n in os.listdir(studio) if n.endswith(".tmp"))
+_t = page.stat().st_mtime_ns
+_n = seen["swaps"]
+report_page.write_page(studio)          # ours (v22 ci): again, with nothing changed: nothing written, nothing swapped
+seen["again_untouched"] = page.stat().st_mtime_ns == _t and seen["swaps"] == _n
 print(json.dumps(seen))
 """
 
@@ -415,6 +426,8 @@ def naming(w, b, base):
     check("a rebuilt report takes its place whole: the old one is whole until the swap, the new one whole before it, no scratch file left",
           seen.get("swaps") == 1 and seen.get("old_whole") is True and seen.get("new_whole") is True and seen.get("left") == []
           and seen.get("after_whole") is True, str(seen))
+    check("OURS: rebuilt again with nothing changed, the report is left as it is (no new time for an open page to reload on)",
+          seen.get("again_untouched") is True, str(seen))
     check("no report page is ever opened to be written over while it is the report (only our scratch file is written)",
           seen.get("straight") == [], str(seen))
     # pressed again: nothing to do
@@ -561,7 +574,7 @@ def in_a_browser(work):
             # are pressed in tests/report_v35_check.py.)
             check("the three options are not on the page any more; Make a second copy is, as one line",
                   c.js("['oc','nm','nd'].every(i => !document.getElementById(i+'-open') && !document.getElementById(i+'-panel'))")
-                  and c.js("document.getElementById('sc-q').textContent") == "Want a second backup, for extra security?")
+                  and c.js("document.getElementById('sc-q').textContent") == "No more cards? Make a second backup for extra security.")    # (v41: step 2's words)
             check("no Write a note to my client button anywhere on the page",
                   c.js("document.querySelectorAll('.note-open, .note-ask, .note-wrap').length") == 0
                   and c.js("!/Write a note/.test(document.body.innerText)") is True)

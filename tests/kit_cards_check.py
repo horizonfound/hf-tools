@@ -183,6 +183,30 @@ def as_served(s, kit_name, saved):
     return (out[:at] + ideas_page.note_tag().encode("utf-8") + out[at:]).decode("utf-8")
 
 
+def wait_for_small_copies(s, k, most=120.0):
+    """# ours (v22 ci2): wait until the background job has made every photo's small copy (asking for the page again now
+    and then, which starts the job if it isn't running). True when all are made, else (made, of)."""
+    kit_module(s)
+    import arrange
+    import kit as kit_mod
+    end = time.time() + most
+    while True:
+        rows = arrange.sheet_rows(k)
+        _, made = arrange.page_photos(k, kit_mod.load_rec(k), rows)
+        if rows and made == len(rows):
+            return True
+        if time.time() > end:
+            return (made, len(rows))
+        page(s)
+        time.sleep(0.5)
+
+
+def first_difference(a, b):
+    """# ours (v22 ci2): where two pages first part, so a failure says what differed."""
+    i = next((j for j in range(min(len(a), len(b))) if a[j] != b[j]), min(len(a), len(b)))
+    return (a[max(0, i - 120):i + 120], b[max(0, i - 120):i + 120]) if a != b else ""
+
+
 def plain(fragment):
     return html.unescape(re.sub(r"<[^>]+>", " ", fragment))
 
@@ -337,10 +361,17 @@ def check_page_fresh(s):
     case("showing the kit page wrote nothing to the reel page's record", json.loads(rec_file.read_text(encoding="utf-8")) == rp)
 
     # the saved copy (kit.py page) is the page the server builds
+    # ours (v22 ci2): the page shows only photos whose small copy is made (the fanned photos beside the name), and the
+    # server makes those copies in the background after the first visits. On GitHub's slow Mac a copy landed between
+    # kit.py's build and the server's, so the two pages differed by one photo: both right for their moment. Wait until
+    # every copy is made, so the two builds see the same photos.
+    copies_made = wait_for_small_copies(s, k)
+    case("...(every photo of the kit has its small copy before the two pages are compared)", copies_made, copies_made)
     code, out = s.cmd("kit.py", "page", KIT)
     code2, text = page(s)
+    saved_as = as_served(s, k.name, (k / ".kit" / "Post kit.html").read_text(encoding="utf-8"))
     case("the saved copy kit.py page writes is the same page as the one served (which has the top bar put in, v39)",
-         code == 0 and as_served(s, k.name, (k / ".kit" / "Post kit.html").read_text(encoding="utf-8")) == text, (code, out[-200:]))
+         code == 0 and saved_as == text, (code, out[-200:], first_difference(saved_as, text)))
 
     # a laid-out carousel (this check's own record, as a Save slides in the designer leaves it)
     car = k / "Carousel"
@@ -779,7 +810,10 @@ def check_browser(c, s):
         went = True
     except chrome_drive.Timeout:
         went = False
-    case("a press on the Stories card opens the stories designer for this shoot", went and c.js("location.search") == "?kit=%s&kind=stories" % KQ, c.js("location.href"))
+    # ours (v22 ci2): once open, the designer writes the set it opened into its own address (design_js_core, replaceState,
+    # "&design=<id>"), so a slow look sees that too; the card's own link is the plain one
+    case("a press on the Stories card opens the stories designer for this shoot",
+         went and re.fullmatch(r"\?kit=%s&kind=stories(&design=[A-Za-z0-9]+)?" % re.escape(KQ), c.js("location.search")) is not None, c.js("location.href"))
     c.open(url)
     c.wait_for("document.querySelectorAll('a.piece').length === 3", 10)
     c.click("[data-piece=reel] h2")

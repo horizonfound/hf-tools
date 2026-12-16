@@ -128,7 +128,11 @@ TITLE_MOST, WHY_MOST, FEEL_MOST = 90, 700, 40
 PHOTOS_MOST = {"carousel": 20, "stories": 40}          # Instagram's carousel, a set of stories (design.py's limits)
 REEL_PHOTOS_MOST = 40                                   # reel_page.MAX_PICKS
 TREND_FRESH_DAYS = 14                                   # Nicole: "only from the last week or two"
-IDEA_FIELDS = {"kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "whole", "design", "trend", "sound", "text"}
+IDEA_FIELDS = {"kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "whole", "design", "trend", "sound", "text", "clips"}
+CLIP_IDEA_KINDS = ("bts", "broll", "voice")    # v41 (Nicole, Dec 14): ideas that may carry the shoot's own clips
+CLIPS_MOST = 12
+CLIP_LONGEST = 15.0                            # seconds of one clip an idea plays
+CLIP_SHORTEST = 1.0                            # ours (v41 fix): the shortest clip the reel page itself takes (its editor's 1 to 15 seconds)
 # v40 (Nicole, Dec 8): a shoot idea may be made on a trend ("trend": its name), carry a song tip ("sound"), and carry
 # text on screen ("text": [{"text", "on": a photo number, "to": the last photo it stays on}]) when it has a real angle:
 # behind the scenes, B-roll, talking, a voiceover, stories, and a photo reel only when it is a trend. Never a carousel.
@@ -141,6 +145,11 @@ TEXT_KINDS = ("bts", "broll", "talk", "voice", "stories")
 MARK_KINDS = ("photos", "bts")          # the reels whose photos are cut to the song from the sheet (kit.py picks --reel)
 DESIGN_KINDS = ("carousel", "stories")
 WHOLE_KINDS = ("photos", "carousel", "stories")   # Nicole, Dec 2: always the whole shoot as a reel, a carousel and stories
+# v41 (Nicole, Dec 14: "the first 3 should look repetitive for every single time you do a post kit"): the same three titles,
+# every shoot, whatever title was written; never counted as an idea given before
+WHOLE_TITLES = {"photos": "The images that stood out the most to me",
+                "carousel": "Your entire shoot, in one carousel",
+                "stories": "Your entire shoot, saved to a highlight"}
 TREND_FIELDS = {"title", "what", "sound", "how", "make", "words", "getsound", "steps", "lasts", "source", "url", "seen"}
 NO_WORDS_FIELDS = {"caption", "captions", "hook", "hooks", "hashtag", "hashtags", "words_on_post", "cta"}
 
@@ -491,6 +500,10 @@ def kit_by_words(words):
 def footage_clips(kit):
     """The kit's own clips (its Footage folder), by name: what an idea may lean on."""
     out = []
+    import kit_points
+    if kit_points.is_pointing(kit):             # ours (kit points): its videos are in its record, the same with the drive unplugged
+        return sorted(n for n in (p.get("vname") or p["name"] for p in kit_points.load(kit).values()
+                                  if p["what"] == "video" and "footage" in kit_points._roles(p)) if n.lower().endswith((".mov", ".mp4", ".m4v")))
     d = kit / "Footage"
     try:
         for f in sorted(d.iterdir()):
@@ -499,6 +512,26 @@ def footage_clips(kit):
     except OSError:
         pass
     return out
+
+
+def record_trouble(kit):
+    """ours (kit points): the plain words when a post kit that points at its photos and videos has a record that can't
+    be relied on right now (kit_points.why_unreadable), else "": its clips are then unknown, never "none". "" for every
+    other kit."""
+    import kit_points
+    return (kit_points.why_unreadable(kit) or "") if kit_points.is_pointing(kit) else ""
+
+
+def _clip_facts(kit):
+    """ours (v41 fix): {a clip's name, as the reel page matches it: its facts (length, refused)} for the kit's own
+    Footage, read the way the reel page reads them. {} when they can't be read right now (the names are still checked).
+    ours (kit points): a kit that points answers the same way with its drive unplugged (reel_page.list_videos: every
+    video in its record, from the facts the kit keeps)."""
+    try:
+        import reel_page
+        return {arrange._nfc(v["name"]).casefold(): (v.get("facts") or {}) for v in reel_page.list_videos(kit)}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
 
 
 # ---------- checking Claude's ideas ----------
@@ -567,8 +600,10 @@ def check_idea(x, rows, given_titles, seen_titles):
             raise ValueError(f"{nm} must be one photo's number on the sheet")
     if cover is None and not film:
         cover = ph[0]
+    if x.get("whole") and kind in WHOLE_TITLES:
+        title = WHOLE_TITLES[kind]           # v41: the same title every time, so the given-before check is not for it
     key = norm_title(title)
-    if key in given_titles:
+    if key in given_titles and not (x.get("whole") and kind in WHOLE_TITLES):
         raise ValueError(f"\"{title}\" was already given to this photographer ({given_titles[key]}). Never the same idea twice: write a different one")
     if key in seen_titles:
         raise ValueError(f"\"{title}\" is in this file twice")
@@ -605,6 +640,39 @@ def check_idea(x, rows, given_titles, seen_titles):
                 raise ValueError(f"text line {j}: \"on\" (and \"to\") are photos of this idea, in its order")
             lines.append({"text": t, "a": ph.index(a), "b": ph.index(b)})
         out["text"] = lines
+    if x.get("clips") is not None:
+        # v41 (Nicole, Dec 14: "you didn't use any of the behind the scenes videos"): the shoot's own clips, in the order
+        # they play, before the photos: [{"video": "<its file name in Footage>", "start": s, "end": e}], chosen from the
+        # one sheet of their steadiest seconds (steady.py). The names are checked against the kit by save.
+        if kind not in CLIP_IDEA_KINDS:
+            raise ValueError("clips are for a behind the scenes reel, a B-roll reel or a voiceover reel")
+        cl = x["clips"]
+        if not isinstance(cl, list) or not 1 <= len(cl) <= CLIPS_MOST:
+            raise ValueError(f"clips: a list of 1 to {CLIPS_MOST}, each {{\"video\", \"start\", \"end\"}}")
+        got = []
+        for j, c in enumerate(cl, 1):
+            if not isinstance(c, dict) or set(c) - {"video", "start", "end"} or not isinstance(c.get("video"), str) or not c["video"].strip():
+                raise ValueError(f"clip {j}: {{\"video\": its file name, \"start\", \"end\"}}")
+            try:
+                a, b = float(c.get("start", 0)), float(c.get("end"))
+            except (TypeError, ValueError):
+                raise ValueError(f"clip {j}: start and end are seconds")
+            # ours (v41 fix): a start or end that isn't a real number (NaN and Infinity read as numbers from a JSON
+            # file) passed every comparison below and was saved; the ideas pages then got an answer no browser can
+            # read (NaN isn't JSON), so the whole ideas page of that post kit stayed empty
+            if isinstance(c.get("start", 0), bool) or isinstance(c.get("end"), bool) or not (math.isfinite(a) and math.isfinite(b)):
+                raise ValueError(f"clip {j}: start and end are seconds")
+            if a < 0 or b <= a or b - a > CLIP_LONGEST:
+                raise ValueError(f"clip {j}: end after start, and at most {CLIP_LONGEST:g} seconds of it")
+            # ours (v41 fix): what the draft can't be made from is refused now, at save, never at the tap on the
+            # calendar: a clip under a second (the reel page takes 1 to 15 seconds), and the same seconds twice
+            if b - a < CLIP_SHORTEST - 0.005:
+                raise ValueError(f"clip {j}: at least {CLIP_SHORTEST:g} second of it (the whole moment, about 3 to 6 seconds)")
+            one = {"video": c["video"].strip(), "start": round(a, 2), "end": round(b, 2)}
+            if any(o["video"].casefold() == one["video"].casefold() and o["start"] == one["start"] and o["end"] == one["end"] for o in got):
+                raise ValueError(f"clip {j} is the same seconds of the same video as an earlier clip of this idea")
+            got.append(one)
+        out["clips"] = got
     if any(marks):
         out["marks"] = ",".join(f"{n}{m}" for n, m in zip(ph, marks))
     if design:
@@ -643,24 +711,48 @@ def _photos_and_marks(ph, kind):
 
 # v40 (Nicole, Dec 11): a carousel the Assistant lays out uses only full slides and Four (two on top, two below). Two
 # photos side by side "looks terrible" and crops people badly. The photographer can still choose any layout in the designer.
-OUR_CAROUSEL_LAYOUTS = ("full", "cs-4")
+OUR_CAROUSEL_LAYOUTS = ("full", "cs-4")        # (Dec 11 to Dec 14; kept for anything that still reads it)
+# v41 (Nicole, Dec 14: "switch it back to the Naya way"): the designer's own templates again, as the Naya carousel she
+# loved (Dec 4) was made, with every slide checked. Only the layouts that squeeze two people side by side stay out
+# (the Dec 11 problem: a person cropped away).
+NOT_OUR_CAROUSEL_LAYOUTS = ("cs-2t", "cs-three")
+# v41 (Nicole, Dec 14: "you stacked 2 photos side by side in the stories... it looks terrible"): stories the Assistant
+# lays out never put two or three photos in strips on one story either (Two up, Three strips, and the full story and
+# sneak peek sets, whose stories carry such strips). The photographer can still pick any of them in the designer.
+NOT_OUR_STORIES_LAYOUTS = ("sg-2", "sg-3", "sg-full", "sg-peek")
 # ours (v40 fix): what every command tells the Assistant about a carousel's design now matches what the check takes.
 # look, layouts --kind carousel, the draft help and proof still showed "tp-layered" and "cs-border", which save refuses,
 # so a "Give me ideas" could begin with a refused save (the photographer's plan spent on a second try).
-CAROUSEL_EXAMPLE = '[{"layout": "full", "photos": [12]}, {"layout": "cs-4", "photos": [3, 40, 7, 9]}, {"layout": "full", "photos": [55]}]'
-CAROUSEL_MAY = ('A carousel you lay out uses only "full" (one photo to a slide) and "cs-4" (four photos, two on top and two below): '
-                'full slides with a Four now and then; never two side by side or any other layout.')
+CAROUSEL_EXAMPLE = '[{"layout": "full", "photos": [12]}, {"layout": "tp-layered", "photos": [3, 40, 7, 9]}, {"layout": "cs-border", "photos": [55]}]'
+# ours (v41 fix): what the Assistant is told carries no client's name (it read "the Naya way" in every student's chat)
+CAROUSEL_MAY = ('A carousel you lay out uses the designer\'s own templates: full slides, a photo with a border, a wide photo '
+                'across two slides (never a person at the seam), a Four or a mosaic for close moments, wide photos stacked (the strongest '
+                'in the middle), mixed to suit the shoot\'s feeling. Never two people squeezed side by side ("cs-2t" and "cs-three" are refused). '
+                'Check every slide with proof.')
+# ours (v41 fix): stories are told what a save takes too. look, layouts --kind stories and the drafts help still said
+# "any of the stories layouts" and listed sg-2, sg-3, sg-full and sg-peek with nothing against them, which save now
+# refuses: a set of stories could begin with a refused save (the photographer's plan spent on a second try).
+STORIES_MAY = ('Stories you lay out never put photos in strips on one story: "sg-2", "sg-3", "sg-full" and "sg-peek" are refused. '
+               'Use a full story, a border, a grid of four or more, a mosaic, a mood board or a collage.')
+STORIES_EXAMPLE = '[{"layout": "full", "photos": [12]}, {"layout": "sg-4", "photos": [3, 40, 7, 9]}, {"layout": "sg-border1", "photos": [55]}]'
 
 
 def our_carousel_layouts(kind, parts):
     """None, or why a carousel design the Assistant chose uses a layout it may not (OUR_CAROUSEL_LAYOUTS)."""
+    if kind == "stories" and isinstance(parts, list):
+        for j, p_ in enumerate(parts, 1):
+            lid = str((p_ or {}).get("layout") or "") if isinstance(p_, dict) else ""
+            if lid.casefold() in NOT_OUR_STORIES_LAYOUTS:
+                return (f"part {j}: \"{lid}\" puts photos in strips side by side on one story, which looks squeezed. Use a full "
+                        "story, a border, a grid of four or more, a mosaic, a mood board or a collage")
+        return None
     if kind != "carousel" or not isinstance(parts, list):
         return None
     for j, p_ in enumerate(parts, 1):
         lid = str((p_ or {}).get("layout") or "") if isinstance(p_, dict) else ""
-        if lid.casefold() not in OUR_CAROUSEL_LAYOUTS:
-            return (f"part {j}: \"{lid}\" isn't one I may use. A carousel I lay out uses only \"full\" (one photo to a slide) "
-                    "and \"cs-4\" (four photos, two on top and two below); never two side by side or any other layout")
+        if lid.casefold() in NOT_OUR_CAROUSEL_LAYOUTS:
+            return (f"part {j}: \"{lid}\" squeezes photos side by side, which crops people. Use another of the designer's "
+                    "templates (a full slide, a border, a Four, a stack, a wide photo across two slides)")
     return None
 
 
@@ -725,12 +817,44 @@ def check_file(kit, data):
         if x.get("title"):
             given.setdefault(norm_title(x["title"]), f"{shown(kit)}, {str(x.get('at') or '')[:10]}")
     clips = footage_clips(kit)
+    trouble = record_trouble(kit)                # ours (kit points)
+    vfacts = None
     seen, out = set(), []
     for i, x in enumerate(data["ideas"], 1):
         try:
             y = check_idea(x, rows, given, seen)
         except ValueError as e:
             return None, f"idea {i}: {e}"
+        if trouble and (y.get("clips") or (y["kind"] in ("bts", "broll") and not y["film"])):
+            return None, f"idea {i}: {trouble.rstrip('.')}"     # ours (kit points): which clips there are can't be told: never "there's no clip"
+        if y.get("clips"):
+            # ours (v41 fix): a name is matched the way the reel page matches it (an accent typed one way and stored the
+            # other is the same file), and kept as the file is really called
+            names = {arrange._nfc(c).casefold(): c for c in clips}
+            bad = [c["video"] for c in y["clips"] if arrange._nfc(c["video"]).casefold() not in names]
+            if bad:
+                return None, f"idea {i}: there's no clip called \"{bad[0]}\" in this post kit's Footage folder"
+            for c in y["clips"]:
+                c["video"] = names[arrange._nfc(c["video"]).casefold()]
+            # ours (v41 fix): seconds past the end of the video saved fine, and then the idea's draft could never be
+            # made (a tap on the calendar stopped every time, with a reel started and left empty). Checked here,
+            # against the video's own length, when it can be read
+            if vfacts is None:
+                vfacts = _clip_facts(kit)
+            for j, c in enumerate(y["clips"], 1):
+                f = vfacts.get(arrange._nfc(c["video"]).casefold())
+                if not f:
+                    continue
+                if f.get("refused"):
+                    return None, f"idea {i}: clip {j}: {c['video']} can't be used ({f['refused']})"
+                length = float(f.get("length") or 0)
+                if length > 0 and c["end"] > length + 0.02:
+                    if c["start"] >= length - 0.02 or c["end"] > length + 0.5:
+                        return None, (f"idea {i}: clip {j}: {c['video']} is {length:.1f} seconds long, and this is {c['start']:g} to {c['end']:g}."
+                                      " Give seconds that are in the video")
+                    c["end"] = round(length, 2)          # a hair over (times read off a sheet): its end is the video's end
+                if c["end"] - c["start"] < CLIP_SHORTEST - 0.005 and not (c["start"] <= 0.02 and length < CLIP_SHORTEST):
+                    return None, f"idea {i}: clip {j}: at least {CLIP_SHORTEST:g} second of it"
         if y["kind"] in ("bts", "broll") and not y["film"] and not clips:
             # ours (v38 fix): a reel made of the shoot's clips, in a kit with no clips
             return None, (f"idea {i}: this shoot has no clips, so a {KINDS[y['kind']]['tag'].lower()} can't be made from them."
@@ -798,12 +922,22 @@ def save_from_file(kit, path):
             n = max([int(b.get("n") or 0) for b in rec["batches"]] or [0]) + 1
             top = max([int(x["id"][1:]) for x in rec["ideas"] if re.fullmatch(r"i\d+", x["id"])] or [0])
             at = now()
+            # v41 (Nicole, Dec 14): the whole shoot comes first, always in this order: the reel, the carousel, the
+            # stories ("most of the time people are just going to want to share the photos from their shoot"); then
+            # the rest as written (a stable sort keeps their order)
+            ideas.sort(key=lambda x: (0, WHOLE_KINDS.index(x["kind"])) if x.get("whole") and x["kind"] in WHOLE_KINDS else (1, 0))
             for k, x in enumerate(ideas, 1):
                 x.update(id=f"i{top + k}", picked=False, at=at, batch=n)
                 rec["ideas"].append(x)
             rec["batches"].append({"n": n, "at": at, "count": len(ideas)})
             save_ideas(kit, rec)
             in_kit = True
+        for x in ideas:                       # v41: each carousel's and stories' slides drawn for its card, now
+            if x.get("kind") in ("carousel", "stories") and isinstance(x.get("design"), list) and x["design"]:
+                try:
+                    card_slides(kit, x, make=True)
+                except (Exception, SystemExit):  # noqa: BLE001  (the card shows the photos in order instead)
+                    pass
         if notify:
             set_ready(kit, n, at)
         with arrange.locked(home_lock()):
@@ -838,6 +972,24 @@ def save_from_file(kit, path):
     if film:
         warn += ("\nWARNING: no " + " and no ".join(film) + " idea yet. Every shoot's ideas carry both film groups; with no clips"
                  " in the kit, one still comes, said honestly (\"Did you get any behind the scenes? Add your clips and this becomes...\").")
+    # v41 (Nicole, Dec 14: "the first two ... are using the same photo, so it's not exciting to look at"): every card opens
+    # on a photo of its own (a reel's cover, a carousel's or stories' first slide), above all the three whole ones
+    def opener(x):
+        d = x.get("design")
+        if x["kind"] in ("carousel", "stories") and isinstance(d, list) and d and d[0].get("photos"):
+            return d[0]["photos"][0]
+        return x.get("cover") or (x.get("photos") or [None])[0]
+    seen, same = {}, []
+    for x in ideas:
+        o = opener(x)
+        if o is not None and not x.get("film"):
+            if o in seen:
+                same.append(f"\"{seen[o]}\" and \"{x['title']}\" both open on photo {o}")
+            else:
+                seen[o] = x["title"]
+    if same:
+        warn += ("\nWARNING: two ideas open on the same photo (" + "; ".join(same) + "). Give each its own opener (a reel's"
+                 " \"cover\", the first photo of a carousel's or stories' design), the whole-shoot reel, carousel and stories most of all.")
     st = [x for x in every if x["kind"] == "stories" and not x.get("whole")]
     if len(st) > 1 and all("poll" in str(x.get("why", "")).lower() for x in st):
         warn += ("\nWARNING: every stories idea is a poll. Vary them: a few photos then them talking about them, \"this gallery has"
@@ -1415,6 +1567,17 @@ def new_clip_since(kit, when):
         t = datetime.fromisoformat(str(when)).timestamp() if when else 0
     except ValueError:
         t = 0
+    import kit_points
+    if kit_points.is_pointing(kit):
+        # ours (kit points): when it was added to the kit is in the kit's record, the same with its drive unplugged (a
+        # video filmed last year and added today is new here, as a copy made today was)
+        for v in kit_points.videos(kit):
+            try:
+                if v["name"].lower().endswith((".mov", ".mp4", ".m4v")) and datetime.fromisoformat(v["added"]).timestamp() > t:
+                    return True
+            except ValueError:
+                continue
+        return False
     d = kit / "Footage"
     try:
         for f in d.iterdir():
@@ -2194,7 +2357,11 @@ def take_off(post_id):
                 return None, posted
             if x is None or x.get("status") != "green":
                 return None, "That post isn't in your queue anymore."
+            was = {k: x[k] for k in ("date", "date_by") if isinstance(x.get(k), str) and x[k]}
             pq.set_status(p, x, "yellow", by="calendar")
+            # ours (v41 fix): what the calendar took off is noted on the post itself (its day, and who set it), so Undo
+            # puts back exactly that, and only a post the calendar took off (see put_back)
+            x[pq.OFF_CAL] = dict(was, at=now())
             pq.save(p)
             pq.write_page(p)
         return title, None
@@ -2209,7 +2376,13 @@ def take_off(post_id):
             if c.get("posted_at") or (x is not None and x.get("status") == "posted"):
                 return None, posted
             cal["posts"] = [y for y in cal["posts"] if y is not c]
-            cal["off"] = [y for y in cal.get("off") or [] if isinstance(y, dict)] + [dict(c, off_at=now())]
+            # ours (v41 fix): the notes of an earlier time off never ride along (a post put back by an older Undo kept
+            # them, and a later Undo then put a reel in line that had not been there)
+            gone = dict({k: v for k, v in c.items() if k not in OFF_NOTES}, off_at=now())
+            if x is not None and x.get("status") == "green":
+                gone["off_piece"] = True      # v41: Undo (the calendar's three dots) puts its reel back in line
+                gone["off_was"] = {k: x[k] for k in ("date", "date_by") if isinstance(x.get(k), str) and x[k]}   # ours (v41 fix): on the day it had
+            cal["off"] = [y for y in cal.get("off") or [] if isinstance(y, dict)] + [gone]
             if x is not None and x.get("status") == "green":      # its reel is in line too: it would show as its own post
                 pq.set_status(p, x, "yellow", by="calendar")
                 pq.save(p)
@@ -2224,9 +2397,108 @@ def take_off(post_id):
                     if i is not None and i.get("picked"):
                         i["picked"] = False
                         save_ideas(kit, rec)
+                        _off_note(post_id, "off_unpicked")      # v41: Undo ticks it again
             except (Exception, SystemExit) as e:  # noqa: BLE001
                 arrange.log(f"ideas: an idea taken off the calendar is still ticked ({e.__class__.__name__})")
     return title, None
+
+
+def _off_note(post_id, key):
+    """v41: mark the newest "off" entry of a post (what take_off changed), so put_back can undo exactly that."""
+    with arrange.locked(home_lock()):
+        cal = load_cal()
+        mine = [y for y in cal.get("off") or [] if isinstance(y, dict) and y.get("id") == post_id]
+        if mine:
+            mine[-1][key] = True
+            _write(HOME / CALENDAR, dict(cal, v=1))     # not save_cal: nothing on the calendar changed
+
+
+OFF_NOTES = ("off_at", "off_by", "off_piece", "off_unpicked", "off_was")     # what take_off notes on a post in the "off" list
+
+
+def _iso_day(d):
+    try:
+        return date.fromisoformat(d).isoformat() if isinstance(d, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else None
+    except ValueError:
+        return None
+
+
+def _piece_back(p, x, was):
+    """ours (v41 fix): a queue post goes back in line as it was before the calendar took it off: the day it had and who
+    had set it (the calendar or the queue's own rhythm), never a day a page sends. With no day noted, the line's own."""
+    import posting_queue as pq
+    pq.set_status(p, x, "green", by="calendar")
+    d = _iso_day((was or {}).get("date"))
+    if d:
+        x["date"] = d
+        if (was or {}).get("date_by") == "calendar":
+            x["date_by"] = "calendar"
+        else:
+            x.pop("date_by", None)
+        _slots_by_date(p)
+        pq.schedule(p)
+
+
+def put_back(post_id, day=None, off_by=None):
+    """v41 (Nicole, Dec 14: "there's no way to remove something off the calendar"): Undo for the calendar's
+    Take it off my calendar. The very post taken off comes back on its day, reminder and all; its reel goes back in
+    line and its idea is ticked again, only where take_off changed them. A posting queue post (q:) goes back in line
+    on the day it had. Returns (True, None) or (None, why). One already back is fine.
+    ours (v41 fix): `day` is not used any more (a day is never taken from a page: what take_off noted is put back).
+    `off_by`: whose taking off this undoes (None: the calendar's own or the chat's; single_ideas.OFF_BY: Remove's)."""
+    import posting_queue as pq
+    if post_id.startswith("q:"):
+        with pq.queue_lock():
+            p = pq.load()
+            x = next((y for y in p["pieces"] if y.get("id") == post_id[2:]), None)
+            if x is None:
+                return None, "That post isn't in your queue anymore."
+            if x.get("status") == "green":
+                return True, None
+            was = x.get(pq.OFF_CAL) if isinstance(x.get(pq.OFF_CAL), dict) else None
+            if x.get("status") != "yellow" or was is None:      # ours (v41 fix): only one the calendar took off
+                return None, "That post can't go back on your calendar from here."
+            _piece_back(p, x, was)
+            pq.save(p)
+            pq.write_page(p)
+        return True, None
+    with arrange.locked(home_lock()):
+        with pq.queue_lock():
+            cal = load_cal()
+            if any(y.get("id") == post_id for y in cal["posts"]):
+                return True, None
+            mine = [y for y in cal.get("off") or [] if isinstance(y, dict) and y.get("id") == post_id and (y.get("off_by") or None) == off_by]
+            if not mine:
+                return None, "That post can't come back now. Add it again with + on its day."
+            y = mine[-1]
+            c = {k: v for k, v in y.items() if k not in OFF_NOTES}
+            # ours (v41 fix): an idea that went back on the calendar another way meanwhile is never on it twice
+            for key in ("idea", "sidea"):
+                if c.get(key) and any(z.get(key) == c[key] and z.get("kit") == c.get("kit") for z in cal["posts"]):
+                    return True, None
+            cal["off"] = [z for z in cal.get("off") or [] if z is not y]
+            cal["posts"].append(c)
+            save_cal(cal)
+            if y.get("off_piece"):
+                p = pq.load()
+                x = _linked_piece(p, c)
+                if x is not None and x.get("status") == "yellow":
+                    _piece_back(p, x, y.get("off_was") if isinstance(y.get("off_was"), dict) else {"date": c.get("date"), "date_by": "calendar"})
+                    pq.save(p)
+                    pq.write_page(p)
+    if y.get("off_unpicked") and c.get("idea"):
+        kit = kit_dir_of(c)
+        if kit is not None:
+            try:
+                with arrange.locked(lock_of(kit)):
+                    rec = load_ideas(kit)
+                    i = next((z for z in rec["ideas"] if z["id"] == c["idea"]), None)
+                    if i is not None and not i.get("picked"):
+                        i["picked"] = True
+                        save_ideas(kit, rec)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                arrange.log(f"ideas: an idea put back on the calendar isn't ticked ({e.__class__.__name__})")
+    return True, None
 
 
 def _new_id(cal):
@@ -3345,7 +3617,7 @@ def auto_design(kind, nums):
     design (ideas.py draft --design) is the real way."""
     lays, K = _layouts_of(kind)
     by = {t["id"]: t for t in lays}
-    if kind == "carousel":                                  # v40 (Nicole, Dec 11): only full slides and Four
+    if False:                                               # v40's full-and-Four draft (Dec 11); off since Dec 14 (the Naya way)
         parts, rest, since = [], list(nums), 0
         while rest and len(parts) < K["slides"][1]:
             # ours (v40 fix): also a Four when the photos left would not fit one to a slide in the slides left (36 photos
@@ -3358,8 +3630,8 @@ def auto_design(kind, nums):
                 parts.append({"layout": "full", "photos": rest[:1]})
                 rest, since = rest[1:], since + 1
         return parts
-    plan = (["sg-full", "sg-collage-set", "sg-peek", "sg-borders", "sg-4", "sg-2", "full"] if kind == "stories"
-            else ["tp-postcard", "tp-overlay-frames", "tp-gallery", "tp-layered", "cs-mosaic", "cs-4", "cs-2t", "cs-border"])
+    plan = (["sg-collage-set", "sg-borders", "sg-4", "full"] if kind == "stories"      # v41: no strips side by side
+            else ["tp-postcard", "tp-overlay-frames", "tp-gallery", "tp-layered", "cs-mosaic", "cs-4", "cs-border"])   # v41: no cs-2t
     parts, rest, slides = [], list(nums), 0
     first = True
     while rest:
@@ -3381,6 +3653,10 @@ def auto_design(kind, nums):
 
 
 CLIP_KINDS = ("bts", "broll")
+
+
+class _OwnClips(list):
+    """ours (v41 fix): an idea's own clips as its draft's moments (make_draft), told apart from a footage look's."""
 
 
 def _load_moments(path):
@@ -3643,7 +3919,7 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
     if isinstance(idea.get("draft"), dict) and idea["draft"] and not again:
         return True, f"\"{idea['title']}\" already has its draft. Nothing was changed. (ideas.py draft ... --again makes a new one and keeps this one, renamed.)"
     kind0 = idea.get("kind")
-    if layout is not None and by == "claude" and kind0 == "carousel":
+    if layout is not None and by == "claude" and kind0 in DESIGN_KINDS:      # ours (v41 fix): stories too, held to the same rule as a save
         # ours (v40 fix): a carousel design the Assistant gives now (draft --design) is held to full and Four, as a
         # design saved with an idea is (check_design). The idea's own saved design (an older one too), a tap on the
         # page and the photographer's own choices in the designer are never refused here.
@@ -3677,7 +3953,33 @@ def make_draft(kit, idea_id, order=None, by="claude", moments_file=None, layout=
                        f"the designer's own layouts, never one flat photo after another. ideas.py layouts --kind {kind0} lists them; "
                        f"then ideas.py draft \"{kit.name}\" --idea {idea_id} --design <file> (a UTF-8 JSON list: [{{\"layout\": \"...\", \"photos\": [...]}}, ...]).")
     moments = None
+    if not moments_file and isinstance(idea.get("clips"), list) and idea["clips"]:
+        # v41: the idea's own clips (chosen when it was written, from the sheet of steadiest seconds) are its draft's
+        # ours (v41 fix): a clip that has left the Footage folder since (or been cut shorter) is left out, as its card
+        # leaves it out, so the rest of the idea still becomes its draft; with none left it waits at "add your video"
+        trouble = record_trouble(kit)
+        if trouble:
+            return False, trouble                   # ours (kit points): before a reel is started and left empty
+        facts = _clip_facts(kit)
+        moments = _OwnClips()
+        for c in idea["clips"]:
+            try:
+                a_, b_ = float(c["start"]), float(c["end"])
+                f = facts.get(arrange._nfc(str(c["video"])).casefold()) if facts else {}
+                if f is None or f.get("refused"):
+                    continue
+                if float(f.get("length") or 0) > 0:
+                    b_ = min(b_, float(f["length"]))
+                if b_ - a_ < CLIP_SHORTEST - 0.005 and not (a_ <= 0.02 and 0 < float(f.get("length") or 0) < CLIP_SHORTEST):
+                    continue
+                moments.append({"video": c["video"], "start": round(a_, 2), "end": round(b_, 2), "label": ""})
+            except (KeyError, TypeError, ValueError):
+                continue
+        moments = moments or None
     if moments_file:
+        trouble = record_trouble(kit)
+        if trouble:
+            return False, trouble                   # ours (kit points)
         try:
             moments = _load_moments(moments_file)
         except ValueError as e:
@@ -3877,9 +4179,19 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             _note_reel_print(kit, idea_id, left)
         if moments:
             import tempfile
+            own_clips = isinstance(moments, _OwnClips)
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
                 json.dump({"moments": moments}, tf)
-            r = subprocess.run([sys.executable, str(HERE / "footage.py"), "moments", kit.name, "--file", tf.name, "--reel", name],
+            cmd = [sys.executable, str(HERE / "footage.py")]
+            if own_clips:
+                # ours (v41 fix): the idea's own clips are whole moments, 1 to 15 seconds (what the reel page's own
+                # editor takes), but a footage look's moments are held to 3 to 4 seconds: every idea whose clip ran
+                # 4.5 or 5 seconds stopped here with a reel started and left empty, on every tap. The same command,
+                # checks and writer, with the lengths the idea was checked against when it was saved.
+                cmd = [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import footage; "
+                       "footage.MOMENT_SECONDS = (float(sys.argv[2]), float(sys.argv[3])); sys.argv = ['footage.py'] + sys.argv[4:]; "
+                       "sys.exit(footage.main())", str(HERE), str(CLIP_SHORTEST), str(CLIP_LONGEST)]
+            r = subprocess.run(cmd + ["moments", kit.name, "--file", tf.name, "--reel", name],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
             try:
                 os.unlink(tf.name)
@@ -4039,6 +4351,150 @@ def _notes_filled(kit, idea, vid):
         arrange.log(f"ideas: that the reel's notes were filled couldn't be noted ({e.__class__.__name__})")
 
 
+CARDS = "cards"                 # v41: <kit>/.kit/cards/<idea>-<design's fingerprint>-<n>.jpg, each slide of an idea's design
+CARD_SCALE = {"carousel": 0.5, "stories": 0.36}
+CARD_FILE = re.compile(r"[a-z]\d+-[0-9a-f]{10}-\d{1,2}\.jpg")
+_CARD_MAKING = set()
+_CARD_FAILED = {}               # ours (v41 fix): (kit, stem): when its drawing last failed
+CARD_RETRY = 120                # ... and the seconds before it is tried again (it was tried again on every look of every open page)
+
+
+def card_slides(kit, x, cache=None, make=False):
+    """A post kit idea's card slides (card_slides_design with the idea's own design)."""
+    return card_slides_design(kit, x["id"], x["kind"], x["design"], make=make)
+
+
+def card_slides_design(kit, key, kind, design_parts, make=False):
+    """v41 (Nicole, Dec 14: "it should just show the design in the preview"): an idea's design as its card shows it, one
+    small picture per slide, drawn exactly as `proof` draws it: {"slides": n, "urls": [...]}. Pictures not made yet are
+    made in the background (make=True makes them now), and None is answered until they are: the card shows the
+    photos in order meanwhile."""
+    import hashlib
+    x = {"id": key, "kind": kind, "design": design_parts}      # (v41: the same for a single post idea, whose photos are the library's)
+    try:
+        fp = hashlib.sha1(json.dumps([x["kind"], x["design"]], sort_keys=True).encode()).hexdigest()[:10]
+        stem = f"{x['id']}-{fp}"
+        d = kit / ".kit" / CARDS
+        have = sorted(d.glob(stem + "-*.jpg"), key=lambda f: int(f.stem.rsplit("-", 1)[1])) if d.is_dir() else []
+        n_need = None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+    def work():
+        try:
+            rows = kit_rows(kit)
+            st = design_state(x["kind"], x["design"], rows)
+            import look_closer as lc
+            for old in ([*d.glob(f"{x['id']}-*.jpg"), *d.glob(f".{x['id']}-*.done")] if d.is_dir() else []):
+                if not (CARD_FILE.fullmatch(old.name) or re.fullmatch(r"\.[a-z]\d+-[0-9a-f]{10}\.done", old.name)):
+                    continue                  # ours (v41 fix): only a file named the way our own drawings are
+                if not old.name.startswith((stem + "-", f".{stem}.")):
+                    try:
+                        old.unlink()          # our own drawing of an earlier design of this idea, never a photo
+                    except OSError:
+                        pass
+            _CARD_FAILED.pop((str(kit), stem), None)
+            lc.slide_jpegs(kit, x["kind"], st, d, stem, CARD_SCALE.get(x["kind"], 0.5))
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            _CARD_FAILED[(str(kit), stem)] = time.time()
+            arrange.log(f"ideas: {x.get('id')}'s card slides couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
+        finally:
+            _CARD_MAKING.discard((str(kit), stem))
+
+    done = (d / ".done-" ).with_name(f".{stem}.done")
+    if have and done.exists():
+        kq = quote(kit.name)
+        return {"slides": len(have), "urls": [f"/idea-card?kit={kq}&f={quote(f.name)}" for f in have]}
+    if (str(kit), stem) in _CARD_MAKING:
+        return None
+    if not make and time.time() - _CARD_FAILED.get((str(kit), stem), 0) < CARD_RETRY:
+        return None
+    _CARD_MAKING.add((str(kit), stem))
+
+    def work_and_mark():
+        work()
+        try:
+            if sorted(d.glob(stem + "-*.jpg")) and not _card_failed(kit, stem):
+                d.mkdir(parents=True, exist_ok=True)
+                done.write_text("", encoding="utf-8")
+                _CARD_FAILED.pop((str(kit), stem), None)
+        except OSError:
+            pass
+    if make:
+        work_and_mark()
+        return card_slides_design(kit, key, kind, design_parts)
+    threading.Thread(target=work_and_mark, daemon=True).start()
+    return None
+
+
+def _card_failed(kit, stem):
+    return (str(kit), stem) in _CARD_FAILED
+
+
+def card_design(kit, x, cache=None):
+    """(v41, first try: the design drawn by the page itself; it showed thin bands and slivers. card_slides is used.)"""
+    try:
+        rows = (cache or {}).get("_rows")
+        if rows is None:
+            rows = kit_rows(kit)
+            if cache is not None:
+                cache["_rows"] = rows
+        st = design_state(x["kind"], x["design"], rows)
+        import design
+        K = design.KINDS[design.STORIES if x["kind"] == "stories" else design.CAROUSEL]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    out = []
+    for b in st.get("blocks") or []:
+        if b.get("type") == "text" or b.get("n") is None or b.get("logo"):
+            continue
+        bd = b.get("border") if isinstance(b.get("border"), dict) else {}
+        out.append({"n": b["n"], "x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"],
+                    "ox": b.get("ox", 0.5), "oy": b.get("oy", 0.5), "bd": bd.get("w") or 0, "bc": bd.get("color") or ""})
+    return {"slides": int(st["slides"]), "bg": st.get("bg") or "#ffffff", "w": K["w"], "h": K["h"], "blocks": out}
+
+
+def clip_urls(kit, clips, cache=None):
+    """v41: an idea's clips as the page plays them: [{"u": the reel page's own /reel-video address, "s", "e"}], never a
+    path. A clip that isn't in the kit any more is left out."""
+    import kit_points
+    if kit_points.is_pointing(kit):
+        # ours (kit points): from the kit's record. With the drive unplugged a clip plays from the kit's own small copy;
+        # one that has none yet is left off the card until the drive is back (the photos still play)
+        out = []
+        vids = (cache or {}).get("_vids")
+        if vids is None:
+            vids = kit_points.videos(kit)
+            if cache is not None:
+                cache["_vids"] = vids
+        by = {arrange._nfc(v["name"]).casefold(): v for v in vids}
+        for c in clips:
+            v = by.get(arrange._nfc(re.sub(r"^Footage/", "", str(c.get("video") or ""))).casefold())
+            if v is not None and (v["state"] == "here" or kit_points.kept_video(kit, v["key"]) is not None):
+                out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0)})
+        return out
+    try:
+        import reel_page
+        vids = (cache or {}).get("_vids")
+        if vids is None:
+            vids = reel_page.list_videos(kit)
+            if cache is not None:
+                cache["_vids"] = vids
+    except (Exception, SystemExit):  # noqa: BLE001  (no clips on the card; the photos still play)
+        return []
+    out = []
+    for c in clips:
+        v = reel_page.video_by_name(kit, c.get("video"), vids)
+        if v is not None:
+            try:      # a video a browser can't play as it is (an iPhone's) gets its small copy made, as the reel page does
+                if not (v.get("facts") or {}).get("plays_as_is") and not v.get("away"):
+                    reel_page.preview_state(kit, v)
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
+            out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0)})
+    return out
+
+
 def drafts_needed(kit):
     cal = load_cal()
     on = {c.get("idea"): c for c in cal["posts"] if kit_dir_of(c) is not None and kit_dir_of(c).name == kit.name}
@@ -4065,12 +4521,17 @@ def kit_state(kit):
         unread = unread or "calendar"
     on = {c.get("idea"): c for c in cal["posts"] if kit_dir_of(c) is not None and kit_dir_of(c).name == kit.name}
     cache = {}
+    vcache = {}                 # v41: the kit's videos, listed once for every idea's clips
     ideas = []
     for x in rec["ideas"]:
         c = on.get(x["id"])
         stage, words = stage_of(kit, x, bool(c and c.get("posted_at")), cache) if c else ("", "")
         y = {k: x.get(k) for k in ("id", "kind", "feel", "title", "why", "photos", "cover", "cover2", "film", "picked", "whole",
                                    "marks", "trend", "sound", "text", "design")}     # v40: what its preview plays and says
+        if x.get("clips"):
+            y["clips"] = clip_urls(kit, x["clips"], vcache)    # v41: its clips play first on the card
+        if x.get("kind") in ("carousel", "stories") and isinstance(x.get("design"), list) and x["design"]:
+            y["dcard"] = card_slides(kit, x, vcache)             # v41: the card shows the design it will be made with
         y["tag"] = KINDS.get(x["kind"], KINDS["photos"])["tag"]
         y["short"] = KINDS.get(x["kind"], KINDS["photos"])["short"]
         y["group"] = group_of(x)
@@ -4195,7 +4656,7 @@ def pick(kit, idea_id, on=True):
 # ---------- the page server's routes (posting_queue.py hands these here) ----------
 
 GET_PATHS = ("/ideas-state", "/calendar-state", "/idea-open", CALENDAR_PAGE, "/calendar-cover",   # Dec 3: + the grid's photo picker
-             "/put-day.js", "/put-day-state", "/made-posts")                                       # round 4: the day picker
+             "/put-day.js", "/put-day-state", "/made-posts", "/idea-card")                         # round 4: the day picker; v41
 POST_PATHS = ("/ideas",)
 
 
@@ -4392,6 +4853,22 @@ def handle_get(handler, path, query):
             handler.end_headers()
             handler.wfile.write(body)
             return
+        if path == "/idea-card":       # v41: one slide of an idea's design, drawn for its card
+            f = _one(query, "f")
+            p_ = kit / ".kit" / CARDS / f if CARD_FILE.fullmatch(f or "") else None
+            try:
+                body = p_.read_bytes() if p_ is not None and p_.is_file() and not p_.is_symlink() else None
+            except OSError:
+                body = None
+            if body is None:
+                return _json(handler, {"ok": False}, 404)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "image/jpeg")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "private, max-age=86400")
+            handler.end_headers()
+            handler.wfile.write(body)
+            return
         if path == "/ideas-state":
             st = kit_state(kit)
             # (v38 fix) an ideas.json that can't be read is never answered as a kit with no ideas
@@ -4422,7 +4899,7 @@ def handle_get(handler, path, query):
             pass
 
 
-ACTIONS = {"pick", "unpick", "place", "add", "move", "posted", "unposted", "asked", "popup", "seen",
+ACTIONS = {"pick", "unpick", "place", "add", "move", "posted", "unposted", "off", "back", "asked", "popup", "seen",
            "reorder", "often", "cover", "remind", "put", "day"}      # Dec 3 (one set of dates): the grid's and the kit's
 
 
@@ -4498,11 +4975,17 @@ def handle_post(handler, path, query):
                 return _json(handler, {"ok": False, "words": why}, 409)
             day = this_computer.strftime(date.fromisoformat(c["date"]), "%a, %b %-d")
             return _json(handler, {"ok": True, "day": day, "date": c["date"], "words": f"On your calendar {day}."})
-        if a in ("move", "posted", "unposted"):
+        if a in ("move", "posted", "unposted", "off", "back"):
             if not pid:
                 return _json(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
             if a == "move":
                 ok, why = move(pid, body.get("day"))
+            elif a == "off":                         # v41: the calendar's three dots, Take it off my calendar
+                title, why = take_off(pid)      # in the page server a saved calendar or queue starts its own reminders round
+                ok = title is not None
+            elif a == "back":                        # v41: its Undo
+                ok, why = put_back(pid, body.get("day"))
+                ok = bool(ok)
             else:
                 ok, why = set_posted(pid, a == "posted")
             return _json(handler, {"ok": ok, "words": why, "cal": calendar_state()}, 200 if ok else 409)
@@ -4578,7 +5061,17 @@ def cmd_look(kit, notes=False):
     say(f"SHEETS: ideas.py closer \"{kit.name}\" draws every photo big, 12 to a sheet (round 16; kit.py sheet's 48 to a sheet are"
         " too small to pick a carousel from). Ideas come only from what is really in the photos."
         + (" Give it a 10-minute timeout; run again, it carries on." if len(rows) > 150 else ""))
-    say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
+    trouble = record_trouble(kit)                # ours (kit points)
+    if trouble:
+        say(f"CLIPS: not known right now. {trouble}")
+    else:
+        say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
+        import kit_points
+        if clips and kit_points.is_pointing(kit):
+            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False)
+            if not g["ok"]:
+                say(f"  RIGHT NOW: {g['words']} (The clips are still this shoot's, and everything else here works without them; only a"
+                    " new look at the videos themselves, steady.py, waits. Say that line to them if an idea needs one.)")
     if not notes:                      # what only new ideas need
         try:
             rec = load_ideas(kit)
@@ -4596,8 +5089,9 @@ def cmd_look(kit, notes=False):
             say(f"(couldn't read {e} just now)")
         fresh = fresh_trends()
         say(f"TRENDS THIS WEEK: {len(fresh)}" + ("" if fresh else " (none saved: \"What's trending right now?\" finds them)"))
-        say("ALWAYS (Nicole, Dec 2): the whole shoot told in full three ways, the best, most engaging photos in an order that flows:"
-            " a Photo reel, a Carousel and Stories, each marked \"whole\": true, besides the detail and side ideas.")
+        say("ALWAYS (Nicole, Dec 2 and Dec 14): the FIRST three ideas are the whole shoot, in this order: a Photo reel, a Carousel,"
+            " Stories, each marked \"whole\": true (their titles are set for you). Pick and order each the shared/carousels.md and curating.md way (the most dynamic"
+            " photo first, a story that flows, variety), the reel too; each opens on a DIFFERENT photo. Then the detail and side ideas.")
         say("WORDS: never assume anyone's gender: \"her little one\", \"her baby\", \"their kids\", unless the photographer has said who's who.")
         # round 6 (Nicole, Dec 3: "if it's done, it's done"): a tap on the calendar makes the draft from the idea alone
         say("READY TO BE THE DRAFT (a tap on the calendar makes the draft from the idea alone, so write it finished):")
@@ -4607,10 +5101,13 @@ def cmd_look(kit, notes=False):
         say("  CAROUSEL / STORIES: a \"design\" too, chosen now. Run ideas.py layouts --kind carousel and ideas.py layouts --kind"
             " stories once; fit a wide photo to a wide frame and a tall one to a tall frame; the design is made of the idea's"
             " photos, every one once: \"design\": " + CAROUSEL_EXAMPLE + ". " + CAROUSEL_MAY +      # ours (v40 fix)
-            " Stories use any of the stories layouts."
+            " " + STORIES_MAY +                                                                    # ours (v41 fix)
             " Choose and build a carousel the shared/carousels.md way, and before you save, draw every design with"
             " ideas.py proof \"" + kit.name + "\" --file <that file> and fix any cut face or seam.")
-        say("  BEHIND THE SCENES / B-ROLL clips: no footage look now; that comes when they open that reel and ask.")
+        # ours (v41 fix): this line still said clips come later, which the v41 clips (above, CLIP_IDEA_KINDS) changed
+        say("  BEHIND THE SCENES / B-ROLL / VOICEOVER clips: when CLIPS above lists any, read the one sheet of their steadiest seconds"
+            " (steady.py, parts/ideas.md step 2) and give the idea its \"clips\": [{\"video\": \"<file name>\", \"start\": 13.4, \"end\": 17.9}, ...],"
+            f" each {CLIP_SHORTEST:g} to {CLIP_LONGEST:g} seconds that are in the video, {CLIPS_MOST} at the most. No footage look now; that comes when they open that reel and ask.")
         say("THEN: write the ideas to a file (UTF-8 JSON, the shape in parts/ideas.md) and run: ideas.py save \"" + kit.name + "\" --file <that file>")
     # round 7 (Nicole, Dec 3): the shoot's notes, written once, while its sheets are read anyway
     try:
@@ -4686,13 +5183,14 @@ def cmd_drafts(kit):
     say("FOR EACH, by its kind (good enough to keep, never basic):")   # ours (v39 fix): no names or rounds in what is printed, and a design is always a file
     say("  PHOTO REEL: pick and order the photos (read the sheets; the reel skill's marks, + Longer, - Quicker), then")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-,4\"")
-    say("  BEHIND THE SCENES / B-ROLL: no footage look: the draft is made with its photos and waits at \"Draft · add your"
+    say("  BEHIND THE SCENES / B-ROLL: no footage look: an idea saved with its own clips is made with them; one with none is made"   # ours (v41 fix)
+        " with its photos and waits at \"Draft · add your"
         " video\"; the reel page's own \"Look through my footage\" line is how they ask for one, when they open it.")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-\"   (B-roll: no photos; its clips come later)")
     say("  CAROUSEL / STORIES: designed with the designer's own layouts (ideas.py layouts --kind carousel|stories): choose the"
         " layouts that fit the idea and the photos, a wide photo in a wide frame, an opener that stops the scroll, variety, a closer, then")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --design <file>   (UTF-8 JSON: {CAROUSEL_EXAMPLE})")      # ours (v40 fix)
-    say("     " + CAROUSEL_MAY + " Stories use any of the stories layouts.")
+    say("     " + CAROUSEL_MAY + " " + STORIES_MAY)
     say("  TALKING / VOICEOVER: no order needed (they record first): ideas.py draft ... --idea <id> --photos \"the photos to lay over\".")
     return 0
 
@@ -4725,6 +5223,10 @@ def cmd_closer(kit, a):
                 " the twins (which of each to keep) and the in-between blinks, so later ideas read the notes, not the photos.")
         return code
     if a.cmd == "twins":
+        away, _wait, words = lc.out_of_reach(kit)
+        if away:                           # ours (kit points): "none found" only when every photo was looked at
+            say(f"STOP: {words or 'Try again in a moment.'}")
+            return 1
         for line in lc.twin_lines(lc.twins(kit)):
             say(line)
         return 0
@@ -4774,17 +5276,23 @@ def cmd_closer(kit, a):
             say(f"{what}: STOP: {e}")
             stopped = True
             continue
+        away, _wait, words = lc.out_of_reach(kit, {b.get("n") for b in st.get("blocks") or [] if isinstance(b, dict)})
+        if away:                           # ours (kit points): never a proof with empty frames to judge
+            say(f"{what}: STOP: {words or 'Try again in a moment.'}")
+            stopped = True
+            continue
         pages = lc.proof(kit, kind, st, lc.closer_dir(kit) / f"proof-{n}")
         say(f"{what} ({kind}, {st['slides']} {'stories' if kind == 'stories' else 'slides'}):")
         for pg in pages:
             say(f"  Proof: {pg}")
-    if all(k == "carousel" for k, _d, _w in todo):      # ours (v40 fix): a carousel has only full slides and a Four to choose from
+    if False:                                            # (v40: full slides and a Four only; the Naya way since Dec 14)
         say("Look at every slide large: a face, a body or a hand cut by a frame's edge or a seam, a head too close to the edge."
             " Fix the design (another order, another photo in that frame, a full slide in place of a Four) and draw it again before you save.")
     else:
         say("Look at every slide large: a face, a body or a hand cut by a frame's edge or a seam, a head too close to the edge,"
-            " the photo that should lead a stack not in the middle. Fix the design (another layout, another order, two"
-            " stacked in place of three) and draw it again before you save. " + CAROUSEL_MAY)
+            " the photo that should lead a stack not in the middle. Fix the design (another layout, another order,"
+            " another photo in that frame) and draw it again before you save. " + CAROUSEL_MAY)
+        # ours (v41 fix): it said "two stacked in place of three" in the same breath as CAROUSEL_MAY refusing Two stacked (cs-2t)
     return 1 if stopped else 0
 
 
@@ -4895,11 +5403,11 @@ def main():
                 say(line)
             if a.kind != "stories":      # ours (v40 fix): a carousel is told what it may use, with an example save takes
                 say(CAROUSEL_MAY + " The rest of the list is the photographer's own to pick in the designer.")
-                say("A design is a list of those two in slide order, each with exactly as many photos as it has frames: " + CAROUSEL_EXAMPLE + ". "
+                say("A design is a list of these in slide order, each with exactly as many photos as it has frames: " + CAROUSEL_EXAMPLE + ". "
                     "Open on the photo that stops the scroll, end on a closer.")
                 return 0
-            say("A design is a list of these in slide order, each with exactly as many photos as it has frames: "
-                "[{\"layout\": \"tp-layered\", \"photos\": [12, 3, 40, 7]}, {\"layout\": \"cs-border\", \"photos\": [55]}]. "
+            say(STORIES_MAY + " The rest of the list is the photographer's own to pick in the designer.")
+            say("A design is a list of these in slide order, each with exactly as many photos as it has frames: " + STORIES_EXAMPLE + ". "
                 "Put a wide photo in a wide frame and a tall one in a tall frame; open on the photo that stops the scroll, end on a closer.")
             return 0
         if a.cmd == "move":

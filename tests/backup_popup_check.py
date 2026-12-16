@@ -615,11 +615,12 @@ def check_job(w):
     import backup_popup as bp
     w.job(state="running", step="copying", done=3, total=5)
     box = bp.card_box()
-    case("the home card, drawn by the server on a reload: the count, the thin bar, and bold \"No need to wait. Keep working.\"",
-         "<b>Copying and checking (3 of 5)</b>" in box and "class='bar2'><i style='width:60%'>" in box and "<small class='nw'>No need to wait. Keep working.</small>" in box, box)
+    # v41: the home card's small line while it copies is the count, the thin bar and the time left (the panel above says "No need to wait")
+    case("the home card, drawn by the server on a reload: the count, the thin bar, and the time left (v41)",
+         "<b>Backing up \u00b7 3 of 5</b>" in box and "class='bar2'><i style='width:60%'>" in box and "<small>Working out the time left\u2026</small>" in box, box)
     w.job(state="done", step="done", shoots=3, records=str(rec), finished=now, card="<b>x</b>")
     box = bp.card_box()
-    case("... Done on a reload, with See the report as a button (never Name them)", "<b class='dn'>Done. Every photo checked.</b>" in box and "data-bk='report'>See the report</button>" in box and "Name them" not in box and "<b>x</b>" not in box, box)
+    case("... Done on a reload, with See the report as a button (never Name them)", "<b class='dn'>Done. Every photo checked.</b>" in box and re.search(r"data-bk='report'>See the report(?: \u2192)?</button>", box) and "Name them" not in box and "<b>x</b>" not in box, box)
     w.job()
     case("... and nothing when there is no job (the card as it always was)", bp.card_box() is None)
     case("a listing that takes too long is given up on, not waited for", _slow(bp))
@@ -725,7 +726,7 @@ BOX = ("(() => { const q = s => document.querySelector(s), t = s => (q(s) || {})
        "foldline: t('.bkfoldline')}; })()")
 CARD = "(() => { const n = document.getElementById('n1'); return {text: n.innerText.replace(/\\s+/g, ' ').trim(), bar: (n.querySelector('.bar2 i') || {style: {}}).style.width || '', " \
        "bold: [...n.querySelectorAll('b, .nw')].map(x => x.textContent), nwWeight: n.querySelector('.nw') ? getComputedStyle(n.querySelector('.nw')).fontWeight : '', " \
-       "link: (n.querySelector('button[data-bk]') || {}).textContent || ''}; })()"
+       "link: (n.querySelector('button[data-bk], button.bkrep') || {}).textContent || ''}; })()"    # (v41: See the report is a button of its own)
 TOAST = "(() => { const t = document.getElementById('bkToast'); return {on: t.classList.contains('on'), text: t.textContent}; })()"
 
 
@@ -823,10 +824,17 @@ def check_browser(c, w, shot=None):
     c.wait_for("document.getElementById('bkNaming').innerText.includes('Shoot name_Date')", 10)
     c.click("#bkWho")
     c.type_text("Aurora")
+    # v41: one more step, which folder on the second drive (the same folder browser): the top of the drive here
     c.click("#bkAdd2")
+    c.wait_for("!!document.getElementById('bkSecHere') && document.querySelectorAll('#bkSecFl .bkfrow, #bkSecFl .bkfnone').length > 0", 10)
+    case("Add a second copy (v41): \"Which folder on LaCie gets the second copy?\" with that drive's folders by name and \"Put it at the top of LaCie\"",
+         "which folder on lacie gets the second copy?" in c.js("document.getElementById('bkSecPick').innerText").lower() and c.text("#bkSecHere") == "Put it at the top of LaCie"
+         and str(w.work) not in c.js("document.getElementById('bkSecPick').innerHTML"), c.js("document.getElementById('bkSecPick').innerText"))
+    c.click("#bkSecHere")
     c.wait_for("!!document.getElementById('bkNo2')", 10)
     b = box(c)
-    case("one tap: \"A second copy goes to LaCie, in the same folders\" with Remove", b["second"].startswith("A second copy goes to LaCie, in the same folders") and "Remove" in b["second"], b["second"])
+    case("then: \"A second copy goes on LaCie. Each shoot gets a folder there, named the same as on G PAPA.\" with Remove (v41)",
+         b["second"].startswith("A second copy goes on LaCie. Each shoot gets a folder there, named the same as on G PAPA.") and "Remove" in b["second"], b["second"])
     case("... and what they typed for the shoot's name is still there", c.js("document.getElementById('bkWho').value") == "Aurora")
     if shot:
         c.screenshot("popup-3-ready.png")
@@ -843,7 +851,25 @@ def check_browser(c, w, shot=None):
     time.sleep(0.2)
     c.click("#bkHere")
     c.wait_for("!!document.getElementById('bkAdd2')", 10)
+    # ours (v22 ci): the second drive's folders slow to come (GitHub's slow Mac): a press aimed at "Put it at the top"
+    # while they were on their way landed on a folder the list pushed under it.
+    c.hold_requests("*backup-folders*")
     c.click("#bkAdd2")
+    c.wait_for("!!document.getElementById('bkSecPick')", 10)
+    chrome_drive.wait_until(lambda: c.held(), 10, what="the second drive's folders to be asked for")
+    early = c.js("(() => { const b = document.getElementById('bkSecHere'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    c.let_go()
+    c.wait_for("document.querySelectorAll('#bkSecFl .bkfrow, #bkSecFl .bkfnone').length > 0 && !!document.getElementById('bkSecHere')", 10)
+    if early:                                       # a press aimed while they were loading lands now
+        c.mouse_press(*early)
+        c.mouse_release()
+        time.sleep(0.3)
+    crumbs = c.js("document.querySelectorAll('#bkSecPick .bkcrumbs button').length") if c.js("!!document.getElementById('bkSecPick')") else 1
+    case("OURS: while the second drive's folders are on their way nothing below the list can be pressed, so none is opened by mistake", not early and crumbs == 1, (early, crumbs))
+    if crumbs != 1:
+        c.click("#bkSecPick .bkcrumbs button")
+        c.wait_for("document.querySelectorAll('#bkSecPick .bkcrumbs button').length === 1 && !!document.getElementById('bkSecHere')", 10)
+    c.click("#bkSecHere")
     c.wait_for("!!document.getElementById('bkNo2')", 10)
     case("(the shoot's name they typed is kept through Change: it is about the shoot, not the place)", c.js("document.getElementById('bkWho').value") == "Aurora")
     n = len(w.calls())
@@ -858,12 +884,13 @@ def check_browser(c, w, shot=None):
     case("... a note at the bottom of the screen says what is going where, and promises no notification",
          t["on"] and t["text"].startswith("Backing up EOS_DIGITAL to G PAPA › CLIENT WORK + LaCie.") and "No need to wait: keep working." in t["text"] and "lets you know" not in t["text"], t)
     cd = c.js(CARD)
-    case("the home card shows how it is going: \"Copying and checking (0 of 5)\" and bold \"No need to wait. Keep working.\"",
-         "Copying and checking (0 of 5)" in cd["text"] and "No need to wait. Keep working." in cd["bold"] and int(cd["nwWeight"]) >= 700, cd)
+    # v41: while it copies the home card is the count and the time left; "No need to wait" is said by the panel above and the note
+    case("the home card shows how it is going: \"Backing up \u00b7 0 of 5\" and the time left being worked out (v41)",
+         "Backing up \u00b7 0 of 5" in cd["text"] and "Working out the time left" in cd["text"], cd)
     w.job(state="running", step="copying", done=128, total=181, second="LaCie")
     c.wait_for("document.getElementById('n1').innerText.includes('128 of 181')", 15)
     cd = c.js(CARD)
-    case("... it follows the job by itself: (128 of 181), and the thin bar has moved", "Copying and checking (128 of 181)" in cd["text"] and cd["bar"] == "71%", cd)
+    case("... it follows the job by itself: 128 of 181, and the thin bar has moved", "Backing up \u00b7 128 of 181" in cd["text"] and cd["bar"] == "71%", cd)
     if shot:
         c.screenshot("popup-4-running.png")
     open_box(c)
@@ -889,14 +916,17 @@ def check_browser(c, w, shot=None):
     c.wait_for("document.getElementById('n1').innerText.includes('Done.')", 15)
     cd = c.js(CARD)
     case("Done: \"Done. Every photo checked.\" on the card, in green", "Done. Every photo checked." in cd["text"] and c.js("getComputedStyle(document.querySelector('#n1 .dn')).color") == "rgb(47, 125, 86)", cd)
-    case("... \"We found 3 shoots on your card · See the report\" (her v35: never Name them)", "We found 3 shoots on your card · See the report" in cd["text"] and cd["link"] == "See the report", cd)
-    t = c.js(TOAST)
-    case("... and the note: \"Your card is backed up. Every photo checked. Your 3 shoots are backed up.\"", t["on"] and t["text"] == "Your card is backed up. Every photo checked. Your 3 shoots are backed up.", t)
+    case("... \"We found 3 shoots on your card\" and See the report as a button (her v35: never Name them; v41: a real button)",
+         "We found 3 shoots on your card" in cd["text"] and cd["link"].startswith("See the report") and "Name them" not in cd["text"], cd)
+    c.wait_for("!!document.getElementById('bkNote')", 10)
+    note = re.sub(r"\s+", " ", c.js("document.getElementById('bkNote').innerText")).strip()
+    case("... and the note (v41: a small card at the bottom): \"Your card is backed up. Every photo checked.\" with See the report", "Your card is backed up." in note
+         and "Every photo checked." in note and "See the report" in note, note)
     case("... nothing on the page says the shoots are in an editing queue", "in your editing queue" not in c.js("document.body.innerText"))
     if shot:
         c.screenshot("popup-5-done.png")
     c.js("window.__bkAsked = []; const f0 = window.fetch; window.fetch = function(u, o){ window.__bkAsked.push(String(u)); return f0.apply(this, arguments); }")
-    c.click("#n1 button[data-bk='report']")
+    c.click("#n1 button.bkrep")
     time.sleep(1.2)
     at = c.js("location.pathname")
     # (inside a test no report server is started, so the report's plain line shows; what matters is what was asked)
@@ -908,7 +938,7 @@ def check_browser(c, w, shot=None):
     c.reload()
     c.wait_for("!!document.getElementById('s1') && !!document.getElementById('bk')", 20)
     cd = c.js(CARD)
-    case("after a reload the card still says Done (the server draws it from the job's own record)", "Done. Every photo checked." in cd["text"] and cd["link"] == "See the report", cd)
+    case("after a reload the card still says Done (the server draws it from the job's own record)", "Done. Every photo checked." in cd["text"] and cd["link"].startswith("See the report"), cd)
     # the next time: filled in
     w.queue(rec)
     time.sleep(0.3)

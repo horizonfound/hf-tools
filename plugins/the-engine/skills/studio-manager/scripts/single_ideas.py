@@ -91,6 +91,10 @@ W = {
     # v40 (her approved mock-up, version 10, Dec 8)
     "v40_lede": "Here are some ideas from what's trending, your post kits and your behind the scenes. They're only suggestions: change any words, swap any photo, or take anything out, so it feels like you. Tap a reel to watch it, and swipe a carousel. Tap the circle or the words to pick the ones you love, and I'll put them on your posting calendar.",
     "cnote": "(Photos are shown in order. Your carousel designer lays them out when it's made.)",
+    "dcnote": "(Laid out the way it'll be made. You can change anything in your carousel designer.)",
+    "dsnote": "(Laid out the way it'll be made. You can change anything in your stories designer.)",
+    "snote": "(Photos are shown in order. Your stories designer lays them out when it's made.)",   # v41 (Nicole, Dec 14)
+    "rnote": "(Photos are shown in order. They're cut to the beat when you add your song.)",   # v41 (Nicole, Dec 14)
     "on_screen": "On screen, something like", "trend": "Trend: {t}",
     "picked": "{n} picked", "put_one": "Put it on my calendar", "put_many": "Put them on my calendar",
     "on_cal": "On your calendar · {day}", "open_cal": "Open",
@@ -247,6 +251,8 @@ def check_batch(data):
                 return None, f"idea {k}: design: {dwhy}"
         items, left = library_page.resolve(ids)
         if left:
+            items, left = _with_pointed(ids, items, rows)       # ours (kit points): an idea is saved wherever a drive is
+        if left:
             return None, f"idea {k}: {left} of its photos can't be found in the library right now"
         kept, _ = library_page.fit("talking" if kind == "talking" else kind, items)
         if kind != "talking" and library_page.need_line(kind, kept):
@@ -263,6 +269,83 @@ def check_batch(data):
         y.update(extra)
         out.append(y)
     return {"asked": asked.strip(), "ideas": out}, None
+
+
+def _member_pointing(member):
+    """ours (kit points): the post kit of this folder name when it points at its photos and videos, else None."""
+    import kit_points
+    k = arrange.kit_by_name(member) if isinstance(member, str) and member else None
+    return k if k is not None and kit_points.is_pointing(k) else None
+
+
+def _pointed_clip(i):
+    """ours (kit points): a library clip ("c:<shoot folder>:<clip>") of a shoot whose post kit points at its videos:
+    (that kit, the video's name in it, the clip as the shoot's reel keeps it), wherever its drive is, and while that
+    kit's record can't be read (then nothing says it is gone); else None."""
+    import kit_points
+    if not isinstance(i, str) or not i.startswith("c:"):
+        return None
+    member, _, cid = i[2:].rpartition(":")
+    kit = _member_pointing(member)
+    if kit is None:
+        return None
+    try:
+        import reel_page
+        import vault
+        m, _name = reel_page.source_clip(vault.find(), member, cid)
+        v = kit_points.video_by_vname(kit, m["video"])
+        if v is None and not kit_points.why_unreadable(kit):
+            return None
+        return kit, v["name"] if v is not None else m["video"], m
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def _pointed_photo(i, rows):
+    """ours (kit points): a library photo ("p12") of a shoot whose post kit points at its photos: (that kit, its number
+    there) while that kit's record holds it or can't be read, wherever its drive is; else None."""
+    import kit_points
+    m = re.fullmatch(r"p([0-9]+)", str(i))
+    r = rows.get(int(m.group(1))) if m else None
+    kit = _member_pointing(r.get("kit")) if r else None
+    if kit is None or type(r.get("src")) is not int:
+        return None
+    held = any(p["what"] == "photo" and p["n"] == r["src"] for p in kit_points.load(kit).values())
+    return (kit, r["src"]) if held or kit_points.why_unreadable(kit) else None
+
+
+def _with_pointed(ids, items, rows):
+    """ours (kit points): the items library_page.resolve found, and those it could not reach only because a pointing
+    post kit's file is out of reach right now (nothing is read for an idea; making it is what needs the files).
+    (items in the idea's order, how many still name nothing)."""
+    by = {x["id"]: x for x in items}
+    for i in ids:
+        if i not in by:
+            if _pointed_photo(i, rows):
+                by[i] = {"id": i, "kind": "photo", "src": i, "name": "", "clip": None}
+            elif _pointed_clip(i):
+                got = _pointed_clip(i)
+                by[i] = {"id": i, "kind": "video", "src": f"{got[0].name}/{got[1]}", "name": "", "clip": None}
+    return [by[i] for i in ids if i in by], sum(1 for i in ids if i not in by)
+
+
+def _gate(x):
+    """ours (kit points): the plain words when a full-size file this idea's post is made from can't be used right now
+    (it is in a post kit that points at it, on a drive that is unplugged, say), else "". Checks only."""
+    import kit_points
+    _, rows, _ = _vault()
+    need = {}
+    for i in x.get("photos") or []:
+        photo, clip = _pointed_photo(i, rows), _pointed_clip(i)
+        if photo or clip:
+            k = (photo or clip)[0]
+            need.setdefault(str(k), (k, set(), set()))[1 if photo else 2].add((photo or clip)[1])
+    said = []
+    for k, ns, vs in need.values():
+        g = kit_points.check(k, numbers=sorted(ns), vnames=sorted(vs))
+        if not g["ok"] and g["words"] not in said:
+            said.append(g["words"])
+    return " ".join(said)
 
 
 MARK_KINDS = ("photos", "bts")
@@ -443,7 +526,8 @@ def state():
                 "thumbs": _thumbs(x["photos"], rows), "from": W["from"].format(src=_from(x["photos"], rows)) if x["photos"] else "",
                 "made": {"day": _day(made.get("at")), "post": made.get("post")} if made else None,
                 # v40: the preview (reels play, carousels swipe), the feel, the trend, the song tip, the text on screen
-                "items": _items(x, rows, vname), "slides": _slides(x, rows) if x["kind"] in ("carousel",) else None,
+                "items": _items(x, rows, vname), "slides": _slides(x, rows) if x["kind"] in ("carousel", "stories") else None,
+                "dcard": _dcard(x, v),            # v41: its design as it will be made, drawn slide by slide
                 "feel": x.get("feel") or "", "trend": x.get("trend") or "", "sound": x.get("sound") or "",
                 "words": x.get("words") or [], "cal": oncal.get(x["id"])}
     bs = [b for b in d["batches"] if any(not x.get("removed") for x in b["ideas"])]
@@ -510,7 +594,7 @@ def _items(x, rows, vname):
     for i in x["photos"]:
         if i.startswith("c:"):
             member, _, cid = i[2:].rpartition(":")
-            c = clips.get(i) or {}
+            c = clips.get(i) or (_pointed_clip(i) or (None, None, {}))[2]      # ours (kit points): its seconds are the shoot's record's, with its drive out too
             out.append({"clip": 1, "vc": f"{member}:{cid}", "s": c.get("start", 0), "e": c.get("end", 0),
                         "st": f"/reel-vault-still?kit={quote(vname)}&from={quote(member)}&id={quote(cid)}" if vname else None})
         else:
@@ -521,8 +605,9 @@ def _items(x, rows, vname):
 
 
 def _slides(x, rows):
-    """v40: a carousel's photos as its slides (its design's grouping when it has one), each a list of addresses."""
-    if isinstance(x.get("design"), list) and x["design"]:
+    """v40: a carousel's photos as its slides (its design's grouping when it has one), each a list of addresses.
+    v41: stories, one photo to a slide, in order (they swipe like a carousel)."""
+    if x.get("kind") not in ("stories", "carousel") and isinstance(x.get("design"), list) and x["design"]:   # v41: photos in order on the card
         out = []
         for p in x["design"]:
             us = [u for u in (_pic(i, rows) for i in p.get("photos") or []) if u]
@@ -531,6 +616,28 @@ def _slides(x, rows):
         if out:
             return out
     return [[u] for u in (_pic(i, rows) for i in x["photos"]) if u]
+
+
+def _dcard(x, v):
+    """v41 (Nicole, Dec 14): a carousel's or stories' design, drawn slide by slide for its card, as a post kit idea's
+    is (ideas.card_slides_design, from the library's own photos). None while it is being drawn, or when its photos
+    aren't all the library's (the card shows the photos in order then)."""
+    if v is None or x.get("kind") not in ("carousel", "stories") or not isinstance(x.get("design"), list) or not x["design"]:
+        return None
+    try:
+        parts = []
+        for p_ in x["design"]:
+            ns = []
+            for i in p_.get("photos") or []:
+                m = re.fullmatch(r"p([0-9]+)", str(i))
+                if not m:
+                    return None
+                ns.append(int(m.group(1)))
+            parts.append({"layout": p_.get("layout"), "photos": ns})
+        import ideas
+        return ideas.card_slides_design(v, x["id"], x["kind"], parts)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _on_calendar():
@@ -586,9 +693,13 @@ def place(ids):
     kit = _kit()
     if kit is None:
         return [], []
-    d = load(kit)
-    want = [x for x in (_find(d, i) for i in ids) if x is not None and not x.get("removed")]
     with arrange.locked(ideas.home_lock()):
+        # ours (v41 fix): the ideas are read inside the calendar's lock, under their own, so an idea Remove has just
+        # marked is never placed; and a Remove after this read finds the new post when its calendar follow comes
+        # (that waits for this lock) and takes it off. Order: the calendar's lock, then the ideas' own.
+        with _lock(kit):
+            d = load(kit)
+        want = [x for x in (_find(d, i) for i in ids) if x is not None and not x.get("removed")]
         cal = ideas.load_cal()
         on = {c.get("sidea") for c in cal["posts"]}
         taken = ideas.taken_days()
@@ -658,6 +769,9 @@ def _again(x):
         return None
     if B.job(tid)["state"] == "working":
         return 200, {"ok": True, "tray": tid}
+    words = _gate(x)
+    if words:
+        return 200, {"ok": False, "words": words}       # ours (kit points): its copy is carried on once the files are there
     with B._TRAY:
         tray = B.tray_load(tid)
         if tray is None or not isinstance(tray.get("ask"), dict):
@@ -687,6 +801,9 @@ def _make(iid):
     begun = _again(x)
     if begun is not None:
         return begun
+    words = _gate(x)
+    if words:
+        return 200, {"ok": False, "words": words}       # ours (kit points): nothing made, nothing written
     # round 9: the idea's own order, marks and layouts go with it (a carousel or stories idea with no design: laid out
     # by rule, never one flat photo a slide)
     plan = {"order": list(x["photos"])}
@@ -763,36 +880,46 @@ def set_state(key, to):
 OFF_BY = "idea removed"
 
 
-def _cal_follow(iid, gone):
+def _cal_follow(iid, gone=None):
     """ours (v40 fix): the calendar follows Remove and its Undo. A removed idea's calendar post is not drawn
     (ideas._single_idea_post), but it stayed in calendar.json: its day still counted as taken and its reminder still
     went off on a day the calendar showed as empty. Now Remove takes that post off the calendar the way `ideas.py off`
     does (kept in the "off" list, so the reminders round takes its event away; one marked posted is left alone), and
-    bringing the idea back (Undo) puts the very same post back on its day, reminder and all. Never raises."""
+    bringing the idea back (Undo) puts the very same post back on its day, reminder and all. Never raises.
+
+    ours (v41 fix): it settles the calendar to the idea's state at the moment it runs, read inside the calendar's lock,
+    not to the press that started it (`gone` is no longer used). Remove and its Undo pressed at once, or a Remove beside
+    Put them on my calendar, used to leave the idea back with its post off, or removed with its post still on."""
     try:
         import ideas
-        if gone:
-            for c in [c for c in ideas.load_cal()["posts"] if c.get("sidea") == iid]:
-                title, _why = ideas.take_off(c["id"])
-                if title is None:
-                    continue
-                with arrange.locked(ideas.home_lock()):
-                    cal = ideas.load_cal()
-                    for y in cal.get("off") or []:
-                        if isinstance(y, dict) and y.get("id") == c["id"] and y.get("sidea") == iid:
-                            y["off_by"] = OFF_BY
-                    ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))
+        kit = _kit()
+        if kit is None:
             return
-        with arrange.locked(ideas.home_lock()):
+        with arrange.locked(ideas.home_lock()):       # the calendar's lock, then the ideas' own (as place)
+            with _lock(kit):
+                y = _find(load(kit), iid)
+            if y is None:
+                return
+            if y.get("removed"):
+                for c in [c for c in ideas.load_cal()["posts"] if c.get("sidea") == iid]:
+                    title, _why = ideas.take_off(c["id"])
+                    if title is None:
+                        continue
+                    cal = ideas.load_cal()
+                    for o in cal.get("off") or []:
+                        if isinstance(o, dict) and o.get("id") == c["id"] and o.get("sidea") == iid:
+                            o["off_by"] = OFF_BY
+                    ideas._write(ideas.HOME / ideas.CALENDAR, dict(cal, v=1))
+                return
             cal = ideas.load_cal()
-            off = [y for y in cal.get("off") or [] if isinstance(y, dict)]
-            mine = [y for y in off if y.get("sidea") == iid and y.get("off_by") == OFF_BY]
+            off = [o for o in cal.get("off") or [] if isinstance(o, dict)]
+            mine = [o for o in off if o.get("sidea") == iid and o.get("off_by") == OFF_BY]
             if not mine or any(c.get("sidea") == iid for c in cal["posts"]):
                 return
-            y = mine[-1]
-            cal["off"] = [z for z in cal.get("off") or [] if z is not y]
-            cal["posts"].append({k: v for k, v in y.items() if k not in ("off_at", "off_by")})
-            ideas.save_cal(cal)
+            # ours (v41 fix): put back the way the calendar's own Undo puts a post back (ideas.put_back): since v41
+            # take_off notes what else it changed on the post (its reel taken out of line), and this copy of the Undo
+            # left those notes on the post and the reel out of line
+            ideas.put_back(mine[-1]["id"], off_by=OFF_BY)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"single ideas: the calendar didn't follow {iid} ({e.__class__.__name__}: {str(e)[:120]})")
 
@@ -995,6 +1122,8 @@ V40_CSS = r"""
 .car .sl.n1{gap:0}.car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}
 .car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
 .car .sl img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
+.car .sl.dsl{padding:0;display:block}.car .sl.dsl img{width:calc(100% + 2px);height:calc(100% + 2px);margin:-1px}
+.car:has(.dsl){background:transparent}.car.dst,.car.dst .sl.dsl{background:#d9d5ce}.car.dst .sl.dsl img{object-fit:contain;width:100%;height:100%;margin:0}
 .dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none;z-index:3}
 .dots b{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 0 2px rgba(0,0,0,.4)}.dots b.on{background:#fff}
 .arw{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.88);font:16px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:4}
@@ -1065,7 +1194,10 @@ V40_JS = r"""
     const tags = `<span class="tag${x.kind === 'talking' || x.kind === 'broll' ? ' film' : ''}">${esc(x.kindname)}</span>${x.feel ? `<span class="tag feel">${esc(x.feel)}</span>` : ''}${x.trend ? `<span class="tag tr">${esc(fmt(W.trend, {t: x.trend}))}</span>` : ''}`;
     const cover = (x.items.find(i => i.u) || {}).u || (x.slides && x.slides[0] && x.slides[0][0]) || '';
     let pic;
-    if (x.kind === 'carousel' && x.slides && x.slides.length) {
+    if ((x.kind === 'carousel' || x.kind === 'stories') && x.dcard && x.dcard.urls && x.dcard.urls.length) {   // v41: its design, slide by slide
+      pic = `<div class="car${x.kind === 'stories' ? ' dst' : ''}">${x.dcard.urls.map(u => `<div class="sl dsl"><img src="${esc(u)}" alt="" loading="lazy"></div>`).join('')}</div>`
+        + (x.dcard.urls.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.dcard.urls.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
+    } else if ((x.kind === 'carousel' || x.kind === 'stories') && x.slides && x.slides.length) {      // v41: stories swipe too
       pic = `<div class="car">${x.slides.map(sl => { const n = Math.min(4, sl.length); return `<div class="sl n${n}">${sl.slice(0, 4).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`; }).join('')}</div>`
         + (x.slides.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.slides.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
     } else if (x.items.length) {
@@ -1078,7 +1210,7 @@ V40_JS = r"""
       <div class="tx"><div class="tags">${tags}</div>
       ${placed ? `<div class="oncal"><span>${esc(fmt(W.on_cal, {day: x.cal.day}))}</span><a href="/single-idea-open?id=${encodeURIComponent(x.id)}">${esc(W.open_cal)}</a></div>` : ''}
       <h3>${esc(x.title)}</h3>
-      ${x.kind === 'carousel' ? `<div class="cnote">${esc(W.cnote)}</div>` : ''}
+      ${x.dcard ? `<div class="cnote">${esc(x.kind === 'stories' ? W.dsnote : W.dcnote)}</div>` : x.kind === 'carousel' ? `<div class="cnote">${esc(W.cnote)}</div>` : x.kind === 'stories' ? `<div class="cnote">${esc(W.snote)}</div>` : x.kind === 'photos' ? `<div class="cnote">${esc(W.rnote)}</div>` : ''}
       <p>${esc(x.why)}</p>
       ${words.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${words.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : ''}
       ${x.sound ? `<div class="snd">♪ ${esc(x.sound)}</div>` : ''}</div></div>`;
@@ -1469,6 +1601,21 @@ def main():
         return 1
     say(f"SAVED: {len(b['ideas'])} idea{'s' if len(b['ideas']) != 1 else ''} for a single post ({b['asked']}). "
         "The Ideas for a single post page shows them within a few seconds.")
+    # v41 (Nicole, Dec 14): every card opens on a picture of its own, as post kit ideas are checked (ideas.save)
+    seen, same = {}, []
+    for x in b["ideas"]:
+        d_ = x.get("design")
+        o = d_[0]["photos"][0] if x.get("kind") in ("carousel", "stories") and isinstance(d_, list) and d_ and d_[0].get("photos") \
+            else (x.get("photos") or [None])[0]
+        if o is None or x.get("kind") == "talking":
+            continue
+        if o in seen:
+            same.append(f"\"{seen[o]}\" and \"{x['title']}\" both open on {o}")
+        else:
+            seen[o] = x["title"]
+    if same:
+        say("WARNING: two ideas open on the same picture (" + "; ".join(same) + "). Give each its own opener (its first photo, or"
+            " its design's first photo) so the cards don't look alike.")
     return 0
 
 

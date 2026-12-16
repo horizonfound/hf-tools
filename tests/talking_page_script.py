@@ -207,9 +207,21 @@ def run_page(t, c, s):
     # ---- a click on a word
     c.js("document.getElementById('vid').pause()")
     c.click(word(3))
-    c.wait_for("!document.getElementById('vid').paused && window.__seeks.length >= 1", 5)
+    c.wait_for("window.__seeks.length >= 1", 5)
+    time.sleep(0.4)
     seeks = c.js("window.__seeks")
-    case("a click on a word jumps to 0.05 s before it and plays", seeks and abs(seeks[-1] - (WORDS[3]["start"] - 0.05)) < 0.002, seeks[-3:])
+    # v41: a click on a word goes to it and stops there; only the spacebar or the play button plays
+    case("a click on a word jumps to 0.05 s before it and stays paused (v41: it no longer plays)",
+         seeks and abs(seeks[-1] - (WORDS[3]["start"] - 0.05)) < 0.002 and c.js("document.getElementById('vid').paused"), seeks[-3:])
+    c.js("document.getElementById('vid').play()")
+    c.wait_for("!document.getElementById('vid').paused", 5)
+    c.click(word(2))
+    c.wait_for("document.getElementById('vid').paused", 5)
+    case("...and a click on a word while it is playing pauses it there (v41)", abs(c.js("document.getElementById('vid').currentTime") - (WORDS[2]["start"] - 0.05)) < 0.06,
+         c.js("document.getElementById('vid').currentTime"))
+    c.wait_for("window.__seeks.length >= 2", 5)
+    time.sleep(0.3)
+    seeks = c.js("window.__seeks")
     c.js("document.getElementById('vid').pause()")
     c.wait_for("document.getElementById('vid').paused", 5)
 
@@ -245,16 +257,22 @@ def run_page(t, c, s):
     # before the first of them is still inside the tail of the piece before, in hers as in ours)
     c.js("window.__seeks.length = 0")
     c.click(word(6))
+    c.wait_for("window.__seeks.length >= 1", 5, tell="window.__seeks")
+    stopped = c.js("document.getElementById('vid').paused")
+    c.js("window.Talk.togglePlay()")                       # v41: the click only goes there; play is the spacebar or the play button
     c.wait_for("!document.getElementById('vid').paused && window.__seeks.length >= 2", 5, tell="window.__seeks")
     seeks = c.js("window.__seeks")
     nxt = c.js("(function(){ var T = window.Talk, t = %f; return T.P().filter(function(p){ return p.from > t; })[0].from; })()" % (WORDS[6]["start"] - 0.05))
-    case("in the cut version a click on a cut word starts at the next piece kept", len(seeks) >= 2 and abs(seeks[-1] - nxt) < 0.002 and nxt > WORDS[6]["end"] - 0.2, (seeks, nxt))
+    case("in the cut version a click on a cut word goes to it and stops (v41), and play from there starts at the next piece kept",
+         stopped and len(seeks) >= 2 and abs(seeks[-1] - nxt) < 0.002 and nxt > WORDS[6]["end"] - 0.2, (stopped, seeks, nxt))
     c.js("document.getElementById('vid').pause()")
     c.wait_for("document.getElementById('vid').paused", 5)
     c.click("#cutMode")
     c.js("window.__seeks.length = 0")
     c.click(word(6))
-    c.wait_for("!document.getElementById('vid').paused && window.__seeks.length >= 1", 5)
+    c.wait_for("window.__seeks.length >= 1", 5)
+    c.js("window.Talk.togglePlay()")                       # v41: as above
+    c.wait_for("!document.getElementById('vid').paused", 5)
     time.sleep(0.3)
     seeks = c.js("window.__seeks")
     case("...and with Play the cut version unticked it plays from the cut word itself", len(seeks) == 1 and abs(seeks[0] - (WORDS[6]["start"] - 0.05)) < 0.002, seeks)
@@ -435,8 +453,9 @@ def run_page(t, c, s):
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
     m = c.js("window.__menu()")
     r = c.rect('#script .seg[data-a="9"]', nth=1)
-    case("a click on the bar opens its menu and plays nothing: her quoted words, her four spots with its own lit (and, since v34, the circle after 'you in the corner'), Change photos, Remove this one, Remove all 2",
-         m["words"] == "“was awesome and you”" and m["spots"] == [["Full screen", True], ["Full screen, you in the corner", False], ["Full screen, you in a circle", False], ["Center", False], ["Small corner", False]]
+    case("a click on the bar opens its menu and plays nothing: her quoted words, her four spots with its own lit (v41: the circle is a shape of the corner box now, not a spot), Change photos, Remove this one, Remove all 2",
+         m["words"] == "“was awesome and you”" and m["spots"] == [["Full screen", True], ["Full screen, you in the corner", False], ["Center", False], ["Small corner", False]]
+         and c.count("#pmenu .pm-box") == 0
          and m["acts"] == ["Change photos", "Remove this one", "Remove all 2"] and c.js("document.getElementById('vid').paused"), m)
     case("...300 px wide, 8 px under the bar, at its left edge", abs(m["w"] - 300) < 1 and abs(m["y"] - (r["bottom"] + 8)) < 1.5 and abs(m["x"] - r["x"]) < 1.5, (m, r))
     case("the 3-second look waits while the menu is open", c.js("!window.Talk.quiet()"))
@@ -562,6 +581,10 @@ def run_page(t, c, s):
     # the end handle, out to a later word
     hx, hy = c.point('#script .seg[data-a="9"] .sh.r', check=False)
     w14 = c.rect(word(14))
+    # v41: a corner photo's menu also holds Your corner box, so it is taller; in a short window it no longer fits under
+    # (or over) its bar and lies across it. A taller window here, so the bar's end can be pressed with the menu open.
+    c.desktop(size=(1280, 1700))
+    c.js("document.getElementById('script').scrollIntoView({block: 'start'})")
     c.click('#script .seg[data-a="9"]', nth=1, check=False)          # the menu is open as the drag starts
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
     hx, hy = c.point('#script .seg[data-a="9"] .sh.r', check=False, scroll=False)
@@ -573,6 +596,7 @@ def run_page(t, c, s):
     was = rev()
     c.mouse_release()
     moved(was)
+    c.desktop()
     case("...let go: the end is on the nearest word, everything else of the stretch kept, with her toast Now on “…”",
          full(9) == {"a": 9, "b": 14, "ns": [3, 2], "v": None, "from": 0.0, "spot": "pip", "pos": None, "me": {"x": 0.3, "y": 0.7, "w": 0.3}}
          and toast() == "Now on “was awesome and you're going”" and c.count("#script .words span.ghost") == 0, (full(9), toast()))
@@ -922,9 +946,10 @@ def fix_words(t, c, s, kit, W, rev, moved, toast, pick_words, bar_press, word, c
     # a single click still plays from the word
     c.js("window.__seeks.length = 0")
     c.click(word(3))
-    c.wait_for("!document.getElementById('vid').paused && window.__seeks.length >= 1", 5)
+    c.wait_for("window.__seeks.length >= 1", 5)
     seeks = c.js("window.__seeks")
-    case("a single click on a fixed word still plays from there", abs(seeks[-1] - (WORDS[3]["start"] - 0.05)) < 0.002 and box() is None, seeks)
+    case("a single click on a fixed word still goes there (v41: and stops there), and opens no box",
+         abs(seeks[-1] - (WORDS[3]["start"] - 0.05)) < 0.002 and box() is None and c.js("document.getElementById('vid').paused"), seeks)
     c.js("document.getElementById('vid').pause()")
     c.wait_for("document.getElementById('vid').paused", 5)
     # Esc: nothing saved

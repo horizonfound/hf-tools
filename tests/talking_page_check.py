@@ -133,8 +133,26 @@ def her_v37_text():
             for f in sorted(h.glob("*/Changed files/skills/studio-manager/scripts/talking_*.py")) + sorted(h.glob("*/Talking reel step 1 mock-up*.html")):
                 out += "\n" + f.read_text(encoding="utf-8")
             if out:
-                return out
+                return out + her_v41_text(base)
     return ""
+
+
+def her_v41_text(base):
+    """v41: her handoff v41 came as code too (her changed talking_*.py); the words she added there (Edit my video's
+    cards, Your corner box, a click on a word going to it) count as hers. "" when that handoff isn't here. Read as
+    text only, never run; the folders are listed one level at a time."""
+    out = ""
+    ref = base / "reference-private"
+    for h in sorted(ref.iterdir()) if ref.is_dir() else []:
+        if not h.name.startswith("nicole-handoff-v41-") or not h.is_dir():
+            continue
+        for top in sorted(x for x in h.iterdir() if x.is_dir()):
+            d = next((x for x in top.iterdir() if x.is_dir() and x.name.lower() == "changed files"), None)
+            d = d / "skills" / "studio-manager" / "scripts" if d else None
+            for f in sorted(d.iterdir()) if d and d.is_dir() else []:
+                if f.name.startswith("talking_") and f.suffix == ".py":
+                    out += "\n" + f.read_text(encoding="utf-8")
+    return out
 
 
 HERS24 = her_folder("v24", "pages/talking-reel.html", "talking_capcut.py")           # her maker: unchanged since v24 (her v27 says so)
@@ -159,6 +177,8 @@ V39_WORDS = {
     "edge_more": "{s} s more of your video, sound and picture", "edge_trimmed": "Trimmed {s} s, sound and picture",
 }
 HERS_NOT_OURS = {
+    # v41: a click on a word goes to it and stops there (only the spacebar or the play button plays); her s2_say says so now
+    "Click any word to play from there; the spacebar plays and pauses.": "v41: s2_say, 'Click any word to go to it; the spacebar plays and pauses.'",
     # v39: her Dec 3 fine-tune (a clip's end by time) replaced these five
     "Drag a clip's end to cut or bring back talking (sound and picture together) · a photo's ends only change which words it covers · Split cuts between two words": "v39: tl_hint_words",
     "Drag to scrub · drag a clip's end to cut or bring back talking · a photo's ends only move the photo · spacebar plays · zoom in to see your words": "v39: tl_hint",
@@ -1190,6 +1210,19 @@ def check_edit(c, s, kit, k1, k2):
     want = [W["job_ready_video"], W["job_setup"], W["job_to_script"]]
     case("the status line shows each step of the job in bold, with her \"A minute of video takes about a minute.\" (hers: getting ready, turning into a script; ours: setting up)",
          all((x + minute) in seen for x in want), sorted(seen))
+    # v41: Edit my video also asks for the Assistant's full edit. With the script made the page shows the line to copy
+    # and keeps the edit back (it cannot know the line was pasted) until the Assistant says done: the chat's
+    # `talking_rec.py editing "<shoot>" --step done`, said here so the checks below see the edit as before.
+    poll(c)
+    c.wait_for("window.Talk.edState() === 'asked' && !document.getElementById('ask2').hidden", 10, tell="document.getElementById('status').textContent")
+    case("v41: with the script made, the status line is empty and the card with the line to copy shows (her heading, a line that starts Edit my talking reel for <shoot>); "
+         "the edit, the captions step and the timeline wait, and step 2 says the edited video shows up here",
+         status(c) == "" and c.text("#ask2 .h") == W["ask_h"] and c.text("#editLine").startswith("Edit my talking reel for " + KIT[11:])
+         and c.js("['editStep','capStep','tl'].every(function(i){ var e = document.getElementById(i); return e.hidden || !e.offsetParent; })")
+         and c.js("!document.getElementById('wait2').hidden") and (s.rec(KIT).get("full_edit") or {}).get("state") == "asked", (status(c), c.text("#editLine")))
+    TR.set_full_edit(s.kit(KIT), "done")
+    poll(c, True)
+    c.wait_for("window.Talk.edState() === 'done' && window.Talk.ready()", 10)
     after = W["secs"].replace("{t}", str(round(c.js("window.Talk.total()") * 10) / 10).rstrip("0").rstrip("."))
     case("ready: \"<video>: N words, X s of video, Y s after the cuts.\", the video's name in bold and as text",
          status(c) == "%s: %d words, %s of video, %s after the cuts." % (V1, len(SAID), dur, after) and c.text("#status b") == V1
@@ -1208,16 +1241,24 @@ def check_edit(c, s, kit, k1, k2):
     # ---- the ready card, and the empty-list rule
     # Since v33 (Nov 30) a script the job has just made is cut by rule there and then. v37: there is no line to copy on
     # step 1 any more; the ready card says the edit is ready (Just the cuts is chosen here)
+    def edit_done():
+        """v41: the Assistant says its full edit is done (the chat's `editing --step done`), so the page shows the edit."""
+        c.wait_for("window.Talk.edState() === 'asked'", 10)
+        TR.set_full_edit(s.kit(KIT), "done")
+        poll(c, True)
+        c.wait_for("window.Talk.edState() === 'done'", 10)
+
     lines = "['askCut','askFiner','placeAsk'].every(function(i){ return !document.getElementById(i).offsetParent; })"
-    case("v37: a script just made is cut already, by rule; no line to copy shows, and the ready card says the edit is ready (Just the cuts)",
-         c.js(lines) and not c.js("document.getElementById('ready').hidden") and c.text("#readyB") == W["ready_cuts"] and c.text("#readyP") == W["ready_cuts_say"]
-         and c.js("document.getElementById('goChat').hidden") and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list),
-         (c.text("#readyB"), s.rec(KIT).get("cut_by")))
+    case("v37: a script just made is cut already, by rule; no v37 line to copy shows; v41: the old ready card stays hidden and the done card says Your edit is ready below",
+         c.js(lines) and c.js("document.getElementById('ready').hidden") and not c.js("document.getElementById('edDone').hidden")
+         and c.text("#edDoneSay") in (W["ready2_cuts"], W["ready2_vis"])
+         and s.rec(KIT).get("cut_by") == "rule" and isinstance(s.rec(KIT).get("claude_cut"), list),
+         (c.text("#edDoneSay"), s.rec(KIT).get("cut_by")))
     s.cut(KIT, [])
     poll(c)
     chrome_drive.wait_until(lambda: "cut_by" not in (s.rec(KIT) or {}), 10, what="the chat's own cut")
     case("the assistant cut, and cut nothing (an empty list still means cut): the cut is the chat's own now, and still no line to copy",
-         c.js(lines) and s.rec(KIT)["claude_cut"] == [] and "cut_by" not in s.rec(KIT) and c.text("#readyB") == W["ready_cuts"], c.text("#readyB"))
+         c.js(lines) and s.rec(KIT)["claude_cut"] == [] and "cut_by" not in s.rec(KIT) and c.js("document.getElementById('ready').hidden"), s.rec(KIT).get("claude_cut"))
 
     # ---- the chat cuts while the page is open; Undo's lists
     c.js("window.Talk.save({captions: false})")
@@ -1364,9 +1405,13 @@ def check_edit(c, s, kit, k1, k2):
     c.js("window.scrollTo(0, 0)")
     c.click("#startBtn")
     time.sleep(0.8)
-    case("Edit my video on the video already edited takes them to the edit and starts nothing",
-         s.job(KIT).get("id") == jid and c.js("document.getElementById('editStep').getBoundingClientRect().top") < 200 and s.rec(KIT)["cut"] == [[0, 2]]
-         and not c.js("window.Talk.ST.working"), c.js("document.getElementById('editStep').getBoundingClientRect().top"))
+    # v41: on a video already edited the press starts no job and changes nothing of theirs, and it asks for the
+    # Assistant's full edit: the card with the line to copy comes up where the edit was, until the Assistant says done
+    c.wait_for("window.Talk.edState() === 'asked' && !document.getElementById('ask2').hidden", 10)
+    case("Edit my video on the video already edited starts nothing (no job, their cut as it was); v41: it shows the card with the line to copy",
+         s.job(KIT).get("id") == jid and s.rec(KIT)["cut"] == [[0, 2]] and not c.js("window.Talk.ST.working")
+         and c.js("document.getElementById('ask2').getBoundingClientRect().top") < c.js("window.innerHeight"), c.js("document.getElementById('ask2').getBoundingClientRect().top"))
+    edit_done()
     c.js("window.scrollTo(0, 0)")
 
     # ---- another video: asked once, on the page
@@ -1399,6 +1444,7 @@ def check_edit(c, s, kit, k1, k2):
         seen.add((status(c), c.text("#status b") if c.count("#status b") else ""))
         return c.js("!window.Talk.ST.working && window.Talk.REC.status === 'ready'")
     wait_for(watch2, 40, 0.25)
+    edit_done()
     case("while the Mac is asking about Speech Recognition the status line says so, whole and in bold, and under it our note about the box's \"sent to Apple\" sentence, not in bold (ours; no \"a minute\" after it)",
          (W["job_asking"] + " " + W["asking_note"], W["job_asking"]) in seen or (W["job_asking"] + W["asking_note"], W["job_asking"]) in seen, sorted(seen))
     case("...the note is on a line of its own, put in as text", c.js("(function(){var d=document.createElement('div');window.Talk.rich(d,'{b}{step}{eb}{br}{note}',{step:'a<i>',note:'b<b>'});"
@@ -1414,6 +1460,7 @@ def check_edit(c, s, kit, k1, k2):
     case("going back asks the same way", status(c).startswith("Edit %s instead? Your edit of %s is kept" % (V1, V2)), status(c))
     c.click("#startBtn")
     c.wait_for("window.Talk.REC.video === %s && window.Talk.REC.status === 'ready'" % json.dumps(V1), 10)
+    edit_done()
     case("...and its script and edit are back at once, nothing transcribed again (\"Your edit is kept\" is true)",
          s.job(KIT).get("id") == jid and c.js("JSON.stringify(window.Talk.REC.cut)") == "[[0,3]]" and status(c).startswith("%s: %d words, " % (V1, len(SAID))), status(c))
 
@@ -1434,6 +1481,9 @@ def check_edit(c, s, kit, k1, k2):
     c.wait_for("window.Talk.REC.problem && !window.Talk.ST.working", 30, tell="JSON.stringify([window.Talk.REC.status, window.Talk.ST.working])")
     case("...Edit my video on it starts its script again instead of scrolling; and when the Mac refuses, the status line says what to do, in red, and the button is back",
          status(c) == TR.line_for("refused") and c.js("document.getElementById('status').classList.contains('bad') && !document.getElementById('startBtn').disabled"), status(c))
+    TR.set_full_edit(s.kit(KIT), "done")       # v41: the press had asked for the full edit; said done, the script made before shows
+    poll(c, True)
+    c.wait_for("window.Talk.edState() === 'done'", 10)
     case("...and the script made before is still there to edit (only a video with no script at all puts steps 2 and 3 away)",
          c.js("!document.getElementById('editStep').hidden && !document.getElementById('tl').hidden && window.Talk.REC.words.length") == len(SAID2))
     # a refusal from Edit my video itself: her two short ones are toasts, a long one of ours stays in the status line

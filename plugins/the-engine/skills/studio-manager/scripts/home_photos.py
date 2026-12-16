@@ -151,10 +151,14 @@ def _design_orders(kit, folder):
 
 
 def _names(rows):
-    """{a photo's file name: its number} for the kit's own photos (the first of a name, should two share it)."""
+    """{a photo's file name: its number} for the kit's own photos (the first of a name, should two share it).
+    ours (kit points): a photo a kit points at by "#<its number>", as its grid pick is kept ("Photos/#12"): two
+    folders may both hold IMG_0001.jpg."""
     by_name = {}
     for r in rows:
-        if not isinstance(r.get("kit"), str):
+        if isinstance(r.get("kp"), str):
+            by_name["#%d" % r["n"]] = r["n"]
+        elif not isinstance(r.get("kit"), str):
             by_name.setdefault(_nfc(Path(r["file"]).name), r["n"])
     return by_name
 

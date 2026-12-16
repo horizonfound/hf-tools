@@ -63,6 +63,8 @@ OUR_WORDS = {
              "the drive unplugged: the post kit is there but the folder its photos are kept in is not"),
     "failed": ("I couldn't get this shoot's photos ready. Try again in a moment.",
                "the numbered list could not be made, or the one that is there can't be read"),
+    "points_none": ("This post kit has no photos yet. Open the post kit and press + Add photos and videos.",
+                    "ours (kit points): a post kit that points at its photos, with none added yet (it has no Photos folder to name)"),
     "vault_none": ("Your vault has no photos yet. Add a shoot to your vault first.",
                    "the vault with no photo in it: her line names a shoot's Photos folder, which the vault hasn't got"),
 }
@@ -71,6 +73,7 @@ NO_PHOTOS = WORDS["no_photos"]
 AWAY = OUR_WORDS["away"][0]
 FAILED = OUR_WORDS["failed"][0]
 VAULT_NONE = OUR_WORDS["vault_none"][0]
+POINTS_NONE = OUR_WORDS["points_none"][0]
 
 WAIT_IN_REQUEST = 1.5     # seconds a page's own request waits for the list before her waiting line is sent instead
 ASK_EVERY_MS = 700        # how often the waiting page looks
@@ -98,6 +101,42 @@ def _is_standing(kit):
         return library_page.is_standing(Path(kit))
     except (Exception, SystemExit):  # noqa: BLE001
         return False
+
+
+def _points(kit):
+    """ours (kit points): does this post kit point at its photos where they are (kit_points.py)?"""
+    try:
+        import kit_points
+        return kit_points.is_pointing(Path(kit))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def _look_points(kit):
+    """ours (kit points): how a kit that POINTS stands when its numbered list has no row. Its list is written from
+    its own record and from nothing else, so no drive is asked: a readable record with photos in it is made into
+    the list here and now (quick: no file is opened) and the kit is "ready", plugged in or not. It is never "away",
+    and "none" only when its record truly holds no photo. A record that can't be read right now is "failed" in its
+    own words, and nothing is written."""
+    import kit_points
+    why = kit_points.why_unreadable(kit)
+    if why:
+        return {"state": "failed", "words": why}
+    try:
+        photos = kit_points.count(kit)[0]
+        if photos:
+            kit_points.relist(kit)
+            if arrange.sheet_rows(kit):
+                return {"state": "ready", "words": ""}
+            return {"state": "failed", "words": FAILED}
+        rec = kit_mod.load_rec(kit)
+    except kit_points.Trouble as t:
+        return {"state": "failed", "words": str(t)}
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {"state": "failed", "words": FAILED}
+    if isinstance(rec, dict) and rec.get("making"):
+        return {"state": "making", "words": GETTING}          # the box is still bringing its photos in
+    return {"state": "none", "words": POINTS_NONE}
 
 
 def _list_file(kit):
@@ -204,6 +243,8 @@ def look(kit, start=True):
     kit = Path(kit)
     if arrange.sheet_rows(kit):
         return {"state": "ready", "words": ""}
+    if _points(kit):
+        return _look_points(kit)            # ours (kit points): from the kit's own record, whatever its drive does
     if _being_made(kit) is not None:
         return {"state": "making", "words": GETTING}
     reads = _list_reads(kit)
@@ -249,7 +290,8 @@ def settle(kit, wait=WAIT_IN_REQUEST, start=True):
         return got
     t = _being_made(kit)
     if t is None:
-        return got
+        # ours (v22 ci): the try already over (a list that fails at once can be): how it ended, never "making"
+        return look(kit, start)
     t.join(wait)
     return look(kit, False) if t.is_alive() else look(kit, start)
 

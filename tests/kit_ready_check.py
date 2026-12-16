@@ -390,6 +390,23 @@ def check_in_process(w):
         case("a list that can't be made: our line, and it is not tried again at once (no loop)",
              one == {"state": "failed", "words": kit_ready.FAILED} and two["state"] == "failed" and three == "PLAIN:" + kit_ready.FAILED and len(calls) == 1,
              (one, two, three, calls))
+        # ours (v22 ci): the try that fails at once can be over before settle() looks for it (GitHub's Mac). settle()
+        # then said "making" for a list that had already failed: the page sent the waiting line, not ours.
+        kit_ready._forget_for_tests()
+        del calls[:]
+        w.unlist(AUR)
+        seen = kit_ready._being_made
+
+        def late(k):
+            time.sleep(0.4)             # the failed try ends before settle() asks whether it is still being made
+            return seen(k)
+        kit_ready._being_made = late
+        try:
+            quick = kit_ready.settle(kit, 10)
+        finally:
+            kit_ready._being_made = seen
+        case("OURS: a try that failed before settle() looked for it: our line at once, never the waiting line",
+             quick == {"state": "failed", "words": kit_ready.FAILED} and len(calls) == 1, (quick, calls))
         kit_ready._forget_for_tests()
         kit_mod.sheet = counted
         del calls[:]

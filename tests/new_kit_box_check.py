@@ -52,6 +52,15 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+# ours (kit points): this file's checks are of the COPYING road: how every post kit was made before post kits
+# pointed at their photos, and how + Add photos on such a kit, a single post, a dragged file and the library's
+# links still work. A NEW post kit now points (tests/kit_points_box_check.py holds that road), so the kits here
+# are made the older way, by the one switch only a test sets.
+os.environ["STUDIO_BOX_COPIES_FOR_TESTS"] = "1"
+# the pop-ups that cover a page at the first press (get to know you on home, ideas on a kit page) are off here, as they
+# are in GitHub's check: this file presses a tile on home first
+os.environ.setdefault("STUDIO_IDEAS_POPUP_FOR_TESTS", "off")
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPTS = ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts"
@@ -334,9 +343,9 @@ def check_drop(w, kit):
     case("the first piece lands; the same piece sent twice writes nothing more", out["first"][0] == 200 and out["twice"] == 409 and out["after_twice"] == out["first"][1]["at"], out)
     case("a piece that runs past the size that was said is refused", out["second"] == 200 and out["past_end"] == 409 and out["after_past"] == out["first"][1]["at"] * 2, out)
     case("the whole file is byte for byte what was sent, and only then is it ready", out["last"][0] == 200 and out["last"][1]["ready"] is True and out["same"] and out["ready"] == [True], out)
-    case("a file too big for dragging is refused with the line that says to use Choose photos", out["big"][0] is None and "Use Choose photos" in out["big"][1], out["big"])
+    case("a file too big for dragging is refused with the line that says to use Add photos and videos (v41's name for the button)", out["big"][0] is None and "Use Add photos and videos" in out["big"][1], out["big"])
     case("a file that is not a photo or a video is refused; a name with folders in it is made a plain name", out["not"][0] is None and out["sneaky"] == "hidden.jpg", (out["not"], out["sneaky"]))
-    case("no room on this computer for a dragged file: refused before a byte is kept", out["room"][0] is None and "Use Choose photos" in out["room"][1], out["room"])
+    case("no room on this computer for a dragged file: refused before a byte is kept", out["room"][0] is None and "Use Add photos and videos" in out["room"][1], out["room"])
     f = kit / "Photos" / "dragged \u00e9.jpg"
     got = next((p for p in (kit / "Photos").iterdir() if "dragged" in p.name), f)
     case("the dragged file is placed by the same checked copy, byte for byte", out["code"] == 0 and got.is_file() and sha(got) == out["sha"], (out["job"], names(kit / "Photos")))
@@ -827,6 +836,13 @@ def check_words(w):
     v36_p = plain(hers_v36())
     _v37 = ROOT / "reference-private" / "nicole-handoff-v37-2026-12-02" / "The Assistant - handoff v37" / "Changed files" / "skills" / "studio-manager" / "scripts" / "new_kit_box.py"
     v36_p += " " + (plain(_v37.read_text(encoding="utf-8")) if _v37.is_file() else "")   # v37 (Dec 2): her newest words                      # v36 (Dec 1): the Single posts page's new lines and the box's single mode are in her practice files
+    # v41 (Dec 15): the button is "Add photos and videos", and the box says what is coming in; her newest words
+    _v41 = ROOT / "reference-private" / "nicole-handoff-v41-2026-12-15"
+    if _v41.is_dir():
+        for d in sorted(x for x in _v41.iterdir() if x.is_dir()):
+            f = d / "changed files" / "skills" / "studio-manager" / "scripts" / "new_kit_box.py"
+            if f.is_file():
+                v36_p += " " + plain(f.read_text(encoding="utf-8"))
     ours = dict(new_kit_box.WORDS)
     ours.update({"sp_" + k: v for k, v in single_posts.WORDS.items()})
     # hers, put together by her page's script rather than written whole: checked by their parts
@@ -880,9 +896,9 @@ def check_browser(c, w, src):
     case("... the two Choose buttons wait until the box is ready, so a quick press is never lost", True)
     c.wait_for("!document.getElementById('nkbPickFolder').disabled", 10)
     s = box(c)
-    case("+ A new shoot opens the one box: New post kit, her line, Choose your photos and videos (v37), Choose photos and Choose a folder",
+    case("+ A new shoot opens the one box: New post kit, her line, Choose your photos and videos (v37), Add photos and videos (v41) and Choose a folder",
          s["title"] == "New post kit" and s["lede"].startswith("Add the finished photos and videos from your shoot. One, ten or all of them.")
-         and s["drop"] == "Choose your photos and videos" and s["files"] == "Choose photos" and s["folder"] == "Choose a folder"
+         and s["drop"] == "Choose your photos and videos" and s["files"] == "Add photos and videos" and s["folder"] == "Choose a folder"
          and s["tip"] == "A folder adds everything in it, and you can untick any you don't want." and s["go"] == "Make my post kit" and s["off"] and s["nameRow"] and not s["makeRow"]
          and s["sw"] == "Just one thing, not a whole shoot? Make a single post instead", s)
     c.click("#nkbPickFolder")
@@ -944,9 +960,9 @@ def check_browser(c, w, src):
     c.click("#new")
     c.wait_for("document.getElementById('nkbPop').classList.contains('on') && document.getElementById('nkbT').textContent === 'New single post' && !document.getElementById('nkbPickFiles').disabled", 10)
     s = box(c)
-    case("+ New single post: her title (no line), Your own photos and videos (v37) or Choose photos, no folder button, no name (v36)",
+    case("+ New single post: her title (no line), Your own photos and videos (v37) or Add photos and videos (v41), no folder button, no name (v36)",
          s["title"] == "New single post" and s["lede"] == "" and s["drop"] == "Your own photos and videos"
-         and s["files"] == "Choose photos" and s["folder"] is False and s["tip"] == "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again." and not s["nameRow"] and s["makeRow"], s)
+         and s["files"] == "Add photos and videos" and s["folder"] is False and s["tip"] == "Photos or videos from your computer or phone. They're saved to your library too, so you can find them again." and not s["nameRow"] and s["makeRow"], s)
     case("... What do you want to make? the reel page's four kinds, then Carousel and Stories; no \"single post\" choice",
          s["kinds"] == ["Just photos", "Behind the scenes", "B-roll", "Talking to camera", "Carousel", "Stories"]   # her section 2 order (v36 fix round)
          and c.js("document.getElementById('nkbMakeLab').textContent + '|' + document.getElementById('nkbReelLab').textContent + '|' + document.getElementById('nkbOrLab').textContent") == "1 · What do you want to make?|A reel|Or", s["kinds"])
@@ -970,8 +986,8 @@ def check_browser(c, w, src):
     # (The rest of this run, from the dragged files onward, was v36's and is kept below, unrun.)
     time.sleep(1.5)
     said = c.js("(document.getElementById('nkbNote') || {}).textContent || ''")
-    case("v37: files dropped on the box bring nothing in, and it says to use Choose photos",
-         c.js("document.querySelectorAll('.nkb-th').length") == 0 and ("Use Choose photos" in said or said == ""), said[:300])
+    case("v37: files dropped on the box bring nothing in, and it says to use Add photos and videos (v41)",
+         c.js("document.querySelectorAll('.nkb-th').length") == 0 and ("Use Add photos and videos" in said or said == ""), said[:300])
     if True:
         return
     s = box(c)

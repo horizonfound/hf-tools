@@ -552,6 +552,8 @@ def main():
     job = backup_lock.job_running()
     mine = job is not None and str((job.get("private") or {}).get("pid")) == os.environ.get("STUDIO_BACKUP_JOB", "")
     other_job = job is not None and not mine
+    if job is None and not os.environ.get("STUDIO_BACKUP_JOB") and backup_lock.job_starting() is not None:
+        other_job = True    # ours (v22 ci): Start was pressed on a page a moment ago and its job is still coming up
     if a.check:
         if other_job or backup_lock.running() is not None:
             say("STOP, before anything is copied:")

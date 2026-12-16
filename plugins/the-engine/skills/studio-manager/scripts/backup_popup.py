@@ -56,9 +56,9 @@ import this_computer  # noqa: E402  (the Mac way and the PC way of everything, i
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 JOB_FILE = HOME / "backup-job.json"
 
-GET_ROUTES = ("/backup-popup", "/backup-job", "/backup-report")
+GET_ROUTES = ("/backup-popup", "/backup-job", "/backup-report", "/backup-live", "/backup-pic", "/backup-box")
 POST_ROUTES = ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again",
-               "/backup-next-off")      # v35: "Not the same shoot" under the next-card line (next_card.py)
+               "/backup-next-off", "/backup-open")      # v35: "Not the same shoot" under the next-card line (next_card.py)
 POST_CAP = 6000                 # a folder's path as names, a few hundred bytes; never more
 LIST_MAX = 400                  # folders shown in one listing
 SCAN_MAX = 6000                 # entries looked at in one folder before it says "there are more"
@@ -123,6 +123,11 @@ WORDS = {
     "who_ph": "Shoot name",
     "second_add": "+ Also save a second copy on another drive",
     "second_on": "A second copy goes to <b>{drive}</b>, in the same folders",
+    # v41 (Nicole, Dec 14: "we should be able to pick the drive... wouldn't you pick where that goes?")
+    "second_on2": "A second copy goes on <b>{where}</b>. Each shoot gets a folder there, named the same as on {main}.",
+    "sec_folder": "Which folder on {drive} gets the second copy?",
+    "sec_top": "Put it at the top of {drive}",
+    "sec_here": "Put it in {folder}",
     "remove": "Remove",
     "second_run": "And a second copy on <b>{drive}</b>",
     "start": "Start the backup",
@@ -251,6 +256,43 @@ OUR_WORDS = {
     "shoots_one": "1 shoot",
     "shoots_many": "{n} shoots",
     "card_aria": "Back up a card: open it",
+    # v41 (Nicole, Dec 14, her approved mock-up "backup flow (Dec 14)"): the Backing up panel on the home page, the
+    # home card's count, and the note when it's done
+    "p_eye": "Backing up your card",
+    "p_eye_folder": "Backing up your folder",
+    "p_head": "<em>{name}</em> is coming in",
+    "p_head_plain": "Your photos are coming in",
+    "p_of": "of {total} files",
+    "p_left": "{left} left",
+    "p_checked": "each photo is checked as it lands",
+    "p_working": "Working out the time left…",
+    "p_where": "Going into {where}",
+    "p_open": "Open the folder",
+    "p_calm": "No need to wait. Keep working, and I'll let you know when it's done.",
+    "p_sorting": "Every file is copied and checked. Sorting them into shoots…",
+    "p_second": "Making your second copy on {drive}",
+    "p_done_eye": "Done · every photo checked",
+    "p_done_head": "All {total} files from <em>{name}</em> are backed up",
+    "p_safe": "Your card is safe to format when you're ready.",
+    "p_done_head_plain": "All {total} files are backed up",
+    "p_in": "In {where}",
+    "p_report": "See the report →",
+    "p_then": "On the report: back up the next card from this shoot, or make a second backup for extra security.",
+    "p_close": "Close",
+    "p_card_run": "Backing up · {done} of {total}",
+    "p_card_done_sub": "{name} · safe to format",
+    "n_kicker": "Back up a card",
+    "n_head": "Your card is backed up.",
+    "n_head_folder": "Your folder is backed up.",
+    "n_ok": "Every photo checked.",
+    "n_small": "{name}, {total} files. Your card is safe to format when you're ready.",
+    "n_small_folder": "{name}, {total} files.",
+    "less_minute": "Less than a minute",
+    "one_minute": "About 1 minute",
+    "minutes": "About {n} minutes",
+    "hour": "About 1 hour",
+    "hour_minutes": "About 1 hour {n} minutes",
+    "hours": "About {h} hours",
 }
 
 
@@ -518,10 +560,22 @@ def _fold(s):
     return unicodedata.normalize("NFC", s).casefold()
 
 
+def folders_in(root, names):
+    """v41: the folders in there, from the top of any drive this server has checked itself (the report's second
+    copy lists its own drives: second_copy.offered_drives)."""
+    got, more = _limited(lambda: listing(walk(root, names)), LIST_SECONDS + 2)
+    return {"ok": True, "folders": got, "more": more, "path": list(names)}
+
+
 def new_folder(d, name, names, new):
     """+ New folder: made inside the folder the names lead to, by a plain mkdir. A name that is taken there,
     whatever its capitals, opens the folder that is there (never a second one, never anything written over)."""
-    row = drive_row(d, name)
+    return new_folder_in(drive_row(d, name)["path"], names, new)
+
+
+def new_folder_in(root, names, new):
+    """new_folder, from the top of a drive already checked (v41: also the report's second copy)."""
+    row = {"path": root}
     if not isinstance(new, str) or len(new) > 200:
         raise Refused(W("bad_name"), 400)
     typed = " ".join(new.split())
@@ -735,6 +789,156 @@ def other_card_in(rec):
     return _CARD_KEYS[k] != want
 
 
+# ---------------------------------------------------------------- v41: the Backing up panel (Nicole, Dec 14)
+#
+# The photo that flashes by is the small JPEG the camera already keeps inside each raw file (pictures.embedded_jpeg:
+# a few hundred KB, read from the COPY that was just written and checked, never from the card), at most one a
+# second, and only while a page is looking. A JPEG or HEIC photo is made small by the Mac's own sips, at most one
+# every LIVE_SLOW seconds. A video, or anything that can't be read quickly, is skipped: the panel keeps the last one.
+# Nothing here ever slows the copy: the copy runs in its own process and never waits for a picture.
+LIVE_EDGE = 600                 # the long edge the panel asks for (the stored preview at least this big, the smallest)
+LIVE_SLOW = 1.5                 # a JPEG or HEIC made small at most this often
+DONE_PICS = 14                  # photos the done panel and the note show, from the backup's own previews
+_LIVE = {"key": None, "body": None, "made": 0.0}
+_LIVE_LOCK = threading.Lock()
+
+
+def left_words(secs):
+    """About how long is left, as a person says it."""
+    try:
+        secs = int(secs)
+    except (TypeError, ValueError):
+        return ""
+    m = int(round(secs / 60))
+    if secs < 60:
+        return W("less_minute")
+    if m <= 1:
+        return W("one_minute")
+    if m < 60:
+        return W("minutes").format(n=m)
+    h, rest = divmod(m, 60)
+    if h == 1:
+        return W("hour") if rest < 5 else W("hour_minutes").format(n=rest)
+    return W("hours").format(h=h if rest < 30 else h + 1)
+
+
+def _job_session(rec):
+    """The folder this job's photos are landing in right now (the private notes), or None."""
+    p = rec.get("private") if isinstance(rec.get("private"), dict) else {}
+    s = p.get("session")
+    return Path(s) if isinstance(s, str) and s else None
+
+
+def _shoot_folders(records):
+    """The finished backup's shoot folders, as they are now: [(name of the folder, its path)]."""
+    out = []
+    records = Path(records)
+    try:
+        sh = json.loads((records / "shoots.json").read_text(encoding="utf-8")).get("shoots") or []
+    except (OSError, ValueError, AttributeError):
+        return out
+    # settled: the records are in <their place>/.studio/<backup>, and the shoot folders sit in <their place>;
+    # not settled yet: the records are the day folder's _studio, and the shoot folders sit in the day folder
+    root = records.parent.parent if records.parent.name == ".studio" else records.parent
+    for x in sh:
+        f = x.get("folder") if isinstance(x, dict) else None
+        if isinstance(f, str) and f and not Path(f).is_absolute() and ".." not in Path(f).parts:
+            out.append((Path(f).name, root / f))
+    return out
+
+
+def live_preview():
+    """GET /backup-live: the photo backup.py last copied and checked, small (JPEG bytes), or None."""
+    rec = job_record()
+    if rec.get("state") != "running" or rec.get("step") != "copying":
+        return None
+    session = _job_session(rec)
+    last = (rec.get("private") or {}).get("last")
+    if session is None or not isinstance(last, str) or not last or ".." in Path(last).parts or Path(last).is_absolute():
+        return None
+    src = session / last
+    key = str(src)
+    with _LIVE_LOCK:
+        if _LIVE["key"] == key:
+            return _LIVE["body"]
+        ext = src.suffix.lower()
+        body = None
+        try:
+            import pictures
+            if not src.is_file() or src.is_symlink():
+                return _LIVE["body"]
+            # ours (v41 fix): the picture is only ever read from the copy itself. A link anywhere on the way (a
+            # folder in the backup's folder that points somewhere else, the card included) is never followed.
+            real, top = src.resolve(), session.resolve()
+            if top not in real.parents:
+                return _LIVE["body"]
+            if ext in pictures.RAW:
+                body = pictures.embedded_jpeg(src, LIVE_EDGE)
+            elif ext in (".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff") and time.time() - _LIVE["made"] >= LIVE_SLOW:
+                _LIVE["made"] = time.time()
+                out = HOME / "backup-live.jpg"
+                if pictures.make_jpeg(src, out, LIVE_EDGE, 78):
+                    body = out.read_bytes()
+        except (Exception, SystemExit):  # noqa: BLE001  (no picture this time: the panel keeps the last one)
+            body = None
+        if body:
+            _LIVE.update(key=key, body=body)
+            return body
+        return None
+
+
+def done_pics(records):
+    """The finished backup's own small previews (its records' previews folder, made by the backup itself):
+    at most DONE_PICS, spread across them, as paths. Names only ever reach a page as a number in this list."""
+    try:
+        files = sorted(x for x in (Path(records) / "previews").iterdir()
+                       if x.suffix.lower() in (".jpg", ".jpeg") and not x.name.startswith(".") and x.is_file() and not x.is_symlink())
+    except OSError:
+        return []
+    if len(files) <= DONE_PICS:
+        return files
+    step = len(files) / DONE_PICS
+    return [files[int(i * step)] for i in range(DONE_PICS)]
+
+
+def done_pic(i):
+    """GET /backup-pic?i=N: the N-th of done_pics of the job's finished backup (JPEG bytes), or None."""
+    rec = job_record()
+    records = _records(rec) if rec.get("state") == "done" else None
+    if records is None:
+        return None
+    pics = done_pics(records)
+    if not 0 <= i < len(pics):
+        return None
+    try:
+        return pics[i].read_bytes()
+    except OSError:
+        return None
+
+
+def open_job_folder():
+    """POST /backup-open: the folder the photos are going into (while it runs) or the shoot's folder (when it is
+    done, and there is one shoot), shown in Finder. Opens only; nothing in it is changed."""
+    rec = job_record()
+    target = None
+    if rec.get("state") == "running":
+        target = _job_session(rec)
+        if target is not None and not target.is_dir():
+            target = target.parent
+    elif rec.get("state") == "done":
+        records = _records(rec)
+        sf = _shoot_folders(records) if records is not None else []
+        if len(sf) == 1 and sf[0][1] is not None and sf[0][1].is_dir():
+            target = sf[0][1]
+        elif records is not None:
+            target = Path(records).parent.parent
+    if target is None or not Path(target).is_dir():
+        return {"ok": False, "words": W("didnt_work")}
+    import finder
+    ok, _ = finder.open_folder(str(target))
+    return {"ok": bool(ok), "words": "" if ok else W("didnt_work")}
+
+
 def job_view(rec=None):
     """The job as the page draws it: words and numbers only, never a path. `show` says whether the home card
     shows it at all (a backup running, one that stopped, or one that finished a little while ago)."""
@@ -766,6 +970,13 @@ def job_view(rec=None):
             v.update(head=W("copying").format(done=f"{min(done, total):,}", total=f"{total:,}") if total else W("copying_plain"),
                      sub=W("backing_up").format(card=card or "your card", where=where) if where else "",
                      frac=(min(done, total) / total) if total else 0.0)
+        # v41: the Backing up panel's own lines (never a path: the drive and folders by name, a file by its name)
+        p = rec.get("private") if isinstance(rec.get("private"), dict) else {}
+        last = p.get("last") if isinstance(p.get("last"), str) else ""
+        v.update(done=min(done, total) if total else done, total=total, seq=_int(rec.get("seq")),
+                 file=Path(last).name if last else "", name=" ".join(str(p.get("shoot_name") or "").split())[:80],
+                 left=left_words(rec["left"]) if v["step"] == "copying" and rec.get("left") is not None else "",
+                 going=" › ".join(x for x in [where, str(rec.get("backup") or "")] if x))
         at = [k for k, _ in names].index(v["step"])
         v["steps"] = [{"t": t, "dn": i < at, "on": i == at} for i, (_, t) in enumerate(names)]
         return v
@@ -793,6 +1004,18 @@ def job_view(rec=None):
         # what the job itself has to say about a finished backup, in its own plain words (never a path): the card
         # was already backed up, files set aside, nothing could be sorted, a second copy that did not finish
         v["note"] = " ".join(str(rec.get("line") or "").split())[:700]
+        # v41: a backup finished before Dec 14 still has the line about the camera's own small file (a .ctg) in its
+        # record; that line is said on the report now, in plain words, and not on the home card
+        try:
+            import backup_job
+            aside = rec.get("set_aside") if isinstance(rec.get("set_aside"), dict) else {}
+            n, kinds = int(aside.get("other") or 0), list(aside.get("kinds") or [])
+            if n and kinds and set(kinds) <= backup_job.CAMERA_FILES and (rec.get("private") or {}).get("is_card"):
+                old = backup_job.OUR_WORDS["aside_other"].format(n=f"{n:,} file{'s that are' if n != 1 else ' that is'}", kinds=", ".join(kinds),
+                                                                 was="were" if n != 1 else "was", it="they are" if n != 1 else "it is")
+                v["note"] = " ".join(v["note"].replace(" ".join(old.split()), "").split())
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
         if second and rec.get("second_ok") is False:
             v["second_bad"] = True
             v["steps"] = [{"t": W("second_not") if k == "second" else t, "dn": k != "second", "on": False, "bad": k == "second"} for k, t in names]
@@ -806,6 +1029,12 @@ def job_view(rec=None):
                      link={"kind": "report", "words": W("see_report")},
                      backed=(W("backed_one") if shoots == 1 else W("backed_many").format(n=shoots)) if shoots else "")
             v["names"], v["next_card"] = shoot_names(records), cards_so_far(records) + 1
+            # v41: the done panel and the note: how many files, the shoot's name, where it is, and its photos
+            p = rec.get("private") if isinstance(rec.get("private"), dict) else {}
+            sf = _shoot_folders(records)
+            v.update(total=_int(rec.get("total")), fin=str(rec.get("finished") or ""), pics=len(done_pics(records)),
+                     name=(v["names"][0] if len(v["names"]) == 1 else " ".join(str(p.get("shoot_name") or "").split()))[:80],
+                     final=" › ".join(x for x in [where, sf[0][0] if len(sf) == 1 else ""] if x))
         elif records is None:
             # the backup's records can't be read just now (the drive is unplugged, most likely): that is not
             # "something needs a look". Said as what it is, with nothing claimed and nothing to open.
@@ -900,8 +1129,17 @@ def card_box(view=None):
     e = html.escape
     if v["state"] == "running":
         pct = int(round(100 * (v.get("frac") or 0)))
+        if v.get("step") == "copying" and v.get("total"):      # v41: the count, file by file, and the time left
+            head = W("p_card_run").format(done=f"{v.get('done') or 0:,}", total=f"{v['total']:,}")
+            small = W("p_left").format(left=v["left"]) if v.get("left") else W("p_working")
+            return (f"<div class='bk'><b>{e(head)}</b><div class='bar2'><i style='width:{pct}%'></i></div><small>{e(small)}</small></div>")
         return (f"<div class='bk'><b>{e(v['head'])}</b><div class='bar2'><i style='width:{pct}%'></i></div>"
                 f"<small>{e(v.get('sub') or '')}</small><small class='nw'>{e(W('no_wait'))}</small></div>")
+    if v["state"] == "done" and v.get("checked") and v.get("link"):     # v41: See the report, as a real button
+        sub = W("p_card_done_sub").format(name=v["name"]) if v.get("safe_format") and v.get("name") else (v.get("sub") or "")
+        note = f"<small class='nt'>{e(v['note'])}</small>" if v.get("note") else ""
+        return (f"<div class='bk'><b class='dn'>{e(v['head'])}</b><small>{e(sub)}</small>"
+                f"<button type='button' class='bkrep' data-bk='report'>{e(W('p_report'))}</button>{note}</div>")
     link = v.get("link")
     lk = f" · <button type='button' class='lk' data-bk='{e(link['kind'], quote=True)}'>{e(link['words'])}</button>" if link else ""
     if v.get("again"):
@@ -962,7 +1200,8 @@ def start(body):
         raise Refused(W("didnt_work"), 400)
     shoot_name = " ".join(shoot_name.split())[:SHOOT_NAME_MAX].strip()
     second = body.get("second")
-    if second is not None and (not isinstance(second, dict) or set(second) != {"d", "name"}):
+    if second is not None and (not isinstance(second, dict) or set(second) - {"path"} != {"d", "name"}
+                               or not isinstance(second.get("path", []), list)):
         raise Refused(W("didnt_work"), 400)
     if job_record().get("state") == "running":
         return {"ok": False, "running": True, "words": W("already"), "job": job_view()}
@@ -1012,7 +1251,8 @@ def start(body):
         why = studio_file.cannot_use(srow["path"])
         if why:
             raise Refused(why, 409)
-        second_path = str(srow["path"])
+        # v41 (Nicole, Dec 14): a folder on the second drive, picked like the first; the top of the drive otherwise
+        second_path = str(_limited(lambda: walk(srow["path"], second.get("path") or []), LIST_SECONDS + 2))
     need = studio_file.room_needed(source)
     got = studio_file.set_backup_place(place, source=source, need=need, computer=computer)
     if got["state"] == "stop":
@@ -1086,6 +1326,60 @@ def _send(handler, obj, code=200):
         pass
 
 
+def _send_html(handler, text):
+    body = text.encode("utf-8")
+    try:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/html; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Cache-Control", "no-store")
+        # only the Assistant's own pages on this computer may show it inside theirs (the report)
+        handler.send_header("Content-Security-Policy", "frame-ancestors http://127.0.0.1:* http://localhost:*")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+
+
+def box_page():
+    """v41 (Nicole, Dec 14: "Back up the next card should pop up on the report"): Back up a card on a page of its
+    own, opened at once, with nothing else on it, for the report to show over itself. Closing it, or starting the
+    backup, tells the report (which then goes back to the home page, where the Backing up panel shows how it goes)."""
+    import home
+    import home_base
+    import look
+    e = html.escape
+    words = dict(home_base.WORDS)
+    words.update(home_base.OUR_WORDS)
+    js = ("window.BK_CLOSED = function(){ try { parent.postMessage({bk: 'close'}, '*'); } catch (e) {} };"
+          "window.BK_STARTED = function(){ try { parent.postMessage({bk: 'started', home: location.origin + '/home'}, '*'); } catch (e) {} };"
+          "window.BK_PAINT = function(){};")
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(W('title').replace('<em>', '').replace('</em>', ''))}</title>"
+            f"<style>{look.head_css()}{home.HOME_LOOK}{CSS}html,body{{background:transparent!important}}</style></head><body>"
+            "<button type='button' id='bkOpen' hidden></button><div id='bkJob' hidden></div>"
+            f"{box_html()}"
+            f"<script>const W = {_json_for_script(words)};{js}{home_base.JS_SHARED}{script()};if (BK) BK.open();</script></body></html>")
+
+
+def _send_jpeg(handler, body, cache=False):
+    """A small photo for the panel, or 204 (nothing to show this time: the page keeps what it has)."""
+    try:
+        if not body:
+            handler.send_response(204)
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            return
+        handler.send_response(200)
+        handler.send_header("Content-Type", "image/jpeg")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Cache-Control", "private, max-age=600" if cache else "no-store")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+
+
 def _cross_site(handler):
     return (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
 
@@ -1101,6 +1395,17 @@ def handle_get(handler, path, query):
             return _send(handler, job_view())
         if path == "/backup-report":
             return _send(handler, report_of_job())
+        if path == "/backup-box":
+            return _send_html(handler, box_page())
+        if path == "/backup-live":
+            return _send_jpeg(handler, live_preview())
+        if path == "/backup-pic":
+            from urllib.parse import parse_qs
+            try:
+                i = int((parse_qs(query or "").get("i") or ["-1"])[0])
+            except ValueError:
+                i = -1
+            return _send_jpeg(handler, done_pic(i), cache=True)
         return _send(handler, {"ok": False}, 404)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         _log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
@@ -1139,6 +1444,10 @@ def handle_post(handler, path, query):
                 import next_card
                 next_card.clear()
                 return _send(handler, {"ok": True, "words": next_card.OUR_WORDS["box_off_done"]})
+            if path == "/backup-open":
+                if body != {}:
+                    raise Refused(arrange.NOT_UNDERSTOOD, 400)
+                return _send(handler, open_job_folder())
             if path == "/backup-naming":
                 import studio_file
                 if set(body) != {"offered"} or type(body["offered"]) is not int or not 1 <= body["offered"] <= len(studio_file.OFFERED):
@@ -1186,7 +1495,7 @@ def handle_post(handler, path, query):
 # Her popup's styles (pages/home-backup-popup.html), rule for rule where hers has one, on our markup; every class
 # starts "bk" so nothing on the home page is touched. The colours and the font are the home page's own (HOME_LOOK).
 CSS = r"""
-.row .seeall{display:inline-block;margin-top:8px;font:700 12px/1 var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.row .seeall{display:inline-block;margin-top:.7rem;font:700 13px/1 var(--sans);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:3px}
 #s1:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .bk{display:grid;gap:6px;min-width:0;width:100%}
 .bk b{font:700 14px/1.2 var(--sans);letter-spacing:-.01em;overflow-wrap:anywhere}
@@ -1277,6 +1586,53 @@ CSS = r"""
 .bktoast.on{opacity:1;transform:translateX(-50%) translateY(0)}.bktoast b{font-weight:700}
 @media(max-width:560px){.bkflow{grid-template-columns:minmax(0,1fr)}.bkflow .arr{transform:rotate(90deg);height:24px}.bknsl,.bktwo{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion: no-preference){.bar2 i{transition:width .6s linear}.bktoast{transition:all .4s}}
+
+/* v41 (Nicole, Dec 14): the Backing up panel above Your posting calendar, the home card's count, and the note when it's done */
+.bkpan{display:grid;grid-template-columns:260px minmax(0,1fr);gap:22px;background:var(--paper);padding:18px;margin:14px 0 0;position:relative;overflow:hidden}
+.bkpan[hidden]{display:none}
+.bkpan .bkbig{position:relative;width:260px;aspect-ratio:4/5;background:#1b1b1b;overflow:hidden}
+.bkpan .bkbig img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+.bkpan .bkbig img.on{opacity:1}
+.bkpan .fn{position:absolute;left:8px;bottom:8px;z-index:2;background:rgba(0,0,0,.55);color:#fff;font:600 11px/1 ui-monospace,Menlo,monospace;padding:5px 7px}
+.bkpan .fn:empty{display:none}
+.bkpan .ok{position:absolute;right:8px;top:8px;z-index:2;width:26px;height:26px;border-radius:50%;background:#2F7D4F;color:#fff;display:grid;place-items:center;font:700 14px/1 var(--sans);transform:scale(.6);opacity:0}
+.bkpan .ok.pop{transform:scale(1);opacity:1}
+.bkpan .bkmid{min-width:0;align-self:center}
+.bkpan .bkeye{margin:0 0 6px;font:700 11px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.bkpan .bkeye.dn{color:#2F7D4F}
+.bkpan h3{margin:0 0 14px;font:700 26px/1.1 var(--sans);letter-spacing:-.01em;overflow-wrap:anywhere}
+.bkpan h3 em{font-style:normal;color:var(--accent)}
+.bkpan .bkcount{font:700 44px/1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.bkpan .bkcount small{font:500 16px var(--sans);color:var(--ink-2);letter-spacing:0;margin-left:6px}
+.bkpan .bkbar{height:8px;background:#E2DED6;margin:14px 0 10px;overflow:hidden}
+.bkpan .bkbar i{display:block;height:100%;width:0;background:var(--accent)}
+.bkpan .bkleft{margin:0;font:600 15px/1.4 var(--sans)}
+.bkpan .bkleft span{color:var(--ink-2);font-weight:400}
+.bkpan .bkwhere{margin:10px 0 0;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.bkpan .bkwhere b{color:var(--ink);font-weight:600}
+.bkpan .bkwhere button{border:0;background:none;padding:0;font:700 13px var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.bkpan .bkcalm{margin:6px 0 0;font-size:13px;color:var(--ink-2)}
+.bkpan .bkstrip{grid-column:1/-1;display:flex;gap:4px;height:86px;overflow:hidden}
+.bkpan .bkstrip:empty{display:none}
+.bkpan .bkstrip img{height:86px;width:69px;object-fit:cover;flex:0 0 auto}
+/* ours (v41 fix): the tick's pop and the bar's glide only where motion is welcome, as every other movement of this page */
+@media (prefers-reduced-motion: no-preference){.bkpan .bkstrip img:first-child{animation:bkslin .2s ease-out}.bkpan .ok{transition:transform .15s,opacity .15s}.bkpan .bkbar i{transition:width .4s linear}}
+@keyframes bkslin{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
+.bkpan .bkgo{display:inline-block;margin-top:16px;background:#16161A;color:#fff;padding:14px 22px;font:700 16px var(--sans);border:0;cursor:pointer}
+.bkpan .bkthen{margin:14px 0 0;font-size:13px;color:var(--ink-2);line-height:1.5}
+.bkpan .bkpx{position:absolute;top:10px;right:12px;border:0;background:none;font:400 22px/1 var(--sans);color:var(--ink-2);cursor:pointer;padding:2px 6px}
+@media (max-width:760px){.bkpan{grid-template-columns:1fr}.bkpan .bkbig{width:100%;max-width:260px}}
+.bk .bkrep{justify-self:start;background:#16161A;color:#fff;border:0;padding:10px 16px;font:700 14px var(--sans);cursor:pointer;margin-top:2px}
+.bk .bkmini{height:5px;background:#E2DED6;overflow:hidden}.bk .bkmini i{display:block;height:100%;width:0;background:var(--accent)}
+.bkn{position:fixed;right:20px;bottom:70px;z-index:2000;width:330px;max-width:calc(100vw - 32px);background:#fff;box-shadow:0 14px 40px -12px rgba(22,22,26,.45),0 0 0 1px #E4DFD6;padding:14px 16px 16px;font-family:var(--sans);color:#16161A;text-align:left}
+@media (prefers-reduced-motion: no-preference){.bkn{animation:bknin .3s ease-out}}
+@keyframes bknin{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
+.bkn .x{position:absolute;top:8px;right:10px;background:none;border:0;font-size:20px;line-height:1;color:#55545A;cursor:pointer;padding:0}
+.bkn .ak{margin:0 0 4px;font:700 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.bkn b{display:block;font-size:17px;margin-bottom:8px;line-height:1.25}.bkn b span{color:#2F7D4F}
+.bkn .im{display:flex;gap:4px;margin-bottom:12px}.bkn .im:empty{display:none}.bkn .im img{width:52px;height:64px;object-fit:cover}
+.bkn .go{display:inline-block;background:#16161A;color:#fff;padding:10px 16px;font:700 14px var(--sans);border:0;cursor:pointer}
+.bkn small{display:block;margin-top:8px;font-size:12px;color:#8A857D;line-height:1.35}
 """
 
 
@@ -1293,6 +1649,14 @@ def box_html():
             f"<div class='bktoast' id='bkToast' role='status'></div>")
 
 
+def panel_html():
+    """v41: the Backing up panel, drawn hidden on the home page above Your posting calendar; the page's script
+    shows it while a backup runs and when it is done, and fills it, every word as text."""
+    return ("<section class='bkpan' id='bkPan' hidden aria-live='polite'>"
+            "<div class='bkbig' id='bkBig'><span class='ok' id='bkOk' aria-hidden='true'>\u2713</span><span class='fn' id='bkFn'></span></div>"
+            "<div class='bkmid' id='bkMid'></div><div class='bkstrip' id='bkStrip' aria-hidden='true'></div></section>")
+
+
 # The page's script. It is given the words (BW), the job as the server saw it (BJOB) and the home page's own helpers
 # ($, live, fill, many, assistant, note). It never builds markup from a name: every word goes in as text.
 JS = r"""
@@ -1300,7 +1664,7 @@ const BK = (function(){
   // (the home page's card is #s1 and its box #n1; the Your backups page has a button, #bkOpen, and draws the job
   // itself in a bar of its own through window.BK_PAINT: the same box on both, her v35 section 5)
   const box = $('bk'), s1 = $('s1') || $('bkOpen'), n1 = $('n1') || $('bkJob'); if (!box || !s1 || !n1) return null;
-  let S = null, job = BJOB, DEST = null, PICK = null, LIST = null, FQ = '', NEWF = false, SECOND = null, SECPICK = false, JOIN = false, MODE = '',
+  let S = null, job = BJOB, DEST = null, PICK = null, LIST = null, FQ = '', NEWF = false, SECOND = null, SECPICK = false, SECF = null, SECLIST = null, SECNEW = false, JOIN = false, MODE = '',
       SHOWNS = false, WHO = '', MSG = '', PMSG = '', busy = false, cleared = false, plugWait = false, asked = 0, opened = 0, timer = null, toastT = 0;
   window.BK_HOLD = false;
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -1338,11 +1702,85 @@ const BK = (function(){
   function tail(v, sm, sub){ const ab = againBtn(v), lb = linkBtn(v); let any = !!sub;
     [ab, lb].forEach(x => { if (!x) return; if (any) sm.append(' \u00b7 '); sm.append(x); any = true; }); }
   function barOf(v){ const bar = el('div', 'bar2'), i = el('i'); i.style.width = Math.round(100 * (v.frac || 0)) + '%'; bar.append(i); return bar; }
+  const fmtN = n => Number(n || 0).toLocaleString('en-US');
+
+  // ---- v41 (Nicole, Dec 14): the Backing up panel above Your posting calendar, and the note when it's done
+  const pan = $('bkPan'); let panMode = '', panSeq = -1, panFin = '', panBusy = false;
+  const store = {get(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch (e) {} }};
+  function panShow(src, name){ const big = $('bkBig'); if (!big) return; const im = new Image(); im.alt = '';
+    im.onload = () => { if (!im.naturalWidth) return; big.querySelectorAll('img').forEach(x => x.remove()); im.className = 'on'; big.append(im);
+      $('bkFn').textContent = name || ''; const ok = $('bkOk'); ok.classList.remove('pop'); void ok.offsetWidth; ok.classList.add('pop');
+      const st = $('bkStrip'), t = new Image(); t.alt = ''; t.src = im.src; st.prepend(t); while (st.children.length > 14) st.lastChild.remove(); };
+    im.src = src; }
+  function panOpen(b){ if (panBusy) return; panBusy = true; post('/backup-open', {}).then(d => { panBusy = false; if (!d || !d.ok) note(b, (d && d.words) || BW.didnt_work); }); }
+  function panRun(v){
+    const mid = $('bkMid'), key = 'run:' + v.step + ':' + (v.name || '') + ':' + (v.going || '');
+    if (panMode !== key) { panMode = key; mid.textContent = '';
+      if (!panMode.startsWith('run:') || !mid.dataset.run) { $('bkStrip').textContent = ''; $('bkBig').querySelectorAll('img').forEach(x => x.remove()); $('bkFn').textContent = ''; }
+      mid.dataset.run = '1';
+      mid.append(el('p', 'bkeye', v.from_folder ? BW.p_eye_folder : BW.p_eye));
+      const h = el('h3'); if (v.name) rich(h, BW.p_head, {name: v.name}); else h.append(BW.p_head_plain); mid.append(h);
+      const c = el('div', 'bkcount'); c.append(el('span', '', ''), el('small', '', '')); c.id = 'bkC'; mid.append(c);
+      const bar = el('div', 'bkbar'); bar.append(el('i')); bar.id = 'bkF'; mid.append(bar);
+      const l = el('p', 'bkleft'); l.id = 'bkLeft'; mid.append(l);
+      if (v.going) { const w = el('p', 'bkwhere'); rich(w, fill(BW.p_where, {where: '\u0000'}).replace('\u0000', '<b>{where}</b>'), {where: v.going});
+        const ob = btn('', BW.p_open); ob.onclick = () => panOpen(ob); w.append(' \u00b7 ', ob); mid.append(w); }
+      mid.append(el('p', 'bkcalm', BW.p_calm)); }
+    const c = $('bkC'), copying = v.step === 'copying';
+    c.firstChild.textContent = fmtN(copying ? v.done : v.total); c.lastChild.textContent = fill(BW.p_of, {total: fmtN(v.total)});
+    $('bkF').firstChild.style.width = Math.round(100 * (copying ? (v.frac || 0) : 1)) + '%';
+    const l = $('bkLeft'); l.textContent = '';
+    if (copying) { if (v.left) { l.append(fill(BW.p_left, {left: v.left}) + ' '); l.append(el('span', '', '\u00b7 ' + BW.p_checked)); } else l.append(el('span', '', BW.p_working)); }
+    else if (v.step === 'second' && v.second) l.append(fill(BW.p_second, {drive: v.second}));
+    else l.append(BW.p_sorting);
+    if (copying && v.seq && v.seq !== panSeq) { panSeq = v.seq; panShow('/backup-live?s=' + v.seq + '&t=' + Date.now(), v.file); }
+  }
+  function panDone(v){
+    const mid = $('bkMid'), key = 'done:' + v.fin; if (panMode === key) return; panMode = key; panSeq = -1; mid.textContent = ''; delete mid.dataset.run;
+    const x = btn('bkpx', '\u00d7'); x.setAttribute('aria-label', BW.p_close); x.onclick = () => { store.set('bkPanShut', v.fin); pan.hidden = true; }; mid.append(x);
+    mid.append(el('p', 'bkeye dn', BW.p_done_eye));
+    const h = el('h3'); if (v.name) rich(h, BW.p_done_head, {name: v.name, total: fmtN(v.total)}); else h.append(fill(BW.p_done_head_plain, {total: fmtN(v.total)})); mid.append(h);
+    if (v.safe_format) mid.append(el('p', 'bkleft', BW.p_safe));
+    if (v.final) { const w = el('p', 'bkwhere'); rich(w, fill(BW.p_in, {where: '\u0000'}).replace('\u0000', '<b>{where}</b>'), {where: v.final});
+      const ob = btn('', BW.p_open); ob.onclick = () => panOpen(ob); w.append(' \u00b7 ', ob); mid.append(w); }
+    const g = btn('bkgo', BW.p_report); g.onclick = () => go('report', g); mid.append(g);
+    mid.append(el('p', 'bkthen', BW.p_then));
+    const big = $('bkBig'), st = $('bkStrip'); big.querySelectorAll('img').forEach(x => x.remove()); st.textContent = ''; $('bkFn').textContent = '';
+    for (let i = 0; i < (v.pics || 0); i++) { const t = new Image(); t.alt = ''; t.src = '/backup-pic?i=' + i; st.append(t); }
+    if (v.pics) { const im = new Image(); im.alt = ''; im.className = 'on'; im.src = '/backup-pic?i=' + Math.min(v.pics - 1, Math.floor(v.pics / 2)); big.append(im); }
+  }
+  function paintPanel(){
+    if (!pan) return; const v = job;
+    if (v && v.state === 'running') { pan.hidden = false; panRun(v); return; }
+    if (v && v.state === 'done' && v.show && v.checked && v.fin && store.get('bkPanShut') !== v.fin) { pan.hidden = false; panDone(v); return; }
+    pan.hidden = true; panMode = '';
+  }
+  function notifyDone(v){
+    if (!v || v.state !== 'done' || !v.checked || !v.fin || store.get('bkNoteSeen') === v.fin) return;
+    // (marked seen only once they close it or open the report: the home page may reload itself as the backup
+    // finishes, and the note comes back after that)
+    const old = $('bkNote'); if (old) old.remove();
+    const n = el('div', 'bkn'); n.id = 'bkNote'; n.setAttribute('role', 'status');
+    const x = btn('x', '\u00d7'); x.setAttribute('aria-label', BW.p_close); x.onclick = () => { store.set('bkNoteSeen', v.fin); n.remove(); };
+    const b = el('b', '', (v.from_folder ? BW.n_head_folder : BW.n_head) + ' '); b.append(el('span', '', BW.n_ok));
+    const im = el('div', 'im'); for (let i = 0; i < Math.min(5, v.pics || 0); i++) { const t = new Image(); t.alt = ''; t.src = '/backup-pic?i=' + Math.floor(i * (v.pics / Math.min(5, v.pics))); im.append(t); }
+    const g = btn('go', BW.p_report); g.onclick = () => { store.set('bkNoteSeen', v.fin); n.remove(); go('report', g); };
+    n.append(x, el('p', 'ak', BW.n_kicker), b, im, g);
+    if (v.name) n.append(el('small', '', fill(v.safe_format ? BW.n_small : BW.n_small_folder, {name: v.name, total: fmtN(v.total)})));
+    document.body.append(n);
+  }
   function paintCard(){
     if (window.BK_PAINT) { if (job) window.BK_PAINT(job); return; }
     if (!job || !job.show) return;
     const k = el('div', 'bk'), v = job;
-    if (v.state === 'running') { k.append(el('b', '', v.head), barOf(v), el('small', '', v.sub || ''), el('small', 'nw', BW.no_wait)); }
+    // v41: the count goes up file by file, with about how long is left; when it's done, See the report is a real button
+    if (v.state === 'running' && v.step === 'copying' && v.total) { k.append(el('b', '', fill(BW.p_card_run, {done: fmtN(v.done), total: fmtN(v.total)})), barOf(v),
+      el('small', '', v.left ? fill(BW.p_left, {left: v.left}) : BW.p_working)); }
+    else if (v.state === 'running') { k.append(el('b', '', v.head), barOf(v), el('small', '', v.sub || ''), el('small', 'nw', BW.no_wait)); }
+    else if (v.state === 'done' && v.checked && v.link) { k.append(el('b', 'dn', v.head));
+      k.append(el('small', '', v.safe_format && v.name ? fill(BW.p_card_done_sub, {name: v.name}) : (v.sub || '')));
+      const rb = btn('bkrep', BW.p_report); rb.onclick = e => { e.stopPropagation(); go('report', rb); }; k.append(rb);
+      if (v.note) k.append(el('small', 'nt', v.note)); }
     else { k.append(el('b', v.bad ? 'bad' : 'dn', v.head)); const sm = el('small', '', v.sub || ''); tail(v, sm, v.sub); k.append(sm);
       if (v.note) k.append(el('small', 'nt', v.note)); }
     n1.textContent = ''; n1.append(k); n1.dataset.bk = '1'; s1.classList.remove('live');
@@ -1410,11 +1848,14 @@ const BK = (function(){
       inp.id = 'bkWho'; inp.type = 'text'; inp.placeholder = BW.who_ph; inp.maxLength = 80; inp.value = WHO; inp.autocomplete = 'off'; inp.oninput = () => { WHO = inp.value; };
       who.append(lab, inp); top.append(who);
       const sp = el('p', 'bkdest'); sp.id = 'bkSecond';
-      if (SECOND) { rich(sp, BW.second_on, {drive: SECOND.name}); const r = btn('lk', BW.remove, 'bkNo2'); r.onclick = () => { SECOND = null; SECPICK = false; draw(); }; sp.append(' ', r); }
-      else { const a = btn('lk first', BW.second_add, 'bkAdd2'); a.onclick = addSecond; sp.append(a); }
+      if (SECOND) { rich(sp, BW.second_on2, {where: [SECOND.name].concat(SECOND.path || []).join(' \u203a '), main: dn.drive});
+        const c = btn('lk', BW.change, 'bkCh2'); c.onclick = () => { SECF = {d: SECOND.d, name: SECOND.name, path: []}; SECOND = null; SECLIST = null; draw(); secLoad(); };
+        const r = btn('lk', BW.remove, 'bkNo2'); r.onclick = () => { SECOND = null; SECPICK = false; SECF = null; draw(); }; sp.append(' ', c, ' \u00b7 ', r); }
+      else if (!SECF) { const a = btn('lk first', BW.second_add, 'bkAdd2'); a.onclick = addSecond; sp.append(a); }
       top.append(sp);
-      if (SECPICK && !SECOND) { const dl = el('div', 'bkdrives'); dl.id = 'bkSecDrives'; dl.append(el('p', 'bklab', BW.second_which));
-        others().forEach(x => dl.append(driveRow(x, () => { SECOND = {d: x.d, name: x.name}; SECPICK = false; draw(); }))); top.append(dl); }
+      if (SECPICK && !SECOND && !SECF) { const dl = el('div', 'bkdrives'); dl.id = 'bkSecDrives'; dl.append(el('p', 'bklab', BW.second_which));
+        others().forEach(x => dl.append(driveRow(x, () => { SECF = {d: x.d, name: x.name, path: []}; SECLIST = null; SECPICK = false; draw(); secLoad(); }))); top.append(dl); }
+      if (SECF && !SECOND) top.append(secPicker());
     }
     if (!dn && !PICK) {
       const dl = el('div', 'bkdrives'); dl.id = 'bkDrives'; dl.append(el('p', 'bklab', S.first ? BW.where_first : BW.where_again));
@@ -1444,8 +1885,43 @@ const BK = (function(){
     b.append(im, t, ar); b.onclick = on; return b; }
   function others(){ return (S.drives || []).filter(x => !(DEST && DEST.kind === 'drive' && x.d === DEST.d) && !(DEST && DEST.kind === 'saved' && S.saved && x.name === S.saved.drive)); }
   function addSecond(){ const o = others(); MSG = '';
-    if (!o.length) { MSG = BW.second_none; refresh(); } else if (o.length === 1) SECOND = {d: o[0].d, name: o[0].name}; else SECPICK = true; draw(); }
-  function change(){ DEST = null; PICK = null; LIST = null; SECOND = null; SECPICK = false; FQ = ''; NEWF = false; MSG = ''; PMSG = ''; SHOWNS = false; cleared = true; plugWait = false; draw(); refresh(); }
+    if (!o.length) { MSG = BW.second_none; refresh(); } else if (o.length === 1) { SECF = {d: o[0].d, name: o[0].name, path: []}; SECLIST = null; secLoad(); } else SECPICK = true; draw(); }
+  // v41: which folder on the second drive (the same folder browser, on that drive): open a folder, make one, or the top
+  function secPicker(){
+    const w = el('div', 'bkpick'); w.id = 'bkSecPick'; const here = SECF.path.length ? SECF.path[SECF.path.length - 1] : '';
+    w.append(el('p', 'bklab', fill(BW.sec_folder, {drive: SECF.name})));
+    const cr = el('div', 'bkcrumbs'), up = i => () => { SECF.path = SECF.path.slice(0, i); SECLIST = null; SECNEW = false; draw(); secLoad(); };
+    const c0 = btn('', null); c0.append(pic('bkhd'), SECF.name); c0.onclick = up(0); cr.append(c0);
+    SECF.path.forEach((p, i) => { cr.append(el('span', '', '\u203a')); const c = btn('', p); c.onclick = up(i + 1); cr.append(c); }); w.append(cr);
+    const fl = el('div', 'bkflist'); fl.id = 'bkSecFl';
+    if (!SECLIST) fl.append(el('p', 'bkfnone', BW.loading));
+    else { SECLIST.folders.forEach(n => { const r = btn('bkfrow'); const ar = el('span', 'ar', '\u203a'); ar.setAttribute('aria-hidden', 'true'); r.append(fo(), el('span', '', n), ar);
+        r.onclick = () => { SECF.path.push(n); SECLIST = null; SECNEW = false; draw(); secLoad(); }; fl.append(r); });
+      if (!SECLIST.folders.length) fl.append(el('p', 'bkfnone', BW.none_here)); if (SECLIST.more) fl.append(el('p', 'bkfnone', BW.more_folders)); }
+    w.append(fl);
+    if (SECNEW) { const nf = el('div', 'bkfnew'), inp = el('input'), mk = btn('bkstart sm', BW.make_it), cn = btn('lk', BW.cancel);
+      inp.id = 'bkSecName'; inp.type = 'text'; inp.placeholder = BW.name_new; inp.setAttribute('aria-label', BW.name_new_aria); inp.maxLength = 80; inp.autocomplete = 'off';
+      const make = async () => { const v = (inp.value || '').trim(); if (!v || busy) return; busy = true; mk.disabled = true;
+        const d = await post('/backup-folder-new', {d: SECF.d, name: SECF.name, path: SECF.path, new: v}); busy = false;
+        if (d && d.ok) { SECF.path = d.path; SECNEW = false; SECLIST = null; PMSG = d.words || ''; draw(); secLoad(); } else { MSG = (d && d.words) || BW.didnt_work; draw(); } };
+      mk.onclick = make; cn.onclick = () => { SECNEW = false; draw(); };
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); make(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); SECNEW = false; draw(); } };
+      nf.append(fo(), inp, mk, cn); w.append(nf); }
+    // ours (v22 ci): nothing to press under the list while its folders are on their way. The list grows when they
+    // come in and pushed "Put it at the top" down from under a press already aimed at it: the press opened a folder.
+    if (!SECLIST) return w;
+    const fh = el('div', 'bkfhere'), put = btn('bkstart sm', here ? fill(BW.sec_here, {folder: here}) : fill(BW.sec_top, {drive: SECF.name}), 'bkSecHere');
+    put.onclick = () => { SECOND = {d: SECF.d, name: SECF.name, path: SECF.path.slice()}; SECF = null; SECLIST = null; draw(); }; fh.append(put);
+    if (!SECNEW) { const nb = btn('lk', here ? fill(BW.new_folder_in, {folder: here}) : BW.new_folder); nb.onclick = () => { SECNEW = true; draw(); const n = $('bkSecName'); if (n) n.focus(); }; fh.append(nb); }
+    const cx = btn('lk', BW.cancel); cx.onclick = () => { SECF = null; SECLIST = null; SECNEW = false; draw(); }; fh.append(cx);
+    w.append(fh); return w;
+  }
+  async function secLoad(){ if (!SECF) return; const at = SECF, p = at.path.slice();
+    const d = await post('/backup-folders', {d: at.d, name: at.name, path: p});
+    if (SECF !== at || JSON.stringify(at.path) !== JSON.stringify(p)) return;
+    if (d && d.ok) { SECLIST = {folders: d.folders || [], more: !!d.more}; draw(); return; }
+    MSG = (d && d.words) || BW.didnt_work; SECF = null; SECLIST = null; draw(); }
+  function change(){ DEST = null; PICK = null; LIST = null; SECOND = null; SECPICK = false; SECF = null; SECLIST = null; FQ = ''; NEWF = false; MSG = ''; PMSG = ''; SHOWNS = false; cleared = true; plugWait = false; draw(); refresh(); }
 
   // ---- which folder: opened like Finder
   function picker(){
@@ -1496,11 +1972,11 @@ const BK = (function(){
   // ---- Start the backup (the only way to start): a card, or a folder picked in the computer's own window
   async function start(source){
     if (busy || !ready() || (source === 'card' && !S.card)) return; busy = true; MSG = source === 'folder' ? BW.folder_pick : BW.starting; draw();
-    const ask = {source, card: S.card ? S.card.name : null, dest: destBody(), second: SECOND ? {d: SECOND.d, name: SECOND.name} : null, shoot_name: WHO};
+    const ask = {source, card: S.card ? S.card.name : null, dest: destBody(), second: SECOND ? {d: SECOND.d, name: SECOND.name, path: SECOND.path || []} : null, shoot_name: WHO};
     if (JOIN) ask.with = {job: true};
     const d = await post('/backup-start', ask);
     busy = false;
-    if (d && d.ok) { job = d.job || job; MSG = ''; close(); paintCard();
+    if (d && d.ok) { job = d.job || job; MSG = ''; if (window.BK_STARTED) { window.BK_STARTED(); return; } close(); paintCard();
       toast(fill(BW.backing_up, {card: d.from || '', where: d.where || ''}) + (d.second ? ' + ' + d.second : '') + '.', BW.toast_start_rest); soon(300); return; }
     if (d && d.job) job = d.job;
     MSG = d && d.cancelled ? '' : ((d && d.words) || BW.cant_start); draw(); if (d && d.running) { paintCard(); soon(300); }
@@ -1530,7 +2006,7 @@ const BK = (function(){
   function open(mode){
     if (!live) { note(s1.querySelector('.seeall') || n1, BW_NOT_RUNNING); return; }
     MODE = typeof mode === 'string' ? mode : ''; JOIN = MODE === 'join';
-    S = null; DEST = null; PICK = null; LIST = null; FQ = ''; NEWF = false; SECOND = null; SECPICK = false; SHOWNS = false; WHO = ''; MSG = ''; PMSG = ''; busy = false; cleared = false; plugWait = false;
+    S = null; DEST = null; PICK = null; LIST = null; FQ = ''; NEWF = false; SECOND = null; SECPICK = false; SECF = null; SECLIST = null; SECNEW = false; SHOWNS = false; WHO = ''; MSG = ''; PMSG = ''; busy = false; cleared = false; plugWait = false;
     box.hidden = false; hold(); draw(); box.querySelector('.bkbox').focus(); refresh(); soon(1500);
     // (v36 fix round; her v36 section 18: "If I press the back on my mouse, it doesn't work.") ONE history entry of
     // the box's own while it is open, so the browser's or the mouse's Back closes it, as the Create window does
@@ -1540,6 +2016,7 @@ const BK = (function(){
   // closed any other way (x, Escape, a press beside it, Start): its history entry is taken off, so no Back press is wasted
   function close(byBack){
     if (box.hidden) return; box.hidden = true; hold(); try { s1.focus(); } catch (e) {}
+    if (window.BK_CLOSED) { window.BK_CLOSED(); return; }      // v41: the box opened on the report (box_page)
     if (bkHist && byBack !== true && history.state && history.state.bk) { bkSkip++; try { history.back(); } catch (e) { bkSkip--; } }
     bkHist = false;
   }
@@ -1551,14 +2028,15 @@ const BK = (function(){
   async function tick(){
     let v = null; try { v = await (await fetch('/backup-job', {cache: 'no-store'})).json(); } catch (e) {}
     if (v && v.ok) { const was = job; job = v;
-      if (was && was.state === 'running' && v.state === 'done' && v.show) toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, [v.checked ? BW.toast_done_checked : '', v.backed || ''].filter(Boolean).join(' '));
+      if (was && was.state === 'running' && v.state === 'done' && v.show) { if (v.checked) notifyDone(v); else toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, v.backed || ''); }
+      paintPanel();
       if (v.show) paintCard(); else if (window.BK_PAINT) window.BK_PAINT(v); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD && !window.AY_HOLD) { location.reload(); return; }
       if (!box.hidden && S) { const moved = !was || was.state !== v.state || was.step !== v.step || was.show !== v.show;
         if (moved) { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && box.contains(a)) || v.state === 'running') draw(); }
         else if (v.state === 'running' && $('bkProg')) $('bkProg').replaceWith(prog()); } }
     // a card going in, a drive being plugged in: looked for only while the box is waiting on one
     if (!box.hidden && S && !running() && (!S.card || (!DEST && !PICK))) refresh();
-    soon(running() ? 1500 : (box.hidden ? 5000 : 3000));
+    soon(running() ? 1000 : (box.hidden ? 5000 : 3000));
   }
   $('bkX').onclick = () => close();
   box.addEventListener('click', e => { if (e.target === box) close(); });
@@ -1568,6 +2046,7 @@ const BK = (function(){
   // the box the server drew on the card (a reload while a backup runs or has just finished): its link works too
   n1.querySelectorAll('button[data-bk]').forEach(b => { b.onclick = e => { e.stopPropagation(); if (b.dataset.bk === 'again') tryAgain(b); else go(b.dataset.bk, b); }; });
   if (live) soon(job && job.state === 'running' ? 800 : 2500);
+  if (live) { paintPanel(); if (job && job.state === 'done' && job.fin && (Date.now() - new Date(job.fin).getTime()) < 15 * 60 * 1000) notifyDone(job); }
   // "Back up another card" on the Name your shoots page lands here as /home#backup: the box opens by itself
   // (the mark is taken off the address, so a reload does not open it again)
   if (live && location.hash === '#backup') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} open(); }

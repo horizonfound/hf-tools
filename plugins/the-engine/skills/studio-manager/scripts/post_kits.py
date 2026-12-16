@@ -74,7 +74,7 @@ WORDS = {
     "new": "+ New post kit",
     "first_p": "When your editing is done, start here. Each shoot gets its own post kit: one place to make its reels, carousels and stories.",
     "first_1": "Add your finished photos and videos.",
-    "first_1s": "As many as you like, or a whole folder. The Assistant makes its own copies; yours aren't moved or changed.",
+    "first_1s": "As many as you like, or a whole folder. The Assistant uses them where they are, so keep them there. Nothing is copied, moved or changed.",   # ours (kit points): hers said "makes its own copies; yours aren't moved or changed"
     "first_2": "Name it and press Make my post kit.",
     "first_2s": "It opens right away, ready for your first reel.",
     "first_go": "+ Make my first post kit",
@@ -464,6 +464,7 @@ def _cover_photos(kit, rec):
     import kit as kit_mod
     rows = arrange.sheet_rows(kit)
     out = []
+    points = kit_mod.is_pointing(kit, rec or None)              # ours (kit points)
     if rows:
         by = {r["n"]: r for r in rows if isinstance(r, dict) and type(r.get("n")) is int}
         order = []
@@ -476,6 +477,9 @@ def _cover_photos(kit, rec):
         order += [n for n in by if n not in order]
         for n in order:
             src = arrange.photo_path(kit, rec, by[n])
+            if src is None and points:
+                import home_base
+                src = home_base.pointed_picture(kit, rec, by[n])        # ours (kit points): its drive is unplugged: the same photo, from the kit's own small copy
             if src is not None:
                 out.append((by[n], src))
             if len(out) == COVERS:

@@ -15,12 +15,12 @@ On the real page:
   - v37: no line to copy on step 1 at all (her big one, our small one, the place line are kept in the page, empty and
     hidden); a script nobody cut and one cut by rule both show the ready card; the rule's cut words are crossed out
     in the script and bringing one back makes the cut theirs (cut_by cleared); the chat's own cut, as before;
-  - a photo's menu has five spots, the circle right after "you in the corner", and the corner one is unchanged
-    (the tall box, her numbers);
-  - the circle: the talking video is clipped to a circle of the right size where capcut.ME_CIRCLE puts it, showing
-    the square the state names; a press on the circle drags it (what is saved is where it was dropped, and the
-    centered line still snaps); its round handle sizes it; a press beside the circle, inside the video's own box, does
-    NOT drag it; going between the corner and the circle starts their own box afresh, and Put it back resets it;
+  - v41: a photo's menu has her four spots and, under them, Your corner box (Square, Rectangle, Circle): the circle
+    is a shape of their ONE corner box now, not a spot of its own. The box is drawn 30% wide, bottom left; as a
+    Circle the talking video is clipped to a circle there; a press on it drags the box (what is saved is where it
+    was dropped, with their look, never in the stretch; the centered line still snaps); its round handle sizes it; a
+    press beside the circle does NOT drag it; Put it back starts the box over; an older "you in a circle" stretch
+    is drawn as that box;
   - a tight reel: the clip ends where the voice stops; dragging its end out by a little brings back the cut word
     beside it (the reach is measured from the word's own time, as before); dragging in still cuts whole words;
   - no page error, nothing asked of the internet.
@@ -155,6 +155,12 @@ def run_python(s):
     r = s.rec(KIT)
     case("...and back on the first video its own edit comes back exactly as it was (cut by rule, tight)",
          (code, ans) == (200, {"ok": True, "back": True}) and r["video"] == TALK and r["cut"] == RULE_CUT and r["cut_by"] == "rule" and r["tight"] is True, (code, ans))
+    # v41: Edit my video also asks for the Assistant's full edit, and the page keeps the script back until the
+    # Assistant says it is done (the chat's `editing --step done`); said here, so the page below shows the edit
+    asked = (s.rec(KIT).get("full_edit") or {}).get("state")
+    s.TR.set_full_edit(s.kit(KIT), "done")
+    case("v41: Edit my video left the reel waiting for the Assistant's full edit ('asked'), and done is what brings the script back",
+         asked == "asked" and s.rec(KIT)["full_edit"]["state"] == "done", asked)
     st = s.state(KIT)
     code, ans = s.post("/talking-save", {"kit": KIT, "base": st["rev"], "page": "abcdefgh1234",
                                          "saved": {"shots": [{"a": 2, "b": 3, "ns": [1], "v": None, "from": 0, "spot": "oval", "pos": None, "me": None}]}})
@@ -217,13 +223,15 @@ def run_page(c, s):
     # ================= a script nobody cut: no line to copy (v37) =================
     open_it(OLD, 3)
     case("v37: a script nobody cut (made before Nov 30): no line to copy is shown (her big one, our small one, the place line), "
-         "and the ready card says the edit is ready", not any(seen(i) for i in lines) and seen("ready") and c.text("#readyB") == W["ready_cuts"],
-         [seen(i) for i in lines] + [c.text("#readyB")])
+         "and (v41) the old ready card is gone: a reel nobody asked a full edit for shows its script with no card at all",
+         not any(seen(i) for i in lines) and not seen("ready") and not any(seen(i) for i in ("ask2", "edWork", "edDone", "wait2")) and seen("editStep"),
+         [seen(i) for i in lines + ("ready", "ask2", "edWork", "edDone", "wait2", "editStep")])
 
     # ================= cut by rule =================
     open_it(KIT, 2)
-    case("v37: a script cut by rule: no line to copy either, the same ready card", not any(seen(i) for i in lines) and c.text("#readyB") == W["ready_cuts"],
-         [seen(i) for i in lines] + [c.text("#readyB")])
+    case("v37: a script cut by rule: no line to copy either; v41: once the Assistant has said its edit is done the card reads Your edit is ready below, with the cuts line",
+         not any(seen(i) for i in lines) and not seen("ready") and seen("edDone") and c.text("#edDoneSay") == W["ready2_cuts"],
+         [seen(i) for i in lines] + [c.text("#edDoneSay")])
     cut_words = c.js("Array.from(document.querySelectorAll('#script .words span.cut')).map(function(e){ return +e.getAttribute('data-i'); })")
     case("the words the rule cut are crossed out in the script, still there to bring back (the filler word and the first 'hello')", cut_words == [0, 1], cut_words)
     case("the status line counts the reel after the cut, and nothing asks them anything", "after the cuts" in t.status(c) and c.js("window.__dialogs") == 0, t.status(c))
@@ -238,52 +246,74 @@ def run_page(c, s):
     c.wait_for("window.Talk.REC.cut.length === 1 && window.Talk.REC.cut[0][1] === 1", 10)
     case("after the chat's own cut: no line at all, as before", not any(seen(i) for i in lines) and "cut_by" not in rec())
 
-    # ================= the menu: five spots =================
+    # ================= the menu (v41): four spots, and the circle is a SHAPE of their one corner box =================
+    # v41 took "Full screen, you in a circle" off the menu on purpose: "you in the corner" is ONE box for every corner
+    # photo of every talking reel (Square, Rectangle or Circle), kept beside the settings and never in the reel's
+    # record. What v34's circle protected is kept here for the box's Circle: where it is drawn, that only the circle
+    # itself takes a press, the drag, the centered line, the round handle, Put it back.
+    BOX = ("(function(){ var v = document.getElementById('vid'), sc = document.getElementById('screen'), s = sc.getBoundingClientRect(), r = v.getBoundingClientRect(),"
+           " cp = v.style.clipPath || v.style.webkitClipPath || '', n = '([-+0-9.e]+)px',"
+           " m = (function(cp){ if (cp.indexOf('inset(') !== 0) return null; var a = cp.slice(6).split(' round ')[0].split(')')[0].trim().split(' ').map(parseFloat), T = a[0], R = a.length > 1 ? a[1] : T, B = a.length > 2 ? a[2] : T, L = a.length > 3 ? a[3] : R; return [0, T, R, B, L]; })(cp), q = new RegExp('^circle\\\\(' + n + ' at ' + n + ' ' + n + '\\\\)').exec(cp), o = null;"
+           " if (m) o = {kind: 'inset', l: r.left + +m[4], t: r.top + +m[1], w: r.width - +m[4] - +m[2], h: r.height - +m[1] - +m[3]};"
+           " if (q) o = {kind: 'circle', l: r.left + +q[2] - +q[1], t: r.top + +q[3] - +q[1], w: 2 * +q[1], h: 2 * +q[1]};"
+           " if (!o) return {kind: 'none', clip: cp, pip: sc.classList.contains('pip')};"
+           " return {kind: o.kind, x: (o.l + o.w / 2 - s.left) / s.width, y: (o.t + o.h / 2 - s.top) / s.height, w: o.w / s.width, h: o.h / s.height,"
+           "         sw: s.width, sh: s.height, pip: sc.classList.contains('pip')}; })()")
+
+    def box():
+        return c.js(BOX)
+
+    def box_me():
+        return c.js("(window.Talk.REC.me_look || {}).me || null")
+
+    def box_saved(before):
+        c.wait_for("JSON.stringify((window.Talk.REC.me_look || {}).me || null) !== %s && window.Talk.previewHeld() === null"
+                   % json.dumps(json.dumps(before, separators=(",", ":"))), 10, tell="JSON.stringify(window.Talk.REC.me_look)")
+
+    def near(a, b, tol=0.004):
+        return abs(a - b) <= tol
+
     t.wait_for(lambda: all(p["have"] for p in s.state(KIT)["photos"]), 60)
-    save_js({"shots": [{"a": 4, "b": 6, "ns": [1], "v": None, "from": 0, "spot": "pip", "pos": None, "me": None}], "captions": False})
+    save_js({"shots": [{"a": 4, "b": 6, "ns": [1], "v": None, "from": 0, "spot": "pip", "pos": None, "me": None}], "captions": False, "me_look": None})
     c.wait_for("document.querySelectorAll('#script .seg[data-a=\"4\"]').length > 0", 10)
     c.click('#script .seg[data-a="4"]', check=False)
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
     m = c.js("window.__menu5()")
-    case("a photo's menu has five spots: her four, and the circle right after 'you in the corner'",
-         m == [["full", "Full screen", False], ["pip", "Full screen, you in the corner", True], ["circle", "Full screen, you in a circle", False],
-               ["center", "Center", False], ["corner", "Small corner", False]], m)
+    shapes = c.js("Array.from(document.querySelectorAll('#pmenu .pm-box [data-box]')).map(function(b){ return [b.getAttribute('data-box'), b.textContent, b.classList.contains('on')]; })")
+    case("v41: a photo's menu has her four spots, and under them Your corner box with three shapes, the circle one of them (no separate circle spot)",
+         m == [["full", "Full screen", False], ["pip", "Full screen, you in the corner", True], ["center", "Center", False], ["corner", "Small corner", False]]
+         and shapes == [["sq", "Square", True], ["tall", "Rectangle", False], ["circ", "Circle", False]], (m, shapes))
     c.key("Escape")
     mid = WORDS[5]["start"] + 0.02
     at(mid)
     c.wait_for("window.__pic().loaded", 10)
-    v = vid()
-    # hers: w .36, 50 px from the left and 60 px from the bottom of a 1080x1920 frame; that share of the screen wide AND tall
-    case("'you in the corner' is exactly as it was: the tall box (36% of the screen wide and tall), her spot, no clipping",
-         v["pip"] and not v["circ"] and v["clip"] == "" and abs(v["w"] / v["sw"] - 0.36) < 0.004 and abs(v["h"] / v["sh"] - 0.36) < 0.004
-         and abs(v["l"] / v["sw"] - 50 / 1080) < 0.004 and abs((v["t"] + v["h"]) / v["sh"] - (1 - 60 / 1920)) < 0.004, v)
+    me = c.js("window.Talk.DATA.box.def.sq")
+    b0 = box()
+    case("v41: 'you in the corner' is their box: 30% of the screen wide, square, 5% in from the left, its bottom 76.5% down, the talking video clipped to it",
+         b0["kind"] == "inset" and b0["pip"] and near(b0["w"], 0.30) and near(b0["h"], 0.30 * b0["sw"] / b0["sh"]) and near(b0["x"], me["x"]) and near(b0["y"], me["y"])
+         and near(b0["x"] - b0["w"] / 2, 0.05) and near(b0["y"] + b0["h"] / 2, 0.765), (b0, me))
 
     # ================= the circle =================
     was = rev()
     c.click('#script .seg[data-a="4"]', check=False)
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
-    c.click("#pmenu [data-mspot='circle']")
-    moved(was)
+    c.click('#pmenu [data-box="circ"]')
+    c.wait_for("(window.Talk.REC.me_look || {}).shape === 'circ'", 10)
+    c.key("Escape")
     at(mid)
-    c.wait_for("window.__vid().circ", 10)
-    v, st = vid(), s.state(KIT)
-    crop, me = st["circle"], c.js("window.Talk.MEC")
-    case("pick the circle: saved as the spot 'circle' with no box of their own yet; the bar says its short name",
-         shot(4)["spot"] == "circle" and shot(4)["me"] is None and c.text('#script .seg[data-a="4"] em') == "You in circle", shot(4))
-    d = me["w"] * v["sw"]
-    case("the talking video is clipped to a circle %d px across (34%% of the screen's width), where the engine puts it: 50 px from the left and 60 from the bottom of the frame"
-         % round(d), v["circ"] and v["pip"] and v["r"] is not None and abs(v["r"] * 2 - d) < 1.0
-         and abs((v["l"] + v["cx"]) - me["x"] * v["sw"]) < 1.0 and abs((v["t"] + v["cy"]) - me["y"] * v["sh"]) < 1.0
-         and abs(me["x"] - me["w"] / 2 - 50 / 1080) < 1e-6, (v, me))
-    case("...showing the square of the video the state names: the video is drawn so that square is the circle's size and its middle the circle's",
-         abs(v["w"] - d / crop["s"]) < 1.0 and abs(v["cx"] / v["w"] - crop["x"]) < 0.003 and abs(v["cy"] / v["h"] - crop["y"]) < 0.003
-         and abs(v["h"] / v["w"] - v["vh"] / v["vw"]) < 0.01, (v, crop))
+    c.wait_for(BOX + ".kind === 'circle'", 10)
+    b1, st = box(), s.state(KIT)
+    case("pick Circle: it is their box's shape for every talking reel (the state says so), the stretch is still 'you in the corner' with no place of its own, "
+         "and the reel's own record and counter did not change",
+         st["rec"]["me_look"]["shape"] == "circ" and shot(4)["spot"] == "pip" and shot(4)["me"] is None and "me_look" not in rec() and rev() == was, (st["rec"]["me_look"], shot(4)))
+    case("the talking video is clipped to a circle as wide as the box (30% of the screen's width), in the box's own place",
+         b1["pip"] and near(b1["w"], 0.30) and near(b1["x"], me["x"]) and near(b1["y"], me["y"]), (b1, me))
     k = c.js("window.__knob('meKnob')")
     case("...its round handle sits on the circle's edge, down and to the right",
-         k["shown"] and abs(k["x"] - (me["x"] + me["w"] * 0.3536)) < 0.004 and abs(k["y"] - (me["y"] + me["w"] * 0.3536 * v["sw"] / v["sh"])) < 0.004, k)
+         k["shown"] and near(k["x"], me["x"] + me["w"] * 0.3536) and near(k["y"], me["y"] + me["w"] * 0.3536 * b1["sw"] / b1["sh"]), k)
     case("...no zoom is drawn while they are in the circle (as in the corner)", c.js("window.__scale()") is None)
     inside = c.js("window.__hit(%r, %r)" % (me["x"], me["y"]))
-    beside = c.js("window.__hit(%r, %r)" % (me["x"] + me["w"] * 0.47, me["y"] + me["w"] * 0.47 * v["sw"] / v["sh"]))
+    beside = c.js("window.__hit(%r, %r)" % (me["x"] + me["w"] * 0.47, me["y"] + me["w"] * 0.47 * b1["sw"] / b1["sh"]))
     case("a press on the circle is a press on them; a press just outside it (still inside the video's own box) is not: the clipped part takes no press",
          inside == "vid" and beside != "vid", (inside, beside))
     # drag it
@@ -295,74 +325,72 @@ def run_page(c, s):
     c.mouse_move(sx + 60, sy - 80)
     h = c.js("window.Talk.previewHeld()")
     c.mouse_release()
-    moved(was)
-    got = shot(4)["me"]
-    want = {"x": round(me["x"] + 60 / v["sw"], 4), "y": round(me["y"] - 80 / v["sh"], 4), "w": me["w"]}
-    case("drag the circle: it follows the hand, and what is saved is where it was dropped, the same size (one Undo step)",
-         h and h.get("me") and abs(got["x"] - want["x"]) < 0.0006 and abs(got["y"] - want["y"]) < 0.0006 and got["w"] == want["w"], (got, want))
+    box_saved(None)
+    got = box_me()
+    want = {"x": round(me["x"] + 60 / b1["sw"], 4), "y": round(me["y"] - 80 / b1["sh"], 4), "w": me["w"]}
+    case("drag the circle: it follows the hand, and what is saved is where it was dropped, the same size; it is THE BOX that moved (kept with their look), "
+         "never this stretch, and the reel's counter is as it was",
+         h and h.get("boxme") and abs(got["x"] - want["x"]) < 0.0006 and abs(got["y"] - want["y"]) < 0.0006 and got["w"] == want["w"]
+         and shot(4)["me"] is None and rev() == was, (got, want))
     at(mid)
-    v2 = vid()
-    case("...and the circle is drawn there", abs((v2["l"] + v2["cx"]) - got["x"] * v2["sw"]) < 1.0 and abs((v2["t"] + v2["cy"]) - got["y"] * v2["sh"]) < 1.0, v2)
+    b2 = box()
+    case("...and the circle is drawn there", b2["kind"] == "circle" and near(b2["x"], got["x"]) and near(b2["y"], got["y"]), b2)
     # the centered line still snaps for it
-    was = rev()
     cx, cy = c.js("(function(){ var s = document.getElementById('screen').getBoundingClientRect(); return [s.left + s.width * %r, s.top + s.height * %r]; })()" % (got["x"], got["y"]))
-    to_mid = (0.5 - got["x"]) * v["sw"]
+    to_mid = (0.5 - got["x"]) * b1["sw"]
     c.mouse_move(cx, cy)
     c.mouse_press()
     c.mouse_move(cx + to_mid / 2, cy + 5)
     c.mouse_move(cx + to_mid + 3, cy + 10)
     line = c.js("document.getElementById('cline').classList.contains('on')")
     c.mouse_release()
-    moved(was)
+    box_saved(got)
     case("dragged to within 6 px of the preview's middle the circle snaps to it with the line, and x is saved as exactly 0.5 (the centered line, as for the corner)",
-         line is True and shot(4)["me"]["x"] == 0.5, (line, shot(4)["me"]))
+         line is True and box_me()["x"] == 0.5, (line, box_me()))
     # size it with the round handle
     at(mid)
-    before = shot(4)["me"]
-    was = rev()
+    before = box_me()
     kr = c.rect("#meKnob")
     c.mouse_move(kr["cx"], kr["cy"])
     c.mouse_press()
     c.mouse_move(kr["cx"] + 20, kr["cy"] + 5)
     c.mouse_move(kr["cx"] + 40, kr["cy"] + 5)
     c.mouse_release()
-    moved(was)
-    after = shot(4)["me"]
-    grew = 40 / v["sw"]
-    sq = v["sw"] / v["sh"]
+    box_saved(before)
+    after = box_me()
+    grew = 40 / b1["sw"]
+    sq = b1["sw"] / b1["sh"]
     case("its round handle sizes it: 40 px to the right makes it that much wider, its top left staying put (as a square that wide)",
          abs(after["w"] - (before["w"] + grew)) < 0.0006 and abs((after["x"] - after["w"] / 2) - (before["x"] - before["w"] / 2)) < 0.0006
          and abs((after["y"] - after["w"] * sq / 2) - (before["y"] - before["w"] * sq / 2)) < 0.0006, (before, after))
     at(mid)
-    v3 = vid()
-    case("...and the circle drawn is that size", abs(v3["r"] * 2 - after["w"] * v3["sw"]) < 1.0, v3)
-    # back to the corner: their own box starts afresh (the two are sized differently)
-    was = rev()
+    b3 = box()
+    case("...and the circle drawn is that size", near(b3["w"], after["w"]), b3)
+    # Put it back: the look and the box's place start over
     c.click('#script .seg[data-a="4"]', check=False)
     c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
-    reset_there = c.js("!!document.querySelector('#pmenu [data-m=\"reset\"]')")
-    c.click("#pmenu [data-mspot='pip']")
-    moved(was)
+    c.js("Array.from(document.querySelectorAll('#pmenu .pm-link')).filter(function(b){ return b.textContent === 'Put it back'; })[0].click()")
+    c.wait_for("!(window.Talk.REC.me_look || {}).me && (window.Talk.REC.me_look || {shape: 'sq'}).shape === 'sq'", 10, tell="JSON.stringify(window.Talk.REC.me_look)")
     at(mid)
-    v4 = vid()
-    case("from the circle back to 'you in the corner': their own box starts afresh, and the corner is her tall box in her spot again",
-         reset_there and shot(4)["spot"] == "pip" and shot(4)["me"] is None and not v4["circ"] and v4["clip"] == "" and abs(v4["w"] / v4["sw"] - 0.36) < 0.004, (shot(4), v4))
-    was = rev()
+    c.wait_for(BOX + ".kind === 'inset'", 10)
+    b4 = box()
+    case("Put it back on a box they shaped, moved and sized: the square box in its own place again, and the stretch is as it was",
+         near(b4["w"], 0.30) and near(b4["x"], me["x"]) and near(b4["y"], me["y"]) and shot(4)["spot"] == "pip" and shot(4)["me"] is None, (b4, shot(4)))
+    # an older record's "you in a circle" stretch (the page can no longer make one) is drawn as that same box
     save_js({"shots": [{"a": 4, "b": 6, "ns": [1], "v": None, "from": 0, "spot": "circle", "pos": None, "me": {"x": 0.6, "y": 0.5, "w": 0.5}}]})
-    c.click('#script .seg[data-a="4"]', check=False)
-    c.wait_for("document.getElementById('pmenu').classList.contains('open')", 5)
-    was = rev()
-    c.click("#pmenu [data-m='reset']")
-    moved(was)
-    case("Put it back on a circle they moved: back to where the circle sits by itself", shot(4)["spot"] == "circle" and shot(4)["me"] is None, shot(4))
+    c.wait_for("window.Talk.SH.length === 1 && window.Talk.SH[0].spot === 'circle'", 10)
+    at(mid)
+    b5 = box()
+    case("an older 'you in a circle' stretch is still taken and is drawn as their one corner box, in the box's place (not the place that stretch carried)",
+         shot(4)["spot"] == "circle" and b5["kind"] == "inset" and near(b5["x"], me["x"]) and near(b5["w"], 0.30), (shot(4), b5))
     at(WORDS[2]["start"] + 0.02)
-    v5 = vid()
-    case("off the stretch's words they are the whole screen again: no circle, no clipping", not v5["pip"] and not v5["circ"] and v5["clip"] == "", v5)
+    b6 = box()
+    case("off the stretch's words they are the whole screen again: no box, no clipping", b6["kind"] == "none" and b6["clip"] == "" and not b6["pip"], b6)
     faces = s.kit(KIT) / ".kit" / "talking-faces.json"
     if t.MAC:
         e = (json.loads(faces.read_text(encoding="utf-8")).get("videos") or {}).get(TALK) if faces.is_file() else None
-        case("the first circle saved made the Assistant look for their face once (the pretend finder found none: the sensible middle), kept in the kit's hidden folder",
-             bool(e) and e["face"] is None and st["circle"] == eng.circle_crop(None, e["w"], e["h"]), (e, st["circle"]))
+        case("the first corner photo saved made the Assistant look for their face once (the pretend finder found none), kept in the kit's hidden folder",
+             bool(e) and e["face"] is None, e)
 
     # ================= a tight reel's clip end =================
     save_js({"shots": [], "cut": [[0, 1], [4, 4]]})        # "It" is cut too: the cut word right after the stretched "there."

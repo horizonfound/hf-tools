@@ -106,7 +106,7 @@ OUR_WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
-    "needs_photo_first": "{what} start from a photo. Tap Choose photos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
+    "needs_photo_first": "{what} start from a photo. Tap Add photos and videos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
     "old_talk": "Talking reel",
     "old_clip": "B-roll reel",
     "one_piece": "A single post is one piece. To make another, go back to Single posts and press + Single post.",
@@ -1066,7 +1066,10 @@ def _cover(kit, post):
         try:
             # ours (v38 fix): a library clip (no quick path) is found the way _video_cover_bytes finds it, so its mark follows it too
             vp = src[1] if src[0] == "video" else (_clip_path(src[1], src[2]) or Path(str(src[1]) + "/" + src[2]))
-            if vp is not None and vp.is_file():
+            sig = _clip_sig(src[1], src[2]) if src[0] == "clip" else None
+            if sig is not None:                         # ours (kit points): from the shoot's record, the same with its drive unplugged
+                extra = sig
+            elif vp is not None and vp.is_file():
                 st = vp.stat()
                 extra = (st.st_size, int(st.st_mtime))
         except OSError:
@@ -1085,6 +1088,28 @@ def _reel_fields(home, ref):
     return next((d for vid, d in reels.each(rec, reel_page.REEL_LIVE, reel_page.REEL_FIRST) if str(vid) == str(ref)), None)
 
 
+def _clip_point(home, name):
+    """ours (kit points): for a clip of a post kit that POINTS at its videos, or of the library's from such a shoot:
+    (that kit's folder, its record's item for the video or None). None for every other clip."""
+    import vault
+    rest = str(name or "")
+    rest = rest[len("Footage/"):] if rest.startswith("Footage/") else rest
+    parts = [x for x in rest.split("/") if x]
+    if not parts or len(parts) > 2 or any(x.startswith(".") for x in parts):
+        return None
+    kit = Path(home) if len(parts) == 1 else Path(home).parent / parts[0]
+    if not vault.points_at(kit):
+        return None
+    return kit, vault.video_point(kit, parts[-1])
+
+
+def _clip_sig(home, name):
+    """ours (kit points): (size, time) of such a clip's video as its record holds them: they don't change because a
+    drive is out, so neither does the cover. None for every other clip."""
+    got = _clip_point(home, name)
+    return (got[1]["size"], int(got[1].get("mtime") or 0)) if got and got[1] else None
+
+
 def _clip_path(home, name):
     """Where a reel's clip is ("Footage/<file>", or in the library "Footage/<shoot's folder>/<file>"), found the
     quick way, or None (cover_bytes then asks the reel page, which knows the library's pointed videos)."""
@@ -1093,8 +1118,23 @@ def _clip_path(home, name):
     parts = [x for x in rest.split("/") if x]
     if not parts or any(x.startswith(".") or x == ".." for x in parts) or len(parts) > 2:
         return None
+    got = _clip_point(home, name)
+    if got is not None:
+        # ours (kit points): where the shoot's record says it is, or the small copy that kit keeps while it can't be used
+        import kit_points
+        if got[1] is None:
+            return None
+        return kit_points.where(got[0], got[1])["path"] or kit_points.kept_video(got[0], got[1].get("vkey"))
     p = home / "Footage" / parts[0] if len(parts) == 1 else home.parent / parts[0] / "Footage" / parts[1]
     return p if p.is_file() and not p.is_symlink() else None
+
+
+def _pointed_row(home, row):
+    """ours (kit points): is this photo of a kit's (or the library's) list one that a post kit points at?"""
+    import vault
+    if isinstance(row.get("kp"), str):
+        return vault.points_at(home)
+    return isinstance(row.get("kit"), str) and bool(row["kit"]) and vault.points_at(Path(home).parent / row["kit"])
 
 
 def _cover_source(kit, post):
@@ -1143,6 +1183,9 @@ def _cover_source(kit, post):
                 import kit as kit_mod
                 row = next((r for r in arrange.sheet_rows(home) if r["n"] == first), None)
                 p = arrange.photo_path(home, kit_mod.load_rec(home), row) if row else None
+                if p is None and row is not None and _pointed_row(home, row):
+                    # ours (kit points): its drive is out: the picture the Assistant already made of it
+                    p = arrange.copy_to_serve(home, kit_mod.load_rec(home), row, arrange.SIZES["s"])
                 if p is not None:
                     return ("photo", p)
             removed = {str(x) for x in (d.get("removed") or []) if isinstance(x, str)}
@@ -1271,6 +1314,9 @@ def _video_cover_bytes(kit, post, src):
         p = src[1] if src[0] == "video" else (_clip_path(src[1], src[2]) or Path(str(src[1]) + "/" + src[2]))
         st = p.stat() if p.is_file() else None
         ident = repr(("start", src, st.st_size, int(st.st_mtime)) if st else ("start", src))
+        sig = _clip_sig(src[1], src[2]) if src[0] == "clip" else None
+        if sig is not None:
+            ident = repr(("start", src) + sig)          # ours (kit points): the same cover with the drive out and back
         stem = "v-" + hashlib.sha1(post["id"].encode("utf-8")).hexdigest()[:12]
         out = kit / ".kit" / COVERS / (stem + "-" + hashlib.sha1(ident.encode("utf-8")).hexdigest()[:10] + ".jpg")
         if not out.is_file():
@@ -1283,7 +1329,8 @@ def _video_cover_bytes(kit, post, src):
             except (Exception, SystemExit):  # noqa: BLE001  (v38 fix: a video that raised is not tried again on every page load either)
                 made = False
             if not made:
-                _COVER_TRIED[key] = time.time()
+                if sig is None or _clip_path(src[1], src[2]) is not None:     # ours (kit points): only away: tried again once it is back
+                    _COVER_TRIED[key] = time.time()
                 return None
             for old in _listing(out.parent):
                 if old.startswith(stem + "-") and old.endswith(".jpg") and old != out.name:
@@ -1550,6 +1597,11 @@ def talk_cover_bytes(kit_name, vid):
             return None
         name = talking_rec.load(kit, reel=vid).get("video")
         talk = talking_rec.talk_by_name(kit, name) if isinstance(name, str) and name else None
+        import vault
+        if vault.points_at(kit):
+            # ours (kit points): the kit points at its talking video: found and named by its record (the picture stays
+            # the same with the drive out), the small copy standing in while it can't be used
+            return _video_cover_bytes(kit, {"id": "talk-" + vid}, ("clip", kit, str(name), 0.0, 0.0)) if isinstance(name, str) and name else None
         p = Path(talk["path"]) if talk and talk.get("path") else None
         if p is None or p.is_symlink() or not p.is_file():
             return None

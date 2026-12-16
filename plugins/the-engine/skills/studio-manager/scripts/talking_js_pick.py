@@ -284,10 +284,12 @@ function vpLib(){
         var j = res.j || {}, got = (j.clips || {})[c.id]; d.disabled = false;
         if (!j.ok || !got) { T.toast((j && j.words) || W.didnt_work); return; }
         closeVPick();
+        // ours (v41 fix, Dec 13): the clip went out as a bare key, which shotOut sent as {key: undefined}: every library clip
+        // put on a talking single post was refused ("Reload the page and try again"). It is {key, name} now, like the page's own.
         T.save(function(){
           var old = vp.old != null ? T.findShot(vp.old) : null, near = old || over(vp.a, vp.b);
           var base = old ? T.SH.filter(function(x){ return x !== old; }) : T.SH;
-          return {shots: T.shotsOut(T.setRange(base, vp.a, vp.b, {ns: [], v: got.key, from: got.from || 0, spot: near ? near.spot : 'full', pos: null, me: near ? near.me : null}))};
+          return {shots: T.shotsOut(T.setRange(base, vp.a, vp.b, {ns: [], v: {key: got.key, name: got.name}, from: got.from || 0, spot: near ? near.spot : 'full', pos: null, me: near ? near.me : null}))};
         });
       }, function(){ d.disabled = false; T.toast(W.cant_reach); });
     });

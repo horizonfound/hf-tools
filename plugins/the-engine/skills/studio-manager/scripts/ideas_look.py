@@ -226,6 +226,17 @@ h2{font-size:clamp(26px,3.4vw,38px);line-height:1.05}
 .post.s-posted::after{display:none}
 .post.s-posted .ph{filter:saturate(.55)}
 .post.pop .pk{animation:pop .5s}
+.post .dt{position:absolute;top:5px;left:5px;width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.95);border:1px solid var(--line);color:var(--ink);font:700 11px/1 system-ui,sans-serif;letter-spacing:-1px;display:grid;place-items:center;cursor:pointer;z-index:3;opacity:0;transition:opacity .12s;padding:0}
+.post:hover .dt,.post .dt[aria-expanded=true],.post .dt:focus-visible{opacity:1}
+@media (hover:none){.post .dt{opacity:1}}
+.offmenu{position:absolute;z-index:10000;background:#fff;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.06);padding:6px;min-width:220px;font:500 14px/1.3 var(--sans,system-ui)}
+.offmenu button{display:flex;align-items:center;width:100%;text-align:left;background:none;border:0;padding:9px 10px;border-radius:7px;cursor:pointer;font:inherit;color:var(--ink)}
+.offmenu button:hover{background:#F3F1EC}
+.offmenu button.rm{color:#B3402A}
+.offmenu button[disabled]{opacity:.45;cursor:default;background:none}
+.offmenu .why{font-size:12px;color:var(--ink-2);padding:2px 10px 8px;max-width:230px}
+.offtoast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:10001;background:#1F2430;color:#fff;border-radius:10px;padding:11px 14px;font:500 14px/1.3 var(--sans,system-ui);display:flex;gap:14px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:calc(100vw - 32px)}
+.offtoast button{background:none;border:0;color:#F7A98C;font:700 14px var(--sans,system-ui);cursor:pointer;padding:0;flex:0 0 auto}
 @keyframes pop{0%{transform:scale(.6)}60%{transform:scale(1.35)}100%{transform:scale(1)}}
 .page{position:fixed;inset:0;background:var(--bg);z-index:30;overflow-y:auto;display:none}
 .page.show{display:block}

@@ -383,6 +383,11 @@ def main():
             say(got["words"])
     except Exception:  # noqa: BLE001  (the settle is done; the copy catches up the next time it is looked at)
         pass
+    try:    # ours (kit points): a post kit made while the shoots were still in the day folder points at them in there
+        import kit_points
+        kit_points.follow([(str(Path(log["session_was"]) / f), str(parent / f)) for f in log["folders"]])
+    except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
+        pass
     if log.get("day_folder_left"):
         say(DAY_FOLDER_LEFT.format(name=session.name))
 

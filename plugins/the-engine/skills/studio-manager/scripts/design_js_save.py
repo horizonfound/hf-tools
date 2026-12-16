@@ -137,7 +137,62 @@ DESIGN_SAVE_JS = r"""
   }
   var stats = {held: 0, peak: 0, slides: 0, ms: 0, runs: 0};      // what the last save held and took (for the checks)
 
-  function say(text){ if (line.textContent !== (text || '')) line.textContent = text || ''; }
+  function say(text){
+    if (stuckAt && text !== stuckAt.words) { stuckAt = null; gateOff(); }       // another line: its buttons go with it
+    if (line.textContent !== (text || '')) line.textContent = text || '';
+  }
+  // ---------- ours (kit points): the photos' own files, asked about before a slide is drawn ----------
+  // A post kit that points at its photos needs the files themselves only here. The Assistant is told which made copies
+  // these slides are drawn from, and answers with the line to say (it names the drive) and the buttons that go beside it.
+  var stuckAt = null, gateBox = null;
+  function gateOff(){ gateBox.hidden = true; line.parentNode.classList.remove('sv-gated'); }
+  function allOf(st){ var o = []; for (var k = 0; k < st.slides; k++) o.push(k); return o; }
+  async function gate(st, which){
+    if (!D.points) return null;
+    var need = {}, sizes = (D.S && D.S.sizes) || {}, any = false;
+    which.forEach(function(k){
+      Object.keys(D.paint.keys(st, k, 1)).forEach(function(key){
+        var m = /^([0-9]+):([a-z]+)$/.exec(key), v = m ? sizes[m[2]] : 0;
+        if (!v) return;
+        any = true; need[m[1]] = need[m[1]] || [];
+        if (need[m[1]].indexOf(v) < 0) need[m[1]].push(v);
+      });
+    });
+    if (!any) return null;
+    return await D.askPhotos(need);         // null: no answer, so the drawing or the last step says it
+  }
+  function stuck(g){
+    if (!gateBox) { gateBox = el('span', 'sv-gate'); gateBox.id = 'save-gate'; line.parentNode.insertBefore(gateBox, line.nextSibling); }
+    stuckAt = g;
+    say(g.words);
+    gateBox.textContent = '';
+    if (g.accept) gateButton(g, g.accept, 'gate-accept', function(){
+      return D.takeVersions().then(function(j){ return D.refreshPhotos().then(function(){ return j; }); });
+    });
+    if (g.find && window.kit_points_find) gateButton(g, g.find, 'gate-find', function(){ return window.kit_points_find(line); });
+    gateBox.hidden = !gateBox.children.length;
+    line.parentNode.classList.toggle('sv-gated', !gateBox.hidden);       // a long line with buttons: on a row of its own above them
+  }
+  function gateButton(g, words, id, press){
+    var b = el('button', 'tb', words); b.type = 'button'; b.id = id;
+    b.addEventListener('click', function(){
+      if (busy || D.blocked) return;
+      busy = true; saveBtn.disabled = true; oneBtn.disabled = true;
+      Array.prototype.forEach.call(gateBox.children, function(x){ x.disabled = true; });
+      var end = function(j){
+        busy = false; saveBtn.disabled = !!D.blocked; oneBtn.disabled = !!D.blocked;
+        if (changed) { changed = false; say(''); return; }
+        if (!j || !j.words) { stuck(g); return; }                  // closed without picking, or no answer: as it was
+        if (j.ok) { stuckAt = null; gateOff(); say(j.words); }
+        else stuck({words: j.words, find: g.find, accept: g.accept});
+      };
+      changed = false;
+      press().then(end, function(){ end(null); });
+    });
+    gateBox.appendChild(b);
+  }
+  // the drive is back: the line that asked for it goes by itself
+  document.addEventListener('kit-points', function(e){ if (!busy && stuckAt && e.detail && e.detail.state === 'ok') say(''); });
   // The text boxes that still say, letter for letter, words the Assistant put there: what "+ Add text"
   // starts a box with, and the words in the starter templates. -> [{slide, text}], in reading order
   function standIns(st){
@@ -251,6 +306,10 @@ DESIGN_SAVE_JS = r"""
     var st = M.copy(D.st), rev = D.save.rev(), n = st.slides, token = D.newToken('s');
     var drawn = drawnFrom(st, fonts.fellBack);
     changed = false;
+    // ours (kit points): a photo saved again and not looked at yet, or a record that can't be read, stops everything
+    var g = await gate(st, allOf(st));
+    if (changed) { say(''); return; }
+    if (g && !g.ok && (g.accept || g.state === 'unreadable')) { stuck(g); return; }
     // a photo exported again since this page opened: what this page shows, and would draw, is the old edit
     if (stale(drawn)) { say(SW.photoNewer); D.photosChanged(); return; }
     // 2. a save that was cut off part way is finished first, under the name it had
@@ -268,6 +327,8 @@ DESIGN_SAVE_JS = r"""
       commit(id, token, rev, n).catch(function(){});
       return;
     }
+    // ours (kit points): finishing a cut-off save and "Already saved" need no file; drawing does. Nothing is drawn or sent
+    if (g && !g.ok) { stuck(g); return; }
     // 4. the questions, in the page
     var hs = P.holeSlides(st), bare = P.bareSlides(st), q = [];
     if (hs.count) q.push(SW.holes(hs.count, hs.slides));
@@ -294,6 +355,8 @@ DESIGN_SAVE_JS = r"""
         if (!sent.ok) { say(sent.words || SW.stopped(i)); return; }
       }
     } catch (e) {
+      var g2 = e && e.photo ? await gate(st, allOf(st)) : null;         // ours (kit points): the drive went while the slides were being made
+      if (g2 && !g2.ok) { stuck(g2); return; }
       say(e && e.photo ? SW.photo(e.photo) : e && e.logo ? SW.logo : SW.stopped(i));
       return;
     } finally {
@@ -306,7 +369,13 @@ DESIGN_SAVE_JS = r"""
     say(SW.placing);
     var res = await commit(id, token, rev, n, drawn);
     if (res.ok) { finished(res, drawn.fell); stats.slides = n; stats.ms = Date.now() - t0; }
+    else if (res.why === 'points') await stopped(st, allOf(st), res.words);
     else { say(res.words); if (res.why === 'photos') D.photosChanged(); }
+  }
+  // ours (kit points): the last step was refused because of a photo's own file: the line, with its buttons beside it
+  async function stopped(st, which, words){
+    var g = await gate(st, which);
+    if (g && !g.ok) stuck(g); else say(words);
   }
   saveBtn.addEventListener('click', function(){
     if (busy || !D.st || !D.design || D.blocked) return;
@@ -335,6 +404,9 @@ DESIGN_SAVE_JS = r"""
     var drawn = drawnFrom(st, fonts.fellBack);
     changed = false;
     if (si >= n) { say(''); return; }
+    var g = await gate(st, [si]);               // ours (kit points): only the photos on this slide are needed
+    if (changed) { say(''); return; }
+    if (g && !g.ok) { stuck(g); return; }
     if (stale(drawn)) { say(SW.stoppedOne(SW.photoNewer)); D.photosChanged(); return; }
     if (fonts.fellBack && fonts.fellBack.length && !(await ask(SW.fellBack(fonts.fellBack)))) { say(''); return; }
     if (changed) { say(''); return; }
@@ -348,6 +420,8 @@ DESIGN_SAVE_JS = r"""
       sent = await sendSlide(id, token, k, n, blob);
       blob = null;
     } catch (e) {
+      var g2 = e && e.photo ? await gate(st, [si]) : null;              // ours (kit points)
+      if (g2 && !g2.ok) { stuck(g2); return; }
       say(SW.stoppedOne(e && e.photo ? SW.photo(e.photo) : e && e.logo ? SW.logo : SW.stopped(k)));
       return;
     } finally {
@@ -358,6 +432,7 @@ DESIGN_SAVE_JS = r"""
     if (changed) { say(SW.stoppedOne(SW.changed)); return; }
     var res = await commit(id, token, rev, n, drawn, k);
     if (res.ok) { say(res.words); showOpen(true); }         // her saved line, from the Assistant; Open folder sits right after it
+    else if (res.why === 'points') await stopped(st, allOf(st), res.words);
     else { say(SW.stoppedOne(res.words)); if (res.why === 'photos') D.photosChanged(); }
   }
   // The slide the top button means: the one the selected thing is on, else the one clicked last in this design (hers).
@@ -608,6 +683,9 @@ DESIGN_SAVE_CSS = """
 .sv-in>*{flex:none}
 .sv-in>label{padding-bottom:8px}
 .sv-in>.gline{flex:0 1 auto;min-width:0;padding-bottom:7px;overflow-wrap:break-word}
+.sv-gate{display:inline-flex;gap:8px}
+.sv-gate[hidden]{display:none}
+@media(min-width:901px){.sv-in.sv-gated{flex-wrap:wrap}.sv-in.sv-gated>.gline{order:-1;flex:1 1 100%;padding-bottom:2px}}
 .sv-open{position:relative;display:inline-flex}
 .sv-open[hidden]{display:none}
 .sv-bub{position:absolute;bottom:calc(100% + 8px);left:0;right:0;background:var(--ink);color:#fff;font:600 12.5px/1.35 var(--sans);padding:7px 10px;border-radius:8px;box-shadow:0 8px 20px -8px rgba(0,0,0,.5);white-space:normal;overflow-wrap:anywhere}

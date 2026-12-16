@@ -281,8 +281,20 @@ try:
 
     if page:
         c = page.c
-        c.wait_for("!document.getElementById('ready').hidden && document.querySelectorAll('#script .sent').length > 3", 20,
-                   tell="document.getElementById('status').textContent")
+        # ours (v22 ci): since v41 Edit my video also asks for the Assistant's full edit, and the page keeps the script
+        # back (the old ready card is never shown) until the Assistant says the edit is done. So: the words arrive and
+        # the page asks for the edit with its line to copy; then the chat's `editing --step done`, and the script shows.
+        # (Before, this waited for the old ready card, which v41 hides for good: it could only time out.)
+        c.wait_for("window.Talk.edState() === 'asked' && !document.getElementById('ask2').hidden"
+                   " && document.getElementById('editLine').textContent.trim().length > 0", 20,
+                   tell="[window.Talk.edState(), document.getElementById('status').textContent]")
+        check("the words arrived and the page asks for the edit, with the line to copy",
+              (TR.load(KIT).get("words") or []) and c.js("document.getElementById('ready').hidden"), c.text("#editLine"))
+        TR.set_full_edit(KIT, "done")
+        c.js("window.Talk.poll(true)")
+        c.wait_for("window.Talk.edState() === 'done' && window.Talk.ready() && !document.getElementById('edDone').hidden"
+                   " && document.querySelectorAll('#script .sent').length > 3", 20,
+                   tell="[window.Talk.edState(), document.getElementById('status').textContent]")
         c.wait_for("(function(){ var v = document.querySelector('#screen video'); return v && v.readyState >= 2 && v.videoHeight > v.videoWidth; })()", 30,
                    tell="(function(){ var v = document.querySelector('#screen video'); return v ? [v.readyState, v.videoWidth, v.videoHeight, v.error && v.error.message] : 'no video'; })()")
         c.js("(function(){ var v = document.querySelector('#screen video'); v.muted = true; window.__t0 = v.currentTime; return v.play().then(function(){ return 1; }); })()")

@@ -80,8 +80,26 @@ var CAP = {x: 0.5, y: 0.71};
 // ours (her v34, section 6): them in a circle. Where it sits before it is moved (the same numbers CapCut gets:
 // capcut.ME_CIRCLE), and which square of the talking video it shows when the state does not say (talking.CIRCLE_NO_FACE)
 var MEC = {x: T.DATA.circle.x, y: T.DATA.circle.y, w: T.DATA.circle.w};
-function isCirc(x){ return !!x && x.spot === 'circle'; }
+// v41 (Dec 13): an older "you in a circle" stretch is drawn as their one corner box too (the Circle is one of its shapes)
+function isCirc(x){ return false; }
+function isBox(x){ return !!x && (x.spot === 'pip' || x.spot === 'circle'); }
 function crop(){ var c = T.ST.circle; return c && c.s > 0 ? c : T.DATA.circle.none; }
+// v41 (Nicole, Dec 13): "you in the corner" is a box framed on them (top of the head to the shoulders), Square,
+// Rectangle or Circle, with them bigger or smaller and moved inside it. Which part of the talking video it shows is
+// talking.box_region, line for line, so the preview and CapCut agree. The look is the reel's (every corner photo).
+var BX = T.DATA.box;
+function lookNow(){ return (held && held.look) || T.REC.me_look || BX.look; }
+function boxCrop(){ var c = T.ST.box; return c && c.s > 0 ? c : T.DATA.circle.none; }
+function boxAsp(lk){ return BX.aspect[(lk || lookNow()).shape] || 1; }
+function boxRegion(lk, w, h){                        // talking.box_region: {x, y, w, h} as parts of the video
+  var c = boxCrop(), asp = boxAsp(lk), z = cl(+lk.zoom || 1, BX.zoom[0], BX.zoom[1]);
+  var side = Math.min(c.s * w / z, w, h / asp), tall = side * asp;
+  var cx = (c.x + (+lk.dx || 0)) * w, top = (c.y + (+lk.dy || 0)) * h - side / 2;
+  var left = cl(cx - side / 2, 0, w - side); top = cl(top, 0, h - tall);
+  return {x: left / w, y: top / h, w: side / w, h: tall / h};
+}
+T.lookNow = lookNow;
+T.holdLook = function(lk){ held = lk ? {look: lk} : null; if (vid.paused) frame(); };
 var SNAP_PX = 6;               // ours: how near the preview's middle, in screen px, a dragged thing snaps to it
 var SIDE_PX = 3;               // ours: how far sideways the hand must go in a drag before a thing that was off the middle may snap to it
 var CLICK_PX = 3, RESEEK = 0.35, CAP_SHARE = 0.035;
@@ -118,7 +136,11 @@ function mediaOf(x, k){
   return p && !p.missing ? {n: n, w: p.w, h: p.h, have: !!p.have} : null;
 }
 function boxOf(x, p){ return (held && held.a === x.a && held.pos) || x.pos || defPos(x.spot, p.w, p.h); }
-function meOf(x){ return (held && held.a === x.a && held.me) || x.me || (isCirc(x) ? MEC : ME); }
+function meOf(x){
+  // v41 (Dec 13): every corner photo of every talking reel uses their one box (no bouncing between places)
+  if (isBox(x)) return (held && held.boxme) || lookNow().me || BX.def[lookNow().shape] || ME;
+  return (held && held.a === x.a && held.me) || x.me || (isCirc(x) ? MEC : ME);
+}
 function capPos(){ return (held && held.cap_pos) || T.REC.cap_pos || CAP; }
 function capSize(){ return (held && held.cap_size) || T.REC.cap_size || 1; }
 
@@ -261,11 +283,20 @@ function frame(playing){
         wrap.classList.add('movable'); knob('phKnob', bx.x + bx.w / 2, bx.y + hf / 2);
       } else place(wrap, 0, 0, 1, 1);
     }
-    if (x.spot === 'pip') {                          // themselves, small, over the photo: that share of the screen wide AND tall
-      var m = meOf(x);
-      sc.classList.add('pip'); vid.classList.add('movable');
-      place(vid, m.x - m.w / 2, m.y - m.w / 2, m.w, m.w);
-      knob('meKnob', m.x + m.w / 2, m.y + m.w / 2);
+    if (isBox(x)) {                                  // v41: themselves in the corner box, framed on them (see boxRegion)
+      var m = meOf(x), lk = lookNow(), asp = boxAsp(lk), sw0 = sc.clientWidth || 1, sh0 = sc.clientHeight || 1;
+      var nw = vid.videoWidth > 0 ? vid.videoWidth : 1080, nh = vid.videoHeight > 0 ? vid.videoHeight : 1920;
+      var rg = boxRegion(lk, nw, nh), bw = m.w * sw0, bh = bw * asp;
+      var DW = bw / rg.w, DH = DW * nh / nw, bl = m.x * sw0 - bw / 2, bt = m.y * sh0 - bh / 2;
+      sc.classList.add('pip'); sc.classList.add('circ'); vid.classList.add('movable');      // 'circ': no shadow; the clip shapes it
+      vid.style.left = (bl - rg.x * DW) + 'px'; vid.style.top = (bt - rg.y * DH) + 'px';
+      vid.style.width = DW + 'px'; vid.style.height = DH + 'px';
+      var il = rg.x * DW, it = rg.y * DH;
+      vid.style.clipPath = vid.style.webkitClipPath = lk.shape === 'circ'
+        ? 'circle(' + (bw / 2) + 'px at ' + (il + bw / 2) + 'px ' + (it + bh / 2) + 'px)'
+        : 'inset(' + it + 'px ' + (DW - il - bw) + 'px ' + (DH - it - bh) + 'px ' + il + 'px round ' + Math.round(bw * 0.06) + 'px)';
+      if (lk.shape === 'circ') knob('meKnob', m.x + m.w * 0.3536, (bt + bh / 2 + bh * 0.3536) / sh0);
+      else knob('meKnob', m.x + m.w / 2, (bt + bh) / sh0);
     }
     if (isCirc(x)) {                                 // ours (v34): themselves in a circle, face and shoulders
       // The talking video is drawn big enough that the square the circle shows (crop: its middle and its side, as
@@ -399,8 +430,14 @@ sc.addEventListener('pointerdown', function(e){
   var onShot = kind !== 'cap' && kind !== 'capsize', cur = onShot ? shotNow() : null, x = cur && cur.x, p = x ? mediaOf(x, cur.k) : null;
   if (onShot && !p) return;
   e.preventDefault();
-  var st = kind === 'capsize' ? capSize() : kind === 'cap' ? capPos() : (kind === 'memove' || kind === 'mesize') ? meOf(x) : boxOf(x, p);
-  pdrag = {kind: kind, a: onShot ? x.a : null, ratio: ratio(p), start: typeof st === 'number' ? st : {x: st.x, y: st.y, w: st.w},
+  if (kind === 'memove' && T.mePan && isBox(x)) kind = 'mepan';      // v41: "Move yourself inside the box"
+  var st = kind === 'mepan' ? lookNow() : kind === 'capsize' ? capSize() : kind === 'cap' ? capPos() : (kind === 'memove' || kind === 'mesize') ? meOf(x) : boxOf(x, p);
+  if (kind === 'mepan') {
+    var mb = meOf(x), nw2 = vid.videoWidth || 1080, nh2 = vid.videoHeight || 1920, rg2 = boxRegion(st, nw2, nh2), bw2 = mb.w * (sc.clientWidth || 1);
+    st = {shape: st.shape, zoom: st.zoom, dx: +st.dx || 0, dy: +st.dy || 0, me: st.me, px: rg2.w / bw2, py: rg2.h / (bw2 * boxAsp(st))};
+  }
+  var boxme = (kind === 'memove' || kind === 'mesize') && isBox(x);      // v41: their one box, for every corner photo
+  pdrag = {boxme: boxme, kind: kind, a: onShot ? x.a : null, ratio: ratio(p), start: typeof st === 'number' ? st : kind === 'mepan' ? st : {x: st.x, y: st.y, w: st.w},
            sx: e.clientX, sy: e.clientY, r: sc.getBoundingClientRect(), moved: false, id: e.pointerId, live: null,
            cx: null, cy: null, alt: false, snap: false, side: false, circ: isCirc(x)};
   if (onShot) T.SELSHOT = x.a;
@@ -438,7 +475,11 @@ function dragTo(){
   // Left to right only: up and down never snaps. The hair added to SNAP_PX makes exactly 6 px count on both sides.
   if ((d.kind === 'move' || d.kind === 'memove' || d.kind === 'cap') && !d.alt && (d.side || st.x === 0.5)
       && Math.abs(nx - 0.5) * d.r.width <= SNAP_PX + 0.01) { nx = 0.5; snap = true; }
-  if (d.kind === 'move' || d.kind === 'memove') d.live = {x: r4(nx), y: r4(st.y + dy), w: st.w};
+  if (d.kind === 'mepan') {                         // v41: the hand moves them; the part of the video shown moves the other way
+    d.live = {shape: st.shape, zoom: st.zoom, dx: r4(cl(st.dx - (d.cx - d.sx) * st.px, -0.5, 0.5)), dy: r4(cl(st.dy - (d.cy - d.sy) * st.py, -0.5, 0.5))};
+    if (st.me) d.live.me = st.me;
+    snap = false;
+  } else if (d.kind === 'move' || d.kind === 'memove') d.live = {x: r4(nx), y: r4(st.y + dy), w: st.w};
   else if (d.kind === 'size') {                     // the top left corner stays put
     w = cl(st.w + dx, 0.1, 1.6);
     var r = 9 / 16 * d.ratio;
@@ -447,12 +488,13 @@ function dragTo(){
     w = cl(st.w + dx, 0.12, 1);
     var sq = d.r.width / d.r.height;
     d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w * sq / 2 + w * sq / 2), w: r4(w)};
-  } else if (d.kind === 'mesize') {
+  } else if (d.kind === 'mesize') {                // v41: the box; its top left stays put, as tall as its shape
     w = cl(st.w + dx, 0.12, 1);
-    d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w / 2 + w / 2), w: r4(w)};
+    var hr = boxAsp() * d.r.width / d.r.height;
+    d.live = {x: r4(st.x - st.w / 2 + w / 2), y: r4(st.y - st.w * hr / 2 + w * hr / 2), w: r4(w)};
   } else if (d.kind === 'cap') d.live = {x: r4(cl(nx, 0.02, 0.98)), y: r4(cl(st.y + dy, 0.02, 0.98))};
   else if (d.kind === 'capsize') d.live = Math.round(cl(st * (1 + (dx + dy) * 3), 0.4, 3) * 100) / 100;      // right or down: bigger
-  held = d.kind === 'cap' ? {cap_pos: d.live} : d.kind === 'capsize' ? {cap_size: d.live}
+  held = d.boxme ? {boxme: d.live} : d.kind === 'mepan' ? {look: d.live} : d.kind === 'cap' ? {cap_pos: d.live} : d.kind === 'capsize' ? {cap_size: d.live}
        : (d.kind === 'move' || d.kind === 'size') ? {a: d.a, pos: d.live} : {a: d.a, me: d.live};
   d.snap = snap;
   centerLine(snap);
@@ -468,6 +510,8 @@ function endDrag(cancel){
   if (!d.moved || d.live == null) { held = null; if (d.a != null) T.markShot(); return; }
   var mine = held, key = (d.kind === 'move' || d.kind === 'size') ? 'pos' : 'me';
   T.save(function(){
+    if (d.kind === 'mepan') return {me_look: d.live};
+    if (d.boxme) { var l = lookNow(); return {me_look: {shape: l.shape, zoom: l.zoom, dx: l.dx, dy: l.dy, me: d.live}}; }
     if (d.kind === 'cap') return {cap_pos: d.live};
     if (d.kind === 'capsize') return {cap_size: d.live};
     var c = T.findShot(d.a); if (!c) return null;           // the stretch as it is now, by its start word

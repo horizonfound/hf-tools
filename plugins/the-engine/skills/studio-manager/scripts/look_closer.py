@@ -56,12 +56,49 @@ def _rows(kit):
     out = []
     for r in arrange.sheet_rows(kit):
         p = arrange.photo_path(kit, rec, r)
+        if p is None:
+            # ours (kit points): a post kit that points at its photos keeps its own small copies: with the drive
+            # unplugged they are what is looked at (None for every other kit's photo, left out as before)
+            import photo_words
+            p = photo_words.pointed_copy(kit, r)
         if p is not None:
             out.append((r["n"], p, r))
     return out
 
 
-def _key(p):
+def out_of_reach(kit, numbers=None):
+    """ours (kit points): the photos a post kit points at that can't be looked at right now, not even from a small copy
+    of the kit's own: ([their numbers here], True when plugging a drive in (or a download, or a moment) brings them
+    back, the plain words). ([], False, "") for every other kit, and when every photo can be looked at. Checks only."""
+    import arrange
+    import kit_points
+    import photo_words
+    have = {n for n, _p, _r in _rows(kit)}
+    out, by = [], {}
+    for r in arrange.sheet_rows(kit):
+        if r["n"] in have or (numbers is not None and r["n"] not in numbers):
+            continue
+        got = photo_words.pointed(kit, r)
+        if got is not None:
+            out.append(r["n"])
+            by.setdefault(str(got[0]), (got[0], []))[1].append(got[1]["n"])
+    words, wait = [], False
+    for home, ns in by.values():
+        g = kit_points.check(home, numbers=ns, vnames=[], ask_cloud=False)
+        if not g["ok"]:
+            words.append(g["words"])
+            wait = wait or g["state"] == "unreadable" or any(x["state"] in ("away", "cloud") for x in g["stuck"])
+        else:
+            wait = True                     # it can be reached after all: the next look finds it
+    return out, wait, " ".join(words)
+
+
+def _key(p, kit=None, row=None):
+    if row is not None:
+        import photo_words
+        got = photo_words.pointed(kit, row)
+        if got is not None and got[2]:
+            return got[2]                   # ours (kit points): the same with the drive in, out or back, so nothing is looked at twice
     st = p.stat()
     return f"{p.name}|{st.st_size}|{st.st_mtime_ns}"
 
@@ -138,7 +175,7 @@ def _known(kit, rows, faces=False):
         look["at"] = datetime.now().isoformat(timespec="seconds")
         _write_look(kit, look)
     for n, p, row in rows:
-        k = _key(p)
+        k = _key(p, kit, row)
         e = look["photos"].get(str(n))
         if not (isinstance(e, dict) and e.get("key") == k and e.get("hash")):
             fp = fingerprint(_quick(kit, row, p))
@@ -245,6 +282,12 @@ def closer(kit):
     if not ok:
         return 1, [f"STOP: {why}"]
     rows = _rows(kit)
+    away, wait, words = out_of_reach(kit)
+    if away and (wait or not rows):
+        # ours (kit points): never a look at part of a shoot that reads as all of it: stopped before the last look's
+        # sheets are cleared
+        return 1, [f"STOP: {words or 'Try again in a moment.'} ({len(away)} of this shoot's photos can't be looked at until then, so no sheet was drawn"
+                   " and nothing was changed.)"]
     if not rows:
         return 1, ["STOP: this kit's photos aren't numbered yet (kit.py sheet first)."]
     known = _known(kit, rows, faces=True)
@@ -301,6 +344,8 @@ def closer(kit):
     lines = [f"{len(rows)} photos, {PER_SHEET} to a sheet, numbered as the kit:"] + [f"Sheet: {p}" for p in pages]
     if not any((known.get(n) or {}).get("eyes") for n, _, _ in rows):
         lines.append("(No face check on this computer: the look is all there is.)")
+    if away:                                              # ours (kit points)
+        lines.append(f"NOT ON THESE SHEETS: photo{'s' if len(away) != 1 else ''} {', '.join(str(n) for n in away)}. {words}")
     lines += twin_lines(pairs)
     return 0, lines
 
@@ -314,9 +359,11 @@ def twin_lines(pairs):
 
 # ---------- the proof ----------
 
-def proof(kit, kind, state, out_stem, scale=None):
-    """Draw a designer state's slides as people swipe them. Returns the pages written. state: {"slides", "bg",
-    "blocks"} (design_state's or a saved design's)."""
+def design_strip(kit, kind, state, scale=None, missed=None):
+    """v41: a designer state's slides drawn side by side, as people swipe them: (the canvas, one slide's width and
+    height, how many slides). What proof() and the ideas cards both draw from.
+    ours (v41 fix) missed: a list that is given every photo number this could not draw (not on the sheet, or its
+    file can't be read right now), so a caller that keeps the drawing can tell a whole one from one with holes."""
     import design
     K = design.KINDS[design.STORIES if kind == "stories" else design.CAROUSEL]
     SW, SH = K["w"], K["h"]
@@ -333,6 +380,8 @@ def proof(kit, kind, state, out_stem, scale=None):
         for b in state["blocks"]:
             if b.get("type") == "text" or b.get("n") is None or b.get("logo"):
                 continue
+            if missed is not None:
+                missed.append(b["n"])            # taken off again below, once it is really drawn
             if b["n"] not in paths:
                 continue
             p, row = paths[b["n"]]
@@ -370,6 +419,8 @@ def proof(kit, kind, state, out_stem, scale=None):
             skip = x0 - fx
             crop = [r[(cx + skip) * 3:(cx + cw) * 3] for r in rws[cy:cy + ch]]
             strip.paste(x0, fy, cw - skip, len(crop), crop)
+            if missed is not None:
+                missed.pop()
             bd = b.get("border") if isinstance(b.get("border"), dict) else None
             if bd and (bd.get("w") or 0) > 0 and isinstance(bd.get("color"), str) and len(bd["color"]) == 7:
                 col = tuple(int(bd["color"][i:i + 2], 16) for i in (1, 3, 5))
@@ -381,6 +432,52 @@ def proof(kit, kind, state, out_stem, scale=None):
     finally:
         if tmp.exists():
             tmp.unlink()
+    return strip, sw, sh, n_sl
+
+
+def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
+    """v41 (Nicole, Dec 14: the card showed the design wrong): each slide of a design as its own small JPEG, drawn
+    exactly as proof() draws it, for an idea's card. Returns the files, in slide order. Only our own drawings are
+    written or replaced (out_dir/<stem>-<n>.jpg), never a photo."""
+    # ours (v41 fix): a photo that couldn't be read right now (its drive unplugged, an export still being written) was
+    # simply left out, and the slides were kept with empty frames as the idea's card for good, also once the photo was
+    # back. Nothing is kept unless every photo was drawn: the card shows the photos in order and this is tried again.
+    missed = []
+    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale, missed)
+    if missed:
+        raise OSError("photo %s couldn't be drawn" % missed[0])
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = []
+    for k in range(n_sl):
+        cv = sheet.Canvas(sw, sh)
+        rows_k = [bytearray(r[k * sw * 3:(k + 1) * sw * 3]) for r in strip.rows]
+        # (Nicole, Dec 14: "it's showing the photo from the previous card") a frame rounded to the pixel can reach one
+        # pixel into the next slide: each slide's outer columns take the colour just inside them, so no sliver shows
+        if sw > 4:
+            for r in rows_k:
+                r[0:3] = r[3:6]
+                r[-3:] = r[-6:-3]
+        cv.paste(0, 0, sw, sh, rows_k)
+        png = out_dir / f".{stem}-{k + 1}.png"
+        jpg = out_dir / f"{stem}-{k + 1}.jpg"
+        sheet.write_png(png, sw, sh, cv.rows)
+        try:
+            if not pictures.make_jpeg(png, jpg, max(sw, sh), 82):
+                raise OSError("no jpeg")
+        finally:
+            try:
+                png.unlink()
+            except OSError:
+                pass
+        files.append(jpg)
+    return files
+
+
+def proof(kit, kind, state, out_stem, scale=None):
+    """Draw a designer state's slides as people swipe them. Returns the pages written. state: {"slides", "bg",
+    "blocks"} (design_state's or a saved design's)."""
+    strip, sw, sh, n_sl = design_strip(kit, kind, state, scale)
     for old in Path(out_stem).parent.glob(Path(out_stem).name + "-*.png"):
         try:
             old.unlink()                                  # our own drawing of an earlier proof, never a photo

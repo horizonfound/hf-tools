@@ -1865,10 +1865,14 @@ def check_backup_options():
         import first_look
         R, V, O = report_page.V35, first_look.V35, report_page.OUR_V35
         import next_card
-        said = all(x in a_t for x in (R["next_q"], O["next_small_report"], R["next_btn"], R["new_q"], R["new_small"], R["new_btn"], R["two_q"], R["two_btn"], R["two_p"],
+        # v41: the report's steps 1 and 2 under the numbers and step 3 under the shoots (V41, first_look.E3) took the
+        # places of "Got another card from this shoot?" and the next-step line, which no report shows any more
+        W41, E3 = report_page.V41, first_look.E3
+        said = all(x in a_t for x in (W41["step1_q"], O["next_small_report"], W41["step1_btn"], W41["step2_q"], W41["step2_btn"], W41["new_q"], W41["new_small"],
+                                    W41["new_btn"], E3["q"], E3["p"], E3["add"], E3["open_it"], E3["see"], E3["go"], E3["bridge"], R["two_q"], R["two_btn"], R["two_p"],
                                     R["two_plug"], R["two_go"], R["two_done"].format(drive="LaCie Rugged"), V["two_days"].format(n=2), V["one_instead"],
                                     V["one_ask"], V["one_yes"], V["one_done"], V["folder_saved"], V["files_will"].format(example="Smith_0001.CR2"),
-                                    V["files_saved"].format(n=231), V["start"], V["come_back"], first_look.OUR_V35["two_shoots"].format(n=2),
+                                    V["files_saved"].format(n=231), first_look.OUR_V35["two_shoots"].format(n=2),
                                     next_card.OUR_WORDS["box_line"].format(name="<the shoot's name>"), next_card.OUR_WORDS["box_off"],
                                     O["own_disk"].format(computer="Mac")))
     except Exception as ex:  # noqa: BLE001

@@ -414,7 +414,12 @@ def check_words(w):
     case("none of her test-only bits: no port 8799, no ?home=test, no test-copy line",
          not re.search(r"(?<![\d.\w])8799(?![\d.\w])|home=test|assistantHomeTest|test copy|Test copy|/hp/", everything))   # 8799 as a port, not four digits inside a record's time stamp
     # (the home page, her v28: what the hello said lately is kept in the browser, as hers; tests/home_v28_check.py holds it to that)
-    case("the two screens keep nothing in the browser", not re.search(r"localStorage|sessionStorage", pages["/backups"] + pages["/make-posts"]))
+    # v41: Your backups carries the Back up a card box, whose script keeps two small notes in the browser (which finished
+    # backup's panel was closed, which one's "done" card was shown); nothing else is kept, and nothing on the other screen
+    case("the two screens keep nothing in the browser but the Back up a card box's two notes (v41)",
+         not re.search(r"localStorage|sessionStorage", pages["/make-posts"]) and "sessionStorage" not in pages["/backups"]
+         and sorted(set(re.findall(r"localStorage\.\w+\([^)]*\)", pages["/backups"]))) == ["localStorage.getItem(k)", "localStorage.setItem(k, v)"]
+         and sorted(set(re.findall(r"store\.(?:get|set)\('(\w+)'", pages["/backups"]))) == ["bkNoteSeen", "bkPanShut"])
     case("no em dash in any line of words", "—" not in everything and not any("—" in v for v in list(ours_words.values()) + list(home_base.OUR_WORDS.values())))
     case("nothing from the internet, and the shared look first in each page's styles",
          "googleapis" not in everything and "<link" not in everything and all(("<style>" + home.look.head_css()) in pages[k] for k in ("/home", "/backups")))

@@ -473,15 +473,22 @@ def check_page(c, w, wr):
     # A press held over 220 ms is "hold to pause", not a tap (hers), and a real press and release are two round trips
     # to Chrome, which GitHub's slow Mac stretched past that (Dec 1: the tap did nothing). So the tap is sent as the
     # page sees a quick one, pointerdown and pointerup in one breath, and judged against where it was just before.
-    def quick_tap(el):
-        return c.js("(() => { const e = document.getElementById(%r); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); "
-                    "e.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); return window.__wrapped.at(); })()" % el)
-    at = c.js("window.__wrapped.at()")
-    now = quick_tap("tapR")
+    # ours (v22 ci2): where it was is read in the same breath as the tap, and both events are made (and so timed) first
+    def quick_tap(el, busy_ms=0):
+        return c.js("(() => { const e = document.getElementById(%r), at = window.__wrapped.at(); "
+                    "const d = new PointerEvent('pointerdown', {bubbles: true}), u = new PointerEvent('pointerup', {bubbles: true}); "
+                    "e.dispatchEvent(d); const t = performance.now(); while (performance.now() - t < %d) {} "
+                    "e.dispatchEvent(u); return [at, window.__wrapped.at()]; })()" % (el, busy_ms))
+    at, now = quick_tap("tapR")
     case("a tap on the right side goes on", now == at + 1, (at, now))
-    at = now
-    now = quick_tap("tapL")
+    at, now = quick_tap("tapL")
     case("a tap on the left side goes back", now == at - 1, (at, now))
+    # ours (v22 ci2): a quick tap whose release the page only gets to 400 ms later (a slow computer drawing a story in
+    # between, GitHub's Mac, Dec 15) is still a tap: the finger's own times decide, not when the page got to them
+    at, now = quick_tap("tapR", 400)
+    case("a quick tap still goes on when the page was busy between the press and the release", now == at + 1, (at, now))
+    at, now = quick_tap("tapL", 400)
+    case("and still goes back on the left side", now == at - 1, (at, now))
     c.click("#again")
     case("Start over starts over", c.js("window.__wrapped.at()") == 0)
     case("the folder button is not there before anything is saved", c.js("document.getElementById('openF').hidden") is True)

@@ -577,7 +577,10 @@ def check_words_on_shoot_photo(s, kit):
     case("OURS: find --clips names each clip's video file and its seconds in it (1 to 4 s), so steady.py's steadiest seconds can be matched to a clip id; a file name, never a path",
          code == 0 and re.search(r"\| in [^/\\|]+\.(mov|mp4|MOV|MP4), 1-4 s$", ln) is not None and no_path(found), (code, ln or found[-300:]))
     code, out = s.cmd("ideas.py", "proof", v.name, "--file", str(f))
-    case("... and its closing line, for a carousel, no longer suggests layouts a carousel may not use", "two stacked" not in out and "another layout" not in out, out[-300:])
+    # v41: a carousel has the designer's own templates again, so "another layout" is a real choice once more; what
+    # this protected stays: the closing line never suggests a layout a save refuses (see ideas.py, ours (v41 fix))
+    case("... and its closing line, for a carousel, suggests no layout a carousel may not use (v41: it names the two that are refused)",
+         "two stacked" not in out and "cs-2t" in out and "refused" in out, out[-300:])
 
 
 # ---------- 7. the page in a browser ----------

@@ -35,6 +35,7 @@ The same promises as the sorter and the renamer, in code:
     run of this script, of rename_shoot.py, or of the Name your shoots page's job, from the log
   - every record follows: index.json, groups.json, shoots.json (the joined-away shoots are kept under "joined"
     on the one that stays), names.json, the first-look picks and their small pictures, the editing queue's list
+  - a post kit that points at photos in these shoots (kit_points.py) follows them (rename_shoot.tell_kits)
 
 Not joined, and said so in plain words: shoots from two different backups (not built); a shoot that is in the
 editing queue with a due date or already delivered, or that a post kit was made from (REFUSE_IF_IN_USE).
@@ -632,6 +633,7 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     final, staging, moves = Path(entry["final"]), Path(entry["staging"]), entry["moves"]
     st, fin = session / staging, session / final
     entry["problems"] = []
+    rename_shoot.note_kits(session, entry, set(entry["folders"].values()) | {staging.as_posix()})    # ours (kit points): before the first move
     if not entry.get("started"):
         # each file's identity on the drive, on record before anything moves
         for m in moves:
@@ -749,6 +751,9 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     cut_for_tests("after-records")
     entry["finished"] = now()
     write_json(log_path, log)
+    cut_for_tests("before-kits")
+    if rename_shoot.tell_kits(session, studio, entry):     # ours (kit points): the kits that point at these files follow them
+        write_json(log_path, log)
     say(f"  {checked} of {len(moves)} files checked" + (f" ({hashed} read in full)" if hashed else ""))
     again = sum(1 for m in moves if m.get("saved_again"))
     if again:
@@ -892,6 +897,8 @@ def join(session, studio, ids, name=None, dry=False, deep=False):
     session, studio = Path(session), Path(studio)
     rename_shoot.finish_unfinished(session, studio)
     finish_unfinished(session, studio)
+    if not dry:
+        rename_shoot.told_later(session, studio)    # ours (kit points): kits an earlier run could not tell
     done = already_joined(studio, ids)
     if done and (not name or " ".join(name.split()) == done.get("name")):
         say(WORDS["already"].format(name=done.get("name")))
@@ -946,6 +953,7 @@ def main():
             rename_shoot.finish_unfinished(session, studio)
             if not finish_unfinished(session, studio) and not unfinished(studio):
                 say("No join is waiting to be finished.")
+            rename_shoot.told_later(session, studio)    # ours (kit points)
             if unfinished(studio):
                 sys.exit(1)                  # one that ended with a problem is still on record
             return
@@ -955,6 +963,8 @@ def main():
             if len(ids) == 1:
                 rename_shoot.finish_unfinished(session, studio)
                 finish_unfinished(session, studio)
+                if not a.dry_run:
+                    rename_shoot.told_later(session, studio)    # ours (kit points)
                 log = read_json(studio / LOG, {}) or {}
                 done = any(e.get("finished") and e.get("kept") == ids[0] for e in log.get("joins", []))
                 say(WORDS["already"].format(name=listing(studio)[0]["name"]) if done else "This backup has one shoot. Nothing to join.")

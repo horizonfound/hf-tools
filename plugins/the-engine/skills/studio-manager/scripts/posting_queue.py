@@ -468,10 +468,16 @@ def cover_file(kit_dir, role, rel, rec=None):
             if re.fullmatch(r"#[0-9]{1,6}", name):
                 # the vault (v29): two shoots may both hold IMG_0001.jpg, so its photos are picked by their number
                 # there ("Photos/#12"; no photo's own name looks like that), never by a name two of them share
-                row = next((r for r in arrange.sheet_rows(kit_dir) if isinstance(r.get("kit"), str) and r["n"] == int(name[1:])), None)
+                # (ours (kit points): and a post kit that points at its photos, for the same reason)
+                row = next((r for r in arrange.sheet_rows(kit_dir) if (isinstance(r.get("kit"), str) or isinstance(r.get("kp"), str))
+                            and r["n"] == int(name[1:])), None)
             else:
-                row = next((r for r in arrange.sheet_rows(kit_dir) if not isinstance(r.get("kit"), str)
+                row = next((r for r in arrange.sheet_rows(kit_dir) if not isinstance(r.get("kit"), str) and not isinstance(r.get("kp"), str)
                             and _nfc(arrange.photo_name(r)) == _nfc(name)), None)
+            if row is not None and isinstance(row.get("kp"), str):
+                import home_base
+                f = home_base.pointed_picture(kit_dir, rec if rec is not None else kit_mod.load_rec(kit_dir), row)     # ours (kit points): the kit's small copy, drive in or out
+                return f if f is not None and f.is_file() and not f.is_symlink() else None
             f = arrange.photo_path(kit_dir, rec if rec is not None else kit_mod.load_rec(kit_dir), row) if row else None
         elif role == "carousel" and head == "Carousel":
             f = next((x for x in kit_mod.carousel_shown(kit_dir, rec)["files"] if _nfc(x.name) == _nfc(name)), None)
@@ -484,6 +490,22 @@ def cover_file(kit_dir, role, rel, rec=None):
         return None
 
 
+def cover_stands(kit_dir, role, rel, rec=None):
+    """Is the photo a grid pick names still one of this kit's (so the pick and its tile are kept)? cover_file's
+    answer, and, ours (kit points), for a kit that points at its photos: yes while its list has that number, or
+    can't be read right now. A photo that can't be reached this minute (its drive is out) is never a pick that is
+    gone."""
+    if cover_file(kit_dir, role, rel, rec) is not None:
+        return True
+    import arrange
+    import kit as kit_mod
+    m = re.fullmatch(r"Photos/#([0-9]{1,6})", rel) if role == "reel" and isinstance(rel, str) else None
+    if not m or not kit_mod.is_pointing(kit_dir, rec or None):
+        return False
+    rows = arrange.sheet_rows(kit_dir)
+    return not rows or any(isinstance(r.get("kp"), str) and r["n"] == int(m.group(1)) for r in rows)
+
+
 def reel_first_photo(kit_dir, rec, photos, reel=None):
     """The photo a reel's tile shows until they pick one: the reel's own first photo, in the order Make my reel
     would use (the reel page's record: reel_page.order_for_kit_page; Claude's pick when the page was never
@@ -491,17 +513,21 @@ def reel_first_photo(kit_dir, rec, photos, reel=None):
     Failing that, the first pick the kit record holds, then the kit's first photo, as before. `reel`: which of
     the shoot's reels (v25); None is the reel being worked on, as before."""
     import arrange
+    import kit as kit_mod
+    points = kit_mod.is_pointing(kit_dir, rec or None)      # ours (kit points)
     try:
+        import home_base
         import reel_page
+        photo = home_base.pointed_picture if points else arrange.photo_path     # ours (kit points): the kit's small copy, so the tile is the same with the drive out
         rows = arrange.sheet_rows(kit_dir)
         by_n = {r["n"]: r for r in rows}
         for x in reel_page.order_for_kit_page(kit_dir, rows, rec, reel=reel):
-            f = arrange.photo_path(kit_dir, rec, by_n[x["n"]]) if x.get("n") in by_n else None
+            f = photo(kit_dir, rec, by_n[x["n"]]) if x.get("n") in by_n else None
             if f is not None:
                 return f
     except (Exception, SystemExit):  # noqa: BLE001  (a tile only: the old way below still gives one)
         pass
-    if reel not in (None, REEL_FIRST_ID):
+    if points or reel not in (None, REEL_FIRST_ID):
         return photos[0] if photos else None       # the kit record's pick is the first reel's only
     try:
         pick = (rec.get("picks", {}).get("reel") or [None])[0]
@@ -676,7 +702,11 @@ def add_for_kit(p, kit_dir, reel=None):
     name = kit_mod.posts.shown_name(rec, kit_dir.name)      # a NEW piece is named for the kit as it is shown (v35); one already in the queue keeps its name
     sid = kit_sid(p, kit_dir)
     THUMBS.mkdir(parents=True, exist_ok=True)
-    photos = kit_mod.photo_list(kit_dir, rec)       # the vault: the photos its list points at
+    if kit_mod.is_pointing(kit_dir, rec or None):
+        import home_base
+        photos = home_base.pointed_pictures(kit_dir, rec, 2)        # ours (kit points): only tiles are drawn from these (the first two): the kit's own small copies, never the drive
+    else:
+        photos = kit_mod.photo_list(kit_dir, rec)       # the vault: the photos its list points at
 
     def thumb_of(src, pid):
         if not src or not Path(src).exists():
@@ -695,7 +725,7 @@ def add_for_kit(p, kit_dir, reel=None):
             p["pieces"].append(x)
         x["kit"] = str(kit_dir)     # where the kit is now (a piece from before this was kept gets it here)
         x["kind"] = kind            # a carousel saved as one slide is a single post, and back (carousel_kind)
-        picked = x.get("cover") and x.get("thumb") and cover_file(kit_dir, kit_role(x), x["cover"], rec) is not None
+        picked = x.get("cover") and x.get("thumb") and cover_stands(kit_dir, kit_role(x), x["cover"], rec)
         if not picked:
             x.pop("cover", None)    # the photo they picked is gone (the slides were made again): the usual tile
             x["thumb"] = thumb_of(thumb_src, pid) or x.get("thumb")
@@ -1371,7 +1401,7 @@ def panel_choices(x, kit):
             continue                                   # can't be reached, or can't be read: not one to pick
         need = need or not ph["have"]
         out.append({"src": "/kit-photo?kit=%s&n=%d&size=s&v=%s" % (kq, ph["n"], quote(ph["v"] or "", safe="")),
-                    "rel": "Photos/" + ("#%d" % row["n"] if isinstance(row.get("kit"), str) else arrange.photo_name(row)),
+                    "rel": "Photos/" + ("#%d" % row["n"] if isinstance(row.get("kit"), str) or isinstance(row.get("kp"), str) else arrange.photo_name(row)),     # ours (kit points): + "kp": by number too
                     "in_reel": row["n"] in inside})
     return out, need
 
@@ -2632,7 +2662,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path in ("/ideas-state", "/calendar-state", "/idea-open", "/calendar", "/calendar-cover",   # Dec 3: + the grid's photo picker
                     "/put-day.js", "/put-day-state", "/made-posts",                                # round 4: the day picker
-                    "/shoot-ideas", "/ideas-ready", "/ideas-note.js"):                             # round 13: the big ideas page, the note
+                    "/shoot-ideas", "/ideas-ready", "/ideas-note.js", "/idea-card"):               # round 13: the big ideas page, the note; v41: a card's slides
             # v38 section 5: a post kit's ideas, the posting calendar, and a calendar post opening its real page (ideas.py)
             import ideas
             return ideas.handle_get(self, path, urlsplit(self.path).query)
@@ -2764,7 +2794,7 @@ class Handler(SimpleHTTPRequestHandler):
             # the home page's four tiles: "Create a reel: which shoot?" (Nicole's v30, section 4): create_dialog.py's to answer
             import create_dialog
             return create_dialog.handle_get(self, path, urlsplit(self.path).query)
-        if path in ("/backup-popup", "/backup-job", "/backup-report"):
+        if path in ("/backup-popup", "/backup-job", "/backup-report", "/backup-live", "/backup-pic", "/backup-box"):
             # the home page's Back up a card box (Nicole's v31): backup_popup.py's to answer
             import backup_popup
             return backup_popup.handle_get(self, path, urlsplit(self.path).query)
@@ -3001,7 +3031,11 @@ class Handler(SimpleHTTPRequestHandler):
                 pass
             elif not target.is_dir():
                 none = sub != "Photos"
+                points = sub == "Photos" and kit_mod.is_pointing(kd)       # ours (kit points): there is no such folder, plugged in or not
                 ok, words = False, f"There's no {sub or 'kit'} folder yet." if none else "The photos folder isn't there right now. Is the drive plugged in?"
+                if points:
+                    import kit_points
+                    words = kit_points.WORDS["open_photos"]
             else:
                 ok, why = finder.open_folder(target)
                 name = target.name
@@ -3009,6 +3043,9 @@ class Handler(SimpleHTTPRequestHandler):
                 opened = OPEN_WORDS[sub].format(app=app) if sub in OPEN_WORDS else f"Opened {name} in {app}."
                 words = (opened + f" It's behind this window: click {app} in {this_computer.APP_BAR} to see it." if why == "behind"
                          else opened) if ok else f"Couldn't open {app}. The folder is {target}. ({why})"
+                if ok and sub == "" and kit_mod.is_pointing(kd):
+                    import kit_points                       # ours (kit points): a new one looks empty in the window; the line says why
+                    words += kit_points.WORDS["open_kit"]
         elif h is None or not content.is_dir():
             words = f"The {posts.HOME_NAME} folder isn't there right now. Is the drive plugged in?"
         say(f"open asked: {kit_name} / {sub or '(kit)'} -> {'ok' if ok else 'no'}: {words}")
@@ -3245,7 +3282,7 @@ class Handler(SimpleHTTPRequestHandler):
             # create_dialog.py checks each the way arrange.py does
             import create_dialog
             return create_dialog.handle_post(self, path, urlsplit(self.path).query)
-        if path in ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again"):
+        if path in ("/backup-folders", "/backup-folder-new", "/backup-pick", "/backup-naming", "/backup-start", "/backup-again", "/backup-open"):
             # the home page's Back up a card box: the folder browser, the naming, and Start the backup.
             # backup_popup.py checks each the way arrange.py does
             import backup_popup
@@ -3454,9 +3491,13 @@ def serve(port):
 
 # ---------- status changes ----------
 
+OFF_CAL = "off_cal"      # ours (v41 fix): on a post the calendar's "Take it off my calendar" took out of line: {"date", "date_by", "at"}
+
+
 def set_status(p, x, status, by="claude", where=None):
     old = x["status"]
     x["status"] = status
+    x.pop(OFF_CAL, None)     # ours (v41 fix): any change of its own ends the calendar's Undo (ideas.take_off notes it again, after)
     if status == "yellow":
         x.setdefault("made_at", now())
         if where:

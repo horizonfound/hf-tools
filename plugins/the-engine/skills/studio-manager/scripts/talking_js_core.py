@@ -159,7 +159,11 @@ function wordsOf(a, b, max){
   max = max || 60;
   return t.length > max ? t.slice(0, max) + '…' : t;
 }
-T.ready = function(){ return !!(T.REC.words && T.REC.words.length) && T.REC.status === 'ready'; };
+// v41: where the Assistant's full edit stands (asked, cut, place, done; null on a reel from before v41)
+T.edState = function(){ var f = T.REC.full_edit; return (f && typeof f === 'object' && ['asked', 'cut', 'place', 'done'].indexOf(f.state) >= 0) ? f.state : null; };
+T.edPending = function(){ var x = T.edState(); return x === 'asked' || x === 'cut' || x === 'place'; };
+// v41 (Nicole, Dec 13): no quick edit is shown; the edit waits until the Assistant's full edit is done
+T.ready = function(){ return !!(T.REC.words && T.REC.words.length) && T.REC.status === 'ready' && !T.edPending(); };
 
 // ---- saving, and Undo's two lists ----
 function clone(x){ return JSON.parse(JSON.stringify(x)); }
@@ -283,6 +287,7 @@ function apply(st, how){
   T.loaded = true;
   var ready = T.ready();
   $('editStep').hidden = $('capStep').hidden = $('tl').hidden = !ready;
+  $('dock').style.display = T.edPending() ? 'none' : '';     // v41: nothing to make until the full edit is done
   sizeDock();
   if (!ready) {
     // steps 2 and 3 are hidden now: nothing plays unseen, and the 3-second look (which waits while the talking

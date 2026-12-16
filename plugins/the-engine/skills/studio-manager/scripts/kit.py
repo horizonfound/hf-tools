@@ -338,15 +338,41 @@ def photo_list(kit, rec=None):
     if is_vault(rec):
         import vault
         return vault.files(kit)
+    if is_pointing(kit, rec):
+        # ours (kit points): a post kit that points at its photos has no Photos folder: the ones that can be read
+        # right now, where they are (a count never comes from here: photo_count)
+        import kit_points
+        return kit_points.files_here(kit)
     return photo_files(photos_dir(kit, rec))
+
+
+def is_pointing(kit, rec=None):
+    """ours (kit points): does this post kit POINT at its photos and videos where they are (kit_points.py), rather
+    than hold copies (no flag) or keep one folder (photos_dir)? By its record alone."""
+    import kit_points
+    return kit_points.is_pointing(kit, rec)
+
+
+def photo_count(kit, rec=None):
+    """ours (kit points): how many photos the kit has. A pointing kit: from its record, the same with every drive
+    unplugged ("can't read it" is never "it is empty"). Any other kit: the files in its photos folder, as ever."""
+    rec = rec if rec is not None else load_rec(kit)
+    if is_pointing(kit, rec):
+        import kit_points
+        return kit_points.count(kit)[0]
+    return len(photo_list(kit, rec))
 
 
 def _vault_rows(kit, rows):
     """Rows of a numbered list as they are; for the vault's list (its rows name the post kit each photo is in),
-    with `file` as where each photo is today."""
+    with `file` as where each photo is today. ours (kit points): a pointing kit's rows (they carry "kp") the same
+    way, through its record: the real file, or a place that is never there when it can't be used right now."""
     if any(isinstance(x, dict) and isinstance(x.get("kit"), str) for x in rows):
         import vault
         return vault.with_files(kit, rows)
+    if any(isinstance(x, dict) and isinstance(x.get("kp"), str) for x in rows):
+        import kit_points
+        return kit_points.with_files(kit, rows)
     return rows
 
 
@@ -510,6 +536,22 @@ def sheet(kit, quick=False):
             say(f"STOP: {e}")
             return 1
         vault._say_relist(res)
+        say(f"List: {kit / '.kit' / 'sheet.json'}")
+        _photo_words_started(kit)
+        return 0
+    if is_pointing(kit, rec):
+        # ours (kit points): the list of a kit that points is written from its own record and from nothing else
+        # (kit_points.relist is its one writer): no folder is looked at, so a drive that is unplugged changes nothing
+        import kit_points
+        try:
+            res = kit_points.relist(kit)
+        except kit_points.Trouble as e:
+            say(f"STOP: {e}")
+            return 1
+        n = res["rows"]
+        say(f"{n} photo{'s' if n != 1 else ''} on the list, from this post kit's own record (its photos stay where they are)."
+            + (f" New since the last list: {len(res['added'])}, numbered {res['added'][0]} to {res['added'][-1]}. Every other photo keeps its number."
+               if res["added"] else ""))
         say(f"List: {kit / '.kit' / 'sheet.json'}")
         _photo_words_started(kit)
         return 0
@@ -1114,8 +1156,9 @@ def carousel_plan(kit, rec=None, nums=None):
         name = f"Slide {i:02d} ({listed.stem}).jpg"
         here = folder / listed.name        # the folder the kit names now, the file name from the list
         wanted.append(name)
-        if isinstance(by_n[n].get("kit"), str):
+        if isinstance(by_n[n].get("kit"), str) or isinstance(by_n[n].get("kp"), str):
             src[name] = listed             # the vault: the photo is in the kit its row names (_vault_rows), never looked for by name here
+                                           # ours (kit points): a pointed photo is where its record says, or nowhere
         else:
             src[name] = here if here.is_file() else listed
         n_of[name] = n
@@ -1521,6 +1564,14 @@ def _rebuild_carousel(kit, nums=None, say_status=None, sure=True):
         got = vault.use(kit, [n for n in order if type(n) is int])
         if not got["ok"]:
             return dict(out, state="problem", why="vault", detail=got["words"], photos=[x["n"] for x in got["stuck"] if type(x.get("n")) is int])
+    if is_pointing(kit, rec):
+        # ours (kit points): the gate. Every photo of this order must be reachable as the file that was added, or
+        # nothing is made and the Carousel folder is left as it was ("why": "points", "detail": the plain line)
+        import kit_points
+        order = list(nums if nums is not None else (rec.get("picks") or {}).get("carousel") or [])
+        got = kit_points.check(kit, numbers=[n for n in order if type(n) is int], vnames=[])
+        if not got["ok"]:
+            return dict(out, state="problem", why="points", detail=got["words"], photos=[x["n"] for x in got["stuck"] if type(x.get("n")) is int])
     plan = carousel_plan(kit, rec, nums)
     if not plan.get("ok"):
         return dict(out, state="problem", why=plan.get("why"), photos=plan.get("photos") or [])
@@ -1642,6 +1693,8 @@ def carousel_trouble(res):
         return "(could not make the carousel slides: the numbered list can't be read. The Carousel folder was left as it was.)"
     if why == "vault":                          # My vault (v35): a pointed photo that can't be used as it is right now
         return f"(could not make the carousel slides: {res.get('detail') or 'a photo the vault points at cannot be used right now.'} The Carousel folder was left as it was.)"
+    if why == "points":                         # ours (kit points): a photo this kit points at can't be reached as it was added
+        return f"(could not make the carousel slides: {res.get('detail') or 'a photo of this post kit cannot be reached right now.'} The Carousel folder was left as it was.)"
     if why == "busy":
         return "(the carousel's slides are being changed by something else right now. Nothing was changed; try again in a moment.)"
     if why == "write":
@@ -1681,6 +1734,16 @@ def build(kit):
         if type(cover_n) is int:
             wanted.append(cover_n)
         got = vault.use(kit, sorted(set(wanted)))
+        if not got["ok"]:
+            say(f"STOP: {got['words']} Nothing was made.")
+            return 2
+    if is_pointing(kit, rec):
+        # ours (kit points): the gate, before anything is made: every picked photo reachable as the file that was added
+        import kit_points
+        wanted = [n for key in ("carousel", "singles", "stories", "reel") for n in (picks.get(key) or []) if type(n) is int]
+        if type(cover_n) is int:
+            wanted.append(cover_n)
+        got = kit_points.check(kit, numbers=sorted(set(wanted)), vnames=[])
         if not got["ok"]:
             say(f"STOP: {got['words']} Nothing was made.")
             return 2
@@ -1766,7 +1829,10 @@ def build(kit):
     for k in ("singles", "carousel", "stories", "covers"):
         if k in lines:
             say(lines[k])
-    if picks.get("reel"):
+    if picks.get("reel") and is_pointing(kit, rec):
+        # ours (kit points): no folder to hand reel.py; the reel is made on the reel page
+        say("Reel: the pick is saved; the reel is made on the reel page (parts/reel-page.md, \"The reel's page\").")
+    elif picks.get("reel"):
         if this_computer.WINDOWS:
             # A PC only (unproven on a real PC): every value quoted so the line works as it is in PowerShell (which
             # cuts a bare comma list into pieces) or in Git Bash, and paths with forward slashes, which every PC
@@ -1870,7 +1936,7 @@ def facts(kit):
     lenses = sorted({e["lens"] for e in exifs if e.get("lens")})
     cams = sorted({e["camera"] for e in exifs if e.get("camera")})
     out = {
-        "name": rec.get("name"), "folder": kit.name, "date": rec.get("date"), "photos": len(files),
+        "name": rec.get("name"), "folder": kit.name, "date": rec.get("date"), "photos": photo_count(kit, rec),   # ours (kit points): a pointing kit's count is its record's
         "day": this_computer.strftime(datetime.fromisoformat(times[0]), "%A, %B %-d, %Y") if times else "",
         "time_of_day": time_words(times), "span_minutes": round((datetime.fromisoformat(times[-1]) - datetime.fromisoformat(times[0])).total_seconds() / 60) if len(times) > 1 else 0,
         "lenses": lenses, "cameras": cams,
@@ -2045,6 +2111,7 @@ OUR_KIT_WORDS = {
     # is the way there). Ours, drafts.
     "add_photos": "+ Add photos and videos",   # v36 section 6 (Nicole, Dec 1): videos go in too
     "add_photos_cant": "That didn't open just now. Reload the page and press it again.",
+    "find_photos": "Find my photos",            # ours (kit points): a pointing kit has no Photos folder to open; this is in its place
     # v35: Rename at the top of the kit. Only the name the Assistant shows changes (Nicole: "their own photo folder
     # is never renamed"); the words are ours, drafts.
     "rename_go": "Rename",
@@ -2907,6 +2974,51 @@ def page_for_server(kit):
 
 
 FAN_MOST = 9          # hers: 9 photos pile up and fan out
+HEAD_PHOTOS = 4       # v41 (Nicole, Dec 14, her pick "Fanned photos"): beside the post kit's name, so you know the shoot
+HEAD_CSS = """
+header.head{position:relative}
+.kcol{position:absolute;right:0;top:50%;transform:translateY(-50%);width:300px;height:190px;pointer-events:none}
+.kcol img{position:absolute;width:118px;height:148px;object-fit:cover;border:5px solid #fff;box-shadow:0 14px 30px -16px rgba(31,36,48,.55);background:#eee}
+.kcol img:nth-child(1){left:0;top:26px;transform:rotate(-7deg)}
+.kcol img:nth-child(2){left:62px;top:4px;transform:rotate(3deg);z-index:2}
+.kcol img:nth-child(3){left:128px;top:30px;transform:rotate(-2deg);z-index:3}
+.kcol img:nth-child(4){left:186px;top:10px;transform:rotate(6deg);z-index:4}
+@media (prefers-reduced-motion: no-preference){.kcol img{opacity:0;animation:kcolin .45s ease-out forwards}
+ .kcol img:nth-child(2){animation-delay:.08s}.kcol img:nth-child(3){animation-delay:.16s}.kcol img:nth-child(4){animation-delay:.24s}}
+@keyframes kcolin{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
+@media (min-width:821px){header.head:has(.kcol) .lede{max-width:calc(100% - 320px)}}
+@media (max-width:820px){.kcol{position:relative;transform:none;margin:6px 0 10px}}
+/* ours (v41 fix): beside the fan, the name, the buttons and the lines under them keep clear of it (the fourth button sat
+   under the prints in a window 821 to about 1180 px wide); and in a narrow window the fan sits where it is put, under the
+   header's own lines (top:50% was still on it there, so it lay over the first card's heading) */
+@media (min-width:821px){header.head:has(.kcol)>:not(.kcol):not(.lede){max-width:calc(100% - 320px)}}
+@media (max-width:820px){.kcol{top:auto;right:auto}}
+"""
+
+
+def head_photos(kit, rec):
+    """v41: HEAD_PHOTOS small photos spread through the whole shoot (start, middle, end), for the fan beside the
+    post kit's name. The pickers' own /kit-photo addresses (never a path); a photo that can't be shown is skipped.
+    None at all: the header is drawn as before. Reads only."""
+    import arrange
+    try:
+        rows = arrange.sheet_rows(kit)
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    if not rows:
+        return []
+    k, want = len(rows), HEAD_PHOTOS * 2
+    idx = sorted({round(i * (k - 1) / (want - 1)) for i in range(want)}) if k > 1 else [0]
+    try:
+        photos, _ = arrange.page_photos(kit, rec, [rows[i] for i in idx])
+    except (Exception, SystemExit):  # noqa: BLE001  (the fan is a nicety; the page opens without it)
+        return []
+    # photos whose small copy is made already (a photo just added may still be waiting for one): never a blank print
+    shown = [ph for ph in photos if not ph["missing"] and ph["have"]]
+    if len(shown) > HEAD_PHOTOS:
+        shown = [shown[round(i * (len(shown) - 1) / (HEAD_PHOTOS - 1))] for i in range(HEAD_PHOTOS)]
+    kq = quote(kit.name)
+    return [f"/kit-photo?kit={kq}&n={ph['n']}&size=s&v={quote(ph['v'] or '')}" for ph in shown]
 
 
 def fan_facts(kit, rec, reel_order):
@@ -3159,16 +3271,26 @@ def build_page(kit):
     also = f"<div class='also'><p class='line'>{''.join(bits)}</p><p class='went'></p></div>"
 
     # her three buttons under the lede, and the line that says what happened; the queue is a page of this same server
+    points = vp is None and is_pointing(kit, rec)      # ours (kit points)
     folders = (f"<p class='folders'><button class='go' type='button' data-sub=''>{html.escape(KIT_WORDS['open_kit'])}</button> "
-               + ("" if bare else f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> ") +
+               + ("" if bare else f"<button class='go' type='button' id='kpFind'>{html.escape(OUR_KIT_WORDS['find_photos'])}</button> " if points
+                  else f"<button class='go' type='button' data-sub='Photos'>{html.escape(KIT_WORDS['open_photos'])}</button> ") +
                f"<a class='go' id='queueLink' href='/calendar'>{html.escape(KIT_WORDS['my_queue'])} &rarr;</a></p>"
                "<p class='went' id='folderWent'></p>")
 
     add_tail = ""
+    points_strip = ""
+    if points:
+        # ours (kit points): the strip that says when the photos can't be reached (with its button beside the line),
+        # and Find my photos where Open the Photos folder would be (there is no such folder: nothing was copied)
+        import kit_points
+        points_strip = ("<style>body:not(.live) #kpFind,body:not(.live) #kpStrip{display:none}</style>"
+                        + kit_points.banner_tag(kit))             # right under the top bar, where it is seen at every width
+        add_tail = "<script>" + FIND_SCRIPT + "</script>"            # (after the button it belongs to)
     if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True and photos_dir(kit, rec) == kit / "Photos":
         folders = folders.replace(f"<a class='go' id='queueLink'", f"<button class='go' type='button' id='kitAdd'>{html.escape(OUR_KIT_WORDS['add_photos'])}</button> "
                                   "<a class='go' id='queueLink'", 1)
-        add_tail = ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
+        add_tail += ("<script src='/box.js'></script><script>" + ADD_SCRIPT.replace("__CANT__", json.dumps(OUR_KIT_WORDS["add_photos_cant"])) + "</script>")
 
     lede, style, tail, trail = KIT_WORDS["lede"], "", "", None
     # v29: "Getting your photos ready to search: 40 of 72." while this kit's photos are looked at, then the line to
@@ -3238,11 +3360,17 @@ def build_page(kit):
         except (Exception, SystemExit) as e:  # noqa: BLE001  (the ideas never stop the post kit page from opening)
             say(f"kit page: the ideas couldn't be drawn ({e.__class__.__name__}: {str(e)[:120]})")
             ideas_html = ideas_css = ideas_tail = ""
+    head_fan = ""                 # v41: a few of the shoot's photos, fanned beside its name (real post kits only)
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True:
+        srcs = head_photos(kit, rec)
+        if srcs:
+            head_fan = "<div class='kcol' aria-hidden='true'>" + "".join(f"<img src='{html.escape(u, quote=True)}' alt=''>" for u in srcs) + "</div>"
+            style += HEAD_CSS
     page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS)
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
-            + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail)
+            + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail) + points_strip
             + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
-            f"<p class='lede'>{html.escape(lede)}</p>{folders}</header>{pw_html}"
+            f"<p class='lede'>{html.escape(lede)}</p>{folders}{head_fan}</header>{pw_html}"
             f"<div id='pieces'>{cards}</div>{ideas_html}{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
@@ -3269,6 +3397,22 @@ REEL_OPEN_SCRIPT = r"""
 """
 REEL_OPEN_CSS = (".onereel[data-reel]{cursor:pointer;border-radius:12px;padding:6px;margin:.4rem -6px 0;transition:background .15s}"
                  ".onereel[data-reel]:hover{background:var(--sand-l)}.onereel[data-reel]:hover .rn{text-decoration:underline}")
+
+# ours (kit points): Find my photos on the post kit's own page, always there for a kit that points. The press is the
+# strip's own (kit_points.banner_tag gives window.kit_points_find): the computer's folder window, then what was found,
+# said right under the button that was pressed.
+FIND_SCRIPT = r"""
+(function(){
+  const b = document.getElementById('kpFind'), went = document.getElementById('folderWent');
+  if (!b) return;
+  b.onclick = async function(){
+    if (typeof window.kit_points_find !== 'function') return;
+    b.disabled = true;
+    try { await window.kit_points_find(went); } catch (e) {}
+    b.disabled = false;
+  };
+})();
+"""
 
 ADD_SCRIPT = r"""
 (function(){
@@ -3344,7 +3488,13 @@ def show(kit):
     # there is a sheet, the finished photos in the folder. The folder is always named, so --folder can be read from it.
     import arrange
     rows = arrange.sheet_rows(kit)
-    say(f"  Photos: {len(rows) if rows else len(photo_files(photos_dir(kit, rec)))} in {photos_dir(kit, rec)}")
+    if is_pointing(kit, rec):
+        # ours (kit points): no folder to name; the photos are used where they are (kit_points.py status says how they stand)
+        import kit_points
+        ph, vi = kit_points.count(kit)
+        say(f"  Photos: {ph} (and {vi} video{'s' if vi != 1 else ''}), used where they are; nothing is copied. kit_points.py status says whether they can be reached.")
+    else:
+        say(f"  Photos: {len(rows) if rows else len(photo_files(photos_dir(kit, rec)))} in {photos_dir(kit, rec)}")
     p = rec.get("picks", {})
     if p:
         say("  Picks: " + ", ".join(f"{k} {len(v)}" for k, v in p.items() if v))
@@ -3412,7 +3562,7 @@ def main():
         elif a.words:
             kit = find_kit(a.words)
             rec = load_rec(kit)
-            if not rec.get("photos"):
+            if not rec.get("photos") and not is_pointing(kit, rec):     # ours (kit points): a pointing kit's names come from its record, never a folder
                 rec["photos"] = [f.name for f in photo_files(photos_dir(kit, rec))]
                 save_rec_keeping_name(kit, rec)
         else:

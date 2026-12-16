@@ -522,6 +522,33 @@ def backups(q=None):
     return out
 
 
+def pointed_picture(kit, rec, row):
+    """ours (kit points): a picture of a photo a post kit POINTS at, for a small tile (a grid tile, a card's picture):
+    the kit's own small copy of it, so the tile is the same with the photo's drive unplugged; the photo itself only
+    when no copy is made yet and it can be read right now. None when there is neither. Only for a row of the kit's
+    list that carries "kp"; the full-size photo is never needed for a tile."""
+    import arrange
+    for size in (arrange.SIZES["l"], arrange.SIZES["s"]):
+        p = arrange.copy_to_serve(kit, rec, row, size)
+        if p is not None:
+            return p
+    return arrange.photo_path(kit, rec, row)
+
+
+def pointed_pictures(kit, rec, most):
+    """ours (kit points): the first `most` of a pointing kit's photos that have a picture (pointed_picture), in the
+    order of its numbered list: what kit.photo_list gives these tiles for every other kind of kit."""
+    import arrange
+    out = []
+    for row in arrange.sheet_rows(kit):
+        p = pointed_picture(kit, rec, row)
+        if p is not None:
+            out.append(p)
+        if len(out) == most:
+            break
+    return out
+
+
 def kits():
     """Every shoot folder in Your Content that holds a kit record, newest first, with whether it is archived.
     A kit whose page was never written is listed too (the page is built when it is opened)."""
@@ -537,7 +564,10 @@ def kits():
             continue                                    # not a kit the page could open
         try:                                            # pictures only (a stray text file in Photos is no photo), and
             import kit as kit_mod                       # a kit that points at the folder Lightroom exported to
-            photos = len(kit_mod.photo_files(kit_mod.photos_dir(d)))
+            if kit_mod.is_pointing(d):
+                photos = k["photos"]                    # ours (kit points): no Photos folder to look in: the kit's own record's count, the same with its drive unplugged (posts.kits)
+            else:
+                photos = len(kit_mod.photo_files(kit_mod.photos_dir(d)))
         except (Exception, SystemExit):  # noqa: BLE001
             photos = 0
         day = k.get("date") if isinstance(k.get("date"), str) else ""
@@ -670,7 +700,11 @@ def kit_thumb(name, i):
         if dst.is_file():
             return dst
         try:
-            photos = kit_mod.photo_list(kit, kit_mod.load_rec(kit))[:3]     # the vault: its list's first three
+            rec = kit_mod.load_rec(kit)
+            if kit_mod.is_pointing(kit, rec):
+                photos = pointed_pictures(kit, rec, 3)                      # ours (kit points): from the kit's own small copies, so an unplugged drive never leaves the card bare
+            else:
+                photos = kit_mod.photo_list(kit, rec)[:3]                   # the vault: its list's first three
             if i > len(photos):
                 return None
             dst.parent.mkdir(parents=True, exist_ok=True)

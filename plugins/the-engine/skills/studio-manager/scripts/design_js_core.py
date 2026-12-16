@@ -61,6 +61,7 @@ DESIGN_CORE_JS = r"""
     newer: 'This design was changed somewhere else. Here\'s the newest.',
     photosChanged: 'The photos in this shoot changed since this page opened.',
     reload: 'Reload',
+    addTitle: 'Opens a box where you choose more photos for this shoot',     // ours (kit points): a draft
     cantRead: 'Can’t read this photo right now',
     missing: 'Some photos can’t be read right now. Is the drive plugged in?',
     prep: function(made, total){ return 'Getting your photos ready: ' + made + ' of ' + total; },
@@ -323,6 +324,8 @@ DESIGN_CORE_JS = r"""
   function topLines(){
     var S = D.S, a = $('l-missing'), b = $('l-dropped'), c = $('prep');
     var miss = S.photos.some(function(p){ return p.missing; });
+    // ours (kit points): the strip at the top already says, by the drive's name, why a photo can't be read
+    if (miss && window.kit_points_now && window.kit_points_now.words) miss = false;
     a.hidden = !miss; a.textContent = miss ? WORDS.missing : '';
     var k = (D.design && D.design.dropped) || 0;
     b.hidden = !k; b.textContent = k ? WORDS.dropped(k) : '';
@@ -558,6 +561,58 @@ DESIGN_CORE_JS = r"""
         if (!topLines() || tries > 500) stopPoll();
       }).catch(function(){});
     }, 1500);
+  }
+
+  // ---- ours (kit points): a post kit that points at its photos where they are (the strip's page only) ----
+  D.points = !!document.getElementById('kpStrip');
+  function kpPost(to, body){
+    return fetch(to, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(function(r){ return r.json(); });
+  }
+  // Can the files these slides are drawn from be read now? {photo number: [the copies' sizes]} -> the gate's answer, or null
+  D.askPhotos = function(need){
+    return kpPost('/design-photos', {kit: KIT, kind: STORY ? 'stories' : 'carousel', need: need}).then(function(j){ return (j && j.ok && j.gate) || null; }, function(){ return null; });
+  };
+  // Use the new versions, pressed -> the Assistant's answer
+  D.takeVersions = function(){ return kpPost('/box-open', {what: 'accept', kit: KIT}); };
+  // The photos as they stand now: a drive went or came back, a folder was found, or new versions were taken. The layout,
+  // Undo and what is selected stay as they are. -> a promise of true once this page has them
+  D.refreshPhotos = function(){
+    if (!D.design || !D.S || D.blocked) return Promise.resolve(false);
+    var id = D.design.id;
+    return getState(id).then(function(j){
+      if (!j || !j.ok || !D.S || D.blocked || !D.design || D.design.id !== id) return false;
+      if (j.stamp !== D.S.stamp) {
+        if (!D.save.idle()) return false;                       // something here is being saved: asked again below
+        if (D.takePhotos(j) === null) { photosChanged(); return false; }
+      } else { D.S.photos = j.photos; D.S.previews = j.previews; D.S.pts = j.pts; j.photos.forEach(function(p){ D.by[p.n] = p; }); }
+      D.emit('photos');
+      D.render();
+      if (topLines()) poll();
+      return true;
+    }).then(null, function(){ return false; });
+  };
+  if (D.points) {
+    var kpT = null, kpTries = 0;
+    var kpSoon = function(ms){ clearTimeout(kpT); kpT = setTimeout(function(){
+      D.refreshPhotos().then(function(ok){ if (!ok && D.S && !D.blocked && kpTries++ < 10) kpSoon(1500); });
+    }, ms); };
+    ['kit-points', 'kit-points-found'].forEach(function(name){ document.addEventListener(name, function(){ kpTries = 0; kpSoon(60); }); });
+    // + Add photos: there is no Photos folder to open, so the press opens the box, as it does for a single post; what
+    // comes in joins the end of the tray through the same look as ever
+    var addB = $('add-photos');
+    if (addB) {
+      addB.title = WORDS.addTitle;
+      addB.addEventListener('click', function(e){
+        if (!window.open_new_kit_box) return;
+        e.stopImmediatePropagation();
+        window.open_new_kit_box({mode: 'add', kit: KIT, onDone: function(j){
+          var l = $('add-photos-line'), n = 0;
+          l.hidden = false; l.textContent = (j && j.words) || '';
+          (function again(){ if (D.addPhotos) D.addPhotos.look(); if (n++ < 3) setTimeout(again, 2500); })();
+          return false;
+        }});
+      }, true);
+    }
   }
 
   // ---- places for buttons ----

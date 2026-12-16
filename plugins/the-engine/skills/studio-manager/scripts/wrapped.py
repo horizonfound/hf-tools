@@ -304,7 +304,10 @@ def _kits():
             # does: the reels made in it count, and it is never a shoot (no photos, no date, in no list of shoots)
             is_vault = rec.get("vault") is True or rec.get("single") is True
             try:                        # the vault's photos are the shoots' own: counted there, never twice
-                photos = 0 if is_vault else len(kit_mod.photo_files(kit_mod.photos_dir(d)))
+                if not is_vault and kit_mod.is_pointing(d):
+                    photos = k["photos"]        # ours (kit points): its own record's count (posts.kits), the same with its drive unplugged: a shoot never leaves the home page or a recap because a drive is out
+                else:
+                    photos = 0 if is_vault else len(kit_mod.photo_files(kit_mod.photos_dir(d)))
             except (Exception, SystemExit):  # noqa: BLE001
                 photos = 0
             day = "" if is_vault else (_day(k.get("date")) or _day(k["folder"]) or "")
@@ -735,6 +738,9 @@ def _photos_ready(d):
         try:
             rows = {r["n"]: r for r in arrange.sheet_rows(kit)}
             rec = kit_mod.load_rec(kit)
+            if kit_mod.is_pointing(kit, rec):
+                # ours (kit points): a photo with no small copy that can't be read right now (its drive is out) is not one to wait for: the stories draw without it
+                rows = {n: r for n, r in rows.items() if n in s["favs"] and arrange.photo_path(kit, rec, r) is not None}
             missing = any(n in rows and arrange.copy_to_serve(kit, rec, rows[n], arrange.SIZES["s"]) is None for n in s["favs"])
             if s["name"] == d["top"] and s["favs"][0] in rows:
                 missing = missing or arrange.copy_to_serve(kit, rec, rows[s["favs"][0]], arrange.SIZES["l"]) is None
@@ -1108,11 +1114,15 @@ function ppLabel(){ $('pp').textContent = P.paused ? WORDS.play : WORDS.pause; }
 $('next').onclick = () => go(1); $('prev').onclick = () => go(-1);
 $('again').onclick = () => { P.i = 0; P.t = 0; P.paused = false; ppLabel(); };
 $('pp').onclick = () => { P.paused = !P.paused; ppLabel(); };
-let downAt = 0;
+// ours (v22 ci2): a press is judged by when the finger went down and came up (the events' own times), not by when
+// the page got round to them. On a slow computer a heavy story frame drawn between the two made a quick tap
+// read as a hold, and the tap did nothing (GitHub's Mac, Dec 15).
+let down = false, downAt = 0;
+const when = e => (e && e.timeStamp) || performance.now();
 ['tapL', 'tapR'].forEach(id => {
-  $(id).addEventListener('pointerdown', () => { downAt = Date.now(); setTimeout(() => { if (downAt) P.hold = true; }, 220); });
-  $(id).addEventListener('pointerup', () => { const quick = Date.now() - downAt < 220; downAt = 0; P.hold = false; if (quick) go(id === 'tapR' ? 1 : -1); });
-  $(id).addEventListener('pointerleave', () => { downAt = 0; P.hold = false; });
+  $(id).addEventListener('pointerdown', e => { down = true; downAt = when(e); setTimeout(() => { if (down) P.hold = true; }, 220); });
+  $(id).addEventListener('pointerup', e => { const quick = down && when(e) - downAt < 220; down = false; P.hold = false; if (quick) go(id === 'tapR' ? 1 : -1); });
+  $(id).addEventListener('pointerleave', () => { down = false; P.hold = false; });
 });
 document.addEventListener('keydown', e => { if (e.target && e.target.tagName === 'BUTTON' && e.key === ' ') return; if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === ' ') { e.preventDefault(); $('pp').click(); } });
 

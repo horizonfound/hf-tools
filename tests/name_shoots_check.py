@@ -129,6 +129,9 @@ def wait_job(s, q, limit=120):
     d = {}
     while time.time() < end:
         code, d = s.json("GET", "/name-shoots-data" + q)
+        if d.get("again"):          # its list could not be read for a moment: the page asks again, and so does this
+            time.sleep(0.2)
+            continue
         if (d.get("job") or {}).get("state") != "working":
             return d
         time.sleep(0.2)
@@ -534,6 +537,56 @@ def cut_off_and_stuck(work):
             s.stop()
 
 
+def read_while_saved(work):
+    """ours (v41 fix). On a PC a record can't be opened in the instant another program puts a newer one in its place.
+    GitHub's PC (job 150359383610) asked for the page's data while a join was saving shoots.json, and was told
+    "This backup has not been sorted into shoots yet": can't read it was taken for "not there", and the page stopped
+    asking. Played here by taking read permission away from shoots.json (a Mac never refuses a read mid-save)."""
+    print("A list of shoots that can't be read for a moment (a PC, while it is being saved)")
+    if os.name == "nt":
+        print("  SKIP  played by taking read permission away, which a PC does not honour (there it is the real race)")
+        return
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        print("  SKIP  run as the administrator, who can read anything")
+        return
+    import threading
+    import name_shoots as N_
+    w, b = world(work, "read-while-saved")
+    if not b:
+        return
+    st, name = b["records"], b["session"]
+    q = "?backup=" + quote(name)
+    sj = st / "shoots.json"
+    mode = sj.stat().st_mode
+    s = Server(w)
+    s.start()
+    try:
+        code, d = s.json("GET", "/name-shoots-data" + q)
+        check("first, the page's data has its three shoots", code == 200 and len(d.get("shoots") or []) == 3, d.get("words"))
+        os.chmod(sj, 0)
+        back = threading.Timer(0.25, lambda: os.chmod(sj, mode))
+        back.start()
+        try:
+            code, d = s.json("GET", "/name-shoots-data" + q)
+        finally:
+            back.join()
+            os.chmod(sj, mode)
+        check("unreadable for a quarter of a second: asked again, and the page gets its three shoots", code == 200 and len(d.get("shoots") or []) == 3, d)
+        os.chmod(sj, 0)
+        try:
+            code, d = s.json("GET", "/name-shoots-data" + q)
+        finally:
+            os.chmod(sj, mode)
+        check("still unreadable: never 'not sorted into shoots yet', but a moment's wait the page asks again after",
+              d.get("again") is True and d.get("words") == N_.OUR_WORDS.get("reading_again", "(no such line)") and "not been sorted" not in json.dumps(d), d)
+        check("the page's script asks again on that answer instead of stopping", "j.again" in s.http("GET", "/name-shoots.html" + q)[1].decode("utf-8"))
+        code, d = s.json("GET", "/name-shoots-data" + q)
+        check("readable again: the three shoots", code == 200 and len(d.get("shoots") or []) == 3, d.get("words"))
+    finally:
+        os.chmod(sj, mode)
+        s.stop()
+
+
 def the_report(work):
     print("The report's way in")
     w, b = world(work, "report", groups=(3, 3), shoots=("Beach", "Palms"))
@@ -564,6 +617,11 @@ def the_report(work):
     t.run("report_page.py", st, env=w["env"])
     page = (st / "report.html").read_text(encoding="utf-8")
     check("a backup with one shoot has no such button (there is nothing to put together)", code == 0 and "id='ns-open'" not in page)
+
+
+def N_WORDS():
+    import name_shoots
+    return name_shoots.OUR_WORDS
 
 
 def the_page(work, shot=None):
@@ -600,6 +658,27 @@ def the_page(work, shot=None):
             check("Save the names and Do it later side by side, the true note under them",
                   c.js("document.getElementById('save').textContent") == "Save the names" and c.js("document.getElementById('later').textContent") == "Do it later"
                   and c.js("document.querySelector('.note').textContent") == "Only the folders get these names. Your photos keep their own names.")
+            if os.name != "nt" and not (hasattr(os, "geteuid") and os.geteuid() == 0):
+                # ours (v41 fix): its list can't be read for a while (a PC, mid-save, played by taking read permission
+                # away): the page says one moment and keeps asking, never "not sorted", and draws the shoots once it can
+                sj = b["records"] / "shoots.json"
+                mode = sj.stat().st_mode
+                os.chmod(sj, 0)
+                try:
+                    c.reload()
+                    try:
+                        c.wait_for("document.getElementById('sub').textContent === %s" % json.dumps(N_WORDS().get("reading_again", "(no such line)")), 30)
+                    except chrome_drive.Timeout:
+                        pass                    # the check below says what the page said instead
+                    seen = c.js("document.getElementById('sub').textContent")
+                finally:
+                    os.chmod(sj, mode)
+                try:
+                    c.wait_for("document.querySelectorAll('.nshoot').length === 3", 15)
+                except chrome_drive.Timeout:
+                    pass
+                check("the page while its list can't be read: one moment, asked again, then the shoots; never 'not sorted'",
+                      "not been sorted" not in seen and c.js("document.querySelectorAll('.nshoot').length") == 3, seen)
             c.click("#name-s1")
             c.type_text("Aurora")
             check("the folder name updates as they type, in their pattern, with the photos' own date",
@@ -747,6 +826,7 @@ def main():
         the_instructions()
         the_routes(work)
         cut_off_and_stuck(work)
+        read_while_saved(work)
         just_finished(work)
         the_report(work)
         if chrome:

@@ -327,6 +327,116 @@ def _member_photos(d):
     return folder
 
 
+# ---------- ours (kit points): a post kit that POINTS at its photos and videos (kit_points.py) ----------
+#
+# Such a kit has no Photos or Footage folder: its own record says where each file is. The vault asks that record, by
+# the kit's own number for a photo and by a video's name in the kit. Only read: nothing is written into the kit.
+
+POINT_WORDS = {                     # ours, drafts: one photo or clip of a shoot that can't be used as it is right now
+    "gone": "This one isn't where it was. If it's on a drive, plug it in. If you moved it, open its post kit and press Find my photos.",
+    "changed": "This one was saved again since it went into its post kit. Open that post kit and press Use the new versions.",
+    "away_some": "{n} of these are on {drive}. Plug it in to use them.",
+    "away_some_noname": "{n} of these are on a drive that isn't plugged in. Plug it in to use them.",
+    "keep_member": "That one is in a post kit, {shoot}, which uses it where it is. Nothing was copied.",
+}
+_POINTING = {}                      # a post kit's folder -> (its record's time and size, does it point)
+_BY_N = {}                          # a post kit's folder -> (the points it was made from, {number: point})
+
+
+def points_at(d):
+    """Does the post kit in this folder point at its photos where they are? Kept until its record changes."""
+    import kit_points
+    d = Path(d)
+    try:
+        st = (d / ".kit" / "kit.json").stat()
+    except OSError:
+        return kit_points.is_pointing(d)
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _POINTING.get(str(d))
+    if hit is None or hit[0] != key:
+        if len(_POINTING) > 500:
+            _POINTING.clear()
+        hit = (key, kit_points.is_pointing(d))
+        _POINTING[str(d)] = hit
+    return hit[1]
+
+
+def member_point(vault_kit, row):
+    """For a row from a post kit that points: (that kit's folder, its record's own item for this photo, or None when
+    the record has none by that number and name right now). None for every other row."""
+    member = row.get("kit")
+    if not isinstance(member, str) or not member or "/" in member or "\\" in member or "\x00" in member or member.startswith("."):
+        return None
+    home = Path(vault_kit).parent / member
+    if _member_photos(home) is None or not points_at(home):
+        return None
+    import kit_points
+    pts = kit_points.load(home)
+    hit = _BY_N.get(str(home))
+    if hit is None or hit[0] is not pts:
+        if len(_BY_N) > 500:
+            _BY_N.clear()
+        hit = (pts, kit_points._by_number(home))
+        _BY_N[str(home)] = hit
+    pt = hit[1].get(row.get("src"))
+    if pt is not None and _nfc(pt["name"]).casefold() != _nfc(Path(str(row.get("file") or "")).name).casefold():
+        pt = None               # that number is another photo there now (a kit made under an old name): never shown as this one
+    return home, pt
+
+
+def _point_at(home, pt, ask=False):
+    """What a page is told about one pointed item of a post kit: None when it can be used as it is, else {"s": state,
+    "w": the plain line, "l": the small label}. Never a path. `ask`: a file only in iCloud is asked for."""
+    import kit_points
+    import vault_points as VP
+    if pt is None:
+        why = kit_points.why_unreadable(home)
+        return {"s": "unreadable" if why else "gone", "w": why or POINT_WORDS["gone"], "l": ""}
+    w = kit_points.where(home, pt)
+    if w["state"] == "here":
+        return None
+    if w["state"] == "away":
+        words = VP.WORDS["away"].format(drive=w["drive"]) if w["drive"] else VP.OUR_WORDS["away_noname"]
+    elif w["state"] == "cloud":
+        if ask:
+            kit_points._ask_cloud(home, [(pt, w.get("at"))])
+        words = (VP.OUR_WORDS["cloud_pc"] if this_computer.WINDOWS else VP.WORDS["cloud_offline"] if this_computer.online() is False
+                 else VP.OUR_WORDS["cloud_getting_plain"])
+    else:
+        words = POINT_WORDS[w["state"]]
+    return {"s": w["state"], "w": words, "l": VP.label(w), "d": w["drive"]}
+
+
+def member_at(vault_kit, row, ask=False):
+    """_point_at for a row of the vault's list. None too for a row that is not from a post kit that points."""
+    got = member_point(vault_kit, row)
+    return None if got is None else _point_at(got[0], got[1], ask)
+
+
+def video_point(home, name):
+    """The record's item for a video of a post kit that points, by its name in that kit ("Footage/" in front or not),
+    or None."""
+    import kit_points
+    want = _nfc(kit_points._strip_footage(str(name or "").replace("\\", "/"))).casefold()
+    return next((p for p in kit_points.load(home).values() if p["what"] == "video"
+                 and _nfc(p.get("vname") or p["name"]).casefold() == want), None)
+
+
+def for_page(at):
+    """_point_at's answer as a page is given it."""
+    return None if at is None else {k: at[k] for k in ("s", "w", "l")}
+
+
+def stuck_words(ats):
+    """One line for the items that can't be used right now (a list of _point_at's answers)."""
+    if not ats:
+        return ""
+    if len(ats) > 1 and all(a["s"] == "away" for a in ats) and len({a.get("d") for a in ats}) == 1:
+        d = ats[0].get("d")
+        return POINT_WORDS["away_some"].format(n=len(ats), drive=d) if d else POINT_WORDS["away_some_noname"].format(n=len(ats))
+    return ats[0]["w"]
+
+
 def row_file(vault_kit, row):
     """Where a row of the vault's list says its photo is (it may not be there right now), or None. A row from a
     post kit: that kit's photos folder as its own record names it today, and the row's file NAME. A row of the
@@ -348,6 +458,12 @@ def row_file(vault_kit, row):
         if "/" in member or "\\" in member or "\x00" in member or member.startswith("."):
             return None
         folder = _member_photos(vault_kit.parent / member)
+        if folder is not None and points_at(vault_kit.parent / member):
+            # ours (kit points): that kit points at its photos: the real file where it is, or None when it can't be
+            # used as it is right now (its drive away, in iCloud, changed, gone)
+            import kit_points
+            home, pt = member_point(vault_kit, row) or (None, None)
+            return kit_points.where(home, pt)["path"] if pt is not None else None
         return folder / name if folder is not None else None
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
@@ -368,6 +484,8 @@ def with_files(vault_kit, rows):
     for x in rows:
         p = row_file(vault_kit, x)
         if p is None and isinstance(x, dict) and x.get("kit") == OWN and isinstance(x.get("pt"), str) and x["pt"]:
+            p = Path(vault_kit) / ".kit" / UNUSABLE / (Path(str(x.get("file") or "")).name or "photo")
+        if p is None and isinstance(x, dict) and member_point(vault_kit, x) is not None:    # ours (kit points): the same rule
             p = Path(vault_kit) / ".kit" / UNUSABLE / (Path(str(x.get("file") or "")).name or "photo")
         out.append(dict(x, file=str(p)) if p is not None else x)
     return out
@@ -598,6 +716,12 @@ def _signature(vault_kit):
             kits[d.name] = [st.st_mtime_ns, st.st_size]
         except OSError:
             kits[d.name] = None
+        if kits[d.name] is not None and points_at(d):       # ours (kit points): and its record of where its photos are
+            try:
+                st = (d / ".kit" / "kit-points.json").stat()
+                kits[d.name] += [st.st_mtime_ns, st.st_size]
+            except OSError:
+                pass
     own = []
     for p in _own_photos(vault_kit):
         try:
@@ -673,6 +797,8 @@ def relist(vault_kit, quick=False):
         pointed = {}
         for pt in vault_points.photos(vault_kit):
             pointed.setdefault((_nfc(pt["name"]).casefold(), pt["size"]), set()).add(pt["id"])
+            if pt.get("head"):
+                pointed[(_nfc(pt["name"]).casefold(), pt["size"])].add("head:" + pt["head"])    # ours (kit points): for a record-to-record look
 
         def twin_of_pointed(f):
             if not pointed:
@@ -683,6 +809,15 @@ def relist(vault_kit, quick=False):
                 return bool(ids) and vault_points.new_id(f.name, size, vault_points.head_hash(f), 0) in ids
             except OSError:
                 return False
+
+        def twin_in_record(m, x):
+            """ours (kit points): the same question for a post kit that points: its record against the vault's, the
+            first megabyte both wrote down. No file is looked at, so a drive that is out changes no answer."""
+            pt = (member_point(vault_kit, {"kit": m["folder"], "src": x["n"], "file": x["file"]}) or (None, None))[1] if pointed else None
+            if pt is None:
+                return False
+            have = pointed.get((_nfc(pt["name"]).casefold(), pt["size"])) or ()
+            return bool(pt["id"] in have or (pt.get("head") and "head:" + pt["head"] in have))
         for m in mem:
             rows = _rows(m["path"] / ".kit" / "sheet.json")
             if not rows:
@@ -693,11 +828,13 @@ def relist(vault_kit, quick=False):
                     found.append((_key(m["folder"], x.get("src")), {k: v for k, v in x.items() if k != "n"}))
                 continue
             folder = _member_photos(m["path"])
+            by_record = folder is not None and points_at(m["path"])
             for x in sorted(rows, key=lambda x: x["n"]):
                 name = Path(x["file"]).name
                 if not name or name.startswith("."):
                     continue
-                if _key(m["folder"], x["n"]) not in numbers and folder is not None and twin_of_pointed(folder / name):
+                if _key(m["folder"], x["n"]) not in numbers and folder is not None and (
+                        twin_in_record(m, x) if by_record else twin_of_pointed(folder / name)):
                     continue
                 found.append((_key(m["folder"], x["n"]),
                               {"file": str(folder / name) if folder is not None else x["file"], "w": x.get("w") or 0,
@@ -1125,6 +1262,13 @@ def _shoot_index(vault_kit):
         folder = _member_photos(m["path"])
         if folder is None:
             continue
+        if points_at(m["path"]):                        # ours (kit points): its photos where its record says they are
+            import kit_points
+            for pt in kit_points.load(m["path"]).values():
+                f = kit_points.where(m["path"], pt)["path"] if pt["what"] == "photo" else None
+                if f is not None:
+                    idx.setdefault((_nfc(pt["name"]).casefold(), pt["size"]), []).append((m["folder"], f))
+            continue
         for x in _rows(m["path"] / ".kit" / "sheet.json"):
             name = Path(x["file"]).name
             f = folder / name
@@ -1388,6 +1532,11 @@ def clip_count(vault_kit):
     n = 0
     vault_kit = Path(vault_kit)
     for d in [vault_kit] + [m["path"] for m in members(vault_kit)]:
+        if d != vault_kit and points_at(d):             # ours (kit points): from its record, the same with its drive unplugged
+            import kit_points
+            n += sum(1 for p in kit_points.load(d).values() if p["what"] == "video" and "footage" in kit_points._roles(p)
+                     and str(p.get("vname") or p["name"]).lower().endswith((".mov", ".mp4", ".m4v")))
+            continue
         f = Path(d) / "Footage"
         try:
             if f.is_symlink() or not f.is_dir():
@@ -1516,6 +1665,10 @@ def catalog(kit, photos=True, clips=True, with_out=False):
                 where_ = vault_points.at(kit, pt)
                 if where_:
                     one["at"] = where_
+            elif is_v and not own:
+                at_ = for_page(member_at(kit, x))       # ours (kit points): a shoot that points at its photos: the same word when one can't be used
+                if at_:
+                    one["at"] = at_
             photo_list.append(one)
         seen[g["kit"]] = {"kit": g["kit"], "group": g["group"], "name": name, "date": g["date"], "photos": len(g["rows"]),
                           "clips": 0, "thumb": g["rows"][0]["n"] if g["rows"] else None}
@@ -1539,10 +1692,16 @@ def catalog(kit, photos=True, clips=True, with_out=False):
         if folder not in seen:
             seen[folder] = {"kit": folder, "group": group, "name": name, "date": day, "photos": 0, "clips": 0, "thumb": None}
         seen[folder]["clips"] = len(kept)
+        pointing = is_v and group == "kit" and points_at(path)      # ours (kit points): a clip says so when its video can't be used right now
+        ats = {}
         for c in got if with_out else kept:
+            if pointing and c["video"] not in ats:
+                ats[c["video"]] = for_page(_point_at(path, video_point(path, c["video"])))
             one = dict(c, kit=folder, text=" ".join(t for t in (c["label"] if c["named"] else "", name) if t))
             if clip_out_key(folder, c["id"]) in gone:
                 one["out"] = True
+            if ats.get(c["video"]):
+                one["at"] = ats[c["video"]]
             clips.append(one)
     order = [g["kit"] for g in groups] + [h[0] for h in homes]
     for folder in order:
@@ -1586,6 +1745,9 @@ def _say_find(v, query, photos, clips):
                 by.setdefault(p["kit"], []).append(p["n"])
             for folder, ns in by.items():
                 say(f"  {res['shoots'].get(folder) or folder or added}: {_numbers(ns)}")
+            held = [p for p in res["photos"] if p.get("at")]
+            if held:
+                say(f"  Can't be used right now ({_numbers([p['n'] for p in held])}): {held[0]['at']['w']}")
             if not res["photos"]:
                 say("  None. Photos are found by what this computer saw in them, by the Assistant's descriptions "
                     "(photo_words.py status shows which shoots have none), and by the shoot's name.")
@@ -1596,7 +1758,7 @@ def _say_find(v, query, photos, clips):
             say(f"Clips matching \"{' '.join(res['clip_words'])}\": {len(res['clips']):,}.")
             for c in res["clips"]:
                 say(f"  {c['id']} | {res['shoots'].get(c['kit']) or c['kit'] or added} | {c['label']} | {c['video']} "
-                    f"{c['start']:g} to {c['end']:g} s")
+                    f"{c['start']:g} to {c['end']:g} s" + (f" | can't be used right now: {c['at']['w']}" if c.get("at") else ""))
     return 0
 
 
@@ -1655,7 +1817,8 @@ def _say_clips(v, reel_words):
     say("shoot's folder:id | shoot | what it is | length")
     for c in named:
         say(f"  {c['kit']}:{c['id']} | {names.get(c['kit']) or 'Added to my vault'} | {c['label']} | {_mmss(c['end'] - c['start'])}"
-            + ("   (in this reel already)" if (c["kit"], c["id"]) in have else ""))
+            + ("   (in this reel already)" if (c["kit"], c["id"]) in have else "")
+            + (f"   (can't be used right now: {c['at']['w']})" if c.get("at") else ""))
     if unnamed:
         say(f"Not named yet ({len(unnamed)}): these can only be told apart by their shoot. Offer to name them first.")
         by = {}
@@ -1891,10 +2054,32 @@ def use(vault_kit, numbers=(), ids=()):
     Big Kahuna. Plug it in to use it."). Photos that are not pointed at are skipped. Never raises for a busy
     record: that is a stuck answer too."""
     import vault_points
+    numbers = list(numbers)
+    held = members_held(vault_kit, numbers)             # ours (kit points): before a byte is copied
+    if held:
+        return {"ok": False, "copied": [], "shared": [], "stuck": held, "words": stuck_words([x["at"] for x in held])}
     try:
         return vault_points.use(vault_kit, numbers, ids)
     except Trouble as t:
         return {"ok": False, "copied": [], "stuck": [{"id": "", "n": None, "what": "", "state": "trouble", "words": str(t)}], "words": str(t)}
+
+
+def members_held(vault_kit, numbers):
+    """ours (kit points): the photos among these vault numbers that are in a post kit that points at its photos and
+    can't be used as they are right now: [{"id", "n", "what", "state", "words", "at"}]. Which drives are plugged in is
+    asked afresh. Nothing is copied: such a photo is used where it is."""
+    want = {n for n in numbers if type(n) is int}
+    if not want:
+        return []
+    import kit_points
+    kit_points.forget_drives()
+    out = []
+    for x in _rows(Path(vault_kit) / ".kit" / "sheet.json"):
+        if x["n"] in want:
+            at = member_at(vault_kit, x, ask=True)
+            if at:
+                out.append({"id": "", "n": x["n"], "what": "photo", "state": at["s"], "words": at["w"], "at": at})
+    return out
 
 
 def keep(vault_kit, number=None, pid=None):

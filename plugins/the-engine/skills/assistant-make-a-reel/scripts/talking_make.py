@@ -64,6 +64,7 @@ sys.path.insert(0, str(HERE.parent.parent / "studio-manager" / "scripts"))
 import this_computer   # noqa: E402
 import arrange         # noqa: E402
 import kit as kitmod   # noqa: E402
+import kit_points      # noqa: E402  (ours: a post kit that points at its photos and videos where they are)
 import reel_page       # noqa: E402
 import talking_rec     # noqa: E402
 import capcut          # noqa: E402
@@ -85,6 +86,8 @@ DRY_PLAN = ("Plan: {pieces} pieces of talking, {secs:.1f} seconds, {photos} phot
 DRY_DONE = "Dry run: nothing made in CapCut."
 # Ours (her v34, section 6): said after the made line when a circle had to be written as the small square-cornered
 # copy (CapCut's own Circle mask was not found on this computer, or capcut.CIRCLE_AS is "square"). A draft.
+BOX_PLAIN = ("One thing: your corner box came into CapCut as a small copy of your whole video, not framed on you. "
+             "In CapCut, click that small clip, then Mask, and pick Rectangle or Circle to frame it.")
 CIRCLE_SQUARE = ("One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click "
                  "that small clip of you, then Mask, then Circle.")
 
@@ -143,6 +146,14 @@ def _sheet_damaged(kit):
     return not (isinstance(d, dict) and isinstance(d.get("photos"), list))
 
 
+def _pointed(kit, name):
+    """Where a pointing kit's video is right now (ours, kit points). Stop("points"), nothing written, when it can't be reached."""
+    got = kit_points.file_of(Path(kit), vname=name)
+    if got["path"] is None:
+        raise Stop("points")
+    return Path(got["path"])
+
+
 def plan_for(kit, rec=None):
     """The plan capcut.build_talking makes a project from, with real paths. Raises Stop(code) with nothing made."""
     kit = Path(kit)
@@ -153,11 +164,12 @@ def plan_for(kit, rec=None):
     hit = talking_rec._plain_videos(kit, talking_rec.TALKING).get(talking_rec._nfc(rec["video"]).casefold())
     if hit is None:                                    # it went between the check and now
         raise Stop("gone")
-    src = hit[1]
+    points = talking_rec.pointing(kit)                 # ours (kit points): every file where it is, and only while it can be reached
+    src = _pointed(kit, rec["video"]) if points else hit[1]
     try:
         vw, vh, length = _shown_size(src)
     except (OSError, video.NotAVideo):
-        raise Stop("gone")
+        raise Stop("points" if points and talking_rec.points_line(kit, rec["video"]) else "gone")
     pcs = talking.pieces(rec)
     if not pcs:
         raise Stop("all_cut")
@@ -177,14 +189,19 @@ def plan_for(kit, rec=None):
     for x, span in stretches(rec, pcs):
         one = {"at": span["at"], "dur": span["dur"], "spot": x["spot"], "pos": x["pos"], "me": x["me"]}
         if x.get("v"):                                 # a video from this shoot's Footage folder
-            footage = reel_page.list_videos(kit) if footage is None else footage
-            v = reel_page.video_by_name(kit, x["v"], footage)
+            if points:
+                footage = talking_rec.pointed_videos(kit, reel_page.FOOTAGE) if footage is None else footage
+                v = next((f for f in footage if f["name"] == x["v"]), None)
+                _pointed(kit, x["v"])                  # (stops, the drive named, when it can't be reached)
+            else:
+                footage = reel_page.list_videos(kit) if footage is None else footage
+                v = reel_page.video_by_name(kit, x["v"], footage)
             if v is None or (v.get("facts") or {}).get("refused"):
                 raise Stop("video_gone")
             try:
                 w, h, vlen = _shown_size(v["path"], v.get("facts"))
             except (OSError, video.NotAVideo):
-                raise Stop("video_gone")
+                raise Stop("points" if points and talking_rec.points_line(kit, x["v"]) else "video_gone")
             one["video"] = {"path": str(v["path"]), "w": w, "h": h, "length": vlen, "from": float(x.get("from") or 0)}
             files.append(str(v["path"]))
         else:
@@ -192,6 +209,8 @@ def plan_for(kit, rec=None):
             for n in x["ns"]:
                 row = rows.get(n)
                 p = arrange.photo_path(kit, kit_rec, row) if row else None
+                if p is None and points and row:
+                    raise Stop("points")               # ours (kit points): never "gone" for a drive that is out
                 if p is None:
                     # a numbered list that can't be read is not a photo that has gone: never say theirs is missing
                     raise Stop("trouble" if _sheet_damaged(kit) else "photo_gone")
@@ -213,12 +232,22 @@ def plan_for(kit, rec=None):
             "pieces": [{k: p[k] for k in ("from", "to", "speed", "zoom", "sentence", "at", "dur")} for p in pcs],
             "zooms": talking.zooms(rec), "shots": shots, "captions": caps,
             "cap_pos": cp, "cap_size": float(talking._num(rec.get("cap_size")) or 1)}
+    if points:                                         # ours (kit points): what the reel is made from, for the line that names the drive
+        used = stretches(rec, pcs)
+        plan["used"] = {"numbers": sorted({n for x, _s in used if not x.get("v") for n in x["ns"]}),
+                        "vnames": [rec["video"]] + sorted({x["v"] for x, _s in used if x.get("v")})}
     if any(x["spot"] == "circle" for x in shots):
         # them in a circle (her v34): which square of the video it shows, from where their face is (looked for once
         # per video; the same answer the page's preview draws). A reel with no circle carries neither key.
         talking_rec.look_for_face(kit, rec.get("video"))
         plan["circle"] = talking_rec.circle_for(kit, rec)
         plan["circle_mask"] = None                     # cmd_make fills it in: CapCut's own Circle, by the store it writes to
+    if any(x["spot"] in ("pip", "circle") for x in shots):     # an older circle is the corner box too (its Circle shape)
+        # v41 (Nicole, Dec 13): the corner box framed on them, as the page's preview draws it (talking.box_region)
+        talking_rec.look_for_face(kit, rec.get("video"))
+        plan["box"] = talking_rec.box_for(kit, rec)
+        plan["me_look"] = talking_rec.box_look()          # theirs, the same for every talking reel
+        plan["box_mask"] = None                        # cmd_make fills it in: CapCut's own Rectangle or Circle
     return plan
 
 
@@ -274,8 +303,13 @@ def made_line(project):
 def _trouble(a, kit, what, e, code="trouble"):
     """Anything unforeseen: the real words go to the log, the photographer gets a plain line, exit 2, no traceback."""
     talking_rec.log(f"{kit.name}: the talking reel's {what} ({e.__class__.__name__}: {str(e)[:300]})")
+    try:
+        if talking_rec.pointing(kit) and talking_rec.make_problem(kit) == "points":
+            code = "points"                            # ours (kit points): a drive pulled part way is why, and is named
+    except Exception:  # noqa: BLE001
+        pass
     write_status(a, stop=code)
-    say("STOP: " + talking_rec.make_line(code))
+    say("STOP: " + talking_rec.make_words(kit, code))
     return 2
 
 
@@ -285,7 +319,7 @@ def cmd_make(a):
         plan = plan_for(kit)
     except Stop as e:
         write_status(a, stop=e.code)
-        say("STOP: " + talking_rec.make_line(e.code))
+        say("STOP: " + talking_rec.make_words(kit, e.code))
         return 2
     except Exception as e:  # noqa: BLE001  (a record of the shoot's that can't be read, a drive gone: plain words, never a Python error)
         return _trouble(a, kit, "plan could not be made", e)
@@ -309,6 +343,8 @@ def cmd_make(a):
         store = Path(a.store).expanduser() if a.store else capcut.default_store()
         if "circle" in plan:
             plan["circle_mask"] = capcut.circle_mask_resource(store)
+        if "box" in plan:                              # v41: the corner box's shape, as CapCut's own mask
+            plan["box_mask"] = capcut.mask_resource(store, "Circle" if plan["me_look"]["shape"] == "circ" else "Rectangle")
         # capcut.write stops by itself (exit 2, a STOP line) when CapCut's projects folder is not there or a file
         # went in the last moment: nothing is written then, and its words never name one of their files' places.
         try:
@@ -319,6 +355,12 @@ def cmd_make(a):
         circle = getattr(capcut.build_talking, "circle", None)
         if circle == "square":                         # the circle could not be written as a circle: say so, honestly
             line += " " + CIRCLE_SQUARE
+        if getattr(capcut.build_talking, "box", None) == "plain":     # v41: the box came in as the whole small copy
+            line += " " + BOX_PLAIN
+        if talking_rec.pointing(kit):                  # ours (kit points): the project uses the files where they are
+            used = list(plan["used"]["vnames"])
+            more = kit_points.capcut_words(kit, numbers=plan["used"]["numbers"], vnames=used)
+            line += " " + more if more else ""
         no_frame = int(getattr(capcut.build_talking, "no_frame", 0) or 0)
         if no_frame:                                   # 30 photos on half a second: the rest have no frame to be on
             talking_rec.log(f"{kit.name}: \"{dest.name}\": {no_frame} photo(s) had no frame to be on (more photos than frames on their words)")

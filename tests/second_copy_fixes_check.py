@@ -17,6 +17,7 @@ a pretend card in a temp folder, the report's server on a scratch port with STUD
 
     python3 tests/second_copy_fixes_check.py [ring chain copy sidecars busy line server problem]
 """
+import errno
 import json
 import os
 import shutil
@@ -95,6 +96,13 @@ def restore(b, tag):
             time.sleep(0.5)
         except FileNotFoundError:
             break                       # an earlier try took the last of it
+        except OSError as e:
+            # ours (v22 ci5): a job still finishing put a new file in a folder while it was being cleared ("The
+            # directory is not empty", WinError 145 on a PC, ENOTEMPTY on a Mac). The callers wait for their own
+            # jobs first (the_server); this is the last guard, and only for that one error.
+            if getattr(e, "winerror", None) != 145 and e.errno not in (errno.ENOTEMPTY, errno.EEXIST) or time.time() > end:
+                raise
+            time.sleep(0.5)
     shutil.copytree(b["base"].with_name(f"world.{tag}"), b["base"], symlinks=True)
 
 
@@ -397,6 +405,11 @@ def the_server(b, to):
     finally:
         srv.kill()
         srv.communicate()
+    # ours (v22 ci5): the catch-up the server started by itself runs detached and, after the record says the copy is
+    # in line, still rewrites the report's page (first_look.py and report_page.py, seconds on a slow PC) and the
+    # mirror's own record, all under the one second-copy lock. Wait for it to let go, so the next part never clears
+    # the records folder while that job is still writing into it.
+    check("the catch-up the server started by itself has finished before the next part", sc.follow_job_done(b))
 
 
 # ---------------------------------------------------------------- 7. something in the way, then gone

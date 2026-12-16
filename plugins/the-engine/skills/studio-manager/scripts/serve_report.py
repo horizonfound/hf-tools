@@ -672,14 +672,22 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length"))) or b"{}")
             i, name, always = d["drive"], d["name"], d.get("always", False)
-            assert type(i) is int and isinstance(name, str) and isinstance(always, bool)
+            names = d.get("path", [])        # v41: a folder on that drive, as folder names from its top
+            assert type(i) is int and isinstance(name, str) and isinstance(always, bool) and isinstance(names, list)
         except (ValueError, KeyError, AssertionError, TypeError):
             return self.answer({"ok": False, "words": arrange.NOT_UNDERSTOOD}, HTTPStatus.BAD_REQUEST)
         try:
             rows = second_copy.offered_drives(self.studio)
             if not (0 <= i < len(rows)) or rows[i]["name"] != name:
                 return self.answer({"ok": False, "words": W["sc_changed"]}, HTTPStatus.CONFLICT)
-            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", rows[i]["path"]]
+            to = rows[i]["path"]
+            if names:
+                import backup_popup
+                try:
+                    to = str(backup_popup._limited(lambda: backup_popup.walk(rows[i]["path"], names), backup_popup.LIST_SECONDS + 2))
+                except backup_popup.Refused as r:
+                    return self.answer({"ok": False, "words": r.words}, HTTPStatus.CONFLICT)
+            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", to]
             r = subprocess.run(cmd + ["--check", "--json"], capture_output=True, encoding="utf-8", errors="replace",
                                timeout=120, **quiet())
             said = json.loads((r.stdout or "").strip().splitlines()[-1])
@@ -691,11 +699,40 @@ class Handler(SimpleHTTPRequestHandler):
                                                    stdin=subprocess.DEVNULL,
                                                    stdout=fh, stderr=subprocess.STDOUT)
             threading.Thread(target=job.wait, daemon=True).start()   # so a finished job leaves nothing behind
-            sys.stderr.write(f"second copy asked: {name!r} always={always}\n")
+            sys.stderr.write(f"second copy asked: {name!r} ({len(names)} folder(s) down) always={always}\n")
             return self.answer({"ok": True, "words": W["sc_starting"].format(drive=name)})
         except Exception as ex:  # noqa: BLE001
             sys.stderr.write(f"second-copy: {ex.__class__.__name__}: {ex}\n")
             return self.answer({"ok": False, "words": W["sc_cant"]})
+
+    def second_folders(self, path):
+        """v41 (Nicole, Dec 14: pick the folder on the second drive). POST second-folders {"drive", "name", "path"}:
+        the folders in there; POST second-folder-new {..., "new"}: + New folder. The drive is checked again by its
+        place in the list AND its name (as second-copy does); the folders are the backup box's own browser rules
+        (backup_popup.walk: exact names, never a link, never off the drive). Never a path to the page."""
+        import arrange
+        import backup_popup
+        import second_copy
+        try:
+            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length"))) or b"{}")
+            i, name, names = d["drive"], d["name"], d.get("path", [])
+            assert type(i) is int and isinstance(name, str) and isinstance(names, list)
+            assert set(d) <= {"drive", "name", "path", "new"} and (("new" in d) == (path == "/second-folder-new"))
+        except (ValueError, KeyError, AssertionError, TypeError):
+            return self.answer({"ok": False, "words": arrange.NOT_UNDERSTOOD}, HTTPStatus.BAD_REQUEST)
+        try:
+            rows = second_copy.offered_drives(self.studio)
+            if not (0 <= i < len(rows)) or rows[i]["name"] != name:
+                import report_page
+                return self.answer({"ok": False, "words": report_page.OUR_WORDS["sc_changed"]}, HTTPStatus.CONFLICT)
+            if path == "/second-folders":
+                return self.answer(backup_popup.folders_in(rows[i]["path"], names))
+            return self.answer(backup_popup.new_folder_in(rows[i]["path"], names, d["new"]))
+        except backup_popup.Refused as r:
+            return self.answer({"ok": False, "words": r.words}, r.code)
+        except Exception as ex:  # noqa: BLE001
+            sys.stderr.write(f"{path}: {ex.__class__.__name__}: {ex}\n")
+            return self.answer({"ok": False, "words": backup_popup.W("didnt_work")})
 
     def naming_line(self):
         """How "Rename this backup's shoots to match" stands, for the line beside its button: {"line", "busy"}
@@ -948,6 +985,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.answer({"ok": False, "words": refused[1]}, refused[0])
         if path == "/second-copy":
             return self.second_copy(path)
+        if path in ("/second-folders", "/second-folder-new"):
+            return self.second_folders(path)
         if path in ("/link-card", "/naming", "/next-drive"):
             try:
                 d = json.loads(self.rfile.read(int(self.headers.get("Content-Length"))) or b"{}")

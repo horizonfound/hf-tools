@@ -591,7 +591,29 @@ def videos(vault_kit):
 
 # ---------- pointing ----------
 
-def _refuse_place(vault_kit, p, member_dirs, content, home):
+def _pointed_places(vault_kit):
+    """ours (kit points): the files the post kits that point already have in the vault, by place: {folded path: the real
+    spelling}. A photo, or a video of a kit's footage (the vault lists those; a talking video it does not). Each place
+    is where the file would be right now (a drive back under another letter is followed); nothing is opened."""
+    V = _vault()
+    out = {}
+    for m in V.members(vault_kit):
+        if not V.points_at(m["path"]):
+            continue
+        import kit_points
+        for pt in kit_points.load(m["path"]).values():
+            if pt["what"] == "video" and "footage" not in kit_points._roles(pt):
+                continue
+            try:
+                now, _away = place_now(pt)
+            except (OSError, ValueError, TypeError, KeyError):
+                now = None
+            for q in {pt["place"], str(now) if now is not None else pt["place"]}:
+                out[_fold(os.path.normcase(os.path.abspath(q)))] = q
+    return out
+
+
+def _refuse_place(vault_kit, p, member_dirs, content, home, pointed=()):
     """Why a file is not pointed at: "own" (the vault's own folder), "shoot" (a post kit's own: already in, from
     its shoot), "inside" (anything else of the Assistant's), or None."""
     V = _vault()
@@ -600,6 +622,8 @@ def _refuse_place(vault_kit, p, member_dirs, content, home):
     for d in member_dirs:
         if V._inside(p, d):
             return "shoot"
+    if pointed and _fold(os.path.normcase(os.path.abspath(str(p)))) in pointed:
+        return "shoot"                              # ours (kit points): a post kit points at this very file: in, from its shoot
     if content is not None and V._inside(p, content):
         return "inside"
     if home is not None and V._inside(p, home) and not V._inside(p, Path(home) / posts.DROP_NAME):
@@ -644,6 +668,7 @@ def point(paths, vault_kit=None, progress=None, left=None):
         ph = V._member_photos(m["path"])
         if ph is not None:
             member_dirs.append(ph)
+    pointed = _pointed_places(vault_kit)
     with _Held(vault_kit):
         pts = _for_write(vault_kit)
         by_place = {}
@@ -669,7 +694,7 @@ def point(paths, vault_kit=None, progress=None, left=None):
                 st = p.stat()
                 if not cloud and not p.is_file():
                     raise OSError("not a file")
-                why = _refuse_place(vault_kit, p, member_dirs, content, home)
+                why = _refuse_place(vault_kit, p, member_dirs, content, home, pointed)
                 if why in ("own", "shoot"):
                     res["there"] += 1               # the vault's own, or a shoot's own photo: in the vault already
                     continue
@@ -978,7 +1003,12 @@ def keep(vault_kit, number=None, pid=None):
         pid = number_ids(vault_kit).get(number)
     pt = load(vault_kit).get(pid) if pid else None
     if pt is None:
-        on_list = number is not None and any(x["n"] == number for x in V._rows(Path(vault_kit) / ".kit" / "sheet.json"))
+        row = next((x for x in V._rows(Path(vault_kit) / ".kit" / "sheet.json") if x["n"] == number), None) if number is not None else None
+        on_list = row is not None
+        got = V.member_point(vault_kit, row) if on_list else None
+        if got is not None:                     # ours (kit points): from a post kit that points: never called a file of the library's own
+            import kit_points
+            return {"ok": False, "kept": False, "words": V.POINT_WORDS["keep_member"].format(shoot=kit_points.shoot_name(got[0]))}
         return {"ok": False, "kept": False, "words": OUR_WORDS["not_pointed" if on_list else "no_item"]}
     if copy_of(vault_kit, pt) is not None:
         return {"ok": True, "kept": True, "words": OUR_WORDS["kept_already"]}
@@ -1075,7 +1105,11 @@ def ask_from_page(vault_kit, body):
         return 400, None
     pt = load(vault_kit).get(number_ids(vault_kit).get(body["n"]) or "")
     if pt is None:
-        return 200, {"ok": True, "words": ""}
+        V = _vault()                            # ours (kit points): a photo of a post kit that points can be away too
+        row = next((x for x in V._rows(Path(vault_kit) / ".kit" / "sheet.json") if x["n"] == body["n"]), None)
+        forget_drives()
+        got = V.member_at(vault_kit, row, ask=True) if row is not None else None
+        return 200, {"ok": False, "state": got["s"], "words": got["w"]} if got else {"ok": True, "words": ""}
     forget_drives()                             # a press: asked afresh
     w = where(vault_kit, pt)
     if w["state"] in USABLE:

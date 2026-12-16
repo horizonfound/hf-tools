@@ -46,7 +46,14 @@ LOOK = r"""
 .nkb-picked.on{display:block}
 .nkb-top{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--nkb-ink2);margin-bottom:6px}
 .nkb-top button,.nkb-switch button,.nkb-note button{background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:13px;color:var(--nkb-ink)}
-.nkb-thumbs{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:220px;overflow:auto}
+.nkb-thumbs{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:220px;overflow:auto;padding-right:4px}
+/* v41: a scroll bar that is always there when there are more photos than fit (a Mac hides its own until you scroll) */
+.nkb-thumbs::-webkit-scrollbar{width:9px}
+.nkb-thumbs::-webkit-scrollbar-track{background:rgba(0,0,0,.06);border-radius:9px}
+.nkb-thumbs::-webkit-scrollbar-thumb{background:rgba(0,0,0,.35);border-radius:9px}
+.nkb-th.nkb-new{outline:3px solid var(--nkb-accent,#F07F5A);outline-offset:-3px}
+.nkb-more{margin:6px 0 0;font-size:12.5px;color:var(--nkb-ink2);text-align:center}
+.nkb-more[hidden]{display:none}
 @media(max-width:560px){.nkb-thumbs{grid-template-columns:repeat(4,1fr)}}
 .nkb-th{position:relative;aspect-ratio:1;background:var(--nkb-ph) center/cover no-repeat;cursor:pointer;border:0;padding:0;overflow:hidden}
 .nkb-th.v{background-color:#3a3836;color:#fff}
@@ -160,7 +167,7 @@ MARKUP = r"""
       <button class="nkb-there" type="button" id="nkbThere" hidden></button>
       <div class="nkb-picked" id="nkbPicked">
         <div class="nkb-top"><span id="nkbN"></span><span><button type="button" id="nkbAll"></button> &middot; <button type="button" id="nkbMore"></button></span></div>
-        <div class="nkb-thumbs" id="nkbThumbs"></div>
+        <div class="nkb-thumbs" id="nkbThumbs"></div><p class="nkb-more" id="nkbScrollMore" hidden></p>
       </div>
     </div>
     <div class="nkb-row last" id="nkbNameRow">
@@ -219,6 +226,9 @@ function build(){
   if (pop) return;
   const st = document.createElement('style'); st.id = 'nkbLook'; st.textContent = LOOK; document.head.appendChild(st);
   pop = document.createElement('div'); pop.className = 'nkb-pop'; pop.id = 'nkbPop'; pop.innerHTML = MARKUP; document.body.appendChild(pop);
+  // ours (v22 ci): a new window size puts the box back in the middle
+  // ours (v22 ci3): no watcher moves the box after the fact any more; pin() lets the layout keep it in sight (below)
+  window.addEventListener('resize', () => { if (pop.classList.contains('on')) pin(); });
   $('nkbX').textContent = '×'; $('nkbX').setAttribute('aria-label', W.close);
   $('nkbLab').textContent = W.lab; $('nkbDropB').textContent = W.drop;
   $('nkbPickFiles').textContent = W.choose_photos; $('nkbPickFolder').textContent = W.choose_folder;
@@ -292,12 +302,27 @@ function close(){
   if (S) { S.open = false; S.items.forEach(i => { if (i.url) { try { URL.revokeObjectURL(i.url); } catch (e) {} i.url = null; } });
     if (S.opts && typeof S.opts.onClose === 'function') { try { S.opts.onClose(); } catch (e) {} } }
 }
+// ours (v22 ci): the box keeps its top where it first appeared. It used to sit in the middle of the window, so when
+// its own answer came in (the title, the line under it) or photos were chosen it grew both ways and its x jumped
+// up under a press already on its way: a close the photographer aimed went to the box instead.
+function pin(){
+  const box = pop.querySelector('.nkb-box');
+  pop.style.gridTemplateRows = ''; box.style.gridRow = ''; box.style.marginTop = ''; pop.style.alignItems = '';
+  const top = box.getBoundingClientRect().top, pad = parseFloat(getComputedStyle(pop).paddingTop) || 0;
+  // ours (v22 ci3): the room above the box is a grid row that gives way by itself. A ResizeObserver used to move the
+  // box up after it had grown, but that runs only when the screen is next drawn: on a slow computer the box sat past
+  // the bottom of the window in between (Make my post kit out of reach), and a press already on its way met a box
+  // that then jumped. Now the layout itself keeps it in sight: the top stays put while the box fits, and only as
+  // much of the room above goes as the box needs.
+  pop.style.gridTemplateRows = 'minmax(0,' + Math.max(0, top - pad) + 'px) max-content';
+  box.style.gridRow = '2'; pop.style.alignItems = 'start';
+}
 function setMode(m){
   S.mode = m; const single = m === 'single', kit = m === 'kit';
   const f = S.facts || {};
   const lib = single || (m === 'add' && !!f.library);       // v36 section 13: only single posts draw from Your library
   $('nkbT').innerHTML = single ? W.single_title_new : kit ? W.kit_title : (f.title || W.kit_title);   // markup of ours (an <em>); a kit's name comes escaped
-  $('nkbLede').textContent = single ? '' : kit ? W.kit_lede : (f.lede || ''); $('nkbLede').hidden = single;
+  $('nkbLede').textContent = single ? '' : (kit ? W.kit_lede : (f.lede || '')) + (f.points ? ' ' + W.kp_keep : ''); $('nkbLede').hidden = single;
   $('nkbNameRow').hidden = !kit; $('nkbMakeRow').hidden = !single;
   // round 5: "Not sure what to post?" opens Ideas for a single post; "Or make your own" above the steps
   $('nkbIdeas').hidden = !single; $('nkbOr').hidden = !single;
@@ -393,7 +418,8 @@ function draw(){
   const on = ticked().length;
   $('nkbPicked').classList.toggle('on', S.items.length > 0);
   $('nkbN').textContent = fill(W.selected, {on, of: S.items.length});
-  const th = $('nkbThumbs'), top = th.scrollTop; th.textContent = ''; S.items.forEach(it => th.append(tile(it))); th.scrollTop = top;
+  const th = $('nkbThumbs'), top = th.scrollTop; th.textContent = ''; S.items.forEach(it => { const t = tile(it); if (it.fresh) t.classList.add('nkb-new'); th.append(t); }); th.scrollTop = top;
+  const sm = $('nkbScrollMore'); if (sm) { sm.hidden = th.scrollHeight <= th.clientHeight + 2; sm.textContent = fill(W.scroll_more, {of: S.items.length}); }
   $('nkbAll').textContent = S.items.length && on === S.items.length ? W.select_none : W.select_all;
   const nm = $('nkbNm');
   if (S.items.length) { nm.disabled = false; nm.placeholder = '';
@@ -418,7 +444,23 @@ async function choose(what){
   $('nkbNote').textContent = what === 'folder' ? W.picking_folder : (S.facts && S.facts.pc ? W.picking_photos_pc : W.picking_photos); ready();
   const d = await post('/box-choose', {tray: S.tray, what});
   S.picking = false; ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = false; });
-  if (d && d.ok) { if (what === 'folder' && d.suggest) S.suggest = d.suggest; merge(d); $('nkbNote').textContent = d.note || ''; draw(); return; }
+  if (d && d.ok) { if (what === 'folder' && d.suggest) S.suggest = d.suggest;
+    // v41: what came in is said, outlined for a moment, and scrolled to (new ones are at the end of the strip)
+    const had = new Set(S.items.map(i => i.id).filter(Boolean)); merge(d);
+    const fresh = S.items.filter(i => i.id && !had.has(i.id)); S.items.forEach(i => { i.fresh = fresh.includes(i); });
+    // ours (v41 fix): "Those were already in." only when the server says some were (d.already); a choice that brought nothing
+    // because it was left out says only why (d.note), never that it was in
+    const n = fresh.length, said = n === 0 ? (d.already === 0 ? '' : W.added_none) : n === 1 ? W.added_one : W.added_n;
+    $('nkbNote').textContent = [had.size && said ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
+    draw();
+    // ours (v22 ci3): straight to the end, not a smooth glide. A glide needs the screen drawn again and again; on a slow
+    // computer it stalled part way down, with the new photos still out of sight.
+    if (n && had.size) { const th = $('nkbThumbs'); th.scrollTop = th.scrollHeight; }
+    // ours (v22 ci): one outline timer at a time. A second choice answered within 2.5 s of the first had its own new
+    // photos un-outlined at once by the first choice's timer; a new choice starts the moment again.
+    clearTimeout(S.freshTimer);
+    S.freshTimer = setTimeout(() => { S.items.forEach(i => { i.fresh = false; }); document.querySelectorAll('#nkbThumbs .nkb-new').forEach(t => t.classList.remove('nkb-new')); }, 2500);
+    return; }
   $('nkbNote').textContent = (d && d.cancelled) ? '' : ((d && d.words) || W.didnt); ready();     // a closed window changes nothing
 }
 // ---- Choose from your library (v36 section 13, second round). Nicole: "it should open the library in the carousel
@@ -611,7 +653,9 @@ function btsDraw(){
 }
 function btsYes(){ const ia = S.ia; if (ia && ia.done && ia.kit) { btsOpen(); return; } S.bts.stage = 'wait'; btsDraw(); }
 function btsOpen(){
-  const ia = S.ia, go = (ia.stage === 'ready' && ia.big) || ia.go;
+  // v41 (Nicole, Dec 14): with the ideas not asked for yet, the post kit opens with its ideas question (#ideas)
+  const ia = S.ia, asked = ia.stage === 'copied' || ia.stage === 'look';
+  const go = (ia.stage === 'ready' && ia.big) || (ia.go && !asked ? ia.go.split('#')[0] + '#ideas' : ia.go);
   window.open_new_kit_box({mode: 'add', kit: ia.kit, onDone: () => { if (go) leaveTo(go); return false; }});
 }
 function follow(words){
@@ -625,7 +669,8 @@ function follow(words){
   const first = ticked().find(i => i.kind === 'photo');
   $('nkbMkIm').style.backgroundImage = first && first.id ? 'url("/box-thumb?tray=' + S.tray + '&id=' + first.id + '")' : '';
   $('nkbMkName').textContent = S.mode === 'kit' ? $('nkbNm').value.trim() : S.mode === 'single' ? W['what_' + S.kind].replace(/^./, c => c.toUpperCase()) : ((S.facts && S.facts.go) || '');
-  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) $('nkbMkNote').textContent = W.bringing;
+  $('nkbMkSay').textContent = words || W.starting; $('nkbMkBar').style.width = '0%'; if (!S.ia) { const ks = ticked(), v = ks.some(i => i.kind === 'video'), p = ks.some(i => i.kind !== 'video');      // v41: says what is coming in
+    $('nkbMkNote').textContent = (S.facts && S.facts.points) ? W.kp_note : v && !p ? W.bringing_v : v ? W.bringing_pv : W.bringing; }      // ours (kit points): nothing is "brought in" when the box points
   const mine = S;
   const tick = async () => {
     if (mine !== S) return;
@@ -637,7 +682,8 @@ function follow(words){
       if (j.name) $('nkbMkName').textContent = fill(W.ia_making, {name: j.name});
       $('nkbMkBar').style.width = '100%';
       const all = j.of && j.done >= j.of, vids = ticked().some(i => i.kind !== 'photo');
-      $('nkbMkSay').innerHTML = all ? '<span class="nkb-done">' + esc(fill(vids ? W.ia_all_in_v : W.ia_all_in, {n: j.of})) + '</span>' : esc(j.words || '');
+      $('nkbMkSay').innerHTML = j.points ? '<span class="nkb-done">' + esc(j.words || '') + '</span>'      // ours (kit points): nothing was copied, so never "each one checked"
+        : all ? '<span class="nkb-done">' + esc(fill(vids ? W.ia_all_in_v : W.ia_all_in, {n: j.of})) + '</span>' : esc(j.words || '');
       iaAsk();
       if (mine.bts && mine.bts.stage === 'wait' && mine.open) { btsOpen(); return; }      // round 27: Yes, add my videos
       if (ia.mine && ia.go && mine.open) { leaveTo(ia.go); return; }
@@ -658,7 +704,7 @@ function follow(words){
 window.open_new_kit_box = async function(opts){
   opts = opts || {};
   build();
-  if (S && S.following && S.open === false) { pop.classList.add('on'); S.open = true; S.opts.onBack = opts.onBack; $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry(); return; }    // a copy still running: back to its bar
+  if (S && S.following && S.open === false) { pop.classList.add('on'); pin(); S.open = true; S.opts.onBack = opts.onBack; $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry(); return; }    // a copy still running: back to its bar
   S = {opts, mode: 'kit', tray: null, items: [], suggest: '', named: false, kind: opts.kind || null, following: false, picking: false, facts: null, open: true};
   const mode = ['kit', 'single', 'add', 'vault'].includes(opts.mode) ? opts.mode : 'kit';
   $('nkbNote').textContent = ''; $('nkbSay').textContent = ''; $('nkbNmSay').textContent = ''; $('nkbMakeSay').textContent = '';
@@ -667,7 +713,7 @@ window.open_new_kit_box = async function(opts){
   const pickers = off => ['nkbPickFiles', 'nkbPickFolder', 'nkbMore'].forEach(id => { $(id).disabled = off; });
   pickers(true);                                              // until the box has its tray, a press would do nothing
   pop.querySelector('.nkb-box').classList.remove('nkb-no'); $('nkbThere').hidden = true;
-  form(true); setMode(mode); draw(); pop.classList.add('on');
+  form(true); setMode(mode); draw(); pop.classList.add('on'); pin();
   $('nkbBack').hidden = typeof opts.onBack !== 'function'; pushEntry();
   setTimeout(() => { try { $('nkbPickFiles').focus(); } catch (e) {} }, 30);
   const mine = S;

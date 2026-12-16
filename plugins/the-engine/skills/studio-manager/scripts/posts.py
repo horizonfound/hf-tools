@@ -1023,6 +1023,15 @@ def kits(h, vault=False, single=False):
         if is_single and not single:
             continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0
+        if info.get("points") is True or (not info and (d / ".kit" / "kit-points.json").exists()):
+            # ours (kit points): a post kit that points at its photos has no Photos folder. Its count is its own
+            # record's (the same with every drive unplugged); a record that can't be read right now leaves the count
+            # its numbered list holds, never 0 ("can't read it" is never "it is empty").
+            try:
+                import kit_points
+                photos = kit_points.count(d)[0] or len(kit_points._listed_ids(d))
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
         day = info.get("date")
         if not day and isinstance(info.get("made"), str):
             day = info["made"][:10]             # a kit whose record has no day (made before v12 from a backed-up shoot): the day it was made

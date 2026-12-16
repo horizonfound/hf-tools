@@ -56,6 +56,7 @@ import this_computer  # noqa: E402  (the Mac way and the PC way of everything, i
 
 HOME = backup_lock.HOME
 JOB = backup_lock.JOB
+PROGRESS = HOME / "backup-progress.json"     # v41: backup.py's file-by-file count, for the home page's Backing up panel
 START_LOCK = HOME / "backup-job.start.lock"   # held for the instant a start checks and writes, so two presses never both start
 STARTING_SECONDS = 30       # a record written this recently with no process yet is a job on its way up, not a dead one
 QUIET_COPY_SECONDS = 300    # copying: no line from the backup AND no change in the drive's free room for this long
@@ -265,6 +266,9 @@ def facts_of(p):
     return studio, name or Path(str(p.get("session") or "")).name, shoots, aside, unsorted
 
 
+CAMERA_FILES = {"ctg", "thm", "lrv", "bdm", "cpi", "mpl"}   # as report_page.CAMERA_FILES
+
+
 def said_aside(rec, aside, unsorted, folder):
     """The lines that say honestly what was not sorted into a shoot; also noted on the record."""
     lines = []
@@ -277,7 +281,9 @@ def said_aside(rec, aside, unsorted, folder):
         if n:
             lines.append(OUR_WORDS["aside_undated"].format(n=f"{n:,} photo{'s' if n != 1 else ''} or video clip{'s' if n != 1 else ''}"))
         n = aside["other"]
-        if n:
+        # v41 (Nicole, Dec 14: the ctg line "will freak people out"): a camera's own small files (a .ctg keeps its
+        # photo numbers) are explained on the report in plain words, and not said on the home card at all
+        if n and not (rec.get("private", {}).get("is_card") and set(aside.get("kinds") or []) <= CAMERA_FILES):
             lines.append(OUR_WORDS["aside_other"].format(n=f"{n:,} file{'s that are' if n != 1 else ' that is'}", kinds=", ".join(aside.get("kinds") or []),
                                                          was="were" if n != 1 else "was", it="they are" if n != 1 else "it is"))
     return lines
@@ -608,7 +614,12 @@ class Job:
             cmd += ["--with", self.p["with"]]
         if budget is not None:
             cmd += ["--budget", str(budget)]
-        env = dict(os.environ, STUDIO_BACKUP_JOB=str(os.getpid()), PYTHONUNBUFFERED="1")
+        env = dict(os.environ, STUDIO_BACKUP_JOB=str(os.getpid()), PYTHONUNBUFFERED="1", STUDIO_BACKUP_PROGRESS=str(PROGRESS))
+        self.seen_progress = None
+        try:
+            PROGRESS.unlink()
+        except OSError:
+            pass
         try:
             proc = this_computer.popen_detached(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         except OSError as e:
@@ -629,10 +640,13 @@ class Job:
         quiet = _for_tests("QUIET")
         while not ended:
             try:
-                ln = lines.get(timeout=2)
+                ln = lines.get(timeout=1)
             except queue.Empty:
                 ln = ""
             changed = False
+            if self.rec["step"] == "copying" and self.progress():
+                changed = True
+                last = time.monotonic()         # a photo copied and checked is progress, whatever the lines say
             while ln is not None and ln != "":
                 last = time.monotonic()
                 self.log(ln)
@@ -692,6 +706,57 @@ class Job:
             this_computer.stop_tree(proc.pid)
             code = None
         return code, why, tail
+
+    def progress(self):
+        """v41: what backup.py's own count says (PROGRESS), put on the record: "done" file by file, "left" (about
+        how many seconds are left, from how long the files copied so far took) and "seq" (how many files this run
+        has copied, so the page knows a new photo has landed). The file it last copied and checked goes in the
+        private notes only (a path is never given to a page). True when anything moved."""
+        try:
+            st = PROGRESS.stat()
+            if self.seen_progress == (st.st_mtime_ns, st.st_size):
+                return False
+            self.seen_progress = (st.st_mtime_ns, st.st_size)
+            info = json.loads(PROGRESS.read_text(encoding="utf-8"))
+            done, total, n, secs = int(info["done"]), int(info["total"]), int(info.get("n") or 0), float(info.get("secs") or 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        moved = False
+        if total and done >= (self.rec.get("done") or 0):
+            moved = (done, total) != (self.rec.get("done"), self.rec.get("total"))
+            self.rec.update(done=done, total=total)
+        if n >= 3 and secs >= 4:
+            left = max(0, int((total - done) * secs / n))
+            if left != self.rec.get("left"):
+                self.rec["left"] = left
+                moved = True
+        if n != self.rec.get("seq"):
+            self.rec["seq"] = n
+            moved = True
+        if isinstance(info.get("last"), str) and info["last"] != self.p.get("last"):
+            self.p["last"] = info["last"]
+            moved = True
+        return moved
+
+    def day_folder_would_take(self, typed, date, today):
+        """ours (v41 fix): would the folder the photos land in while they copy ("2026-12-14 Aurora") carry the very
+        name the shoot's own folder gets at the end? It does when folders are named year first ("2026-12-14 Aurora")
+        and the photos were taken today. The sort then found that name taken, by the backup's own day folder, and
+        filed the shoot as "2026-12-14 Shoot 1": the name they typed was lost. True: the day folder keeps the
+        weekday's name, as it had before v41, and the shoot gets its name."""
+        try:
+            import night
+            import studio_file
+            from sort import safe_folder
+            naming = studio_file.load().get("naming") or {}
+            if not naming.get("folder_pattern"):
+                return False
+            base = this_computer.safe_name(typed, limit=80, fallback="")
+            shoot = safe_folder(studio_file.render(naming, typed, today))
+            return night.same_name(shoot) in {night.same_name(f"{date} {base}"), night.same_name(safe_folder(f"{date} {base}"))}
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (then the typed name is used, as v41 has it)
+            self.log(f"could not compare the day folder's name with the shoot's: {e}")
+            return False
 
     def finished_facts(self):
         """What a finished backup's own records say (facts_of)."""
@@ -782,6 +847,13 @@ class Job:
         import night
         today = datetime.now()
         date, base = today.strftime("%Y-%m-%d"), today.strftime("%A").lower() + (" card" if self.p.get("is_card") else " folder")
+        # v41 (Nicole, Dec 14: "Why is the folder called that? It should be called what I told it to name it."): the
+        # folder the photos land in while they copy carries the shoot's name they typed ("2026-12-14 Aurora"), not
+        # "monday card". It still becomes the shoot's own folder at the end ("Aurora_12-09-26": the date is the
+        # shoot's, read from the photos). A name already taken today gets the next free one ("Aurora 2").
+        typed = " ".join(str(self.p.get("shoot_name") or "").split())
+        if typed and this_computer.safe_name(typed, limit=80, fallback="") and not self.day_folder_would_take(typed, date, today):
+            base = this_computer.safe_name(typed, limit=80, fallback="")
         session = name = None
         res = self.p.get("resume")
         try:
@@ -872,6 +944,7 @@ class Job:
 def run_job():
     """The detached process. Holds the job's lock for its whole life."""
     this_computer.utf8_output()
+    time.sleep(_for_tests("LATE") or 0)   # ours (v22 ci), tests only: a job slow to come up, as on a busy PC
     f, got = backup_lock._try(backup_lock.JOB_LOCK)
     if got is False:
         return 0                    # another job is already at work: this one was never needed

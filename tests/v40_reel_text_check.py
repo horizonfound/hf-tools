@@ -536,6 +536,21 @@ def check_page(c, s, sid):
     case("a drag ends the moment a move arrives with no button held (let go outside the window): no outline, nothing left in the hand",
          mid["ghost"] == 1 and mid["dragging"] == 1 and t["ghost"] == 0 and t["dragging"] == 0, (mid["ghost"], mid["dragging"], t["ghost"], t["dragging"]))
     time.sleep(1.0)
+    # ours (v22 ci4): a preview asked for by an earlier change and answered late (a slow computer) must not send the
+    # phone back to the first photo after a photo was clicked on the timeline: the text being reached for vanished
+    # under the hand and the drag on the phone did nothing (GitHub's slow Mac, Dec 15). The answer is held here, then let go.
+    c.js("(function(){ var R = window.Reel; window.__held = []; window.__post = R.post; R.post = function(u, b){ if (u === '/reel-preview') return new Promise(function(res, rej){ window.__held.push(function(){ window.__post(u, b).then(res, rej); }); }); return window.__post(u, b); }; R.save(); })()")
+    held = wait(c, "window.__held.length >= 1", 8)
+    c.click("#txPcs .pc", nth=5, check=False)
+    wait(c, "document.querySelector('#pvPhone .txw').textContent.length > 0", 4)
+    before_txt = c.js("document.querySelector('#pvPhone .txw').textContent")
+    c.js("(function(){ var R = window.Reel; R.post = window.__post; window.__held.splice(0).forEach(function(f){ f(); }); })()")
+    wait(c, "document.getElementById('pvWords').textContent !== window.Reel.words.pv_working", 30)
+    time.sleep(0.3)
+    after_txt = c.js("document.querySelector('#pvPhone .txw').textContent")
+    case("ours (v22 ci4): a preview answered late keeps the photo clicked on the timeline (and its text) on the phone, not the first photo",
+         bool(held) and bool(before_txt) and after_txt == before_txt and c.js("document.querySelector('#txPcs .pc.pick') === document.querySelectorAll('#txPcs .pc')[5]"),
+         (held, before_txt, after_txt))
     # ---- the text on the phone: moved for all of it, Put it back
     c.click("#txPcs .pc", nth=5, check=False)
     wait(c, "document.querySelector('#pvPhone .txw').textContent.length > 0", 4)

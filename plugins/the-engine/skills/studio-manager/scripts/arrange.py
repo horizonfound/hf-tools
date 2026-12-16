@@ -362,6 +362,13 @@ def photo_path(kit, rec, row):
             import vault
             p = vault.row_file(kit, row)
             return p if p is not None and p.is_file() else None
+        if isinstance(row.get("kp"), str):
+            # ours (kit points): a post kit that POINTS at its photos. A row that carries "kp" is found through the
+            # kit's own record (kit_points.row_file): the real file where it is, or None when it can't be used as it
+            # is right now (its drive away, in iCloud, changed, gone). No other kit's row has this field.
+            import kit_points
+            p = kit_points.row_file(kit, row)
+            return p if p is not None and p.is_file() else None
         p = kit_mod.photos_dir(kit, rec) / name
         return p if p.is_file() else None
     except (OSError, KeyError, TypeError, ValueError):
@@ -380,6 +387,8 @@ def photo_key(row):
         return f"{row['kit']}#{row.get('src')}/{photo_name(row)}"
     if isinstance(row.get("kit"), str) and isinstance(row.get("pt"), str) and row["pt"]:
         return f"pt:{row['pt']}/{photo_name(row)}"      # a photo the vault points at (v35): two folders may both hold IMG_0001.jpg
+    if isinstance(row.get("kp"), str) and row["kp"]:
+        return f"kp:{row['kp']}/{photo_name(row)}"      # ours (kit points): a photo a post kit points at; two folders may both hold IMG_0001.jpg
     return photo_name(row)
 
 
@@ -1278,8 +1287,11 @@ def page_photos(kit, rec, rows):
         made += 1 if have else 0
         # "missing" is what the page calls a photo it can't show the real thing of: it can't be reached right
         # now, or it is there and can't be read
+        missing = src is None or unreadable
+        if have and isinstance(row.get("kp"), str):
+            missing = False         # ours (kit points): its small copy is shown, so the page looks as ever with the drive unplugged; the strip (kit_points.banner_tag) says where the photos are
         photos.append({"n": row["n"], "way": row.get("way") or "", "w": row.get("w") or 0, "h": row.get("h") or 0,
-                       "v": v, "missing": src is None or unreadable, "have": have})
+                       "v": v, "missing": missing, "have": have})
     return photos, made
 
 
@@ -1603,7 +1615,12 @@ def _get_page(handler, q):
             return _send_page(handler, arrange_page.plain_page(cant[1] + " Tell the Assistant and it'll sort it out."))
     if st["previews"]["made"] < st["previews"]["of"] and to_make:
         start_previews(kit)
-    _send_page(handler, arrange_page.page_html(kit.name, piece))
+    page = arrange_page.page_html(kit.name, piece)
+    if kit_mod.is_pointing(kit):
+        # ours (kit points): the strip under the top bar, when this kit's photos are somewhere that can't be reached
+        import kit_points
+        page = page.replace("<header class='head'>", kit_points.banner_tag(kit) + "<header class='head'>", 1)
+    _send_page(handler, page)
 
 
 def our_host(handler):
@@ -1955,8 +1972,8 @@ def _job_line(res, n):
         return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
-    if res.get("why") == "vault" and res.get("detail"):
-        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud
+    if res.get("why") in ("vault", "points") and res.get("detail"):
+        return "problem", str(res["detail"])    # My vault (v35): her plug-it-in line, or ours for changed, gone, in iCloud; ours (kit points): the gate's line
     photos = res.get("photos") or []
     if res.get("why") in ("photo", "make") and photos:
         if res.get("detail"):   # a PC only: kit.rebuild_carousel names the real reason (pictures.why_not); never set on a Mac

@@ -619,7 +619,11 @@ def check_page(c, s):
          t["direct"]["h2"] == W["direct_h2"] and t["direct"]["say"] == W["direct_say"] and t["direct"]["b"] == W["direct_b"] and t["direct"]["ex"] == W["direct_ex"]
          and t["direct"]["ph"] == W["direct_placeholder"] and t["direct"]["then"] == W["direct_then"] and t["direct"]["line"] == "Edit my reel for Fake beach, Reel 1" and t["direct"]["max"] == R.DIRECT_MAX, t["direct"])
     case("the watch step is the last step (hers), numbered after the direct step: 4 and 6 on a just-photos page", t["last"] == "watch" and t["dnum"] == "3" and t["num"] == "5", (t["last"], t["dnum"], t["num"]))
-    ok = wait(c, "document.getElementById('pvWords').textContent.indexOf('On every beat: ') === 0", 40)
+    # ours (v22 ci3): the photo comes in its own time after the words (v37: the picture is swapped in only once it has
+    # loaded), so the wait is for both; on GitHub's slow Mac the words came first and the photo was still on its way
+    # (made by holding /kit-photo: words, the empty line gone, img None, then the photo once let go)
+    ok = wait(c, "document.getElementById('pvWords').textContent.indexOf('On every beat: ') === 0 && [document.getElementById('pvImg'), document.getElementById('pvImg2')]"
+                 ".some(function(x){ return x && !x.hidden && x.getAttribute('src') && x.complete && x.naturalWidth > 0; })", 40)
     p = pv(c)
     marks = " 1 of your 8 photos are set to Quicker and 2 to Longer" + R.WATCH_WORDS["pv_marks_tail"]
     case("the preview arrives by itself: her line under it (On every beat: N seconds, photos about N s each, and her marks sentence: 3 of 8 are marked), the first photo on the phone, the phone's empty line gone",

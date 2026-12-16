@@ -76,6 +76,7 @@ import brand            # noqa: E402
 import look             # noqa: E402
 import reel_page        # noqa: E402
 import kit_ready        # noqa: E402
+import kit_points       # noqa: E402  (ours: a post kit that points at its photos and videos where they are)
 import addons           # noqa: E402
 import this_computer    # noqa: E402
 import talking_rec as TR  # noqa: E402
@@ -130,7 +131,24 @@ WORDS = {
     "mode_vis_none": "Add photos or videos to this post first, then the Assistant can place them.",
     "vis_lab": "Anything about the visuals?", "vis_opt": "(optional)",
     "vis_ph": "For example: the behind-the-scenes clip when I talk about the shoot, only the baby photos, or open on my favorite photo.",
-    "go_cuts": "Cuts it. You add any visuals yourself.", "go_vis": "Cuts it and places your photos and videos.", "go_first": "Choose your video first.",
+    "go_cuts": "The Assistant cuts it like an editor. You add any visuals yourself.",
+    "go_vis": "The Assistant cuts it like an editor and places your photos and videos.", "go_first": "Choose your video first.",
+    # v41 (Nicole's approved mock-up, Dec 13): no quick edit; Edit my video gives the line for the Assistant's full edit
+    "ask_h": "Copy this into the chat, and the Assistant edits your video.",
+    "ask_vis": "It cuts it like an editor, then places your photos and videos by what you mean.",
+    "ask_vis_note": "It cuts it like an editor, then places your photos and videos by what you mean, following your note.",
+    "ask_cuts": "It cuts it like an editor. You add any photos or videos yourself after.",
+    "line_vis": "Edit my talking reel for {short}",
+    "line_vis_note": "Edit my talking reel for {short}. About the visuals: {note}",
+    "line_cuts": "Edit my talking reel for {short}, just the cuts",
+    "copied_btn": "Copied",
+    "ask_copied": "Copied. Paste it into the chat. Your edit shows up below when it's done.",
+    "ed_h": "Editing your video…", "ed_say": "It takes a few minutes. You can leave this page open and come back.",
+    "ed_words": "Writing down your words", "ed_cut": "Cutting it like an editor", "ed_place": "Placing your photos and videos",
+    "ready2_h": "Your edit is ready below.",
+    "ready2_vis": "Cut like an editor, with your photos and videos placed by what you mean. Watch it, and change anything you like.",
+    "ready2_cuts": "Cut like an editor. Highlight any words in your script, then Add photos or Add video.",
+    "wait2_h": "Your edited video shows up here when it's done.", "wait2_say": "Nothing to do here until then.",
     "ready_cuts": "Your edit is ready below: cut, no visuals yet.", "ready_cuts_say": "Highlight any words in your script, then Add photos or Add video.",
     "ready_vis": "Your quick edit is ready below: cut, with photos and videos placed by matching your words.",
     "ready_vis_say": "Want the full edit? The Assistant cuts it like an editor and places everything by what you mean, with a shape that builds. Nothing happens until you ask:",
@@ -173,7 +191,7 @@ WORDS = {
     "didnt_work": "That didn't work",
     # step 2: the script and the preview
     "s2_h2": "Watch it and make it yours",
-    "s2_say": "Click any word to play from there; the spacebar plays and pauses. {b}Highlight words{eb} to add photos or "
+    "s2_say": "Click any word to go to it; the spacebar plays and pauses. {b}Highlight words{eb} to add photos or "
               "a video there, cut them, bring them back, or add a punch in or a slow zoom. Each photo sits above the "
               "words it goes with: click it for where it goes, drag its ends to stretch or shrink it, or drag it to move "
               "it. On the preview, drag a photo, yourself in the corner or the caption to move it; the round handle "
@@ -444,6 +462,16 @@ OUR_WORDS["finer_cut_say"] = (
 OUR_WORDS["spot_circle"] = ("Full screen, you in a circle",
                             "her v34, section 6: a circle beside her \"Full screen, you in the corner\", which stays word for word")
 OUR_WORDS["spot_short_circle"] = ("You in circle", "the short name on a photo's bar, beside her \"You in corner\"")
+# v41 (Nicole, Dec 13): the corner box, framed on them, in the photo menu ("Your corner box")
+OUR_WORDS["box_head"] = ("Your corner box", "the heading over the corner box's settings in a photo's menu")
+OUR_WORDS["box_sq"] = ("Square", "a corner box shape")
+OUR_WORDS["box_tall"] = ("Rectangle", "a corner box shape (4:5)")
+OUR_WORDS["box_circ"] = ("Circle", "a corner box shape")
+OUR_WORDS["box_zoom"] = ("You in the box", "the slider: smaller or bigger inside the box")
+OUR_WORDS["box_pan"] = ("Move yourself inside the box", "the tick: dragging the box on the preview moves them inside it")
+OUR_WORDS["box_tip"] = ("Drag the box on the phone to move it. Drag its dot to make it bigger or smaller. "
+                        "It's the same box on every corner photo, in all your talking reels.", "under the corner box settings")
+OUR_WORDS["box_reset"] = ("Put it back", "puts the shape, the framing and where the box sits back to how they start")
 OUR_WORDS["made_circle_square"] = (
     "One thing: your circle came into CapCut as a small square of you, not a circle. In CapCut, click that small clip of "
     "you, then Mask, then Circle.",
@@ -487,7 +515,50 @@ OUR_WORDS["s1_say_single"] = (
 # (Until Nicole's v32 this page had a "not ready ... make posts from this shoot" line of ours here. No page says
 # that any more: a kit with photos and no numbered list gets its list made by the page itself. See kit_ready.py.)
 OUR_WORDS.update({"job_" + k: v for k, v in TR.OUR_JOB_WORDS.items()})
+# ours (kit points): a post kit that points has no Photos, Talking or Footage folder to open, so on such a kit these
+# lines of the page say what is really there. Each stands in for the word of the same name, on that kit only. Drafts.
+POINTS_WORDS = {
+    "s1_say": "Press {b}Choose video{eb} and pick the one where you're talking to the camera, then press {b}Edit my video{eb}.",
+    "vc_say": "{dur}Used where it is. Nothing is copied.",
+    "vc_none_say": "The one where you're talking to the camera. It's used where it is, nothing is copied.",
+    "no_videos": "No talking video yet. Press Choose video.",
+    "add_photos_title": "Opens a box where you choose more photos for this shoot",
+    "vp_say": "Your videos come from this post kit. Pick one, find where it should start, and press {b}Use from here{eb}. "
+              "It plays without its sound, under what you're saying.",
+    "vp_none": "No videos in this post kit yet. Press {b}Add videos{eb} and choose them. They're used where they are, nothing is copied.",
+    "vp_open": "Add videos",
+    "vp_refresh": "Look again",
+}
+# what the two presses answer there
+POINTS_CHOSE_INSIDE = ("That one is inside the Assistant's own folder, so it can't be used from there. Choose the one on your "
+                       "computer or your drive.")
+POINTS_NO_FOLDER = "This post kit uses your videos where they are, so there's no folder to open. Press Choose video."
 OUR_WORDS.update({"make_" + k: v for k, v in TR.OUR_MAKE_WORDS.items()})
+
+# ours (kit points): on a pointing kit + Add more photos and Add videos open the one box that adds (there is no folder
+# to open), and the page looks again the moment its files can be reached, or can't. Each press is taken before the
+# page's own handler for that button, which opens a folder.
+POINTS_JS = r"""
+(function(){
+  var T = window.Talk, kit = document.body.dataset.kit;
+  function box(after){
+    if (!window.open_new_kit_box) return false;
+    window.open_new_kit_box({mode: 'add', kit: kit, onDone: function(j){ after((j && j.words) || ''); return false; }});
+    return true;
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('#addPhotos, #vpOpen') : null;
+    if (!b) return;
+    var photos = b.id === 'addPhotos';
+    var open = box(photos ? function(words){ document.getElementById('addPhotosSay').textContent = words; T.poll(true); }
+                          : function(words){ if (words) T.toast(words); document.getElementById('vpRefresh').click(); });
+    if (open) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  function again(){ if (T.quiet()) T.poll(true); }
+  document.addEventListener('kit-points', again);
+  document.addEventListener('kit-points-found', again);
+})();
+"""
 
 CANT_FIND = arrange.CANT_FIND
 NOT_UNDERSTOOD = arrange.NOT_UNDERSTOOD
@@ -563,6 +634,8 @@ def open_talking(body):
     if bad:
         return bad
     w = page_words()
+    if TR.pointing(kit):                      # ours (kit points): it has no Talking folder, and none is made
+        return 200, {"ok": False, "words": POINTS_NO_FOLDER}
     if not TR.talking_ok(kit):                # a link, or not a folder: never opened, never written into
         arrange.log("talking page: the shoot's Talking folder is a link or not a folder, so it isn't opened")
         return 200, {"ok": False, "words": w["cant_open"]}
@@ -579,6 +652,18 @@ def open_talking(body):
 
 
 def start_from_page(body):
+    """v41: Edit my video also asks for the Assistant's full edit (talking_rec.set_full_edit "asked"): the page shows
+    the line to copy, and keeps the edit hidden until the Assistant says it is done."""
+    code, ans = _start_from_page(body)
+    if code == 200 and isinstance(ans, dict) and ans.get("ok"):
+        try:
+            TR.set_full_edit(arrange.kit_by_name(body.get("kit")), "asked")
+        except Exception as e:  # noqa: BLE001  (the video is started either way; the page says so)
+            TR.log(f"Edit my video: the full edit could not be marked as asked for ({e.__class__.__name__}: {e})")
+    return code, ans
+
+
+def _start_from_page(body):
     """POST /talking-start {kit, video}: Edit my video. `video` is the key the state gave for a video in the
     Talking folder (never a name, never a path).
       - the video the page is already on, its script ready and made from the file as it is now: nothing to do
@@ -596,13 +681,16 @@ def start_from_page(body):
     try:
         talks = TR.list_talks(kit)
         talk = TR.talk_by_key(kit, key, talks)
+        if talk is None and TR.pointing(kit):
+            return TR.start(kit, key)          # ours (kit points): it says why, and writes nothing
         if talk is None:
             return 404, {"ok": False, "why": "gone", "words": TR.JOB_WORDS["not_in_folder"]}
         if TR.job_running(kit) or TR._starting(TR.read_job(kit)):
             return 409, {"ok": False, "why": "working", "words": TR.JOB_WORDS["still_working"]}
         rec = TR.load(kit)
         on_it = rec.get("video") == talk["name"]
-        if on_it and rec.get("words") and rec.get("status") == "ready" and TR.video_state(kit, rec, talks) == "here":
+        # ours (kit points): "away" (only ever a pointing kit's): its script is made, and needs nothing from the drive
+        if on_it and rec.get("words") and rec.get("status") == "ready" and TR.video_state(kit, rec, talks) in ("here", "away"):
             return 200, {"ok": True, "already": True}
         if not on_it:                          # no transcriber is needed for this: it works on a PC too
             entry = TR.words_for(kit, talk["name"])
@@ -656,12 +744,14 @@ def choose_video(body):
     if bad:
         return bad
     w = page_words()
-    if not TR.talking_ok(kit):
+    if not TR.talking_ok(kit) and not TR.pointing(kit):
         return 200, {"ok": False, "words": w["cant_open"]}
     got, why = this_computer.pick_files(w["choosing"], this_computer.VIDEO_PICKS)
     if not got:
         return 200, {"ok": False, "cancelled": why == "cancelled", "words": "" if why == "cancelled" else w["chose_cant"]}
     src = Path(got[0])
+    if TR.pointing(kit):
+        return _point_at(kit, src, w)          # ours (kit points)
     d = TR.talking_dir(kit)
     try:
         d.mkdir(exist_ok=True)
@@ -686,6 +776,28 @@ def choose_video(body):
     except OSError as e:
         arrange.log(f"talking page: a chosen video couldn't come in: {e.__class__.__name__}")
         return 200, {"ok": False, "words": w["chose_cant"]}
+    return 200, {"ok": True, "name": name}
+
+
+def _point_at(kit, src, w):
+    """choose_video on a pointing kit (ours): the video is POINTED AT as a talking video, where it is: no Talking
+    folder, no link, no copy. Its facts are read now, while it can be reached. Answers {ok, name}, as choose_video."""
+    try:
+        res = kit_points.point(kit, [src], role="talking")
+    except kit_points.Trouble as e:
+        return 200, {"ok": False, "words": str(e)}
+    except OSError as e:
+        arrange.log(f"talking page: a chosen video couldn't be pointed at: {e.__class__.__name__}")
+        return 200, {"ok": False, "words": w["chose_cant"]}
+    if not res["ids"]:
+        # inside the Assistant's own folder (the one kind of video the box leaves out), or not readable right now
+        return 200, {"ok": False, "words": POINTS_CHOSE_INSIDE if res["left"] and not res["unread"] and not src.is_symlink() else w["chose_cant"]}
+    pid = res["ids"][0]
+    try:
+        kit_points.warm(kit, ids=[pid])
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (its facts are read again when it is listed)
+        arrange.log(f"talking page: a chosen video couldn't be read yet: {e.__class__.__name__}")
+    name = next((v["name"] for v in kit_points.videos(kit, "talking") if v["kp"] == pid), src.name)
     return 200, {"ok": True, "name": name}
 
 
@@ -745,6 +857,11 @@ def _with_make(kit, st):
         st["make"] = TR.make_for_page(kit)
     except (OSError, ValueError):
         st["make"] = None
+    if TR.pointing(kit):                       # ours (kit points): where its files stand, for the strip (never a path)
+        try:
+            st["pts"] = kit_points.status(kit)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     if isinstance(st.get("rec"), dict):
         _to_draw(kit, st)
     return st
@@ -794,6 +911,8 @@ def _to_draw(kit, st):
 def footage_count(kit):
     """How many videos are in this post kit's own Footage folder, from a plain listing (nothing opened, nothing
     made): what "The Assistant places them" goes by (her v33: it means photos and videos). 0 when it can't tell."""
+    if TR.pointing(kit):                       # ours (kit points): its record's, the same with the drive unplugged
+        return len(kit_points.videos(kit, "footage"))
     try:
         d = Path(kit) / reel_page.FOOTAGE
         if not reel_page._own_folder(Path(kit), reel_page.FOOTAGE) or not d.is_dir():
@@ -1162,11 +1281,21 @@ def _step1(w, short):
         + ("<p class='pcsetup' id='pcSetup' hidden><b>" + e(this_computer.TALKING_SETUP_SAY) + "</b> <button class='btn' id='copySetup' "
            "type='button'>" + e(w["copy"]) + "</button></p>" if addons.needed() else "") +
         "<div class='ready' id='ready' hidden><b id='readyB'></b><p id='readyP'></p><span class='go-chat' id='goChat' hidden>" + e(w["go_chat"]) + "</span></div>"
+        # v41 (Nicole's approved mock-up, Dec 13): the line for the full edit, the Assistant working, and done
+        "<div class='ask2' id='ask2' hidden><b class='h'>" + e(w["ask_h"]) + "</b><p id='askSay'></p>"
+        "<div class='line2'><span id='editLine'></span><button type='button' id='copyEdit'>" + e(w["copy"]) + "</button></div>"
+        "<div class='after2' id='askAfter' hidden>" + e(w["ask_copied"]) + "</div></div>"
+        "<div class='ask2' id='edWork' hidden><div class='work2'><i class='spin2' aria-hidden='true'></i><div><b class='h'>" + e(w["ed_h"]) + "</b>"
+        "<p>" + e(w["ed_say"]) + "</p><ul class='steps2' id='edSteps'><li id='edWords'><i></i>" + e(w["ed_words"]) + "</li>"
+        "<li id='edCut'><i></i>" + e(w["ed_cut"]) + "</li><li id='edPlace'><i></i>" + e(w["ed_place"]) + "</li></ul></div></div></div>"
+        "<div class='ask2' id='edDone' hidden><b class='h'>" + e(w["ready2_h"]) + "</b><p id='edDoneSay'></p></div>"
         # her copy lines, kept for nothing else to break; never shown since v37
         "<div hidden><div id='askCut'><span id='cutLine'></span><button id='copyCut' type='button'></button></div>"
         "<div id='askFiner'><span id='finerLine'></span><button id='copyFiner' type='button'></button></div>"
         "<div id='placeAsk'><p id='placeSay'></p><span id='placeLine'></span><button id='copyPlace' type='button'></button></div></div>"
-        "</div></section>")
+        "</div></section>"
+        "<section class='step wait2' id='wait2' hidden><h2><span class='num'>2</span>" + e(w["s2_h2"]) + "</h2>"
+        "<div class='wait2box'><b>" + e(w["wait2_h"]) + "</b>" + e(w["wait2_say"]) + "</div></section>")
 
 
 def _step2(w):
@@ -1312,6 +1441,10 @@ def page_html(kit_name, idea=None):
         if post:
             title = doc_title = post                    # (v36 fix round) the post's own name, as its reel page has
             short = w["single_short"].replace("{post}", post)
+    kdir = arrange.kit_by_name(kit_name)
+    points = kdir is not None and TR.pointing(kdir)    # ours (kit points)
+    if points:
+        w = dict(w, **{k: reel_page.pc_words(v) for k, v in POINTS_WORDS.items()})
     eng = TR._engine()                                 # how much and how fast a zoom moves: the engine's own numbers
     zoom = {"amount": eng.ZOOM_AMOUNT, "amounts": list(eng.ZOOM_AMOUNTS), "amountDefault": eng.AMOUNT_DEFAULT,
             "pace": {k: list(v) for k, v in eng.ZOOM_PACE.items()}, "paceDefault": eng.PACE_DEFAULT, "secs": eng.MOVE_SECS}
@@ -1321,13 +1454,16 @@ def page_html(kit_name, idea=None):
     data = {"kit": kit_name, "short": short, "words": w, "lookEvery": LOOK_EVERY_MS, "toastMs": TOAST_MS, "zoom": zoom,
             "undoSteps": UNDO_STEPS, "pc": bool(this_computer.WINDOWS), "footageEvery": FOOTAGE_EVERY_MS,
             "copiesEvery": COPIES_EVERY_MS, "copiesTries": COPIES_TRIES,
-            "previewDone": list(reel_page.DONE_STATES), "circle": circle}
+            "previewDone": list(reel_page.DONE_STATES), "circle": circle,
+            # v41 (Nicole, Dec 13): the corner box framed on them; where it starts for each shape, and its look's limits
+            "box": {"aspect": dict(eng.BOX_ASPECT), "def": {k: eng.me_box_default(k) for k in eng.BOX_ASPECT},
+                    "look": dict(eng.LOOK_DEFAULT), "zoom": list(eng.LOOK_ZOOM)}}
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>" + e(doc_title) + "</title>"
         "<style>" + look.head_css() + talking_css.css() + idea_css + "</style></head>"
-        "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + ">"
+        "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + (" data-points='1'" if points else "") + ">"
         "<div class='wrap'>"
         # her v27 bar: her Back pill kept and hidden (style="display:none", as hers), then the path at the top
         # (look.crumbs: every link a path of this server, the kit by its folder name, never a path on the disk)
@@ -1335,7 +1471,7 @@ def page_html(kit_name, idea=None):
         + e(w["back_kit"]) + "</a>"
         + look.crumbs(reel_page.single_trail(kit_name, "talking", what="talk")
                       or look.kit_trail(kit_name) + [(CRUMB_WORDS["reels"], "/reel.html?kit=" + kq), (CRUMB_WORDS["here"], None)])
-        + brand.bar() + "</div>"
+        + brand.bar() + "</div>" + (kit_points.banner_tag(kdir) if points else "") +      # ours (kit points): the strip
         "<header class='head'><span class='eyebrow'>" + e(w["eyebrow"]) + "</span>"
         "<h1 id='title'>" + e(title) + "<em>.</em></h1>"
         "<p class='lede'>" + e(w["lede"]) + "</p>" + reel_page.reels_bar(w, hide=single) + "</header>"
@@ -1344,9 +1480,9 @@ def page_html(kit_name, idea=None):
         "<div class='result' id='result'></div></div>"
         + _floating(w) + _dock(w) +
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
-        + ("<script src='/box.js'></script>" if single else "") +       # + Add more photos opens the one box, for this single post
+        + ("<script src='/box.js'></script>" if single or points else "") +       # + Add more photos opens the one box, for this single post
         "<script>" + reel_page.REELS_JS + "</script>"
-        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + "</script>"
+        "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + (POINTS_JS if points else "") + "</script>"
         + _putday() + "</body></html>")       # round 4: "Put it on your calendar?" once it's made
 
 

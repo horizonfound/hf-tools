@@ -288,6 +288,12 @@ def cmd_try(a):
     ask, why = _ask(kit, vid, st, saved, a)
     if ask is None:
         sys.exit(f"STOP: {why} Nothing was changed.")
+    if rp.is_pointing(kit):                    # ours (kit points): the test video is made from the full-size files, so they come first
+        with rp.arrange.locked(rp.lock_path(kit)):
+            rec = rp.as_reel(rp.load(kit), vid or st["current"])
+        why = rp.make_gate(kit, rec, ask)
+        if why:
+            sys.exit(f"STOP: {why} Nothing was changed.")
     # the very plan Make my reel would make on this beat (its clips, trim, crops, mix and start), and nothing written
     # down until there is one
     res = rp._make(kit, dict(ask, beats=beats), "timing" + os.urandom(4).hex(), time.time(), preview=True, work=WORK, limit=PLAN_LIMIT)
