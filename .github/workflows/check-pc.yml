@@ -467,6 +467,7 @@ on:
             "tests/v39_pages_check.py",
             "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/v41_backup_check.py", "tests/v41_talking_check.py", "tests/v41_ideas_check.py", "tests/v41_box_check.py", "tests/never_touch_check.py", "tests/kit_points_*.py", "tests/fake_kit.py",
+            "tests/v42_*.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
   pull_request:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/v39_words_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
@@ -477,6 +478,7 @@ on:
             "tests/v39_pages_check.py",
             "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/v41_backup_check.py", "tests/v41_talking_check.py", "tests/v41_ideas_check.py", "tests/v41_box_check.py", "tests/never_touch_check.py", "tests/kit_points_*.py", "tests/fake_kit.py",
+            "tests/v42_*.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
@@ -592,6 +594,15 @@ jobs:
       - name: Nicole's v41, ideas and the calendar (the part with no pictures; a first try on Windows)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/v41_ideas_check.py
+      - name: Nicole's v42, the first-time how-tos (the record of what was dismissed, never written over when it can't be read; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/v42_first_time_check.py
+      - name: Nicole's v42, How it works and the kit header (the starter photos' framing; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/v42_home_kit_check.py
+      - name: Nicole's v42, ideas (words on an idea's clips, its draft, the cards drawn twice at once; the part with no pictures; a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/v42_ideas_check.py
       - name: No queue line on any page names a caption or a hook (Nicole's v36, section 4)
         if: ${{ !cancelled() && steps.py.outcome == 'success' }}
         run: python tests/no_captions_v36_check.py
@@ -1353,6 +1364,60 @@ jobs:
       - name: Post kits that point - every page of one kit in a hidden Chrome, its drive pulled and plugged in with the pages open
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/kit_points_whole_check.py --chrome
+  mac-v42:
+    # Nicole's v42 (first-time how-tos, single posts like post kits, the designer's adding and text, fresher ideas),
+    # everything but the pages in a browser. A job of its own, so the other Mac jobs keep their hour.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Nicole's v42, the first-time how-tos, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_first_time_check.py
+      - name: Nicole's v42, single posts like post kits, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_single_posts_check.py
+      - name: Nicole's v42, the designer's adding and text (the rules under the Mac's JavaScript, the server side), without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_designer_check.py
+      - name: Nicole's v42, ideas, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_ideas_check.py
+      - name: Nicole's v42, How it works and the kit header, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_home_kit_check.py
+  mac-page-v42:
+    # Nicole's v42 in a hidden Chrome on GitHub's Mac. Same rules as mac-page: may fail without failing the check,
+    # one hidden Chrome at a time, under the guard.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Which Chrome this machine carries
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/chrome_drive.py --where
+      - name: Nicole's v42, the first-time how-tos in a hidden Chrome (Your library's how-to, Got it, the empty line)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_first_time_check.py --chrome
+      - name: Nicole's v42, single posts in a hidden Chrome (Put on my calendar, a Stories idea with clips)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_single_posts_check.py --chrome
+      - name: Nicole's v42, the designer in a hidden Chrome (Blank slide, the tray, the big view, text corners, the last look)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_designer_check.py --chrome
+      - name: Nicole's v42, a post kit's ideas page in a hidden Chrome
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_ideas_check.py --chrome
+      - name: Nicole's v42, How it works and the kit header in a hidden Chrome
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_home_kit_check.py --chrome
   mac-talking:
     # Turning a talking video into words (Nicole's v23), with the PRETEND transcriber only: the real app is never
     # built or started here, so macOS is never given a reason to ask about Speech Recognition. The clips are 6 seconds

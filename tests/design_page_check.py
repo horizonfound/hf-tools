@@ -221,8 +221,10 @@ t('with 20 full slides nothing is added, and it says why', a.why === 'full' && a
 t('with 80 things already nothing is added, and it says why', M.addPhoto(ST(3, many), 12, 1).why === 'many');
 a = M.addPhoto(holes, 12, 1);
 t('a photo dropped on a slide makes a new frame filling THAT slide, even when an empty frame waits elsewhere', a.st.blocks.length === 5 && a.st.blocks[4].x === 1080 && a.st.blocks[4].w === 1080 && a.st.blocks[4].n === 12 && M.find(a.st, 2).n === null && a.sel === a.st.blocks[4].id);
-a = M.clickPhoto(ST(3, [F(1, 2, 0, 0, W, H, {ox: 0.1, oy: 0.2, zoom: 2.5})]), 1, 9);
-t('a clicked photo with a frame selected goes into that frame, its crop back to the middle', eq(pick(a.st.blocks[0], ['n', 'ox', 'oy', 'zoom', 'w']), {n: 9, ox: 0.5, oy: 0.5, zoom: 1, w: 1080}) && a.sel === 1 && a.st.blocks.length === 1);
+a = M.clickPhoto(ST(3, [F(1, 2, 0, 0, W, H, {ox: 0.1, oy: 0.2, zoom: 2.5})]), 1, 9, 0);
+t('v42: a clicked photo with a FILLED frame selected never replaces it: a new slide right after its slide takes it', eq(pick(a.st.blocks[0], ['n', 'ox', 'oy', 'zoom', 'w']), {n: 2, ox: 0.1, oy: 0.2, zoom: 2.5, w: 1080}) && a.st.slides === 4 && a.st.blocks[1].n === 9 && a.st.blocks[1].x === 1080 && a.sel === a.st.blocks[1].id);
+a = M.clickPhoto(ST(3, [F(1, null, 0, 0, W, H)]), 1, 9, 0);
+t('v42: a clicked photo with an EMPTY frame selected goes into that frame, its crop in the middle', eq(pick(a.st.blocks[0], ['n', 'ox', 'oy', 'zoom', 'w']), {n: 9, ox: 0.5, oy: 0.5, zoom: 1, w: 1080}) && a.sel === 1 && a.st.blocks.length === 1);
 a = M.clickPhoto(ST(3, [TX(1, 0, 0, 500, 100)]), 1, 9);
 t('a clicked photo with a text box selected is added (the text is left alone)', a.st.blocks.length === 2 && a.st.blocks[0].type === 'text' && a.st.blocks[1].n === 9);
 t('swap leaves a text box alone', (function(){ var s = ST(3, [TX(1, 0, 0, 500, 100)]); return M.swapPhoto(s, 1, 9) === s; })());
@@ -513,8 +515,8 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
 
             # ================= select and deselect =================
             c.click(centre(b1))
-            case("select: a press on a photo selects it (blue box, four corner handles, its buttons live, the help line names it)",
-                 c.js("Designer.sel") == b1 and c.count("#over .selbox.on") == 1 and c.count("#over .selbox .h") == 4
+            case("select: a press on a photo selects it (blue box, four corner handles shown, v42's two side bars hidden, its buttons live, the help line names it)",
+                 c.js("Designer.sel") == b1 and c.count("#over .selbox.on") == 1 and c.count("#over .selbox .h") == 6 and c.js("Array.prototype.filter.call(document.querySelectorAll('#over .selbox .h'), function(h){ return getComputedStyle(h).display !== 'none'; }).length") == 4
                  and not c.js("document.getElementById('selbar').classList.contains('off')") and c.text("#selhint").startswith(f"Photo {carousel[0]}."), c.text("#selhint"))
             sb, bb = c.rect("#over .selbox"), c.rect(f"#strip .blk[data-id='{b1}']")
             case("select: the blue box sits exactly on the photo", all(abs(sb[k] - bb[k]) < 0.6 for k in ("x", "y", "w", "h")), (sb, bb))
@@ -799,8 +801,8 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
             say = c.text(".d-lift .say")
             lift = c.rect(".d-lift")
             target = c.js(f"document.querySelector(\"#strip .blk[data-id='{f1}']\").classList.contains('droptarget')")
-            case("tray drag: a copy of the photo is lifted and follows the pointer; over a frame it says what a drop will do, and that frame is outlined",
-                 lift is not None and lift["x"] < fx < lift["right"] and say == "Put it in this frame" and target is True and st() == before, (say, target))
+            case("tray drag: a copy of the photo is lifted and follows the pointer; over a frame holding a photo it says Swap it for this photo (v42), and that frame is outlined",
+                 lift is not None and lift["x"] < fx < lift["right"] and say == "Swap it for this photo" and target is True and st() == before, (say, target))
             c.mouse_release()
             fb = blk(st(), f1)
             case("tray drag onto a frame: that frame now holds the dragged photo, its crop back to the middle; nothing else moved",
@@ -841,10 +843,19 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
             c.mouse_release()
             case("tray drag: Escape puts the lifted photo back and nothing changes", gone and st() == before)
             # clicks
+            # v42 (hers): a click on a tray photo never replaces a photo: with a filled frame selected, a new slide right
+            # after that frame's slide takes it
             c.click(centre(ids3[2]))
+            was_n = blk(st(), ids3[2])["n"]
             c.click(tile(free[3]))
-            c.wait_for(f"DesignModel.find(Designer.st, {ids3[2]}).n === {free[3]}", 3)      # (her 230 ms wait, since v27)
-            case("tray click with a frame selected: the clicked photo goes into that frame", blk(st(), ids3[2])["n"] == free[3] and c.js("Designer.sel") == ids3[2] and len(st()["blocks"]) == 7)
+            c.wait_for("Designer.st.slides === 8", 3)      # (her 230 ms wait, since v27)
+            nb = max(st()["blocks"], key=lambda b: b["id"])
+            case("tray click with a filled frame selected (v42): the frame keeps its photo, and a new slide right after its slide takes the clicked photo, selected",
+                 blk(st(), ids3[2])["n"] == was_n and nb["n"] == free[3] and nb["x"] == 3 * W and c.js("Designer.sel") == nb["id"] and len(st()["blocks"]) == 8, (was_n, nb))
+            c.key("Meta+Z")
+            c.wait_for("Designer.st.slides === 7", 3)
+            case("...and one Undo takes that slide away again", len(st()["blocks"]) == 7 and blk(st(), ids3[2])["n"] == was_n)
+            c.click(centre(ids3[2]))
             press("empty")
             case("Take the photo out: an empty frame, drawn as a striped box that says Drop a photo",
                  blk(st(), ids3[2])["n"] is None and c.count(f"#strip .blk.hole[data-id='{ids3[2]}']") == 1
@@ -856,13 +867,13 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
             c.click(tile(free[4]))
             # (since v27 a single click in the tray puts the photo in after her 230 ms wait, so a double-click can show it big instead)
             c.wait_for(f"DesignModel.find(Designer.st, {ids3[2]}).n === {free[4]}", 3)
-            case("tray click with nothing selected: the clicked photo fills the next empty frame (after the 230 ms wait, since v27)", blk(st(), ids3[2])["n"] == free[4] and len(st()["blocks"]) == 7 and c.count("#strip .blk.hole") == 0)
+            case("tray click with nothing selected: the clicked photo fills the empty frame on the slide clicked last (v42; after the 230 ms wait, since v27)", blk(st(), ids3[2])["n"] == free[4] and len(st()["blocks"]) == 7 and c.count("#strip .blk.hole") == 0)
             c.key("Escape")
             c.click(tile(free[5]))
             c.wait_for("Designer.st.slides === 8", 3)
             last = st()["blocks"][-1]
-            case("tray click with no empty frame and every slide full: a slide is added for it",
-                 st()["slides"] == 8 and last["n"] == free[5] and last["x"] == 7 * W and c.count("#labels span") == 8, (st()["slides"], last))
+            case("tray click with no empty frame on the slide clicked last: a new slide right after it takes the photo (v42)",
+                 st()["slides"] == 8 and last["n"] == free[5] and last["x"] == 3 * W and c.count("#labels span") == 8, (st()["slides"], last))
             vis = c.rect(f"#strip .blk[data-id='{last['id']}']")
             stg = c.rect("#stage")
             case("...and the strip scrolls so the new slide shows", vis["x"] >= stg["x"] - 1 and vis["right"] <= stg["right"] + 1, (vis, stg))
@@ -1175,7 +1186,8 @@ def check_browser(case, work, port, make_kit, Server, post, get_json):
             # (/design-preview: since v24 the page sends a small picture of the design for the post kit, by itself, after a save)
             case("every request it made was for the page, its state, a made copy of a photo, its own font, a save, or the post kit's small picture of the design",
                  set(asked) <= {"/design.html", "/design-state", "/kit-photo", "/design", "/design-font-file", "/look-font", "/favicon.ico", "/design-preview",
-                                "/ideas-ready", "/kit-cover"}, asked)             # v39: the ideas note, and the shoot row's picture
+                                "/ideas-ready", "/kit-cover",                     # v39: the ideas note, and the shoot row's picture
+                                "/design-font"}, asked)                           # v42 (ours): the look of the text used last, kept by the Assistant
             case("the Finder was never asked for (/open was not requested)", not any("/open" in r["url"] for r in c.requests))
     finally:
         srv.stop()

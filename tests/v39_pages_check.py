@@ -282,7 +282,7 @@ def check_archive(w):
     f = w.studio / "single-archive.json"
     real = P.all_posts
     ids = ["post%02d" % i for i in range(12)]
-    P.all_posts = lambda: [{"id": i} for i in ids]
+    P.all_posts = lambda with_cal=True: [{"id": i} for i in ids]
     try:
         case("a single post is put in the Archived tab", P.set_archived(ids[0], True) and js(f)["ids"] == [ids[0]])
         if CAN_LOCK_OUT:

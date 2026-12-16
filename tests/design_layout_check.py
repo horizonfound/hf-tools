@@ -209,8 +209,10 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                 case(f"{tag}: the slides' row runs Slides, Background, Brand colors, Your logo (v36), + Add text, Size, Snap into line, Undo",
                      order == ["g-slides", "g-bg", "g-brand", "g-logo", "g-text", "g-view", "g-snap", "g-undo"], order)
                 order1 = J(c, "Array.prototype.map.call(document.querySelectorAll('#tools-designs > .group'), function(g){ return g.id; })")
-                case(f"{tag}: the design's row runs Shoot, Design (name, status, My designs, Duplicate design), + Add slides, + New design and Save as template; Fill empty frames is not in it",
-                     order1 == ["g-shoot", "g-design", "g-new"] and J(c, "Array.prototype.map.call(document.querySelectorAll('#g-new > button'), function(b){ return b.id; })") == ["add-slides", "new-design", "save-template"]
+                # v42: her + Blank slide sits after + New design (left out from 1024 to 1279 px, where the row has no room for it)
+                case(f"{tag}: the design's row runs Shoot, Design (name, status, My designs, Duplicate design), + Add slides, + New design, + Blank slide (v42) and Save as template; Fill empty frames is not in it",
+                     order1 == ["g-shoot", "g-design", "g-new"] and J(c, "Array.prototype.map.call(document.querySelectorAll('#g-new > button'), function(b){ return b.id; })") == ["add-slides", "new-design", "blank-slide", "save-template"]
+                     and J(c, "getComputedStyle(document.getElementById('blank-slide')).display === 'none'") == (1024 <= w <= 1279)
                      and c.js("document.getElementById('selcap').contains(document.getElementById('fill-holes'))"), order1)
                 # the selection: a photo, then text, then nothing
                 c.js("Designer.select(1)")
@@ -296,7 +298,10 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
             hi = J(c, "Number(document.getElementById('view-size').max)")
             room = J(c, "document.getElementById('stage').clientWidth - 2 * document.getElementById('stripwrap').offsetLeft")
             case("Size slider: it runs from 'every slide fits across the window' (never under 40, never over 140) up to 480, and sits at the strip's size",
-                 lo == max(40, min(140, room // 7)) and hi == 480 and J(c, "Number(document.getElementById('view-size').value)") == v0, (lo, hi, room, v0))
+                 lo == max(40, min(140, (room - 22) // 8)) and hi == 480 and J(c, "Number(document.getElementById('view-size').value)") == v0, (lo, hi, room, v0))
+            # v42: the small end now counts the Blank slide spot, which put the slider's thumb right under its middle at
+            # 1024 px (a click on the thumb changes nothing); from the small end the middle is clear of the thumb
+            c.set_value("#view-size", str(lo))
             c.click("#view-size", fx=0.5)       # a click on its middle: the strip follows at once
             v_mid = J(c, "Designer.view()")
             case("Size slider: a click on its middle draws the strip at that size at once", abs(v_mid - (lo + hi) / 2) <= 6 and v_mid != v0 and abs(c.rect("#strip")["w"] - 7 * v_mid) < 2, (v_mid, lo, hi))
@@ -319,7 +324,7 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
             lo20 = J(c, "Number(document.getElementById('view-size').min)")
             m20 = measure(c)
             case("twenty slides: the strip still starts at a third of the window tall (it scrolls sideways), and the slider's small end is 'all twenty fit'",
-                 m20["slideH"] == m["slideH"] and lo20 == max(40, min(140, room // 20)), (m20["slideH"], m["slideH"], lo20))
+                 m20["slideH"] == m["slideH"] and lo20 == max(40, min(140, (room - 22) // 21)), (m20["slideH"], m["slideH"], lo20))
             c.key("Tab")
             c.js("document.getElementById('view-size').focus({preventScroll: true})")
             c.key("Home")
@@ -348,14 +353,14 @@ def check_layout_browser(case, work, port, make_kit, Server, post, get_json):
                  not over["blk"] and not over["ring"] and not over["sel"], over)
             c.js("Designer.select(1)")
             edge = J(c, "(function(){ var s = document.querySelector('#over .selbox'), hs = {}; Array.prototype.forEach.call(s.querySelectorAll('.h'), function(h){ hs[h.dataset.h] = !h.classList.contains('out') && getComputedStyle(h).display !== 'none'; }); return {hs: hs, clip: s.querySelector('.ring').style.clipPath}; })()")
-            case("clip: a frame that fills its slide, reaching every edge of the strip: all four handles are drawn whole and the ring is not cut",
-                 all(edge["hs"].values()) and inset(edge["clip"]) == [-3, -3, -3, -3], edge)
+            case("clip: a frame that fills its slide, reaching every edge of the strip: all four handles are drawn whole and the ring is not cut (v42: a text box's side bars are not shown on a photo)",
+                 all(edge["hs"][k] for k in ("tl", "tr", "bl", "br")) and not edge["hs"]["ml"] and not edge["hs"]["mr"] and inset(edge["clip"]) == [-3, -3, -3, -3], edge)
             c.key("Meta+Z")
             case("clip: Undo puts the pulled frame back, and its handles all show again", J(c, "Designer.M.find(Designer.st, 3).y") == 0 and J(c, "document.querySelectorAll('#over .selbox .h.out').length") == 0)
             # a text box: its two side handles at mid-height; pulled so its middle is above the strip, both are out
             c.js("Designer.select(8)")
             tsel = J(c, "(function(){ var s = document.querySelector('#over .selbox'); return Array.prototype.map.call(s.querySelectorAll('.h'), function(h){ return [h.dataset.h, h.classList.contains('out'), getComputedStyle(h).display !== 'none']; }); })()")
-            case("clip: a text box on the strip shows its two side handles", [x for x in tsel if x[2]] == [["tl", False, True], ["br", False, True]], tsel)
+            case("clip: a text box on the strip shows its four corners (v42: they size its words) and its two side bars", [x for x in tsel if x[2]] == [[k, False, True] for k in ("tl", "tr", "bl", "br", "ml", "mr")], tsel)
 
             # ---- a line a press brings is in the bar's first line: it moves nothing, lies over nothing, covers no button ----
             open_page(c, D)

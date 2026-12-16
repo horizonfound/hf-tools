@@ -514,8 +514,11 @@ def check_type_browser(case, work, port, make_kit, Server, post, get_json):
             s = c.js("Designer.scale")
             c.click(centre(2))
             hs = J("Array.prototype.map.call(document.querySelectorAll('#over .selbox .h'), function(h){ var r = h.getBoundingClientRect(), b = document.querySelector('#over .selbox').getBoundingClientRect(); return [h.dataset.h, getComputedStyle(h).display !== 'none', Math.round(r.top + r.height / 2 - (b.top + b.height / 2)), getComputedStyle(h).cursor]; })")
-            case("select: a press on the words selects the box; it has a handle in the middle of each side (a text box changes in width only) and the help line says how",
-                 c.js("Designer.sel") == 2 and [h[:3] for h in hs if h[1]] == [["tl", True, 0], ["br", True, 0]] and all(h[3] == "ew-resize" for h in hs if h[1])
+            # v42 (hers): four corners that size the words, and a bar in the middle of each side that changes the width
+            case("select: a press on the words selects the box; four corners (v42: they size its words) and a bar in the middle of each side (its width), and the help line says how",
+                 c.js("Designer.sel") == 2 and [h[0] for h in hs if h[1]] == ["tl", "tr", "bl", "br", "ml", "mr"]
+                 and [h[2] for h in hs if h[0] in ("ml", "mr")] == [0, 0] and all(h[3] == "ew-resize" for h in hs if h[0] in ("ml", "mr"))
+                 and [h[3] for h in hs if h[0] in ("tl", "tr", "bl", "br")] == ["nwse-resize", "nesw-resize", "nesw-resize", "nwse-resize"]
                  and c.text("#selhint") == "Text. Type in the box next to “Text” here, or double-click the words. Drag to move it, or pull a side to make it wider or narrower.", (hs, c.text("#selhint")))
             c.js("document.activeElement && document.activeElement.blur()")
             c.double_click(centre(2))
@@ -530,7 +533,7 @@ def check_type_browser(case, work, port, make_kit, Server, post, get_json):
                  abs(b["x"] - (before["x"] + round(31 / s, 2))) < 0.02 and abs(b["y"] - (before["y"] + round(17 / s, 2))) < 0.02 and dict(b, x=0, y=0) == dict(before, x=0, y=0), b)
             # pull the right-hand side in: narrower, more lines, taller; the top and the left stay
             before = sel()
-            hx, hy = handle("br")
+            hx, hy = handle("mr")      # v42: the side bar (a corner now sizes the words)
             c.drag((hx, hy), (hx - 90, hy + 40), steps=6, alt=True, release=False)
             mid = probe(2)
             sb = c.rect("#over .selbox")
@@ -545,7 +548,7 @@ def check_type_browser(case, work, port, make_kit, Server, post, get_json):
                  and b["h"] == round(len(p["dom"]) * 96 * 1.15, 2) and len(p["dom"]) > lines0, (b, len(p["dom"])))
             c.click("#undo")
             case("resize: one Undo step puts the width AND the height back", sel() == before, sel())
-            hx, hy = handle("tl")
+            hx, hy = handle("ml")      # v42: the left side bar
             c.drag((hx, hy), (hx + 5000, hy), steps=4, alt=True)
             case("resize: a text box is never narrower than 80", sel()["w"] == 80 and sel()["h"] == round(len(probe(2)["dom"]) * 96 * 1.15, 2), sel())
             p = probe(2)

@@ -99,6 +99,11 @@ def records(folder, work):
             b = STAMP.sub(b'"\\1": 0', b)
             for pat, to in OF_THE_MOMENT:
                 b = pat.sub(to, b)
+            if rel.endswith(".html"):
+                # v42 (Dec 16): Nicole changed the pages' styles and scripts on purpose (the kit header's fan, the
+                # calendar pop-up's line for a single post), so those may differ from the code as it was; the page's
+                # words, links and photos are still compared
+                b = re.sub(rb"<(style|script)\b[^>]*>.*?</\1>", rb"<\1/>", b, flags=re.S)
             out[rel] = b
     return out
 

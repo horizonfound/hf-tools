@@ -804,7 +804,7 @@ def check_v27_page(case, work):
     case("v27 page: the view part is the last script on the page, its styles in the parts' CSS, its window one of the page's sheets",
          names_[-1] == "DESIGN_VIEW_JS" and "#view-img{" in design_page.PART_CSS and ".th .see{" in design_page.PART_CSS and "D.modals.make('view')" in view)
     case("v27 page: the picture is the Assistant's made copy by number (never a path, nothing new fetched), Use is the tray's own click, and the arrow keys step round the tray's order",
-         "D.photoUrl(n, 'l')" in view and "/full/" not in view and "D.clickPhoto(n)" in view and "step(e.key === 'ArrowLeft' ? -1 : 1)" in view and "((i + d * k) % list.length + list.length) % list.length" in view)
+         "D.photoUrl(n, 'l')" in view and "/full/" not in view and "(D.putInSelected || D.clickPhoto)(n)" in view and "step(e.key === 'ArrowLeft' ? -1 : 1)" in view and "((i + d * k) % list.length + list.length) % list.length" in view)
     case("v27 page: Use says Put it in the selected frame with a frame selected, else Use this photo; and the window closes when the design changes under it",
          "D.label(useBtn, b && M.isFrame(b) ? WORDS.viewPut : WORDS.viewUse);" in view and "D.on('design', function(){ if (D.modals.isOpen(modal)) close(); });" in view)
 

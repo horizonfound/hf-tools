@@ -206,7 +206,9 @@ def check_list_page(s):
     case("What's a post kit? stays, as a link that opens her two sentences (v35)", "What's a post kit?" in html_mod.unescape(body) and "One place for everything you'll post from a shoot." in html_mod.unescape(body)
          and "id='what' hidden" in body)
     # v36 (Dec 1): Your library and Single posts are two cards above the kits; the search and the count sit under them
-    case("the library's card sits above the search box and the shoots (v36)", re.search(r"id='vault'.*id='single'.*id='find'.*id='grid'", body, re.S) is not None)
+    # v42 (Nicole, Dec 15): Your library is off the post kits page; Single posts sits above the search and the shoots
+    case("no library card on the post kits page (v42); Single posts above the search box and the shoots",
+         "id='vault'" not in body and re.search(r"id='single'.*id='find'.*id='grid'", body, re.S) is not None)
     code, j, _ = s.http("GET", "/home-data")
     v = (j or {}).get("vault") or {}
     case("the list's data carries the vault's card: every post kit's photos counted (8 + 9 + 10), not made yet, three shoots' pictures by folder name",
@@ -230,8 +232,10 @@ def check_open_guard(s):
     for path in ("/vault-add", "/vault-clips"):
         code, j = s.post(path, origin="http://evil.example")
         case(f"{path} from another Origin is refused (403)", code == 403 and not (j or {}).get("ok"), (code, j))
-    code, j = s.post("/vault-add")
-    case("+ Add a shoot before there is a vault copies nothing and says so in plain words", code == 200 and j.get("ok") is False and "library" in j.get("words", ""), j)
+    # v42 (Nicole, Dec 15): a plain + Add to my library press now makes the library itself before it asks for the
+    # folder (tests/v42_first_time_check.py); here only a body that isn't {} is pressed, which must make nothing
+    code, j = s.post("/vault-add", body={"kit": "x"})
+    case("+ Add a shoot with a body that is not {} is refused", code == 400 and not (j or {}).get("ok"), (code, j))
     case("none of that made a vault or a folder", s.vault() is None and sorted(os.listdir(s.content)) == listing)
 
 
@@ -513,31 +517,19 @@ def check_browser_list(c, s):
     group("the post kits list in a browser")
     base = "http://127.0.0.1:%d" % s.port
     c.open(base + "/make-posts")
-    c.wait_for("!document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
-    # her v35 (Dec 1): My vault is a cream ROW above the kits (not the dark card: "the black made the orange look loud")
-    q = c.js("""(() => { const v = document.getElementById('vault'), cards = [...document.querySelectorAll('#grid .kit')];
-      const r = v.getBoundingClientRect(), others = cards.map(x => x.getBoundingClientRect());
-      return {name: v.querySelector('b').textContent, small: v.querySelector('small').textContent,
-        buttons: [...v.querySelectorAll('button, a')].map(b => b.textContent.trim()), alone: others.every(o => o.top >= r.bottom - 1),
-        bg: getComputedStyle(v).backgroundColor, h1: document.querySelector('h1').innerText, shoots: cards.length,
-        menus: [...document.querySelectorAll('#grid .kit .menu [data-a=arch]')].length, inGrid: !!v.closest('#grid'),
-        sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth}; })()""")
-    case("My vault is first, a row of its own above the shoots", (not q["inGrid"]) and q["alone"] and q["shoots"] == 3, q)
-    case("it reads Your library / Every photo and clip from every shoot, plus anything you add · 27 photos, with one button, Open my library, and no Archive (v36)",
-         q["name"] == "Your library" and q["small"] == "Every photo and clip from every shoot, plus anything you add · 27 photos" and q["buttons"] == ["Open my library"] and q["menus"] == 3, q)
-    case("it is a cream row now, not the dark card", q["bg"] == "rgb(245, 243, 239)", q["bg"])
+    c.wait_for("document.querySelectorAll('#grid .kit').length === 3", 15)
+    # v42 (Nicole, Dec 15: "why is the library on the post kit page?"): no Your library row; Single posts is first
+    q = c.js("""(() => ({vault: !!document.getElementById('vault'), single: !!document.getElementById('single'),
+        h1: document.querySelector('h1').innerText, shoots: document.querySelectorAll('#grid .kit').length,
+        menus: [...document.querySelectorAll('#grid .kit .menu [data-a=arch]')].length}))()""")
+    case("no Your library row on the post kits page (v42); Single posts is there, the shoots are three, each with Archive",
+         not q["vault"] and q["single"] and q["shoots"] == 3 and q["menus"] == 3, q)
     case("the title on the screen: Your post kits", q["h1"].replace("\n", " ") == "Your post kits", q["h1"])
-    c.js("(() => { const f = document.getElementById('find'); f.value = 'zzz no such shoot'; f.dispatchEvent(new Event('input')); })()")
-    q = c.js("({v: !document.getElementById('vault').hidden, shown: document.getElementById('vault').getBoundingClientRect().height > 50, shoots: document.querySelectorAll('#grid .kit').length, empty: document.querySelector('#grid > p').textContent})")
-    case("a search that hides every shoot leaves My vault where it is", q["v"] and q["shown"] and q["shoots"] == 0 and "No post kit called" in q["empty"], q)
     c.js("(() => { const f = document.getElementById('find'); f.value = 'vault'; f.dispatchEvent(new Event('input')); })()")
-    case("... and searching for the word vault finds no shoot (the vault is not one), with the row still there",
-         c.js("document.querySelectorAll('#grid .kit').length === 0 && !document.getElementById('vault').hidden"))
+    case("searching for the word vault finds no shoot (the vault is not one)", c.js("document.querySelectorAll('#grid .kit').length === 0"))
     c.js("(() => { const f = document.getElementById('find'); f.value = ''; f.dispatchEvent(new Event('input')); })()")
     case("still no vault on the disk: looking at the list made nothing", s.vault() is None)
-    c.click("#vGo")
-    c.wait_for("location.pathname === '/library' && document.readyState === 'complete'", 20)
-    case("Open my library makes the vault (the library's store) and lands on Your library (v36)", s.vault() is not None and len(s.vaults()) == 1 and c.js("location.pathname") == "/library", c.js("location.href"))
+    open_by_request(s)
     case("no error on the way", not c.errors, c.errors[:3])
 
 
@@ -586,9 +578,9 @@ def check_browser_vault(c, s):
     c.open(here + "?fan=0")
     c.wait_for("!!document.querySelector('.nv-links a[href=\"/make-posts\"]')", 15)
     c.click(".nv-links a[href='/make-posts']")
-    c.wait_for("location.pathname === '/make-posts' && !document.getElementById('vault').hidden && document.querySelectorAll('#grid .kit').length === 3", 15)
-    q = c.js("({small: document.querySelector('#vSmall').textContent, n: document.querySelectorAll('#grid .kit').length})")
-    case("the top bar leads back to the post kits, where My vault is still first and the shoots are still three", re.fullmatch(r"Every photo and clip from every shoot, plus anything you add · \d+ photos", q["small"]) and q["n"] == 3, q)
+    c.wait_for("location.pathname === '/make-posts' && document.querySelectorAll('#grid .kit').length === 3", 15)
+    q = c.js("({vault: !!document.getElementById('vault'), n: document.querySelectorAll('#grid .kit').length})")
+    case("the top bar leads back to the post kits, with no library row there (v42) and the shoots still three", not q["vault"] and q["n"] == 3, q)
     case("no error on any of these pages", not c.errors, c.errors[:3])
 
 

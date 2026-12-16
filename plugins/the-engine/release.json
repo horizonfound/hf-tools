@@ -1,7 +1,13 @@
 {
-  "number": 23,
+  "number": 24,
   "date": "Dec 16, 2026",
   "new": [
+    "First time on a page (editing queue, calendar, grid, library, single post ideas), a short how-to shows what it's for. Got it hides it for good.",
+    "Single posts are laid out like your post kits, and each one's three dots can put it on your calendar.",
+    "Single post ideas: + Get new ideas, and stories ideas can show your clips.",
+    "Ideas for a shoot come out fresher: the Assistant skips ideas it gave you in the last few sets.",
+    "Designer: clicking a photo adds it (never replaces one), drag a photo between slides for a new slide, + Blank slide and + Blank story, new text starts in the look you used last, copy and paste a box, and pull a corner to size text.",
+    "How it works on Home has new words and pictures framed on the people.",
     "Fixes: in Your library's clips on a reel, tapping a clip again right after adding it takes it back out; on a PC, Save the names on Name your shoots no longer stops partway when a file is busy for a moment.",
     "Back up a card: watch it happen. Each photo shows with a check as it lands, with how many are left and about how long. When it's done, one button takes you to the report.",
     "The report walks you through what comes next, one step at a time, ending with adding the shoot to your editing queue.",

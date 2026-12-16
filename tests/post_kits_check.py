@@ -534,8 +534,9 @@ def check_routes(w):
     case("... three pictures for a kit with three or more photos, ONE for a kit with one or two, none with none",
          len(kt["2026-09-23 Hannah"]["pics"]) == 3 and len(kt["2026-08-20 Katie Austin Maternity"]["pics"]) == 1 and len(kt["2026-11-23 Assistant ohotos"]["pics"]) == 1
          and kt[hbc.ODD_FOLDER]["pics"] == [] and all(p.startswith("/kit-cover?kit=") for k in d["kits"] for p in k["pics"]))
-    case("... My vault is a row, not a kit, with up to three previews; Single posts has none yet",
-         "My vault" not in kt and d["vault"] and 1 <= len(d["vault"]["pics"]) <= 3 and d["singles"] == {"count": 0, "pics": []}, (d.get("vault"), d.get("singles")))
+    # v42 (Nicole, Dec 15): Your library is off the post kits page, so its row's facts aren't worked out ("vault": None)
+    case("... My vault is not a kit and has no row here (v42); Single posts has none yet",
+         "My vault" not in kt and d["vault"] is None and d["singles"] == {"count": 0, "pics": []}, (d.get("vault"), d.get("singles")))
     for path in ("/post-kits-data", "/kit-cover?kit=%s&i=1" % quote("2026-09-23 Hannah")):
         c1, _ = w.get(path, headers={"Sec-Fetch-Site": "cross-site"})
         c2, _ = w.get(path, headers={"Host": "evil.example:%d" % w.port})
@@ -635,20 +636,14 @@ def check_page(c, w):
     case("with post kits, the how-to is not shown", c.js("document.getElementById('first').hidden") and not c.js("document.body.classList.contains('empty')"))
     case("the search box and the count, hers", c.js("document.getElementById('find').placeholder") == "Find a post kit" and c.text("#count") == "9 post kits, newest first", c.text("#count"))
     # the two rows
-    c.wait_for("document.querySelectorAll('#vIms img').length > 0 || !!document.querySelector('#vIms .plus')", 10)
-    case("Your library, then Single posts, as two cards before the kits (v36)", c.js("(() => { const v = document.getElementById('vault').getBoundingClientRect(), s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return v.bottom <= s.top && s.bottom <= g.top; })()")
-         and c.text("#vault b") == "Your library" and c.text("#single b") == "Single posts")
-    # (v39: the Single posts row has one more line, Not sure what to post? Get ideas, so it may be a little taller)
-    case("the rows are cream, not black, and match", c.js("getComputedStyle(document.getElementById('vault')).backgroundColor") == "rgb(245, 243, 239)"
-         and c.js("getComputedStyle(document.getElementById('single')).backgroundColor") == "rgb(245, 243, 239)"
-         and 0 <= c.js("document.getElementById('single').getBoundingClientRect().height") - c.js("document.getElementById('vault').getBoundingClientRect().height") <= 20
-         and c.js("document.getElementById('spIdeas').getAttribute('href')") == "/single-ideas",
-         (c.js("document.getElementById('vault').getBoundingClientRect().height"), c.js("document.getElementById('single').getBoundingClientRect().height")))
-    case("the library's line is hers (v36), with its count", re.match(r"Every photo and clip from every shoot, plus anything you add · \d+ photos?$", c.text("#vSmall")), c.text("#vSmall"))
-    case("the two buttons are the same size and line up: Open my library, + New single post (v36)",
-         c.text("#vGo") == "Open my library" and c.text("#spBtn") == "+ New single post"
-         and c.js("(() => { const a = document.getElementById('vGo').getBoundingClientRect(), b = document.getElementById('spBtn').getBoundingClientRect(); return Math.abs(a.width - b.width) < 0.6 && Math.abs(a.height - b.height) < 0.6 && Math.abs(a.left - b.left) < 0.6; })()"))
-    case("the vault row shows up to three small previews", 1 <= c.count("#vIms img") <= 3 and c.count("#vIms .plus") == 0, c.count("#vIms img"))
+    # v42 (Nicole, Dec 15: "why is the library on the post kit page?"; "I don't think it needs to say not sure what to post"):
+    # no Your library row and no Get ideas link; the Single posts row alone, before the kits, with the same space above as under
+    c.wait_for("!!document.querySelector('#spIms .plus') || document.querySelectorAll('#spIms img').length > 0", 10)
+    case("no Your library row and no Get ideas on the post kits page (v42)", c.js("document.getElementById('vault')") is None
+         and c.js("document.getElementById('spIdeas')") is None and not any(w in c.js("document.querySelector('.wrap').innerText") for w in ("Open my library", "Not sure what to post")))
+    case("Single posts is a cream row before the kits (v42)", c.js("(() => { const s = document.getElementById('single').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return s.bottom <= g.top; })()")
+         and c.text("#single b") == "Single posts" and c.js("getComputedStyle(document.getElementById('single')).backgroundColor") == "rgb(245, 243, 239)"
+         and c.js("getComputedStyle(document.getElementById('single')).marginTop") == "24px" and c.text("#spBtn") == "+ New single post")
     case("Single posts with nothing in it: its line with no count, and ONE small + spot, never three empty squares",
          c.text("#spSmall") == "One reel, carousel or stories without a whole post kit" and c.js("document.getElementById('spIms').children.length") == 1 and c.count("#spIms .plus") == 1)
     # the grid
@@ -748,7 +743,7 @@ def check_page(c, w):
     case("... and still finds a renamed kit by its folder's name", texts(c, "#grid .kit .nm b") == ["Assistant photos"])
     hbc.search(c, "zzz nobody")
     case("... nothing by that name: her line", texts(c, "#grid > p") == ["No post kit called “zzz nobody”."], texts(c, "#grid > p"))
-    case("... the two rows are never hidden by the search", not c.js("document.getElementById('vault').hidden") and c.js("document.getElementById('single').offsetParent !== null"))
+    case("... the Single posts row is never hidden by the search", c.js("document.getElementById('single').offsetParent !== null"))
     hbc.search(c, "")
     # the two buttons open the ONE box that adds photos (new_kit_box.py's, /box.js on this same server), each in its mode
     c.wait_for("typeof window.open_new_kit_box === 'function'", 10)
@@ -826,15 +821,6 @@ def check_page(c, w):
     case("... Save renames what the Assistant shows: the heading says it, the record holds it, the folder keeps its name",
          ok and w.rec("2026-09-23 Hannah")["shown_name"] == "Hannah at the beach" and (w.content / "2026-09-23 Hannah").is_dir() and c.js("location.pathname") == "/content/2026-09-23%20Hannah/Post%20kit.html")
     w.rename("2026-09-23 Hannah", "Hannah")
-    # the vault row
-    c.open(w.url("/make-posts"))
-    c.wait_for("document.querySelectorAll('#grid .kit').length > 0", 15)
-    c.click("#vGo")
-    try:
-        c.wait_for("location.pathname === '/library'", 15)
-    except chrome_drive.Timeout:
-        pass
-    case("Open my library opens Your library (v36)", c.js("location.pathname") == "/library", c.js("location.pathname"))
 
 
 def check_empty(c, w):
@@ -845,8 +831,8 @@ def check_empty(c, w):
          and texts(c, "#first .step b") == ["Add your finished photos and videos.", "Name it and press Make my post kit."])
     case("... and the search, the count, the grid and See archived are not", all(c.js("document.querySelector(%s).offsetParent === null" % json.dumps(s)) for s in (".tools", "#grid", ".archived")))
     # (v36 fix round: her section 13 puts both cards above the shoots, so Your library is there for someone brand new too)
-    case("... the Your library card is there with nothing in it (its + spot), and the Single posts row with its + spot",
-         not c.js("document.getElementById('vault').hidden") and c.count("#vIms .plus") == 1 and c.count("#spIms .plus") == 1)
+    case("... no Your library card (v42), and the Single posts row with its + spot",
+         c.js("document.getElementById('vault')") is None and c.count("#spIms .plus") == 1)
     c.js("window.__box = []; window.open_new_kit_box = function(o){ window.__box.push(o); };")
     c.click("#firstBtn")
     time.sleep(0.3)

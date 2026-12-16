@@ -75,7 +75,7 @@ DESIGN_VIEW_JS = r"""
   useBtn.addEventListener('click', function(){
     var n = VIEW;
     close();
-    if (n != null && D.clickPhoto) D.clickPhoto(n);
+    if (n != null && (D.putInSelected || D.clickPhoto)) (D.putInSelected || D.clickPhoto)(n);   // ours (v42): into the selected frame, as it says
   });
   // the arrow keys browse while the window is open (Escape closes it, as every sheet); the strip's keys are off meanwhile
   document.addEventListener('keydown', function(e){

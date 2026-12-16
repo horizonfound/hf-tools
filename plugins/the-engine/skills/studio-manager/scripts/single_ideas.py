@@ -69,7 +69,18 @@ NO_WORDS = {"caption", "captions", "hook", "hooks", "hashtag", "hashtags", "cta"
 
 # her mock-up's words, word for word (round 5); the few marked "ours" are what it didn't picture
 W = {
-    "title_a": "Ideas for a", "title_b": "single post",
+    "title_a": "Your single post", "title_b": "ideas",          # v42 (Nicole, Dec 15, her approved mock-up)
+    "v42_lede": "Stuck on what to post? Every idea I give you is saved here, newest first. Tap the ones you love, and I'll put them on your posting calendar.",
+    "v42_new": "+ Get new ideas", "v42_ask_h": "Get new ideas", "v42_close": "Close",
+    # v42 (Nicole, Dec 15, her approved mock-up): the first-time how-to (first_time.py's look), her words
+    "v42_ft_lead": ["Not sure what to post? I’ll come up with ideas made from the photos and videos in your library, plus what’s trending on Instagram right now.",
+                    "Your library has everything from your post kits and anything else you’ve added, so your ideas can come from any shoot. Every idea is saved here, so you can come back to it anytime."],
+    "v42_ft_steps": [["Press + Get new ideas at the top.", "If you want a certain kind of post, like a reel or a carousel, choose it. If not, I’ll give you ideas from everything in your library."],
+                     ["Copy the line into the chat.", "Your ideas show up right here on this page."],
+                     ["Tap the ones you love.", "I’ll put them on your posting calendar, and you can make them whenever you’re ready."]],
+    "v42_ft_note": "These steps go away once you have your first ideas.",
+    "v42_ph": "Your ideas show up here.",
+    "v42_ask_p": "Pick what kind of post, add anything you have in mind, then copy the line into the chat. Your new ideas show up at the top of this page.",
     "lede": "I'll look through your whole library, every shoot, and come up with posts made from your own photos.",
     "home": "← Home",
     "q_kind": "What kind of post?", "anything": "Anything",
@@ -549,7 +560,10 @@ def state():
                   key=lambda x: str(x.get("archived")), reverse=True)
     archived = [pub(x) for x in arch]
     hidden = d.get("kit_hidden") if isinstance(d.get("kit_hidden"), dict) else {}
-    kitideas, kitarch = _kit_unmade(hidden), _kit_unmade(hidden, "archived")
+    # v42 (Nicole, Dec 15: "The ideas you haven't made yet should only be the single post ideas, not from all the post
+    # kits"): a post kit's ideas stay on its own post kit page, so this page lists only ideas for a single post
+    # (this takes back her Dec 8 ask to list them here). _kit_unmade stays for the calendar's own use.
+    kitideas, kitarch = [], []
     st = {"ok": True, "newest": newest, "older": older, "made": made, "kitideas": kitideas, "archived": archived,
           "kitarchived": kitarch, "vault": vname}
     st["stamp"] = hashlib.sha1(json.dumps([newest, older, made, len(bs), archived, kitideas, kitarch], sort_keys=True).encode("utf-8")).hexdigest()[:12]
@@ -745,6 +759,17 @@ def _find(d, iid):
 _MAKING = threading.Lock()      # ours (v39 fix): one Make this at a time: a second press finds what the first began
 
 
+def clips_left_line(x):
+    """ours (v42): the library's own line when this idea's kind holds photos only and the idea has clips (a stories
+    idea with clips plays them on its card), else ""."""
+    import library_page
+    if not isinstance(x, dict) or x.get("kind") not in library_page.PHOTO_ONLY:
+        return ""
+    if not any(isinstance(i, str) and i.startswith("c:") for i in x.get("photos") or []):
+        return ""
+    return library_page.WORDS["fit_photos" if x["kind"] == "photos" else "fit_photo_kinds"]
+
+
 def make(iid):
     with _MAKING:
         return _make(iid)
@@ -822,6 +847,11 @@ def _make(iid):
     code, out = library_page.make(x["kind"], x["photos"], plan)
     if code != 200 or not out.get("ok"):
         return code, out
+    left_line = clips_left_line(x)
+    if left_line:
+        # ours (v42): a stories (or carousel, or photo reel) idea's clips play on its card, but those posts hold photos
+        # only, so its post is made with the photos and the page says the clips wait in the library (her own line)
+        out = dict(out, words=" ".join(t for t in (out.get("words") or "", left_line) if t), left=True)
     with _lock(kit):
         d = load(kit)
         y = _find(d, iid)
@@ -1062,9 +1092,13 @@ JS = r"""
     if (!j || !j.ok) { stop(j && j.words); return; }
     if (j.go) { location.href = j.go; return; }
     const tray = j.tray;
+    // ours (v42): a line said with the make (the clips of a stories idea wait in your library) stays on screen a few
+    // seconds before the post's page opens, so it is read
+    const said = j.words ? (told(b, j.words), Date.now()) : 0;
+    const goTo = u => { const w = said ? Math.max(0, said + 4500 - Date.now()) : 0; setTimeout(() => { location.href = u; }, w); };
     const tick = async () => {
       let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(tray), {cache: 'no-store'})).json(); } catch (e) {}
-      if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
+      if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { goTo(s.go); return; }
       if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { stop(s.words); return; }
       setTimeout(tick, 600);
     };
@@ -1113,7 +1147,7 @@ V40_CSS = r"""
 .rp{position:absolute;inset:0;z-index:1;cursor:pointer}
 .rp img,.rp video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
 .rp .on{opacity:1}
-.rp .cap{position:absolute;left:9%;right:9%;top:9%;text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
+.rp .cap{position:absolute;left:9%;right:9%;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
 .rp .bars{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;z-index:3}.rp .bars i{flex:1;height:2.5px;background:rgba(255,255,255,.4)}.rp .bars i.d{background:#fff}
 .pp{position:absolute;left:10px;bottom:10px;z-index:5;width:34px;height:34px;border-radius:50%;background:rgba(22,22,26,.6);color:#fff;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .car{position:absolute;inset:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#fff;z-index:1}
@@ -1122,6 +1156,11 @@ V40_CSS = r"""
 .car .sl.n1{gap:0}.car .sl.n2{grid-template-columns:1fr 1fr;padding:4px}.car .sl.n3{grid-template-columns:1fr 1fr 1fr;padding:4px}
 .car .sl.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;padding:4px}
 .car .sl img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
+.car.dst .sl.ss{background:#d9d5ce;display:flex;align-items:center;justify-content:center}
+.car .sl.ss .sbox{position:relative;height:100%;aspect-ratio:9/16;overflow:hidden;background:#000}
+.car .sl.ss .scap{font-size:13px}
+.car .sl.ss video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s}.car .sl.ss video.on{opacity:1}
+.car .sl .scap{position:absolute;left:14%;right:14%;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:2}
 .car .sl.dsl{padding:0;display:block}.car .sl.dsl img{width:calc(100% + 2px);height:calc(100% + 2px);margin:-1px}
 .car:has(.dsl){background:transparent}.car.dst,.car.dst .sl.dsl{background:#d9d5ce}.car.dst .sl.dsl img{object-fit:contain;width:100%;height:100%;margin:0}
 .dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none;z-index:3}
@@ -1197,6 +1236,13 @@ V40_JS = r"""
     if ((x.kind === 'carousel' || x.kind === 'stories') && x.dcard && x.dcard.urls && x.dcard.urls.length) {   // v41: its design, slide by slide
       pic = `<div class="car${x.kind === 'stories' ? ' dst' : ''}">${x.dcard.urls.map(u => `<div class="sl dsl"><img src="${esc(u)}" alt="" loading="lazy"></div>`).join('')}</div>`
         + (x.dcard.urls.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.dcard.urls.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
+    } else if (x.kind === 'stories' && x.items.some(i => i.clip)) {
+      // v42 (Nicole, Dec 15, "A day on set with me" as her Dec 7 mock-up had it): stories with clips swipe, one photo or
+      // clip a story, each with its words; a clip plays its moment, over and over, while its story is the one showing
+      const wAt = k => { const w = (x.words || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
+      // (Nicole, Dec 15: "not the right proportions") each story is a whole 9:16 story with gray around it, as a designed one's card
+      pic = `<div class="car dst">${x.items.map((i, k) => `<div class="sl n1 ss"${i.clip ? ` data-vc="${esc(i.vc)}" data-s="${+i.s || 0}" data-e="${+i.e || 0}"` : ''}><div class="sbox"><img src="${esc(i.clip ? (i.st || '') : i.u)}" alt="" loading="lazy">${wAt(k) ? `<span class="scap">${esc(wAt(k))}</span>` : ''}</div></div>`).join('')}</div>`
+        + (x.items.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.items.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
     } else if ((x.kind === 'carousel' || x.kind === 'stories') && x.slides && x.slides.length) {      // v41: stories swipe too
       pic = `<div class="car">${x.slides.map(sl => { const n = Math.min(4, sl.length); return `<div class="sl n${n}">${sl.slice(0, 4).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`; }).join('')}</div>`
         + (x.slides.length > 1 ? `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${x.slides.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>` : '');
@@ -1229,11 +1275,60 @@ V40_JS = r"""
         const l = el.querySelector('.arw.l'), r = el.querySelector('.arw.r');
         if (l) l.onclick = e => { e.stopPropagation(); car.scrollTo({left: (at() - 1) * car.clientWidth, behavior: 'smooth'}); };
         if (r) r.onclick = e => { e.stopPropagation(); const n = at() + 1 >= dots.length ? 0 : at() + 1; car.scrollTo({left: n * car.clientWidth, behavior: 'smooth'}); };
+        if (car.querySelector('.sl[data-vc]')) storyClips(el, car, at);
         return;
       }
       const rp = el.querySelector('.rp'); if (!rp) return;
       player(el, rp, x);
     });
+  }
+  // v42: a story that is a clip plays its moment (muted, round and round) while it is the story showing
+  function storyClips(el, car, at){
+    const sls = [...car.children];
+    // (Dec 15, "the videos aren't playing") one fetch per clip, shared: a story swiped to while its clip is still on the
+    // way waits for it, instead of finding it "already asked for" and never playing it
+    function vidOf(sl){
+      if (sl._p) return sl._p;
+      if (!live || !S.vault) return Promise.resolve(null);
+      sl._p = (async () => {
+        try { const j = await (await fetch('/vault-clip?id=' + encodeURIComponent(sl.dataset.vc), {cache: 'no-store'})).json();
+              if (j && j.ok && j.play) { const v = document.createElement('video'), s = +sl.dataset.s || 0, e = +sl.dataset.e || 0;
+                v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'; v.loop = false;
+                v.src = '/reel-video?kit=' + encodeURIComponent(S.vault) + '&key=' + encodeURIComponent(j.key) + '#t=' + s + ',' + e;
+                v.addEventListener('loadedmetadata', () => { try { v.currentTime = s; } catch (er) {} });
+                v.addEventListener('timeupdate', () => { if (e > s && v.currentTime >= e) { try { v.currentTime = s; } catch (er) {} } });
+                v.addEventListener('ended', () => { try { v.currentTime = s; } catch (er) {} if (sl._on) v.play().catch(() => {}); });
+                const box = sl.querySelector('.sbox') || sl; box.insertBefore(v, box.querySelector('.scap')); sl._v = v; return v; } } catch (er) {}
+        return null;
+      })();
+      return sl._p;
+    }
+    // keep asking it to play while its story is the one showing: a video that isn't ready yet starts as soon as it is
+    function go(sl, v, tries){
+      if (!sl._on) return;
+      v.classList.add('on');
+      if (v.paused) v.play().catch(() => {});
+      if (tries > 0) setTimeout(() => { if (sl._on && v.paused) go(sl, v, tries - 1); }, 400);
+    }
+    async function showing(){
+      const i = at();
+      sls.forEach((sl, k) => { sl._on = k === i; if (sl._v && k !== i) { sl._v.pause(); sl._v.classList.remove('on'); } });
+      const sl = sls[i]; if (!sl || !sl.dataset.vc) return;
+      const v = await vidOf(sl);
+      if (v && sl._on) go(sl, v, 25);
+    }
+    let tm = null;
+    car.addEventListener('scroll', () => { clearTimeout(tm); tm = setTimeout(showing, 150); }, {passive: true});
+    el.addEventListener('pointerenter', () => sls.forEach(sl => { if (sl.dataset.vc) vidOf(sl); }), {once: true});
+    // a browser may hold a video back until the page is touched: any tap on the page starts the story that is showing,
+    // and a tap on a story's clip plays or pauses it
+    // ours (v42): a card drawn again leaves its old story behind; its listener takes itself off then, so they don't pile up
+    const tapped = () => { if (!car.isConnected) { document.removeEventListener('pointerdown', tapped); return; }
+      const sl = sls[at()]; if (sl && sl._on && sl._v && sl._v.paused) go(sl, sl._v, 3); };
+    document.addEventListener('pointerdown', tapped, {passive: true});
+    car.addEventListener('click', e => { const sl = sls[at()]; if (!sl || !sl.dataset.vc) return; e.stopPropagation();
+      vidOf(sl).then(v => { if (!v) return; if (v.paused) { sl._on = true; go(sl, v, 3); } else v.pause(); }); });
+    showing();
   }
   // a reel or stories plays once from a tap on its picture (tap again to pause) and goes back to the start by itself;
   // text with words shows its first line even before it plays
@@ -1266,7 +1361,7 @@ V40_JS = r"""
     // a clip plays all of its moment before the next piece: its timer starts once its video is really playing (v40 fix, Nicole Dec 11)
     function hold(k, waited){
       const it = x.items[k], v = vids[k];
-      if (it.clip && live && S.vault && waited < 3000 && (vids[k] === undefined || vids[k] === null || v.readyState < 3)) { t = setTimeout(() => { if (playing && i === k) hold(k, waited + 150); }, 150); return; }
+      if (it.clip && live && S.vault && waited < 8000 && (vids[k] === undefined || vids[k] === null || v.readyState < 3)) { t = setTimeout(() => { if (playing && i === k) hold(k, waited + 150); }, 150); return; }
       if (v && v.paused) { v.classList.add('on'); v.play().catch(() => {}); }
       t = setTimeout(step, dur(k) * 1000);
     }
@@ -1274,6 +1369,16 @@ V40_JS = r"""
     function play(){ playing = true; pp.textContent = '❚❚'; x.items.forEach((_, k) => clipOf(k)); if (i >= 0) t = setTimeout(step, 700); else step(); }
     rp.addEventListener('click', e => { e.stopPropagation(); playing ? pause() : play(); });
     show(-1);
+    // v42 (Nicole, Dec 15: clips "not playing correctly"): a phone video is big, and fetched only at the first tap it
+    // sat on its still and was skipped; a card with clips starts getting them ready once it comes on screen
+    if (x.items.some(it => it.clip)) {
+      const ready = () => x.items.forEach((_, k) => clipOf(k));
+      el.addEventListener('pointerenter', ready, {once: true});
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver(es => { if (es.some(en => en.isIntersecting)) { io.disconnect(); ready(); } }, {rootMargin: '200px'});
+        io.observe(rp);
+      }
+    }
   }
   function bar(){
     const n = PICK.size;
@@ -1356,7 +1461,7 @@ V40_JS = r"""
     const nOld = S.older.reduce((a, b) => a + b.ideas.length, 0) + (S.kitideas || []).length, nMade = S.made.length;
     let h = `<h2>${esc(W.newest_h)}</h2>`;
     if (n && n.ideas.length) h += `<div class="batch">${esc(n.label)}</div><div class="grid" id="newest-grid">${n.ideas.map(card).join('')}</div>`;
-    else if (!n) h += `<p class="none2">${esc(W.none)}</p>`;
+    else if (!n) h += `<div class="ftph"><span></span><span></span><span></span><span></span><p>${esc(W.v42_ph)}</p></div>`;   // v42: spots the ideas fill
     else h += `<div class="batch">${esc(n.label)}</div>`;
     if (n) h += `<div class="more2"><b>${esc(W.more_b)}</b>${esc(W.more)}<div class="cl"><code id="moreLine">${esc(W.more_line)}</code><button type="button" id="cp2">${esc(W.copy)}</button></div></div>`;
     h += `<button type="button" class="dd2" data-t="old" aria-expanded="${OPEN.old}"><span>${esc(W.unmade_h)} <small>(${nOld})</small></span><b>${OPEN.old ? '▴' : '▾'}</b></button>`
@@ -1367,6 +1472,11 @@ V40_JS = r"""
       + `<button type="button" class="dd2" data-t="made" aria-expanded="${OPEN.made}"><span>${esc(W.made_h)} <small>(${nMade})</small></span><b>${OPEN.made ? '▴' : '▾'}</b></button>`
       + `<div class="ddb" id="dd-made"${OPEN.made ? '' : ' hidden'}><ul class="sl">${S.made.map(mrow).join('')}</ul></div>`;
     el.innerHTML = h;
+    // v42 (Nicole, Dec 15): no ideas at all yet: the how-to in place of the line under the title; it goes with the first ideas
+    const fresh = !n && !nOld && !nMade && !(S.archived || []).length;
+    // v42 round 2: also the first time the page is opened with ideas on it, until Got it or a later visit (first_time.py)
+    const showing = window.FTSYNC ? window.FTSYNC($('ftIdeas'), fresh) : false;
+    document.querySelectorAll('.lede').forEach(x => x.hidden = showing);
     if ($('cp2')) wireCopy($('cp2'), $('moreLine'));
     el.querySelectorAll('.dd2').forEach(b => b.onclick = () => { OPEN[b.dataset.t] = !OPEN[b.dataset.t]; draw(); });
     wire(el);
@@ -1399,6 +1509,7 @@ def page_html():
     copy) is as round 5 had it."""
     import brand
     import ideas_look
+    import first_time
     import ideas_page
     import look
     e = html.escape
@@ -1408,19 +1519,67 @@ def page_html():
     when = this_computer.strftime(date.today(), "%A, %B %-d")
     body = (f"<div class='top'><span><b>{e(name.upper())}</b> {e(brand.MAKER)}</span><span>{e(when)}</span></div>"
             f"<div class='crumb'><a href='/home'>{e(W['home'].replace('← ', ''))}</a> · <a href='/single-posts'>Single posts</a></div>"
-            f"<h1>{e(W['title_a'])} <span>{e(W['title_b'])}.</span></h1><p class='lede'>{e(W['v40_lede'])}</p>"
+            # v42 (Nicole, Dec 15: "you're seeing the ideas, but then that's also where you ask for the ideas... confusing"):
+            # laid out like a post kit's ideas page, a title and one line, the ideas right under it; asking for new ideas
+            # is its own button, + Get new ideas, which opens the same ask in a pop-up
+            f"<div class='ihead'><h1>{e(W['title_a'])} <span>{e(W['title_b'])}.</span></h1>"
+            f"<button class='inew' type='button' id='askOpen'>{e(W['v42_new'])}</button></div><p class='lede'>{e(W['v42_lede'])}</p>"
+            + first_time.block(W["v42_ft_lead"], W["v42_ft_steps"], W["v42_ft_note"], ident="ftIdeas", page="ideas") +
+            f"<div class='askpop' id='askPop' hidden><div class='askbox' role='dialog' aria-modal='true' aria-labelledby='askH'>"
+            f"<button class='askx' type='button' id='askX' aria-label='{e(W['v42_close'], quote=True)}'>×</button>"
+            f"<h3 id='askH'>{e(W['v42_ask_h'])}</h3><p>{e(W['v42_ask_p'])}</p>"
             f"<section class='ask2'><div class='q'>{e(W['q_kind'])}</div><div class='chips'>{chips}</div>"
             f"<div class='q'>{e(W['q_spec'])} <small>{e(W['optional'])}</small></div>"
             f"<input id='spec' type='text' maxlength='120' placeholder='{e(W['spec_ph'], quote=True)}' aria-label='{e(W['q_spec'], quote=True)}'>"
             f"<div class='q'>{e(W['q_copy'])}</div><div class='cl'><code id='line'>{e(W['line'])}</code><button type='button' id='cp1'>{e(W['copy'])}</button></div>"
-            f"<p class='note2'>{e(W['note'])}</p></section>"
+            f"<p class='note2'>{e(W['note'])}</p></section></div></div>"
             "<section class='saved2' id='saved'></section>")
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title('Ideas for a single post'))}</title><style>{look.font_css()}{ideas_look.css()}{ideas_page.BIG_CSS}{CSS}{V40_CSS}</style></head><body>"
+            f"<title>{e(brand.title('Your single post ideas'))}</title><style>{look.font_css()}{ideas_look.css()}{ideas_page.BIG_CSS}{CSS}{V40_CSS}{V42_CSS}{first_time.CSS}</style></head><body>"
             f"<div class='wrap'>{body}</div>"
             f"<div class='bar' id='bar'><span id='count'></span><button class='btn' id='go' type='button'>{e(W['put_many'])}</button></div>"
             f"<script type='application/json' id='si-words'>{_json_script(W)}</script>"
-            f"<script type='application/json' id='si-data'>{_json_script(state())}</script><script>{V40_JS}</script></body></html>")
+            f"<script type='application/json' id='si-data'>{_json_script(state())}</script>{first_time.script_tag()}<script>window.FT_AFTER = () => document.querySelectorAll('.lede').forEach(x => x.hidden = false);</script><script>{V40_JS}</script><script>{V42_JS}</script></body></html>")
+
+
+# v42 (Nicole, Dec 15, her approved mock-up): the title with + Get new ideas beside it, the ask in a pop-up, and no
+# "Want more ideas?" box under the ideas (the button is the one way to ask)
+V42_CSS = r"""
+.ihead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:34px}   /* v42: the calendar's space under the top bar */
+.lede[hidden]{display:none}
+.ftph{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:6px 0 18px}
+.ftph span{height:240px;border:1.5px dashed #CFC8BD;background:rgba(255,255,255,.45)}
+.ftph p{position:absolute;inset:0;display:grid;place-items:center;margin:0;background:none;border:0;padding:0;font:600 15px "Helvetica Neue",Helvetica,Arial,sans-serif;color:#8A857D}
+@media(max-width:700px){.ftph{grid-template-columns:repeat(2,minmax(0,1fr))}.ftph span{height:160px}}
+.ihead h1{margin-bottom:0}
+.inew{background:#D9603A;color:#fff;border:0;padding:13px 18px;font:700 15px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer;margin-bottom:10px}
+.inew:hover{background:#c4532f}
+.more2{display:none!important}
+.askpop{position:fixed;inset:0;background:rgba(22,22,26,.45);display:grid;place-items:center;padding:16px;z-index:100}
+.askpop[hidden]{display:none}
+.askbox{background:#F5F3EF;width:min(640px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:24px 24px 18px;position:relative;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.askbox h3{margin:0 0 4px;font:700 24px/1.1 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
+.askbox>p{margin:0 0 14px;color:#55545A;font-size:14px}
+.askbox .ask2{margin:0;background:none;padding:0;max-width:none}
+.askx{position:absolute;right:12px;top:10px;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:#55545A}
+@media(max-width:600px){.inew{width:100%}}
+"""
+
+V42_JS = r"""
+(function(){
+  const pop = document.getElementById('askPop'), open = document.getElementById('askOpen');
+  if (!pop || !open) return;
+  const close = () => { pop.hidden = true; open.focus(); };
+  open.onclick = () => { pop.hidden = false; const c = pop.querySelector('.chip.on') || pop.querySelector('button'); if (c) c.focus(); };
+  document.getElementById('askX').onclick = close;
+  pop.addEventListener('click', e => { if (e.target === pop) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) close(); });
+  // v42 (Nicole, Dec 15): "Not sure what to post? Get ideas" in the New single post box lands here with the ask open,
+  // not on the page with Get new ideas still to press (/single-ideas#ask); a reload doesn't open it again
+  const asked = () => { if (location.hash !== '#ask') return; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} open.onclick(); };
+  asked(); window.addEventListener('hashchange', asked);
+})();
+"""
 
 
 GET_PATHS = ("/single-ideas", "/single-ideas-state", "/single-idea-open")
@@ -1448,9 +1607,11 @@ def _open_page(iid):
         j = await r.json(); } catch (e) {}
   if (!j || !j.ok) { told((j && j.words) || document.body.dataset.didnt); return; }
   if (j.go) { location.href = j.go; return; }
+  const said = j.words ? (told(j.words), Date.now()) : 0;     // ours (v42): the clips wait in your library, read first
+  const goTo = u => setTimeout(() => { location.href = u; }, said ? Math.max(0, said + 4500 - Date.now()) : 0);
   const tick = async () => {
     let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(j.tray), {cache: 'no-store'})).json(); } catch (e) {}
-    if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
+    if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { goTo(s.go); return; }
     if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { told(s.words || document.body.dataset.didnt); return; }
     setTimeout(tick, 600);
   };

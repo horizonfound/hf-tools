@@ -115,6 +115,7 @@ Records (<kit> is the shoot's folder in Your Content; <studio> is STUDIO_HOME, ~
   <studio>/design-templates/<id>.prev.json   that template as it was before its last rename
   <studio>/brand.json                    the brand colors, shared by every shoot
   <studio>/design-fonts.json             fonts they loaded by name ("Yours")
+  <studio>/design-text-style.json        the look of the text used last, per kind (ours, v42)
   <studio>/arrange-waiting.json          arrange.py's list: a line for Claude after a save (piece "design"; stories: "stories")
 Stories keep the same records in their own places: <kit>/.kit/story-designs/ (with sets/ and earlier/ inside it),
 <kit>/.kit/story-staging/, <kit>/.kit/story-slides-older/, <kit>/.kit/stories.lock (held while files go into the
@@ -172,6 +173,7 @@ HOME = arrange.HOME                     # STUDIO_HOME, as every other script res
 TEMPLATES = HOME / "design-templates"
 BRAND = HOME / "brand.json"
 FONTS_FILE = HOME / "design-fonts.json"
+TEXT_STYLE_FILE = HOME / "design-text-style.json"   # ours (v42): the look of the text used last, one per kind
 FONT_DIR = HERE.parent.parent.parent / "shared" / "fonts"      # the font files the plugin carries
 
 # ---------- the decisions, each in one place ----------
@@ -1953,6 +1955,48 @@ def add_font(name):
         return 200, {"ok": True, "yours": yours}
 
 
+# ours (v42): + Add text starts with the look of the text used last (her v42). Hers kept the last look in the
+# browser's own storage; ours keeps it on this computer beside "Yours" fonts, one per kind (a carousel's look never
+# becomes a story's first text), checked as a text box's look is checked. Only the look: never words or a place.
+TEXT_STYLE_KEYS = ("font", "size", "weight", "italic", "upper", "al", "ls", "lh", "color", "look", "boxColor", "w")
+
+
+def _clean_text_style(style, kind):
+    """A look sent by the page, checked by the very rules a text box's look is checked by. The look or None."""
+    k = KINDS.get(kind) if isinstance(kind, str) else None
+    if k is None or not isinstance(style, dict) or set(style) - set(TEXT_STYLE_KEYS):
+        return None
+    b = dict(style)
+    b.update({"id": 1, "type": "text", "text": "Aa", "x": 0, "y": 0, "h": 100})
+    b.setdefault("w", 820)
+    clean, why = _text_block(b, 1, k)
+    if why:
+        return None
+    return {key: clean[key] for key in TEXT_STYLE_KEYS if key in clean}
+
+
+def load_text_style(kind=CAROUSEL):
+    d = _read_json(TEXT_STYLE_FILE) or {}
+    return _clean_text_style(d.get(kind), kind) if isinstance(d, dict) else None
+
+
+def save_text_style(kind, style):
+    """Keep the look of the text used last for this kind. Returns (status, answer). Unchanged: nothing written."""
+    kind = kind_ok(kind)
+    clean = _clean_text_style(style, kind) if kind else None
+    if clean is None:
+        return 400, {"ok": False, "why": "style"}
+    with arrange.locked(HOME / "design-fonts.lock"):
+        d = _read_json(TEXT_STYLE_FILE)
+        d = d if isinstance(d, dict) else {}
+        if d.get(kind) == clean:
+            return 200, {"ok": True}
+        d = {key: v for key, v in d.items() if key in (CAROUSEL, STORIES)}
+        d.update({"v": 1, kind: clean, "updated": now_iso()})
+        arrange.write_whole(TEXT_STYLE_FILE, d)
+    return 200, {"ok": True}
+
+
 def fonts_for_page(kind=CAROUSEL):
     have = {f[3] for f in OWN_FACES if (FONT_DIR / f"{f[3]}.ttf").is_file()}      # only faces whose file is here
     own = {f[0] for f in OWN_FACES if f[3] in have}
@@ -1968,6 +2012,7 @@ def fonts_for_page(kind=CAROUSEL):
         "default": STORY_TEXT["font"] if kind == STORIES else DEFAULT_FONT, "fallback": FALLBACK_FONT, "google": GOOGLE_CSS,
         "pattern": "^" + FONT.pattern + "$", "max": FONT_MAX,
         "nicks": {n: nick for n, _, nick in STORY_FONTS} if kind == STORIES else {},
+        "last": load_text_style(kind),          # ours (v42): the look of the text used last, or None
     }
 
 
@@ -3627,6 +3672,8 @@ def handle_post(handler, path, query):
             code, out = _post_brand(body)
         elif path == "/design-logo":
             code, out = change_logo(add=body.get("add"), remove=body.get("remove"), back=body.get("back"), w=body.get("w"), h=body.get("h"))
+        elif path == "/design-font" and "lastStyle" in body:
+            code, out = save_text_style(body.get("kind"), body.get("lastStyle"))    # ours (v42)
         elif path == "/design-font":
             code, out = add_font(body.get("add"))
         elif path == "/design-asked":

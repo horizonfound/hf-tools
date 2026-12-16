@@ -506,7 +506,19 @@ CAL_WORDS = {
     "making_line": "Making your drafts… {done} of {total} done",
     "stalled_line": "Paste the line in the chat to make your drafts.",
     "copied_drafts": "Copied. Paste it into the chat to make your drafts.",      # round 18
-    "empty": "Nothing on your calendar yet. Open a post kit and tap the ideas you love, then Put them on my calendar.",
+    "empty": "Nothing on your calendar yet. Tap any day to add a post.",     # v42 (Nicole, Dec 15: putting ideas on isn't the only way)
+    # v42 (Nicole, Dec 15, her approved mock-up): the first-time how-tos (first_time.py's look)
+    "ft_cal_lead": "Your posting calendar shows what you’re posting each day, so you can plan ahead and post regularly.",
+    "ft_cal_steps": [["Tap a day to add a post.", "Make something new for that day, or choose a post you’ve already made."],
+                     ["Put posts on as you make them.", "Every time you finish a reel, carousel or stories, I’ll ask what day you want to post it."],
+                     ["Move things around anytime.", "Drag a post to a different day. Once you’ve posted it, tap the check mark."]],
+    "ft_cal_note": "These steps go away once you have a post on your calendar.",
+    "ft_grid_lead": "Your grid shows how your Instagram feed will look once your planned posts go up, so you can make sure everything looks good together before you post.",
+    "ft_grid_steps": [["Plan posts on your calendar.", "They show up here in the order they’ll go out, outlined in orange."],
+                      ["Link your Instagram.", "Press Copy below and paste it into the chat. I’ll link your Instagram, so the posts already on it show here and you see your real feed."],
+                      ["Rearrange if something doesn’t look right.", "Drag a post to a new spot, and the others move over a day to make room."]],
+    "ft_grid_note": "These steps go away once you have a post on your calendar.",
+    "ft_grid_go": "Copy “Read my grid”", "ft_grid_line": "Read my grid",
     "didnt": "That didn't save. Try again in a moment.",
     # ---- Dec 3, one set of dates: her approved mock-up (flow fixes, Dec 3), word for word ----
     "yes_posted": "Yes, posted", "move_it": "Move it",
@@ -924,6 +936,14 @@ CAL_JS = r"""
   }
   function drawAll(){ drawCal(); drawGrid(); making(); nudge(); didyou(); often();
     const ce = $('cempty'), ga = $('gaway'); ce.hidden = C.posts.length > 0 && !C.away; ce.textContent = C.away || W.empty; if (ga) { ga.hidden = !C.away; ga.textContent = C.away || ''; }   // ours (v39 fix): a drive that isn't plugged in is said, never "nothing"
+    // v42 (Nicole, Dec 15): nothing on the calendar yet (and no drive away): the calendar's and the grid's how-to in
+    // place of the one line; they go once a post is on the calendar
+    // v42 round 2: also the first time each is opened with posts in it, until Got it or a later visit (first_time.py)
+    const fresh = !C.posts.length && !C.away;
+    const sync = window.FTSYNC || (() => false);
+    const calOn = sync($('ftCal'), fresh), gridOn = sync($('ftGrid'), fresh);
+    if (calOn && fresh) ce.hidden = true;
+    document.querySelectorAll('.gph .glede, #lastread').forEach(x => x.hidden = gridOn);
     if (typeof window.GRIDV_DRAW === 'function') window.GRIDV_DRAW(); }
   // Calendar | Grid: one page, two views (the Grid view is the old posting queue page's place: /calendar?view=grid)
   function showView(v){
@@ -1069,6 +1089,7 @@ PUTDAY_JS = r"""
     h: 'Put it on your <span>calendar?</span>', sub: 'Pick the day you want it to go out. Days with a photo already have a post.',
     dows: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], later: 'Show later weeks', go: 'Put it on {day}', go_none: 'Put it on my calendar',
     not_now: 'Not now', note: 'Not now keeps it in your post kit. You can put it on your calendar anytime.',
+    note_single: 'Not now keeps it in your single posts. You can put it on your calendar anytime.',   // v42: from the Single posts page
     on: 'On your calendar {day}.', didnt: "That didn't save. Try again in a moment.", busy: 'Putting it on…', none_free: 'Every day here has a post. Show later weeks to see more.'};
   const CSS = `
 .pdwrap{position:fixed;inset:0;background:rgba(22,22,26,.45);display:grid;place-items:center;padding:16px;z-index:2147483000}
@@ -1136,7 +1157,7 @@ PUTDAY_JS = r"""
       + `<button type="button" class="pdlater" id="pdLater">${esc(W.later)}</button>`
       + (pick ? '' : `<p class="pdnote">${esc(W.none_free)}</p>`)
       + `<div class="pdfoot"><button type="button" class="go" id="pdGo"${pick ? '' : ' disabled'}>${esc(pick ? fmt(W.go, {day: pick.long}) : W.go_none)}</button><button type="button" class="nn" id="pdNo">${esc(W.not_now)}</button></div>`
-      + `<p class="pdnote">${esc(W.note)}</p><p class="pdsay" id="pdSay" role="status"></p>`;
+      + `<p class="pdnote">${esc(S.o.single ? W.note_single : W.note)}</p><p class="pdsay" id="pdSay" role="status"></p>`;
     box.querySelectorAll('.mc.free').forEach(b => b.onclick = () => { S.pick = b.dataset.k; draw(); const g = document.getElementById('pdGo'); if (g) g.focus(); });
     document.getElementById('pdNo').onclick = () => finish(null);
     document.getElementById('pdLater').onclick = async () => { try { const st = await load(S.o, (S.st.weeks || 2) + 2); if (st && !st.already) { S.st = st; if (!S.pick) S.pick = st.pick; draw(); } } catch (e) {} };
@@ -1218,6 +1239,7 @@ GRIDV_JS = r"""
     // the last read, and how to read it again
     $('lastread').innerHTML = esc(c.read_at ? fmt(W.g_read, {day: c.read_at}) : W.g_unread) + ` <code>${esc(W.g_read_line)}</code> <button type="button" id="rrCopy">${esc(W.copy)}</button>`;
     $('rrCopy').onclick = () => copy($('rrCopy'), W.g_read_line);
+    const fr = $('ftRead'); if (fr) fr.onclick = () => copy(fr, W.ft_grid_line);    // v42: the grid's first-time how-to
     const pr = $('prof'); pr.style.backgroundImage = c.profile ? `url('${c.profile}')` : '';
     // the tiles
     const feed = c.feed_all || [];
@@ -1557,7 +1579,7 @@ CAL_PAGE_CSS = r"""
 body.gridv{background:#F3EEE7}
 .gp[hidden],.cal[hidden]{display:none}
 .gp{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
-.gp .gph{margin:6px 0 14px}.gp .gph h2 span{color:#D9603A}
+.gp .gph{margin:6px 0 14px;padding-top:34px}.gp .gph h2 span{color:#D9603A}
 .gpb{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:40px;align-items:start;margin-top:16px}
 .gpb>*{min-width:0}.acts li{min-width:0}
 @media (max-width:820px){.gpb{grid-template-columns:1fr}}
@@ -1688,6 +1710,7 @@ def calendar_page_html(view="cal", move=None):
     is "Your grid" (the old posting queue page's place, /calendar?view=grid): the feed as Instagram will show it, a
     Selected post panel, "How your grid looks". `move`: a post whose "Move it" was pressed on home (its day picker
     opens)."""
+    import first_time
     import brand
     import ideas_look
     import look
@@ -1705,7 +1728,8 @@ def calendar_page_html(view="cal", move=None):
     tabs = lambda on: (f"<div class='tabs'><button type='button' class='{'on' if on == 'cal' else ''}' data-v='cal'>{e(w['tab_cal'])}</button>"
                        f"<button type='button' class='{'on' if on == 'grid' else ''}' data-v='grid'>{e(w['tab_grid'])}</button></div>")
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title('Posting calendar'))}</title><style>{look.font_css()}{ideas_look.css()}{CAL_PAGE_CSS}</style></head>"
+            f"<title>{e(brand.title('Posting calendar'))}</title><style>{look.font_css()}{ideas_look.css()}{CAL_PAGE_CSS}{first_time.CSS}"
+            ".glede[hidden],.lastread[hidden]{display:none}</style></head>"
             f"<body class='{'gridv' if grid else ''}'><div class='wrap'>"
             f"<div class='top'><span><b>{e(name.upper())}</b> {e(brand.MAKER)}</span><span>{e(when)}</span></div>"
             f"<div class='crumb'><a href='/home'>{e(w['home_back'])}</a></div>"
@@ -1717,13 +1741,15 @@ def calendar_page_html(view="cal", move=None):
             + tabs("cal") +
             f"<div class='stages'>{stages}</div><div style='height:10px'></div>"
             "<div id='making'></div><div class='nudge' id='nudge'></div>"
+            + first_time.block(w["ft_cal_lead"], w["ft_cal_steps"], w["ft_cal_note"], ident="ftCal", page="calendar") +
             "<div id='calview'><div class='calwrap'><div class='mtitle' id='mtitle'></div><div class='month' id='month'></div></div>"
             f"<p class='why'>{e(w['say'])}</p><p class='why' id='cempty' hidden>{e(w['empty'])}</p></div>"  # pc-ok: a word named say, not the Mac speaking
             "</section>"
             # Dec 3: Your grid (the calendar's Grid button), her mock-up's grid.html
             f"<section class='gp' id='gp'{'' if grid else ' hidden'}><div class='gph'><div><h2>{e(w['g_title_a'])} <span>{e(w['g_title_b'])}</span></h2>"
-            f"<p class='small'>{e(w['g_lede'])}</p><p class='lastread' id='lastread'></p><p class='small' id='gaway' hidden></p></div></div>"
-            + tabs("grid") +
+            f"<p class='small glede'>{e(w['g_lede'])}</p><p class='lastread' id='lastread'></p><p class='small' id='gaway' hidden></p></div></div>"
+            + tabs("grid")
+            + first_time.block(w["ft_grid_lead"], w["ft_grid_steps"], w["ft_grid_note"], ident="ftGrid", button=("ftRead", w["ft_grid_go"]), page="grid") +
             f"<div class='gpb'><div class='phone'><div class='iph'><i id='prof'></i><b>{e(handle)}</b></div><div class='g3' id='g3'></div></div>"
             "<aside><div class='selp' id='selp'></div><div class='chk' id='chk'></div><div class='dyw' id='dyw' hidden></div></aside></div>"
             "</section></div>"
@@ -1733,7 +1759,9 @@ def calendar_page_html(view="cal", move=None):
             + _box_tag() +
             f"<script type='application/json' id='cal-data'>{_json_script(st)}</script>"
             f"<script type='application/json' id='cal-move'>{_json_script(move if isinstance(move, str) else None)}</script>"
-            f"<script type='application/json' id='cal-words'>{_json_script(w)}</script><script>{CAL_JS}</script><script>{GRIDV_JS}</script></body></html>")
+            f"<script type='application/json' id='cal-words'>{_json_script(w)}</script>" + first_time.script_tag()
+            + "<script>window.FT_AFTER = () => { if (window.CAL && typeof window.CAL.drawAll === 'function') window.CAL.drawAll(); };</script>"
+            + f"<script>{CAL_JS}</script><script>{GRIDV_JS}</script></body></html>")
 
 
 def _box_tag():
@@ -2022,7 +2050,7 @@ BIG_CSS = r"""
 .idea .rp img.on,.idea .rp video.on{opacity:1}
 .idea .rp .vtag{position:absolute;left:8px;top:8px;z-index:3;background:rgba(0,0,0,.55);color:#fff;font:700 10px/1 var(--sans);padding:4px 6px;letter-spacing:.04em}
 .idea .rp .vtag:empty{display:none}
-.idea .rp .cap{position:absolute;left:9%;right:9%;top:9%;text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
+.idea .rp .cap{position:absolute;left:9%;right:9%;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:700 18px/1.15 "Helvetica Neue",Helvetica,Arial,sans-serif;text-shadow:0 1px 10px rgba(0,0,0,.6);z-index:3}
 .idea .rp .bars{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;z-index:3}.idea .rp .bars i{flex:1;height:2.5px;background:rgba(255,255,255,.4)}.idea .rp .bars i.d{background:#fff}
 .idea .pp{position:absolute;left:10px;bottom:10px;z-index:5;width:34px;height:34px;border-radius:50%;background:rgba(22,22,26,.6);color:#fff;font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .idea .tick{z-index:6}
@@ -2107,7 +2135,7 @@ BIG_JS = r"""
           + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${sl.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
       else if (plays) pic = `<div class="pic" style="background-image:url('${ph(d.cover || d.photos[0])}')"><div class="rp">`
           // v41 (Nicole, Dec 14): the shoot's own clips play first, then the photos, each marked Video or Photo
-          + (d.clips || []).map(c => `<video muted playsinline preload="metadata" data-s="${+c.s || 0}" data-e="${+c.e || 0}" src="${esc(c.u)}#t=${+c.s || 0},${+c.e || 0}"></video>`).join('')
+          + (d.clips || []).map(c => `<video muted playsinline preload="metadata" data-s="${+c.s || 0}" data-e="${+c.e || 0}" data-i="${Number.isInteger(c.i) ? c.i : ''}" src="${esc(c.u)}#t=${+c.s || 0},${+c.e || 0}"></video>`).join('')
           + `${(d.kind === 'broll' && d.clips && d.clips.length ? [] : d.photos).map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}`   // v41: B-roll is only its videos
           + (d.kind === 'stories' ? `<div class="bars">${d.photos.map(() => '<i></i>').join('')}</div>` : '') + `<div class="cap"></div></div><span class="pp" aria-hidden="true">▶</span>${tick}</div>`;
       else if (d.cover2) pic = `<div class="pic"><div class="half" style="background-image:url('${ph(d.cover)}')"></div><div class="half" style="background-image:url('${ph(d.cover2)}')"></div>${tick}</div>`;
@@ -2156,7 +2184,12 @@ BIG_JS = r"""
     const vt = rp.querySelector('.vtag'), nv = rp.querySelectorAll('video').length;       // v41: clips first, then photos
     const mk = {}; String(d.marks || '').split(',').forEach(t => { const m = t.trim().match(/^(\d+)([+-]?)$/); if (m) mk[+m[1]] = m[2]; });
     const story = d.kind === 'stories', BEAT = 0.5;
-    const wordAt = k => { k -= nv; if (k < 0) return ''; const w = (d.text || []).find(w => k >= w.a && k <= w.b); return w ? w.text : ''; };
+    // v42: a line can sit on the clips too (ca..cb), as well as on the photos after them (a..b)
+    // ours (v42): a clip's own place in the idea (data-i), not its place on the card: a clip left off the card (its
+    // video gone, its drive away) never moves a line onto the clip after it
+    const wordAt = k => { if (k < nv) { const ci = els[k].dataset.i === '' || els[k].dataset.i === undefined ? k : +els[k].dataset.i;
+        const c = (d.text || []).find(w => w.ca !== undefined && ci >= w.ca && ci <= w.cb); return c ? c.text : ''; }
+      k -= nv; const w = (d.text || []).find(w => w.a !== undefined && k >= w.a && k <= w.b); return w ? w.text : ''; };
     const dur = k => { if (k < nv) { const v = els[k]; return Math.max(0.5, (+v.dataset.e || 0) - (+v.dataset.s || 0)); }
       k -= nv; return story ? 1.6 : (mk[d.photos[k]] === '+' ? BEAT * 2.2 : mk[d.photos[k]] === '-' ? BEAT * 0.7 : BEAT * 1.3); };
     let i = -1, t = null, playing = false;

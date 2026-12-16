@@ -74,9 +74,9 @@ OLD = "old:"                            # the id of a version 11 single post on 
 # Hers (UPDATE-v35 section 3, mock-ups/post-kits.html), whole.
 WORDS = {
     # (v36 section 13, her approved mock-up, Dec 1: the heading's full stop, the new lede, + New single post, the search)
-    "h1": "Single <em>posts.</em>",
+    "h1": "Your <em>single posts</em>",            # v42 (Nicole, Dec 15): named and laid out like Your post kits
     "h1_plain": "Single posts",
-    "lede": "Make one reel, carousel or stories without a whole post kit. Use your own photos and videos, or choose from your library.",
+    "lede": "One reel, carousel or stories, without a whole post kit.",
     "new": "+ New single post",
     "find": "Find a single post",
     "back": "Your post kits",
@@ -90,6 +90,12 @@ WORDS = {
     "what_photos": "Photo reel", "what_bts": "Behind the scenes reel", "what_talking": "Talking reel",
     "what_broll": "B-roll reel", "what_carousel": "Carousel", "what_stories": "Stories",
     "library_link": "Your library →",                    # hers: the link under + New single post (her single_posts.py page, "libcard")
+    # v42 (Nicole, Dec 15: "there's no way for me to find any of that stuff"): the ideas page, right beside Your library
+    "ideas_link": "Ideas for a single post →",
+    # v42 (Nicole, Dec 15, her approved mock-up): the ideas as a row like the post kits page's, not a button
+    "ideas_title": "Your single post ideas",
+    "ideas_small": "Stuck on what to post? I'll help you come up with ideas, and every idea I give you is saved here.",
+    "ideas_go": "Open my ideas",
 }
 
 # Ours, every one a draft for Dustin and Nicole.
@@ -115,7 +121,19 @@ OUR_WORDS = {
     # round 35 (Nicole, Dec 7: "an archive tab that goes under the single posts... keep it clean"): her approved mock-up
     "tab_all": "Your single posts", "tab_arch": "Archived", "more": "More",
     "archive": "Archive", "unarchive": "Move back to Single posts",
-    "archived": "Archived. It’s in the Archived tab.", "unarchived": "Moved back to your single posts.",
+    "archived": "Archived. It’s under See archived at the bottom.", "unarchived": "Moved back to your single posts.",
+    # v42 (Nicole, Dec 15): her approved mock-up, the post kits page's own words for the count, archived and the calendar
+    "count": "{n} single posts, newest first", "count_one": "1 single post",
+    "see_arch": "See archived ({n})", "hide_arch": "Hide archived ({n})",
+    # v42 (Nicole, Dec 15: "if someone were to open this the first time... a blank page with nothing"): the post kits
+    # page's own first-time how-to, for single posts
+    "first_p": "When you want to post one thing, not a whole shoot, start here.",
+    "first_1": "Pick what you want to make.", "first_1s": "A reel, a carousel or stories.",
+    "first_2": "Add your photos and videos.", "first_2s": "From your computer or phone, or choose them from your library. It opens right away, ready to make.",
+    "first_go": "+ Make my first single post",
+    "put_cal": "Put on my calendar", "cal_already": "That one is on your calendar already.",
+    "cal_cant": "I can't put that one on the calendar from here. Open it and use Put it on my calendar there.",
+    "all_arch": "All your single posts are archived. They’re under See archived at the bottom.",   # ours (v42), a draft
     "none_arch": "Nothing archived yet. Archive a post from its ⋯ menu once it’s posted, and it moves here.",
 }
 
@@ -147,7 +165,7 @@ def archived_ids():
 def set_archived(pid, on):
     """Round 35: put one single post in the Archived tab (on) or back (off). Only its id is kept; its files, record and
     calendar day are untouched. False when no single post has that id."""
-    if not any(p["id"] == pid for p in all_posts()):
+    if not any(p["id"] == pid for p in all_posts(with_cal=False)):
         return False
     import arrange
     import ideas
@@ -1355,7 +1373,27 @@ def _old_shown(s):
         return s["name"]
 
 
-def all_posts():
+def _cal_of(kit, p):
+    """v42 (Nicole, Dec 15: "if you're in the single posts, how do you add it to your calendar?"): what the
+    "Put it on your calendar?" pop-up (put-day.js) needs for this single post, the same as its own page passes:
+    {kit, reel} | {kit, talk} | {kit, design, what: 'design'|'stories'}. None when its piece or kit can't be found."""
+    try:
+        home = _home_kit(kit, p)
+    except (Exception, SystemExit):  # noqa: BLE001
+        home = None
+    if home is None:
+        return None
+    k = p.get("kind")
+    if k in REEL_KINDS and p.get("reel"):
+        return {"kit": Path(home).name, "reel": str(p["reel"])}
+    if k == "talking" and p.get("talk"):
+        return {"kit": Path(home).name, "talk": str(p["talk"])}
+    if k in ("carousel", "stories") and p.get("design"):
+        return {"kit": Path(home).name, "design": str(p["design"]), "what": "stories" if k == "stories" else "design"}
+    return None
+
+
+def all_posts(with_cal=True):
     """Every single post, newest first, as the page draws it: {id, name, date, files, what, cover, video}. The new
     ones from every standing kit, and version 11's (each in its own kit) beside them. Names and page addresses
     only, never a path."""
@@ -1374,6 +1412,7 @@ def all_posts():
                 # brought over from the old My vault post kit (bring_vault): its files are the library's, not this kit's
                 one["files"] = None
                 one["note"] = OUR_WORDS["from_vault"]
+            one["cal"] = _cal_of(kit, p) if with_cal else None          # ours (v42): only where it is drawn; v42: Put on my calendar from the card's ⋯ (None when it can't be found)
             out.append(one)
     try:
         import one_video
@@ -1395,7 +1434,7 @@ def all_posts():
 def row_facts():
     """For the post kits page's Single posts row (lane P draws it): how many, the line that says so in her words,
     up to three covers (None where a single post has no photo: the page draws its play mark), and the page."""
-    got = [x for x in all_posts() if not x.get("archived")]     # round 35: archived ones stay off the row
+    got = [x for x in all_posts(with_cal=False) if not x.get("archived")]     # ours (v42): no calendar look-up for the row; round 35: archived ones stay off the row
     n = len(got)
     count = "" if not n else (WORDS["row_post"] if n == 1 else WORDS["row_posts"].format(n=n))
     return {"count": n, "title": WORDS["h1_plain"], "small": WORDS["row_small"] + (" · " + count if count else ""),
@@ -1408,144 +1447,199 @@ def row_facts():
 # The page's look, in ONE block: the home look (home.HOME_LOOK's own names: Helvetica, #EDEAE4, #F5F3EF, #111,
 # #6E6A64, #D9603A), laid out as her mock-up's Single posts view.
 LOOK = r"""
+/* v42 (Nicole, Dec 15, her approved mock-up "single posts page (Dec 15)"): laid out like Your post kits
+   (post_kits.py's own sizes): title left and + New single post right, the ideas as a row, search and count,
+   the cards, See archived at the bottom. Taller pictures (4:5, set a little high) so heads aren't cut off. */
 *{box-sizing:border-box}
 html,body{background:var(--cream)}
 body{margin:0;color:var(--ink);font:400 15px/1.45 var(--sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
-button{font:inherit;letter-spacing:inherit;color:inherit}
+button,input{font:inherit;letter-spacing:inherit;color:inherit}
+[hidden]{display:none!important}
 .wrap{max-width:1100px;margin:0 auto;padding:0 clamp(16px,4vw,40px) 64px}
 .bar{display:flex;align-items:center;gap:14px;min-height:52px;border-bottom:1px solid var(--ink)}
 .bar .brand b{font:700 12px/1 var(--sans);color:var(--accent);letter-spacing:.02em;text-transform:uppercase}
 .bar .brand small{font:400 12px/1 var(--sans);color:var(--ink-2);margin-left:8px;letter-spacing:0}
 .bar .home{margin-left:auto;font:400 12px/1 var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .bar .when{font:400 12px/1 var(--sans);color:var(--ink-2)}
-.back{display:inline-block;margin-top:22px;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-.head{margin:12px 0 6px}
+.crumbs{margin-top:22px;font-size:13px;color:var(--ink-2)}
+.crumbs a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:34px 0 6px}
+.head>div{min-width:0}
 h1{margin:0;font:700 clamp(28px,3vw,40px)/1.05 var(--sans);letter-spacing:-.01em}
 h1 em{font-style:normal;color:var(--accent)}
 .sub{margin:6px 0 0;color:var(--ink-2);font-size:15px}
-.new{display:inline-flex;align-items:center;gap:6px;margin-top:16px;background:var(--accent);color:#fff;border:0;padding:13px 18px;font:700 15px/1 var(--sans);cursor:pointer;border-radius:var(--corner)}
-.new:hover{filter:brightness(.9)}
-.say{min-height:1.4em;margin:10px 0 0;font-size:13px;color:var(--ink-2)}
-.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:12px}
-@media(max-width:900px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:560px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.new{width:100%;justify-content:center}}
-.kit{position:relative;background:var(--paper);cursor:pointer;outline:2px solid transparent;outline-offset:-2px;transition:outline-color .15s}
+.new{display:inline-flex;align-items:center;gap:6px;background:var(--accent);color:#fff;border:0;padding:13px 18px;font:700 15px/1 var(--sans);cursor:pointer}
+.new:hover{background:#c4532f}
+.say{min-height:0;margin:6px 0 0;font-size:13px;color:var(--ink-2)}
+.say:empty{margin:0}
+/* the ideas row: the post kits page's cream row */
+.rowc{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;background:var(--paper);padding:10px 14px 10px 10px;cursor:pointer;margin:24px 0 10px;outline:2px solid transparent;outline-offset:-2px}
+.rowc:hover,.rowc:focus-visible{outline-color:var(--ink)}
+.rowc .ims{display:flex;gap:3px}
+.rowc .ims span{display:block;width:54px;height:54px;background:var(--placeholder);overflow:hidden}
+.rowc .ims span img{display:block;width:100%;height:100%;object-fit:cover}
+.rowc b{font:700 17px/1.1 var(--sans);display:block}
+.rowc small{color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+.rowc .go{border:1px solid var(--ink);background:#fff;padding:9px 12px;font:700 13px/1 var(--sans);width:150px;text-align:center;cursor:pointer}
+.rowc .go:hover{background:var(--ink);color:#fff}
+.tools{display:flex;gap:10px;align-items:center;margin:22px 0 14px}
+.find{flex:1;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid #d8d3cb;background:#fff;border-radius:0}
+.find:focus{outline:0;border-color:var(--ink)}
+.count{margin-left:auto;font-size:13px;color:var(--ink-2)}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:4px}
+@media(max-width:1000px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:780px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.grid>p{grid-column:1/-1;margin:0;color:var(--ink-2)}
+.kit{position:relative;background:var(--paper);cursor:pointer;outline:2px solid transparent;outline-offset:-2px;transition:outline-color .15s;min-width:0}
 .kit:hover,.kit:focus-visible{outline-color:var(--ink)}
-.kit .im{aspect-ratio:4/3;background:var(--placeholder) center/cover no-repeat;display:grid;place-items:center;color:#fff;font-size:28px}
-.kit .im.v{background-color:var(--ink-2)}
-.kit .im.v.pic{text-shadow:0 1px 6px rgba(0,0,0,.55)}   /* v38: a video's still, with its play mark */
+.kit .pic{aspect-ratio:4/5;background:var(--placeholder) 50% 22%/cover no-repeat;position:relative}
+.kit .pic.novid{background:var(--ink-2)}
+.kit .pic .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.9);display:grid;place-items:center;font-size:14px;color:var(--ink);padding-left:3px}
 .kit .tx{padding:9px 10px 11px}
+.kit .kind{font:700 10.5px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin:0 0 5px}
 .kit .nm{display:flex;align-items:center;gap:6px;min-height:24px}
-.kit .nm b{font:700 14px/1.2 var(--sans);overflow-wrap:anywhere}
+.kit .nm b{font:700 14px/1.2 var(--sans);overflow-wrap:anywhere;min-width:0}
 .kit .pen{opacity:0;border:0;background:none;padding:2px 4px;cursor:pointer;color:var(--ink-2);font-size:14px;line-height:1}
 .kit:hover .pen,.kit .pen:focus{opacity:1}
-@media(hover:none){.kit .pen{opacity:1}}
+@media(hover:none),(max-width:600px){.kit .pen{opacity:1}}
 .kit .pen:hover{color:var(--ink)}
-.kit input.rn{flex:1;min-width:0;font:700 14px/1.2 var(--sans);letter-spacing:-.01em;padding:3px 6px;border:1.5px solid var(--accent);background:#fff;color:var(--ink);border-radius:0;outline:0}
+.kit input.rn{flex:1;min-width:0;width:100%;font:700 14px/1.2 var(--sans);padding:3px 6px;border:1.5px solid var(--accent);background:#fff;border-radius:0;outline:0}
 .kit .meta{margin-top:2px;font-size:12px;color:var(--ink-2)}
-.kit .made{margin-top:8px;display:flex;flex-wrap:wrap;gap:5px}
-.kit .made span{font-size:11px;padding:3px 6px;background:#fff;border:1px solid var(--line)}
-.kit .note{margin:6px 0 0;font-size:12px;color:var(--ink-2);min-height:0}
+.kit .from{margin-top:2px;font-size:12px;color:var(--ink-2)}
+.kit .note{margin:6px 0 0;font-size:12px;color:var(--late,#B3402A)}
 .kit .note:empty{display:none}
+.kit .more{position:absolute;top:8px;right:8px;width:26px;height:26px;border:0;background:rgba(255,255,255,.92);cursor:pointer;font:700 14px/1 var(--sans);padding:0;z-index:2}
+.kit .menu{position:absolute;top:38px;right:8px;z-index:3;background:#fff;border:1px solid var(--ink);min-width:170px}
+.kit .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;cursor:pointer;font-size:14px}
+.kit .menu button:hover,.kit .menu button:focus-visible{background:var(--cream)}
+.kit .menu button.cal{font-weight:700}
+.archived{margin-top:26px;font-size:14px}
+.lnk{background:none;border:0;padding:0;color:var(--ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.archlist{margin-top:12px}
+.archlist .kit{opacity:.75}
 .empty{margin-top:14px;color:var(--ink-2)}
-.crumbs{margin-top:22px;font-size:13px;color:var(--ink-2)}
-.crumbs a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-.libcard{display:inline-flex;margin-left:10px;align-items:center;margin-top:16px;border:1px solid var(--ink);background:#fff;padding:12px 16px;font:700 14px/1 var(--sans);color:var(--ink);text-decoration:none}
-.libcard:hover{background:var(--ink);color:#fff}
-.find{display:block;margin-top:16px;width:100%;max-width:340px;font:400 15px/1 var(--sans);padding:11px 13px;border:1px solid var(--line);background:#fff;border-radius:0}
-.find[hidden]{display:none}
-/* round 35: the Archived tab and the ... menu (her approved mock-up) */
-.sptabs{display:flex;gap:26px;border-bottom:1.5px solid var(--line);margin:18px 0 6px;font:600 15px/1 var(--sans)}
-.sptabs button{background:none;border:0;padding:0 0 11px;margin:0 0 -1.5px;font:inherit;color:var(--ink-2);cursor:pointer;border-bottom:2px solid transparent}
-.sptabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
-.sptabs i{font-style:normal;font-weight:400;opacity:.7}
-.kit .more{margin-left:auto;background:none;border:0;font-size:18px;line-height:1;color:var(--ink-2);cursor:pointer;padding:2px 4px}
-.kit .more:hover{color:var(--ink)}
-.spmenu{position:absolute;right:6px;top:calc(100% - 4px);background:#fff;box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:30;min-width:170px}
-.spmenu button{display:block;width:100%;background:none;border:0;padding:10px 14px;font:14px/1.2 var(--sans);text-align:left;cursor:pointer}
-.spmenu button:hover{background:var(--paper)}
-.kit .nm{position:relative}
-.sptoast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;font-size:14px;display:none;z-index:60}
+/* v42: first time, no single posts yet (the post kits page's own how-to) */
+.first{max-width:680px;margin:22px 0 0}
+.first p{margin:0 0 14px;font-size:16px}
+.steps{display:grid;gap:10px;margin:18px 0 22px}
+.step{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;background:var(--paper);padding:14px}
+.step i{font:700 15px/34px var(--sans);font-style:normal;text-align:center;background:var(--ink);color:#fff;width:34px;height:34px}
+.step b{display:block;font-size:16px}
+.step small{color:var(--ink-2);font-size:13.5px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:11px 16px;font-size:14px;opacity:0;transition:.25s;z-index:30;pointer-events:none;max-width:calc(100% - 32px)}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(max-width:600px){.head{margin-top:22px}.new{width:100%;justify-content:center}.count{display:none}
+ .rowc{grid-template-columns:auto minmax(0,1fr)}.rowc .go{grid-column:1/-1;width:100%}}
 """
-
-FIND_FROM = 9                           # ours: the search shows once there are this many single posts (hers: "a search once there are many")
 
 PAGE_JS = r"""
 const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fill = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
-const niceDay = d => { const t = new Date(d + 'T12:00'); return isNaN(t) ? '' : t.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); };
-let POSTS = [];
+const niceDay = d => { const t = new Date(String(d).slice(0, 10) + 'T12:00'); return isNaN(t) ? '' : t.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}); };
+let POSTS = [], archOn = false, editing = 0;
 async function post(path, body){
   try { const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); return await r.json(); }
   catch (e) { return {ok: false, words: W.didnt}; }
 }
+const say = t => { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(say.t); say.t = setTimeout(() => e.classList.remove('on'), 2800); };
 function card(p){
   const el = document.createElement('div'); el.className = 'kit'; el.tabIndex = 0; el.dataset.id = p.id;
   el.setAttribute('role', 'link'); el.setAttribute('aria-label', fill(W.open_aria, {name: p.name}));
-  const im = document.createElement('div'); im.className = 'im' + (p.video ? ' v' : '') + (p.cover ? ' pic' : '');
-  if (p.cover) im.style.backgroundImage = 'url("' + p.cover.replace(/"/g, '%22') + '")';
-  if (p.video || !p.cover) im.textContent = '▶';   // v38: a video keeps its play mark on its still
+  const play = (p.video || !p.cover) ? '<span class="play" aria-hidden="true">▶</span>' : '';     // v38: a video keeps its play mark on its still
+  const pic = p.cover ? `<div class="pic" style="background-image:url('${esc(p.cover.replace(/'/g, '%27'))}')">${play}</div>` : `<div class="pic novid">${play}</div>`;
   const meta = [niceDay(p.date), p.files == null ? '' : (p.files === 1 ? W.file : fill(W.files, {n: p.files}))].filter(Boolean).join(' · ');
-  const tx = document.createElement('div'); tx.className = 'tx';
-  tx.innerHTML = `<div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button><button class="more" type="button" aria-haspopup="menu" aria-label="${esc(W.more)}">⋯</button></div>
-    <div class="meta">${esc(meta)}</div><div class="made"><span>${esc(p.what)}</span>${p.note ? '<span>' + esc(p.note) + '</span>' : ''}</div><p class="note" role="status"></p>`;
-  el.append(im, tx);
+  const cal = p.cal ? `<button type="button" role="menuitem" class="cal" data-a="cal">${esc(W.put_cal)}</button>` : '';
+  el.innerHTML = `${pic}
+    <button class="more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(W.more)}">⋯</button>
+    <div class="menu" role="menu" hidden>${cal}<button type="button" role="menuitem" data-a="rename">${esc(W.rename)}</button><button type="button" role="menuitem" data-a="arch">${esc(p.archived ? W.unarchive : W.archive)}</button></div>
+    <div class="tx"><p class="kind">${esc(p.what)}</p><div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
+    <div class="meta">${esc(meta)}</div>${p.note ? `<div class="from">${esc(p.note)}</div>` : ''}<p class="note" role="status"></p></div>`;
+  const menu = el.querySelector('.menu'), more = el.querySelector('.more');
   const open = async () => { const d = await post('/single-open', {id: p.id});
-    if (d && d.ok && d.url) { location.href = d.url; return; } tx.querySelector('.note').textContent = (d && d.words) || W.didnt; };
-  el.onclick = e => { if (e.target.closest('.pen')) { e.stopPropagation(); rename(el, p); return; }
-    if (e.target.closest('.more')) { e.stopPropagation(); menu(el, p); return; }
-    if (e.target.closest('.spmenu') || e.target.closest('input')) return; open(); };
-  el.onkeydown = e => { if (e.key === 'Enter' && e.target === el) open(); };
+    if (d && d.ok && d.url) { location.href = d.url; return; } el.querySelector('.note').textContent = (d && d.words) || W.didnt; };
+  el.onclick = e => {
+    if (e.target.closest('.more')) { e.stopPropagation(); const was = menu.hidden; closeMenus(); menu.hidden = !was; more.setAttribute('aria-expanded', was ? 'true' : 'false'); return; }
+    const a = e.target.closest('.menu button');
+    if (a) { e.stopPropagation(); closeMenus();
+      if (a.dataset.a === 'cal') putOn(el, p); else if (a.dataset.a === 'rename') rename(el, p); else archive(el, p);
+      return; }
+    if (e.target.closest('.pen')) { e.stopPropagation(); rename(el, p); return; }
+    if (e.target.closest('input') || e.target.closest('.menu')) return;
+    open();
+  };
+  el.onkeydown = e => { if (e.key === 'Enter' && e.target === el) open(); if (e.key === 'Escape') closeMenus(); };
   return el;
+}
+function closeMenus(){ document.querySelectorAll('.kit .menu').forEach(m => m.hidden = true); document.querySelectorAll('.kit .more').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+document.addEventListener('click', e => { if (!e.target.closest('.kit')) closeMenus(); });
+// v42 (Nicole, Dec 15): the same "Put it on your calendar?" pop-up a post kit's pieces use (put-day.js), with the
+// calendar's own photos on the days that have a post
+function putOn(el, p){
+  if (!p.cal || typeof window.putOnCalendar !== 'function') { el.querySelector('.note').textContent = W.cal_cant; return; }
+  let got = null;
+  const o = Object.assign({}, p.cal, {single: true, onDone: r => { got = r; if (r && r.already) say(W.cal_already); }});
+  // ours (v42): the pop-up couldn't be loaded (its post or kit can't be found right now, a drive unplugged): said on
+  // the card, never a press that does nothing
+  Promise.resolve(window.putOnCalendar(o)).then(shown => { if (!shown && !(got && got.already)) el.querySelector('.note').textContent = W.didnt; },
+    () => { el.querySelector('.note').textContent = W.didnt; });
 }
 function rename(el, p){
   const nm = el.querySelector('.nm'); const old = p.name;
   nm.innerHTML = '<input class="rn" type="text" maxlength="60">'; const inp = nm.querySelector('input');
   inp.setAttribute('aria-label', W.rename); inp.value = old; inp.focus(); inp.select();
-  let done = false;
-  const fin = async keep => { if (done) return; done = true; const v = inp.value.trim();
+  editing++; let done = false;
+  const fin = async keep => { if (done) return; done = true; const v = inp.value.trim(); let words = '';
     if (keep && v && v !== old) { const d = await post('/single-rename', {id: p.id, name: v});
-      if (d && d.ok) p.name = d.name || v; draw(); const c = document.querySelector('.kit[data-id="' + CSS.escape(p.id) + '"] .note'); if (c) c.textContent = (d && d.words) || W.didnt; return; }
-    draw(); };
-  inp.onkeydown = e => { if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true); inp.onclick = e => e.stopPropagation();
+      if (d && d.ok) p.name = d.name || v; words = (d && d.words) || (d && d.ok ? '' : W.didnt); }
+    editing--; draw();
+    if (words) { const c = document.querySelector('.kit[data-id="' + CSS.escape(p.id) + '"] .note'); if (c) c.textContent = words; } };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true); inp.onclick = e => e.stopPropagation();
 }
-let TAB = 'all';      // round 35: 'all' (Your single posts) or 'arch' (Archived)
-function say(s){ const t = $('spToast'); t.textContent = s; t.style.display = 'block'; clearTimeout(say.t); say.t = setTimeout(() => t.style.display = 'none', 2400); }
-function menu(el, p){
-  document.querySelectorAll('.spmenu').forEach(x => x.remove());
-  const box = document.createElement('div'); box.className = 'spmenu'; box.setAttribute('role', 'menu');
-  box.innerHTML = `<button type="button" role="menuitem" data-r>${esc(W.rename)}</button><button type="button" role="menuitem" data-a>${esc(p.archived ? W.unarchive : W.archive)}</button>`;
-  el.querySelector('.nm').append(box);
-  box.querySelector('[data-r]').onclick = e => { e.stopPropagation(); box.remove(); rename(el, p); };
-  box.querySelector('[data-a]').onclick = async e => { e.stopPropagation(); box.remove();
-    const on = !p.archived, d = await post('/single-archive', {id: p.id, on});
-    if (d && d.ok) { p.archived = on; draw(); say(on ? W.archived : W.unarchived); }
-    else { const c = el.querySelector('.note'); if (c) c.textContent = (d && d.words) || W.didnt; } };
+async function archive(el, p){
+  const on = !p.archived, d = await post('/single-archive', {id: p.id, on});
+  if (d && d.ok) { p.archived = on; draw(); say(on ? W.archived : W.unarchived); }
+  else { const c = el.querySelector('.note'); if (c) c.textContent = (d && d.words) || W.didnt; }
 }
-document.addEventListener('click', () => document.querySelectorAll('.spmenu').forEach(x => x.remove()));
-document.querySelectorAll('.sptabs button').forEach(b => b.onclick = () => { TAB = b.dataset.t; draw(); });
 function draw(){
-  // newest first; a search once there are many (her section 13: "people are going to have hundreds of single posts")
-  $('find').hidden = POSTS.length < FIND_FROM;
+  if (editing) return;
   const q = $('find').value.trim().toLowerCase();
-  const nArch = POSTS.filter(p => p.archived).length;
-  $('nAll').textContent = '(' + (POSTS.length - nArch) + ')'; $('nArch').textContent = '(' + nArch + ')';
-  document.querySelectorAll('.sptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === TAB));
-  const list = POSTS.filter(p => (TAB === 'arch') === !!p.archived)
-    .filter(p => !q || String(p.name).toLowerCase().includes(q) || String(p.what).toLowerCase().includes(q));
-  const g = $('grid'); g.innerHTML = ''; list.forEach(p => g.append(card(p)));
+  const match = p => !q || String(p.name).toLowerCase().includes(q) || String(p.what).toLowerCase().includes(q);
+  const live = POSTS.filter(p => !p.archived), arch = POSTS.filter(p => p.archived);
+  const g = $('grid'); g.innerHTML = '';
+  const list = live.filter(match); list.forEach(p => g.append(card(p)));
+  if (q && !list.length) { const m = document.createElement('p'); m.textContent = fill(W.no_match, {q}); g.append(m); }
+  // ours (v42): every single post archived: one line says where they are, never an empty grid with no word
+  if (!q && !live.length && arch.length) { const m = document.createElement('p'); m.className = 'allarch'; m.textContent = W.all_arch; g.append(m); }
   $('empty').hidden = POSTS.length > 0;
-  $('noArch').hidden = !(TAB === 'arch' && nArch === 0);
-  $('noMatch').textContent = (q && !list.length) ? fill(W.no_match, {q}) : '';
+  $('tools').hidden = !POSTS.length;            // v42: no search or count before the first single post
+  $('count').textContent = live.length === 1 ? W.count_one : fill(W.count, {n: live.length});
+  $('archBox').hidden = !arch.length && !archOn;
+  $('archBtn').textContent = fill(archOn ? W.hide_arch : W.see_arch, {n: arch.length});
+  $('archBtn').setAttribute('aria-expanded', archOn ? 'true' : 'false');
+  const a = $('arch'); a.innerHTML = ''; a.hidden = !archOn; arch.filter(match).forEach(p => a.append(card(p)));
 }
 $('find').oninput = () => draw();
+$('archBtn').onclick = () => { archOn = !archOn; draw(); };
 async function load(){
   try { const d = await (await fetch('/single-posts-data', {cache: 'no-store'})).json(); if (!d || !d.ok) throw 0; POSTS = d.posts || []; $('pageSay').textContent = ''; draw(); }
   catch (e) { $('pageSay').textContent = W.cant_list; }
 }
+// the ideas row: the first photo of each of the newest ideas (the ideas page's own record)
+async function ideasRow(){
+  try {
+    const d = await (await fetch('/single-ideas-state', {cache: 'no-store'})).json();
+    const sets = [d.newest].concat(d.older || []).filter(Boolean);
+    const pics = [].concat(...sets.map(s => s.ideas || [])).map(i => (i.thumbs || [])[0]).filter(Boolean).slice(0, 3);
+    $('iIms').innerHTML = pics.map(u => `<span><img src="${esc(u)}" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>`).join('');
+  } catch (e) {}
+}
+$('ideas').onclick = () => { location.href = '/single-ideas'; };
+$('ideas').onkeydown = e => { if (e.key === 'Enter' && e.target === $('ideas')) location.href = '/single-ideas'; };
 $('new').onclick = () => { if (window.open_new_kit_box) open_new_kit_box({mode: 'single'}); };
-load();
+$('firstBtn').onclick = () => $('new').click();
+load(); ideasRow();
 if (/[?&]new=1(&|$)/.test(location.search)) setTimeout(() => $('new').click(), 60);
 """
 
@@ -1554,26 +1648,35 @@ def page_html():
     import brand
     import home
     import home_base
+    import ideas_page
     e = html.escape
     words = {k: WORDS[k] for k in ("files", "file", "rename")}
-    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match", "more", "archive", "unarchive", "archived", "unarchived")})
+    words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match", "more", "archive", "unarchive",
+                                             "archived", "unarchived", "count", "count_one", "see_arch", "hide_arch", "put_cal", "cal_already", "cal_cant", "all_arch")})
     import new_kit_box
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(WORDS['h1_plain']))}</title><style>{home.HOME_LOOK}{LOOK}</style></head><body>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}<a class='home' href='/home'>&larr; {e(WORDS['home'])}</a>"
             f"<span class='when'>{e(home_base.today_words())}</span></div>"
             f"<nav class='crumbs' aria-label='Where you are'><a href='/home'>{e(WORDS['home'])}</a> › <a href='/make-posts'>{e(WORDS['back'])}</a> › <span aria-current='page'>{e(WORDS['h1_plain'])}</span></nav>"
-            f"<div class='head'><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
-            f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button>"
-            f"<a class='libcard' href='/library'>{e(WORDS['library_link'])}</a>"
-            f"<input class='find' id='find' type='search' placeholder='{e(WORDS['find'], quote=True)}' aria-label='{e(WORDS['find'], quote=True)}' hidden>"
+            f"<div class='head'><div><h1>{WORDS['h1']}</h1><p class='sub'>{e(WORDS['lede'])}</p></div>"
+            f"<button class='new' type='button' id='new'>{e(WORDS['new'])}</button></div>"
             f"<p class='say' id='pageSay' role='status'></p>"
-            f"<div class='sptabs' role='tablist'><button type='button' class='on' data-t='all'>{e(OUR_WORDS['tab_all'])} <i id='nAll'></i></button>"
-            f"<button type='button' data-t='arch'>{e(OUR_WORDS['tab_arch'])} <i id='nArch'></i></button></div>"
-            f"<p class='empty' id='noArch' hidden>{e(OUR_WORDS['none_arch'])}</p><div class='sptoast' id='spToast' role='status'></div>"
-            f"<div class='grid' id='grid'></div><p class='empty' id='empty' hidden>{e(OUR_WORDS['none'])}</p><p class='say' id='noMatch'></p></div>"
-            f"{new_kit_box.script_tag()}"
-            f"<script>const W = {home._json_for_script(words)};const FIND_FROM = {FIND_FROM};{PAGE_JS}</script></body></html>")
+            f"<div class='rowc' id='ideas' tabindex='0' role='link'><div class='ims' id='iIms'></div>"
+            f"<div><b>{e(WORDS['ideas_title'])}</b><small>{e(WORDS['ideas_small'])}</small></div>"
+            f"<button class='go' type='button'>{e(WORDS['ideas_go'])}</button></div>"
+            f"<div class='tools' id='tools' hidden><input class='find' id='find' type='search' placeholder='{e(WORDS['find'], quote=True)}' aria-label='{e(WORDS['find'], quote=True)}'>"
+            f"<span class='count' id='count'></span></div>"
+            f"<div class='grid' id='grid'></div>"
+            f"<div class='first' id='empty' hidden><p>{e(OUR_WORDS['first_p'])}</p><div class='steps'>"
+            f"<div class='step'><i>1</i><div><b>{e(OUR_WORDS['first_1'])}</b><small>{e(OUR_WORDS['first_1s'])}</small></div></div>"
+            f"<div class='step'><i>2</i><div><b>{e(OUR_WORDS['first_2'])}</b><small>{e(OUR_WORDS['first_2s'])}</small></div></div></div>"
+            f"<button class='new' type='button' id='firstBtn'>{e(OUR_WORDS['first_go'])}</button></div>"
+            f"<div class='archived' id='archBox' hidden><button class='lnk' type='button' id='archBtn' aria-expanded='false' aria-controls='arch'></button>"
+            f"<div class='grid archlist' id='arch' hidden></div></div>"
+            f"<div class='toast' id='toast' role='status' aria-live='polite'></div></div>"
+            f"{new_kit_box.script_tag()}{ideas_page.putday_tag()}"
+            f"<script>const W = {home._json_for_script(words)};{PAGE_JS}</script></body></html>")
 
 
 def _send(handler, obj, code=200):

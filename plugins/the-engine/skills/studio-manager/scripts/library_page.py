@@ -146,8 +146,18 @@ OUR_WORDS = {
     "loading": "Loading your library…",                                 # before the first answer
     "cant_reach": "I can't reach your library right now.",             # the data route failed
     "none_yet": "Your library is empty so far. Every post kit you make joins it by itself, and + Add to my library brings in older shoots.",   # no shoot has a photo or clip
-    "no_vault": "Your library isn't set up yet. Press Open my library on Your post kits and it's made for you.",   # no vault folder yet (fix round: the card is always there now, and the line links to it)
+    "no_vault": "Your library isn't set up yet. Press + Add to my library on Your library and it's made for you.",   # ours (v42): no vault folder yet (Open my library is off Your post kits now; + Add to my library makes it)
+    "lib_away": "Your library is on a drive that isn't plugged in. Plug it in to see it.",   # ours (v42): the photo drive is away (was the first-time how-to, or "not set up yet")
     "no_vault_go": "Your post kits",                                    # where that line points
+    # v42 (Nicole, Dec 15, her approved mock-up): the first-time how-to (first_time.py's look), her words
+    "ft_lead": ["As photographers, our photos and videos live in a million different places: old shoots in different folders, behind the scenes on your phone, clips from different shoots saved all over.",
+                "Your library brings it all into one place. You link your folders, and they stay right where they are, so it doesn’t take up space on your drive. Then whenever you want to make a single post, everything is here, and you don’t have to go searching for it.",
+                "Every single post is made from what’s in your library. You can start one right here, or from the Single posts page."],
+    "ft_steps": [["Link your folders.", "Press + Add to my library and choose a folder. Your post kits are already in your library, so you don’t need to add them."],
+                 ["Find what you want to post.", "Choose a shoot from the list to see its photos and videos. Or, under “Or tell the Assistant what to find,” type what you’re looking for, and I’ll find it for you."],
+                 ["Know what you want to post? Make a single post.", "Tap the photos and videos you want, then press Make a single post and choose a reel, carousel or stories."],
+                 ["Not sure what to post? Get ideas.", "Open your single post ideas from the Single posts page, and I’ll come up with ideas made from everything in your library."]],
+    "ft_note": "These steps go away once your library has photos in it.",
     "added_group": "Added to your library",                             # the group for what was added to the library itself (hers said "Added to my vault")
     "singles_group": "Added in single posts",                           # the group for photos dragged into single posts
     "pick_first": "Pick what you want to make first.",                 # Make it with no kind
@@ -370,7 +380,9 @@ def data():
     Never a path."""
     v = vault.find()
     if v is None:
-        return {"ok": True, "none": True, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
+        import ideas
+        away = ideas.shoots_away()     # ours (v42): the drive with Your Content isn't plugged in: said, not the how-to
+        return {"ok": True, "none": True, "away": away, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
                 "reading": {"done": 0, "total": 0, "running": False, "can": False}}
     import vault_page
     vault_page._bring_up_to_date(v)
@@ -1043,7 +1055,9 @@ function render(){
   var all = kind === 'clips' ? D.clips : D.photos;
   var list = all.filter(function(it){ return !only || it.key === keyOf(only); });   // round 8: the shoot picker alone
   var grid = $('grid'); grid.textContent = ''; shown = [];
-  if (!D.shoots.length) { grid.appendChild(el('p', 'empty', W.none_yet)); return; }
+  // v42: the first-time how-to says it (was W.none_yet); ours (v42): once it has gone, the empty line is back
+  if (!firstTime(!D.shoots.length) && !D.shoots.length) grid.appendChild(el('p', 'empty', W.none_yet));
+  if (!D.shoots.length) return;
   if (!list.length) { grid.appendChild(el('p', 'empty', nothingLine())); return; }
   D.shoots.forEach(function(s){
     var mine = list.filter(function(it){ return it.key === s.key; });
@@ -1062,14 +1076,30 @@ function setSelecting(on){
   if (!on) { picked = []; $('pickedSay').hidden = true; }
   tray(); render();
 }
+// v42 (Nicole, Dec 15, her approved mock-up): the first time (nothing in the library yet), the how-to in place of
+// the lede, the "tell the Assistant" box and the empty line; it goes once the library has photos in it
+function firstTime(on){
+  // v42 round 2: also the first time the page is opened with things in it, until Got it or a later visit (first_time.py)
+  var showing = window.FTSYNC ? window.FTSYNC($('ftLib'), on) : false;
+  var l = document.querySelector('header.head .lede'); if (l) l.hidden = showing;
+  var a = $('ask'); if (a) a.hidden = on;
+  return showing;
+}
+// ours (v42): after Got it, the page draws itself again (an empty library then says so in its own line)
+window.FT_AFTER = function(){ var l = document.querySelector('header.head .lede'); if (l) l.hidden = false;
+  if (D) render(); else if (!$('grid').children.length) $('grid').appendChild(el('p', 'empty', W.none_yet)); };
 function load(then){
   return fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
     if (!j || !j.ok) throw new Error('no');
     if (j.none) {
-      // (v36 fix round) the line points at Your post kits, where Open my library makes the library: a real link
-      $('grid').textContent = ''; var p = el('p', 'empty', W.no_vault + ' ');
-      var a = document.createElement('a'); a.href = '/make-posts'; a.textContent = W.no_vault_go; p.appendChild(a);
-      $('grid').appendChild(p); D = null; return;
+      // v42 (Nicole, Dec 15): no library yet is the first time: the how-to, and + Add to my library makes it
+      // (Open my library is off Your post kits now, so the old line pointing there is gone)
+      // ours (v42): the photo drive not plugged in is said, and doesn't count as seeing the how-to; once the
+      // how-to has gone, the empty line (+ Add to my library makes the library)
+      $('grid').textContent = ''; D = null;
+      if (j.away) { var ft = $('ftLib'); if (ft) ft.hidden = true; $('grid').appendChild(el('p', 'empty', W.lib_away)); return; }
+      if (!firstTime(true)) $('grid').appendChild(el('p', 'empty', W.none_yet));
+      return;
     }
     D = j; render(); if (then) then();
   }).catch(function(){ if (!D) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', live ? W.cant_reach : W.not_running)); } });
@@ -1305,6 +1335,7 @@ def _words_json():
 
 
 def page_html():
+    import first_time
     import brand
     import home_base
     import look
@@ -1315,6 +1346,7 @@ def page_html():
     trail = [(H["crumb"], None)]
     body = (
         f"<header class='head'><h1>{H['h1']}</h1><p class='lede'>{e(H['lede'])}</p></header>"
+        + first_time.block(O["ft_lead"], O["ft_steps"], O["ft_note"], ident="ftLib", page="library") +
         "<div class='tabs'>"
         f"<button class='tab on' type='button' id='tClips' aria-pressed='true'>{e(H['clips'])}</button>"
         f"<button class='tab' type='button' id='tPhotos' aria-pressed='false'>{e(H['photos'])}</button>"
@@ -1357,8 +1389,9 @@ def page_html():
     script = (f"<script type='application/json' id='lib-words'>{_words_json()}</script>"
               f"{new_kit_box.script_tag()}<script>{PAGE_JS}</script>")
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title(O['tab_title']))}</title><style>{look.head_css()}{home_base.CSS}{vault_page.EVERY_CSS}{CSS}</style></head><body>"
-            f"<div class='wrap'><div class='bar'>{look.crumbs(trail)}{brand.bar()}</div>{body}</div>{script}</body></html>")
+            f"<title>{e(brand.title(O['tab_title']))}</title><style>{look.head_css()}{home_base.CSS}{vault_page.EVERY_CSS}{CSS}{first_time.CSS}"
+            "header.head .lede[hidden],#ask[hidden]{display:none}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{look.crumbs(trail)}{brand.bar()}</div>{body}</div>{first_time.script_tag()}{script}</body></html>")
 
 
 # ---------------------------------------------------------------- "From your library" on a single post's own page
@@ -1548,7 +1581,7 @@ function add(p){
     }).catch(function(){ p.say.textContent = W.didnt; count(p); });
 }
 fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
-  if (!j || !j.ok || j.none) { P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', j && j.none ? W.no_vault : W.cant_reach)); }); return; }
+  if (!j || !j.ok || j.none) { P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', j && j.away ? W.lib_away : j && j.none ? W.no_vault : W.cant_reach)); }); return; }   // ours (v42): the drive away is said
   D = j;
   P.forEach(function(p){ var list = p.what === 'clips' ? D.clips : D.photos; var first = D.shoots.filter(function(s){ return list.some(function(it){ return it.key === s.key; }); })[0];
     if (first && WANT) p.open[first.key] = true; draw(p); });
@@ -1660,6 +1693,14 @@ def ensured():
         return None
 
 
+def _no_library_line(away):
+    """ours (v42): what a command says when there is no library to read (Open my library is off Your post kits now)."""
+    if away:
+        return "The library isn't there right now: the drive with Your Content isn't plugged in. Ask them to plug it in."
+    return ("The library couldn't be made (the Assistant folder isn't set up yet). "
+            "They can press + Add to my library on Your library, which makes it.")
+
+
 def _held_note(x):
     """ours (kit points): what `find` adds to a line whose file can't be used right now (its drive, say)."""
     return f" | can't be used right now: {x['at']['w']}" if x.get("at") else ""
@@ -1669,7 +1710,7 @@ def cmd_find(query, photos=True, clips=True, every=False):
     ensured()
     d = data()
     if d.get("none"):
-        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        say(_no_library_line(d.get("away")))
         return 2
     names = {s["key"]: s["name"] for s in d["shoots"]}
     pw = vault.search_words(query)
@@ -1827,7 +1868,8 @@ def cmd_shoots():
     import photo_words
     v = ensured()
     if v is None:
-        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        import ideas
+        say(_no_library_line(ideas.shoots_away()))
         return 2
     try:
         import vault_page

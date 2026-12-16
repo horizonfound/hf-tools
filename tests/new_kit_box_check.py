@@ -744,7 +744,7 @@ def check_pages_scope(w, kit, raw):
          and w.get_json("/single-posts-data", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403 and w.http("GET", "/single-posts", host="evil.example")[0] == 403)
     code, data = w.get_json("/single-posts-data")
     case("GET /single-posts-data: every single post by id, name, date and what it is, never a path", code == 200 and data["count"] == 5
-         and str(w.work) not in json.dumps(data) and all(set(p) == {"id", "name", "date", "files", "what", "cover", "video", "archived"} for p in data["posts"]), data)
+         and str(w.work) not in json.dumps(data) and all(set(p) == {"id", "name", "date", "files", "what", "cover", "video", "archived", "cal"} for p in data["posts"]), data)   # v42: cal, for Put on my calendar
     cover = next(p["cover"] for p in data["posts"] if p["what"] == "Carousel")
     c1, pic = w.http("GET", cover)
     # v38 section 1 (Nicole, Dec 2): a video post gets a cover too (a still from its start); this pretend video is random
@@ -843,6 +843,13 @@ def check_words(w):
             f = d / "changed files" / "skills" / "studio-manager" / "scripts" / "new_kit_box.py"
             if f.is_file():
                 v36_p += " " + plain(f.read_text(encoding="utf-8"))
+    # v42 (Dec 16): the Single posts page laid out like Your post kits; her newest words
+    _v42 = ROOT / "reference-private" / "nicole-handoff-v42-2026-12-16" / "unpacked"
+    if _v42.is_dir():
+        for d in sorted(x for x in _v42.iterdir() if x.is_dir()):
+            for f in ((d / "changed files" / "skills" / "studio-manager" / "scripts" / n) for n in ("single_posts.py", "new_kit_box_js.py")):
+                if f.is_file():
+                    v36_p += " " + plain(f.read_text(encoding="utf-8"))
     ours = dict(new_kit_box.WORDS)
     ours.update({"sp_" + k: v for k, v in single_posts.WORDS.items()})
     # hers, put together by her page's script rather than written whole: checked by their parts
@@ -928,11 +935,11 @@ def check_browser(c, w, src):
     c.wait_for("document.querySelectorAll('.kit').length >= 6", 20)
     page = c.js("(() => ({h1: document.querySelector('h1').textContent, sub: document.querySelector('.sub').textContent, neu: document.getElementById('new').textContent,"
                 "back: document.querySelector('.crumbs a[href=\"/make-posts\"]').textContent, backTo: document.querySelector('.crumbs a[href=\"/make-posts\"]').getAttribute('href'),"
-                "cards: [...document.querySelectorAll('.kit')].map(k => ({name: k.querySelector('.nm b').textContent, meta: k.querySelector('.meta').textContent, what: k.querySelector('.made span').textContent,"
-                "pen: !!k.querySelector('.pen'), cover: k.querySelector('.im').style.backgroundImage, play: k.querySelector('.im').textContent})),"
+                "cards: [...document.querySelectorAll('.kit')].map(k => ({name: k.querySelector('.nm b').textContent, meta: k.querySelector('.meta').textContent, what: k.querySelector('.kind').textContent,"
+                "pen: !!k.querySelector('.pen'), cover: k.querySelector('.pic').style.backgroundImage, play: k.querySelector('.pic').textContent})),"
                 "font: getComputedStyle(document.body).fontFamily, bg: getComputedStyle(document.body).backgroundColor}))()")
-    case("the Single posts page: her heading, her paragraph, + New single post, and the way back to Your post kits (v36)",
-         page["h1"] == "Single posts." and page["sub"].startswith("Make one reel, carousel or stories without a whole post kit.")
+    case("the Single posts page: her heading, her paragraph, + New single post, and the way back to Your post kits (v42: Your single posts)",
+         page["h1"] == "Your single posts" and page["sub"] == "One reel, carousel or stories, without a whole post kit."
          and page["neu"] == "+ New single post" and "Your post kits" in page["back"] and page["backTo"] == "/make-posts", page)
     case("... in the home look (Helvetica on the warm paper)", "Helvetica" in page["font"] and page["bg"] == "rgb(237, 234, 228)", (page["font"], page["bg"]))
     cards = {x["what"]: x for x in page["cards"]}
@@ -940,17 +947,17 @@ def check_browser(c, w, src):
          len(page["cards"]) >= 6 and all(x["pen"] for x in page["cards"]) and "/single-cover?id=" in cards["Carousel"]["cover"] and cards["B-roll reel"]["play"] == "▶"
          and re.search(r"\w{3} \d+, \d{4} · 2 files", cards["Carousel"]["meta"]) and "· 1 file" in cards["Stories"]["meta"], page["cards"])
     # v38: the B-roll reel's pretend video is random bytes, so its cover address answers 404 (its card keeps the play square)
-    cv = c.js("(async () => { const ks = [...document.querySelectorAll('.kit')]; const url = k => (k.querySelector('.im').style.backgroundImage.match(/url\\(\"(.+)\"\\)/) || [])[1];"
-              " const isB = k => ['B-roll reel', 'Talking reel'].indexOf(k.querySelector('.made span').textContent) >= 0;"
+    cv = c.js("(async () => { const ks = [...document.querySelectorAll('.kit')]; const url = k => (k.querySelector('.pic').style.backgroundImage.match(/url\\(\"(.+)\"\\)/) || [])[1];"
+              " const isB = k => ['B-roll reel', 'Talking reel'].indexOf(k.querySelector('.kind').textContent) >= 0;"
               " const u = ks.filter(k => !isB(k)).map(url).filter(Boolean), b = ks.filter(isB).map(url).filter(Boolean);"
               " const r = await Promise.all(u.map(x => fetch(x))), rb = await Promise.all(b.map(x => fetch(x)));"
-              " return {made: ks.map(k => k.querySelector('.made span').textContent), photos: r.map(x => x.status), videos: rb.map(x => x.status)}; })()")
+              " return {made: ks.map(k => k.querySelector('.kind').textContent), photos: r.map(x => x.status), videos: rb.map(x => x.status)}; })()")
     # v38: the B-roll and talking posts' pretend videos are random bytes, so their cover addresses answer 404 (their
     # cards keep the dark play square); every photo post's cover loads
     case("... the covers really load (v38: a random-bytes video's cover is a 404)",
          len(cv["photos"]) >= 3 and all(x == 200 for x in cv["photos"]) and len(cv["videos"]) >= 1 and all(x == 404 for x in cv["videos"]), cv)
     # a rename, right on the card
-    c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.made span').textContent === 'Stories').querySelector('.pen').click()")
+    c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.kind').textContent === 'Stories').querySelector('.pen').click()")
     c.wait_for("!!document.querySelector('.kit input.rn')", 5)
     c.js("(() => { const i = document.querySelector('.kit input.rn'); i.value = 'Fashion stories'; i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); })()")
     c.wait_for("[...document.querySelectorAll('.kit .nm b')].some(b => b.textContent === 'Fashion stories')", 10)
@@ -1025,7 +1032,7 @@ def check_browser(c, w, src):
     # a card opens its own page
     c.open(w.url("/single-posts"))
     c.wait_for("document.querySelectorAll('.kit').length >= 7", 20)
-    c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.made span').textContent === 'Photo reel').click()")
+    c.js("[...document.querySelectorAll('.kit')].find(k => k.querySelector('.kind').textContent === 'Photo reel').click()")
     c.wait_for("location.pathname === '/reel.html'", 20)
     case("a card opens its own page: the photo reel's, as Just photos", "kind=photos" in c.js("location.search") and "kit=Single%20posts" in c.js("location.search"), c.js("location.href"))
     case("... with no Your reels bar on it (a single post is one reel)", c.js("getComputedStyle(document.getElementById('reels')).display") == "none")

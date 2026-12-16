@@ -541,6 +541,17 @@ def toast(c, text, seconds=8):
     return c.wait_for("(() => { const t = document.querySelector('#toast'); return t.classList.contains('on') && t.textContent === %s })()" % json.dumps(text), seconds)
 
 
+def still(c, seconds=10):
+    """Wait until the page has not scrolled for half a second (its own glides are over)."""
+    end = time.time() + seconds
+    y, since = c.js("window.scrollY"), time.time()
+    while time.time() - since < 0.5 and time.time() < end:
+        time.sleep(0.05)
+        now = c.js("window.scrollY")
+        if now != y:
+            y, since = now, time.time()
+
+
 def shown(c, sel):
     """The names on the cards of a list that can be seen (a closed section's cards are not)."""
     return c.js("Array.from(document.querySelectorAll(%s)).filter(e => e.offsetParent !== null && e.getClientRects().length).map(e => e.querySelector('.name').textContent)" % json.dumps(sel))
@@ -676,13 +687,21 @@ def check_page(c, s):
     case("the check mark: saved as delivered, out of the queue, in Delivered, not in Uploaded shoots",
          s.shoot("Garcia wedding")["status"] == "finished" and c.text("#dtitle") == "Delivered (3)" and "Garcia wedding" not in shown(c, "#alist .acard"))
     case("a delivered card says Delivered and the day", c.js("document.querySelector('#dlist .acard .tag.edited').textContent.startsWith('Delivered ')"))
+    # ours (v42 ci): with reduced motion asked (GitHub's Mac asks for it), Put back's trip to the top is instant. It
+    # glided anyway, and the next press, aimed while the page was still moving, landed beside the check mark.
+    c.cdp("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
+    c.js("document.querySelector(%s).scrollIntoView({block: 'center'})" % json.dumps("#dlist .acard[data-id=%s] .requeue" % json.dumps(s.shoot("Garcia wedding")["id"])))
+    lower = c.js("window.scrollY")
     c.click("#dlist .acard[data-id=%s] .requeue" % json.dumps(s.shoot("Garcia wedding")["id"]))
     toast(c, "Back in your editing queue. No due date yet.")
     case("Put back in my editing queue", s.shoot("Garcia wedding")["status"] == "waiting")
+    case("with reduced motion asked, Put back goes to the top at once, no glide", lower > 0 and c.js("window.scrollY") == 0, (lower, c.js("window.scrollY")))
+    c.cdp("Emulation.setEmulatedMedia", {"features": []})   # back to the computer's own setting
 
     # a page a step behind the chat: the chat takes the shoot out of the queue, then the page's check mark is pressed
     s.run("unqueue", "garcia")
     c.js("window.__toasts.length = 0")
+    still(c)       # a person presses what they see: once the page has stopped moving
     c.click(card + " .check")
     toast(c, "This shoot was changed somewhere else. Here's the newest.")
     case("a page a step behind the chat: it says so, shows the newest lists, never \"That did not save. Try again.\"",

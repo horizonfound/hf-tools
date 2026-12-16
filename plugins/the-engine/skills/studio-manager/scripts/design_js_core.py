@@ -76,6 +76,14 @@ DESIGN_CORE_JS = r"""
     // what the lifted photo says it will do
     intoFrame: 'Put it in this frame',
     ontoSlide: function(k){ return 'Add it to slide ' + k; },
+    // v42 (Nicole, Dec 16): over a photo it swaps; between two slides, or on the spot after the last, a new slide
+    swapFrame: 'Swap it for this photo',
+    newSlideHere: 'New slide here',
+    newSlideEnd: 'Drop it here for a new slide',
+    blankSlide: '+ Blank slide', blankSpot: 'Blank slide', blankTitle: 'Add a blank slide at the end',
+    // Cmd+C, Cmd+V (Ctrl on a PC) on what is selected
+    copied: function(k, text){ return k > 1 ? 'Copied ' + k + ' things' : text ? 'Copied the text' : 'Copied'; },
+    pasted: function(k){ return k > 1 ? 'Pasted ' + k + ' things' : 'Pasted'; },
     // the help line beside the buttons for the selected thing
     hintNone: 'Click a photo on the slides to change it. Drag photos from below onto the slides.',
     hintPhoto: function(n){ return 'Photo ' + n + '. Drag to move it, or pull a corner to resize (hold Shift to keep its shape). Double-click to move the photo inside its frame.'; },
