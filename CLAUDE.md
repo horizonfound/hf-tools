@@ -1510,3 +1510,7 @@ Her handoff v42 (`reference-private/nicole-handoff-v42-2026-12-16/`, data only) 
 - **NOT TRIED:** nobody's hand or eye on any of it; no real drive, PC or CapCut. Not in v42: weeks starting on Sunday, the redesigned Add a post box.
 
 Earlier notes this changes: the v35 single posts and post kits page, the v36 library row on the post kits page, the v39 single post ideas page.
+
+## Version 25 (Dec 16): a bare "hi" opens the Assistant
+
+Dustin's first run-through of version 24: "hi" got plain Claude ("Hi! What can I help you with today?"); the skill loaded only on "backup now" (`docs/first-run-test-notes-2026-12-16.md`). Two fixes: `hooks/hello.sh`, a UserPromptSubmit hook in plain sh (no Python, so a new Mac still gets the hello), prints one line telling Claude to call the studio-manager skill and read `parts/hello.md` when the whole message is a bare greeting (hi, hello, morning, what can you do...; up to 40 characters); and the skill's description now leads with the greeting. `tests/hello_hook_check.py`. **NOT TRIED:** whether the desktop app runs a plugin's UserPromptSubmit hook (the never-touch hook was never seen live either); a PC (the hook runs through `sh`, which a PC has only with Git Bash).

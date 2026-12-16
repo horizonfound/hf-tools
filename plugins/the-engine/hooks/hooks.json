@@ -1,5 +1,5 @@
 {
-  "description": "Never touch another program: a command that would stop a program found by its name (pkill, killall, taskkill, kill fed by a search) is not run.",
+  "description": "Never touch another program (a command that would stop a program found by its name is not run); and a bare greeting opens the Assistant.",
   "hooks": {
     "PreToolUse": [
       {
@@ -19,8 +19,27 @@
           {
             "type": "command",
             "command": "powershell.exe",
-            "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/never-touch.ps1"],
+            "args": [
+              "-NoProfile",
+              "-NonInteractive",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/never-touch.ps1"
+            ],
             "timeout": 15,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/hello.sh",
+            "timeout": 10,
             "onFailure": "continue"
           }
         ]

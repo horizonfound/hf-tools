@@ -477,7 +477,7 @@ def run_json(nt):
     check("hooks.json is JSON with the top-level \"hooks\" key (a file with only the events does not load)",
           isinstance(cfg, dict) and isinstance(cfg.get("hooks"), dict) and set(cfg) <= {"description", "hooks"}, list(cfg))
     events = cfg.get("hooks") or {}
-    check("the one event is PreToolUse (the only one that can stop a command before it runs)", list(events) == ["PreToolUse"], list(events))
+    check("the events are PreToolUse (the only one that can stop a command before it runs) and UserPromptSubmit (the greeting hook, hello.sh)", list(events) == ["PreToolUse", "UserPromptSubmit"], list(events))
     groups = events.get("PreToolUse") or []
     matchers = [g.get("matcher") for g in groups]
     check("one entry for the Bash tool and one for a PC's PowerShell tool, each an exact name",
@@ -501,9 +501,9 @@ def run_json(nt):
           and "-NoProfile" in ps["args"] and "-NonInteractive" in ps["args"], ps)
     named = set(re.findall(r"hooks/([A-Za-z0-9_.-]+)", json.dumps(cfg)))
     check("every file hooks.json names is in the plugin, and never_touch.py beside never-touch.sh",
-          named == {"never-touch.sh", "never-touch.ps1"} and all((HOOKS / n).is_file() for n in named | {"never_touch.py"}), named)
+          named == {"never-touch.sh", "never-touch.ps1", "hello.sh"} and all((HOOKS / n).is_file() for n in named | {"never_touch.py"}), named)
     here = sorted(p.name for p in HOOKS.iterdir() if p.name != "__pycache__")
-    check("the hooks folder holds those four files and nothing else", here == ["hooks.json", "never-touch.ps1", "never-touch.sh", "never_touch.py"], here)
+    check("the hooks folder holds those five files and nothing else", here == ["hello.sh", "hooks.json", "never-touch.ps1", "never-touch.sh", "never_touch.py"], here)
     for n in ("never-touch.ps1", "never-touch.sh", "hooks.json"):
         check("%s is plain ASCII (the PowerShell every PC has misreads anything else)" % n, all(b < 127 for b in (HOOKS / n).read_bytes()))
     check("never-touch.sh has no Windows line ends (sh would stop on them)", b"\r" not in (HOOKS / "never-touch.sh").read_bytes())

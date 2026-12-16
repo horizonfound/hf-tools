@@ -1,7 +1,8 @@
 {
-  "number": 24,
+  "number": 25,
   "date": "Dec 16, 2026",
   "new": [
+    "Saying hi now opens the Assistant every time, with its hello and home page.",
     "First time on a page (editing queue, calendar, grid, library, single post ideas), a short how-to shows what it's for. Got it hides it for good.",
     "Single posts are laid out like your post kits, and each one's three dots can put it on your calendar.",
     "Single post ideas: + Get new ideas, and stories ideas can show your clips.",
