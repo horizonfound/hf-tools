@@ -7888,11 +7888,15 @@ VAULT_JS = r"""
   }
   function say(t){ $('vcSay').textContent = t || ''; }
   function press(c){
-    var key = c.kit + '|' + c.id; if (busy[key]) return;
+    var key = c.kit + '|' + c.id;
     var m = fromMoment(c);
+    // ours (v22 ci6): ✓ Added, pressed again: out of this reel (with its Undo), even while + Add's own answer is
+    // still on its way (the page's look brought the clip in first). Before, the busy add swallowed this press and
+    // the clip stayed in; the late add answer is older than this x and leaves the clips as they are.
+    if (m) { say(''); A.remove(m); return; }
+    if (busy[key]) return;
     say('');
-    if (m) { A.remove(m); return; }                       // ✓ Added, pressed again: out of this reel (with its Undo)
-    if (isAdded(c)) return;                               // a clip of this very reel: it is one of the cards below
+    if (isAdded(c)) return;                              // a clip of this very reel: it is one of the cards below
     busy[key] = 1;
     var sent = performance.now();                     // ours (v22 ci5): a late answer never undoes a later x
     R.post('/reel-moment', {kit: R.kit, do: 'add-from', from_kit: c.kit, from_id: c.id}).then(function(res){
