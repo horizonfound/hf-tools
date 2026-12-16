@@ -227,10 +227,14 @@ def lock_checks(kit):
 
 
 # ---------------------------------------------------------------- 5: is a job at work?
-HOLD = ("import sys, time; sys.path.insert(0, sys.argv[1]); import arrange; from pathlib import Path\n"
+HOLD = ("import os, sys, time; sys.path.insert(0, sys.argv[1]); import arrange; from pathlib import Path\n"
         "kit, ready = Path(sys.argv[2]), Path(sys.argv[3])\n"
         "with arrange._job_hold(kit, 3.0) as mine:\n"
-        "    ready.write_text('yes' if mine else 'no', encoding='utf-8')\n"
+        # ours (v22 ci4): written aside, then renamed into place, so the waiting test never reads the ready
+        # file in the moment it exists but is still empty (GitHub's Windows read '' there once)
+        "    part = ready.with_name(ready.name + '.part')\n"
+        "    part.write_text('yes' if mine else 'no', encoding='utf-8')\n"
+        "    os.replace(part, ready)\n"
         "    time.sleep(float(sys.argv[4]))\n")
 
 

@@ -9773,12 +9773,12 @@ WATCH_JS = r"""
       if (!j.ok) { pvStop(); PV.plan = null; empty(j.problem || j.words || W.pv_cant); $('pvWords').textContent = ''; return; }
       var wasPlaying = PV.playing; pvStop();
       PV.plan = j; PV.seen = true; $('pvEmpty').hidden = true;
-      if (R.txPlan) R.txPlan(j);                         // v40: the text timeline follows the cut
+      var at = R.txPlan ? (R.txPlan(j) || 0) : 0;        // v40: the text timeline follows the cut; ours (v22 ci4): at the photo being looked at
       words(j);
       j.pieces.forEach(function(p){ if (p.kind === 'photo' && byN[p.n]) { var im = new Image(); im.src = photoSrc(p.n); } });
       var first = j.pieces.filter(function(p){ return p.kind === 'clip' && p.key; })[0];
       if (first) setClip(first.key);
-      pvShow(0, true);
+      pvShow(wasPlaying ? 0 : at, true);                // ours (v22 ci4): was pvShow(0, true)
       if (wasPlaying) pvPlay();
     }).catch(function(){ if (ask === PV.ask) $('pvWords').textContent = W.pv_couldnt; });
   }
@@ -10313,10 +10313,16 @@ TEXT_JS = r"""
   // ---- what the preview tells it
   R.txPlan = function(j){
     var pk = picked >= 0 ? keys[picked] : null;        // ours (v40 fix): the clicked photo stays the clicked one by what it is, not by its old place
+    var shownKey = showing >= 0 ? keys[showing] : null;   // ours (v22 ci4)
     plan = j; keys = j.pieces.map(keyOf); starts = j.pieces.map(function(p){ return p.start; }); tot = j.length || 0;
     picked = typeof pk === 'string' ? keys.indexOf(pk) : -1;
+    // ours (v22 ci4): a cut that arrives (the preview refreshed after any change, late on a slow computer) keeps the photo
+    // the photographer is looking at, by what it is, not the first photo: before, a photo clicked on the timeline while an
+    // earlier change's preview was on its way was swapped back to photo 1, and the text they reached for on the phone vanished
+    var at = typeof shownKey === 'string' ? keys.indexOf(shownKey) : -1; if (at < 0) at = 0;
     dock.classList.toggle('on', !!(watch && watch.getBoundingClientRect().top < innerHeight && watch.getBoundingClientRect().bottom > 0));
-    placeDock(); cur = 0; draw(); showAt(0);
+    placeDock(); cur = at > 0 ? starts[at] + 0.01 : 0; draw(); showAt(cur);
+    return at;
   };
   R.txTime = function(t){ cur = t; var i = pieceAtX(10 + t * PX); if (i !== showing) showPiece(i); $('txHead').style.left = (10 + t * PX) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot);
     $('txPlay').innerHTML = '&#10074;&#10074;'; var tr = $('txTrack'), hx = 10 + t * PX; if (hx > tr.scrollLeft + tr.clientWidth - 40) tr.scrollLeft = hx - 60; };
