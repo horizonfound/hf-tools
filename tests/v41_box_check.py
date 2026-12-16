@@ -365,6 +365,15 @@ def check_box_browser(c, w, src, big, heic):
     open_box(c, w)
     s = c.js(BOX)
     case("the box's two buttons: Add photos and videos, Choose a folder", s["files"] == "Add photos and videos" and s["folder"] == "Choose a folder", s)
+    # ours (v22 ci3): the box stays in the window the moment it grows, in the same turn, before the screen is drawn again
+    # (GitHub's slow Mac met Make my post kit below the window: a watcher moved the box up only at the next frame)
+    g = c.js("(() => { const b = document.querySelector('.nkb-box'), p = document.getElementById('nkbPop'), top0 = Math.round(b.getBoundingClientRect().top);"
+             " const pad = parseFloat(getComputedStyle(p).paddingBottom) || 0, tall = document.createElement('div'); tall.style.height = (innerHeight * .6) + 'px';"
+             " b.querySelector('#nkbNote').after(tall); const r = b.getBoundingClientRect(), go = document.getElementById('nkbGo').getBoundingClientRect();"
+             " const out = {top0, top: Math.round(r.top), bottom: Math.round(r.bottom), win: innerHeight - pad}; tall.remove();"
+             " out.back = Math.round(b.getBoundingClientRect().top); return out; })()")
+    case("OURS: grown past the window, the box is in it at once (it rises only as far as it must), and back where it was when it shrinks",
+         g["bottom"] <= g["win"] + 0.5 and g["top"] < g["top0"] and g["back"] == g["top0"], g)
     c.click("#nkbPickFolder")
     c.wait_for("document.querySelectorAll('.nkb-th').length === %d" % n0, 30)
     s = c.js(BOX)
@@ -379,6 +388,8 @@ def check_box_browser(c, w, src, big, heic):
     s = c.js(BOX)
     case("v41: five more chosen: \"Added 5 more. You have %d in now.\"" % (n0 + 5), s["note"].startswith("Added 5 more. You have %d in now." % (n0 + 5)), s["note"])
     case("... the five new ones are outlined, and only those", sorted(s["fresh"]) == sorted(p.name for p in new), s["fresh"])
+    case("OURS: ... and the strip is already at its end, with nothing left to glide (a slow computer stalled the glide part way)",
+         s["end"] > 0 and s["top"] >= s["end"] - 2, s)
     settled(c)
     s = c.js(BOX)
     case("... and the strip has scrolled down to them (they are at the end)", s["end"] > 0 and s["top"] >= s["end"] - 2 and s["more"] == "Scroll to see all %d" % (n0 + 5), s)

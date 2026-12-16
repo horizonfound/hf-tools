@@ -226,8 +226,8 @@ function build(){
   if (pop) return;
   const st = document.createElement('style'); st.id = 'nkbLook'; st.textContent = LOOK; document.head.appendChild(st);
   pop = document.createElement('div'); pop.className = 'nkb-pop'; pop.id = 'nkbPop'; pop.innerHTML = MARKUP; document.body.appendChild(pop);
-  // ours (v22 ci): a change of size keeps the box in sight; a new window size puts it back in the middle
-  try { new ResizeObserver(keepInSight).observe(pop.querySelector('.nkb-box')); } catch (e) {}
+  // ours (v22 ci): a new window size puts the box back in the middle
+  // ours (v22 ci3): no watcher moves the box after the fact any more; pin() lets the layout keep it in sight (below)
   window.addEventListener('resize', () => { if (pop.classList.contains('on')) pin(); });
   $('nkbX').textContent = '×'; $('nkbX').setAttribute('aria-label', W.close);
   $('nkbLab').textContent = W.lab; $('nkbDropB').textContent = W.drop;
@@ -307,16 +307,15 @@ function close(){
 // up under a press already on its way: a close the photographer aimed went to the box instead.
 function pin(){
   const box = pop.querySelector('.nkb-box');
-  box.style.marginTop = ''; pop.style.alignItems = '';
+  pop.style.gridTemplateRows = ''; box.style.gridRow = ''; box.style.marginTop = ''; pop.style.alignItems = '';
   const top = box.getBoundingClientRect().top, pad = parseFloat(getComputedStyle(pop).paddingTop) || 0;
-  pop.style.alignItems = 'start'; box.style.marginTop = Math.max(0, top - pad) + 'px';
-}
-function keepInSight(){
-  // grown past the bottom of the window: up only as far as it must go (never moves while it fits)
-  if (!pop || !pop.classList.contains('on')) return;
-  const box = pop.querySelector('.nkb-box'), r = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(pop).paddingBottom) || 0;
-  const over = r.bottom - (window.innerHeight - pad);
-  if (over > 0.5) box.style.marginTop = Math.max(0, (parseFloat(box.style.marginTop) || 0) - over) + 'px';
+  // ours (v22 ci3): the room above the box is a grid row that gives way by itself. A ResizeObserver used to move the
+  // box up after it had grown, but that runs only when the screen is next drawn: on a slow computer the box sat past
+  // the bottom of the window in between (Make my post kit out of reach), and a press already on its way met a box
+  // that then jumped. Now the layout itself keeps it in sight: the top stays put while the box fits, and only as
+  // much of the room above goes as the box needs.
+  pop.style.gridTemplateRows = 'minmax(0,' + Math.max(0, top - pad) + 'px) max-content';
+  box.style.gridRow = '2'; pop.style.alignItems = 'start';
 }
 function setMode(m){
   S.mode = m; const single = m === 'single', kit = m === 'kit';
@@ -454,7 +453,9 @@ async function choose(what){
     const n = fresh.length, said = n === 0 ? (d.already === 0 ? '' : W.added_none) : n === 1 ? W.added_one : W.added_n;
     $('nkbNote').textContent = [had.size && said ? fill(said, {n, of: S.items.length}) : '', d.note || ''].filter(Boolean).join(' ');
     draw();
-    if (n && had.size) { const th = $('nkbThumbs'); try { th.scrollTo({top: th.scrollHeight, behavior: 'smooth'}); } catch (e) { th.scrollTop = th.scrollHeight; } }
+    // ours (v22 ci3): straight to the end, not a smooth glide. A glide needs the screen drawn again and again; on a slow
+    // computer it stalled part way down, with the new photos still out of sight.
+    if (n && had.size) { const th = $('nkbThumbs'); th.scrollTop = th.scrollHeight; }
     // ours (v22 ci): one outline timer at a time. A second choice answered within 2.5 s of the first had its own new
     // photos un-outlined at once by the first choice's timer; a new choice starts the moment again.
     clearTimeout(S.freshTimer);
