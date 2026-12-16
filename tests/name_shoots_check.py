@@ -587,6 +587,99 @@ def read_while_saved(work):
         s.stop()
 
 
+def read_while_renaming(work):
+    """ours (v22 ci6). GitHub's PC (job 153213630753) was told there was no job in the middle of Save the names
+    ("both shoots are renamed" failed with no job at all): the job's own record, and the editing queue's list the
+    backup is found from, are saved again after every step, and on a PC neither can be opened in that instant.
+    The test (like the page) took "no job" for finished and went on while the job was still renaming. Played here
+    by taking read permission away for longer than the page server waits (a Mac never refuses a read mid-save)."""
+    print("A job's record, or the list a backup is found from, that can't be read for a moment (a PC, mid-rename)")
+    if os.name == "nt":
+        print("  SKIP  played by taking read permission away, which a PC does not honour (there it is the real race)")
+        return
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        print("  SKIP  run as the administrator, who can read anything")
+        return
+    import name_shoots as N_
+    w, b = world(work, "read-while-renaming")
+    if not b:
+        return
+    st, name = b["records"], b["session"]
+    q = "?backup=" + quote(name)
+    s = Server(w, STUDIO_NAME_JOB_HOLD_FOR_TESTS="before-last-write:30")      # the job stays at work, its lock held
+    s.start()
+    try:
+        save(s, name, {"s1": "Aurora"})
+        end = time.time() + 60
+        d = {}
+        while time.time() < end:
+            code, d = s.json("GET", "/name-shoots-data" + q)
+            j = d.get("job") or {}
+            if j.get("state") == "working" and j.get("done") == 1:
+                break
+            time.sleep(0.2)
+        check("first, the job is at work, its one rename done, holding on before its last write",
+              (d.get("job") or {}).get("state") == "working" and (d.get("job") or {}).get("done") == 1, d.get("job"))
+        jobs = sorted((w["home"] / "name-shoots").glob("*.json"))
+        check("the job's record is the one in the Assistant's own folder", len(jobs) == 1, jobs)
+        jf = jobs[0]
+        mode = jf.stat().st_mode
+        os.chmod(jf, 0)
+        try:
+            code, d = s.json("GET", "/name-shoots-data" + q)
+        finally:
+            os.chmod(jf, mode)
+        check("its record unreadable: still working, never 'no job' (which the page and the test took for finished)",
+              code == 200 and (d.get("job") or {}).get("state") == "working", (code, d.get("job"), d.get("words")))
+        # the editing queue's list, saved again by every rename, once the backup is no longer remembered as found
+        qf = w["home"] / "queue.json"
+        check("the editing queue's list is there (the backup is found from it)", qf.is_file())
+        time.sleep(N_.FOUND_FOR + 0.5)
+        qmode = qf.stat().st_mode
+        os.chmod(qf, 0)
+        try:
+            code, d = s.json("GET", "/name-shoots-data" + q)
+        finally:
+            os.chmod(qf, qmode)
+        check("the list unreadable a moment: the backup is still found, the job still working, never 'no such backup'",
+              code == 200 and (d.get("job") or {}).get("state") == "working" and len(d.get("shoots") or []) == 3, (code, d.get("words")))
+    finally:
+        s.stop()
+    # facts() could not read the shoots' list, and by the time it was looked at again it could: asked again, never
+    # "not sorted into shoots yet"
+    snippet = r"""
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import name_shoots as N
+studio = Path(sys.argv[2])
+real, first = N._json, {"n": 0}
+def once_unread(p, default=None, unread=None):
+    if Path(p).name == "shoots.json" and first["n"] == 0 and unread is None:
+        first["n"] += 1
+        return default          # as a read that kept failing returns
+    return real(p, default, unread)
+N._json = once_unread
+N.find_backup = lambda name: studio
+import arrange
+arrange.our_host = lambda handler: True
+N._cross_site = lambda handler: False
+got = {}
+N._answer = lambda handler, obj, code=200: got.update(obj=obj, code=code)
+N.handle_get(None, "/name-shoots-data", "backup=x")
+print(json.dumps(got))
+"""
+    r_ = subprocess.run([sys.executable, "-c", snippet, str(t.SCRIPTS), str(st)], env=t.child_env(w["env"]),
+                        capture_output=True, text=True, timeout=60)
+    try:
+        got = json.loads(r_.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {"error": (r_.stdout + r_.stderr)[-700:]}
+    obj = got.get("obj") or {}
+    check("the shoots' list unreadable in the first look and readable in the second: asked again, never 'not sorted'",
+          obj.get("again") is True and "not been sorted" not in json.dumps(obj), got)
+
+
 def the_report(work):
     print("The report's way in")
     w, b = world(work, "report", groups=(3, 3), shoots=("Beach", "Palms"))
@@ -827,6 +920,7 @@ def main():
         the_routes(work)
         cut_off_and_stuck(work)
         read_while_saved(work)
+        read_while_renaming(work)
         just_finished(work)
         the_report(work)
         if chrome:

@@ -412,6 +412,11 @@ def find_backup(name):
                         hits.append(rec)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
+    if not hits and hit and (hit[0] / "manifest.json").is_file():
+        # ours (v22 ci6): the lists this is found from (the editing queue's above all) are saved again by a rename
+        # while the page asks, and on a PC one can't be opened in that instant. A backup found a moment ago whose
+        # records are still there is not lost because a list could not be read: never "no such backup" mid-job.
+        return hit[0]
     if not hits:
         return None
 
@@ -660,14 +665,30 @@ def job_file(studio):
     return JOBS / f"{tag_of(studio)}.json"
 
 
-def job_read(studio):
-    d = _json(job_file(studio))
-    return d if isinstance(d, dict) else None
+_JOB_SEEN = {}                      # ours (v22 ci6): the last job record this program read or wrote, by its file
+
+
+def job_read(studio, fresh=False):
+    """The job's record, or None. ours (v22 ci6): on a PC the record can't be opened in the instant the job puts a
+    newer one in its place, and the job writes it after every step. A record that is there and can't be read right
+    now is never "no job": the last one this program read stands in for it (the page asks again in a second).
+    GitHub's PC (job 153213630753) was told "no job" in the middle of Save the names, so the page (and the test)
+    took the job for finished while it was still renaming. fresh=True: UNREAD then, never the memory."""
+    f = job_file(studio)
+    d = _json(f, unread=UNREAD)
+    if d is UNREAD:
+        return UNREAD if fresh else _JOB_SEEN.get(str(f))
+    if isinstance(d, dict):
+        _JOB_SEEN[str(f)] = d
+        return d
+    _JOB_SEEN.pop(str(f), None)
+    return None
 
 
 def job_write(studio, rec):
     JOBS.mkdir(parents=True, exist_ok=True)
     join_shoots.write_json(job_file(studio), rec)
+    _JOB_SEEN[str(job_file(studio))] = rec     # ours (v22 ci6)
 
 
 _HALF = {}
@@ -761,7 +782,9 @@ def job_state(studio):
             # lock free while the record in hand still said working: it was told as cut off ("Press Finish it")
             # though it had just finished (GitHub's Mac, Nov 23; the same fault mended in the reel and talking
             # jobs on Nov 17). So the record is read again, and only one that STILL says working is a stop.
-            again = job_read(studio)
+            again = job_read(studio, fresh=True)
+            if again is UNREAD:  # ours (v22 ci6): can't be read this instant: never called stopped from memory
+                return d
             if again and again.get("state") != "working":
                 return job_state(studio)
             d = dict(d, state="stopped")
@@ -1006,7 +1029,10 @@ def handle_get(handler, path, query):
         if path == "/name-shoots-data":
             d = facts(studio)
             if not d["shoots"]:
-                if _json(studio / "shoots.json", None, unread=UNREAD) is UNREAD:   # ours (v41 fix): can't read it is never "not sorted"
+                again = _json(studio / "shoots.json", None, unread=UNREAD)
+                # ours (v41 fix): can't read it is never "not sorted". ours (v22 ci6): nor is a list that could not be
+                # read a moment ago in facts() and has shoots in it now: asked again, never "not sorted" either
+                if again is UNREAD or (isinstance(again, dict) and any(isinstance(x, dict) and x.get("id") and x.get("folder") for x in again.get("shoots") or [])):
                     return _answer(handler, {"ok": False, "again": True, "words": OUR_WORDS["reading_again"]})
                 return _answer(handler, {"ok": False, "words": OUR_WORDS["no_shoots"]})
             d["backup"] = name

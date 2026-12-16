@@ -1,7 +1,8 @@
 {
-  "number": 22,
-  "date": "Dec 15, 2026",
+  "number": 23,
+  "date": "Dec 16, 2026",
   "new": [
+    "Fixes: in Your library's clips on a reel, tapping a clip again right after adding it takes it back out; on a PC, Save the names on Name your shoots no longer stops partway when a file is busy for a moment.",
     "Back up a card: watch it happen. Each photo shows with a check as it lands, with how many are left and about how long. When it's done, one button takes you to the report.",
     "The report walks you through what comes next, one step at a time, ending with adding the shoot to your editing queue.",
     "New post kits no longer copy your photos and videos: they use them where they are, so a shoot doesn't take another 2 to 7 GB. Keep that drive plugged in while you make posts; if it isn't, the Assistant tells you which drive to plug in. Moved them? Find my photos.",
