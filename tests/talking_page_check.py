@@ -1180,22 +1180,43 @@ def check_edit(c, s, kit, k1, k2):
          ".observe(document.getElementById('status'), {childList: true, subtree: true, characterData: true})")
     # the Assistant held for a moment (her v27 note: "could say 'working on it' right after a video is added")
     c.js("(function(){ var real = window.fetch; window.__fetch0 = real; window.fetch = function(u){ var a = arguments, me = this;"
-         " if (String(u).indexOf('/talking-start') >= 0) return new Promise(function(r){ setTimeout(r, 900); }).then(function(){ return real.apply(me, a); });"
+         " if (String(u).indexOf('/talking-start') >= 0) return new Promise(function(r){ setTimeout(r, 900); }).then(function(){ return real.apply(me, a); })"
+         # v42 ci: the answer is held too (until __letGo), after the Assistant has started the job, so a look can land first (as on GitHub's slow Mac)
+         " .then(function(res){ return new Promise(function(r){ (function wait(){ if (window.__letGo) r(res); else setTimeout(wait, 20); })(); }); });"
          " return real.apply(me, a); }; })()")
+    # v42 ci: the job's turn is held here until the page has drawn its first step, so the job stays on "Getting your
+    # video ready…" while the answer is held back (else, on a slow Mac, the job is past that step before any look)
+    turn = TR._Turn(30)
+    turn.__enter__()
     c.click("#startBtn")
     at_once = [status(c), c.js("document.getElementById('status').classList.contains('bad')"), c.js("document.querySelectorAll('#status b').length"),
                c.js("document.getElementById('startBtn').disabled")]
     poll(c)                                                # a look that lands before the Assistant has answered
     held = [status(c), c.js("window.Talk.ST.working")]
     c.js("window.fetch = window.__fetch0; 1")
-    c.wait_for("document.querySelector('#status b') && window.Talk.ST.working", 10, tell="document.getElementById('status').textContent")
+    # v42 ci: the Assistant has started the job but its answer is still on the way; a look sees the job working
+    t0 = time.time()
+    while time.time() - t0 < 10 and (s.rec(KIT) or {}).get("status") != "working":
+        time.sleep(0.05)
+    poll(c, True)
+    c.wait_for("window.Talk.ST.working", 10)
+    early = [status(c), c.js("document.querySelectorAll('#status b').length")]
+    c.js("window.__letGo = true; 1")
+    c.wait_for("window.__hist.indexOf(%s) >= 0" % json.dumps(W["job_ready_video"]), 10, tell="document.getElementById('status').textContent")
+    try:
+        c.wait_for("document.querySelector('#status b') && window.Talk.ST.working", 10, tell="document.getElementById('status').textContent")
+        first_bold = status(c)
+    finally:
+        turn.__exit__(None, None, None)
+    case("v42 ci: a look that sees the job working before the press is answered still leaves her plain \"Working on it…\" (the line never steps back)",
+         early == [W["working"], 0], early)
     case("her v27 note: the moment Edit my video is pressed the status line says her \"Working on it…\", plain, before the Assistant has answered, and the button is off",
          at_once == [W["working"], False, 0, True], at_once)
     case("...a look that lands in that moment leaves the line alone (nothing is working yet on the Assistant's side)", held == [W["working"], False], held)
     hist = c.js("window.__hist")
     case("...and her \"Getting your video ready…\" takes over when it answers, after it",
          W["working"] in hist and W["job_ready_video"] in hist and hist.index(W["working"]) < hist.index(W["job_ready_video"]), hist[:4])
-    seen = set()
+    seen = {first_bold}
 
     def watch():
         poll(c)

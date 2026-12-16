@@ -76,7 +76,10 @@ function showVideos(){
   var s = $('status');
   s.classList.remove('bad');
   if (swapAsk) T.rich(s, W.swap_ask, {'new': swapAsk, old: rec.video});
-  else if (pressed && !st.working) s.textContent = W.working;
+  // ours (v42 ci): until the press is answered the line stays "Working on it…", even when a look already sees the
+  // job (on a slow Mac the look can land first and drew the job's step in bold, then the answer put the plain
+  // "Getting your video ready…" back over it: the line stepped backwards)
+  else if (pressed) s.textContent = W.working;
   else if ((st.working || rec.status === 'working') && rec.step === W.job_asking) T.rich(s, '{b}{step}{eb}{br}{note}', {step: rec.step, note: W.asking_note});
   else if (st.working || rec.status === 'working') T.rich(s, W.status_working, {step: rec.step || W.working});
   else if (said) { s.textContent = said; s.classList.add('bad'); }
