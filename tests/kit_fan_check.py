@@ -186,6 +186,31 @@ def quiet(c, seconds=3.0):
     return c.js("window.__anim.length") == 0
 
 
+FAN_LATE = 1.2      # seconds into the fan; past this the test saw it too late to press in its middle (it lasts about 3.1 s)
+
+# the fan's age in seconds, by the page's clock: from its first move (the WATCH list) to now
+FAN_AGE = ("(function(){ var a = (window.__anim || []).filter(function(x){ return x.inFan });"
+           " return a.length ? (performance.now() - a[0].at) / 1000 : null; })()")
+
+PRESS_WATCH = r"""
+(() => {
+  window.__press = null; window.__answer = null;
+  const fan = function(){ return !!document.getElementById('kitFan'); };
+  document.addEventListener('mousedown', function(e){
+    if (!window.__press && e.target.closest && e.target.closest("button.go[data-sub='Photos']")) window.__press = {fan: fan(), at: performance.now()};
+  }, true);
+  const went = document.getElementById('folderWent');
+  new MutationObserver(function(){
+    if (!window.__answer && went.textContent.indexOf('Opened') === 0) window.__answer = {fan: fan(), at: performance.now()};
+  }).observe(went, {childList: true, characterData: true, subtree: true});
+})()
+"""
+
+
+def fan_age(c):
+    return c.js(FAN_AGE)
+
+
 def check_browser(c, s):
     c.init_script(kcc.PAGE_HOOKS)
     c.init_script(WATCH)
@@ -197,7 +222,19 @@ def check_browser(c, s):
     case("the first time the kit opens, the fan plays", ok)
     if not ok:
         return
-    t0 = time.time()
+    # How old the fan is when this test first sees it, read from the page's own clock (its first move). On a slow
+    # computer (GitHub's Mac) the test can notice the layer a second or two after it started, while the fan itself
+    # always runs its whole length (about 3.1 s for 9; its steps can only ever run late). So the press below is timed
+    # from the fan's real start, and when the test saw it too late to press in its middle, it is played again.
+    age = fan_age(c)
+    for _ in range(3):
+        if age is not None and age < FAN_LATE:
+            break
+        print("NOTE  the test saw the fan %s s after it started; playing it again with ?fan=1 for the press" % (None if age is None else round(age, 2)), flush=True)
+        c.open(kit_url(s, more="?fan=1"))
+        c.wait_for(READY, 10)
+        age = fan_age(c) if played(c, 15) else None
+    t0 = time.time() - (age or 0.0)
     layer = c.js("(function(){ var l = document.getElementById('kitFan'), s = getComputedStyle(l); var im = l.querySelectorAll('img');"
                  " return {n: im.length, pe: s.pointerEvents, pos: s.position, hid: l.getAttribute('aria-hidden'), body: l.parentElement === document.body,"
                  "  imgpe: Array.from(im).every(function(i){ return getComputedStyle(i).pointerEvents === 'none' }),"
@@ -215,14 +252,17 @@ def check_browser(c, s):
     under = c.js("(function(){ var l = document.getElementById('kitFan'); if (!l) return 'gone'; var out = []; l.querySelectorAll('img').forEach(function(i){"
                  " var r = i.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); out.push(e ? !!e.closest('#kitFan') : false) }); return out; })()")
     case("while it plays, what is under each photo is the page itself, never the fan", under != "gone" and not any(under), under)
+    # what the page itself saw at the press and at the answer (the test's own look afterwards can come late)
+    c.js(PRESS_WATCH)
     c.click("button.go[data-sub='Photos']", check=False)
     try:
-        c.wait_for("document.getElementById('folderWent').textContent.indexOf('Opened') === 0", 2)
+        c.wait_for("!!window.__answer", 2)
         pressed = True
     except chrome_drive.Timeout:
         pressed = False
-    still = c.js("!!document.getElementById('kitFan')")
-    case("a folder button pressed in the middle of the fan answers at once, while the fan is still playing", pressed and still, [pressed, still, time.time() - t0])
+    at = c.js("[window.__press, window.__answer]")
+    still = bool(at[0] and at[0]["fan"] and at[1] and at[1]["fan"])
+    case("a folder button pressed in the middle of the fan answers at once, while the fan is still playing", pressed and still, [pressed, at, time.time() - t0])
     try:
         c.wait_for("!document.getElementById('kitFan')", 8)
         gone = True

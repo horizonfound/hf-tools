@@ -35,6 +35,7 @@ import json
 import os
 import sys
 import tempfile
+SCRATCH = "/private/tmp" if os.path.isdir("/private/tmp") else tempfile.gettempdir()   # a PC has no /private/tmp
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -310,9 +311,9 @@ def main():
     if 8790 <= a.port <= 8799:
         print("STOP: that port is the real Assistant's.")
         return 2
-    work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="hf-v42-single-", dir="/private/tmp"))
-    if Path("/private/tmp") not in work.parents:
-        print("STOP: --work must be under /private/tmp.")
+    work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="hf-v42-single-", dir=SCRATCH))
+    if Path(SCRATCH).resolve() not in work.parents:
+        print("STOP: --work must be under %s." % SCRATCH)
         return 2
     run = work / time.strftime("run-%H%M%S")
     (run / "home").mkdir(parents=True)

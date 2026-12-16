@@ -33,6 +33,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+SCRATCH = "/private/tmp" if os.path.isdir("/private/tmp") else tempfile.gettempdir()   # a PC has no /private/tmp
 import time
 from pathlib import Path
 
@@ -399,9 +400,9 @@ def main():
     if 8790 <= a.port <= 8799 or a.port in getattr(chrome_drive, "NEVER_PORTS", ()):
         print("STOP: that port is the real Assistant's.")
         return 2
-    work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="hf-v42-ft-", dir="/private/tmp")).resolve()
-    if Path("/private/tmp") not in work.parents:
-        print("STOP: --work must be under /private/tmp.")
+    work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="hf-v42-ft-", dir=SCRATCH)).resolve()
+    if Path(SCRATCH).resolve() not in work.parents:
+        print("STOP: --work must be under %s." % SCRATCH)
         return 2
     w = World(work, a.port)
     os.environ.update(STUDIO_HOME=str(w.studio), STUDIO_NO_WINDOWS_FOR_TESTS="1", HOME=str(work / "home"))
