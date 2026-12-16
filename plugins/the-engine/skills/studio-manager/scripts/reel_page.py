@@ -7792,7 +7792,7 @@ def vault_footage_js():
   }
   R.vaultClips = {
     moments: function(){ return moments; },
-    take: function(list){ takeMoments(list); },
+    take: function(list, sent){ return takeMoments(list, sent); },     // ours (v22 ci5): sent, and whether it was taken
     remove: function(m){ removeMoment(m); },
     copy: copyOf,
     addFootage: function(){ $('addFootage').click(); },
@@ -7894,11 +7894,12 @@ VAULT_JS = r"""
     if (m) { A.remove(m); return; }                       // ✓ Added, pressed again: out of this reel (with its Undo)
     if (isAdded(c)) return;                               // a clip of this very reel: it is one of the cards below
     busy[key] = 1;
+    var sent = performance.now();                     // ours (v22 ci5): a late answer never undoes a later x
     R.post('/reel-moment', {kit: R.kit, do: 'add-from', from_kit: c.kit, from_id: c.id}).then(function(res){
       delete busy[key];
       var r = res.j || {};
       if (!r.ok) { say(r.words || W.vc_cant_load); return; }
-      A.take(r.moments);
+      if (!A.take(r.moments, sent)) return;
       if (r.added && r.added[0] && !A.use(r.added[0])) say(W.vc_full);
     }).catch(function(){ delete busy[key]; say(W.no_server_short || W.vc_cant_load); });
   }
@@ -9094,25 +9095,26 @@ FOOTAGE_JS = r"""
   // ---- the moments: changed only through the Assistant (hers: /moments/add, update, remove, restore) ----
   var undoT = null;
   function changeMoment(m, change){
-    var body = {kit: R.kit, do: 'update', id: m.id};
+    var body = {kit: R.kit, do: 'update', id: m.id}, sent = performance.now();     // ours (v22 ci5)
     for (var k in change) body[k] = change[k];
     return R.post('/reel-moment', body).then(function(res){
       var r = res.j || {};
       if (!r.ok) { if (r.words) $('edSay').textContent = r.words; edRender(); return; }
-      takeMoments(r.moments);
+      takeMoments(r.moments, sent);
     }).catch(function(){ edRender(); });
   }
   function removeMoment(m){
-    var at = -1; moments.forEach(function(x, i){ if (x.id === m.id) at = i; });
+    var at = -1, sent = performance.now(); moments.forEach(function(x, i){ if (x.id === m.id) at = i; });     // ours (v22 ci5): sent
     R.post('/reel-moment', {kit: R.kit, do: 'remove', id: m.id}).then(function(res){
       var r = res.j || {};
       if (!r.ok) return;
-      takeMoments(r.moments);
+      takeMoments(r.moments, sent);
       var box = $('undoNote');
       box.innerHTML = '<div class="undo-note">' + esc(fill(W.removed, {label: m.label || W.that_moment})) + '<button type="button">' + esc(W.undo_b) + '</button></div>';
       box.querySelector('button').onclick = function(){
+        var sent2 = performance.now();               // ours (v22 ci5)
         R.post('/reel-moment', {kit: R.kit, do: 'restore', id: m.id, at: Math.max(0, at)}).then(function(r2){
-          if (r2.j && r2.j.ok) takeMoments(r2.j.moments);
+          if (r2.j && r2.j.ok) takeMoments(r2.j.moments, sent2);
         }).catch(function(){});
         box.innerHTML = '';
       };
@@ -9130,7 +9132,14 @@ FOOTAGE_JS = r"""
   var changedAt = -1;
   function mine(){ changedAt = performance.now(); }
   function stale(asked){ return typeof asked === 'number' && asked < changedAt; }
-  function takeMoments(list){ mine(); moments = merge(list); renderMoments(); summary(); R.save(); }
+  // ours (v22 ci5): the answers to the page's own changes can come back out of order: an add waits for its
+  // clip's still (up to 2 s, longer on a slow computer), so a clip taken out meanwhile (its card's x, or ✓ Added
+  // pressed again) was answered first, and the late add answer then put the x'd clip back on the page (its tile
+  // said ✓ Added, and + Add then took out a clip that was already gone). An answer to a change sent before the
+  // newest change already taken leaves the clips as they are; the next look brings anything newer.
+  var takenSent = -1;
+  function newest(sent){ if (typeof sent !== 'number') return true; if (sent < takenSent) return false; takenSent = sent; return true; }
+  function takeMoments(list, sent){ if (!newest(sent)) return false; mine(); moments = merge(list); renderMoments(); summary(); R.save(); return true; }
   function sig(list){ return JSON.stringify((list || []).map(function(m){ return [m.id, m.key, m.start, m.end, m.label, m.photo, m.named]; })); }
   function fromServer(list, asked){        // the moments as the Assistant has them now (Claude's look, a name from the chat, or another window)
     if (stale(asked)) return;
@@ -9421,11 +9430,13 @@ FOOTAGE_JS = r"""
     if (end - a < 1) { $('edSay').textContent = W.ed_second; return; }
     $('edAdd').disabled = true; $('edSay').textContent = W.ed_adding;
     var before = {}; moments.forEach(function(m){ before[m.id] = true; });     // before the ask: the page's 4 s look may bring the new clip in first
+    var sent = performance.now();                    // ours (v22 ci5)
     R.post('/reel-moment', {kit: R.kit, do: 'add', video: ED.v.key, start: a, seconds: tenth(end - a)}).then(function(res){
       var r = res.j || {};
       if (!r.ok) { $('edSay').textContent = r.words || W.didnt_work; $('edAdd').disabled = false; return; }
-      mine(); moments = merge(r.moments);
-      var added = moments.filter(function(m){ return !before[m.id]; })[0];
+      var fresh = newest(sent);                      // ours (v22 ci5): a later change of theirs already answered stays
+      if (fresh) { mine(); moments = merge(r.moments); }
+      var added = fresh ? moments.filter(function(m){ return !before[m.id]; })[0] : null;
       if (added && style !== 'reveal') {
         var ids = chosen(), max = (STYLE_PICK[style] || STYLE_PICK.first).max;
         sel[style] = max === 1 ? [added.id] : [added.id].concat(ids.filter(function(x){ return x !== added.id; })).slice(0, max);

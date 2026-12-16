@@ -899,7 +899,11 @@ def check_v26_browser(case, work, port, make_kit, Server, post, get_json, run):
             c.click("#ask-copy")
             copied = c.js("window.__copied")
             case("v26 browser: Copy copies exactly the line on the screen, and the button says Copied", copied == "Pick my story photos for Lake day, and follow my note" and c.text("#ask-copy") == "Copied", copied)
-            c.wait_for("document.getElementById('ask-copy').textContent === 'Copy'", 4)
+            # ours (v22 ci5): the page puts "Copy" back 1.5 s after the press by one timer, and nothing else ever writes
+            # that label (tried at 20x CPU slowdown here: back in 1.5 s). GitHub's slow Mac once took over 4 s to run
+            # that timer, so the wait is as long as this file's other waits after a press, and says what it saw.
+            c.wait_for("document.getElementById('ask-copy').textContent === 'Copy'", 10,
+                       tell="document.getElementById('ask-copy').textContent + ' / visible: ' + document.visibilityState")
             case("v26 browser: ... then Copy again", c.text("#ask-copy") == "Copy" and c.js("Designer.ask.watching()") is True)
             # ---- the chat's side, and the open page taking the pick ----
             code, outn = run(env, "design.py", "story-note", kit_name, "--design", A)

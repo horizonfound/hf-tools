@@ -702,6 +702,33 @@ def check_page(c, s):
     c.wait_for("(window.__slowDone || 0) >= (window.__slowAsked || 0)", 10)
     c.click("#vcRes .vc")
     c.wait_for("document.querySelectorAll('#clist .ci').length === 0", 10)
+    # ours (v22 ci5): + Add's own answer waits for the clip's still (up to 2 s, longer on a slow computer). The
+    # page's look brought the clip in first, the card's x took it out and was answered, and then the late add
+    # answer put the clip back on the page (✓ Added, while the Assistant had it out; + Add then took out a clip
+    # that was gone: GitHub's Mac, Dec 16). Here the add's answer is held on purpose until after the x.
+    c.js("""(function(){ var real = window.__realFetch2 = window.fetch; window.__heldAdd = null;
+      window.fetch = function(u, o){ var p = real.apply(this, arguments);
+        if (String(u).indexOf('/reel-moment') < 0 || !o || String(o.body).indexOf('add-from') < 0) return p;
+        return p.then(function(r){ return new Promise(function(done){ window.__heldAdd = function(){ done(r); }; }); }); }; })()""")
+    c.click("#vcRes .vc")
+    s.wait(lambda: len(s.record().get("moments") or []) == 1, 10)
+    c.wait_for("!!window.__heldAdd", 10)
+    c.js("Reel.clips.fresh(function(){})")
+    c.wait_for("document.querySelectorAll('#clist .ci').length === 1 && !!document.querySelector('#vcRes .vc.on')", 15)
+    c.click("#clist .ci .cx")
+    c.wait_for("document.querySelectorAll('#clist .ci').length === 0", 10)
+    s.wait(lambda: not s.record().get("moments"), 5)
+    c.js("window.fetch = window.__realFetch2; window.__heldAdd()")
+    time.sleep(0.8)
+    case("an add's answer that comes back after the card's x does not put the clip back on the page (ours, v22 ci5)",
+         c.js("document.querySelectorAll('#clist .ci').length") == 0 and not s.record().get("moments")
+         and c.js("document.querySelector('#vcRes .vc .add').textContent") == "+ Add",
+         (cards(c), c.js("document.querySelector('#vcRes .vc .add').textContent"), len(s.record().get("moments") or [])))
+    c.click("#vcRes .vc")
+    c.wait_for("document.querySelectorAll('#clist .ci').length === 1", 10)
+    case("...and + Add then really puts it back, for the Assistant too (ours, v22 ci5)", bool(s.wait(lambda: len(s.record().get("moments") or []) == 1, 5)), s.record().get("moments"))
+    c.click("#vcRes .vc")
+    c.wait_for("document.querySelectorAll('#clist .ci').length === 0", 10)
     # the chips, and the editor's drop-down
     type_in(c, "#vcQ", "")
     c.click("#vcShoots button", nth=c.js("Array.prototype.map.call(document.querySelectorAll('#vcShoots button'), function(b){ return b.textContent; }).indexOf('Other farm')"))
