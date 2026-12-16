@@ -2154,8 +2154,8 @@ def check_vault_page():
          '| "show my library", "open my library", "what\'s my library?", "show my vault", "open my vault"' in core and '"add this folder to my library", "put these photos in my library", "add my old Hawaii shoot" | `parts/library.md`, "Your library" |' in core)
     # (her v35, Dec 1: My vault is a cream row on the post kits page, not the dark card; the page is headed Your post kits)
     # (v36 fix round: the page's two cards are Your library and Single posts, as post_kits.py draws them)
-    case("hello.md says the post kits page has Your library and Single posts as two cream cards, as the page names them, and names the page",
-         "**Your library** (" in tour(SM / "parts" / "hello.md") and "**Open my library**" in tour(SM / "parts" / "hello.md") and "**+ New single post**" in hello and "**My vault** first" not in hello
+    case("hello.md says the post kits page has Single posts as a cream card and Your library in the top bar (v42), and names the page",
+         "Your library is in the top bar" in tour(SM / "parts" / "hello.md") and "**Open my library**" not in tour(SM / "parts" / "hello.md") and "**+ New single post**" in hello   # v42: no library card on the post kits page and "**My vault** first" not in hello
          and "**+ Single post** asks" not in hello and "a dark card" not in hello
          and "The post kits page" in tour(SM / "parts" / "hello.md"))
     hb = read(SM / "scripts" / "post_kits.py")
@@ -2613,7 +2613,7 @@ def check_v35_post_kits_page():
     where = re.sub(r"\s+", " ", read(SM / "parts" / "where-things-live.md"))
     kit_py = read(SCRIPTS / "kit.py")
     case("post-kit.md has the post kits page as a section, with its button, its two rows and what a card shows",
-         "## The post kits page" in read(SM / "parts" / "post-kit.md") and all(x in re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md")) for x in ("**+ New post kit**", "**Open my library**", "**+ New single post**", "**Your library** and **Single posts**", "See archived", "Nothing made yet", "each reel once")))
+         "## The post kits page" in read(SM / "parts" / "post-kit.md") and all(x in re.sub(r"\s+", " ", tour(SM / "parts" / "post-kit.md")) for x in ("**+ New post kit**", "**+ New single post**", "**Single posts** as a cream card", "it is in the top bar", "See archived", "Nothing made yet", "each reel once")))
     case("... renaming: the three places and the chat command, and that only the shown name changes",
          'kit.py rename "<a few words of the kit>" --to "<the new name>"' in kitp and "**It changes only the name the Assistant shows.**" in kitp
          and "Never rename a kit's folder or their photo folder yourself" in kitp and "**Your library keeps its name.**" in kitp

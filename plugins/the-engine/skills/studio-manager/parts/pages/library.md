@@ -4,7 +4,7 @@ Look-up for `parts/library.md`. Read this only when they ask what something on t
 
 ## Your library page
 
-On the post kits page it is the first of two cards above the kits (**Your library**, **Open my library**; the other is **Single posts**, **+ New single post**).
+It is reached from the top bar (it is not on the post kits page).
 
 On the page ("…plus anything you add. Make a single post from any of it."): **Clips** and **Photos** with how many of each, **Every shoot ▾** (no search box), everything in small tiles grouped by shoot (and **Added to your library** for what they added, **Added in single posts** for photos dragged into single posts; no photo is shown twice), **Select several**, a tap plays a clip right there or opens a photo big, **Make a single post with this** (or "with these"), **+ Add to my library**, and under the picker "Or tell the Assistant what to find" with the line to copy, **Pick from my library**. Nothing about searching shows on the page; the Mac's tags still run underneath for the chat's `find`. **From your library** inside a single post has only its shoot picker too.
 

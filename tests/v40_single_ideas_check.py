@@ -210,8 +210,9 @@ def check_state(s, kit):
     car = next(y for y in st["newest"]["ideas"] if y["id"] == "s5")
     case("a carousel has its slides to swipe; a reel has none", car["slides"] and len(car["slides"]) == 3 and x["slides"] is None, car["slides"])
     k = st["kitideas"]
-    case("Ideas you haven't made yet also carries the post kit idea not made, by its key, with its page",
-         len(k) == 1 and k[0]["key"] == "k:%s/i1" % B and k[0]["title"] == "Low sun on the farm" and k[0]["go"] == "/shoot-ideas?kit=" + quote(B) and k[0]["state"] == "", k)
+    # v42 (Nicole, Dec 15): the single post ideas page no longer lists post kit ideas (they stay on their post kit)
+    case("v42: Ideas you haven't made yet no longer carries post kit ideas (they stay on their post kit's own page)",
+         k == [] and st["kitarchived"] == [], k)
     code, _j, raw = s.get("/single-ideas")
     page = raw.decode("utf-8", "replace")
     case("GET /single-ideas: the page, with her v40 words, and the saved title nowhere as markup",
@@ -293,8 +294,8 @@ def check_set(s, kit):
     code, j = setto(key, "archived")
     rec = record(kit)
     st = s.get("/single-ideas-state")[1]
-    case("a post kit idea archived here: kit_hidden in the Single posts record, off Ideas you haven't made yet, under Archived ideas",
-         code == 200 and rec.get("kit_hidden", {}).get(key, {}).get("state") == "archived" and not st["kitideas"] and [k["key"] for k in st["kitarchived"]] == [key], rec.get("kit_hidden"))
+    case("a post kit idea archived here: kit_hidden in the Single posts record (v42: not listed on this page either way)",
+         code == 200 and rec.get("kit_hidden", {}).get(key, {}).get("state") == "archived" and not st["kitideas"] and st["kitarchived"] == [], rec.get("kit_hidden"))   # v42: no post kit ideas listed here
     case("... its own post kit's record is byte for byte unchanged", (s.content / B / ".kit" / "ideas.json").read_bytes() == theirs)
     first = p.read_bytes()
     time.sleep(1.1)
@@ -303,7 +304,7 @@ def check_set(s, kit):
     code, out = s.cmd("single_ideas.py", "unmade")
     case("unmade still lists it, marked archived by them, so the chat never gives it again", "Low sun on the farm  [archived by them on the page]" in out, out)
     code, j = setto(key, "back")
-    case("Bring it back: off kit_hidden, on the list again", code == 200 and key not in record(kit).get("kit_hidden", {}) and len(s.get("/single-ideas-state")[1]["kitideas"]) == 1)
+    case("Bring it back: off kit_hidden (v42: post kit ideas are not listed on this page)", code == 200 and key not in record(kit).get("kit_hidden", {}) and s.get("/single-ideas-state")[1]["kitideas"] == [])
     first = p.read_bytes()
     code, j = setto("k:%s/nope" % B, "removed")
     case("a key that names no post kit idea: 404, nothing written", code == 404 and p.read_bytes() == first, (code, j))

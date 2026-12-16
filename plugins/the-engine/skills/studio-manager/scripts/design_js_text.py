@@ -366,7 +366,7 @@ DESIGN_TEXT_JS = r"""
   var drawn = new WeakMap();        // a box's element -> what its lines were last built from
   D.blockTypes.text = {
     widthOnly: true, minW: T.RULES.wMin,
-    cornerScale: {size: T.RULES.size},      // v42: its corners size its words; its two sides change its width
+    cornerScale: {size: T.RULES.size, ls: T.RULES.ls},   // ours (v42): ls held inside its limits      // v42: its corners size its words; its two sides change its width
     make: function(){ var n = el('div', 'blk words'); n.appendChild(el('div', 'tx-in')); return n; },
     // live = true while the box is being dragged or resized: b is then a stand-in the drag made.
     draw: function(node, b, s, live){
@@ -446,24 +446,35 @@ DESIGN_TEXT_JS = r"""
 
   // The style of the text used last (v42, Nicole, Dec 16: "whatever you last used should be what gets made for the next
   // ones... the same font, the same color, the same spacing"): + Add text starts from the text box selected or changed
-  // last in this design, else the newest text box in it, else the last one used in this browser (kept on this computer
-  // only), else the Assistant's own start. Only how it looks is copied; the new box's words and place are its own.
+  // last in this design, else the newest text box in it, else the last one used on this computer, else the
+  // Assistant's own start. Only how it looks is copied; the new box's words and place are its own.
+  // ours (v42): the last one used on this computer is kept by the Assistant (STUDIO_HOME/design-text-style.json, one
+  // for carousels and one for stories, sent through POST /design-font), never in the browser: hers kept it in the
+  // browser's storage, which is lost when the page server comes up on another port and gave a story a carousel's look.
   var STYLE_KEYS = ['font', 'size', 'weight', 'italic', 'upper', 'al', 'ls', 'lh', 'color', 'look', 'boxColor', 'w'];
-  var lastTextId = null, lastSaved = '';
+  var lastTextId = null, lastSaved = '', pending = null;
   function styleOf(b){ var s = {}; STYLE_KEYS.forEach(function(k){ if (b[k] != null) s[k] = b[k]; }); return s; }
+  // sent with the design's own saves (and when another design is opened), so no timer of its own
+  function keepStyle(){
+    if (!pending) return;
+    var s = pending; pending = null;
+    fetch('/design-font', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                           body: JSON.stringify({kind: D.STORY ? 'stories' : 'carousel', lastStyle: s})}).catch(function(){});
+  }
   D.on('render', function(){
     var b = selText();
     if (!b) return;
     lastTextId = b.id;
-    var s = JSON.stringify(styleOf(b));
-    if (s !== lastSaved) { lastSaved = s; try { localStorage.setItem('assistant-last-text-style', s); } catch (e) {} }
+    var s = styleOf(b), j = JSON.stringify(s);
+    if (j !== lastSaved) { lastSaved = j; pending = s; if (D.S && D.S.fonts) D.S.fonts.last = s; }
   });
-  D.on('design', function(){ lastTextId = null; });
+  D.on('saved', keepStyle);
+  D.on('design', function(){ keepStyle(); lastTextId = null; });
   function lastStyle(b){
     var src = null, cur = lastTextId != null ? M.find(D.st, lastTextId) : null;
     if (cur && M.isText(cur)) src = styleOf(cur);
     if (!src) { var all = D.st.blocks.filter(M.isText); if (all.length) src = styleOf(all[all.length - 1]); }
-    if (!src) { try { src = JSON.parse(localStorage.getItem('assistant-last-text-style') || 'null'); } catch (e) { src = null; } }
+    if (!src) { var F = fontsOf(); src = F && F.last && typeof F.last === 'object' ? F.last : null; }
     if (!src || typeof src !== 'object') return b;
     var slide = Math.floor((b.x + b.w / 2) / M.W), nb = M.copy(b);
     STYLE_KEYS.forEach(function(k){ if (src[k] == null) return; var p = k === 'w' ? null : T.style(nb, k === 'boxColor' ? 'boxColor' : k, src[k]); if (k === 'w') nb.w = M.clamp(Number(src.w) || nb.w, T.RULES.wMin, M.W); else if (p) Object.keys(p).forEach(function(q){ nb[q] = p[q]; }); });
@@ -637,6 +648,9 @@ DESIGN_TEXT_JS = r"""
     var b = selText();
     // a text box (v42): its four corners size its words, and a bar on each side changes its width
     if (selbox) selbox.classList.toggle('tx-sides', !!b);
+    // ours (v42): on a one-line box drawn short, her side bars lay over her corners, so a corner could not be taken
+    // hold of (the bar was pressed instead and only the width changed); there the bars sit just outside the corners
+    if (selbox) selbox.classList.toggle('tx-short', !!b && b.h * (D.scale || 1) < 56);
     if (!b) { if (open) closeFonts(); return; }
     if (ta.value !== b.text) ta.value = b.text;
     setVal(sizeR, M.clamp(Math.round(b.size), T.RULES.sizeSlider[0], T.RULES.sizeSlider[1]));
@@ -818,6 +832,9 @@ DESIGN_TEXT_CSS = """
 .selbox.tx-sides .h.ml,.selbox.tx-sides .h.mr{display:block;width:8px;height:24px;border-radius:4px;top:calc(50% - 12px);cursor:ew-resize}
 .selbox.tx-sides .h.ml{left:-5px}.selbox.tx-sides .h.mr{right:-5px}
 .selbox.tx-sides .h.ml.out,.selbox.tx-sides .h.mr.out{display:none}
+/* ours (v42): the corners lie over the side bars, and on a box drawn short the bars sit just outside the corners */
+.selbox.tx-sides .h.tl,.selbox.tx-sides .h.tr,.selbox.tx-sides .h.bl,.selbox.tx-sides .h.br{z-index:2}
+.selbox.tx-sides.tx-short .h.ml{left:-26px}.selbox.tx-sides.tx-short .h.mr{right:-26px}
 .tx-ln{position:absolute;white-space:pre;pointer-events:none;font-kerning:auto}
 .tx-words{font:400 14px/1.35 var(--sans);width:220px;max-width:100%;height:26px;min-height:26px;max-height:160px;resize:vertical;white-space:pre;overflow:hidden;border:1px solid var(--line);border-radius:8px;padding:2px 8px;background:#fff;color:var(--ink)}
 .tx-num{width:60px;font:400 13.5px/1.2 var(--sans);border:1px solid var(--line);border-radius:8px;padding:3px 6px;background:#fff;color:var(--ink)}

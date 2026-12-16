@@ -246,7 +246,9 @@ def check_source(eq, w):
                                  "<details class='fold' id='delivered'>", "<details class='fold' id='stored'>", "Looks through every shoot: your queue, uploaded, delivered and archived.")))
     case("Find a shoot draws its own glass (the svg beside the box) and says so with data-nomag, so the shared rule draws none",
          "<svg viewBox='0 0 24 24'><circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/></svg>" in page and "<input id='q' type='search' data-nomag" in page)
-    case("the page's styles: the shared head, then version 10's", "<style>" + eq.look.head_css() + eq.V10_CSS + "</style>" in page)
+    import first_time   # v42 (Nicole, Dec 15): the first-time how-to's look follows version 10's
+    case("the page's styles: the shared head, then version 10's, then the first-time how-to's (v42)",
+         "<style>" + eq.look.head_css() + eq.V10_CSS + first_time.CSS + ".head .talk[hidden]{display:none}</style>" in page)
     case("the words reach the page as a table, and the script reads it", "id='words'" in page and "const W = JSON.parse(document.getElementById('words').textContent);" in eq.V10_SCRIPT)
     case("her v35 to-do list is page_html_v35: its heading and its one line there, and not on the page",
          "<h1>My editing <em>queue</em></h1>" in v and "class='how'" in v and "<h1>My editing <em>queue</em></h1>" not in page and "class='how'" not in page and "id='sub'" not in page)

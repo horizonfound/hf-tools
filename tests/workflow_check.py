@@ -96,11 +96,12 @@ def main():
         # version 13 (Dec 2) a seventh page job, mac-page-v36, for the pages of her v36
         # v40 (Dec 11): an eighth page job, mac-page-v40, for the pages of her v40
         # v41 (Dec 15): mac-v41 (no browser) and a ninth page job, mac-page-v41, for her v41 and post kits that point
-        check("it has its sixteen jobs: windows, windows-addons, windows-page, mac, mac-two, mac-v41, mac-talking, and the nine page jobs on the Mac",
-              sorted(jobs) == ["mac", "mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-vault", "mac-talking", "mac-two", "mac-v41", "windows", "windows-addons", "windows-page"], sorted(jobs))
+        # v42 (Dec 16): mac-v42 (no browser) and a tenth page job, mac-page-v42, for her v42
+        check("it has its eighteen jobs: windows, windows-addons, windows-page, mac, mac-two, mac-v41, mac-v42, mac-talking, and the ten page jobs on the Mac",
+              sorted(jobs) == ["mac", "mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault", "mac-talking", "mac-two", "mac-v41", "mac-v42", "windows", "windows-addons", "windows-page"], sorted(jobs))
         check("every page job on the Mac may fail without failing the check, and has a time limit of its own",
               all(isinstance(jobs.get(j), dict) and jobs[j].get("continue-on-error") is True and isinstance(jobs[j].get("timeout-minutes"), int)
-                  for j in ("mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-vault")))
+                  for j in ("mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault")))
         # YAML reads a bare `on` as the boolean true (ruby's JSON then spells it "true"); GitHub reads it as the word
         on = next((doc[k] for k in ("on", True, "true") if isinstance(doc.get(k), dict)), {})
         push_paths = (on.get("push") or {}).get("paths") if isinstance(on.get("push"), dict) else None

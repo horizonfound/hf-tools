@@ -55,8 +55,11 @@ def check_page(s):
     page = raw.decode("utf-8", "replace")
     case("GET /single-posts: the page", code == 200 and "<h1" in page, code)
     case("the path at the top: Home › Your post kits › Single posts", "aria-label='Where you are'" in page and ">Home</a> › <a href='/make-posts'>Your post kits</a> › <span aria-current='page'>Single posts</span>" in page, page[page.find("crumbs"):][:300])
-    case("+ New single post, and Your library → under it", "id='new'>+ New single post</button>" in page and "class='libcard' href='/library'>Your library →</a>" in page)
-    case("the search is in the page, hidden until there are nine (FIND_FROM = 9)", "id='find' type='search'" in page and " hidden>" in page[page.find("id='find'"):][:260] and "const FIND_FROM = 9;" in page)
+    # v42 (Nicole, Dec 15): laid out like Your post kits: the ideas row in place of Your library →, the search and the
+    # count shown from the first single post (in a .tools row hidden before it)
+    case("+ New single post, and the Your single post ideas row (v42: no Your library →)", "id='new'>+ New single post</button>" in page
+         and "id='ideas'" in page and "Your single post ideas" in page and "Open my ideas" in page and "libcard" not in page)
+    case("the search is in the page, in a row hidden until there is a single post (v42)", "id='find' type='search'" in page and "<div class='tools' id='tools' hidden>" in page and "FIND_FROM" not in page)
     case("?new=1 opens the box as the page loads (the home page's + New single post lands here)", "new=1" in page and "$('new').click()" in page)
     case("no place on this computer in the page", not any(w in page for w in ("/private/", "/Users/", "/Volumes/")))
 
@@ -64,8 +67,10 @@ def check_page(s):
 def check_browser(c, s):
     c.open(s.url("/single-posts"))
     c.wait_for("!!document.getElementById('new') && !!window.open_new_kit_box", 30)
-    case("the page opens with the box's script", c.text("#new") == "+ New single post" and c.text(".libcard") == "Your library →")
-    case("the search is hidden with fewer than nine posts", c.js("document.getElementById('find').hidden") is True)
+    case("the page opens with the box's script", c.text("#new") == "+ New single post" and c.text("#ideas .go") == "Open my ideas")
+    c.wait_for("!document.getElementById('tools').hidden || !document.getElementById('empty').hidden", 20)    # the list has come in
+    case("the search shows once there is a single post, and not before (v42)",
+         c.js("document.getElementById('tools').hidden") is (len(posts_of(standing(s))) == 0 if standing(s) else True))
     case("the crumbs read Home › Your post kits › Single posts", c.text("nav.crumbs").replace("\n", " ").split() == ["Home", "›", "Your", "post", "kits", "›", "Single", "posts"], c.text("nav.crumbs"))
     c.click("#new")
     c.wait_for("document.getElementById('nkbPop') && document.getElementById('nkbPop').classList.contains('on')", 10)
@@ -172,7 +177,8 @@ def check_nine(c, s):
         s.post("/single-empty", {"kind": "photos"})
     c.open(s.url("/single-posts"))
     c.wait_for("document.querySelectorAll('.kit').length >= 9", 30)
-    case("with nine single posts the search shows", c.js("document.getElementById('find').hidden") is False and c.count(".kit") >= 9, c.count(".kit"))
+    case("with nine single posts the search shows, and the count (v42)", c.js("document.getElementById('tools').hidden") is False and c.count(".kit") >= 9
+         and c.text("#count") == "%d single posts, newest first" % c.count("#grid .kit"), (c.count(".kit"), c.text("#count")))
     c.js("(() => { const f = document.getElementById('find'); f.value = 'zzzz'; f.dispatchEvent(new Event('input', {bubbles: true})); })()")
     time.sleep(0.5)
     case("a search that matches nothing hides every card and says so", c.count(".kit:not([hidden])") == 0 or c.js("[...document.querySelectorAll('.kit')].every(k => k.hidden || getComputedStyle(k).display === 'none')"), c.count(".kit"))

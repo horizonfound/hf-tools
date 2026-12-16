@@ -138,7 +138,8 @@ def check_words(s):
     else:
         skip("her practice file is not beside this checkout: the words are held to ours only")
     src = Path(L.__file__).read_text(encoding="utf-8")
-    bare = [k for k in L.OUR_WORDS if not re.search(r'^[^#\n]*"%s":[^\n]*#' % re.escape(k), src, re.M)]
+    # v42: ft_lead, ft_steps and ft_note are Nicole's own words (her approved first-time how-to), kept in OUR_WORDS
+    bare = [k for k in L.OUR_WORDS if not k.startswith("ft_") and not re.search(r'^[^#\n]*"%s":[^\n]*#' % re.escape(k), src, re.M)]
     case("our own lines are in OUR_WORDS, each on a line with a reason beside it (a comment)", not bare, bare)
     case("the add row says plainly that a video shows in Clips once a clip is made from it (a video added showed nowhere)",
          html_mod.escape(L.OUR_WORDS["videos_wait"], quote=False) in page or L.OUR_WORDS["videos_wait"] in plain)
@@ -232,9 +233,10 @@ def check_doors(s):
     case("GET /vault.html is a 302 to /library", r.status == 302 and loc == "/library", (r.status, loc))
     code, _j, raw = s.get("/make-posts")
     page = raw.decode("utf-8", "replace")
-    case("the post kits page: Your library and Single posts are two cards above the kits, the search and the count under them",
-         code == 200 and "Your library" in page and "Open my library" in page and "+ New single post" in page
-         and page.index("id='vault'") < page.index("id='single'") < page.index("class='tools'") < page.index("id='grid'"), code)
+    # v42 (Nicole, Dec 15): Your library is off the post kits page; Single posts is the one card above the kits
+    case("the post kits page (v42): no Your library card, Single posts above the kits, the search and the count under them",
+         code == 200 and "id='vault'" not in page and "+ New single post" in page
+         and page.index("id='single'") < page.index("class='tools'") < page.index("id='grid'"), code)
     case("... and no old My vault row words", "Open my vault" not in page and "+ Single post<" not in page)
 
 

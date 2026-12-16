@@ -901,6 +901,9 @@ DESIGN_DESIGNS_CSS = """
 .dz-busy .dz-use{opacity:.4;pointer-events:none}
 /* a tight row: "Duplicate design" is "Duplicate" (the word before the name box is left out too, in the page's own styles) */
 @media(min-width:1024px) and (max-width:1179px){.dz-wide{display:none}}
+/* ours (v42): from 1024 to 1279 px the design's row has no room for her + Blank slide (it wrapped to two rows and pushed
+   the photos' heading out of sight); the dashed Blank slide spot after the last slide does the same there */
+@media(min-width:1024px) and (max-width:1279px){#blank-slide{display:none}}
 /* Rename, beside one of their own templates' names (hers, v22) */
 .dz-rn{margin-left:6px;border:0;background:none;padding:0;font:600 11.5px/1.2 var(--sans);color:var(--accent-d);cursor:pointer;text-decoration:underline}
 .dz-rn:focus-visible{outline:2px solid var(--sel);outline-offset:2px}

@@ -173,7 +173,8 @@ def check_fill(work):
     case("the draft reel carries the idea's lines, each from and to its own photos (p:<n>)", c == 0 and tx
          and [(ln["t"], ln["from"], ln["to"]) for ln in tx["lines"]] == [("first line", "p:3", "p:5"), ("overlaps", "p:5", "p:9"), ("last", "p:11", "p:11")], (o[-200:], tx))
     case("...lines that overlap sit on rows of their own, the rest on the top row", tx and [ln["r"] for ln in tx["lines"]] == [0, 1, 0], tx)
-    case("...placed, sized and in the font the reel page starts with", tx and (tx["x"], tx["y"], tx["size"], tx["font"]) == (0.5, 0.16, 1.0, "clean"), tx)
+    # v42: a draft's text starts in the middle (y 0.5), not at the top over faces
+    case("...placed in the middle, sized and in the font the reel page starts with", tx and (tx["x"], tx["y"], tx["size"], tx["font"]) == (0.5, 0.5, 1.0, "clean"), tx)
     ok = ask(e, "import reel_page\nr = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))\nout = reel_page._texts(r['saved']['texts']) == r['saved']['texts']", e.a / ".kit" / "reel-page.json")
     case("...exactly as the reel page's own check keeps text (reel_page._texts gives it back unchanged)", ok is True, ok)
     r = reel_page(e.a)

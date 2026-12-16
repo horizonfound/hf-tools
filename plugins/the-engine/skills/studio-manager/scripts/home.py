@@ -1009,7 +1009,6 @@ h1.big em{font:inherit;font-style:normal;color:var(--accent)}
 @media(max-width:760px){.wc{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .wc li{background:#fff;padding:0 0 14px;position:relative}
 .wi{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;object-position:50% 22%;background:#E6E2DA}
-.wg{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;aspect-ratio:4/3;overflow:hidden;background:#E6E2DA}.wg img{width:100%;height:100%;object-fit:cover;display:block}
 .wn{position:absolute;top:8px;left:8px;background:#16161A;color:#fff;font:700 12px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;width:22px;height:22px;display:grid;place-items:center}
 .wc b{display:block;margin:12px 14px 4px;font-size:17px}
 .wc p{margin:0 14px;font-size:13.5px;color:#55545A}
@@ -1279,7 +1278,16 @@ document.querySelectorAll('[data-item]').forEach(b => b.addEventListener('click'
 (function(){
   const q = $('howQ'), w = $('howWrap'); if (!q || !w) return;
   const close = () => { w.hidden = true; q.focus(); };
-  q.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); w.hidden = false; const g = $('howGot'); if (g) g.focus(); });
+  // ours (v42): each kit photo in the cards is framed on its faces like the tiles (the faces' middle TILE_AT down the
+  // square, no zoom); with no faces known it keeps the square's own 50% 22%. Done once the box is open (it has a size)
+  const frameHow = () => w.querySelectorAll('img.wi[data-kit]').forEach(im => {
+    const go = () => facesOf(im.dataset.kit, [Number(im.dataset.n)]).then(G => {
+      const f = G[im.dataset.n], bw = im.clientWidth, bh = im.clientHeight;
+      if (!f || !(f.faces || []).length || !bw || !bh) return;
+      const r = framing({f, nw: im.naturalWidth, nh: im.naturalHeight}, bw, bh, TILE_AT);
+      im.style.objectPosition = `${(r.px * 100).toFixed(1)}% ${(r.py * 100).toFixed(1)}%`; im.dataset.faces = String(r.fc.length); });
+    if (im.complete && im.naturalWidth) go(); else im.addEventListener('load', go, {once: true}); });
+  q.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); w.hidden = false; frameHow(); const g = $('howGot'); if (g) g.focus(); });
   $('howGot').onclick = close;
   w.addEventListener('click', e => { if (e.target === w) close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !w.hidden) close(); });
@@ -1633,10 +1641,24 @@ def _photograph(kit_name, n, rows_of):
         return False
 
 
+def _her_framing(sm, name):
+    """ours (v42): a starter photo Nicole framed by hand (samples.json "framing", {x, y} in percent) keeps her point in
+    How it works' square too; the middle of a wide photo cut her model off at the edge. Her zoom is the tile's, left out.
+    Anything that isn't two numbers from 0 to 100 is passed over (the square's own 50% 22% stays)."""
+    try:
+        fr = ((sm or {}).get("framing") or {}).get(str(name)) or {}
+        x, y = float(fr["x"]), float(fr["y"])
+        if 0 <= x <= 100 and 0 <= y <= 100:
+            return f" style='object-position:{x:g}% {y:g}%' data-hers='1'"
+    except (KeyError, TypeError, ValueError):
+        pass
+    return ""
+
+
 def how_box(f):
     """Dec 3, round 3 (Nicole's approved mock-up howitworks.html): "How it works", the pop-up the ? at the top opens.
-    Four white cards, each with a photo from their own home photos (the tiles' photos; before a first shoot, Nicole's
-    starter photos) and the fourth with six of their grid as a little 3x2 grid; the box about the pages and the chat
+    Four white cards, each with one square photo from their own home photos (the tiles' photos; before a first shoot,
+    Nicole's starter photos, framed where she set them; since v42 the fourth is one photo too, not a 3x2 grid); the box about the pages and the chat
     box with its three steps; Got it, and "Watch the lessons in your course →" only when brand.COURSE_URL is set.
     Hidden until the ? is pressed (there is no first-time welcome). Never names Claude or a client."""
     import brand
@@ -1647,17 +1669,18 @@ def how_box(f):
     for t in f.get("tiles") or []:
         c = next((x for x in ((t or {}).get("cands") or []) if t.get("kit") and _photograph(t["kit"], x.get("n"), rows_of)), None)
         if c:
-            pics.append(f"/kit-photo?kit={quote(t['kit'])}&n={int(c['n'])}&size=s&v={quote(str(c.get('v') or ''))}")
+            # ours (v42): the kit and number ride along, so the page can frame the photo on its faces as the tiles do
+            pics.append((f"/kit-photo?kit={quote(t['kit'])}&n={int(c['n'])}&size=s&v={quote(str(c.get('v') or ''))}",
+                         f" data-kit='{e(str(t['kit']), quote=True)}' data-n='{int(c['n'])}'"))
     sm = f.get("samples") or None
     if not pics and sm:
         for names in sm.get("tiles") or []:
             if names:
-                pics.append("/home-sample?name=" + quote(str(names[0])))
+                pics.append(("/home-sample?name=" + quote(str(names[0])), _her_framing(sm, names[0])))
     grid = list(f.get("grid") or [])
     if not grid and sm:
         grid = ["/home-sample?name=" + quote(str(n)) for ts in (sm.get("tiles") or []) for n in ts][:6]
-    img = lambda i: (f"<img class='wi' src='{e(pics[i], quote=True)}' alt=''>" if i < len(pics) else "<span class='wi'></span>")
-    six = "".join(f"<img src='{e(u, quote=True)}' alt=''>" for u in grid[:6])
+    img = lambda i: (f"<img class='wi' src='{e(pics[i][0], quote=True)}'{pics[i][1]} alt=''>" if i < len(pics) else "<span class='wi'></span>")
     # v42 (Nicole, Dec 15: step 4's "4 verticals... looks like shit", and the photos weren't centered): one photo a
     # step, the fourth tile's (or the feed's first), square and set a little high so faces aren't cut off
     four = img(3) if len(pics) > 3 else (f"<img class='wi' src='{e(grid[0], quote=True)}' alt=''>" if grid else img(3))

@@ -133,6 +133,7 @@ OUR_WORDS = {
     "first_go": "+ Make my first single post",
     "put_cal": "Put on my calendar", "cal_already": "That one is on your calendar already.",
     "cal_cant": "I can't put that one on the calendar from here. Open it and use Put it on my calendar there.",
+    "all_arch": "All your single posts are archived. They’re under See archived at the bottom.",   # ours (v42), a draft
     "none_arch": "Nothing archived yet. Archive a post from its ⋯ menu once it’s posted, and it moves here.",
 }
 
@@ -164,7 +165,7 @@ def archived_ids():
 def set_archived(pid, on):
     """Round 35: put one single post in the Archived tab (on) or back (off). Only its id is kept; its files, record and
     calendar day are untouched. False when no single post has that id."""
-    if not any(p["id"] == pid for p in all_posts()):
+    if not any(p["id"] == pid for p in all_posts(with_cal=False)):
         return False
     import arrange
     import ideas
@@ -1392,7 +1393,7 @@ def _cal_of(kit, p):
     return None
 
 
-def all_posts():
+def all_posts(with_cal=True):
     """Every single post, newest first, as the page draws it: {id, name, date, files, what, cover, video}. The new
     ones from every standing kit, and version 11's (each in its own kit) beside them. Names and page addresses
     only, never a path."""
@@ -1411,7 +1412,7 @@ def all_posts():
                 # brought over from the old My vault post kit (bring_vault): its files are the library's, not this kit's
                 one["files"] = None
                 one["note"] = OUR_WORDS["from_vault"]
-            one["cal"] = _cal_of(kit, p)          # v42: Put on my calendar from the card's ⋯ (None when it can't be found)
+            one["cal"] = _cal_of(kit, p) if with_cal else None          # ours (v42): only where it is drawn; v42: Put on my calendar from the card's ⋯ (None when it can't be found)
             out.append(one)
     try:
         import one_video
@@ -1433,7 +1434,7 @@ def all_posts():
 def row_facts():
     """For the post kits page's Single posts row (lane P draws it): how many, the line that says so in her words,
     up to three covers (None where a single post has no photo: the page draws its play mark), and the page."""
-    got = [x for x in all_posts() if not x.get("archived")]     # round 35: archived ones stay off the row
+    got = [x for x in all_posts(with_cal=False) if not x.get("archived")]     # ours (v42): no calendar look-up for the row; round 35: archived ones stay off the row
     n = len(got)
     count = "" if not n else (WORDS["row_post"] if n == 1 else WORDS["row_posts"].format(n=n))
     return {"count": n, "title": WORDS["h1_plain"], "small": WORDS["row_small"] + (" · " + count if count else ""),
@@ -1577,8 +1578,12 @@ document.addEventListener('click', e => { if (!e.target.closest('.kit')) closeMe
 // calendar's own photos on the days that have a post
 function putOn(el, p){
   if (!p.cal || typeof window.putOnCalendar !== 'function') { el.querySelector('.note').textContent = W.cal_cant; return; }
-  const o = Object.assign({}, p.cal, {single: true, onDone: r => { if (r && r.already) say(W.cal_already); }});
-  window.putOnCalendar(o);
+  let got = null;
+  const o = Object.assign({}, p.cal, {single: true, onDone: r => { got = r; if (r && r.already) say(W.cal_already); }});
+  // ours (v42): the pop-up couldn't be loaded (its post or kit can't be found right now, a drive unplugged): said on
+  // the card, never a press that does nothing
+  Promise.resolve(window.putOnCalendar(o)).then(shown => { if (!shown && !(got && got.already)) el.querySelector('.note').textContent = W.didnt; },
+    () => { el.querySelector('.note').textContent = W.didnt; });
 }
 function rename(el, p){
   const nm = el.querySelector('.nm'); const old = p.name;
@@ -1605,6 +1610,8 @@ function draw(){
   const g = $('grid'); g.innerHTML = '';
   const list = live.filter(match); list.forEach(p => g.append(card(p)));
   if (q && !list.length) { const m = document.createElement('p'); m.textContent = fill(W.no_match, {q}); g.append(m); }
+  // ours (v42): every single post archived: one line says where they are, never an empty grid with no word
+  if (!q && !live.length && arch.length) { const m = document.createElement('p'); m.className = 'allarch'; m.textContent = W.all_arch; g.append(m); }
   $('empty').hidden = POSTS.length > 0;
   $('tools').hidden = !POSTS.length;            // v42: no search or count before the first single post
   $('count').textContent = live.length === 1 ? W.count_one : fill(W.count, {n: live.length});
@@ -1645,7 +1652,7 @@ def page_html():
     e = html.escape
     words = {k: WORDS[k] for k in ("files", "file", "rename")}
     words.update({k: OUR_WORDS[k] for k in ("cant_list", "didnt", "rename_aria", "open_aria", "no_match", "more", "archive", "unarchive",
-                                             "archived", "unarchived", "count", "count_one", "see_arch", "hide_arch", "put_cal", "cal_already", "cal_cant")})
+                                             "archived", "unarchived", "count", "count_one", "see_arch", "hide_arch", "put_cal", "cal_already", "cal_cant", "all_arch")})
     import new_kit_box
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(WORDS['h1_plain']))}</title><style>{home.HOME_LOOK}{LOOK}</style></head><body>"

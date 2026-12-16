@@ -601,10 +601,7 @@ def data():
         out["kits"] = kits()
     except (Exception, SystemExit) as e:  # noqa: BLE001
         out["problem_kits"] = e.__class__.__name__      # the page then says it can't reach them, never "no post kits"
-    try:
-        out["vault"] = vault_row()
-    except (Exception, SystemExit):  # noqa: BLE001
-        pass
+    # ours (v42): the library row is off this page (hers), so its facts aren't worked out on every load ("vault": None)
     try:
         out["singles"] = singles_row()
     except (Exception, SystemExit):  # noqa: BLE001

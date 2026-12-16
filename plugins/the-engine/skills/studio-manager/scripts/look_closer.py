@@ -24,6 +24,7 @@ Nothing here changes, moves or renames a photo; the photos are only read."""
 import itertools
 import json
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -379,6 +380,7 @@ def design_strip(kit, kind, state, scale=None, missed=None):
     import threading
     tmp = closer_dir(kit) / f".proof-{os.getpid()}-{threading.get_ident()}.bmp"
     tmp.parent.mkdir(parents=True, exist_ok=True)
+    _sweep_scratch(tmp.parent, PROOF_SCRATCH)           # ours (v42): one left by a drawing that was cut off
     try:
         for b in state["blocks"]:
             if b.get("type") == "text" or b.get("n") is None or b.get("logo"):
@@ -438,6 +440,27 @@ def design_strip(kit, kind, state, scale=None, missed=None):
     return strip, sw, sh, n_sl
 
 
+PROOF_SCRATCH = re.compile(r"\.proof-\d+-\d+\.bmp")
+SLIDE_SCRATCH = re.compile(r"\..+-\d{1,2}\.\d+-\d+\.part\.(?:png|jpg)")
+SCRATCH_OLD = 3600          # ours (v42): seconds before a scratch file of ours is taken to be left behind
+
+
+def _sweep_scratch(folder, pattern):
+    """ours (v42): every drawing has scratch files of its own (named by the program and the thread), so one cut off
+    part way (the page server starting over after an update, the computer going to sleep) leaves its file behind.
+    Only files named exactly the way ours are, in that one folder, and over an hour old, are removed; never a photo."""
+    import time
+    try:
+        for f in Path(folder).iterdir():
+            if pattern.fullmatch(f.name) and f.is_file() and not f.is_symlink() and time.time() - f.stat().st_mtime > SCRATCH_OLD:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
     """v41 (Nicole, Dec 14: the card showed the design wrong): each slide of a design as its own small JPEG, drawn
     exactly as proof() draws it, for an idea's card. Returns the files, in slide order. Only our own drawings are
@@ -451,6 +474,10 @@ def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
         raise OSError("photo %s couldn't be drawn" % missed[0])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _sweep_scratch(out_dir, SLIDE_SCRATCH)
+    import threading
+    import this_computer
+    mine = f"{os.getpid()}-{threading.get_ident()}"
     files = []
     for k in range(n_sl):
         cv = sheet.Canvas(sw, sh)
@@ -462,17 +489,23 @@ def slide_jpegs(kit, kind, state, out_dir, stem, scale=None):
                 r[0:3] = r[3:6]
                 r[-3:] = r[-6:-3]
         cv.paste(0, 0, sw, sh, rows_k)
-        png = out_dir / f".{stem}-{k + 1}.png"
+        # ours (v42): the chat and an open post kit page can draw the same idea's card at the same moment (two
+        # programs). Each drawing's scratch picture and JPEG are its own, and the JPEG takes its real name only when
+        # whole, so one drawing never removes the other's picture or leaves half a JPEG as the card.
+        png = out_dir / f".{stem}-{k + 1}.{mine}.part.png"
+        part = out_dir / f".{stem}-{k + 1}.{mine}.part.jpg"
         jpg = out_dir / f"{stem}-{k + 1}.jpg"
         sheet.write_png(png, sw, sh, cv.rows)
         try:
-            if not pictures.make_jpeg(png, jpg, max(sw, sh), 82):
+            if not pictures.make_jpeg(png, part, max(sw, sh), 82):
                 raise OSError("no jpeg")
+            this_computer.replace(part, jpg)
         finally:
-            try:
-                png.unlink()
-            except OSError:
-                pass
+            for f in (png, part):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
         files.append(jpg)
     return files
 

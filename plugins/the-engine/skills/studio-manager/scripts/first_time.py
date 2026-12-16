@@ -32,25 +32,71 @@ def _path():
     return HOME / "first-time.json"
 
 
-def load():
-    """{page: {"seen": iso, "done": iso}}; {} when there is none yet or it can't be read (the how-tos then show)."""
+READ_TRIES = 5          # ours (v42): a record held for a moment (a PC's virus checker) is asked again this often
+READ_GAP = 0.1
+
+
+class CantRead(OSError):
+    """ours (v42): first-time.json is there and can't be read just now: nothing may be written over it."""
+
+
+def _parse(raw):
     try:
-        d = json.loads(_path().read_text(encoding="utf-8"))
-        return {k: v for k, v in d.items() if k in PAGES and isinstance(v, dict)} if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        d = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def read_all():
+    """ours (v42): the whole record, unknown pages kept (a newer version's), as a dict. {} when there is none yet.
+    A damaged record falls back to first-time.prev.json (the version before, kept by ideas._write), so the pages
+    already done stay done. A record that is there and can't be read (held open for a moment) is asked again a
+    few times, then raises CantRead: the caller must not save over it and must not show a how-to already gone."""
+    import time
+    p = _path()
+    for i in range(READ_TRIES):
+        try:
+            raw = p.read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            if i + 1 < READ_TRIES:
+                time.sleep(READ_GAP)
+                continue
+            raise CantRead("first-time.json can't be read just now")
+        d = _parse(raw)
+        if d is not None:
+            return d
+        try:
+            prev = _parse(p.with_name(p.stem + ".prev.json").read_bytes())
+        except OSError:
+            prev = None
+        return prev if prev is not None else {}
+    raise CantRead("first-time.json can't be read just now")
+
+
+def load():
+    """{page: {"seen": iso, "done": iso}} for the pages we know; {} when there is none yet. Raises CantRead (ours,
+    v42) when the record is there and can't be read just now (hers answered {} and the how-tos came back)."""
+    d = read_all()
+    return {k: v for k, v in d.items() if k in PAGES and isinstance(v, dict)}
 
 
 def mark(page, what):
-    """Note that `page`'s how-to was seen or is done. Never unmarks. False when `page` or `what` isn't one we know."""
+    """Note that `page`'s how-to was seen or is done. Never unmarks. False when `page` or `what` isn't one we know.
+    ours (v42): a record that can't be read raises CantRead and nothing is written (hers wrote only this page over
+    every other page's "done"); a damaged one is taken from the version before; pages this version doesn't know are
+    kept as they are."""
     if page not in PAGES or what not in ("seen", "done"):
         return False
     import arrange
     import ideas
     HOME.mkdir(parents=True, exist_ok=True)
     with arrange.locked(HOME / "first-time.lock"):
-        d = load()
-        entry = d.setdefault(page, {})
+        d = read_all()
+        entry = d.get(page) if isinstance(d.get(page), dict) else {}
+        d[page] = entry
         if not entry.get(what):
             entry[what] = datetime.now().isoformat(timespec="seconds")
             if what == "done" and not entry.get("seen"):
@@ -146,7 +192,10 @@ def block(lead, steps, note, ident="ft", button=None, page=None):
     e = html.escape
     leads = [lead] if isinstance(lead, str) else list(lead)
     go = f"<button type='button' class='ftgo' id='{e(button[0], quote=True)}'>{e(button[1])}</button>" if button else ""
-    st = load().get(page) or {}
+    try:
+        st = load().get(page) or {}
+    except CantRead:
+        st = {"seen": 1, "done": 1}   # ours (v42): can't tell just now: hidden for this visit, nothing noted
     marks = f" data-page='{e(page or '', quote=True)}' data-seen='{1 if st.get('seen') else 0}' data-done='{1 if st.get('done') else 0}'"
     return (f"<section class='ft' id='{e(ident, quote=True)}' hidden{marks} aria-label='{e(LABEL, quote=True)}'>"
             f"<button type='button' class='ftok'>{e(GOT_IT)}</button><span class='fte'>{e(LABEL)}</span>"

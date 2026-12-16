@@ -166,7 +166,8 @@ def main():
          len(listed) == 3 and all(x.get("files") is None and x.get("note") == "Made in your old vault" for x in listed)
          and {x["name"] for x in listed} == {p["name"] for p in posts}, listed[:1])
     html = SP.page_html()
-    case("the page draws the note beside what the post is (the card's made line)", "p.note" in html and "libcard" in html)
+    # v42 (Nicole, Dec 15): the card draws it as its own line under the date (.from); the page has no libcard now
+    case("the page draws the note on the card, under its date (v42)", "p.note" in html and 'class="from"' in html and "libcard" not in html)
     code, out = s.cmd("single_posts.py", "list")
     case("`single_posts.py list` names them", code == 0 and all(p["name"] in out for p in posts), out[-400:])
     # a post with home is opened on the home kit, never the standing one

@@ -146,7 +146,8 @@ OUR_WORDS = {
     "loading": "Loading your library…",                                 # before the first answer
     "cant_reach": "I can't reach your library right now.",             # the data route failed
     "none_yet": "Your library is empty so far. Every post kit you make joins it by itself, and + Add to my library brings in older shoots.",   # no shoot has a photo or clip
-    "no_vault": "Your library isn't set up yet. Press Open my library on Your post kits and it's made for you.",   # no vault folder yet (fix round: the card is always there now, and the line links to it)
+    "no_vault": "Your library isn't set up yet. Press + Add to my library on Your library and it's made for you.",   # ours (v42): no vault folder yet (Open my library is off Your post kits now; + Add to my library makes it)
+    "lib_away": "Your library is on a drive that isn't plugged in. Plug it in to see it.",   # ours (v42): the photo drive is away (was the first-time how-to, or "not set up yet")
     "no_vault_go": "Your post kits",                                    # where that line points
     # v42 (Nicole, Dec 15, her approved mock-up): the first-time how-to (first_time.py's look), her words
     "ft_lead": ["As photographers, our photos and videos live in a million different places: old shoots in different folders, behind the scenes on your phone, clips from different shoots saved all over.",
@@ -379,7 +380,9 @@ def data():
     Never a path."""
     v = vault.find()
     if v is None:
-        return {"ok": True, "none": True, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
+        import ideas
+        away = ideas.shoots_away()     # ours (v42): the drive with Your Content isn't plugged in: said, not the how-to
+        return {"ok": True, "none": True, "away": away, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
                 "reading": {"done": 0, "total": 0, "running": False, "can": False}}
     import vault_page
     vault_page._bring_up_to_date(v)
@@ -1052,8 +1055,9 @@ function render(){
   var all = kind === 'clips' ? D.clips : D.photos;
   var list = all.filter(function(it){ return !only || it.key === keyOf(only); });   // round 8: the shoot picker alone
   var grid = $('grid'); grid.textContent = ''; shown = [];
-  firstTime(!D.shoots.length);
-  if (!D.shoots.length) return;                       // v42: the first-time how-to says it (was W.none_yet)
+  // v42: the first-time how-to says it (was W.none_yet); ours (v42): once it has gone, the empty line is back
+  if (!firstTime(!D.shoots.length) && !D.shoots.length) grid.appendChild(el('p', 'empty', W.none_yet));
+  if (!D.shoots.length) return;
   if (!list.length) { grid.appendChild(el('p', 'empty', nothingLine())); return; }
   D.shoots.forEach(function(s){
     var mine = list.filter(function(it){ return it.key === s.key; });
@@ -1079,15 +1083,23 @@ function firstTime(on){
   var showing = window.FTSYNC ? window.FTSYNC($('ftLib'), on) : false;
   var l = document.querySelector('header.head .lede'); if (l) l.hidden = showing;
   var a = $('ask'); if (a) a.hidden = on;
+  return showing;
 }
-window.FT_AFTER = function(){ var l = document.querySelector('header.head .lede'); if (l) l.hidden = false; };
+// ours (v42): after Got it, the page draws itself again (an empty library then says so in its own line)
+window.FT_AFTER = function(){ var l = document.querySelector('header.head .lede'); if (l) l.hidden = false;
+  if (D) render(); else if (!$('grid').children.length) $('grid').appendChild(el('p', 'empty', W.none_yet)); };
 function load(then){
   return fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
     if (!j || !j.ok) throw new Error('no');
     if (j.none) {
       // v42 (Nicole, Dec 15): no library yet is the first time: the how-to, and + Add to my library makes it
       // (Open my library is off Your post kits now, so the old line pointing there is gone)
-      $('grid').textContent = ''; D = null; firstTime(true); return;
+      // ours (v42): the photo drive not plugged in is said, and doesn't count as seeing the how-to; once the
+      // how-to has gone, the empty line (+ Add to my library makes the library)
+      $('grid').textContent = ''; D = null;
+      if (j.away) { var ft = $('ftLib'); if (ft) ft.hidden = true; $('grid').appendChild(el('p', 'empty', W.lib_away)); return; }
+      if (!firstTime(true)) $('grid').appendChild(el('p', 'empty', W.none_yet));
+      return;
     }
     D = j; render(); if (then) then();
   }).catch(function(){ if (!D) { $('grid').textContent = ''; $('grid').appendChild(el('p', 'empty', live ? W.cant_reach : W.not_running)); } });
@@ -1569,7 +1581,7 @@ function add(p){
     }).catch(function(){ p.say.textContent = W.didnt; count(p); });
 }
 fetch('/library-data', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
-  if (!j || !j.ok || j.none) { P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', j && j.none ? W.no_vault : W.cant_reach)); }); return; }
+  if (!j || !j.ok || j.none) { P.forEach(function(p){ p.folds.textContent = ''; p.folds.appendChild(el('p', 'lnone', j && j.away ? W.lib_away : j && j.none ? W.no_vault : W.cant_reach)); }); return; }   // ours (v42): the drive away is said
   D = j;
   P.forEach(function(p){ var list = p.what === 'clips' ? D.clips : D.photos; var first = D.shoots.filter(function(s){ return list.some(function(it){ return it.key === s.key; }); })[0];
     if (first && WANT) p.open[first.key] = true; draw(p); });
@@ -1681,6 +1693,14 @@ def ensured():
         return None
 
 
+def _no_library_line(away):
+    """ours (v42): what a command says when there is no library to read (Open my library is off Your post kits now)."""
+    if away:
+        return "The library isn't there right now: the drive with Your Content isn't plugged in. Ask them to plug it in."
+    return ("The library couldn't be made (the Assistant folder isn't set up yet). "
+            "They can press + Add to my library on Your library, which makes it.")
+
+
 def _held_note(x):
     """ours (kit points): what `find` adds to a line whose file can't be used right now (its drive, say)."""
     return f" | can't be used right now: {x['at']['w']}" if x.get("at") else ""
@@ -1690,7 +1710,7 @@ def cmd_find(query, photos=True, clips=True, every=False):
     ensured()
     d = data()
     if d.get("none"):
-        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        say(_no_library_line(d.get("away")))
         return 2
     names = {s["key"]: s["name"] for s in d["shoots"]}
     pw = vault.search_words(query)
@@ -1848,7 +1868,8 @@ def cmd_shoots():
     import photo_words
     v = ensured()
     if v is None:
-        say("The library isn't set up yet (no vault). Open Your library from the post kits page first.")
+        import ideas
+        say(_no_library_line(ideas.shoots_away()))
         return 2
     try:
         import vault_page

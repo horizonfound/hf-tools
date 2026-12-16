@@ -759,6 +759,17 @@ def _find(d, iid):
 _MAKING = threading.Lock()      # ours (v39 fix): one Make this at a time: a second press finds what the first began
 
 
+def clips_left_line(x):
+    """ours (v42): the library's own line when this idea's kind holds photos only and the idea has clips (a stories
+    idea with clips plays them on its card), else ""."""
+    import library_page
+    if not isinstance(x, dict) or x.get("kind") not in library_page.PHOTO_ONLY:
+        return ""
+    if not any(isinstance(i, str) and i.startswith("c:") for i in x.get("photos") or []):
+        return ""
+    return library_page.WORDS["fit_photos" if x["kind"] == "photos" else "fit_photo_kinds"]
+
+
 def make(iid):
     with _MAKING:
         return _make(iid)
@@ -836,6 +847,11 @@ def _make(iid):
     code, out = library_page.make(x["kind"], x["photos"], plan)
     if code != 200 or not out.get("ok"):
         return code, out
+    left_line = clips_left_line(x)
+    if left_line:
+        # ours (v42): a stories (or carousel, or photo reel) idea's clips play on its card, but those posts hold photos
+        # only, so its post is made with the photos and the page says the clips wait in the library (her own line)
+        out = dict(out, words=" ".join(t for t in (out.get("words") or "", left_line) if t), left=True)
     with _lock(kit):
         d = load(kit)
         y = _find(d, iid)
@@ -1076,9 +1092,13 @@ JS = r"""
     if (!j || !j.ok) { stop(j && j.words); return; }
     if (j.go) { location.href = j.go; return; }
     const tray = j.tray;
+    // ours (v42): a line said with the make (the clips of a stories idea wait in your library) stays on screen a few
+    // seconds before the post's page opens, so it is read
+    const said = j.words ? (told(b, j.words), Date.now()) : 0;
+    const goTo = u => { const w = said ? Math.max(0, said + 4500 - Date.now()) : 0; setTimeout(() => { location.href = u; }, w); };
     const tick = async () => {
       let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(tray), {cache: 'no-store'})).json(); } catch (e) {}
-      if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
+      if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { goTo(s.go); return; }
       if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { stop(s.words); return; }
       setTimeout(tick, 600);
     };
@@ -1302,7 +1322,10 @@ V40_JS = r"""
     el.addEventListener('pointerenter', () => sls.forEach(sl => { if (sl.dataset.vc) vidOf(sl); }), {once: true});
     // a browser may hold a video back until the page is touched: any tap on the page starts the story that is showing,
     // and a tap on a story's clip plays or pauses it
-    document.addEventListener('pointerdown', () => { const sl = sls[at()]; if (sl && sl._on && sl._v && sl._v.paused) go(sl, sl._v, 3); }, {passive: true});
+    // ours (v42): a card drawn again leaves its old story behind; its listener takes itself off then, so they don't pile up
+    const tapped = () => { if (!car.isConnected) { document.removeEventListener('pointerdown', tapped); return; }
+      const sl = sls[at()]; if (sl && sl._on && sl._v && sl._v.paused) go(sl, sl._v, 3); };
+    document.addEventListener('pointerdown', tapped, {passive: true});
     car.addEventListener('click', e => { const sl = sls[at()]; if (!sl || !sl.dataset.vc) return; e.stopPropagation();
       vidOf(sl).then(v => { if (!v) return; if (v.paused) { sl._on = true; go(sl, v, 3); } else v.pause(); }); });
     showing();
@@ -1584,9 +1607,11 @@ def _open_page(iid):
         j = await r.json(); } catch (e) {}
   if (!j || !j.ok) { told((j && j.words) || document.body.dataset.didnt); return; }
   if (j.go) { location.href = j.go; return; }
+  const said = j.words ? (told(j.words), Date.now()) : 0;     // ours (v42): the clips wait in your library, read first
+  const goTo = u => setTimeout(() => { location.href = u; }, said ? Math.max(0, said + 4500 - Date.now()) : 0);
   const tick = async () => {
     let s = null; try { s = await (await fetch('/box-status?tray=' + encodeURIComponent(j.tray), {cache: 'no-store'})).json(); } catch (e) {}
-    if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { location.href = s.go; return; }
+    if (s && s.state === 'done' && typeof s.go === 'string' && s.go.charAt(0) === '/') { goTo(s.go); return; }
     if (s && (s.state === 'stopped' || s.state === 'taken' || s.state === 'none')) { told(s.words || document.body.dataset.didnt); return; }
     setTimeout(tick, 600);
   };

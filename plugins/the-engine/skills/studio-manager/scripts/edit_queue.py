@@ -2030,8 +2030,9 @@ def home_link():
 
 
 # v42 (Nicole, Dec 15, her approved mock-up): the first-time how-to (first_time.py's look), her words
+# ours (v42): "with the Assistant", not "with your Assistant" (her own Nov 22 rule, tests/the_assistant_check.py)
 FIRST_LEAD = "Your editing queue keeps every shoot you need to edit in one place, so you always know what’s due next and nothing gets forgotten."
-FIRST_STEPS = [("Add your shoots.", "Press + Add a shoot below and type the client’s name. Shoots you back up with your Assistant show up below too, so you can easily add them to your queue."),
+FIRST_STEPS = [("Add your shoots.", "Press + Add a shoot below and type the client’s name. Shoots you back up with the Assistant show up below too, so you can easily add them to your queue."),
                ("Give each one a due date.", "The one due soonest is always at the top, and I’ll remind you when a due date is coming up."),
                ("Check it off when the gallery is delivered.", "It moves to Delivered, and you can make posts from it whenever you’re ready.")]
 FIRST_NOTE = "These steps go away once you add your first shoot."
@@ -2210,7 +2211,8 @@ class Handler(SimpleHTTPRequestHandler):
             if body.get("action") == "first_time":
                 # v42 round 2: the first-time how-to was seen, or Got it (first_time.py keeps it, not the queue)
                 import first_time
-                if set(body) - {"action", "page", "what"} or not first_time.mark(body.get("page"), body.get("what")):
+                if (set(body) - {"action", "page", "what"} or body.get("page") != "queue"   # ours (v42): this page's how-to only
+                        or not first_time.mark(body.get("page"), body.get("what"))):
                     raise ValueError("not a how-to we know")
                 return self.answer({"ok": True})
             with _QUEUE_LOCK:               # two presses at once: the second reads the queue the first saved

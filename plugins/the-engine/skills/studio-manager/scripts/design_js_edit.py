@@ -81,6 +81,7 @@ DESIGN_EDIT_JS = r"""
   // after the last slide a slide-sized spot that takes a dropped photo as a new slide, or adds a blank slide when clicked
   var newline = el('div', 'newline');
   over.appendChild(newline);
+  var SPOT_GAP = 22;      // ours (v42): the gap the spot leaves after the last slide, counted at the Size slider's small end
   var endspot = el('button', 'endspot');
   endspot.type = 'button'; endspot.title = WORDS.blankTitle;
   endspot.appendChild(el('i', '', '+')); endspot.appendChild(el('span', '', WORDS.blankSpot));
@@ -93,7 +94,7 @@ DESIGN_EDIT_JS = r"""
     var w = W * D.scale;
     endspot.style.left = (D.st.slides * w + 14) + 'px'; endspot.style.width = w + 'px'; endspot.style.height = H * D.scale + 'px';
     endspot.disabled = !!D.blocked;
-    wrap.style.marginRight = (w + 22) + 'px';
+    wrap.style.marginRight = (w + SPOT_GAP) + 'px';
   });
   var G = null;         // the press or drag in hand
   var view = 0;         // how wide one slide is drawn, in screen pixels (0 until the first state arrives)
@@ -523,7 +524,9 @@ DESIGN_EDIT_JS = r"""
   // in the middle; its arrow keys step by a quarter (what Smaller and Bigger did), Home and End go to its ends.
   var sizeR = $('view-size');
   function room(){ return stage.clientWidth - 2 * wrap.offsetLeft; }        // the room across the stage, inside its padding
-  function viewLow(){ return M.viewLow(room(), D.st ? D.st.slides : M.RULES.slides[0]); }
+  // ours (v42): the small end counts her Blank slide spot after the last slide (one slide wide, 22 px of gap), so at
+  // the small end every slide AND the spot fit across with no sideways scroll, as the small end promised before
+  function viewLow(){ return M.viewLow(room() - SPOT_GAP, (D.st ? D.st.slides : M.RULES.slides[0]) + 1); }
   function syncSize(){
     var lo = viewLow(), hi = M.RULES.view.max;
     if (Number(sizeR.min) !== lo) sizeR.min = String(lo);
@@ -731,7 +734,7 @@ DESIGN_EDIT_JS = r"""
         var o = {snap: snapOn() && !G.alt, thr: M.RULES.snapPx / D.scale, cthr: M.RULES.centerPx / D.scale, shift: G.shift, widthOnly: !!T.widthOnly, minW: T.minW, minH: T.minH, maxH: T.maxH};
         if (mode === 'move') res = M.move(D.st, b0, dx, dy, o);
         // a text box's corner sizes its words (v42); its sides, and every other thing's corners, resize as ever
-        else if (mode === 'resize' && T.cornerScale && corner.charAt(0) !== 'm') res = M.scaleBox(b0, corner, dx, dy, {size: T.cornerScale.size, minW: T.minW, maxW: D.st.slides * W});
+        else if (mode === 'resize' && T.cornerScale && corner.charAt(0) !== 'm') res = M.scaleBox(b0, corner, dx, dy, {size: T.cornerScale.size, ls: T.cornerScale.ls, minW: T.minW, maxW: D.st.slides * W});
         else if (mode === 'resize') res = M.resize(D.st, b0, corner, dx, dy, o);
         else { var nat = T.natural(node, b0); res = M.pan(b0, dx, dy, nat.w, nat.h); }
         show();
@@ -850,6 +853,9 @@ DESIGN_EDIT_JS = r"""
   }
   function copySel(){
     if (!D.st || D.blocked) return false;
+    // ours (v42): words highlighted somewhere on the page are theirs to copy; the browser copies them as ever
+    var hs = window.getSelection ? window.getSelection() : null;
+    if (hs && !hs.isCollapsed && String(hs).length) return false;
     var ids = D.multi.length > 1 ? D.multi.slice() : (D.sel != null ? [D.sel] : []);
     var list = ids.map(function(i){ return M.find(D.st, i); }).filter(Boolean);
     if (!list.length) return false;
@@ -863,7 +869,8 @@ DESIGN_EDIT_JS = r"""
     if (to == null) to = D.firstSlide();
     var texts = clip.blocks.filter(M.isText).length;
     if (st.blocks.length + clip.blocks.length > M.RULES.blocks) { toast(WORDS.many); return true; }
-    if (texts && TT && st.blocks.filter(M.isText).length + texts > TT.RULES.texts) { toast(WORDS.many); return true; }
+    // ours (v42): too many TEXT boxes says so (hers said the 80-things line)
+    if (texts && TT && st.blocks.filter(M.isText).length + texts > TT.RULES.texts) { toast(WORDS.type && WORDS.type.manyTexts ? WORDS.type.manyTexts(TT.RULES.texts) : WORDS.many); return true; }
     var shift = (to - clip.from) * W, off = 0, blocks = st.blocks.slice(), made = [], id = M.nextId(st);
     function taken(o){ return clip.blocks.some(function(b){ return blocks.some(function(x){ return Math.abs(x.x - (b.x + shift + o)) < 2 && Math.abs(x.y - (b.y + o)) < 2; }); }); }
     while (taken(off) && off < 10 * M.RULES.dup) off += M.RULES.dup;
@@ -971,6 +978,18 @@ DESIGN_EDIT_JS = r"""
     reveal(r.sel);
   }
   D.clickPhoto = clickPhoto;
+  // ours (v42): the big view's "Put it in the selected frame" does what it says: the photo goes into the selected frame,
+  // filled or empty (an explicit choice, as a drop onto a frame is). A tray click never replaces a photo (hers, v42);
+  // with her change the big view's button added a new slide instead and left the selected frame as it was.
+  function putInSelected(n){
+    if (!D.st || D.blocked || !D.by[n]) return;
+    var b = D.selected();
+    if (!b || !M.isFrame(b)) { clickPhoto(n); return; }
+    if (!D.setState(M.swapPhoto(D.st, b.id, n), {sel: b.id})) lines('', '');
+    else putAt(n, b.id);
+    reveal(b.id);
+  }
+  D.putInSelected = putInSelected;
   // Tap again to take it out (hers, v39). put = where each tray photo went, newest last, so a photo that is in the
   // design twice comes out of the frame it went into last (else the newest frame holding it).
   var put = [];
@@ -1039,7 +1058,8 @@ DESIGN_EDIT_JS = r"""
         target = M.dropAt(D.st, p.x, p.y);
         // close to the line between two slides: a new slide there
         var kk = Math.round(p.x / W);
-        if (kk >= 1 && kk <= D.st.slides - 1 && Math.abs(p.x - kk * W) < W * 0.09 && p.y >= 0 && p.y <= H) target = {kind: 'newslide', at: kk};
+        // ours (v42): not where a photo stretches across that line (a drop there would only be turned down)
+        if (kk >= 1 && kk <= D.st.slides - 1 && Math.abs(p.x - kk * W) < W * 0.09 && p.y >= 0 && p.y <= H && !M.crosses(D.st, kk)) target = {kind: 'newslide', at: kk};
         if (target && target.kind === 'frame' && nodes[target.id]) {
           // the frame it would go in: in front, a thick orange edge, the rest dimmed, this photo shown inside it, and the
           // lifted photo see-through so the frame shows (v42, Nicole: "it just says put it in this frame, but what frame")

@@ -635,7 +635,11 @@ DESIGN_MODEL_JS = r"""
       holes.sort(function(a, c){ return (a.slot || 0) - (c.slot || 0) || a.x - c.x || a.y - c.y || a.id - c.id; });
       if (holes.length) return {st: swapPhoto(st, holes[0].id, n), sel: holes[0].id};
     }
-    return newSlideWith(st, n, k == null ? st.slides : k + 1);
+    // ours (v42): after the end of the piece that slide belongs to, so a photo stretched across its right edge
+    // (Across 2 slides, a panorama) never stops the click: hers refused with 'across' and nothing went in
+    var after = k == null ? st.slides : k + 1;
+    if (k != null) slideGroups(st).forEach(function(g){ if (g[0] <= k && k <= g[1]) after = g[1] + 1; });
+    return newSlideWith(st, n, after);
   }
   // A new blank slide at `at` (from 0) with photo n filling it, as one change. {st, sel} or {st, why} ('most',
   // 'across', 'many').
@@ -658,8 +662,11 @@ DESIGN_MODEL_JS = r"""
     f = Math.max(f, sz[0] / size0, (o.minW || 1) / b0.w);
     f = Math.min(f, sz[1] / size0, (o.maxW || Infinity) / b0.w);
     var w = b0.w * f, h = b0.h * f;
+    // ours (v42): the letter spacing grows with the words but stays inside the Assistant's limits (o.ls, [-20, 200]
+    // for text); hers could pass them, and the design then stopped saving ("style")
+    var lsr = o.ls || [-20, 200], ls = clamp(r2((b0.ls || 0) * f), lsr[0], lsr[1]);
     return {x: r2(left ? b0.x + b0.w - w : b0.x), y: r2(top ? b0.y + b0.h - h : b0.y), w: r2(w), h: r2(h),
-            size: r2(size0 * f), ls: r2((b0.ls || 0) * f), gx: [], gy: []};
+            size: r2(size0 * f), ls: ls, gx: [], gy: []};
   }
   // What a photo let go at strip point x, y lands on: the topmost frame there, else the slide. Off the strip: null.
   function dropAt(st, x, y){

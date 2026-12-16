@@ -628,16 +628,19 @@ def check_idea(x, rows, given_titles, seen_titles):
             raise ValueError("text on screen on a Photo reel only when it is made on a trend (give its \"trend\")")
         tx = x["text"]
         if not isinstance(tx, list) or not 1 <= len(tx) <= 12:
-            raise ValueError("text: a list of 1 to 12 lines, each {\"text\", \"on\": a photo number, \"to\"}")
+            raise ValueError("text: a list of 1 to 12 lines, each {\"text\", \"on\": a photo number, \"to\"} or {\"text\", \"clip\": a clip number, \"to_clip\"}")
         lines = []
         for j, w in enumerate(tx, 1):
             if not isinstance(w, dict):
                 raise ValueError(f"text line {j}: {{\"text\", \"on\", \"to\"}}")
             t = _text(w.get("text"), 80, f"text line {j}")
+            if w.get("clip") is not None and (w.get("on") is not None or w.get("to") is not None):
+                raise ValueError(f"text line {j}: a line sits on clips (\"clip\", \"to_clip\") or on photos (\"on\", \"to\"), not both")   # ours (v42)
+            if w.get("clip") is None and w.get("to_clip") is not None:
+                raise ValueError(f"text line {j}: \"to_clip\" needs \"clip\", the first clip the line sits on")   # ours (v42)
             if w.get("clip") is not None:
-                # v42 (Nicole, Dec 15: text over behind the scenes and B-roll "helps to better tell the story"): a line on
-                # the idea's own clips, "clip": 1 is its first clip ("to_clip" the last it stays on). The card shows it
-                # over the clip; the draft reel takes only the lines on photos.
+                # v42: a line on the idea's own clips, "clip": 1 is its first clip ("to_clip" the last it stays on). The
+                # card shows it over the clip; the draft reel puts it on its own clips made from them (ours, v42).
                 n_cl = len(x["clips"]) if isinstance(x.get("clips"), list) else 0
                 ca, cb = w.get("clip"), w.get("to_clip", w.get("clip"))
                 if type(ca) is not int or type(cb) is not int or not 1 <= ca <= cb <= n_cl:
@@ -4303,14 +4306,16 @@ def fill_notes(kit, vid, idea):
                     changed = True
             # v40 (Nicole, Dec 8: "if it has text on it, it will show up once that video is made"): the idea's text on
             # screen goes in the draft reel, each line on its photos, while the reel has no text of its own
-            tx = _idea_texts(idea)
+            tx = _idea_texts(idea, _clip_moment_ids(idea, reel_page.moments_of(rec)))     # ours (v42): its clip lines too
             # ours (v40 fix): never into a reel whose text the page has saved already (text they deleted stays deleted:
             # "texts" is there once the page has saved the reel, lines or none), and each line only on photos the reel
             # still has (a draft filled late, after they took a photo out, gets no line left hanging on it)
             if tx and "texts" not in saved:
                 has = {int(x["n"]) for x in saved.get("picks") or [] if isinstance(x, dict) and type(x.get("n")) is int}
-                if has:
-                    tx["lines"] = [ln for ln in tx["lines"] if int(ln["from"][2:]) in has and int(ln["to"][2:]) in has]
+                no_photos = idea.get("kind") == "broll" or saved.get("kind") == "broll"     # ours (v42): a B-roll reel has none
+                if has or no_photos:
+                    tx["lines"] = [ln for ln in tx["lines"] if not ln["from"].startswith("p:")
+                                   or (int(ln["from"][2:]) in has and int(ln["to"][2:]) in has)]
                 if tx["lines"]:
                     saved["texts"] = tx
                     changed = True
@@ -4325,24 +4330,65 @@ def fill_notes(kit, vid, idea):
     return changed
 
 
-def _idea_texts(idea):
+def _clip_moment_ids(idea, moments):
+    """ours (v42): for each of the idea's own clips, in order, the id of the draft reel's clip made from it (the same
+    video, the same start), or None when the draft has no such clip (it left the Footage folder, or the reel's clips
+    came from a footage look instead)."""
+    def name(v):
+        return arrange._nfc(re.sub(r"^Footage/", "", str(v or "")).replace("\\", "/").rsplit("/", 1)[-1]).casefold()
+    out, used = [], set()
+    for c in idea.get("clips") if isinstance(idea.get("clips"), list) else []:
+        mid = None
+        try:
+            v, a = name(c.get("video")), float(c.get("start"))
+            for m in moments or []:
+                if m.get("id") not in used and name(m.get("video")) == v and abs(float(m.get("start")) - a) < 0.02:
+                    mid = m["id"]
+                    break
+        except (AttributeError, TypeError, ValueError):
+            mid = None
+        if mid:
+            used.add(mid)
+        out.append(mid)
+    return out
+
+
+def _idea_texts(idea, clip_ids=None):
     """v40: an idea's text on screen as the reel page keeps it: {"lines": [{"t", "from": "p:<n>", "to": "p:<n>", "r"}],
-    "x", "y", "size", "font"}, lines that overlap on rows of their own. None when the idea has none."""
+    "x", "y", "size", "font"}, lines that overlap on rows of their own. None when the idea has none.
+    ours (v42): a line on the idea's clips (ca..cb) goes on the draft reel's own clips made from them (clip_ids, from
+    _clip_moment_ids), as "c:<id>", from the first of those clips the reel has to the last; with none of them, it is
+    left out. Hers left every clip line out, so a B-roll idea promised with words over its clips became a reel with none."""
     ph, lines = idea.get("photos") or [], idea.get("text") or []
+    clip_ids = list(clip_ids or [])
     out = []
     for w in lines:
-        try:
-            a, b = int(w["a"]), int(w["b"])
-            if not (0 <= a <= b < len(ph)) or not str(w.get("text") or "").strip():
-                continue
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(w, dict) or not str(w.get("text") or "").strip():
             continue
+        if "ca" in w:
+            try:
+                ca, cb = int(w["ca"]), int(w["cb"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            got = [(k, clip_ids[k]) for k in range(max(0, ca), min(cb, len(clip_ids) - 1) + 1) if clip_ids[k]]
+            if not got:
+                continue
+            sp, a, b, fr, to = "c", got[0][0], got[-1][0], f"c:{got[0][1]}", f"c:{got[-1][1]}"
+        else:
+            try:
+                a, b = int(w["a"]), int(w["b"])
+                if not (0 <= a <= b < len(ph)):
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            sp, fr, to = "p", f"p:{ph[a]}", f"p:{ph[b]}"
         r = 0
-        while any(o["r"] == r and not (o["_b"] < a or o["_a"] > b) for o in out):
+        # a clip line and a photo line may play at the same moment (clips and photos take turns): they never share a row
+        while any(o["r"] == r and (o["_s"] != sp or not (o["_b"] < a or o["_a"] > b)) for o in out):
             r += 1
-        out.append({"t": str(w["text"]).strip()[:80], "from": f"p:{ph[a]}", "to": f"p:{ph[b]}", "r": r, "_a": a, "_b": b})
+        out.append({"t": str(w["text"]).strip()[:80], "from": fr, "to": to, "r": r, "_a": a, "_b": b, "_s": sp})
     for o in out:
-        o.pop("_a"), o.pop("_b")
+        o.pop("_a"), o.pop("_b"), o.pop("_s")
     return {"lines": out, "x": 0.5, "y": 0.5, "size": 1.0, "font": "clean"} if out else None     # v42 (Nicole, Dec 15): text in the middle, not over faces at the top
 
 
@@ -4478,10 +4524,11 @@ def clip_urls(kit, clips, cache=None):
             if cache is not None:
                 cache["_vids"] = vids
         by = {arrange._nfc(v["name"]).casefold(): v for v in vids}
-        for c in clips:
+        for i, c in enumerate(clips):
             v = by.get(arrange._nfc(re.sub(r"^Footage/", "", str(c.get("video") or ""))).casefold())
             if v is not None and (v["state"] == "here" or kit_points.kept_video(kit, v["key"]) is not None):
-                out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0)})
+                # ours (v42): "i" is the clip's place in the idea, so a text line on clip 3 stays on it when clip 1 is left out
+                out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0), "i": i})
         return out
     try:
         import reel_page
@@ -4493,7 +4540,7 @@ def clip_urls(kit, clips, cache=None):
     except (Exception, SystemExit):  # noqa: BLE001  (no clips on the card; the photos still play)
         return []
     out = []
-    for c in clips:
+    for i, c in enumerate(clips):
         v = reel_page.video_by_name(kit, c.get("video"), vids)
         if v is not None:
             try:      # a video a browser can't play as it is (an iPhone's) gets its small copy made, as the reel page does
@@ -4501,7 +4548,7 @@ def clip_urls(kit, clips, cache=None):
                     reel_page.preview_state(kit, v)
             except (Exception, SystemExit):  # noqa: BLE001
                 pass
-            out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0)})
+            out.append({"u": f"/reel-video?kit={quote(kit.name)}&key={quote(v['key'])}", "s": c.get("start", 0), "e": c.get("end", 0), "i": i})  # ours (v42)
     return out
 
 

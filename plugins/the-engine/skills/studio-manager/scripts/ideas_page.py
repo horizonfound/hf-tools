@@ -1702,7 +1702,6 @@ body.gridv{background:#F3EEE7}
 
 
 def calendar_page_html(view="cal", move=None):
-    import first_time
     """Your posting calendar, its own page (Nicole, Dec 2: "the posting queue is its own thing"; "Yes, its own page"),
     at /calendar, drawn as her round 8 mock-up's calendar screen (ideas8.html#calendar), in its own look (ideas_look),
     with the pages' font. The same records as the queue (calendar.json and posting.json): nothing is entered twice.
@@ -1711,6 +1710,7 @@ def calendar_page_html(view="cal", move=None):
     is "Your grid" (the old posting queue page's place, /calendar?view=grid): the feed as Instagram will show it, a
     Selected post panel, "How your grid looks". `move`: a post whose "Move it" was pressed on home (its day picker
     opens)."""
+    import first_time
     import brand
     import ideas_look
     import look
@@ -2135,7 +2135,7 @@ BIG_JS = r"""
           + `<button class="arw l" type="button" aria-label="Back">‹</button><button class="arw r" type="button" aria-label="Next">›</button><div class="dots">${sl.map((_, i) => `<b class="${i ? '' : 'on'}"></b>`).join('')}</div>${tick}</div>`; }
       else if (plays) pic = `<div class="pic" style="background-image:url('${ph(d.cover || d.photos[0])}')"><div class="rp">`
           // v41 (Nicole, Dec 14): the shoot's own clips play first, then the photos, each marked Video or Photo
-          + (d.clips || []).map(c => `<video muted playsinline preload="metadata" data-s="${+c.s || 0}" data-e="${+c.e || 0}" src="${esc(c.u)}#t=${+c.s || 0},${+c.e || 0}"></video>`).join('')
+          + (d.clips || []).map(c => `<video muted playsinline preload="metadata" data-s="${+c.s || 0}" data-e="${+c.e || 0}" data-i="${Number.isInteger(c.i) ? c.i : ''}" src="${esc(c.u)}#t=${+c.s || 0},${+c.e || 0}"></video>`).join('')
           + `${(d.kind === 'broll' && d.clips && d.clips.length ? [] : d.photos).map(n => `<img src="${ph(n)}" alt="" loading="lazy">`).join('')}`   // v41: B-roll is only its videos
           + (d.kind === 'stories' ? `<div class="bars">${d.photos.map(() => '<i></i>').join('')}</div>` : '') + `<div class="cap"></div></div><span class="pp" aria-hidden="true">▶</span>${tick}</div>`;
       else if (d.cover2) pic = `<div class="pic"><div class="half" style="background-image:url('${ph(d.cover)}')"></div><div class="half" style="background-image:url('${ph(d.cover2)}')"></div>${tick}</div>`;
@@ -2185,7 +2185,10 @@ BIG_JS = r"""
     const mk = {}; String(d.marks || '').split(',').forEach(t => { const m = t.trim().match(/^(\d+)([+-]?)$/); if (m) mk[+m[1]] = m[2]; });
     const story = d.kind === 'stories', BEAT = 0.5;
     // v42: a line can sit on the clips too (ca..cb), as well as on the photos after them (a..b)
-    const wordAt = k => { if (k < nv) { const c = (d.text || []).find(w => w.ca !== undefined && k >= w.ca && k <= w.cb); return c ? c.text : ''; }
+    // ours (v42): a clip's own place in the idea (data-i), not its place on the card: a clip left off the card (its
+    // video gone, its drive away) never moves a line onto the clip after it
+    const wordAt = k => { if (k < nv) { const ci = els[k].dataset.i === '' || els[k].dataset.i === undefined ? k : +els[k].dataset.i;
+        const c = (d.text || []).find(w => w.ca !== undefined && ci >= w.ca && ci <= w.cb); return c ? c.text : ''; }
       k -= nv; const w = (d.text || []).find(w => w.a !== undefined && k >= w.a && k <= w.b); return w ? w.text : ''; };
     const dur = k => { if (k < nv) { const v = els[k]; return Math.max(0.5, (+v.dataset.e || 0) - (+v.dataset.s || 0)); }
       k -= nv; return story ? 1.6 : (mk[d.photos[k]] === '+' ? BEAT * 2.2 : mk[d.photos[k]] === '-' ? BEAT * 0.7 : BEAT * 1.3); };
