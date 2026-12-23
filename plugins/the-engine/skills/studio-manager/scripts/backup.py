@@ -13,6 +13,7 @@ import argparse, errno, hashlib, json, os, shutil, subprocess, sys, time
 from datetime import datetime
 from pathlib import Path
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import record_file  # noqa: E402  (a record is saved whole or not at all, and "can't read it" is never "nothing there")
 import clips  # noqa: E402  (only for the words: "212 photos and 6 clips", never "photos or clips")
 this_computer.utf8_output()
 
@@ -20,6 +21,49 @@ CHUNK = 8 * 1024 * 1024
 MEDIA = {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf",
          ".rw2", ".mov", ".mp4", ".m4v", ".mxf", ".wav"}
 SKIP_DIRS = {".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems", "System Volume Information", "$RECYCLE.BIN", "_studio"}
+
+# v26 drive safety (D7). False: the read-back after each copy is the ordinary read, as it always was (the Mac may
+# answer it from its own memory; one flush of the whole drive before the verdict is what stands behind "safe").
+# True: every copy is written and read back past the computer's memory (this_computer.read_past_memory), with a
+# full flush of the drive between the two, so the read-back really comes from the drive. Switching it on is Dustin
+# and Nicole's call, because of what it costs. Measured Dec 23, 2026 on Dustin's Mac, on pretend drives (disk images
+# mounted inside a scratch folder; never a real drive), copying 40 files of 50 MB (2.1 GB):
+#   a slow pretend drive (an AES-256 encrypted ExFAT image, about 35 MB a second, like an older USB hard drive):
+#       switch off: copy and check 61 s.   switch on: 100 s (about 1.65 times as long).
+#   a fast one (plain ExFAT and HFS+ images on the Mac's own disk, 800 to 900 MB a second):
+#       switch off: 2.2 to 2.6 s.          switch on: 3.0 to 3.2 s (about 1.3 times as long).
+#   the one flush before the verdict: 0.00 to 0.02 s in all six runs (each file was already written down as it
+#   was copied, so little is left to flush). A real USB drive with a cache of its own may take longer; not measured.
+# With the switch on, 19 bytes changed underneath the drive between the write and the read-back were caught on
+# FAT, ExFAT and HFS+ images; with it off they were not (the proof: copy-core a2).
+READ_BACK_FROM_DRIVE = False
+KEEP_EVERY = 60.0     # seconds between the patient saves of the list of files that also keep the version before (T19)
+SAME_TIME = 2.0       # seconds: two file times this close are one time (a FAT card keeps times to 2 seconds) (D16)
+
+# Lines of ours, all drafts (v26 drive safety). {drive}, {folder}, {n}, {names} are filled in where they are said.
+OUR_WORDS = {
+    "cant_read": ("This backup's own list of files can't be read right now, so I haven't copied anything more into "
+                  "its folder. Nothing on the card or the drive was changed. Tell the Assistant."),
+    "cant_save": ("I couldn't save this backup's own records on the drive just now, so it is not finished. "
+                  "Nothing on the card was changed. Check the drive is plugged in and has room, then run it again: "
+                  "it picks up where it left off."),
+    "from_prev": ("(This backup's list of files could not be read, so I am carrying on from the copy of it saved just "
+                  "before. Anything copied since is compared with the card, never copied over.)"),
+    "carrying_on": ("  (carrying on a copy that was cut off: what was already copied is read once more and compared "
+                    "with its record)"),
+    "flushing": "Making sure everything is written to {drive}...",
+    "recopied": ("{n} cop{ies} left by the earlier, cut-off run {was} damaged on the drive, and nobody had saved "
+                 "{them}. I set {them} aside (nothing is deleted) and copied the card's own file{s} again: {names}"),
+    "unlisted_card": "I couldn't read the folder {folder} on the card, so nothing in it was copied.",
+    "unlisted_folder": "I couldn't read the folder {folder} inside it, so nothing in it was copied.",
+    "unlisted_head_card": "Keep the card: not everything on it could be read",
+    "unlisted_head_folder": "Not everything in the folder could be read",
+    "unlisted_top": "I couldn't read {what} at all (the computer would not list it). Nothing was copied.",
+    "not_here": ("{n} file{s} in this folder {is_} only in iCloud, not on this computer, so {they} could not be copied: "
+                 "{names}. Let {them} download first (open the folder in iCloud Drive and wait until the cloud mark is "
+                 "gone), then back the folder up again."),
+    "not_here_head": "Not everything in the folder is on this computer",
+}
 
 
 def hide(folder):
@@ -45,20 +89,28 @@ def say(msg):
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
 
 
-def sha256_of(path):
+def sha256_of(path, past_memory=False):
+    """The fingerprint of a file's bytes. past_memory (D7, only with READ_BACK_FROM_DRIVE): the computer is asked
+    not to answer this read from its own memory, so it really comes from the drive (a Mac only)."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
+        if past_memory:
+            this_computer.read_past_memory(f)
         for block in iter(lambda: f.read(CHUNK), b""):
             h.update(block)
     return h.hexdigest()
 
 
 def copy_with_hash(src, dst):
-    """Copy src to dst, hashing the bytes as they are read, then re-read dst from disk and hash that too."""
+    """Copy src to dst, hashing the bytes as they are read, then re-read dst from disk and hash that too.
+    With READ_BACK_FROM_DRIVE (off; see the note at the top) the copy is written past the computer's memory, the
+    drive is told to write everything down, and the read-back is asked for from the drive itself."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".studio-partial")
     h = hashlib.sha256()
     with open(src, "rb") as fi, open(tmp, "wb") as fo:
+        if READ_BACK_FROM_DRIVE:
+            this_computer.read_past_memory(fo)   # what is written is not kept in memory to answer the read-back
         for block in iter(lambda: fi.read(CHUNK), b""):
             h.update(block)
             fo.write(block)
@@ -68,20 +120,55 @@ def copy_with_hash(src, dst):
     # open just after it is written, so the rename waits a moment there rather than stopping the copy.
     this_computer.replace(tmp, dst)
     shutil.copystat(src, dst, follow_symlinks=False)
+    if READ_BACK_FROM_DRIVE:
+        this_computer.flush_drive(dst)           # the drive's own cache too, before anything is read back
+        return h.hexdigest(), sha256_of(dst, past_memory=True)
     return h.hexdigest(), sha256_of(dst)
 
 
-def inventory(root):
-    """Every file worth copying, plus a count of the hidden Mac system files
-    (._ sidecars, .DS_Store) left behind on purpose, so the report's numbers
-    match what they see in Finder."""
-    files = []
+def cloud_stub_name(fn):
+    """The photo's own name when fn is the hidden stand-in an older macOS keeps for a file that is only in iCloud
+    (".IMG_9005.JPG.icloud" -> "IMG_9005.JPG"), else None. Such a stand-in cannot be read as the photo."""
+    if fn.startswith(".") and fn.endswith(".icloud") and len(fn) > len("..icloud"):
+        return fn[1:-len(".icloud")]
+    return None
+
+
+def inventory_full(root, cloud=False):
+    """Everything inventory() tells, plus what it could NOT tell (v26 drive safety), as a dict:
+      "files"     [(path, size)], every file worth copying, in the order they are copied (as inventory()).
+      "skipped"   how many hidden system files (._ sidecars, .DS_Store) were left behind on purpose.
+      "unlisted"  the folders the computer would not list, as the source names them ("DCIM/101CANON"; "." is the
+                  top itself). Nothing inside such a folder is in "files": it was never seen (D6). The folders
+                  skipped on purpose (dot folders, the computer's own) are never listed at all, so a locked
+                  .Trashes or .Spotlight-V100 on a card never shows up here.
+      "not_here"  with cloud=True only (a folder being backed up, never a memory card): the photos whose only
+                  trace is a ".<name>.icloud" stand-in, by the name the photo would have ("Exports/IMG_9005.JPG").
+                  They are not counted as hidden system files and are not copied (D13). With cloud=False such a
+                  file is a hidden file like any other, exactly as before.
+      "complete"  True when every folder was listed without an error."""
+    root = Path(root)
+    files, unlisted, not_here = [], [], []
     skipped = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+
+    def could_not_list(e):
+        where = getattr(e, "filename", None)
+        try:
+            rel = Path(where).relative_to(root).as_posix() if where else "?"
+        except (ValueError, TypeError):
+            rel = str(where)
+        if rel not in unlisted:
+            unlisted.append(rel)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=could_not_list):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for fn in filenames:
             if fn.startswith("."):
-                skipped += 1
+                real = cloud_stub_name(fn) if cloud else None
+                if real:
+                    not_here.append((Path(dirpath) / real).relative_to(root).as_posix())
+                else:
+                    skipped += 1
                 continue
             if fn.endswith(".studio-partial"):
                 continue
@@ -91,7 +178,16 @@ def inventory(root):
             except OSError:
                 files.append((p, -1))
     files.sort(key=lambda t: str(t[0]).lower())
-    return files, skipped
+    return {"files": files, "skipped": skipped, "unlisted": sorted(unlisted), "not_here": sorted(not_here),
+            "complete": not unlisted}
+
+
+def inventory(root):
+    """Every file worth copying, plus a count of the hidden Mac system files
+    (._ sidecars, .DS_Store) left behind on purpose, so the report's numbers
+    match what they see in Finder. (The two-value form of inventory_full, for its other callers.)"""
+    got = inventory_full(root)
+    return got["files"], got["skipped"]
 
 
 def free_bytes(path):
@@ -162,10 +258,59 @@ def ours_to_redo(rec, dst):
     return True                  # an older record of a failed copy: only ever the backup's own file
 
 
-def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget=None):
+def can_read(path):
+    """Can the first byte of this file be read right now? (Reading a file that is only in iCloud asks for it.)"""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
+
+
+def same_time(a, b):
+    """Are two files' modified times one time? Within SAME_TIME seconds: a FAT card keeps times to 2 seconds, and
+    a drive may round the time the copy was given."""
+    try:
+        return abs(os.stat(a).st_mtime - os.stat(b).st_mtime) <= SAME_TIME
+    except OSError:
+        return False
+
+
+def set_aside_mismatch(dst, dest_root, rel):
+    """Move one of the backup's OWN copies that no longer reads as its record out of the way, into
+    <dest>/_studio/set-aside/<its path>.studio-mismatch (a rename on the same drive; never deleted, never over a
+    file: a name already taken gets .2, .3...). The place it was put, as the records spell it (under _studio), or
+    None when it could not be moved, and then nothing has changed."""
+    base = Path(dest_root) / "_studio" / "set-aside" / rel
+    try:
+        base.parent.mkdir(parents=True, exist_ok=True)
+        for n in range(1, 100):
+            there = base.with_name(base.name + ("" if n == 1 else f".{n}") + ".studio-mismatch")
+            if this_computer.rename_new(str(dst), str(there)):
+                return there.relative_to(Path(dest_root) / "_studio").as_posix()
+    except OSError:
+        return None
+    return None
+
+
+def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget=None, carrying_on=False, cloud=False):
     """Copy every file into dest_root, verify, and record. Returns a list of problems (strings).
     `save()` is called after every file so progress survives an interruption; `budget` (seconds) makes the run
-    stop cleanly after that long, to be continued by running the same command again."""
+    stop cleanly after that long, to be continued by running the same command again.
+
+    carrying_on (D16): this run carries on a copy that was cut off, or that ended with problems. A file the records
+    already have as copied and checked is then READ AGAIN and compared with its recorded fingerprint before it is
+    counted (its size alone is no proof: a drive that lost power can leave a file of the right size and the wrong
+    bytes), and its record is marked "reread" so the next retry does not read it again. One that no longer reads
+    the same: if its time is still the card file's, nobody saved it, it is the backup's own bad copy: it is set
+    aside (set_aside_mismatch) and the card's file is copied afresh, and manifest["recopied"] names it. If its
+    time differs it is theirs (saved again since): left where it is, "exists and differs", exactly as before.
+    A finished backup run a second time (carrying_on False) skips every file on its size, as it always has.
+
+    cloud (D13): what is backed up is a folder, not a card. A file the computer says is only in iCloud is read
+    like any other (reading it makes the Mac fetch it); only when that read fails is it named in
+    manifest["not_here"] instead of stopping the copy."""
     problems = []
     t_start = time.time()
     done = 0
@@ -195,9 +340,33 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             continue
         # already copied and verified on a previous run: check size, trust the recorded hash, skip
         rec = entry.get(label)
-        if rec and rec.get("ok") and dst.exists() and dst.stat().st_size == size:
+        whole = bool(rec and rec.get("ok") and dst.exists() and dst.stat().st_size == size)
+        if whole and not (carrying_on and not rec.get("reread") and entry.get("sha256")):
             done += 1
             continue
+        if carrying_on and rec and rec.get("ok") and dst.exists() and entry.get("sha256"):
+            # D16: carrying on after a cut-off. Read it once more before it is counted. (One of another size is
+            # not read: it can't be the same. It is still asked whose it is, just below.)
+            try:
+                same = whole and sha256_of(dst) == entry["sha256"]
+            except OSError:
+                same = False
+            if same:
+                rec["reread"] = datetime.now().isoformat(timespec="seconds")
+                done += 1
+                if save:
+                    save()
+                continue
+            aside = set_aside_mismatch(dst, dest_root, rel) if same_time(dst, p) else None
+            if aside is None:
+                # theirs (saved again since the copy), or it could not be moved: never written over, as before
+                problems.append(f"{rel} already exists at the destination and is different. Not overwritten; check it by hand.")
+                entry[label] = {"ok": False, "note": DIFFERS}
+                continue
+            manifest.setdefault("recopied", []).append({"file": key, "copy": label, "set_aside": aside,
+                                                        "when": datetime.now().isoformat(timespec="seconds")})
+            entry[label] = rec = {"ok": False, "note": "set aside: it no longer read as its record", "left": None}
+            say(f"  {rel}: the copy from the earlier run was damaged; set aside, copying the card's file again")
         if dst.exists() and not ours_to_redo(rec, dst):
             # something is already there that is not our own failed copy: never overwrite, compare instead,
             # on every run, so it stays at the top of the report until someone has looked at it
@@ -215,6 +384,12 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
         try:
             src_hash, dst_hash = copy_with_hash(p, dst)
         except OSError as e:
+            if cloud and not dst.exists() and this_computer.cloud_only(p) and not can_read(p):
+                # D13: a file that is only in iCloud and would not come down. Named, never a failed backup.
+                manifest["files"].pop(key, None)
+                if key not in manifest.setdefault("not_here", []):
+                    manifest["not_here"].append(key)
+                continue
             problems.append(f"{rel} would not copy ({e.__class__.__name__}: {e}). Stopped this copy.")
             entry[label] = {"ok": False, "note": str(e), "left": identity(dst)}
             break
@@ -345,25 +520,28 @@ def source_kind(src):
 
 def whole_records(records):
     """True when the records in this folder describe a whole backup: every file copied and checked, no problems,
-    and no sample marker left, or one that covered the whole card (asked for more files than the card held),
-    which is dropped here. A sample of part of a card stays a sample: False."""
+    no folder of the card left unread (D6) and no file left in iCloud (D13), and no sample marker left, or one
+    that covered the whole card (asked for more files than the card held), which is dropped here. A sample of
+    part of a card stays a sample: False. Records that can't be read: False."""
     mp = Path(records) / "manifest.json"
-    try:
-        manifest = json.loads(mp.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    # T19: read patiently (a list being saved at this instant is waited for); a list that is there and can't be
+    # read is never a whole backup, and the version before never stands in for it here: "whole" is what puts a
+    # card in the card list.
+    state, manifest = record_file.look(mp)
+    if state != "ok":
         return False
     files = manifest.get("files") or {}
     ok = bool(files) and not manifest.get("problems") and all((v.get("dest") or {}).get("ok") for v in files.values())
     if not ok:
         return False
+    if manifest.get("unlisted") or manifest.get("not_here"):
+        return False     # D6, D13: part of the card (or folder) was never read, so what was copied is not all of it
     smp = manifest.get("sample")
     if smp:
         if smp.get("kept", 0) < smp.get("of", 0):
             return False
         manifest.pop("sample")
-        tmp = mp.with_name(mp.name + ".tmp")
-        tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-        this_computer.replace(tmp, mp)
+        record_file.write_whole(mp, manifest, prev=True)
     return True
 
 
@@ -474,7 +652,22 @@ def main():
     dest = this_computer.drive_root(a.dest).expanduser() / folder
     second = this_computer.drive_root(a.second).expanduser() / folder if a.second else None
 
-    files, skipped = inventory(src)
+    # T19: this backup's own list of files, read once, before anything is decided from it. Damaged: the version
+    # saved just before it (manifest.prev.json). There and unreadable with nothing to fall back on: stop in plain
+    # words, with nothing copied (before, a Python error, or a copy made on top of records nobody could read).
+    mpath = dest / "_studio" / "manifest.json"
+    try:
+        held, held_how = record_file.read(mpath)
+    except record_file.Unreadable:
+        say("STOP: " + OUR_WORDS["cant_read"])
+        sys.exit(2)
+    # D13: only a folder being backed up is asked about iCloud stand-ins; a memory card never is.
+    a_folder_asked = a.as_folder or (held or {}).get("source_kind_asked") == "folder"
+    inv = inventory_full(src, cloud=a_folder_asked or source_kind(src) != "card")
+    files, skipped = inv["files"], inv["skipped"]
+    if not files and inv["unlisted"]:
+        say("STOP: " + OUR_WORDS["unlisted_top"].format(what="that folder" if a_folder_asked else "the card"))
+        sys.exit(2)
     all_files = files
     sample = None
     if a.sample and a.sample < len(files):     # a sample that covers the whole card is simply the whole card
@@ -500,9 +693,8 @@ def main():
         why = onto_itself(src, place, what) if place is not None else None
         if why:
             problems.append(why)
-    mpath = dest / "_studio" / "manifest.json"
-    if mpath.exists():
-        why = not_this_card(json.loads(mpath.read_text(encoding="utf-8")), src, files, a.name)
+    if held is not None:
+        why = not_this_card(held, src, files, a.name)
         if why:
             problems.append(why)
     roots = [("dest", dest.parent)] + ([("second", second.parent)] if second else [])
@@ -537,7 +729,12 @@ def main():
     studio.mkdir(parents=True, exist_ok=True)
     hide(studio)  # out of sight in Finder; they ask Claude for the report
     mpath = studio / "manifest.json"
-    manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"session": folder, "source": str(src), "files": {}}
+    manifest = held if held is not None else {"session": folder, "source": str(src), "files": {}}
+    if held is not None and held_how == "prev":
+        say(OUR_WORDS["from_prev"])
+    # D16: is this run carrying on a copy that was cut off, or that ended with problems? Asked of the records as
+    # they were read, before this run changes them.
+    carrying_on = bool(manifest.get("files")) and (not manifest.get("finished") or bool(manifest.get("problems")))
     manifest["source"] = str(src)
     # Picked as a folder on a page ("Back up a folder instead"): a folder, even when a card's DCIM folder is
     # inside it (a card dragged to the Desktop). No card was read, so no line may say a card is safe to format
@@ -548,6 +745,13 @@ def main():
     manifest["dest"] = str(dest)
     manifest["second"] = str(second) if second else None
     manifest["skipped_system_files"] = skipped
+    # D6, D13: what this run could not read, on record for the report and for every "is this backup whole?" asked
+    # later. Set afresh each run, so a folder that lists again is copied and the note goes.
+    for key in ("unlisted", "not_here"):
+        if inv[key]:
+            manifest[key] = list(inv[key])
+        else:
+            manifest.pop(key, None)
     if sample:
         manifest["sample"] = sample
     elif a.sample:
@@ -555,18 +759,53 @@ def main():
     manifest["started"] = manifest.get("started") or datetime.now().isoformat(timespec="seconds")
 
     t0 = time.time()
-    save = lambda: mpath.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    kept = {"at": time.monotonic()}
+
+    def save(final=False):
+        """T19: the list of files is saved whole or not at all (record_file), never rewritten in place. The save
+        after each file is quick and never stops the copy: no flush to the drive, one try; a save the drive or
+        another program refuses at that instant is carried by the next file's save. About once a minute a patient
+        save also keeps the version before (manifest.prev.json); if that one can't be made mid-copy it too is
+        carried by the next. Only the saves at the start and the end of a run (final) may stop the run."""
+        if not final and time.monotonic() - kept["at"] < KEEP_EVERY:
+            record_file.write_whole(mpath, manifest, sync=False, patient=False)
+            return
+        try:
+            record_file.write_whole(mpath, manifest, prev=True)
+        except OSError:
+            if final:
+                raise
+            return
+        kept["at"] = time.monotonic()
+
+    def save_or_stop():
+        try:
+            save(final=True)
+        except OSError:
+            say("STOP: " + OUR_WORDS["cant_save"])
+            sys.exit(2)
+
+    save_or_stop()     # the start of a run: the records are on the drive, whole, before the first file is copied
+    recopied_before = len(manifest.get("recopied") or [])
     say(f"Copying to {dest}")
-    problems += run_copy("dest", files, src, dest, manifest, False, save, a.budget)
-    save()
+    if carrying_on:
+        say(OUR_WORDS["carrying_on"])
+    cloud = manifest["source_kind"] == "folder"
+    problems += run_copy("dest", files, src, dest, manifest, False, save, a.budget, carrying_on=carrying_on, cloud=cloud)
+    save_or_stop()
     if second and not problems:
         say(f"Second copy to {second}")
         (second / "_studio").mkdir(parents=True, exist_ok=True)
         hide(second / "_studio")
         left = (a.budget - (time.time() - t0)) if a.budget else None
-        problems += run_copy("second", files, src, second, manifest, False, save, left if (left is None or left > 5) else 5)
-        save()
-        (second / "_studio" / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        problems += run_copy("second", files, src, second, manifest, False, save, left if (left is None or left > 5) else 5,
+                             carrying_on=carrying_on, cloud=cloud)
+        save_or_stop()
+        try:
+            record_file.write_whole(second / "_studio" / "manifest.json", manifest)
+        except OSError:
+            say("STOP: " + OUR_WORDS["cant_save"])
+            sys.exit(2)
     if "PAUSED" in problems:
         done = sum(1 for e in manifest["files"].values() if e.get("dest", {}).get("ok"))
         say(f"PAUSED after {time.time() - t0:.0f} s: {done} of {len(files)} files copied and checked. Run the same command again to continue.")
@@ -582,6 +821,16 @@ def main():
 
     ok_dest = sum(1 for e in manifest["files"].values() if e.get("dest", {}).get("ok"))
     ok_second = sum(1 for e in manifest["files"].values() if e.get("second", {}).get("ok")) if second else None
+    if not manifest.get("not_here"):
+        manifest.pop("not_here", None)
+    if not problems:
+        # D7 (the safe half): before the verdict is written, the drive is told to put everything it was handed
+        # onto the disk itself, once, and waited for. A drive that refuses the full flush gets the ordinary one;
+        # it is never an error. One line first, since on a slow drive this can take a while.
+        say(OUR_WORDS["flushing"].format(drive=this_computer.drive_words(dest) or f"this {this_computer.COMPUTER}"))
+        this_computer.flush_drive(mpath)
+        if second:
+            this_computer.flush_drive(second / "_studio" / "manifest.json")
     elapsed = time.time() - t0
     manifest["finished"] = datetime.now().isoformat(timespec="seconds")
     manifest["problems"] = problems
@@ -589,14 +838,49 @@ def main():
         manifest.pop("sample")                 # run again without --sample, it copied the rest: a whole backup now
     manifest["taken"] = (f"{taken[0]} to {taken[-1]}" if len(taken) >= 2 else taken[0]) if taken else None
     manifest["work_seconds"] = manifest.get("work_seconds", 0) + elapsed  # across resumed runs
-    mpath.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    save_or_stop()
+    try:
+        # T19: once more, so that at the end of a run the version before (manifest.prev.json) is this very list,
+        # verdict and all, and not the list as it stood one save earlier. Whoever has to fall back on it then
+        # reads what the backup really ended with. Best effort: the list itself is already saved.
+        record_file.write_whole(mpath, manifest, prev=True)
+    except OSError:
+        pass
 
     a_folder = manifest.get("source_kind") == "folder"
+    unlisted, not_here = manifest.get("unlisted") or [], manifest.get("not_here") or []
+    recopied = (manifest.get("recopied") or [])[recopied_before:]
+    # D6, D13, D16: what this run could not read, or had to copy again, said truthfully at the top. Only in those
+    # cases; a card that lists fully and a copy that was never damaged get the report they always got.
+    notes = [OUR_WORDS["unlisted_folder" if a_folder else "unlisted_card"].format(folder="the top folder" if u in (".", "?") else u)
+             for u in unlisted]
+    if not_here:
+        n = len(not_here)
+        notes.append(OUR_WORDS["not_here"].format(n=n, s="" if n == 1 else "s", is_="is" if n == 1 else "are",
+                                                  they="it" if n == 1 else "they", them="it" if n == 1 else "them",
+                                                  names=", ".join(not_here[:5]) + (" ..." if n > 5 else "")))
+    if recopied:
+        n = len(recopied)
+        notes.append(OUR_WORDS["recopied"].format(n=n, ies="y" if n == 1 else "ies", was="was" if n == 1 else "were",
+                                                  them="it" if n == 1 else "them", s="" if n == 1 else "s",
+                                                  names=", ".join(r["file"] for r in recopied[:5]) + (" ..." if n > 5 else "")))
     lines = [f"# Report · {folder}", ""]
     if problems:
-        lines += ["## Needs you first", ""] + [f"- {p}" for p in problems] + [""]
+        lines += ["## Needs you first", ""] + [f"- {p}" for p in problems + notes] + [""]
         lines += [f"**Not finished.** {ok_dest} of {len(files)} files are copied and checked on the session drive. " + ("Nothing in the folder you backed up has been changed" if a_folder else "Nothing on the memory card has been changed") + "; run it again when the problem is fixed and it picks up where it left off.", ""]
+    elif unlisted or not_here:
+        # never "All N files", never "safe to format": part of the card (or the folder) was not read at all
+        head = (OUR_WORDS["unlisted_head_folder" if a_folder else "unlisted_head_card"] if unlisted
+                else OUR_WORDS["not_here_head"])
+        lines += ["## Needs you first", ""] + [f"- {x}" for x in notes] + [""]
+        read_bytes = sum(e.get("size") or 0 for e in manifest["files"].values())   # a file left in iCloud is not counted
+        lines += [f"**{head}.** The {ok_dest} file{'' if ok_dest == 1 else 's'} that could be read ({human(read_bytes)}) "
+                  f"{'is' if ok_dest == 1 else 'are'} copied, and every one was "
+                  f"checked against {'the original' if a_folder else 'the card'}, byte for byte."
+                  + (" They are on your drive and in your second copy." if second else ""), ""]
     else:
+        if notes:
+            lines += [f"- {x}" for x in notes] + [""]
         lines += [f"**All {len(files)} files ({human(total_bytes)}) have been safely backed up and verified.** Every one was checked against {'the original' if a_folder else 'the card'}, byte for byte."
                   + (" They are on your drive and in your second copy." if second else ""), ""]
     mac = "Mac " if this_computer.MAC else ""   # "hidden Mac system file" on a Mac, word for word as before; "hidden system file" on a PC
@@ -617,7 +901,7 @@ def main():
         lines += ["", "## The folder you backed up", "", "Nothing in it was changed." + ("" if not problems else " Keep it as it is."),
                   "", f"_{len(files)} files · {human(total_bytes)} · {elapsed:.0f} seconds · the folder you backed up is exactly as it was._"]
     else:
-        lines += ["", "## The card", "", "Nothing on it was changed. " + ("It is safe to format when you're ready." if not problems else "Keep it."),
+        lines += ["", "## The card", "", "Nothing on it was changed. " + ("It is safe to format when you're ready." if not (problems or unlisted) else "Keep it."),
                   "", f"_{len(files)} files · {human(total_bytes)} · {elapsed:.0f} seconds · your memory card is exactly as it was._"]
     report = "\n".join(lines) + "\n"
     (studio / "morning-report.md").write_text(report, encoding="utf-8")

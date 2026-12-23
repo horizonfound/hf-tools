@@ -20,7 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import exif_read  # noqa: E402
 import clips  # noqa: E402  (which files are video, and how to say a count)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import record_file  # noqa: E402  (a record is saved whole or not at all, and "can't read it" is never "nothing there")
 this_computer.utf8_output()
+
+# ours, a draft (v26 drive safety, T19): said in place of a Python error when the backup's list of files is there
+# and can't be read, with no version before to use instead
+CANT_READ = ("This backup's own list of files can't be read right now, so I can't work out when its photos were "
+             "taken. Nothing was changed. Tell the Assistant.")
 
 MEDIA = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".jpg", ".jpeg", ".heic", ".heif", ".png",
          ".tif", ".tiff", ".mov", ".mp4", ".m4v"}
@@ -41,7 +47,10 @@ def file_time(path):
 def build(session_dir):
     session_dir = Path(session_dir)
     studio = session_dir / "_studio"
-    manifest = json.loads((studio / "manifest.json").read_text(encoding="utf-8")) if (studio / "manifest.json").exists() else {"files": {}}
+    # T19: read whole or not at all. No list yet: an empty one, as before. Damaged: the version saved just before
+    # it. There and unreadable with nothing to fall back on: record_file.Unreadable (an OSError) is passed on, and
+    # the command below says CANT_READ and exits 2; nothing is written over a list nobody could read.
+    manifest, _ = record_file.read(studio / "manifest.json", missing={"files": {}})
     hashes = {k: v.get("sha256") for k, v in manifest.get("files", {}).items()}
     t0 = time.time()
     records, unreadable = [], []
@@ -91,7 +100,7 @@ def build(session_dir):
         "no_date": unreadable,
         "photos": records,
     }
-    (studio / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+    record_file.write_whole(studio / "index.json", index)    # T19: whole or not at all; the same bytes as before
     return index
 
 
@@ -105,7 +114,11 @@ def nice(iso):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: index.py <session folder>")
-    ix = build(sys.argv[1])
+    try:
+        ix = build(sys.argv[1])
+    except record_file.Unreadable:
+        print("STOP: " + CANT_READ, flush=True)
+        sys.exit(2)
     print(f"{clips.words(ix['count'] - ix['clips'], ix['clips'])} indexed in {ix['seconds']} s")
     print(f"Taken: {nice(ix['first'])} to {nice(ix['last'])}")
     for day, n in ix["days"].items():
