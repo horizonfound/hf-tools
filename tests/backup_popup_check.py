@@ -743,6 +743,7 @@ def open_box(c):
 def check_browser(c, w, shot=None):
     w.job()
     (w.home / "studio.json").unlink()
+    (w.home / "studio.prev.json").unlink(missing_ok=True)   # v26 drive safety: a first-timer has neither; the Studio File gone beside its version before is a cut-off save, read from that version
     c.open(w.url("/home"))
     c.wait_for("!!document.getElementById('s1') && !!document.getElementById('bk')", 20)
     idle = c.js(CARD)
@@ -981,6 +982,7 @@ def check_browser(c, w, shot=None):
     # no external drive: the two choices, in plain words
     w.drives(gpapa=False, lacie=False)
     (w.home / "studio.json").unlink()
+    (w.home / "studio.prev.json").unlink(missing_ok=True)   # v26 drive safety: as above
     c.reload()
     c.wait_for("!!document.getElementById('s1') && !!document.getElementById('bk')", 20)
     open_box(c)

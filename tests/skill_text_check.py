@@ -2115,7 +2115,7 @@ def check_vault_points():
     case("the core's table has a row for the new things they say (keep a copy, plug it in, getting it from iCloud)",
          '| "keep a copy of that one", "why does it say plug it in?"' in core and '"Your library" ("When the full file is copied", "Plug it in", "Changed or gone", "In iCloud") |' in core)
     case("the computer's differences are in this_computer.py (the drive's own number, a cloud placeholder, the fetch), not in the vault's scripts",
-         "def drive_of(path):" in tc and "def drive_there(drive):" in tc and "def cloud_only(path):" in tc and "def cloud_fetch(path):" in tc
+         "def drive_of(path):" in tc and "def drive_there(drive, strict=False):" in tc and "def cloud_only(path):" in tc and "def cloud_fetch(path):" in tc  # v26 drive safety: drive_there gained strict=False
          and "brctl" not in pts and "diskutil" not in pts and "st_flags" not in pts)
 
 
