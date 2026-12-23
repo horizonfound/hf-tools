@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+"""Drive safety, the points lane (v26): post kits that POINT at their photos (kit_points.py, new_kit_box.py).
+
+    python3 tests/drive_safety_points_check.py [--work <a folder under /private/tmp to keep>] [--only T43,T44,N24,N23]
+
+One group per entry of docs/drive-safety-fix-plan-2026-12-23.md, "Lane: points". Each group holds the fault (a
+check that FAILS on the code before the fix) and the ordinary day (what "Stays the same" promises still happens).
+
+  T43  a pointing kit whose record is missing, or unreadable with its earlier copy: the earlier copy carries on when
+       the record is not there; `kit_points.py repair` rebuilds from the numbered list, by proof only
+  T44  the kit's drive drops out for an instant as an Add starts: nothing is saved over the record, no number is
+       given twice
+  N24  a record put back from its earlier copy says, once, which video of the last save is not in it
+  N23  the look before a full-size file is used reads its first megabyte; a look reads nothing more than before
+
+Everything is pretend and its own: a scratch STUDIO_HOME and Assistant folder under /private/tmp, pretend drives
+(STUDIO_DRIVES_FOR_TESTS), tiny pictures written here, no window, no page server, no Chrome; never the real
+~/.studio, never /Volumes. `DRIVE_SAFETY_SCRIPTS_FOR_TESTS` may name another copy of the plugin's scripts folder
+(how each check is seen to fail: a copy with the scripts as they were before).
+
+Every line says PASS, FAIL or SKIP; exit 1 only when something FAILED. Python 3.9, standard library only.
+"""
+import argparse
+import base64
+import html
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SCRIPTS = Path(os.environ.get("DRIVE_SAFETY_SCRIPTS_FOR_TESTS") or ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts")
+
+FAILED = []
+COUNT = [0]
+
+# a real, tiny JPEG (48 x 64); every pretend photo is this picture with its own few bytes after the end
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBD"
+    "AQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCABAADADASIAAhEBAxEB/8QAHwAAAQUB"
+    "AQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJico"
+    "KSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ"
+    "2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMi"
+    "MoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOk"
+    "paanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCrRRRXkHuBRRRQAUUUUAFFFFABRRRQAUUUUAFF"
+    "FFABRRRQAUUUUAFFFFABRRRQAUUUUAf/2Q==")
+
+
+def case(name, ok, detail=None):
+    COUNT[0] += 1
+    if ok:
+        print("PASS  " + name, flush=True)
+    else:
+        FAILED.append(name)
+        print("FAIL  " + name + ("   " + repr(detail)[:700] if detail is not None else ""), flush=True)
+
+
+def group(name):
+    print("\n== " + name, flush=True)
+
+
+def raw(p):
+    try:
+        return Path(p).read_bytes()
+    except OSError:
+        return None
+
+
+def tree(folder):
+    """{relative path: (size, bytes' hash-free stand-in: the bytes themselves for small files)} of a folder."""
+    out = {}
+    for d, _ds, fs in os.walk(folder):
+        for f in fs:
+            p = Path(d) / f
+            out[str(p.relative_to(folder))] = p.read_bytes()
+    return out
+
+
+def jpg(path, tag):
+    """A pretend finished photo: the tiny JPEG with its own 24 bytes after the end (so two tags give two files of
+    the SAME size and another first megabyte)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(JPEG + b"\n" + str(tag).encode("utf-8").ljust(24, b".")[:24])
+    return path
+
+
+def clip(path, tag, old=True):
+    """A pretend video (not a real film: only its name, size and first bytes matter here). `old`: its time is two
+    hours back, so the kit keeps its facts (a file changed in the last moments counts as still coming in)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\0\0\0\x18ftypmp42" + (str(tag).encode("utf-8") * 400)[:3000])
+    if old:
+        t = time.time() - 7200
+        os.utime(path, (t, t))
+    return path
+
+
+class World:
+    """A scratch Assistant folder and Studio File, and a file of pretend drives (none, unless a check plugs one in)."""
+
+    def __init__(self, work):
+        self.work = Path(work)
+        self.studio = self.work / "studio"
+        self.asst = self.work / "asst"
+        self.content = self.asst / "Your Content"
+        self.drives_file = self.work / "drives.json"
+        self.cloud_file = self.work / "cloud.json"
+        self.studio.mkdir(parents=True)
+        self.content.mkdir(parents=True)
+        (self.asst / ".studio").mkdir()
+        (self.work / "home").mkdir()
+        (self.studio / "studio.json").write_text(json.dumps({"posts": {"home": str(self.asst)}}), encoding="utf-8")
+        self.cloud_file.write_text(json.dumps({"cloud": [], "offline": False}), encoding="utf-8")
+        self.drives([])
+        os.environ.update(STUDIO_HOME=str(self.studio), STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_IDEAS_POPUP_FOR_TESTS="off",
+                          STUDIO_DRIVES_FOR_TESTS=str(self.drives_file), HOME=str(self.work / "home"),
+                          STUDIO_KIT_POINTS_NO_JOB_FOR_TESTS="1", STUDIO_CLOUD_FOR_TESTS=str(self.cloud_file),
+                          STUDIO_CARD_FOR_TESTS="none", FACES_PRETEND="1", PHOTO_WORDS_PRETEND="1")
+        self.env = dict(os.environ)
+
+    def drives(self, rows):
+        self.drives_file.write_text(json.dumps(rows), encoding="utf-8")
+        self.fresh()
+
+    def fresh(self):
+        """What this process remembers of a kit is forgotten (a check changed a file behind its back)."""
+        m = sys.modules.get("kit_points")
+        if m is not None:
+            m.forget_drives()
+            for name in ("_CACHE", "_STATUS", "_SAME", "_HEAD_AT", "_FELL_SEEN"):
+                getattr(m, name, {}).clear()
+
+    def cmd(self, script, *args):
+        r = subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True, env=self.env, timeout=300)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    def kit(self, name, photos=3, more=1, src=None):
+        """A pointing post kit made the box's own way (so the box's log knows it): `photos` pictures in one go, then
+        `more` added after, so the record's earlier copy is one save behind. (the kit, the folder of originals, the
+        list of pictures added after)."""
+        src = Path(src) if src else self.work / "pics" / name
+        for i in range(photos):
+            jpg(src / f"IMG_{i + 1:04d}.jpg", f"{name}-{i}")
+        code, out = self.cmd("new_kit_box.py", "new", name, src)
+        if code != 0:
+            raise RuntimeError(f"new_kit_box.py new: {out[-400:]}")
+        kit = next(d for d in sorted(self.content.iterdir()) if d.name.startswith(name + "_"))
+        added = []
+        for i in range(more):
+            added.append(jpg(self.work / "pics" / (name + " more") / f"IMG_{100 + i:04d}.jpg", f"{name}-m{i}"))
+        if added:
+            code, out = self.cmd("new_kit_box.py", "add", kit.name, *added)
+            if code != 0:
+                raise RuntimeError(f"new_kit_box.py add: {out[-400:]}")
+        self.fresh()
+        return kit, src, added
+
+
+def rec(kit, name="kit-points.json"):
+    return json.loads((Path(kit) / ".kit" / name).read_text(encoding="utf-8"))
+
+
+FACTS = ("what", "n", "name", "place", "drive", "size", "mtime", "head", "w", "h", "way", "role", "vname", "vkey")
+
+
+def facts(d):
+    """What a record says of each item, without the fields a rebuild may date anew."""
+    return {i: {a: p.get(a) for a in FACTS} for i, p in d["points"].items()}
+
+
+def numbers(kit):
+    return sorted((p["n"], p["name"]) for p in rec(kit)["points"].values() if p["what"] == "photo")
+
+
+def kept_aside(kit):
+    return sorted(n for n in os.listdir(Path(kit) / ".kit") if n.startswith("kit-points.damaged-"))
+
+
+def trouble(KP, fn):
+    """The plain words a stop gave, "" when nothing stopped."""
+    try:
+        fn()
+        return ""
+    except KP.Trouble as t:
+        return str(t)
+
+
+# ---------------------------------------------------------------- T43
+
+def check_t43(w, KP, NB):
+    group("T43: a record that is missing, or unreadable with its earlier copy")
+    W = KP.WORDS
+    case("kit_points reads the box's log and the kit's mark under the names new_kit_box writes them",
+         getattr(KP, "BOX_LOG", None) == (NB.LOG_NAME, NB.LOG_PREV) and getattr(KP, "BOX_RUN_MARK", None) == NB.RUN_MARK)
+
+    # -- the ordinary day: a kit whose record reads
+    kit, src, added = w.kit("Fine")
+    hid = kit / ".kit"
+    f, prev = hid / "kit-points.json", hid / "kit-points.prev.json"
+    before, before_t, listing = raw(f), f.stat().st_mtime_ns, sorted(os.listdir(hid))
+    case("ordinary day: a kit made by the box reads (4 photos, numbered 1 to 4; its earlier copy is one save behind)",
+         [n for n, _ in numbers(kit)] == [1, 2, 3, 4] and len(rec(kit, "kit-points.prev.json")["points"]) == 3 and KP.why_unreadable(kit) is None)
+    code, out = w.cmd("kit_points.py", "repair", kit)
+    case("ordinary day: `repair` on a record that reads says so and writes NOTHING (the record is the very file it was)",
+         code == 0 and out == W.get("repair_fine") and raw(f) == before and f.stat().st_mtime_ns == before_t and sorted(os.listdir(hid)) == listing, (code, out))
+
+    # -- the record is not there; its earlier copy reads (and lacks the photo added last)
+    was = rec(kit)
+    f.unlink()                                  # the test's own pretend record
+    w.fresh()
+    case("the record gone, a good earlier copy beside it: a reader gets the earlier copy's photos (never 'no photos')",
+         len(KP.load(kit)) == 3, len(KP.load(kit)))
+    case("... and the kit says which photo that copy lacks, with the way to put it back (not 'tell the Assistant')",
+         "lost track of 1 photo." in str(KP.why_unreadable(kit)), KP.why_unreadable(kit))
+    said = trouble(KP, lambda: KP.point(kit, [str(added[0])]))
+    w.fresh()
+    case("... the photo picked again goes back under ITS number, and the record is written again from the earlier copy",
+         said == "" and f.exists() and facts(rec(kit)) == facts(was), (said, numbers(kit) if f.exists() else None))
+
+    # -- the record gone, the earlier copy whole (a kit made in one go)
+    kit2, src2, _ = w.kit("One go", more=0)
+    f2 = kit2 / ".kit" / "kit-points.json"
+    was2 = raw(f2)
+    f2.unlink()
+    w.fresh()
+    s = KP.status(kit2)
+    case("the record gone, its earlier copy whole: the kit stands as it did (ok, 3 photos), nothing is 'not where it should be'",
+         s["state"] == "ok" and s["photos"] == 3 and KP.check(kit2)["ok"], s)
+    code, out = w.cmd("kit_points.py", "repair", kit2)
+    case("... and `repair` puts the record back from the earlier copy, byte for byte", code == 0 and raw(f2) == was2 and out == W.get("repair_prev"), (code, out))
+
+    # -- both cut short: rebuilt from the numbered list
+    kit3, src3, added3 = w.kit("Both")
+    hid3 = kit3 / ".kit"
+    f3, p3 = hid3 / "kit-points.json", hid3 / "kit-points.prev.json"
+    was3, theirs = rec(kit3), (tree(src3), tree(added3[0].parent))
+    bad_a, bad_b = raw(f3)[:150], raw(p3)[:140]
+    f3.write_bytes(bad_a)
+    p3.write_bytes(bad_b)
+    sheet3 = raw(hid3 / "sheet.json")
+    w.fresh()
+    case("both cut short: every writer stops and the page says to tell the Assistant (as before)",
+         KP.why_unreadable(kit3) == W["record_damaged"] and trouble(KP, lambda: KP.point(kit3, [str(added3[0])])) == W["record_damaged"])
+    code, out = w.cmd("kit_points.py", "repair", kit3)
+    w.fresh()
+    now3 = rec(kit3) if code == 0 else {"points": {}, "next": 0}
+    case("`repair`: the record is REBUILT from the numbered list: every photo under its own number, each where it is",
+         code == 0 and facts(now3) == facts(was3) and now3["next"] == was3["next"], (code, out))
+    case("... the list itself is the very file it was, and the kit works again (status ok, the gate open)",
+         raw(hid3 / "sheet.json") == sheet3 and KP.why_unreadable(kit3) is None and KP.check(kit3)["ok"])
+    aside = [raw(hid3 / n) for n in kept_aside(kit3)]
+    case("... the two files that could not be read are KEPT under dated names, never deleted", sorted(aside) == sorted([bad_a, bad_b]), kept_aside(kit3))
+    case("... the earlier copy reads again too", (lambda d: facts(d) == facts(was3))(rec(kit3, "kit-points.prev.json")) if code == 0 else False)
+    case("... their photos were only read: not a byte of theirs changed, nothing written beside them", (tree(src3), tree(added3[0].parent)) == theirs)
+    code2, out2 = w.cmd("kit_points.py", "repair", kit3)
+    rebuilt = raw(f3)
+    case("`repair` again: nothing to do, nothing written", code2 == 0 and out2 == W.get("repair_fine") and raw(f3) == rebuilt, (code2, out2))
+
+    # -- the damaged files can't be kept aside: nothing is written over them
+    f3.write_bytes(bad_a[:90])
+    p3.write_bytes(bad_b[:80])
+    w.fresh()
+    real_aside = KP._aside
+    KP._aside = lambda hid, raw: None
+    try:
+        said = trouble(KP, lambda: KP.repair(kit3)) if hasattr(KP, "repair") else ""
+    finally:
+        KP._aside = real_aside
+    case("`repair` when the damaged files can't be kept aside: it stops, and both are the very bytes they were",
+         said != "" and raw(f3) == bad_a[:90] and raw(p3) == bad_b[:80], said)
+
+    # -- both gone, one photo moved since and ANOTHER file of its name and size where it was: never guessed
+    kit4, src4, added4 = w.kit("Moved")
+    hid4 = kit4 / ".kit"
+    was4 = rec(kit4)
+    two = next(p for p in was4["points"].values() if p.get("n") == 2)
+    moved = w.work / "pics" / "elsewhere" / two["name"]
+    moved.parent.mkdir(parents=True)
+    os.rename(two["place"], moved)
+    jpg(two["place"], "an impostor")            # the same name, the same size, another photo
+    (hid4 / "kit-points.json").unlink()
+    (hid4 / "kit-points.prev.json").unlink()
+    w.fresh()
+    code, out = w.cmd("kit_points.py", "repair", kit4)
+    w.fresh()
+    got = numbers(kit4) if (hid4 / "kit-points.json").exists() else None
+    case("both gone, one photo moved since and another file of its name and size in its place: that file is NOT taken; "
+         "the other three are back under their numbers, and photo 2 is named",
+         code == 1 and got is not None and [n for n, _ in got] == [1, 3, 4] and "photo 2" in out and two["name"] in out, (code, out, got))
+    case("... the kit says which photo is missing, with the page's own way to put it back", "lost track of 1 photo." in str(KP.why_unreadable(kit4)))
+    code, out = w.cmd("new_kit_box.py", "add", kit4.name, moved)
+    w.fresh()
+    back = {p["n"]: p for p in rec(kit4)["points"].values() if p["what"] == "photo"} if (hid4 / "kit-points.json").exists() else {}
+    case("... picked again from where it is now, it is back under number 2 and the kit is well",
+         code == 0 and sorted(back) == [1, 2, 3, 4] and back.get(2, {}).get("place") == str(moved) and KP.why_unreadable(kit4) is None, (code, out))
+
+    # -- the record gone AND the list gone: writers stop as before, and repair says why it can't
+    kit5, src5, added5 = w.kit("No list")
+    hid5 = kit5 / ".kit"
+    (hid5 / "kit-points.json").rename(hid5 / "r.aside")
+    (hid5 / "sheet.json").rename(hid5 / "s.aside")
+    w.fresh()
+    def theirs5():      # the record's own files (the kit's other jobs, its photo words, write their own notes meanwhile)
+        return {k: v for k, v in tree(hid5).items() if (k.startswith(("kit-points", "sheet")) or k.endswith(".aside")) and "lock" not in k and "warm" not in k}
+    held = theirs5()
+    said = trouble(KP, lambda: KP.point(kit5, [str(jpg(w.work / "pics" / "x" / "new.jpg", "new"))]))
+    code, out = w.cmd("kit_points.py", "repair", kit5)
+    case("the record gone and the list gone too: writers still stop (numbers never start again), and `repair` says it can't, "
+         "changing nothing", said == W["record_missing"] and code == 1 and W.get("repair_no_list", "?") in out and theirs5() == held, (said, code, out))
+
+    # -- a record that can't be read RIGHT NOW is never "damaged"
+    if os.name == "posix" and os.geteuid() != 0:
+        kit6, _s, _a = w.kit("Busy", more=0)
+        f6 = kit6 / ".kit" / "kit-points.json"
+        os.chmod(f6, 0)
+        w.fresh()
+        try:
+            code, out = w.cmd("kit_points.py", "repair", kit6)
+        finally:
+            os.chmod(f6, 0o644)
+        case("a record that is there and can't be read at this moment: `repair` stops, sets nothing aside, writes nothing",
+             code == 1 and W["record"] in out and not kept_aside(kit6), (code, out))
+    else:
+        print("SKIP  a record that can't be read at this moment (no way to make one unreadable here)")
+
+    # -- a video: put back only when the kit's own kept facts hold its key
+    kit7, src7, _ = w.kit("Film", photos=2, more=0)
+    hid7 = kit7 / ".kit"
+    v_old, v_new = clip(w.work / "pics" / "clips" / "bts.mp4", "old", old=True), clip(w.work / "pics" / "clips" / "fresh.mp4", "new", old=False)
+    code, out = w.cmd("new_kit_box.py", "add", kit7.name, v_old, v_new)
+    was7 = rec(kit7)
+    vids7 = {p["name"]: p for p in was7["points"].values() if p["what"] == "video"}
+    kept = json.loads(raw(hid7 / "footage" / "facts.json") or b"{}")
+    if code == 0 and len(vids7) == 2 and vids7["bts.mp4"]["vkey"] in kept and vids7["fresh.mp4"]["vkey"] not in kept:
+        (hid7 / "kit-points.json").write_bytes(b"{")
+        (hid7 / "kit-points.prev.json").write_bytes(b"[")
+        code, out = w.cmd("kit_points.py", "repair", kit7)
+        w.fresh()
+        now7 = rec(kit7)
+        v7 = {p["name"]: p for p in now7["points"].values() if p["what"] == "video"}
+        case("a video the box's log names, still the same file, whose key the kit's own kept facts hold: back under the same "
+             "name and key; one with no such proof is named, to add again",
+             code == 1 and list(v7) == ["bts.mp4"] and facts(now7)[vids7["bts.mp4"]["id"] if "id" in vids7["bts.mp4"] else next(i for i, p in was7["points"].items() if p["name"] == "bts.mp4")]
+             == facts(was7)[next(i for i, p in was7["points"].items() if p["name"] == "bts.mp4")] and "fresh.mp4" in out
+             and [n for n, _ in numbers(kit7)] == [1, 2], (code, out))
+    else:
+        print("SKIP  a video put back by repair (the kit kept no facts for the pretend video here)")
+
+
+# ---------------------------------------------------------------- T44
+
+def check_t44(w, KP, NB):
+    group("T44: the kit's drive drops out for an instant as an Add starts")
+    W = KP.WORDS
+    kit, src, added = w.kit("Drop")
+    hid = kit / ".kit"
+    f, prev, sheet = hid / "kit-points.json", hid / "kit-points.prev.json", hid / "sheet.json"
+    first = rec(kit, "kit-points.prev.json")
+    case("ordinary day: a kit made in one go starts at photo 1 and keeps a second copy of its first record",
+         sorted(p["n"] for p in first["points"].values()) == [1, 2, 3])
+    new = [str(jpg(w.work / "pics" / "Drop new" / f"b{i}.jpg", f"drop-b{i}")) for i in range(2)]
+    held = (raw(f), raw(prev), raw(sheet))
+
+    if os.name == "nt":
+        # (a PC won't let a folder be renamed while the kit's lock inside it is held open, so a drive can't be played this way there)
+        print("SKIP  the kit's whole folder gone for an instant (not on a PC: a folder with an open file in it can't be moved aside)")
+    else:
+        # the kit's WHOLE folder is away for the instant the add reads the record (kp3)
+        away = w.work / "kit-away"
+        orig_places, orig_head = KP._assistant_places, KP.head_hash
+
+        def places():
+            out = orig_places()
+            os.rename(kit, away)                            # the drive drops as the add starts...
+            return out
+
+        def head(p):
+            if away.exists():
+                os.rename(away, kit)                        # ...and is back while the new files are read
+            return orig_head(p)
+        KP._assistant_places, KP.head_hash = places, head
+        try:
+            said = trouble(KP, lambda: KP.point(kit, new))
+        finally:
+            KP._assistant_places, KP.head_hash = orig_places, orig_head
+            if away.exists():
+                os.rename(away, kit)
+        w.fresh()
+        case("the kit's folder gone for the instant the add reads its record: the add STOPS in plain words",
+             said == W["record"], said)
+        case("... and nothing was saved: the record, its earlier copy and the list are the very bytes they were (no photo 1 again)",
+             (raw(f), raw(prev), raw(sheet)) == held, numbers(kit))
+
+    # only the record's files are out of sight while the writer reads them (the folder itself is there)
+    orig_fw = KP._for_write
+    names = ("kit-points.json", "kit-points.prev.json", "sheet.json")
+
+    def fw(k, heal=False):
+        for n in names:
+            os.rename(hid / n, hid / ("x-" + n))
+        try:
+            return orig_fw(k, heal)
+        finally:
+            for n in names:
+                os.rename(hid / ("x-" + n), hid / n)
+    KP._for_write = fw
+    try:
+        said = trouble(KP, lambda: KP.point(kit, new))
+    finally:
+        KP._for_write = orig_fw
+    w.fresh()
+    case("the record out of sight only while the writer reads it: read again just before the save, it is there, so NOTHING is saved over it",
+         said == W["record"] and (raw(f), raw(prev), raw(sheet)) == held, (said, numbers(kit)))
+
+    # two photos never share a number
+    st = orig_fw(kit)
+    a, b = sorted(st["points"])[:2]
+    st["points"][b]["n"] = st["points"][a]["n"]
+    said = trouble(KP, lambda: KP._save(kit, st))
+    w.fresh()
+    case("a save that would give two photos one number is refused, and the record is the very file it was", said != "" and raw(f) == held[0], said)
+
+    # the ordinary day: the drive steady
+    res = KP.point(kit, new)
+    w.fresh()
+    case("ordinary day: the same add with the drive steady takes the NEXT numbers (5 and 6), saves once, and keeps the record "
+         "before as the earlier copy", res["added"] == 2 and sorted(res["numbers"]) == [5, 6] and [n for n, _ in numbers(kit)] == [1, 2, 3, 4, 5, 6]
+         and raw(prev) == held[0], (res.get("numbers"), numbers(kit)))
+    again = raw(f)
+    res = KP.point(kit, new)
+    case("ordinary day: pointed at again, nothing is added and nothing is written", res["added"] == 0 and res["there"] == 2 and raw(f) == again)
+    kit2 = w.content / "Brand new_12-23-26"
+    (kit2 / ".kit").mkdir(parents=True)
+    import kit as K
+    K.save_rec(kit2, {"name": "Brand new", "date": "2026-12-23", "folder": kit2.name, "source": "box", "photos": [], "points": True, "made": "2026-12-23T10:00:00"})
+    res = KP.point(kit2, new)
+    case("ordinary day: a kit with no record yet still gets its first one (photos 1 and 2)", res["added"] == 2 and sorted(res["numbers"]) == [1, 2])
+
+
+# ---------------------------------------------------------------- N24
+
+def check_n24(w, KP, NB):
+    group("N24: a record put back from its earlier copy says, once, what the last save had that it lacks")
+    W = KP.WORDS
+    line = "This post kit's list was repaired from an earlier copy. 1 video you added last isn't in it: add it again."
+    kit, src, _ = w.kit("Note", photos=2, more=0)
+    hid = kit / ".kit"
+    f, note_file = hid / "kit-points.json", hid / "kit-points-fell-back.json"
+    vid = clip(w.work / "pics" / "note clips" / "bts.mp4", "note")
+    code, out = w.cmd("new_kit_box.py", "add", kit.name, vid)
+    w.fresh()
+    s = KP.status(kit)
+    code1, out1 = w.cmd("kit_points.py", "status", kit)
+    case("ordinary day: a kit whose record reads has no note: status is what it was, the chat says its two lines, no note file is made",
+         code == 0 and "note" not in s and s["state"] == "ok" and s["videos"] == 1 and len(out1.splitlines()) == 2 and not note_file.exists()
+         and getattr(KP, "fell_back_line", lambda k, by="page": "")(kit) == "", (s, out1))
+    whole = raw(f)
+    f.write_bytes(whole[:200])                          # the record cut short: the earlier copy (2 photos, no video) carries on
+    w.fresh()
+    s = KP.status(kit)
+    case("the record cut short after a video was added: the kit's page SAYS it (the strip's note), and still stands as it did otherwise",
+         s.get("note") == line and s["state"] == "ok" and s["words"] == "" and s["videos"] == 0, s)
+    case("... the line is the one written for it, and names no place", W.get("fell_back", "").format(n="1 video", isnt="isn't", it="it") == line
+         and str(w.work) not in json.dumps(s) and "/private/" not in json.dumps(s))
+    tag = html.unescape(KP.banner_tag(kit))
+    case("... the strip every page of the kit shows carries it, and its script draws it", "1 video you added last" in tag and "s.note" in tag)
+    note = json.loads(raw(note_file) or b"{}")
+    case("... what is missing is written down once, by name, in the kit's own hidden folder (never a path)",
+         [v.get("name") for v in note.get("videos", [])] == ["bts.mp4"] and str(w.work) not in json.dumps(note), note)
+    w.fresh()
+    case("... a page keeps saying it for a while (a second look still has it)", KP.status(kit).get("note") == line)
+    c1, o1 = w.cmd("kit_points.py", "status", kit)
+    c2, o2 = w.cmd("kit_points.py", "status", kit)
+    c3, o3 = w.cmd("kit_points.py", "check", kit)
+    case("... the chat says it ONCE: the first command that sees it, not the next ones", o1.count(line) == 1 and line not in o2 and line not in o3, (o1, o2, o3))
+    # a later writer puts the record back from the earlier copy; the note is still said
+    extra = jpg(w.work / "pics" / "note extra" / "late.jpg", "late")
+    said = trouble(KP, lambda: KP.point(kit, [str(extra)]))
+    w.fresh()
+    case("a later writer saves the record again from the earlier copy: the page still says what that copy lacked",
+         said == "" and json.loads(raw(f)).get("points") is not None and KP.status(kit).get("note") == line, said)
+    # the window passes
+    note = json.loads(raw(note_file) or b"{}")
+    if isinstance(note.get("page_first"), (int, float)):
+        note["page_first"] = time.time() - getattr(KP, "FELL_SHOWN", 600.0) - 5
+        note_file.write_text(json.dumps(note), encoding="utf-8")
+    w.fresh()
+    case("... and only for a while: after that the page says it no more", bool(note) and "note" not in KP.status(kit))
+    note["page_first"] = time.time()
+    note_file.write_text(json.dumps(note), encoding="utf-8")
+    w.fresh()
+    code, out = w.cmd("new_kit_box.py", "add", kit.name, vid)
+    w.fresh()
+    s = KP.status(kit)
+    case("the video added again: it is in the kit under the same name, and the line stops by itself",
+         code == 0 and s["videos"] == 1 and "note" not in s and json.loads(raw(note_file) or b"{}").get("done") is True, (code, out, s))
+
+    # nothing missing: nothing said
+    kit2, _s, _a = w.kit("Quiet", photos=2, more=0)
+    f2 = kit2 / ".kit" / "kit-points.json"
+    f2.write_bytes(raw(f2)[:120])
+    w.fresh()
+    s = KP.status(kit2)
+    case("ordinary fall-back with nothing missing (the earlier copy holds everything): nothing is said and no note is made",
+         "note" not in s and s["state"] == "ok" and s["photos"] == 2 and not (kit2 / ".kit" / "kit-points-fell-back.json").exists(), s)
+
+
+# ---------------------------------------------------------------- N23
+
+def swap(p, tag):
+    """Other bytes of the SAME size under the same name, with the very same time (a tool that saves in place and
+    keeps the time)."""
+    st = os.stat(p)
+    was = Path(p).read_bytes()
+    jpg(p, tag) if str(p).lower().endswith(".jpg") else Path(p).write_bytes(was[:16] + bytes(len(was) - 16))
+    assert os.stat(p).st_size == st.st_size
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    return was, st
+
+
+def check_n23(w, KP, NB):
+    group("N23: the look before a full-size file is used reads its first megabyte")
+    kit, src, _ = w.kit("Head", photos=2, more=0)
+    vid = clip(w.work / "pics" / "head clips" / "walk.mp4", "walk")
+    w.cmd("new_kit_box.py", "add", kit.name, vid)
+    w.fresh()
+    pts = KP.load(kit)
+    one = next(p for p in pts.values() if p.get("n") == 1)
+    reads = []
+    orig = KP.head_hash
+
+    def counted(p):
+        reads.append(str(p))
+        return orig(p)
+    KP.head_hash = counted
+    try:
+        s = KP.status(kit)
+        case("ordinary day: a page that only LOOKS reads no first megabyte (as before)", s["state"] == "ok" and reads == [], reads)
+        c = KP.check(kit)
+        n1 = len(reads)
+        c2 = KP.check(kit)
+        case("ordinary day: the gate is open on files that are what they were, at the price of ONE first megabyte a file a make",
+             c["ok"] and c2["ok"] and n1 == 3 and len(reads) == 3, (c, reads))
+        got = KP.file_of(kit, n=1)
+        case("ordinary day: the file handed over for photo 1 is the file itself", got["state"] == "here" and str(got["path"]) == one["place"])
+
+        # a tool saved photo 1 in place: other bytes, the same size, the same time
+        was, st1 = swap(one["place"], "saved in place")
+        w.fresh()
+        del reads[:]
+        s = KP.status(kit)
+        case("the photo's bytes swapped under the same size and time: a look can't know (it reads nothing), as before", s["state"] == "ok" and reads == [])
+        c = KP.check(kit)
+        case("... but THE GATE reads the first megabyte and holds it: 'changed', as any photo saved again is, with Use the new versions",
+             c["ok"] is False and c["state"] == "changed" and c["accept"] is True and [x.get("n") for x in c["stuck"]] == [1], c)
+        got = KP.file_of(kit, n=1)
+        case("... and the file is not handed over to be used", got["state"] == "changed" and got["path"] is None, got)
+        case("... a make that does not use that photo is not held up", KP.check(kit, numbers=[2], vnames=[])["ok"])
+        del reads[:]
+        s = KP.status(kit)
+        case("... the page's own strip says it from then on, with its button, still without a read",
+             s["state"] == "changed" and s["accept"] is True and reads == [], (s, reads))
+        res = KP.accept_changed(kit)
+        w.fresh()
+        now = next(p for p in KP.load(kit).values() if p.get("n") == 1)
+        case("... Use the new versions takes it: same number, its first megabyte as it is now, and the gate is open again",
+             res["n"] == 1 and now["id"] == one["id"] and now["head"] != one["head"] and KP.check(kit)["ok"], res)
+
+        # the page server started over between the refusal and the press: it remembers nothing, and the press still takes it
+        swap(one["place"], "in place again")
+        w.fresh()
+        getattr(KP, "_HEAD_OFF", {}).clear()
+        res = KP.accept_changed(kit)
+        w.fresh()
+        case("... Use the new versions never does nothing: a page server that has started over since takes the photo too",
+             res["n"] == 1 and KP.check(kit)["ok"], res)
+
+        # the video
+        vpt = next(p for p in KP.load(kit).values() if p["what"] == "video")
+        swap(vpt["place"], "x")
+        w.fresh()
+        c = KP.check(kit, numbers=[], vnames=[vpt["vname"]])
+        case("a video whose bytes were swapped the same way is held too", c["ok"] is False and c["state"] == "changed", c)
+        case("... and the photos alone still pass", KP.check(kit, vnames=[])["ok"])
+    finally:
+        KP.head_hash = orig
+
+    # the chat: each command a process of its own
+    two = next(p for p in KP.load(kit).values() if p.get("n") == 2)
+    was2, st2 = swap(two["place"], "the chat's swap")
+    c0, o0 = w.cmd("kit_points.py", "check", kit)
+    case("the chat's `check` (the gate) holds a photo swapped under its size and time", c0 == 1 and "saved again" in o0, (c0, o0))
+    c1, o1 = w.cmd("kit_points.py", "accept", kit)
+    c2, o2 = w.cmd("kit_points.py", "check", kit)
+    w.fresh()
+    case("... and the chat's `accept` takes what the gate held (the photo and the video), so the gate opens",
+         c1 == 0 and "Using the new versions of 1 photo and 1 video." in o1 and c2 == 0, (o1, c2, o2))
+    # put back: the gate opens by itself
+    Path(two["place"]).write_bytes(was2)
+    os.utime(two["place"], ns=(st2.st_atime_ns, st2.st_mtime_ns))
+    w.fresh()
+    c = KP.check(kit, numbers=[2], vnames=[])
+    Path(two["place"]).write_bytes(JPEG + b"\n" + b"the chat's swap".ljust(24, b"."))
+    os.utime(two["place"], ns=(st2.st_atime_ns, st2.st_mtime_ns))
+    w.fresh()
+    case("the gate goes by the bytes each time it is asked: the earlier bytes put back under the same time are held, the recorded ones pass",
+         c["ok"] is False and KP.check(kit, numbers=[2], vnames=[])["ok"], c)
+
+    # another drive of the same name, with no number of its own, other pictures at the same places (kp6 b)
+    A, B = w.work / "mntA" / "T7", w.work / "mntB" / "T7"
+    for i in range(2):
+        jpg(A / "Smith" / f"IMG_{i + 1:04d}.jpg", f"drive-a-{i}")
+    w.drives([{"path": str(A), "name": "T7", "id": None, "total": 10 ** 12, "free": 10 ** 11}])
+    code, out = w.cmd("new_kit_box.py", "new", "Twin drive", A / "Smith")
+    kit2 = next(d for d in sorted(w.content.iterdir()) if d.name.startswith("Twin drive_"))
+    for q in sorted((A / "Smith").iterdir()):
+        d = jpg(B / "Smith" / q.name, "drive-b-" + q.name[-6:])
+        os.utime(d, ns=(q.stat().st_atime_ns, q.stat().st_mtime_ns))
+    w.drives([{"path": str(B), "name": "T7", "id": None, "total": 10 ** 12, "free": 10 ** 11}])
+    c = KP.check(kit2)
+    case("another drive of the same name with other pictures of the same names, sizes and times: the gate holds both, never 'every one can be used'",
+         code == 0 and c["ok"] is False and c["state"] == "changed" and len(c["stuck"]) == 2, (code, c))
+    w.drives([{"path": str(A), "name": "T7", "id": None, "total": 10 ** 12, "free": 10 ** 11}])
+    case("... the right drive back in: the gate opens", KP.check(kit2)["ok"])
+    w.drives([])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--work")
+    ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix="hf-dsp-", dir="/private/tmp" if Path("/private/tmp").is_dir() else None))
+    work = work.resolve()
+    if Path("/private/tmp").is_dir() and Path("/private/tmp") not in work.parents:
+        print("STOP: the work folder must be under /private/tmp.")
+        return 2
+    if work.exists() and any(work.iterdir()):
+        print("STOP: the work folder must be empty.")
+        return 2
+    work.mkdir(parents=True, exist_ok=True)
+    w = World(work)
+    sys.path.insert(0, str(SCRIPTS))
+    import kit_points as KP
+    import new_kit_box as NB
+    only = {x.strip().upper() for x in a.only.split(",") if x.strip()}
+    for name, fn in (("T43", check_t43), ("T44", check_t44), ("N24", check_n24), ("N23", check_n23)):
+        if only and name not in only:
+            continue
+        try:
+            fn(w, KP, NB)
+        except Exception as e:  # noqa: BLE001  (a group that can't even run is a failure, said as one)
+            import traceback
+            case(f"{name}: the group ran to its end", False, traceback.format_exc()[-600:] or repr(e))
+    if not a.work:
+        shutil.rmtree(work, ignore_errors=True)         # the test's own scratch folder
+    print(f"\n{COUNT[0] - len(FAILED)} of {COUNT[0]} passed." + (f" FAILED: {len(FAILED)}" if FAILED else ""))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
