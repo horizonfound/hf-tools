@@ -24,14 +24,16 @@ modified time). Safe to run again at any point: a cut-off settle is finished.
     python3 settle.py "<the day folder>"            settle it
     python3 settle.py "<the day folder>" --dry-run  show what would move
 
-Exit codes: 0 settled (or already) · 1 problems · 6 left together on purpose
-(a name clash, something unexpected in the folder, or the night not finished).
+Exit codes: 0 settled (or already) · 1 problems · 3 not now, run it again (a rename or a join of some backup
+was at work the whole time this waited; nothing moved) · 6 left together on purpose (a name clash, something
+unexpected in the folder, the night not finished, or the place the shoots go can't be written to right now).
 """
 import argparse
 import errno
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import unicodedata
 from datetime import datetime
@@ -64,6 +66,172 @@ def leave(why):
 RECORDS_HELD = ("Another program had one of the backup's own files open for a moment (the virus checker, or something "
                 "else reading it right then), so its records could not be put away yet. The photos are already in "
                 "their folders and nothing is lost. Say go and I'll finish putting them away.")
+
+
+# Our words (drafts for Dustin and Nicole). Plain, never a path. Each is said only when something is not as usual.
+OUR_WORDS = {
+    # T24: what the last check found changed in the shoot folders since the backup. Said, never a reason to stop.
+    "gone": ("({n} of this backup's files {is_} no longer in {its} shoot folder (deleted or moved since the backup); "
+             "left out, the rest are checked.)"),
+    "saved_again": ("({n} of this backup's files {was} saved again since the backup (an edit, most likely); "
+                    "left exactly as {it_is}, the rest are checked.)"),
+    # T25: a rename or a join (of any backup on this computer) kept its turn for the whole wait. Exit 3.
+    "busy": ("A rename or a join is still at work on this computer, so the shoots stay where they are for now. "
+             "Nothing was moved. Say go and I'll put them where they belong."),
+    # T25: the settle's own log names places that are not where this log itself is today (the drive is under another name)
+    "drive_moved": ("The drive this backup is on shows up under a different name today than when its shoots started "
+                    "moving, so I haven't moved anything. Eject it, plug it back in, and say go."),
+    # N6: the computer refused the very first move, before anything had moved. Exit 6, through leave().
+    "cant_write": ("I can't write to {place} right now, so the shoots stay together in their backup folder. "
+                   "Nothing was moved."),
+    # T49: the editing queue could not be told where this backup is now
+    "queue_not_followed": ("(I couldn't bring your editing queue up to date with where this backup is now. "
+                           "Say go and I'll set it right.)"),
+}
+
+NOT_STARTED = "not started"     # N6: a settle log whose very first move was refused; the next run plans afresh
+EARLIER_KEPT = 12               # T25: how many earlier runs' problem lists the log keeps under "earlier"
+QUEUE_SCRIPT = HERE / "edit_queue.py"
+QUEUE_FOLLOW = "follow-settle"  # T49: edit_queue.py follow-settle --from "<day folder>" --to "<records>"
+QUEUE_FOLLOW_LIMIT = 120        # seconds
+
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def save_log(log_path, log):
+    Path(log_path).write_text(json.dumps(log, indent=1), encoding="utf-8")
+
+
+class _NoLock:
+    """Stands in for the lock where there is none to take (a dry run that only looks; a copy of the Assistant
+    with no join_shoots.py): the with-line answers True and nothing is held."""
+    def __enter__(self):
+        return True
+
+    def __exit__(self, *exc):
+        return False
+
+
+def shoot_lock(skip=False):
+    """T25: the one lock a rename and a join take before they move anything (join_shoots.held, one for the whole
+    computer), so a settle and a rename can never cross: a rename that slipped in between the settle's look at
+    the rename log and its own folder moves left the settle saying STOP for good. The settle waits its turn as a
+    rename does (rename_shoot.RENAME_WAIT); a job that already holds the lock says so in join_shoots.LOCK_HELD and
+    nothing is taken twice. With no rename running the lock is had at once."""
+    if skip:
+        return _NoLock()
+    try:
+        import join_shoots
+        import rename_shoot
+        return join_shoots.held(wait=float(rename_shoot.RENAME_WAIT))
+    except Exception:  # noqa: BLE001  (no lock to be had in this copy of the Assistant: carry on without one, as before)
+        return _NoLock()
+
+
+def keep_earlier(log):
+    """T25: every run starts its list of problems afresh. Before, one "both or neither exist" stop stayed in the
+    log for ever: a later run that did move every folder still read the old line and said STOP, on every run.
+    What earlier runs said is kept under "earlier" (the last few, the same list never twice running); a problem
+    that still stands is found again by this run's own checks."""
+    if log.get("problems"):
+        was = list(log["problems"])
+        earlier = log.setdefault("earlier", [])
+        if not earlier or earlier[-1].get("problems") != was:
+            earlier.append({"noted": now(), "status": log.get("status"), "problems": was})
+            del earlier[:-EARLIER_KEPT]
+    log["problems"] = []
+
+
+def same_folder(a, b):
+    """Is a the very folder b, as the drive has them today? False when either is not there."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def not_started(log, log_path, parent, e):
+    """N6: the computer refused the settle's first move (the place the shoots go can't be written to right now)
+    and nothing has moved. Said plainly and left together (exit 6), never a Python error. The log says nothing
+    was started, so the next run plans afresh rather than finishing a plan that never began."""
+    log["status"] = NOT_STARTED
+    log["not_started"] = {"when": now(), "detail": str(e)}
+    try:
+        save_log(log_path, log)
+    except OSError:
+        pass    # the log could not be changed either: it still says "planned" with nothing moved, which is true
+    try:
+        import studio_file
+        place = studio_file.place_words(parent) or parent.name
+    except Exception:  # noqa: BLE001
+        place = parent.name or str(parent)
+    leave(OUR_WORDS["cant_write"].format(place=place))
+
+
+def follow_queue(session_was, records):
+    """T49: tell the editing queue (and a post kit made from this backup the older way) that the backup's records
+    are in their hidden place now: edit_queue.py follow-settle --from "<day folder>" --to "<records>". Before, a
+    row made while the backup was left together in its day folder kept pointing at a folder that had gone.
+    None when this copy of the Assistant has no such command yet (then nothing is done, as before); True when it
+    answered 0; else False and what it said."""
+    try:
+        if QUEUE_FOLLOW not in QUEUE_SCRIPT.read_text(encoding="utf-8"):
+            return None, ""
+    except OSError:
+        return None, ""
+    quiet = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}   # no window on a PC; unproven on a real PC
+    try:
+        r = subprocess.run([sys.executable, str(QUEUE_SCRIPT), QUEUE_FOLLOW, "--from", str(session_was), "--to", str(records)],
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=QUEUE_FOLLOW_LIMIT, **quiet)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, e.__class__.__name__
+    said = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    return r.returncode == 0, (said[-1][:300] if said else "")
+
+
+def queue_follows(log, log_path, records):
+    """Run follow_queue for a settle that is done. A failure is one plain line and a note in the settle log
+    ("queue_follow": retry), which the next run of the settle on this backup tries again; a success clears it."""
+    ok, said = follow_queue(log.get("session_was"), records)
+    if ok is None:
+        return
+    waiting = (log.get("queue_follow") or {}).get("state") == "retry"
+    if ok and not waiting:
+        return      # the ordinary day: nothing is written
+    if ok:
+        log.pop("queue_follow", None)
+    else:
+        log["queue_follow"] = {"state": "retry", "when": now(), "detail": said}
+        say(OUR_WORDS["queue_not_followed"])
+    try:
+        save_log(log_path, log)
+    except OSError:
+        pass
+
+
+def note_words(gone, saved):
+    """The plain lines for what the last check found changed since the backup (T24), one per kind."""
+    out = []
+    if gone:
+        n = len(gone)
+        out.append(OUR_WORDS["gone"].format(n=n, is_="is" if n == 1 else "are", its="its" if n == 1 else "their"))
+    if saved:
+        n = len(saved)
+        out.append(OUR_WORDS["saved_again"].format(n=n, was="was" if n == 1 else "were", it_is="it is" if n == 1 else "they are"))
+    return out
+
+
+def settled_notes(studio):
+    """For the report (T24): {"gone": [...], "saved_again": [...], "words": [...]} from a settled backup's
+    settled.json; the lists are empty on an ordinary day. Never raises."""
+    try:
+        d = json.loads((Path(studio) / "settled.json").read_text(encoding="utf-8"))
+        gone, saved = list(d.get("gone") or []), list(d.get("saved_again") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        gone, saved = [], []
+    return {"gone": gone, "saved_again": saved, "words": note_words(gone, saved)}
 
 
 def stopped(log, log_path, e, words):
@@ -103,10 +271,15 @@ def shoot_folders(studio):
 
 
 def identity(root, folders):
+    """Every file in the shoot folders -> its identity on the drive. The computer's own notes (Finder's .DS_Store,
+    a PC's Thumbs.db) are never on the list (T24): Finder rewrites its note whenever a folder window changes, and
+    a rewritten note used to read as "not the same file after the move" and stop a cut-off settle for good."""
     out = {}
     for name in folders:
         for dirpath, _, files in os.walk(root / name):
             for fn in files:
+                if this_computer.housekeeping_file(fn):
+                    continue
                 p = Path(dirpath) / fn
                 st = os.stat(p)
                 out[p.relative_to(root).as_posix()] = [st.st_ino, st.st_size, st.st_mtime_ns]
@@ -265,10 +438,23 @@ def finish(log, log_path):
     # every photo: the same file, at its new place
     checked = hashed = 0
     hashes = None
+    # T24: what changed in a shoot folder between a cut-off settle and this run is theirs to have changed (a reject
+    # deleted, an edit saved). It is noted and said, never a problem: before, one deleted reject or one saved
+    # sidecar meant the settle could never finish. A file only counts as gone when its folder's drive is answering.
+    gone, saved_again = [], []
+    place_there = parent.is_dir()
     for rel, want in log["ident"].items():
+        if this_computer.housekeeping_file(Path(rel).name):
+            continue    # a log written before the computer's own notes were kept off the list: never counted
         p = parent / rel
         try:
             st = os.stat(p)
+        except (FileNotFoundError, NotADirectoryError):
+            if place_there:
+                gone.append(rel)
+            else:
+                log["problems"].append(f"not where it should be after the move: {rel}")
+            continue
         except OSError:
             log["problems"].append(f"not where it should be after the move: {rel}")
             continue
@@ -284,19 +470,36 @@ def finish(log, log_path):
             except OSError:
                 same = False
             if not same:
+                if st.st_size != want[1] or st.st_mtime_ns != want[2]:
+                    # T24: its size or its saved-at time is not what it was when the plan was written, so it was
+                    # saved again since (Lightroom writing a sidecar). A move never changes either. Noted.
+                    saved_again.append(rel)
+                    continue
+                # same size, same saved-at time, and still not the bytes the backup took: nothing explains that
                 log["problems"].append(f"not the same file after the move: {rel}" if want_hash
                                        else f"could not prove it is the same file after the move (no hash on record): {rel}")
                 continue
             hashed += 1
         checked += 1
+    if gone and not records.is_dir():
+        # the drive stopped answering while this looked: "not there" then says nothing about the photos
+        log["problems"] += [f"not where it should be after the move: {rel}" for rel in gone]
+        gone = []
     log["checked"] = checked
     log["checked_by_reading"] = hashed
+    log.pop("notes", None)
+    if gone or saved_again:
+        log["notes"] = {"gone": gone, "saved_again": saved_again}
     log["status"] = "done" if not log["problems"] else "done with problems"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     if not log["problems"]:
-        (records / "settled.json").write_text(json.dumps(
-            {"session_was": log["session_was"], "folders": log["folders"], "when": log["finished"], "checked": checked}, indent=1), encoding="utf-8")
+        settled = {"session_was": log["session_was"], "folders": log["folders"], "when": log["finished"], "checked": checked}
+        if gone:
+            settled["gone"] = gone                  # T24: only when there is something to say
+        if saved_again:
+            settled["saved_again"] = saved_again
+        (records / "settled.json").write_text(json.dumps(settled, indent=1), encoding="utf-8")
         # the card ledger now points at the records where they are now
         try:
             import cards
@@ -328,15 +531,70 @@ def main():
                 say(f"The empty folder {was.name} is gone now.")
         except (OSError, ValueError, KeyError):
             pass
+        try:    # T49: an editing queue that could not be told where this backup went is told now
+            done = json.loads((studio / "settle-log.json").read_text(encoding="utf-8"))
+            if (done.get("queue_follow") or {}).get("state") == "retry":
+                queue_follows(done, studio / "settle-log.json", studio)
+        except (OSError, ValueError, AttributeError):
+            pass
         return
     log_path = studio / "settle-log.json"
+    # T25: under the lock a rename takes, from the look at the rename log to the last check, so the two never cross
+    with shoot_lock(skip=a.dry_run and not log_path.exists()) as got:
+        if not got:
+            say(OUR_WORDS["busy"])
+            sys.exit(3)     # not now, run it again: nothing was planned, nothing moved
+        done = work(a, root, studio, log_path)
+    if done is None:
+        return      # a dry run
+    log, records, checked = done
+    session, parent = Path(log["session_was"]), Path(log["parent"])
+    say(f"Settled. {len(log['folders'])} shoot folders in {parent}, {checked:,} files checked, nothing overwritten.")
+    for line in note_words(*[(log.get("notes") or {}).get(k) or [] for k in ("gone", "saved_again")]):
+        say(line)
+    try:    # a second copy made while the shoots were still in the day folder moves its shoots up the same way
+        import second_copy
+        got = second_copy.follow(records)
+        if got.get("words"):
+            say(got["words"])
+    except Exception:  # noqa: BLE001  (the settle is done; the copy catches up the next time it is looked at)
+        pass
+    try:    # ours (kit points): a post kit made while the shoots were still in the day folder points at them in there
+        import kit_points
+        kit_points.follow([(str(Path(log["session_was"]) / f), str(parent / f)) for f in log["folders"]])
+    except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
+        pass
+    queue_follows(log, records / "settle-log.json", records)     # T49
+    if log.get("day_folder_left"):
+        say(DAY_FOLDER_LEFT.format(name=session.name))
+
+
+def work(a, root, studio, log_path):
+    """The settle itself, with the lock held: the plan (or a cut-off settle's own), the folder moves, the records,
+    the check. (log, records, checked) when it is settled; None after a dry run; exits on a stop."""
+    log, earlier = None, []
     if log_path.exists():
         log = json.loads(log_path.read_text(encoding="utf-8"))  # a settle that was cut off: finish it
+        if log.get("status") == NOT_STARTED:
+            # N6: its very first move was refused and nothing moved. Nothing to finish: plan afresh, from how
+            # things are today, and keep what that run said.
+            earlier = list(log.get("earlier") or []) + [dict(log.get("not_started") or {}, status=NOT_STARTED)]
+            log = None
+    if log is not None:
         say("Finishing a settle that was cut off.")
+        # T25: the log names its places in full. When this very log is at neither of them today (the drive is in
+        # under another name), no folder it names can be found, and nothing here could be right: say so and
+        # write nothing. Before, that one try left a "both or neither exist" line in the log that never went.
+        if not (same_folder(studio, Path(log["session_was"]) / "_studio") or same_folder(studio, log["records"])):
+            say(OUR_WORDS["drive_moved"])
+            sys.exit(1)
+        keep_earlier(log)
     else:
         if studio.name != "_studio":
             sys.exit("STOP: these records were moved without a settle log; will not guess.")
         log = plan(root, studio)
+        if earlier:
+            log["earlier"] = earlier[-EARLIER_KEPT:]
         session, parent = root, root.parent
         say(f"Moving {len(log['folders'])} shoot folder{'s' if len(log['folders']) != 1 else ''} into {parent}:")
         for f in log["folders"]:
@@ -344,17 +602,27 @@ def main():
         say(f"  ({len(log['ident']):,} files; the day folder {session.name} goes once it is empty)")
         if a.dry_run:
             say("Dry run. Nothing moved.")
-            return
+            return None
         log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")  # on record before anything moves
 
     session, parent = Path(log["session_was"]), Path(log["parent"])
     if log["status"] == "planned":
+        up = 0      # shoot folders that are up in their place, moved by this run or before a cut-off
         try:
             for f in log["folders"]:
                 src, dst = session / f, parent / f
                 if src.exists() and not dst.exists():
-                    this_computer.rename(src, dst)  # the whole shoot folder, in one step
+                    try:
+                        this_computer.rename(src, dst)  # the whole shoot folder, in one step
+                    except this_computer.HeldOpen:
+                        raise
+                    except OSError as e:
+                        if up:
+                            raise
+                        not_started(log, log_path, parent, e)   # N6: refused before anything moved
+                    up += 1
                 elif dst.exists() and not src.exists():
+                    up += 1
                     continue  # moved before the cut-off
                 else:
                     log["problems"].append(f"{f}: both or neither of {src} and {dst} exist; left as they are")
@@ -375,21 +643,7 @@ def main():
         for p in log["problems"][:10]:
             say(f"  - {p}")
         sys.exit(1)
-    say(f"Settled. {len(log['folders'])} shoot folders in {parent}, {checked:,} files checked, nothing overwritten.")
-    try:    # a second copy made while the shoots were still in the day folder moves its shoots up the same way
-        import second_copy
-        got = second_copy.follow(records)
-        if got.get("words"):
-            say(got["words"])
-    except Exception:  # noqa: BLE001  (the settle is done; the copy catches up the next time it is looked at)
-        pass
-    try:    # ours (kit points): a post kit made while the shoots were still in the day folder points at them in there
-        import kit_points
-        kit_points.follow([(str(Path(log["session_was"]) / f), str(parent / f)) for f in log["folders"]])
-    except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
-        pass
-    if log.get("day_folder_left"):
-        say(DAY_FOLDER_LEFT.format(name=session.name))
+    return log, records, checked
 
 
 if __name__ == "__main__":

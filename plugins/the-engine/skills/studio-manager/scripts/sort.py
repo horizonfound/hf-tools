@@ -216,6 +216,62 @@ def started_as(session, before):
     return None
 
 
+# Our words (drafts for Dustin and Nicole). Plain; said only when something is not as usual.
+OUR_WORDS = {
+    # T26: a cut-off sort whose own plan could not be used, and photos it had moved can't be found under today's names
+    "naming_back": ("A sort of this backup was cut off part way, and I can't read where it was putting the photos. "
+                    "If the way shoot folders or photos are named was changed since then, put it back the way it was "
+                    "and say go. Nothing was moved."),
+    "as_planned": "  (finishing a sort that was cut off: its photos go into the folders that sort was already using)",
+}
+
+
+def as_planned_before(session, plan, before):
+    """T26: a sort that was cut off is finished from the plan it wrote down before its first move (sort-log.json),
+    never from a new plan made with today's naming. Before, a change to how shoot folders are named between the
+    cut-off and the next run (the Change how my shoots are named button, the one-time switch of an update) made
+    the new plan look for the photos already moved under folder names they were never given: "missing", on every
+    run, and the backup was never sorted.
+
+    Changes plan["moves"] in place: each photo not yet on record as sorted gets the destination (and the shoot's
+    name) the first plan gave it. All or nothing: only when that sort had really moved something, every photo of
+    today's plan is in the first plan, in the same shoot, with the same fingerprint, and no two would share a
+    place. Returns (how many destinations were put back, why it could not be done or None): "no_plan" when the
+    log has no plan to read (then today's behaviour, and main says in plain words what to do if photos are
+    missing), "differs" when the first plan does not cover today's."""
+    if not before:
+        return 0, None
+    first = {}
+    for m in before.get("moves") or []:
+        if isinstance(m, dict) and m.get("from") and m.get("to"):
+            first.setdefault(m["from"], m)   # the first time a file is named is the move that happened
+    if not first:
+        return 0, "no_plan"
+    if not any(not (session / m["from"]).exists() and (session / m["to"]).exists() for m in first.values()):
+        return 0, None      # nothing had moved yet: a plan made today is as good, as before
+    put = []
+    for m in plan["moves"]:
+        o = first.get(m["from"])
+        if not o or o.get("shoot") != m["shoot"] or (o.get("sha256") and o["sha256"] != m["sha256"]):
+            return 0, "differs"
+        put.append(o["to"])
+    if len({name_key(t) for t in put}) != len(put):
+        return 0, "differs"
+    changed = 0
+    for m, to in zip(plan["moves"], put):
+        if to == m["to"]:
+            continue
+        o = first[m["from"]]
+        m["to"] = to
+        if o.get("name"):
+            m["name"] = o["name"]
+        m.pop("same_name", None)
+        if o.get("same_name"):
+            m["same_name"] = True
+        changed += 1
+    return changed, None
+
+
 def make_plan(session, studio, as_started=None):
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
@@ -267,9 +323,11 @@ def make_plan(session, studio, as_started=None):
             else:
                 namer = lambda f, n=n: f"{prefix}_{n:04d}_{f.name}"  # noqa: E731
             cands = [(src, into / namer(src))]
-            # the sidecar travels with its photo, same new stem (once: a RAW and its JPEG share one sidecar)
+            # the sidecar travels with its photo, same new stem (once: a RAW and its JPEG share one sidecar).
+            # Once with shoot names too (T27): it goes with the first photo of its pair. Planned for both, the
+            # second move found it gone and the sort ended in a Python error after it had started moving.
             for sc in (src.with_suffix(".xmp"), src.with_suffix(".XMP")):
-                if sc.as_posix() in files and not (keep_names and sc.as_posix() in planned_from):
+                if sc.as_posix() in files and sc.as_posix() not in planned_from:
                     cands.append((sc, into / namer(sc)))
             for a, b in cands:
                 key = name_key(b.as_posix()) if keep_names else text_key(b)
@@ -294,7 +352,13 @@ def make_plan(session, studio, as_started=None):
 def check_plan(session, plan):
     """Nothing moves until every source is there at the recorded size and no destination exists."""
     problems = []
+    seen = set()
     for m in plan["moves"]:
+        # one file can only move once (T27): a plan that names a source twice is refused whole, before the first move
+        if m["from"] in seen:
+            problems.append(f"planned twice, so nothing moves: {m['from']}")
+            continue
+        seen.add(m["from"])
         src, dst = session / m["from"], session / m["to"]
         if not src.exists():
             if dst.exists() and m["size"] is not None and dst.stat().st_size == m["size"]:
@@ -407,11 +471,15 @@ def main():
     session = Path(a.session).expanduser().resolve()
     studio = session / "_studio"
 
-    as_started = started_as(session, earlier_stop(studio / "sort-log.json"))
+    cut_off = earlier_stop(studio / "sort-log.json")
+    as_started = started_as(session, cut_off)
     plan = make_plan(session, studio, as_started)
     if as_started is not None and as_started != studio_file.camera_names(studio_file.load().get("naming", {})):
         say("  (finishing a sort that was cut off: its photos keep the kind of name that sort was already giving them, "
             + ("the camera's own" if as_started else "the shoot's name with the camera's inside") + ")")
+    put_back, no_plan = as_planned_before(session, plan, cut_off)      # T26
+    if put_back:
+        say(OUR_WORDS["as_planned"])
     carried = carried_over(session, studio, plan, studio / "sort-log.json")
     if carried:
         plan["moves"] = carried + plan["moves"]
@@ -440,6 +508,8 @@ def main():
         say("\nSTOP, nothing moved:")
         for p in problems[:20]:
             say(f"  - {p}")
+        if no_plan and any(p.startswith("missing: ") for p in problems):
+            say(OUR_WORDS["naming_back"])       # T26: the cut-off sort's own plan could not be used
         sys.exit(2)
     if a.dry_run:
         (studio / "sort-plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
