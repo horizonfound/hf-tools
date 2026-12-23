@@ -8,6 +8,15 @@ sort.py and settle.py. One group per entry, each with the fault it closes and th
   T27  with shoot names, a RAW and its JPEG that share one sidecar no longer crash the sort
   T49  the editing queue is told where a backup went when it is put away
   N6   a place that can't be written to is said plainly, never a Python error
+ and the halves of other lanes' entries that live in these two files (batch 2):
+  T19  the sort's and the settle's own records are saved whole; one that can't be read is never taken for an
+       empty one, and never ends in a Python error
+  T20  settings that can't be read stop the sort and the settle; they are never "no naming on file"
+  T21  a list of memory cards that can't be read is never saved over as an empty one
+  D12  the settle's gate tells a rename that is half done from one that finished with a note
+  T2   a copy that carries the camera's lock is unlocked (the copy only) and sorted
+  T3   a photo or a clip of a kind the Assistant can't show is not called "not a photo"
+  T15  a name the drive spells another way than the card did still finds its fingerprint
   same the ordinary day gives what the scripts gave before the change (needs the earlier scripts: git, or
        DRIVE_SAFETY_OLD_SCRIPTS=<a folder holding them>; skipped without)
 
@@ -26,10 +35,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -111,8 +122,8 @@ class World:
         if prev.exists():
             prev.unlink()
 
-    def make_backup(self, shoots=(("Beach", 4),), kinds=(".JPG",), sidecar=False):
-        d = self.session / "DCIM" / "100CANON"
+    def make_backup(self, shoots=(("Beach", 4),), kinds=(".JPG",), sidecar=False, folder="DCIM/100CANON"):
+        d = self.session / folder
         d.mkdir(parents=True)
         self.studio.mkdir()
         files, photos, groups, rows = {}, [], [], []
@@ -129,12 +140,12 @@ class World:
                 n += 1
                 when = (start + timedelta(seconds=45 * i)).isoformat()
                 for k in kinds:
-                    rel = f"DCIM/100CANON/IMG_{n:04d}{k}"
+                    rel = f"{folder}/IMG_{n:04d}{k}"
                     put(rel, (f"pretend photo {n}{k} ".encode() * 30) + bytes([n]))
                     photos.append({"file": rel, "size": files[rel]["size"], "sha256": files[rel]["sha256"], "taken": when})
                     mine.append(rel)
                 if sidecar:
-                    put(f"DCIM/100CANON/IMG_{n:04d}.xmp", f"<x:xmpmeta><rating>{n}</rating></x:xmpmeta>\n".encode())
+                    put(f"{folder}/IMG_{n:04d}.xmp", f"<x:xmpmeta><rating>{n}</rating></x:xmpmeta>\n".encode())
             groups.append({"id": f"g{gi:02d}", "start": start.isoformat(), "count": len(mine), "files": mine})
             rows.append({"id": f"s{gi}", "suggested": shoot, "groups": [f"g{gi:02d}"], "photos": len(mine), "recap": "", "why": "test"})
         (self.session / "MISC").mkdir()
@@ -170,6 +181,21 @@ class World:
                 "this_computer.rename = r\nscript = str(Path(sys.argv[1]) / sys.argv[2])\nsys.argv = [script] + sys.argv[4:]\n"
                 "runpy.run_path(script, run_name='__main__')\n")
         return self.py(code, script, at, *args, env=env)
+
+    def run_with(self, before, script, *args, env=None):
+        """Run a script after a few lines of the test's own (`before`: something stood in for, for this run only)."""
+        code = (before + "\nimport runpy\nscript = str(Path(sys.argv[1]) / sys.argv[2])\nsys.argv = [script] + sys.argv[3:]\n"
+                "runpy.run_path(script, run_name='__main__')\n")
+        return self.py(code, script, *args, env=env)
+
+    def cut_save(self, script, name, at, *args, env=None):
+        """Run a script and end it on the spot in the instant its `at`-th save of the record called `name` would be
+        put in place (the swap a whole save ends with): the new bytes are under a scratch name, the real file is
+        still what it was. A script that writes the record straight over itself never gets here."""
+        return self.run_with("import this_computer\nreal, n = this_computer.replace, [0]\n"
+                             f"def r(a, b, *x, **k):\n    if Path(str(b)).name == {name!r}:\n        n[0] += 1\n"
+                             f"        if n[0] == {int(at)}:\n            os._exit(9)\n    return real(a, b, *x, **k)\n"
+                             "this_computer.replace = r\n", script, *args, env=env)
 
     def sort(self, **kw):
         return self.run("sort.py", self.session, **kw)
@@ -637,6 +663,477 @@ def n6(work):
           and "earlier" not in read(w.records / "settle-log.json"), out)
 
 
+# ---------------------------------------------------------------- the halves from other lanes (batch 2)
+
+def cut_short(p, keep=0.5):
+    """Leave a record as a save that was cut off would: its first part only (or nothing at all, keep=0)."""
+    raw = Path(p).read_bytes()
+    Path(p).write_bytes(raw[:int(len(raw) * keep)])
+    return raw
+
+
+def names_in(folder):
+    return sorted(p.name for p in Path(folder).iterdir()) if Path(folder).is_dir() else []
+
+
+def whole(p):
+    """A record reads, and its bytes are exactly what the scripts have always written (json, indent 1)."""
+    try:
+        text = Path(p).read_text(encoding="utf-8")
+        return text == json.dumps(json.loads(text), indent=1)
+    except (OSError, ValueError):
+        return False
+
+
+def t19(work):
+    print("T19: the sort's and the settle's own records are saved whole, and one that can't be read is never 'nothing there'", flush=True)
+    two = (("Beach", 3), ("Palms", 2))
+
+    # ---- the settle's log
+    w = World(work, "t19-log-nothing-moved").sorted_backup(shoots=two)
+    (w.studio / "settle-log.json").write_bytes(b"")         # an older version's save, cut off before a byte was written
+    code, out = w.settle()
+    check("an empty settle log with nothing moved: the settle starts again from the beginning and finishes (exit 0)",
+          code == 0 and (w.records / "settled.json").exists() and "starting it again from the beginning" in out
+          and no_traceback(out) and w.all_bytes_there(), f"exit {code}\n{out}")
+
+    w = World(work, "t19-log-moved-no-prev").sorted_backup(shoots=two)
+    w.cut("settle.py", 3, w.session)                        # both shoot folders up; ended as the records were about to move
+    prev = w.studio / "settle-log.prev.json"
+    if prev.exists():
+        prev.unlink()                                       # as an older version left it: no version before
+    cut_short(w.studio / "settle-log.json")
+    before = w.tree(hidden=True)
+    code, out = w.settle()
+    check("a settle log that can't be read after folders moved, with no version before: a plain stop (exit 1), never a Python error",
+          code == 1 and no_traceback(out) and "I can't read my own note of where this backup's shoots were being moved" in out
+          and "JSONDecodeError" not in out, f"exit {code}\n{out}")
+    check("... and nothing more moved, nothing was written over the note that can't be read",
+          w.tree(hidden=True) == before and (w.drive / "Beach").is_dir() and w.studio.is_dir() and not w.records.exists())
+
+    w = World(work, "t19-log-prev").sorted_backup(shoots=two)
+    code, out = w.cut("settle.py", 3, w.session)
+    had_prev = (w.studio / "settle-log.prev.json").exists() and whole(w.studio / "settle-log.prev.json")
+    check("each save of the settle's log keeps the version before beside it (settle-log.prev.json), whole",
+          code == 9 and had_prev and whole(w.studio / "settle-log.json")
+          and read(w.studio / "settle-log.json").get("status") == "records moving", out)
+    cut_short(w.studio / "settle-log.json")
+    code, out = w.settle()
+    done = read(w.records / "settle-log.json") if (w.records / "settle-log.json").exists() else {}
+    check("a settle log that can't be read is carried on from the version before when that fits the drive, and says so (exit 0)",
+          code == 0 and "the one saved just before it matches where the shoot folders are" in out and done.get("status") == "done"
+          and done.get("checked") == 5 and (w.records / "settled.json").exists() and no_traceback(out), f"exit {code}\n{out}")
+    check("... and the bytes that could not be read are kept beside the log, not thrown away",
+          any(n.startswith("settle-log.damaged-") for n in names_in(w.records)), names_in(w.records))
+
+    w = World(work, "t19-log-prev-other").sorted_backup(shoots=two)
+    w.cut("settle.py", 3, w.session)
+    old = read(w.studio / "settle-log.prev.json") if (w.studio / "settle-log.prev.json").exists() else {}
+    old["folders"] = ["Beach", "Somewhere else"]            # a version before that does not describe this drive
+    write(w.studio / "settle-log.prev.json", old)
+    cut_short(w.studio / "settle-log.json")
+    before = w.tree(hidden=True)
+    code, out = w.settle()
+    check("a version before that does not fit where the folders are is never carried on from (plain stop, nothing moved)",
+          code == 1 and no_traceback(out) and "I can't read my own note" in out and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+
+    w = World(work, "t19-log-kill").sorted_backup(shoots=two)
+    code, out = w.cut_save("settle.py", "settle-log.json", 2, w.session)
+    log = read(w.studio / "settle-log.json") if whole(w.studio / "settle-log.json") else {}
+    check("a stop in the very instant the settle saves its log leaves the log as it was, whole (never empty)",
+          code == 9 and log.get("status") == "planned" and (w.drive / "Beach").is_dir() and (w.drive / "Palms").is_dir(), f"exit {code}\n{out}")
+    code, out = w.settle()
+    check("... and the next run finishes the settle (exit 0)", code == 0 and (w.records / "settled.json").exists() and w.all_bytes_there(), out)
+
+    # ---- the backup's list of files, rewritten by the settle
+    w = World(work, "t19-manifest-kill").sorted_backup(shoots=two)
+    good = (w.studio / "manifest.json").read_bytes()
+    code, out = w.cut_save("settle.py", "manifest.json", 1, w.session)
+    check("a stop in the instant the settle saves the backup's list of files leaves that list exactly as it was",
+          code == 9 and (w.studio / "manifest.json").read_bytes() == good, f"exit {code}\n{out}")
+    code, out = w.settle()
+    m = read(w.records / "manifest.json") if (w.records / "manifest.json").exists() else {}
+    check("... and the next run finishes: the list says where the photos are now, and its version before is kept",
+          code == 0 and m.get("dest") == str(w.drive) and len(m.get("files") or {}) == 6 and whole(w.records / "manifest.json")
+          and (w.records / "manifest.prev.json").is_file() and (w.records / "manifest.prev.json").read_bytes() == good, out)
+
+    w = World(work, "t19-manifest-empty").sorted_backup(shoots=two)
+    w.cut("settle.py", 2, w.session)                        # one shoot folder up, one to go
+    good = (w.studio / "manifest.json").read_bytes()
+    (w.studio / "manifest.json").write_bytes(b"")           # as an older version's cut-off save left it
+    before = w.tree(hidden=True)
+    code, out = w.settle()
+    check("a list of files that can't be read stops the settle in plain words (exit 1), never a Python error",
+          code == 1 and no_traceback(out) and "One of this backup's own records can't be read right now" in out, f"exit {code}\n{out}")
+    check("... before anything more moves", w.tree(hidden=True) == before and (w.session / "Palms").is_dir())
+    (w.studio / "manifest.json").write_bytes(good)
+    code, out = w.settle()
+    check("... and once it reads again the same command finishes (exit 0)", code == 0 and (w.records / "settled.json").exists(), out)
+
+    w = World(work, "t19-manifest-prev").sorted_backup(shoots=two)
+    good = (w.studio / "manifest.json").read_bytes()
+    (w.studio / "manifest.prev.json").write_bytes(good)     # the version before, as the copy keeps one
+    w.cut("settle.py", 2, w.session)                        # the plan is on record, one folder is up: no way back to planning
+    cut_short(w.studio / "manifest.json")
+    code, out = w.settle()
+    m = read(w.records / "manifest.json") if (w.records / "manifest.json").exists() else {}
+    check("a damaged list of files with a good version before: that version is used, said, and the damaged bytes are kept",
+          code == 0 and "I'm using the copy of it saved just before" in out and len(m.get("files") or {}) == 6
+          and m.get("dest") == str(w.drive) and any(n.startswith("manifest.damaged-") for n in names_in(w.records)), f"exit {code}\n{out}")
+
+    # ---- the note that a backup was put away
+    w = World(work, "t19-settled-empty").sorted_backup(shoots=two)
+    w.settle()
+    (w.records / "settled.json").write_bytes(b"")
+    code, out = w.settle(w.records)
+    note = read(w.records / "settled.json") if whole(w.records / "settled.json") else {}
+    check("an empty 'put away' note is not 'settled': everything is checked again and the note is written whole",
+          code == 0 and note.get("checked") == 5 and note.get("folders") == ["Beach", "Palms"] and "checking it all again" in out, f"exit {code}\n{out}")
+    code, out = w.settle(w.records)
+    check("stays the same: a backup that is put away says so and does nothing more", code == 0 and out.startswith("Already settled: the shoots are in "), out)
+
+    # ---- the logs the settle's gate reads
+    for name, body in (("rename-log.json", {"renames": []}), ("join-log.json", {"joins": []}), ("sort-log.json", None)):
+        w = World(work, f"t19-gate-{name.split('.')[0]}").sorted_backup(shoots=two)
+        if body is not None:
+            write(w.studio / name, body)
+        cut_short(w.studio / name, 0.4 if body is None else 0.5)
+        before = w.tree(hidden=True)
+        code, out = w.settle()
+        check(f"the settle never moves a thing past a {name} that can't be read (plain stop, exit 1, no Python error)",
+              code == 1 and no_traceback(out) and "can't be read right now" in out and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+
+    # ---- the sort's log
+    w = World(work, "t19-sort-drive").make_backup(shoots=(("Garcia Family", 5), ("Johnson Wedding", 4)))
+    w.naming(A_NAMING)
+    w.sort(env={"STUDIO_SORT_STOP_FOR_TESTS": f"after-three-moves|{w.base / 'stopped-once'}"})
+    (w.studio / "sort-log.json").write_bytes(b"")           # the note of the cut-off sort is gone; three photos have moved
+    code, out = w.sort()
+    log = read(w.studio / "sort-log.json") if whole(w.studio / "sort-log.json") else {}
+    check("a sort log that can't be read, with nothing recorded as sorted yet: the drive decides, each moved photo is read again, and it says so",
+          code == 0 and "my note of an earlier sort can't be read" in out and log.get("finished") and log.get("verified") == 9
+          and log.get("hashed_in_full", 0) >= 3 and not log.get("problems") and w.all_bytes_there(), f"exit {code}\n{out}")
+
+    def cut_after_index(name):
+        w = World(work, name).make_backup(shoots=(("Garcia Family", 5), ("Johnson Wedding", 4)), sidecar=True)
+        w.naming(A_NAMING)
+        code, out = w.sort(env={"STUDIO_SORT_STOP_FOR_TESTS": f"after-index|{w.base / 'stopped-once'}"})
+        return w, code, out
+
+    w, code, out = cut_after_index("t19-sort-prev")
+    check("each save of the sort's log keeps the version before beside it (sort-log.prev.json), whole",
+          code == 9 and whole(w.studio / "sort-log.json") and whole(w.studio / "sort-log.prev.json"), f"exit {code}\n{out}")
+    cut_short(w.studio / "sort-log.json")
+    code, out = w.sort()
+    log = read(w.studio / "sort-log.json") if whole(w.studio / "sort-log.json") else {}
+    check("a sort log that can't be read after the index was written: carried on from the version before, every move checked again",
+          code == 0 and "the one saved just before it matches where the photos are" in out and len(log.get("moves") or []) == 18
+          and log.get("verified") == 18 and log.get("finished") and not log.get("problems"), f"exit {code} moves {len(log.get('moves') or [])}\n{out}")
+    code, out = w.settle()
+    check("... and the backup goes on to be put away", code == 0 and (w.records / "settled.json").exists(), out)
+
+    w, code, out = cut_after_index("t19-sort-no-prev")
+    if (w.studio / "sort-log.prev.json").exists():
+        (w.studio / "sort-log.prev.json").unlink()          # as an older version left it: no version before
+    damaged = (w.studio / "sort-log.json").read_bytes()[:300]
+    (w.studio / "sort-log.json").write_bytes(damaged)
+    before = w.tree(hidden=True)
+    code, out = w.sort()
+    check("a sort log that can't be read while the index already says 'sorted', with no version before: a plain stop, nothing moved",
+          code == 2 and no_traceback(out) and "I can't read my own note of where this backup's photos were being sorted" in out
+          and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+    check("... and no empty log is written over it (before: 'sorted, 0 moves', with 18 moves never checked)",
+          (w.studio / "sort-log.json").read_bytes() == damaged)
+    code, out = w.settle()
+    check("... and the settle does not put such a backup away", code == 1 and not w.records.exists() and no_traceback(out), f"exit {code}\n{out}")
+
+    w = World(work, "t19-sort-kill").make_backup(shoots=two)
+    code, out = w.cut_save("sort.py", "sort-log.json", 2, w.session)
+    log = read(w.studio / "sort-log.json") if whole(w.studio / "sort-log.json") else {}
+    check("a stop in the very instant the sort saves its log leaves the log as it was, whole (never empty)",
+          code == 9 and len(log.get("moves") or []) == 5 and not log.get("finished"), f"exit {code}\n{out}")
+    code, out = w.sort()
+    check("... and the next run finishes the sort (exit 0)", code == 0 and whole(w.studio / "sort-log.json")
+          and read(w.studio / "sort-log.json").get("verified") == 5, out)
+
+    w = World(work, "t19-sort-index").make_backup(shoots=two)
+    cut_short(w.studio / "index.json")
+    before = w.tree(hidden=True)
+    code, out = w.sort()
+    check("a record of the backup that can't be read stops the sort in plain words, never a Python error, nothing moved",
+          code != 0 and no_traceback(out) and "One of this backup's own records (index.json) can't be read right now" in out
+          and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+
+    # ---- the ordinary day
+    w = World(work, "t19-ordinary").make_backup(shoots=two, sidecar=True)
+    code, out = w.sort()
+    first = whole(w.studio / "sort-log.json") and whole(w.studio / "sort-log.prev.json")
+    code2, out2 = w.settle()
+    names = [n for n in names_in(w.records) if (w.records / n).is_file()]
+    check("stays the same: an ordinary sort and settle say nothing new, and every record has the bytes it always had",
+          code == 0 and code2 == 0 and first and all(whole(w.records / n) for n in ("sort-log.json", "settle-log.json", "settled.json", "manifest.json"))
+          and not any(x in out + out2 for x in ("can't be read", "saved just before", "again from the beginning")), out + out2)
+    check("... beside them only the three versions before (sort-log, settle-log, manifest), nothing set aside, no scratch file left",
+          names == ["groups.json", "index.json", "manifest.json", "manifest.prev.json", "settle-log.json", "settle-log.prev.json",
+                    "settled.json", "shoots.json", "sort-log.json", "sort-log.prev.json"], names)
+
+
+def t20(work):
+    print("T20: settings that can't be read are never 'no naming on file'", flush=True)
+    w = World(work, "t20").make_backup(shoots=(("Garcia Family", 3),))
+    w.naming(A_NAMING)
+    raw = cut_short(w.home / "studio.json", 0.9)
+    before = w.tree(hidden=True)
+    code, out = w.sort()
+    check("the sort stops in plain words (exit 2) and moves nothing (before: sorted into 'Garcia Family', not their naming)",
+          code == 2 and "I can't read your settings right now, so I haven't changed anything." in out and no_traceback(out)
+          and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+    (w.home / "studio.json").write_bytes(raw)
+    code, out = w.sort()
+    check("once they read again the same command sorts, their way", code == 0 and (w.session / "Garcia Family_06-04-26").is_dir(), out)
+    cut_short(w.home / "studio.json", 0.9)
+    (w.home / "studio.prev.json").unlink() if (w.home / "studio.prev.json").exists() else None
+    before = w.tree(hidden=True)
+    code, out = w.settle()
+    check("the settle stops the same way (exit 1) and moves nothing",
+          code == 1 and "I can't read your settings right now" in out and no_traceback(out) and w.tree(hidden=True) == before, f"exit {code}\n{out}")
+    (w.home / "studio.json").write_bytes(raw)
+    code, out = w.settle()
+    check("... and settles once they read again", code == 0 and (w.records / "settled.json").exists(), out)
+    code, out = w.settle(w.records)
+    cut_short(w.home / "studio.json", 0.9)
+    code, out = w.settle(w.records)
+    check("stays the same: a backup already put away still says so, whatever the settings", code == 0 and "Already settled" in out, out)
+
+    w = World(work, "t20-prev").make_backup(shoots=(("Garcia Family", 3),))
+    w.naming(A_NAMING)
+    (w.home / "studio.prev.json").write_bytes((w.home / "studio.json").read_bytes())    # the version before, as every save keeps one
+    cut_short(w.home / "studio.json", 0.9)
+    code, out = w.sort()
+    check("stays the same: damaged settings with a good version before are read from that version (their naming, exit 0)",
+          code == 0 and (w.session / "Garcia Family_06-04-26").is_dir(), f"exit {code}\n{out}")
+    w = World(work, "t20-none").make_backup(shoots=(("Garcia Family", 3),))
+    code, out = w.sort()
+    code2, out2 = w.settle()
+    check("stays the same: no settings at all (a first-timer) sorts and settles as before", code == 0 and code2 == 0
+          and (w.drive / "Garcia Family").is_dir() and "settings" not in out + out2, out + out2)
+
+
+CARDS_STAND_IN = ("\n\ndef repoint(was, now):\n    import json as _j\n    with open(Path(__file__).with_name('repoint-asked.jsonl'), 'a', encoding='utf-8') as f:\n"
+                  "        f.write(_j.dumps([str(was), str(now)]) + '\\n')\n    return 1\n\n\ndef state():\n"
+                  "    return 'unreadable' if Path(__file__).with_name('say-unreadable').exists() else 'ok'\n")
+
+
+def t21(work):
+    print("T21: a list of memory cards that can't be read is never saved over as an empty one", flush=True)
+
+    def ledger(w, folder):
+        rows = {"4:1336:abc": {"fingerprint": {"name": "CARD A", "count": 4, "bytes": 1336, "sample": "abc"},
+                               "sessions": [{"folder": str(folder), "when": "2026-06-05T20:01:00"}]},
+                "9:9999:def": {"fingerprint": {"name": "CARD B", "count": 9, "bytes": 9999, "sample": "def"},
+                               "sessions": [{"folder": str(w.drive / ".studio" / "an earlier card"), "when": "2026-05-01T10:00:00"}]}}
+        write(w.home / "cards.json", {"cards": rows})
+
+    w = World(work, "t21").sorted_backup(shoots=(("Beach", 3),))
+    ledger(w, w.session)
+    damaged = cut_short(w.home / "cards.json", 0.8) and (w.home / "cards.json").read_bytes()
+    code, out = w.settle()
+    check("the settle still finishes (exit 0) and says one plain line about the list",
+          code == 0 and (w.records / "settled.json").exists() and "I couldn't update my list of memory cards just now." in out
+          and "ledger" not in out and no_traceback(out), f"exit {code}\n{out}")
+    check("the list that can't be read is left exactly as it is (before: an empty list was saved over it, every card forgotten)",
+          (w.home / "cards.json").read_bytes() == damaged, (w.home / "cards.json").read_bytes()[:120])
+
+    w = World(work, "t21-ordinary").sorted_backup(shoots=(("Beach", 3),))
+    ledger(w, w.session)
+    code, out = w.settle()
+    rows = read(w.home / "cards.json")["cards"]
+    check("stays the same: a list that reads is pointed at the records where they are now, the other cards untouched, nothing said",
+          code == 0 and rows["4:1336:abc"]["sessions"][0]["folder"] == str(w.records)
+          and rows["9:9999:def"]["sessions"][0]["folder"].endswith("an earlier card") and "list of memory cards" not in out
+          and whole(w.home / "cards.json"), out)
+
+    tool = Path(work) / "t21-scripts"
+    shutil.copytree(SCRIPTS, tool, ignore=shutil.ignore_patterns("__pycache__"))
+    with open(tool / "cards.py", "a", encoding="utf-8") as f:
+        f.write(CARDS_STAND_IN)
+    w = World(work, "t21-repoint", scripts=tool).sorted_backup(shoots=(("Beach", 3),))
+    ledger(w, w.session)
+    kept = (w.home / "cards.json").read_bytes()
+    code, out = w.settle()
+    asked = [json.loads(x) for x in (tool / "repoint-asked.jsonl").read_text(encoding="utf-8").splitlines()] if (tool / "repoint-asked.jsonl").exists() else []
+    check("when the list has its own repoint(was, now), the settle asks that, once, and saves nothing itself",
+          code == 0 and asked == [[str(w.session), str(w.records)]] and (w.home / "cards.json").read_bytes() == kept
+          and "list of memory cards" not in out, f"{asked}\n{out}")
+    (tool / "say-unreadable").write_text("x", encoding="utf-8")
+    w = World(work, "t21-repoint-unreadable", scripts=tool).sorted_backup(shoots=(("Beach", 3),))
+    code, out = w.settle()
+    check("... and a list its own state() calls unreadable is one plain line, never a failed settle",
+          code == 0 and (w.records / "settled.json").exists() and "I couldn't update my list of memory cards just now." in out, out)
+
+
+GATE = ("import settle, rename_shoot\nd = Path(sys.argv[2])\nwhat = json.loads(sys.argv[3])\n"
+        "if what != 'absent':\n    rename_shoot.standing = lambda studio: what\n"
+        "elif hasattr(rename_shoot, 'standing'):\n    del rename_shoot.standing\n"
+        "print('GATE:' + json.dumps(settle.gates(d)))\n")
+
+
+def d12(work):
+    print("D12: the settle's gate tells a rename that is half done from one that finished with a note", flush=True)
+    w = World(work, "d12")
+    d = w.base / "gate" / "_studio"
+    d.mkdir(parents=True)
+    write(d / "sort-log.json", {"moves": [], "verified": 0, "problems": []})
+    closed = "a rename is unfinished or had problems"
+    later, plain_end = "2026-06-05T21:00:00 (finished on a later run)", "2026-06-05T21:00:00"
+
+    def gate(entry, standing="absent"):
+        write(d / "rename-log.json", {"renames": [entry]})
+        code, out = w.py(GATE, d, json.dumps(standing))
+        return json.loads(out.split("GATE:", 1)[1]) if "GATE:" in out else f"exit {code}: {out}"
+
+    note = {"shoot": "s1", "moves": [], "finished": later, "problems": ["could not verify Beach/IMG_0001.xmp"]}
+    check("a rename finished on a later run whose problem no longer stands (standing() is empty) opens the gate",
+          gate(note, []) is None, gate(note, []))
+    check("... while something still stands it stays closed", gate(note, ["could not verify Beach/IMG_0001.xmp"]) == closed
+          and gate(dict(note, problems=[]), ["could not verify Beach/IMG_0001.xmp"]) == closed)
+    check("a rename that is half done closes the gate whatever stands", gate({"shoot": "s1", "moves": [], "problems": []}, []) == closed)
+    check("an ordinary rename that ended with a problem closes it too: standing() only answers for renames finished later",
+          gate(dict(note, finished=plain_end), []) == closed)
+    check("an answer of a shape nobody promised is never read as 'nothing stands'", gate(note, {"notes": []}) == closed and gate(note, 0) == closed)
+    check("stays the same: with no standing() to ask, every rename with a problem on record closes the gate",
+          gate(note) == closed and gate({"shoot": "s1", "moves": [], "problems": []}) == closed)
+    check("stays the same: a finished, clean rename leaves it open, asked or not",
+          gate(dict(note, problems=[]), []) is None and gate(dict(note, problems=[], finished=plain_end)) is None)
+
+
+LOCK = getattr(stat, "UF_IMMUTABLE", 0x2)       # Finder's "Locked": what a card's Protect mark was copied as
+
+
+def t2(work):
+    print("T2: a copy that carries the camera's lock is unlocked (the copy only) and sorted", flush=True)
+    if WINDOWS or not hasattr(os, "chflags"):
+        return skip("T2", "this computer has no 'Locked' mark of the Mac's kind to put on a file")
+    w = World(work, "t2").make_backup(shoots=(("Beach", 4),), kinds=(".CR2",), sidecar=True)
+    photo = w.session / "DCIM" / "100CANON" / "IMG_0003.CR2"
+    try:
+        os.chflags(photo, LOCK)
+    except OSError:
+        return skip("T2", "this drive keeps no 'Locked' mark")
+    code, out = w.sort()
+    there = w.session / "Beach" / "IMG_0003.CR2"
+    log = read(w.studio / "sort-log.json") if whole(w.studio / "sort-log.json") else {}
+    check("the sort finishes (exit 0, no Python error) with the locked copy in its shoot folder, byte for byte",
+          code == 0 and no_traceback(out) and there.is_file() and sha(there) == w.bytes["IMG_0003.CR2"] and w.all_bytes_there()
+          and len(list((w.session / "Beach").iterdir())) == 8, f"exit {code}\n{out}")
+    check("the lock came off that one copy, and the sort says so in plain words",
+          there.is_file() and not os.stat(there).st_flags & LOCK and "1 photo was protected in the camera" in out
+          and "I took the lock off my copy only; the memory card is as it was." in out, out)
+    check("the log keeps which photo carried the mark, and the move is proved like any other",
+          [m["to"] for m in log.get("moves", []) if m.get("was_locked")] == ["Beach/IMG_0003.CR2"] and log.get("unlocked") == 1
+          and log.get("verified") == 8 and not log.get("problems"), {k: log.get(k) for k in ("unlocked", "verified", "problems")})
+    code, out = w.settle()
+    check("... and the backup goes on to be put away", code == 0 and (w.records / "settled.json").exists(), out)
+
+    w = World(work, "t2-wont-unlock").make_backup(shoots=(("Beach", 4),), kinds=(".CR2",))
+    photo = w.session / "DCIM" / "100CANON" / "IMG_0003.CR2"
+    os.chflags(photo, LOCK)
+    code, out = w.run_with("import this_computer\nthis_computer.clear_lock_mark = lambda p: False\n", "sort.py", w.session)
+    check("a copy the drive will not unlock stops the sort in plain words naming the photo (exit 1), never a Python error",
+          code == 1 and no_traceback(out) and "I couldn't move IMG_0003.CR2: my copy of it is locked" in out
+          and photo.is_file() and os.stat(photo).st_flags & LOCK and w.all_bytes_there(), f"exit {code}\n{out}")
+    code, out = w.sort()
+    check("... and the same command finishes it once the copy can be unlocked", code == 0 and (w.session / "Beach" / "IMG_0003.CR2").is_file()
+          and read(w.studio / "sort-log.json").get("verified") == 4, out)
+
+    w = World(work, "t2-aside").make_backup(shoots=(("Beach", 2),))
+    os.chflags(w.session / "MISC" / "M01.CTG", LOCK)        # a locked file that is not a photo is set aside the same way
+    code, out = w.sort()
+    check("a locked file that is set aside (not a photo) no longer stops the sort either",
+          code == 0 and no_traceback(out) and (w.studio / "from-the-card" / "MISC" / "M01.CTG").is_file(), f"exit {code}\n{out}")
+
+    w = World(work, "t2-ordinary").make_backup(shoots=(("Beach", 3),))
+    code, out = w.sort()
+    log = read(w.studio / "sort-log.json")
+    check("stays the same: with no locked copy nothing is said and nothing is noted",
+          code == 0 and "protected" not in out and "unlocked" not in log and not any("was_locked" in m for m in log["moves"]), out)
+
+
+def t3(work):
+    print("T3: a photo or a clip of a kind the Assistant can't show is not called 'not a photo'", flush=True)
+    w = World(work, "t3").make_backup(shoots=(("Beach", 2),))
+    m = read(w.studio / "manifest.json")
+    for name in ("SDIM0001.X3F", "00000.MTS"):
+        b = f"pretend {name} ".encode() * 40
+        (w.session / "MISC" / name).write_bytes(b)
+        m["files"][f"MISC/{name}"] = dict(m["files"]["MISC/M01.CTG"], sha256=hashlib.sha256(b).hexdigest(), size=len(b))
+    write(w.studio / "manifest.json", m)
+    code, out = w.sort()
+    check("the two are named by kind as files the Assistant doesn't know how to show; only the camera's own file is 'not a photo'",
+          code == 0 and "2 files the Assistant doesn't know how to show (mts, x3f) set aside" in out
+          and "1 file that is not a photo set aside" in out and "or a kind the Assistant doesn't know how to show)" in out, f"exit {code}\n{out}")
+    check("... and they are kept as before: with the backup's records, byte for byte, on the log's list",
+          all(sha(w.studio / "from-the-card" / "MISC" / n) == m["files"][f"MISC/{n}"]["sha256"] for n in ("SDIM0001.X3F", "00000.MTS"))
+          and len(read(w.studio / "sort-log.json").get("set_aside") or []) == 3)
+    w = World(work, "t3-ordinary").make_backup(shoots=(("Beach", 2),))
+    code, out = w.sort()
+    check("stays the same: with only the camera's own files left over, the words are the ones it always had",
+          code == 0 and "left where they are: 1 (no capture time, or not a photo or a clip)" in out
+          and "1 file that is not a photo set aside in _studio/from-the-card" in out and "know how to show" not in out, out)
+
+
+def t15(work):
+    print("T15: a name the drive spells another way than the card did still finds its fingerprint", flush=True)
+    card_way, drive_way = unicodedata.normalize("NFC", "Séance d'été"), unicodedata.normalize("NFD", "Séance d'été")
+    w = World(work, "t15").make_backup(shoots=(("Beach", 3),), kinds=(".CR2", ".JPG"), sidecar=True, folder=f"DCIM/{drive_way}")
+    m = read(w.studio / "manifest.json")
+    m["files"] = {k.replace(drive_way, card_way): v for k, v in m["files"].items()}     # the list of files spells it as the card did
+    write(w.studio / "manifest.json", m)
+    index = read(w.studio / "index.json")
+    check("(the test's own backup: the index and the list of files spell the folder two ways)",
+          all(drive_way in p["file"] for p in index["photos"]) and all(card_way in k or k.startswith("MISC") for k in m["files"])
+          and card_way != drive_way)
+    code, out = w.sort()
+    log = read(w.studio / "sort-log.json") if (w.studio / "sort-log.json").exists() else {}
+    names = sorted(p.name for p in (w.session / "Beach").iterdir()) if (w.session / "Beach").is_dir() else []
+    check("the sort finds every photo's fingerprint and sorts it (before: 'no verified record in the backup manifest', never sorted)",
+          code == 0 and no_traceback(out) and len(names) == 9 and log.get("verified") == 9 and not log.get("problems")
+          and w.all_bytes_there(), f"exit {code}\n{out}")
+    check("each pair's sidecar went with it, once, and only the camera's own file is left to set aside",
+          names.count("IMG_0002.xmp") == 1 and "left where they are: 1 (" in out and len(log.get("set_aside") or []) == 1, out)
+    code, out = w.settle()
+    done = read(w.records / "settle-log.json") if (w.records / "settle-log.json").exists() else {}
+    check("the settle knows each photo by the backup's own fingerprint (none has to be worked out afresh)",
+          code == 0 and sorted(Path(k).suffix for k in done.get("extra_hash") or {"x": 0}) == [".xmp"] * 3 and done.get("checked") == 9,
+          f"exit {code} {sorted(done.get('extra_hash') or {})}\n{out}")
+
+    w = World(work, "t15-undated").make_backup(shoots=(("Beach", 3),), folder=f"DCIM/{drive_way}")
+    index, groups = read(w.studio / "index.json"), read(w.studio / "groups.json")
+    lost = f"DCIM/{drive_way}/IMG_0003.JPG"
+    index["photos"] = [p for p in index["photos"] if p["file"] != lost]
+    index["no_date"] = [lost]
+    groups["groups"][0]["files"].remove(lost)
+    write(w.studio / "index.json", index)
+    write(w.studio / "groups.json", groups)
+    m = read(w.studio / "manifest.json")
+    m["files"] = {k.replace(drive_way, card_way): v for k, v in m["files"].items()}
+    write(w.studio / "manifest.json", m)
+    code, out = w.sort()
+    check("a photo with no date in such a folder is still called a photo when it is set aside",
+          code == 0 and "1 photo or video clip with no date" in out and "1 file that is not a photo set aside" in out
+          and len(read(w.studio / "sort-log.json").get("set_aside_undated") or []) == 1, f"exit {code}\n{out}")
+
+    w = World(work, "t15-two").make_backup(shoots=(("Beach", 2),), folder=f"DCIM/{drive_way}")
+    m = read(w.studio / "manifest.json")
+    one = f"DCIM/{drive_way}/IMG_0001.JPG"
+    m["files"][one.replace(drive_way, card_way)] = dict(m["files"][one], sha256="0" * 64)   # two entries, one spelling apart
+    write(w.studio / "manifest.json", m)
+    code, out = w.sort()
+    log = read(w.studio / "sort-log.json") if (w.studio / "sort-log.json").exists() else {}
+    check("stays the same: a name that is in the list as written is taken as written, never swapped for its other spelling",
+          code == 0 and [x["sha256"] for x in log.get("moves", []) if x["from"] == one] == [w.bytes["IMG_0001.JPG"]], f"exit {code}\n{out}")
+
+
 # ---------------------------------------------------------------- the ordinary day, against the scripts as they were
 
 TIMES = ("started", "finished", "planned", "when", "built", "noted")
@@ -683,13 +1180,18 @@ def earlier_scripts(work):
     return old
 
 
+KEPT_BEFORE = ("sort-log.prev.json", "settle-log.prev.json", "manifest.prev.json")   # T19: the one thing new in a backup's records
+
+
 def one_day(work, name, scripts, flow):
     w = World(work, name, scripts=scripts)
     said = flow(w)
     records = w.records if w.records.exists() else w.studio
     recs = {f: plain(read(records / f), w.base) for f in ("sort-log.json", "settle-log.json", "settled.json", "index.json",
                                                            "groups.json", "shoots.json", "manifest.json") if (records / f).exists()}
-    return {"said": [(c, plain_text(o, w.base)) for c, o in said], "tree": w.tree(hidden=True), "records": recs}
+    tree = w.tree(hidden=True)
+    return {"said": [(c, plain_text(o, w.base)) for c, o in said], "tree": [f for f in tree if Path(f).name not in KEPT_BEFORE],
+            "new": sorted({Path(f).name for f in tree if Path(f).name in KEPT_BEFORE}), "records": recs}
 
 
 def same(work):
@@ -741,9 +1243,12 @@ def same(work):
             k = diff[0]
             detail = f"{k}\n   before: {json.dumps(a.get(k, a['records'].get(k)))[:700]}\n   now:    {json.dumps(b.get(k, b['records'].get(k)))[:700]}"
         check(f"the same words, folders, file names and records as before: {label}", not diff, detail)
+        check("... and the only new files are the versions before of the Assistant's own records", a["new"] == []
+              and set(b["new"]) <= set(KEPT_BEFORE) and "sort-log.prev.json" in b["new"], b["new"])
 
 
-GROUPS = {"T24": t24, "T25": t25, "T26": t26, "T27": t27, "T49": t49, "N6": n6, "same": same}
+GROUPS = {"T24": t24, "T25": t25, "T26": t26, "T27": t27, "T49": t49, "N6": n6,
+          "T19": t19, "T20": t20, "T21": t21, "D12": d12, "T2": t2, "T3": t3, "T15": t15, "same": same}
 
 
 def main():
@@ -755,12 +1260,19 @@ def main():
                 continue
             group(work)
     finally:
-        for dp, dn, _ in os.walk(work):     # a folder a check made read-only must not keep the scratch folder alive
+        for dp, dn, fn in os.walk(work):    # a folder a check made read-only must not keep the scratch folder alive
             for d in dn:
                 try:
                     os.chmod(Path(dp) / d, 0o755)
                 except OSError:
                     pass
+            if hasattr(os, "chflags"):      # nor a file a check locked (T2): the test's own scratch files only
+                for f in fn:
+                    try:
+                        if os.lstat(Path(dp) / f).st_flags & LOCK:
+                            os.chflags(Path(dp) / f, 0)
+                    except OSError:
+                        pass
         shutil.rmtree(work, ignore_errors=True)
     print()
     if SKIPPED:
