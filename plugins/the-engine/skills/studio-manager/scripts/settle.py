@@ -75,12 +75,20 @@ OUR_WORDS = {
              "left out, the rest are checked.)"),
     "saved_again": ("({n} of this backup's files {was} saved again since the backup (an edit, most likely); "
                     "left exactly as {it_is}, the rest are checked.)"),
+    # T24: a photo or a clip whose bytes are not the card's and that does not look like an edit (empty, cut short, or a
+    # kind no program saves over). Always a problem: the backup is not put away as done while one stands.
+    "damaged": ("{n} photo{s} or video clip{s} on your drive no longer match{es} what came off the card, and may be damaged. "
+                "Keep the card as it is, and tell the Assistant."),
+    # T24: a rename or a join made since this settle was cut off was itself cut off
+    "rename_cut": ("A rename or a join of these shoots was cut off part way, so I haven't moved anything more. "
+                   "Nothing is lost. Finish that rename first, then say go."),
     # T25: a rename or a join (of any backup on this computer) kept its turn for the whole wait. Exit 3.
     "busy": ("A rename or a join is still at work on this computer, so the shoots stay where they are for now. "
              "Nothing was moved. Say go and I'll put them where they belong."),
     # T25: the settle's own log names places that are not where this log itself is today (the drive is under another name)
     "drive_moved": ("The drive this backup is on shows up under a different name today than when its shoots started "
-                    "moving, so I haven't moved anything. Eject it, plug it back in, and say go."),
+                    "moving, so I haven't moved anything. Eject it, plug it back in, and say go. If you renamed the drive or "
+                    "the folder your shoots go in, give it its old name back first."),
     # N6: the computer refused the very first move, before anything had moved. Exit 6, through leave().
     "cant_write": ("I can't write to {place} right now, so the shoots stay together in their backup folder. "
                    "Nothing was moved."),
@@ -103,6 +111,12 @@ OUR_WORDS = {
     "plan_again": ("(my note of an earlier try at this can't be read, and no shoot folder had moved yet, "
                    "so I'm starting it again from the beginning.)"),
     "settled_again": "(the note that this backup was put away can't be read, so I'm checking it all again.)",
+    "settled_note_back": "(the note that this backup was put away couldn't be read, so I wrote it again.)",
+    "index_unread": ("(this backup's list of photos can't be read right now. The photos themselves are checked and where "
+                     "they belong. Tell the Assistant.)"),
+    # any step: the drive itself refused part way (full, read-only, pulled)
+    "drive_refused": ("The drive wouldn't let me carry on just now ({why}), so I stopped there. Nothing is lost: every "
+                      "photo is still on your drive. Check that the drive is plugged in, has room and can be written to, and say go."),
     # T21: the list of memory cards could not be told where this backup's records are now. Never a failed settle.
     "cards_not_followed": ("(I couldn't update my list of memory cards just now. Your photos are where they belong.)"),
 }
@@ -330,15 +344,28 @@ def note_words(gone, saved):
     return out
 
 
+def damaged_words(damaged):
+    n = len(damaged)
+    return OUR_WORDS["damaged"].format(n=n, s="" if n == 1 else "s", es="es" if n == 1 else "")
+
+
 def settled_notes(studio):
-    """For the report (T24): {"gone": [...], "saved_again": [...], "words": [...]} from a settled backup's
-    settled.json; the lists are empty on an ordinary day. Never raises."""
+    """For the report (T24): {"gone": [...], "saved_again": [...], "damaged": [...], "words": [...]}. The first two
+    from a settled backup's settled.json; "damaged" from the settle's log, only while the backup could not be put
+    away because of it (then the card must be kept). The lists are empty on an ordinary day. Never raises."""
     try:
         d = record_file.look(Path(studio) / "settled.json")[1] or {}
         gone, saved = list(d.get("gone") or []), list(d.get("saved_again") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         gone, saved = [], []
-    return {"gone": gone, "saved_again": saved, "words": note_words(gone, saved)}
+    damaged = []
+    try:
+        if not (Path(studio) / "settled.json").exists():
+            damaged = list((record_file.look(Path(studio) / "settle-log.json")[1] or {}).get("damaged") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return {"gone": gone, "saved_again": saved, "damaged": damaged,
+            "words": note_words(gone, saved) + ([damaged_words(damaged)] if damaged else [])}
 
 
 def stopped(log, log_path, e, words):
@@ -401,12 +428,39 @@ def sha256_of(path, chunk=4 * 1024 * 1024):
     return h.hexdigest()
 
 
+def list_covers(records, m):
+    """Is this version before of the backup's list of files good enough to stand in for the newest one? The copy
+    saves the list many times while it works, so the version before can be from half way through, or from before a
+    clip was turned upright. Only when it says the copy finished, and it has every photo the index has and every
+    file the sort moved, each with the same fingerprint. The index or the sort's log not reading is a no."""
+    try:
+        files = m.get("files") or {}
+        if not m.get("finished") or not files:
+            return False
+        have = {}
+        for k, v in files.items():
+            have.setdefault(this_computer.name_key(str(k).replace("\\", "/") if this_computer.WINDOWS else k), []).append(v)
+        photos = (record_file.read(Path(records) / "index.json", prev=False)[0] or {}).get("photos") or []
+        moves = (record_file.read(Path(records) / "sort-log.json", prev=False, missing={})[0] or {}).get("moves") or []
+        asked = [(x.get("original") or x.get("file"), x.get("sha256")) for x in photos] + [(x.get("from"), None) for x in moves]
+        for rel, digest in asked:
+            got = have.get(this_computer.name_key(rel)) or []
+            if not got or (digest and not any(v.get("sha256") == digest for v in got)):
+                return False
+        return True
+    except (OSError, AttributeError, TypeError):
+        return False
+
+
 def backup_hashes(records, strict=False):
     """Where each photo is now -> the hash the backup recorded for it when it came off the card. With strict, a
     record that is there and can't be read is passed on (record_file.Unreadable, an OSError) and never answered
     as "no hashes" (T19); without, {} as before (then nothing passes on a hash it does not have)."""
     try:
-        files = (record_file.read(records / "manifest.json", missing={})[0] or {}).get("files", {})
+        listed, how = record_file.read(records / "manifest.json", missing={})
+        if how == "prev" and not list_covers(records, listed):
+            raise record_file.Unreadable(records / "manifest.json", "its version before is not the whole list")
+        files = (listed or {}).get("files", {})
         photos = (record_file.read(records / "index.json", prev=False, missing={})[0] or {}).get("photos", [])
     except record_file.Unreadable:
         if strict:
@@ -548,6 +602,42 @@ DAY_FOLDER_LEFT = ("Everything is in its place and checked. One empty folder, {n
                    "window has it open. It holds nothing now, so you can delete it whenever you like.")
 
 
+SAVED_OVER = {".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".psb", ".dng", ".png", ".heic", ".heif"}   # kinds an editing program saves over
+
+
+def looks_edited(path, st, was):
+    """T24: this file is there and its bytes are not the card's. Is that an edit somebody saved, or damage? The same
+    pulled cable that cuts a settle off can leave a file empty, cut short or ending in nothing, so only what
+    really looks like an edit is one: saved later than the plan, of a kind programs save over (a sidecar; a JPEG,
+    TIFF, Photoshop, DNG, PNG or HEIC), and whole as far as its two ends can tell. A camera's own RAW or a clip is
+    never edited in place. In doubt, False: the backup then says so and the card is kept."""
+    kind = Path(path).suffix.lower()
+    if st.st_size == 0 or st.st_mtime_ns <= was[2] or (kind != ".xmp" and kind not in SAVED_OVER):
+        return False
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            f.seek(max(0, st.st_size - 4096))
+            tail = f.read()
+    except OSError:
+        return False
+    if not tail.strip(b"\0"):
+        return False
+    if kind == ".xmp":
+        return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<") and tail.rstrip(b"\0 \t\r\n").endswith(b">")
+    if kind in (".jpg", ".jpeg"):
+        return head.startswith(b"\xff\xd8\xff") and b"\xff\xd9" in tail       # its end is there: never one cut short
+    if kind == ".png":
+        return head.startswith(b"\x89PNG") and b"IEND" in tail
+    if st.st_size < was[1]:
+        return False            # the other kinds carry no mark at their end: a smaller one may be one cut short
+    if kind in (".heic", ".heif"):
+        return head[4:8] == b"ftyp"
+    if kind in (".psd", ".psb"):
+        return head.startswith(b"8BPS")
+    return head[:4] in (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+")     # TIFF and DNG
+
+
 def finish(log, log_path):
     """Everything after the shoot folders are up: records, the empty day folder, the check, the ledger."""
     session, parent, records = Path(log["session_was"]), Path(log["parent"]), Path(log["records"])
@@ -561,8 +651,8 @@ def finish(log, log_path):
         # before kept: it was written straight over itself, and a stop in that instant left it empty for good.
         try:
             m, how = record_file.read(studio_now / "manifest.json")
-            if how == "missing":
-                raise record_file.Unreadable(studio_now / "manifest.json", "not there")
+            if how == "missing" or (how == "prev" and not list_covers(studio_now, m)):
+                raise record_file.Unreadable(studio_now / "manifest.json", "not there, or its version before is not the whole list")
         except record_file.Unreadable as e:
             stop_plainly(e)
         if how == "prev":
@@ -605,7 +695,7 @@ def finish(log, log_path):
     # T24: what changed in a shoot folder between a cut-off settle and this run is theirs to have changed (a reject
     # deleted, an edit saved). It is noted and said, never a problem: before, one deleted reject or one saved
     # sidecar meant the settle could never finish. A file only counts as gone when its folder's drive is answering.
-    gone, saved_again = [], []
+    gone, saved_again, damaged = [], [], []
     place_there = parent.is_dir()
     for rel, want in log["ident"].items():
         if this_computer.housekeeping_file(Path(rel).name):
@@ -634,12 +724,12 @@ def finish(log, log_path):
             except OSError:
                 same = False
             if not same:
-                if st.st_size != want[1] or st.st_mtime_ns != want[2]:
-                    # T24: its size or its saved-at time is not what it was when the plan was written, so it was
-                    # saved again since (Lightroom writing a sidecar). A move never changes either. Noted.
+                if looks_edited(p, st, want):
+                    # T24: saved again since the plan was written (Lightroom writing a sidecar). Noted.
                     saved_again.append(rel)
                     continue
-                # same size, same saved-at time, and still not the bytes the backup took: nothing explains that
+                # not the bytes the backup took, and nothing says somebody edited it: it may be damaged
+                damaged.append(rel)
                 log["problems"].append(f"not the same file after the move: {rel}" if want_hash
                                        else f"could not prove it is the same file after the move (no hash on record): {rel}")
                 continue
@@ -652,21 +742,105 @@ def finish(log, log_path):
     log["checked"] = checked
     log["checked_by_reading"] = hashed
     log.pop("notes", None)
+    log.pop("damaged", None)
+    if damaged:
+        log["damaged"] = damaged        # (T24) for the report: settled_notes() hands it on
     if gone or saved_again:
         log["notes"] = {"gone": gone, "saved_again": saved_again}
     log["status"] = "done" if not log["problems"] else "done with problems"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     save_log(log_path, log)
     if not log["problems"]:
-        settled = {"session_was": log["session_was"], "folders": log["folders"], "when": log["finished"], "checked": checked}
-        if gone:
-            settled["gone"] = gone                  # T24: only when there is something to say
-        if saved_again:
-            settled["saved_again"] = saved_again
-        record_file.write_whole(records / "settled.json", settled, prev=True)    # (T19) whole or not at all
+        record_file.write_whole(records / "settled.json", settled_note(log), prev=True)    # (T19) whole or not at all
         if not cards_follow(log["session_was"], records):
             say(OUR_WORDS["cards_not_followed"])
     return records, checked
+
+
+def settled_note(log):
+    """What settled.json says, from a settle log that is done."""
+    note = {"session_was": log["session_was"], "folders": log["folders"], "when": log["finished"], "checked": log["checked"]}
+    for k in ("gone", "saved_again"):               # T24: only when there is something to say
+        if (log.get("notes") or {}).get(k):
+            note[k] = log["notes"][k]
+    return note
+
+
+def later_moves(studio, since):
+    """T24: every rename and join of this backup made since `since` (when this settle was planned), oldest first:
+    (finished, {old place: new place}, the folder a join gathered in or None). Raises record_file.Unreadable."""
+    out = []
+    for name, key in (("rename-log.json", "renames"), ("join-log.json", "joins")):
+        for e in (record_file.read(studio / name, prev=False, missing={})[0] or {}).get(key) or []:
+            when = str(e.get("started") or e.get("planned") or "")
+            if when >= str(since or ""):
+                moves = {m["from"]: m["to"] for m in e.get("moves") or [] if m.get("from") and m.get("to") and not m.get("phantom")}
+                out.append((when, bool(e.get("finished")), moves, e.get("staging")))
+    return [x[1:] for x in sorted(out, key=lambda x: x[0])]
+
+
+def follow_names(log, studio):
+    """T24, T25: a shoot renamed or joined between a cut-off settle and this run is followed, so its folder still goes
+    up and its photos are checked where they are. Before, the settle looked for the old names: a folder "neither"
+    here nor there for good, or a whole shoot called deleted. The log's folders and list of files take the names
+    the rename and join logs give, and only for a file that is really there under the new one and is the same file
+    or is no longer under the old one; each is proved afterwards like any other. True when something changed.
+    With no rename or join since the plan, nothing is looked at and nothing changes."""
+    steps = later_moves(studio, log.get("started"))
+    if not steps:
+        return False
+    session, parent = Path(log["session_was"]), Path(log["parent"])
+
+    def find(rel):
+        for root in (session, parent):
+            try:
+                return os.stat(root / rel)
+            except OSError:
+                pass
+        return None
+
+    def names(rel):
+        """Every place the logs could have it now, the newest first (a move that did not happen leaves a file
+        in the renamed folder under its old name)."""
+        seen = [rel]
+        for _done, moves, staging in steps:
+            for r in list(seen):
+                if r in moves:
+                    to = moves[r]
+                    rest = Path(*Path(r).parts[1:])
+                    seen += [(Path(staging) / Path(*Path(to).parts[1:])).as_posix()] if staging else []
+                    seen += [(Path(Path(to).parts[0]) / rest).as_posix(), to]
+        return [x for x in dict.fromkeys(reversed(seen)) if x != rel]
+
+    halfway = {r for done, moves, _s in steps if not done for r in moves}
+    ident, extra, changed = {}, {}, False
+    for rel, want in log["ident"].items():
+        old = find(rel)
+        now_at = rel
+        for r in names(rel):
+            st = find(r)
+            if st is not None and (old is None or (want[0] and [st.st_ino, st.st_size, st.st_mtime_ns] == want)):
+                now_at = r
+                break
+        if halfway and (find(now_at) is None or now_at != rel) and ({rel, now_at} | set(names(rel))) & halfway:
+            say(OUR_WORDS["rename_cut"])
+            sys.exit(1)
+        ident[now_at] = want
+        if rel in (log.get("extra_hash") or {}):
+            extra[now_at] = log["extra_hash"][rel]
+        changed = changed or now_at != rel
+    folders = []
+    for f in log["folders"]:
+        to = [Path(b).parts[0] for a, b in zip(log["ident"], ident) if Path(a).parts[0] == f and Path(b).parts[0] != f]
+        gone_from = find(f) is None or any(same_folder(r / f, r / t) for r in (session, parent) for t in to)
+        folders += ([] if to and gone_from else [f]) + to
+    if not changed or len(ident) != len(log["ident"]):
+        return False
+    log["followed"] = {"when": now(), "folders_were": log["folders"]}
+    log["ident"], log["folders"] = ident, list(dict.fromkeys(folders))
+    if log.get("extra_hash"):
+        log["extra_hash"] = extra
+    return True
 
 
 def cards_follow(session_was, records):
@@ -696,6 +870,45 @@ def cards_follow(session_was, records):
         return False
 
 
+def already(root, studio, quiet=False):
+    """True when this backup is put away: said, and the small things a last run could not do are done now.
+    T19: a note that is there and reads as nothing (a save cut short by an older version) is written again from the
+    settle's own log when that log says the settle was done; the photos are not looked for again (a shoot may have
+    been renamed since). With a log that does not say so, the settle finishes it, every photo checked. A note that
+    is only in use this instant is there, so the backup is put away, as before."""
+    sstate, sdone = record_file.look(studio / "settled.json")
+    if sstate == "damaged":
+        log = record_file.look(studio / "settle-log.json")[1] or {}
+        try:
+            if log.get("status") != "done" or log.get("problems") or studio.name == "_studio":
+                raise KeyError("status")
+            sdone = settled_note(log)
+            record_file.write_whole(studio / "settled.json", sdone, prev=True)
+            say(OUR_WORDS["settled_note_back"])
+        except (OSError, KeyError, TypeError, AttributeError):
+            if not quiet:
+                say(OUR_WORDS["settled_again"])
+            return False
+    elif sstate == "missing":
+        return False
+    say(f"Already settled: the shoots are in {root}.")
+    try:  # an emptied day folder a PC's folder window held last time comes down now, if it is still there
+        was = Path((sdone or {})["session_was"])
+        if was.is_dir() and was.parent == root and all(x.is_file() and this_computer.housekeeping_file(x.name)
+                                                       for x in was.iterdir()):
+            take_down_day_folder(was, studio)
+            say(f"The empty folder {was.name} is gone now.")
+    except (OSError, ValueError, KeyError):
+        pass
+    try:    # T49: an editing queue that could not be told where this backup went is told now
+        done = record_file.look(studio / "settle-log.json")[1] or {}
+        if (done.get("queue_follow") or {}).get("state") == "retry":
+            queue_follows(done, studio / "settle-log.json", studio)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("session", help="the day folder (or where it was)")
@@ -703,28 +916,7 @@ def main():
     a = ap.parse_args()
 
     root, studio = locate(a.session)
-    # T19: a note that is there and reads as nothing (a save cut short by an older version) is not "settled": the
-    # settle's own log finishes it again, every photo checked, and the note is written whole. One that is only in
-    # use this instant is there, so the backup is settled, as before.
-    sstate, sdone = record_file.look(studio / "settled.json")
-    if sstate == "damaged":
-        say(OUR_WORDS["settled_again"])
-    elif sstate != "missing":
-        say(f"Already settled: the shoots are in {root}.")
-        try:  # an emptied day folder a PC's folder window held last time comes down now, if it is still there
-            was = Path((sdone or {})["session_was"])
-            if was.is_dir() and was.parent == root and all(x.is_file() and this_computer.housekeeping_file(x.name)
-                                                           for x in was.iterdir()):
-                take_down_day_folder(was, studio)
-                say(f"The empty folder {was.name} is gone now.")
-        except (OSError, ValueError, KeyError):
-            pass
-        try:    # T49: an editing queue that could not be told where this backup went is told now
-            done = record_file.look(studio / "settle-log.json")[1] or {}
-            if (done.get("queue_follow") or {}).get("state") == "retry":
-                queue_follows(done, studio / "settle-log.json", studio)
-        except (OSError, ValueError, AttributeError):
-            pass
+    if already(root, studio):
         return
     cant = settings_cant_be_read()      # T20
     if cant:
@@ -736,6 +928,14 @@ def main():
         if not got:
             say(OUR_WORDS["busy"])
             sys.exit(3)     # not now, run it again: nothing was planned, nothing moved
+        # T25: another settle of this very backup may have finished while this one waited its turn: look again
+        try:
+            root, studio = locate(a.session)
+        except SystemExit:
+            root, studio = locate(root)         # they named the records folder, and it has moved since
+        if already(root, studio, quiet=True):
+            return
+        log_path = studio / "settle-log.json"
         done = work(a, root, studio, log_path)
     if done is None:
         return      # a dry run
@@ -780,6 +980,9 @@ def work(a, root, studio, log_path):
         if not (same_folder(studio, Path(log["session_was"]) / "_studio") or same_folder(studio, log["records"])):
             say(OUR_WORDS["drive_moved"])
             sys.exit(1)
+        if a.dry_run:
+            say("Dry run. Running this without --dry-run finishes it. Nothing moved.")
+            return None
         if log.get("status") == "planned":
             # T19: folders are still to move. The backup's own records are read first, as a fresh plan reads them:
             # with one that can't be read the settle could not finish, so it moves nothing more and says so.
@@ -787,7 +990,18 @@ def work(a, root, studio, log_path):
                 backup_hashes(studio, strict=True)
             except record_file.Unreadable as e:
                 stop_plainly(e)
+        elif record_file.cant_read(record_file.look(studio / "index.json", wait=0.3)[0]):
+            say(OUR_WORDS["index_unread"])      # the folders are up already; each file is still proved by itself
         keep_earlier(log)
+        try:
+            if follow_names(log, studio):       # T24, T25: renamed or joined since the cut-off
+                save_log(log_path, log)         # on record before anything moves
+        except record_file.Unreadable as e:
+            # a rename log that can't be read only matters when something is not where this settle left it
+            if not all(any((Path(log[k]) / rel).exists() for k in ("session_was", "parent")) for rel in log["ident"]):
+                stop_plainly(e)
+        except OSError:
+            stop_plainly(words=OUR_WORDS["cant_save_record"])
     else:
         if studio.name != "_studio":
             sys.exit("STOP: these records were moved without a settle log; will not guess.")
@@ -846,9 +1060,32 @@ def work(a, root, studio, log_path):
         say("PROBLEMS (every move is in settle-log.json):")
         for p in log["problems"][:10]:
             say(f"  - {p}")
+        if log.get("damaged"):
+            say(damaged_words(log["damaged"]))
         sys.exit(1)
     return log, records, checked
 
 
+def drive_said_no(e):
+    """The plain line for a drive that refused part way (full, read-only, a read or write error, pulled), or None
+    for any other error. Every move so far is in the step's own log, so running it again finishes."""
+    why = {errno.ENOSPC: "it is full", errno.EROFS: "it can only be read right now", errno.EIO: "it had trouble reading or writing",
+           errno.EACCES: "it isn't letting me change anything", errno.EPERM: "it isn't letting me change anything", errno.ENXIO: "it stopped answering",
+           errno.ENODEV: "it stopped answering"}
+    if getattr(errno, "EDQUOT", None):
+        why[errno.EDQUOT] = "it is full"
+    if isinstance(e, this_computer.HeldOpen):
+        return e.words
+    said = why.get(e.errno)
+    return OUR_WORDS["drive_refused"].format(why=said) if said else None
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as e:
+        line = drive_said_no(e)
+        if not line:
+            raise
+        say(line)
+        sys.exit(1)

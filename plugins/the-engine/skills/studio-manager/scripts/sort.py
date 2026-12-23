@@ -151,6 +151,11 @@ def load(studio, name, required=True):
         if required:
             sys.exit(f"STOP: {p} is missing. Run the earlier steps first.")
         return None
+    if how == "prev":
+        # the version before can be from half way through the copy, or from before a clip was turned: only used whole
+        from settle import list_covers
+        if not list_covers(studio, d):
+            sys.exit("STOP: " + OUR_WORDS["cant_read_record"].format(name=name))
     if how == "prev" and name not in _SAID:
         _SAID.add(name)
         say(OUR_WORDS["record_prev"])
@@ -270,7 +275,8 @@ OUR_WORDS = {
 # T3: kinds that are photos or video to the photographer though the Assistant can't read them. For the words only:
 # nothing is sorted, dated or shown by this list (that is index.MEDIA and this_computer.MORE_RAW). A kind that is
 # sorted never gets as far as being set aside, so a kind may stay here after the Assistant learns it.
-SEEN_ELSEWHERE = {".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".mkv", ".webm", ".3gp", ".lrv", ".insv", ".360", ".braw", ".r3d",
+# (.lrv is not one: it is the small preview an action camera keeps for itself, as report_page.CAMERA_FILES has it.)
+SEEN_ELSEWHERE = {".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".mkv", ".webm", ".3gp", ".insv", ".360", ".braw", ".r3d",
                   ".crm", ".crw", ".insp", ".eip", ".cap", ".webp", ".avif", ".jxl"}
 
 
@@ -531,8 +537,10 @@ def earlier_log(session, studio):
       "drive"  it can't be read, there is nothing to carry on from, and the index says no photo was ever recorded
                as sorted: the plan made today is checked against the drive as ever, and every photo found already
                moved is read again in full. Said.
-    Stops in plain words (nothing moved) when it is in use this instant, and when it can't be read while the
-    index already carries sorted photos: those moves could not be proved again without it."""
+               When the index does carry sorted photos, its old and new places and the backup's fingerprints stand in
+               for the log (moves_from_index), and only when every one of them is there and reads right.
+    Stops in plain words (nothing moved) when it is in use this instant, and when it can't be read and those moves
+    can't all be proved again without it."""
     log_path = studio / "sort-log.json"
     state, log = record_file.look(log_path)
     if state == "ok":
@@ -550,9 +558,63 @@ def earlier_log(session, studio):
         return {}, "none"       # an older note beside no log at all, and it does not fit the drive: as before
     index = load(studio, "index.json", required=False) or {}
     if any(p.get("original") for p in index.get("photos") or []):
-        say(OUR_WORDS["cant_read_log"])
-        sys.exit(2)
+        moves = moves_from_index(session, studio, index)
+        if not moves:
+            say(OUR_WORDS["cant_read_log"])
+            sys.exit(2)
+        return {"moves": moves}, "drive"
     return {}, "drive"
+
+
+def moves_from_index(session, studio, index):
+    """T19: the moves of a sort whose own log can't be read and has no version before (every backup made before
+    version 26 is one), put together again from what is known: the index keeps each photo's old place beside its
+    new one, and the backup's list of files has its fingerprint. Every file is read in full here. None when even
+    one is missing, is still at its old place too, or reads differently: then nothing is guessed."""
+    files = load(studio, "manifest.json").get("files", {})
+    spelled = {}
+    for k in files:
+        spelled.setdefault(this_computer.name_key(k), []).append(k)
+    shoots = {}
+    of_group = {g["id"]: g for g in (load(studio, "groups.json").get("groups") or [])}
+    for s in load(studio, "shoots.json").get("shoots") or []:
+        for g in s.get("groups") or []:
+            for f in (of_group.get(g) or {}).get("files") or []:
+                shoots[f] = s
+    out, sidecars = [], {}
+
+    def one(frm, to, s):
+        same = [frm] if frm in files else spelled.get(this_computer.name_key(frm)) or []
+        rec = files[same[0]] if len(same) == 1 else {}
+        a, b = session / frm, session / to
+        if not rec.get("sha256") or a.exists() or not b.is_file():
+            return None
+        st = os.stat(b)
+        if sha256_of(b) != rec["sha256"]:
+            return None
+        return {"from": frm, "to": to, "shoot": s.get("id"), "name": s.get("name") or s.get("suggested") or s.get("id"),
+                "sha256": rec["sha256"], "size": rec.get("size"), "moved": True, "ident": [st.st_ino, st.st_size, st.st_mtime_ns]}
+
+    try:
+        for p in index.get("photos") or []:
+            frm, to = p.get("original"), p["file"]
+            if not frm:
+                continue
+            s = shoots.get(to) or shoots.get(frm) or {}
+            m = one(frm, to, s)
+            if m is None:
+                return None
+            out.append(m)
+            for ext in (".xmp", ".XMP"):        # its sidecar went with it (with the first photo of a pair)
+                sc = Path(frm).with_suffix(ext).as_posix()
+                if sc in files:
+                    beside = sidecars.setdefault(sc, None) or one(sc, Path(to).with_suffix(ext).as_posix(), s)
+                    sidecars[sc] = beside
+    except OSError:
+        return None
+    if any(m is None and not (session / sc).exists() for sc, m in sidecars.items()):
+        return None
+    return out + [m for m in sidecars.values() if m]
 
 
 def move(src, dst):
@@ -758,7 +820,7 @@ def main():
                 break
             except this_computer.HeldOpen:
                 raise
-            except PermissionError as e:
+            except OSError as e:        # locked, read-only, full, or a read error
                 cant_move(log, log_path, src, e, "moving the photos")
             m["moved"] = True
             log["done"] += 1
@@ -802,7 +864,7 @@ def main():
                     move(src, dst)
                 except this_computer.HeldOpen:
                     raise
-                except PermissionError as e:
+                except OSError as e:
                     log["set_aside"] = aside
                     cant_move(log, log_path, src, e, "setting aside what is not a photo")
                 aside.append({"from": rel, "to": dst.relative_to(session).as_posix()})
@@ -817,7 +879,7 @@ def main():
                         dst = studio / "from-the-card" / rel
                         if not dst.exists():
                             dst.parent.mkdir(parents=True, exist_ok=True)
-                            this_computer.rename(x, dst)
+                            move(x, dst)        # (T2) Finder's own note can be locked too
                             aside.append({"from": rel.as_posix(), "to": dst.relative_to(session).as_posix()})
                 try:
                     this_computer.rmdir(d)
@@ -922,4 +984,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as err:
+        from settle import drive_said_no        # the drive refused part way (full, read-only, pulled): the log has every move
+        line = drive_said_no(err)
+        if not line:
+            raise
+        say(line)
+        sys.exit(1)
