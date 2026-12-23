@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+"""Drive safety, the "bytes" lane (Dec 23, 2026; docs/drive-safety-fix-plan-2026-12-23.md): the one step that
+changes bytes inside a photographer's file (a sideways video clip's 36-byte turn, in the backup's own copy), and
+the first-look pictures. One group per entry, each with the fault it closes and the ordinary day it must leave
+alone:
+
+  d11  a turn, a finished cut-off turn or an undo proves the file is the backup's own clip BEFORE it writes
+  t40  a clip an older run changed and never proved is finished or put back properly, and the step is never
+       called finished while one is half way (by a turn or by an undo)
+  t42  a turning log that can't be read is never taken for "no log": it is put back together from the backup's
+       list of files and the clips themselves, and what was there is kept
+  n10  the step takes the rename lock (and steps aside, never stopping the backup, when a rename has it), and a
+       clip that is a link is never written through
+  n9   one clip can be put back (--undo --only "<clip>"), and it stays put back
+  n8   two shoots that share a photo name each keep their own first-look picture
+
+Everything is pretend: a scratch STUDIO_HOME per backup, no drives looked at (STUDIO_DRIVES_FOR_TESTS names an
+empty list), pretend cards and drives that are folders in a scratch folder, the tiny test clip. No browser, no
+page server, no port, nothing on the screen. The memory card's files are hashed before and after.
+
+    python3 tests/drive_safety_bytes_check.py [--only <group>]
+
+DRIVE_SAFETY_SCRIPTS=<folder> points the test at another copy of the scripts (how each check was seen to fail on
+the scripts as they were before the change; that folder needs the reel skill's scripts beside it, as in the plugin).
+"""
+import hashlib
+import json
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SCRIPTS = Path(os.environ.get("DRIVE_SAFETY_SCRIPTS") or ROOT / "plugins" / "the-engine" / "skills" / "studio-manager" / "scripts")
+CLIP = HERE / "fixtures" / "loud-tone-3s.mp4"
+WINDOWS = os.name == "nt"
+FAILED, SKIPPED = [], []
+ENTRY_KEYS = ["file", "original", "turn", "how", "status", "at", "was", "now", "size", "card_sha256", "sha256", "checked"]
+
+PRELUDE = f"""
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, {str(SCRIPTS)!r})
+sys.dont_write_bytecode = True
+def out(x):
+    print("JSON:" + json.dumps(x, default=str))
+"""
+
+
+def check(what, ok, detail=""):
+    print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1400:]}"), flush=True)
+    if not ok:
+        FAILED.append(what)
+
+
+def skip(what, why):
+    SKIPPED.append(what)
+    print(f"  SKIP  {what}   [{why}]", flush=True)
+
+
+def base_env(env=None):
+    e = dict(os.environ)
+    for k in ("STUDIO_FOLDERS_FOR_TESTS", "STUDIO_SHOOT_LOCK_HELD"):
+        e.pop(k, None)
+    e.update({"STUDIO_NO_WINDOWS_FOR_TESTS": "1", "STUDIO_IDEAS_POPUP_FOR_TESTS": "off", "PYTHONDONTWRITEBYTECODE": "1",
+              "PYTHONUTF8": "1", "STUDIO_RENAME_WAIT_FOR_TESTS": "0.6"})
+    e.update({k: str(v) for k, v in (env or {}).items()})
+    return e
+
+
+def run(script, *args, env=None, timeout=600):
+    """(exit code, everything printed) of one of the plugin's scripts, run as a photographer's computer runs it."""
+    try:
+        r = subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, encoding="utf-8",
+                           errors="replace", env=base_env(env), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, f"TIMED OUT after {timeout} s"
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def py(code, env=None, timeout=600):
+    """Run a few lines against the plugin's scripts in a program of their own; what they hand to out(), and all
+    they printed."""
+    r = subprocess.run([sys.executable, "-c", PRELUDE + code], capture_output=True, encoding="utf-8", errors="replace",
+                       env=base_env(env), timeout=timeout)
+    text = (r.stdout or "") + (r.stderr or "")
+    got = None
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("JSON:"):
+            got = json.loads(line[5:])
+    return got, text
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def read(p):
+    return json.loads(Path(p).read_text(encoding="utf-8"))
+
+
+def clip_at(dst, when, pad):
+    """A copy of the tiny test clip whose own header says it was recorded at `when`, and whose bytes differ from
+    every other copy (so no two clips share a hash)."""
+    data = bytearray(CLIP.read_bytes())
+    at = data.find(b"mvhd")
+    assert at > 0 and data[at + 4] == 0, "the test clip's header is not the kind this test rewrites"
+    secs = int((when.astimezone(timezone.utc) - datetime(1904, 1, 1, tzinfo=timezone.utc)).total_seconds())
+    struct.pack_into(">II", data, at + 8, secs, secs)
+    dst.write_bytes(bytes(data) + b"\0" * pad)
+
+
+class Backup:
+    """A pretend card of three sideways clips, copied and checked by the real backup, up to its one look."""
+
+    def __init__(self, work, tag, turns=(90, 90, 270)):
+        self.home, self.drive, self.card = work / f"home-{tag}", work / f"drive-{tag}", work / f"CARD-{tag}"
+        self.home.mkdir()
+        self.drive.mkdir()
+        d = self.card / "DCIM" / "100CANON"
+        d.mkdir(parents=True)
+        nodrives = work / f"no-drives-{tag}.json"
+        nodrives.write_text("[]", encoding="utf-8")                 # the drives really plugged in are never looked at
+        self.env = {"STUDIO_HOME": self.home, "STUDIO_DRIVES_FOR_TESTS": nodrives}
+        start = datetime(2026, 6, 6, 10, 0, 0).astimezone()
+        self.files = [f"DCIM/100CANON/MVI_{8001 + i}.MP4" for i in range(3)]
+        for i, f in enumerate(self.files):
+            clip_at(self.card / f, start + timedelta(minutes=3 * i), pad=i + 1)
+        self.before = {f: sha(self.card / f) for f in self.files}
+        self.turns = turns
+        run("studio_file.py", "set", "--drive", self.drive, "--offered", "1", "--file-names", "shoot", env=self.env)
+        self.code, self.out = self.night()
+        self.session = self.drive / "2026-11-11 turn card"
+        self.st = self.session / "_studio"          # the records, until the backup is put away
+        self.ok = self.code == 4
+        if self.ok:
+            self.say_turns()
+
+    def night(self):
+        return run("night.py", "--source", self.card, "--name", "turn card", "--date", "2026-11-11", env=self.env)
+
+    def say_turns(self):
+        """What the Mac's look at the clip pages would have written: which way up each clip is."""
+        (self.st / "clip-sheets.json").write_text(json.dumps({"made": 3, "of": 3, "pages": [], "clips": [
+            {"n": i + 1, "file": f, "group": "g01", "turn": tn, "sure": bool(tn)} for i, (f, tn) in enumerate(zip(self.files, self.turns))]}),
+            encoding="utf-8")
+
+    def decide(self, name="Chair"):
+        groups = read(self.st / "groups.json")["groups"]
+        shoots = [{"id": f"s{i}", "suggested": name, "groups": [g["id"]], "photos": g["count"], "recap": "Test frames.", "why": "test"}
+                  for i, g in enumerate(groups, 1)]
+        (self.st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": shoots}), encoding="utf-8")
+
+    def rotate(self, *flags, env=None):
+        return run("clips.py", "rotate", self.st, *flags, env=dict(self.env, **(env or {})))
+
+    def log(self):
+        return read(self.st / "clip-rotations.json")
+
+    def entry(self, i):
+        return next(t for t in self.log()["turns"] if t["original"] == self.files[i])
+
+    def path(self, i):
+        """Where clip i is now (the sort moves it)."""
+        ix = {p.get("original") or p["file"]: p["file"] for p in read(self.st / "index.json")["photos"]}
+        root = self.session if self.st.name == "_studio" else self.st.parent.parent
+        return root / ix[self.files[i]]
+
+    def manifest(self, i):
+        return read(self.st / "manifest.json")["files"][self.files[i]]
+
+    def card_untouched(self):
+        return {f: sha(self.card / f) for f in self.files} == self.before
+
+    def is_cards(self, i):
+        return sha(self.path(i)) == self.before[self.files[i]]
+
+    def is_turned(self, i):
+        """The clip is the card's file apart from the 36 bytes of its turn, and the records say so."""
+        t, m = self.entry(i), self.manifest(i)
+        if not all(k in t for k in ("at", "was", "now")) or not self.path(i).is_file():
+            return False
+        data = bytearray(self.path(i).read_bytes())
+        now = bytes(data[t["at"]:t["at"] + 36]).hex()
+        data[t["at"]:t["at"] + 36] = bytes.fromhex(t["was"])
+        return (now == t["now"] and now != t["was"] and hashlib.sha256(bytes(data)).hexdigest() == self.before[self.files[i]]
+                and m["sha256"] == sha(self.path(i)) and m.get("card_sha256") == self.before[self.files[i]] and m.get("turned") == t["turn"])
+
+    def planned(self):
+        """The log as a run leaves it the moment before the first byte changes: every sideways clip planned."""
+        got, text = py(f"""
+import clips
+root, records, plan = clips.plan_rotations({str(self.st)!r})
+clips._save_json(clips.rotations_file(records), dict(clips.rotations(records), turns=plan, planned="2026-11-11T10:00:00", status="turning"))
+out([t["status"] for t in plan])
+""", env=self.env)
+        return got, text
+
+    def facts(self):
+        """What the plugin itself says about this backup's turned clips, as the report and the backup ask it."""
+        got, _text = py(f"""
+import clips
+out({{"done": clips.rotations_done({str(self.st)!r}), "turned": len(clips.turned({str(self.st)!r})), "words": clips.turned_words({str(self.st)!r})}})
+""", env=self.env)
+        return got or {}
+
+
+def other_bytes(n, seed):
+    rnd = random.Random(seed)
+    return bytes(rnd.getrandbits(8) for _ in range(n))
+
+
+# ---------------------------------------------------------------- the ordinary day, and N9
+
+def ordinary(work):
+    print("\nThe ordinary day: sideways clips turned after the sort, run again, put back (and N9: one clip put back)")
+    b = Backup(work, "o")
+    check("the backup copies the card and asks for its one look", b.ok, b.out[-600:])
+    if not b.ok:
+        return
+    b.decide()
+    code, out = b.night()
+    records = b.drive / ".studio" / b.session.name
+    check("the backup sorts the clips and is put away (exit 0)", code == 0 and (records / "settled.json").is_file(), out[-700:])
+    if not (records / "manifest.json").is_file():
+        return
+    b.st = records
+    code, out = b.rotate()
+    log = b.log()
+    check("a turn asked for after the sort is proved the same way: each clip is the card's file apart from its 36-byte turn, and the records keep both fingerprints",
+          code == 0 and all(b.is_turned(i) for i in range(3)) and log["status"] == "done", out[-700:])
+    check("the turned clips' log entries hold exactly what they always held, in the same order, and the log is saved in the same form",
+          all(list(b.entry(i)) == ENTRY_KEYS and b.entry(i)["status"] == "checked" for i in range(3))
+          and (b.st / "clip-rotations.json").read_text(encoding="utf-8") == json.dumps(log, indent=1), str(list(b.entry(0))))
+    check("nothing in the run speaks of a rename, a link or a list put back together (nothing else was running)",
+          "rename" not in out.lower() and "link" not in out and "put back together" not in out and "PROBLEM" not in out, out[-500:])
+    was = [sha(b.path(i)) for i in range(3)], (b.st / "manifest.json").read_bytes()
+    code, out = b.rotate()
+    check("run again it changes nothing: not a clip, not the backup's list of files",
+          code == 0 and ([sha(b.path(i)) for i in range(3)], (b.st / "manifest.json").read_bytes()) == was and b.log()["turns"] == log["turns"], out[-400:])
+    f = b.facts()
+    check("the report's line says three clips were turned, as it always has",
+          f.get("turned") == 3 and f.get("done") is True and f.get("words", "").startswith("3 video clips were filmed with the camera on its side")
+          and f.get("words", "").endswith("the clip on your memory card is exactly as it was."), str(f))
+
+    print("  N9: one clip put back")
+    code, out = b.rotate("--only", "MVI_8002.MP4")
+    check("--only without --undo is not a command (nothing turns just one clip)", code not in (0, 1, 2) or "usage" in out, out[-300:])
+    code, out = b.rotate("--undo", "--only", "MVI_9999.MP4")
+    check("--undo --only with a name no clip has changes nothing, says so and lists the turned clips (exit 2)",
+          code == 2 and "can't find" in out and all(b.is_turned(i) for i in range(3)) and "MVI_8001" in out, out[-500:])
+    got, text = py("""
+import clips
+plan = [{"file": "Beach/Videos/X_0001.MP4", "original": "DCIM/100CANON/MVI_0001.MP4", "status": "checked", "turn": 90},
+        {"file": "Park/Videos/X_0001.MP4", "original": "DCIM/101CANON/MVI_0001.MP4", "status": "checked", "turn": 90},
+        {"file": "Park/Videos/X_0002.MP4", "original": "DCIM/101CANON/MVI_0002.MP4", "status": "left", "turn": 0}]
+out([[len(a), len(b)] for a, b in (clips._only(plan, w) for w in ("mvi_0001.mp4", "Park/Videos/X_0001.MP4", "DCIM/100CANON/MVI_0001.MP4", "x_0002.mp4", "nope.mp4"))])
+""", env=b.env)
+    check("a name two turned clips share is not guessed at (both are found, so the command asks which); a name with its folder finds the one; capitals don't matter",
+          got == [[2, 2], [1, 1], [1, 1], [1, 0], [0, 0]], text[-400:])
+    code, out = b.rotate("--undo", "--only", "MVI_8002.MP4")
+    e = b.entry(1)
+    check("--undo --only \"MVI_8002.MP4\" puts that one clip back byte for byte as the card has it, and only that one",
+          code == 0 and b.is_cards(1) and b.is_turned(0) and b.is_turned(2) and b.manifest(1)["sha256"] == b.before[b.files[1]]
+          and not b.manifest(1).get("turned") and "put back as the card has it" in out, out[-600:])
+    check("the log says it was put back because they asked, and the step is still finished",
+          e["status"] == "left" and not e["turn"] and e.get("asked") is True and b.log()["status"] == "done", str(e)[:400])
+    code, out = b.rotate()
+    check("a later run of the step does not turn that clip again: it stays as the camera wrote it",
+          code == 0 and b.is_cards(1) and b.is_turned(0) and b.is_turned(2) and b.entry(1).get("asked") is True, out[-500:])
+    code, out = b.rotate("--undo", "--only", b.path(0).name)
+    check("a clip can be named as it is called today, after the sort", code == 0 and b.is_cards(0) and b.is_turned(2), out[-500:])
+    code, out = b.rotate("--undo")
+    check("the full --undo still puts every turned clip back as the card has it", code == 0 and all(b.is_cards(i) for i in range(3))
+          and b.log()["status"] == "done" and b.facts().get("turned") == 0, out[-500:])
+    code, out = b.rotate()
+    check("and, as before, a plain run after a full undo turns again the clips that undo put back (never the one put back by name)",
+          code == 0 and b.is_turned(2) and b.is_cards(0) and b.is_cards(1), out[-500:])
+    check("the card is exactly as it was", b.card_untouched())
+
+
+# ---------------------------------------------------------------- D11
+
+GARBLE = """
+import builtins, clips
+real_open = builtins.open
+class Forgetful:
+    '''A file on a drive that does not keep the first 36 bytes written to it (it stores noughts instead).'''
+    def __init__(self, f): self.f, self.done = f, False
+    def __enter__(self): return self
+    def __exit__(self, *a): self.f.close(); return False
+    def write(self, b):
+        if len(b) == 36 and not self.done:
+            self.done = True
+            return self.f.write(bytes(36))
+        return self.f.write(b)
+    def __getattr__(self, name): return getattr(self.f, name)
+def forgetful(path, mode="r", *a, **k):
+    f = real_open(path, mode, *a, **k)
+    return Forgetful(f) if mode == "r+b" and str(path).endswith(%r) else f
+clips.open = forgetful
+out({"code": clips.apply_rotations(%r, undo=%r)})
+"""
+
+
+def d11(work):
+    print("\nD11: prove first, write second")
+    b = Backup(work, "d")
+    check("the backup copies the card and asks for its one look", b.ok, b.out[-600:])
+    if not b.ok:
+        return
+    code, out = b.rotate()
+    check("(three clips turned)", code == 0 and all(b.is_turned(i) for i in range(3)), out[-500:])
+    # the undo road: their own files now sit at those names
+    turned = [b.path(i).read_bytes() for i in range(3)]
+    longer = turned[0][:9000] + other_bytes(4000, 1) + turned[0][9000:]          # their longer clip
+    same_size = other_bytes(len(turned[1]), 2)                                    # another file of the very same size
+    one_off = bytearray(turned[2]); one_off[-1] ^= 1                               # the turned clip, one byte different
+    theirs = [longer, same_size, bytes(one_off)]
+    for i in range(3):
+        b.path(i).write_bytes(theirs[i])
+    code, out = b.rotate("--undo")
+    check("--undo writes nothing into a file that is not the clip the backup turned: a longer file, another file of the same size, the clip with one byte changed",
+          [b.path(i).read_bytes() for i in range(3)] == theirs, out[-700:])
+    check("each is left as it is and said so in plain words, with no PROBLEM and nothing claimed (exit 0)",
+          code == 0 and out.count("left as it is") >= 3 and "PROBLEM" not in out and "nothing in it was changed" in out
+          and all(b.entry(i)["status"] == "left" for i in range(3)), out[-700:])
+    code, out = b.rotate()
+    check("a later plain run does not write into them either", [b.path(i).read_bytes() for i in range(3)] == theirs, out[-500:])
+
+    # the cut-off road: clips still planned, and a different file at one of those names when the step runs again
+    r = Backup(work, "r")
+    if not r.ok:
+        check("the backup copies the card and asks for its one look", False, r.out[-600:])
+        return
+    got, text = r.planned()
+    check("(a run cut off before its first write leaves three clips planned)", got == ["planned"] * 3, text[-500:])
+    mine = other_bytes(r.path(1).stat().st_size, 3)
+    r.path(1).write_bytes(mine)
+    code, out = r.rotate()
+    check("finishing a cut-off turn writes nothing into a file of the same size that is not the backup's clip",
+          r.path(1).read_bytes() == mine, out[-700:])
+    check("it is a PROBLEM said in plain words (exit 1), the other two clips are turned and checked, and the step is not called finished",
+          code == 1 and "PROBLEM: MVI_8002.MP4" in out and "does not match the backup's record" in out and "nothing in it was changed" in out
+          and r.is_turned(0) and r.is_turned(2) and r.entry(1)["status"] == "planned" and r.log()["status"] == "done with problems"
+          and r.facts().get("done") is False, out[-700:])
+    code, out = r.rotate()
+    check("run again it still writes nothing there, and says so again", code == 1 and r.path(1).read_bytes() == mine, out[-400:])
+    shutil.copyfile(r.card / r.files[1], r.path(1))
+    code, out = r.rotate()
+    check("once the backup's own clip is back at that name the same run finishes: turned, checked, step done",
+          code == 0 and all(r.is_turned(i) for i in range(3)) and r.log()["status"] == "done", out[-500:])
+
+    # the write that does not hold: the 36 bytes read just before are put back
+    code, out = r.rotate("--undo")
+    check("(all three put back, to turn again)", code == 0 and all(r.is_cards(i) for i in range(3)), out[-400:])
+    got, text = py(GARBLE % ("MVI_8001.MP4", str(r.st), False), env=r.env)
+    check("when the 36 bytes do not read back as written, the bytes that were there are put back: the clip is the card's file again",
+          r.is_cards(0), text[-700:])
+    check("that clip is a PROBLEM for the run (exit 1) and marked left; the other two are turned and checked",
+          (got or {}).get("code") == 1 and "PROBLEM: MVI_8001.MP4" in text and r.entry(0)["status"] == "left" and r.is_turned(1) and r.is_turned(2), text[-700:])
+    code, out = r.rotate()
+    check("the next run, on a drive that keeps what is written, turns that clip like any other", code == 0 and all(r.is_turned(i) for i in range(3)) and r.log()["status"] == "done", out[-500:])
+    got, text = py(GARBLE % ("MVI_8001.MP4", str(r.st), True), env=r.env)
+    check("the same in an --undo: the turn that was there is put back, the clip is still the turned clip the records describe, and its record is not touched",
+          (got or {}).get("code") == 1 and "PROBLEM: MVI_8001.MP4" in text and r.is_turned(0) and r.entry(0)["status"] == "checked"
+          and r.is_cards(1) and r.is_cards(2) and r.log()["status"] == "done with problems", text[-700:])
+    code, out = r.rotate("--undo")
+    check("and the next --undo puts it back as the card has it", code == 0 and all(r.is_cards(i) for i in range(3)), out[-500:])
+    check("the cards are exactly as they were", b.card_untouched() and r.card_untouched())
+
+
+# ---------------------------------------------------------------- T40
+
+def t40(work):
+    print("\nT40: a clip changed by an older run and never proved")
+    b = Backup(work, "t")
+    check("the backup copies the card and asks for its one look", b.ok, b.out[-600:])
+    if not b.ok:
+        return
+    code, out = b.rotate()
+    check("(three clips turned)", code == 0 and all(b.is_turned(i) for i in range(3)), out[-500:])
+
+    def left_written(i):
+        """As the older order left a clip when it was cut off: bytes changed, marked "written", nothing proved."""
+        log = b.log()
+        for t in log["turns"]:
+            if t["original"] == b.files[i]:
+                t["status"] = "written"
+                t.pop("sha256", None)
+                t.pop("checked", None)
+        log["status"] = "turning"
+        (b.st / "clip-rotations.json").write_text(json.dumps(log), encoding="utf-8")
+
+    left_written(0)
+    code, out = b.rotate()
+    check("a clip left \"written\" that is the card's file apart from its turn is finished by the next run, as before",
+          code == 0 and b.is_turned(0) and b.entry(0)["status"] == "checked" and b.log()["status"] == "done", out[-500:])
+    # the same, but the clip no longer matches the backup's record
+    left_written(0)
+    bad = bytearray(b.path(0).read_bytes()); bad[100] ^= 1
+    b.path(0).write_bytes(bytes(bad))
+    code, out = b.rotate()
+    check("a clip left \"written\" that cannot be proved is a PROBLEM, nothing more is written into it, and the step is not finished",
+          code == 1 and "PROBLEM: MVI_8001.MP4" in out and b.path(0).read_bytes() == bytes(bad) and b.entry(0)["status"] == "written"
+          and b.facts().get("done") is False, out[-600:])
+    code, out = b.rotate("--undo")
+    check("an --undo then puts the two good clips back, writes nothing into the unproved one, and does NOT mark the step finished",
+          b.is_cards(1) and b.is_cards(2) and b.path(0).read_bytes() == bytes(bad) and b.log()["status"] != "done"
+          and b.facts().get("done") is False and b.entry(0)["status"] == "written", out[-600:] + str(b.log().get("status")))
+    # the clip is the backup's own again (still holding the turn the older run wrote and never recorded)
+    bad[100] ^= 1
+    b.path(0).write_bytes(bytes(bad))
+    code, out = b.rotate("--undo")
+    check("once it can be proved, --undo puts a \"written\" clip back byte for byte as the card has it, and the records agree",
+          code == 0 and b.is_cards(0) and b.manifest(0)["sha256"] == b.before[b.files[0]] and not b.manifest(0).get("turned")
+          and b.log()["status"] == "done", out[-600:])
+    # a turn cut off between its write and its note: still "planned" in the log, already turned on the drive
+    c = Backup(work, "c")
+    if not c.ok:
+        check("the backup copies the card and asks for its one look", False, c.out[-600:])
+        return
+    c.planned()
+    e = c.entry(0)
+    data = bytearray(c.path(0).read_bytes()); data[e["at"]:e["at"] + 36] = bytes.fromhex(e["now"])
+    c.path(0).write_bytes(bytes(data))
+    code, out = c.rotate("--undo")
+    check("an --undo after a turn was cut off just past its write puts that clip back too (it is still \"planned\" in the log)",
+          code == 0 and all(c.is_cards(i) for i in range(3)) and "MVI_8001.MP4: put back as the card has it" in out, out[-600:])
+    # the version before the log says "done" while the log itself can't be read: never taken for finished
+    logp = c.st / "clip-rotations.json"
+    (c.st / "clip-rotations.prev.json").write_text(json.dumps(dict(c.log(), status="done")), encoding="utf-8")
+    logp.write_text("", encoding="utf-8")
+    check("a version before that says \"done\" does not make the step finished while the log itself can't be read", c.facts().get("done") is False)
+    check("the cards are exactly as they were", b.card_untouched() and c.card_untouched())
+
+
+# ---------------------------------------------------------------- T42
+
+def t42(work):
+    print("\nT42: a turning log that can't be read is never \"no log\"")
+    b = Backup(work, "l")
+    check("the backup copies the card and asks for its one look", b.ok, b.out[-600:])
+    if not b.ok:
+        return
+    code, out = b.rotate()
+    check("(three clips turned)", code == 0 and all(b.is_turned(i) for i in range(3)), out[-500:])
+    logp, prev = b.st / "clip-rotations.json", b.st / "clip-rotations.prev.json"
+    good = logp.read_text(encoding="utf-8")
+    check("the log is saved whole with its version before kept beside it, in the form it always had",
+          prev.is_file() and isinstance(read(prev), dict) and good == json.dumps(json.loads(good), indent=1)
+          and not list(b.st.glob("clip-rotations.json.tmp")), str(sorted(p.name for p in b.st.glob("clip-rot*"))))
+    # (a) cut short, and no version before (as a log an older version wrote)
+    cut = good[: len(good) // 3]
+    logp.write_text(cut, encoding="utf-8")
+    prev.unlink(missing_ok=True)
+    f = b.facts()
+    check("with the log unreadable the report still says three clips were turned (the backup's list of files knows), and the step is not called done",
+          f.get("turned") == 3 and "3 video clips" in f.get("words", "") and f.get("done") is False, str(f))
+    code, out = b.rotate("--dry-run")
+    check("a dry run over an unreadable log writes nothing (the log file is as it was)", code == 0 and logp.read_text(encoding="utf-8") == cut, out[-400:])
+    as_turned = [sha(b.path(i)) for i in range(3)]
+    got, text = py(f"""
+import clips
+clips.REBUILD_LOST_LOG = False
+out({{"code": clips.apply_rotations({str(b.st)!r}, undo=True)}})
+""", env=b.env)
+    check("(with the switch the other way, an unreadable log stops the step in plain words and nothing is changed, the log included)",
+          (got or {}).get("code") == 1 and "STOP: I can't read" in text and logp.read_text(encoding="utf-8") == cut
+          and [sha(b.path(i)) for i in range(3)] == as_turned, text[-500:])
+    code, out = b.rotate("--undo")
+    check("--undo over an unreadable log puts the log back together and puts all three clips back as the card has them",
+          code == 0 and all(b.is_cards(i) for i in range(3)) and "put back together" in out and out.count("put back as the card has it") == 3, out[-700:])
+    aside = list(b.st.glob("clip-rotations.damaged-*"))
+    check("what was in the unreadable log is kept beside it, not written over", len(aside) == 1 and aside[0].read_text(encoding="utf-8") == cut,
+          str(sorted(p.name for p in b.st.glob("clip-rot*"))))
+    code, out = b.rotate()
+    check("(turned again)", code == 0 and all(b.is_turned(i) for i in range(3)), out[-400:])
+    # (b) emptied (a save cut off by a power cut), with a good version before beside it
+    logp.write_text("", encoding="utf-8")
+    hashes = [sha(b.path(i)) for i in range(3)]
+    f = b.facts()
+    code, out = b.rotate()
+    check("an emptied log is put back together without touching a clip: three still turned and checked, step done",
+          code == 0 and [sha(b.path(i)) for i in range(3)] == hashes and all(b.is_turned(i) for i in range(3)) and b.log()["status"] == "done"
+          and f.get("turned") == 3 and b.facts().get("turned") == 3, out[-600:])
+    # (c) a turn that was written and never recorded, the log unreadable, nothing beside it
+    code, out = b.rotate("--undo")
+    check("(all three put back)", code == 0 and all(b.is_cards(i) for i in range(3)), out[-400:])
+    got, text = py(f"""
+import clips
+p = {str(b.path(0))!r}
+tm = clips.track_matrix(p)
+now = clips.matrix_for(90, tm["w"], tm["h"])
+with open(p, "r+b") as f:
+    f.seek(tm["at"]); f.write(now)
+out(tm["at"])
+""", env=b.env)
+    logp.write_text("{\"turns\": [", encoding="utf-8")
+    for p in b.st.glob("clip-rotations.prev.json"):
+        p.unlink()
+    code, out = b.rotate()
+    check("a turn that was written and never written down is found by one read, proved against the card's fingerprint and finished",
+          code == 0 and b.is_turned(0) and b.entry(0)["status"] == "checked" and b.manifest(0).get("turned") == 90, out[-700:])
+    check("with the log lost, no other clip is turned on a guess: the two that were put back stay as the camera wrote them, now and on the next run",
+          b.is_cards(1) and b.is_cards(2) and b.rotate()[0] == 0 and b.is_cards(1) and b.is_cards(2) and b.log()["status"] == "done", out[-500:])
+    # (c2) the same, but the clip is not the backup's clip any more: a PROBLEM, never "left" and finished
+    kept_clip, kept_log = b.path(1).read_bytes(), logp.read_bytes()
+    e = b.entry(0)                      # (its turn, 90 degrees, is what clip 2 is given too)
+    odd = bytearray(kept_clip); odd[-1] ^= 1
+    if "now" in e:
+        odd[e["at"]:e["at"] + 36] = bytes.fromhex(e["now"])
+    b.path(1).write_bytes(bytes(odd))
+    logp.write_text("{", encoding="utf-8")
+    code, out = b.rotate()
+    check("with the log lost, a clip that carries a turn and is not what the backup checked is a PROBLEM, untouched, and the step is not finished",
+          code == 1 and "PROBLEM: MVI_8002.MP4" in out and b.path(1).read_bytes() == bytes(odd) and b.facts().get("done") is False, out[-600:])
+    b.path(1).write_bytes(kept_clip)
+    logp.write_bytes(kept_log)
+    # (d) the backup's own list of files can't be read: stop in plain words, change nothing
+    mp = b.st / "manifest.json"
+    kept = mp.read_bytes()
+    before = [sha(b.path(i)) for i in range(3)], logp.read_bytes()
+    mp.write_text("{\"files\": {", encoding="utf-8")
+    code, out = b.rotate("--undo")
+    check("when the backup's list of files can't be read the step stops in plain words (exit 1) and changes nothing: no clip, no log",
+          code == 1 and "STOP: I can't read this backup's own lists" in out and "Traceback" not in out
+          and ([sha(b.path(i)) for i in range(3)], logp.read_bytes()) == before and mp.read_text(encoding="utf-8") == "{\"files\": {", out[-600:])
+    mp.write_bytes(kept)
+    check("the card is exactly as it was", b.card_untouched())
+
+
+# ---------------------------------------------------------------- N10
+
+HOLD = """
+import this_computer
+f = open(%r, "ab")
+got = this_computer.try_lock(f)
+print("HELD" if got else "NOT HELD", flush=True)
+sys.stdin.read()
+"""
+
+
+class holding:
+    """Another program on this computer holding the rename lock, as a rename or a join does for its run."""
+
+    def __init__(self, home):
+        self.home = Path(home)
+
+    def __enter__(self):
+        self.p = subprocess.Popen([sys.executable, "-c", PRELUDE + HOLD % str(self.home / "shoot-files.lock")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, encoding="utf-8", env=base_env({"STUDIO_HOME": self.home}))
+        return self.p.stdout.readline().strip() == "HELD"
+
+    def __exit__(self, *exc):
+        self.p.stdin.close()            # it reads to the end of its input, then ends by itself
+        self.p.wait(30)
+        self.p.stdout.close()
+        return False
+
+
+def n10(work):
+    print("\nN10: the rename lock, and a clip that is a link")
+    b = Backup(work, "n")
+    check("the backup copies the card and asks for its one look", b.ok, b.out[-600:])
+    if not b.ok:
+        return
+    for p in b.st.glob("clip-rotations*.json"):
+        p.unlink()                      # as when the backup first reaches the step (a Mac has already looked once, with nobody in the test clips)
+    with holding(b.home) as held:
+        check("(another program holds the rename lock)", held)
+        code, out = b.rotate()
+        f = b.facts()
+        log = b.log() if (b.st / "clip-rotations.json").is_file() else {}
+        check("while a rename has the files the turn steps aside: one plain line, exit 0 (never a stopped backup), not a byte changed",
+              code == 0 and "A rename is still at work" in out and all(b.is_cards(i) for i in range(3)) and "PROBLEM" not in out, out[-600:])
+        check("the log notes the clips as owed, the step is not called done, and the report's line says how many were not looked at",
+              (log.get("owed") or {}).get("clips") == 3 and log.get("status") != "done" and f.get("done") is False
+              and "3 video clips were not looked at for turning" in f.get("words", ""), str(log)[:300] + str(f))
+        halfway = json.dumps(dict(log, status="turning"))
+        (b.st / "clip-rotations.json").write_text(halfway, encoding="utf-8")
+        b.rotate()
+        check("a log in the middle of a run is not written to by a run that has to step aside (that run may be the one at work)",
+              (b.st / "clip-rotations.json").read_text(encoding="utf-8") == halfway)
+        code, out = b.rotate("--undo")
+        check("an --undo asked for meanwhile changes nothing and says to try again (exit 1)",
+              code == 1 and "Nothing was changed" in out and all(b.is_cards(i) for i in range(3)), out[-400:])
+        code, out = b.rotate("--dry-run")
+        check("a dry run only reads, so it does not wait for the lock", code == 0 and "would be turned" in out, out[-300:])
+    code, out = b.rotate()
+    f = b.facts()
+    check("the next run, with the rename over, turns the owed clips, each proved as every turn is, and the note is gone",
+          code == 0 and all(b.is_turned(i) for i in range(3)) and "owed" not in b.log() and b.log()["status"] == "done"
+          and "not looked at" not in f.get("words", "") and f.get("turned") == 3, out[-600:])
+    with holding(b.home) as held:
+        code, out = b.rotate("--undo", env={"STUDIO_SHOOT_LOCK_HELD": "1"})
+        check("a run started by the job that itself holds the lock goes ahead", held and code == 0 and all(b.is_cards(i) for i in range(3)), out[-400:])
+
+    if WINDOWS:
+        skip("a clip that is a link is never written through", "making a link needs a special right on a PC")
+        return
+    # a link met when the step plans
+    k = Backup(work, "k", turns=(90, 0, 0))
+    if not k.ok:
+        check("the backup copies the card and asks for its one look", False, k.out[-600:])
+        return
+    elsewhere = work / "their-archive"
+    elsewhere.mkdir()
+    real = elsewhere / "keep-this.mp4"
+    shutil.copy2(k.path(0), real)
+    was = real.read_bytes()
+    k.path(0).unlink()
+    os.symlink(real, k.path(0))
+    code, out = k.rotate()
+    check("a clip that is a link to a file kept elsewhere is not written through: that file is byte for byte as it was, and the clip is marked left",
+          code == 0 and real.read_bytes() == was and k.entry(0)["status"] == "left" and "link" in k.entry(0).get("why", "")
+          and k.is_turned(1) and k.is_turned(2) and k.path(0).is_symlink(), out[-600:])
+    # a link swapped in after the step planned (a run cut off, then the file became a link)
+    code, out = k.rotate("--undo")
+    k.path(0).unlink()
+    shutil.copyfile(k.card / k.files[0], k.path(0))
+    got, text = k.planned()
+    check("(planned again, with the real file in place)", bool(got) and got[0] == "planned", text[-400:])
+    k.path(0).unlink()
+    os.symlink(real, k.path(0))
+    code, out = k.rotate()
+    check("nor when the file became a link after the turn was planned", real.read_bytes() == was and k.entry(0)["status"] == "left"
+          and "PROBLEM" not in out and code == 0, out[-600:])
+    check("the cards are exactly as they were", b.card_untouched() and k.card_untouched())
+
+
+# ---------------------------------------------------------------- N8
+
+def jpeg(width, height, color):
+    sys.path.insert(0, str(HERE))
+    import pc_smoke as t  # noqa: E402  (its plain-Python JPEG)
+    return t.jpeg_bytes(width, height, lambda bx, by, c=color: c)
+
+
+def jpeg_size(path):
+    """(width, height) read from a JPEG's own header."""
+    data = Path(path).read_bytes()
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        kind = data[i + 1]
+        if kind in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            return w, h
+        if kind in (0xD8, 0x01) or 0xD0 <= kind <= 0xD7:
+            i += 2
+            continue
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    return None
+
+
+def n8(work):
+    print("\nN8: two shoots that share a photo name")
+    base = work / "n8"
+    home = base / "home"
+    home.mkdir(parents=True)
+    nodrives = base / "no-drives.json"
+    nodrives.write_text("[]", encoding="utf-8")
+    env = {"STUDIO_HOME": home, "STUDIO_DRIVES_FOR_TESTS": nodrives}
+
+    def session(name, picks):
+        """A backup's folder with its records and its picks, made by hand (the photos are real small JPEGs)."""
+        root = base / name
+        st = root / "_studio"
+        st.mkdir(parents=True)
+        (st / "manifest.json").write_text("{}", encoding="utf-8")
+        for sid, rel, (w, h), color in picks:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(jpeg(w, h, color))
+        (st / "sneak-peeks.json").write_text(json.dumps({"picks": [{"file": rel, "shoot": sid, "n": i + 1} for i, (sid, rel, _s, _c) in enumerate(picks)],
+                                                         "picked_by": "test"}), encoding="utf-8")
+        return root, st
+
+    def listing(st):
+        return sorted(p.relative_to(st / "sneak-peeks").as_posix() for p in (st / "sneak-peeks").rglob("*") if p.is_file())
+
+    wide, tall, red, blue = (600, 400), (400, 600), (220, 30, 30), (30, 60, 220)
+    # the camera started its numbers again: IMG_0010 is in both shoots (s1's is wide and red, s2's is tall and blue)
+    root, st = session("shared", [("s1", "Red family/IMG_0010.JPG", wide, red), ("s1", "Red family/IMG_0020.JPG", wide, red),
+                                  ("s2", "Blue family/IMG_0010.JPG", tall, blue), ("s2", "Blue family/IMG_0030.JPG", tall, blue)])
+    code, out = run("sneak_peeks.py", "--night", root, env=env)
+    got = listing(st) if (st / "sneak-peeks").is_dir() else []
+    check("a photo name picked in two shoots gets one picture per shoot, each in its shoot's own folder; every other picture is where it always was",
+          code == 0 and got == ["IMG_0020.jpg", "IMG_0030.jpg", "s1/IMG_0010.jpg", "s2/IMG_0010.jpg"], out[-400:] + str(got))
+    if len(got) == 4:
+        a, b = jpeg_size(st / "sneak-peeks" / "s1" / "IMG_0010.jpg"), jpeg_size(st / "sneak-peeks" / "s2" / "IMG_0010.jpg")
+        check("each shoot's picture is of its own photo (s1's is the wide one, s2's the tall one)",
+              bool(a and b) and a[0] > a[1] and b[0] < b[1], f"{a} {b}")
+    paths, text = py(f"""
+import sneak_peeks
+st = Path({str(st)!r})
+ask = [("s1", "Red family/IMG_0010.JPG"), ("s2", "Blue family/IMG_0010.JPG"), ("s1", "Red family/IMG_0020.JPG"), (None, "Red family/IMG_0020.JPG"),
+       ("s3", "Third/IMG_0010.JPG"), ("s3", "Third/IMG_0020.JPG"), ("../x", "Red family/IMG_0020.JPG")]
+out([sneak_peeks.preview_path(st, sid, f).relative_to(st).as_posix() for sid, f in ask])
+""", env=env)
+    check("preview_path finds each picture: the shoot's own where the name is shared, the old place everywhere else (and for a pick with no shoot)",
+          (paths or [])[:4] == ["sneak-peeks/s1/IMG_0010.jpg", "sneak-peeks/s2/IMG_0010.jpg", "sneak-peeks/IMG_0020.jpg", "sneak-peeks/IMG_0020.jpg"], text[-500:])
+    check("for a shoot with no picture of a shared name it never answers with another shoot's picture; a shoot id that is no folder name gets the old place",
+          (paths or [])[4:] == ["sneak-peeks/s3/IMG_0010.jpg", "sneak-peeks/IMG_0020.jpg", "sneak-peeks/IMG_0020.jpg"], str(paths))
+    times = {p: (st / "sneak-peeks" / p).stat().st_mtime_ns for p in got}
+    code, out = run("sneak_peeks.py", "--night", root, env=env)
+    check("run again it makes nothing new and moves nothing", code == 0 and "(0 new)" in out and listing(st) == got
+          and {p: (st / "sneak-peeks" / p).stat().st_mtime_ns for p in got} == times, out[-300:])
+
+    # the first picks hold one shoot's IMG_0010, a later pick the other's: never the first shoot's picture for it
+    root3, st3 = session("again", [("s1", "Red family/IMG_0010.JPG", wide, red), ("s2", "Blue family/IMG_0010.JPG", tall, blue)])
+    (st3 / "index.json").write_text(json.dumps({"photos": [{"file": "Red family/IMG_0010.JPG"}, {"file": "Blue family/IMG_0010.JPG"}]}), encoding="utf-8")
+    for sid, rel in (("s1", "Red family/IMG_0010.JPG"), ("s2", "Blue family/IMG_0010.JPG")):
+        (st3 / "sneak-peeks.json").write_text(json.dumps({"picks": [{"file": rel, "shoot": sid, "n": 1}]}), encoding="utf-8")
+        run("sneak_peeks.py", "--night", root3, env=env)
+    paths, text = py(f"""
+import sneak_peeks
+out(str(sneak_peeks.preview_path(Path({str(st3)!r}), "s2", "Blue family/IMG_0010.JPG")))
+""", env=env)
+    size = jpeg_size(paths) if paths and Path(paths).is_file() else None
+    check("picked again from the other shoot, a shared name gets that shoot's own picture, not the one made for the first pick",
+          bool(size) and size[0] < size[1], f"{paths} {size} {text[-300:]}")
+
+    # the ordinary backup: no name shared
+    root2, st2 = session("plain", [("s1", "Red family/IMG_0010.JPG", wide, red), ("s1", "Red family/IMG_0011.JPG", wide, red),
+                                   ("s2", "Blue family/IMG_0012.JPG", tall, blue)])
+    code, out = run("sneak_peeks.py", "--night", root2, env=env)
+    check("a backup whose shoots share no photo name has its pictures exactly where they always were, and no folder is made",
+          code == 0 and listing(st2) == ["IMG_0010.jpg", "IMG_0011.jpg", "IMG_0012.jpg"] and not [p for p in (st2 / "sneak-peeks").iterdir() if p.is_dir()]
+          and "Pictures for the report's first look: 3 (3 new)." in out, out[-400:])
+    paths, text = py(f"""
+import sneak_peeks
+st = Path({str(st2)!r})
+out([sneak_peeks.preview_path(st, sid, f).relative_to(st).as_posix() for sid, f in [("s1", "Red family/IMG_0010.JPG"), ("s2", "Blue family/IMG_0012.JPG")]])
+""", env=env)
+    check("and preview_path answers with the old place for it", paths == ["sneak-peeks/IMG_0010.jpg", "sneak-peeks/IMG_0012.jpg"], text[-400:])
+
+
+GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8}
+
+
+def main():
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    if only and only not in GROUPS:
+        sys.exit("usage: drive_safety_bytes_check.py [--only " + " | ".join(GROUPS) + "]   (n9 is in the ordinary group)")
+    real_home = Path.home() / ".studio"
+    before = sorted(p.name for p in real_home.iterdir()) if real_home.is_dir() else None
+    work = Path(tempfile.mkdtemp(prefix="drive-safety-bytes-"))
+    try:
+        for name, group in GROUPS.items():
+            if only in (None, name):
+                group(work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    after = sorted(p.name for p in real_home.iterdir()) if real_home.is_dir() else None
+    check("the real ~/.studio was not touched (the same names in it before and after)", before == after)
+    print()
+    if SKIPPED:
+        print(f"{len(SKIPPED)} skipped")
+    if FAILED:
+        print(f"{len(FAILED)} FAILED:")
+        for f in FAILED:
+            print("  - " + f)
+        sys.exit(1)
+    print("ALL OK")
+
+
+if __name__ == "__main__":
+    main()

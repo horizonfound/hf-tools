@@ -357,6 +357,13 @@ def turning(work):
     log4 = json.loads((st / "clip-rotations.json").read_text(encoding="utf-8"))
     check("a clip whose bytes no longer match the backup's record is a problem, said plainly, and the run says so (exit 1)",
           code == 1 and "PROBLEM" in out and "does not match" in out and log4["status"] == "done with problems", out[-400:])
+    # D11  # v26 drive safety: the same with bytes that DIFFER from what would be written. (The case above holds
+    # the turn already, so it passed even when the step wrote first: the 36 bytes it wrote were the ones there.)
+    plain = bytearray((card / files[2]).read_bytes()); plain[-1] ^= 1          # D11  # v26 drive safety
+    bad.write_bytes(bytes(plain))                                              # D11  # v26 drive safety
+    code, out = t.run("clips.py", "rotate", session, env=env)                  # D11  # v26 drive safety
+    check("a clip changed on the drive since, whose bytes differ from what would be written: refused, not one byte written (exit 1)",  # D11  # v26 drive safety
+          code == 1 and "PROBLEM" in out and "does not match" in out and bad.read_bytes() == bytes(plain), out[-400:])  # D11  # v26 drive safety
     data[-1] ^= 1; bad.write_bytes(bytes(data))
     log4["turns"][2]["status"] = "checked"; log4["turns"][2].pop("problem", None); log4["status"] = "done"
     log4["turns"][2]["sha256"] = sha(bad)
