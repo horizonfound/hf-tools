@@ -12,6 +12,7 @@ A still is a new small JPEG in the backup's own records. The one thing here that
 (rotate, further down): a sideways clip's orientation note is set in the BACKUP COPY only, after it is
 verified, with the log written first and the change proved against the card's hash. The card is never changed.
 """
+import errno
 import json
 import os
 import shutil
@@ -590,6 +591,8 @@ TURN_WHY = "the rest of the file does not match the backup's record, so nothing 
 UNDO_WHY = "it is no longer the clip the backup turned, so nothing in it was changed"
 MOVED_WHY = "it changed while it was being checked, so nothing in it was changed"
 ASKED_WHY = "put back when asked, so it stays as the camera wrote it"
+REFUSED_WHY = "the drive would not let it be changed, so it is exactly as the camera wrote it"
+REFUSED_UNDO_WHY = "the drive would not let it be changed, so it is still turned upright. Nothing in it was changed"
 PUT_BACK_WHY = "the drive did not keep what was written, so the clip was put back as it was"
 REBUILT_HOW = "the backup's own list of files"
 # A clip that is the recorded size but no longer the bytes the backup checked (a drive gone bad, or another file
@@ -990,6 +993,10 @@ class _PutBack(Exception):
         super().__init__("the orientation note did not read back as written")
 
 
+class _Refused(Exception):
+    """The drive would not let the proved clip be written, and the clip is exactly as it was."""
+
+
 def _same_file(st):
     """What must not have moved between the proof and the write."""
     if this_computer.WINDOWS:  # unproven on a real PC: the file number of an open file is not relied on there
@@ -1040,7 +1047,19 @@ def _turn_one(path, t, to_card):
         raise _NotOurs(UNDO_WHY if to_card else TURN_WHY)
     want = was if to_card else now
     if window != want:
-        _write_window(path, t["at"], want, expect=window, same=_same_file(st))
+        # T2: a clip protected in the camera left a locked copy (backups made before v26). This is the backup's own
+        # copy, just proved to be, so its lock mark is taken off; the card's own file is never asked.
+        this_computer.clear_lock_mark(path)
+        try:
+            _write_window(path, t["at"], want, expect=window, same=_same_file(st))
+        except OSError as e:
+            if e.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
+                raise
+            with open(path, "rb") as f:             # refused: only called so once the 36 bytes are seen unchanged
+                f.seek(t["at"])
+                if f.read(len(window)) != window:
+                    raise
+            raise _Refused(str(e))
     return as_was if to_card else as_now
 
 
@@ -1259,6 +1278,16 @@ def _apply(night, dry_run, undo, only):
                 t.update(status="left", why=why)
                 t.pop("problem", None)
                 print(f"{name_of(t)}: left as it is ({why})")
+        except _Refused:
+            if undo:
+                # still turned, exactly as the records say; the next --undo tries again
+                problems += 1
+                print(f"PROBLEM: {name_of(t)}: {REFUSED_UNDO_WHY}")
+            else:
+                # the copy is proved to be the card's file, only still on its side: it never holds the backup up
+                t.update(status="left", why=REFUSED_WHY)
+                t.pop("problem", None)
+                print(f"{name_of(t)}: left as it is ({REFUSED_WHY})")
         except _PutBack as e:
             problems += 1
             if e.ok and undo:

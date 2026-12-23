@@ -336,16 +336,11 @@ def set_aside_dropped(root, studio, files):
 
 def write_log(studio, entry):
     log = studio / "picks-log.json"
-    data = []
-    if log.exists():
-        try:
-            data = json.loads(log.read_text(encoding="utf-8"))
-        except ValueError:
-            data = []
-    data.append(entry)
-    tmp = log.with_name(log.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    this_computer.replace(tmp, log)
+    state, data = record_file.look(log, want=list)
+    if state == "busy":
+        raise record_file.Busy(log)
+    # T19: saved whole; a log that is damaged has its bytes kept beside it before a new one takes its place
+    record_file.write_whole(log, (data or []) + [entry], prev=state == "damaged", ensure_ascii=False)
 
 
 MARK_IN_LIGHTROOM = False   # True writes the 'sneak peek' keyword beside each pick again (taken out Nov 23)
@@ -371,7 +366,14 @@ def main():
         if not pf.exists():
             say(f"STOP: no sneak peeks to mark ({pf} is not there).")
             return 1
-        picks = json.loads(pf.read_text(encoding="utf-8"))["picks"]
+        try:
+            picks = record_file.read(pf, prev=False)[0]["picks"]
+        except record_file.Busy:
+            say("STOP: " + record_file.BUSY_WORDS)
+            return 1
+        except record_file.Unreadable:
+            say("STOP: " + record_file.UNREADABLE_WORDS)
+            return 1
         files = [p["file"] for p in picks]
         shoots = [p.get("shoot") for p in picks]      # N8: which shoot each pick is of, for its picture's place
 

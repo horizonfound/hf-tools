@@ -13,6 +13,10 @@ alone:
        clip that is a link is never written through
   n9   one clip can be put back (--undo --only "<clip>"), and it stays put back
   n8   two shoots that share a photo name each keep their own first-look picture
+  t2   a clip protected in the camera left a locked copy: the backup's own copy is unlocked and turned, and a
+       drive that still refuses is said in plain words and never holds the backup up
+  t19  the first-look records are saved whole with the same bytes, and picks that can't be read are never "no picks"
+  t3   the newly listed raw kinds count as photos; one that can't be shown is a gap, never an error
 
 Everything is pretend: a scratch STUDIO_HOME per backup, no drives looked at (STUDIO_DRIVES_FOR_TESTS names an
 empty list), pretend cards and drives that are folders in a scratch folder, the tiny test clip. No browser, no
@@ -744,7 +748,175 @@ out([sneak_peeks.preview_path(st, sid, f).relative_to(st).as_posix() for sid, f 
     check("and preview_path answers with the old place for it", paths == ["sneak-peeks/IMG_0010.jpg", "sneak-peeks/IMG_0012.jpg"], text[-400:])
 
 
-GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8}
+# ---------------------------------------------------------------- the halves of other lanes' entries
+
+def lock(path, on=True):
+    if WINDOWS:
+        os.chmod(path, 0o444 if on else 0o666)
+    else:
+        os.chflags(path, 0x2 if on else 0)          # pc-ok: the Mac's own "Locked" mark
+
+
+def is_locked(path):
+    st = os.lstat(path)
+    return not os.access(path, os.W_OK) if WINDOWS else bool(getattr(st, "st_flags", 0) & 0x2)
+
+
+def t2(work):
+    print("\nT2: a clip protected in the camera left a locked copy")
+    if not WINDOWS and not hasattr(os, "chflags"):
+        return skip("t2", "this computer has no lock mark")
+    b = Backup(work, "t2")
+    if not b.ok:
+        return check("the pretend backup reached its look", False, b.out[-800:])
+    p = b.path(0)
+    try:
+        lock(p)
+        lock(b.card / b.files[0])                   # as the camera left it: the card's own file stays locked
+        code, out = b.rotate("--dry-run")
+        check("a dry run takes no lock mark off", code == 0 and is_locked(p), out[-300:])
+        code, out = b.rotate()
+        check("a locked clip is unlocked, turned like the others and checked, and no program error is printed",
+              code == 0 and all(b.is_turned(i) for i in range(3)) and not is_locked(p) and "Errno" not in out, out[-500:])
+        check("the card is untouched, its own file still locked", b.card_untouched() and is_locked(b.card / b.files[0]))
+        lock(p)
+        code, out = b.rotate("--undo")
+        check("--undo puts a locked clip back too", code == 0 and all(b.is_cards(i) for i in range(3)), out[-500:])
+
+        # not the backup's clip any more: proved first, so its lock mark is not even looked at
+        c = Backup(work, "t2-other")
+        q = c.path(1)
+        data = other_bytes(q.stat().st_size, 5)
+        good = q.read_bytes()
+        q.write_bytes(good[:-600] + data[-600:])
+        lock(q)
+        was = sha(q)
+        code, out = c.rotate()
+        check("a locked file that is not the backup's own clip keeps its lock mark and every byte", code == 1 and is_locked(q) and sha(q) == was, out[-500:])
+        lock(q, False)
+
+        # the drive still refuses (the lock mark can't be taken off)
+        d = Backup(work, "t2-no")
+        z = d.path(2)
+        lock(z)
+        refuse = "import clips, this_computer\nthis_computer.clear_lock_mark = lambda p: False\n"
+        got, text = py(refuse + f"out(clips.apply_rotations({str(d.st)!r}))", env=d.env)
+        check("when the drive still refuses, it is said in plain words, the clip is as the camera wrote it, and the backup is not held up",
+              got == 0 and "would not let it be changed" in text and "Errno" not in text and "Traceback" not in text and d.is_cards(2)
+              and d.is_turned(0) and d.entry(2)["status"] == "left" and d.facts().get("done") is True, text[-600:])
+        code, out = d.rotate()
+        check("asked again once it can be changed, that clip is turned", code == 0 and d.is_turned(2), out[-500:])
+        lock(z)
+        got, text = py(refuse + f"out(clips.apply_rotations({str(d.st)!r}, undo=True))", env=d.env)
+        check("an undo the drive refuses says so, and the records still say that clip is turned",
+              got == 1 and "still turned upright" in text and "Errno" not in text and d.is_turned(2) and d.is_cards(0), text[-600:])
+    finally:
+        for x in work.rglob("*.MP4"):               # so the scratch folder can be cleared
+            lock(x, False)
+
+
+def peek_session(work, name, shoots):
+    """A backup's records made by hand: {"s1": [(file, seconds, bytes)]}."""
+    root = work / name
+    st = root / "_studio"
+    st.mkdir(parents=True)
+    env = {"STUDIO_HOME": work / f"home-{name}", "STUDIO_DRIVES_FOR_TESTS": work / f"no-drives-{name}.json", "PEEK_FACES_PRETEND": work / f"faces-{name}.json"}
+    env["STUDIO_HOME"].mkdir()
+    env["STUDIO_DRIVES_FOR_TESTS"].write_text("[]", encoding="utf-8")
+    env["PEEK_FACES_PRETEND"].write_text("{}", encoding="utf-8")
+    (st / "manifest.json").write_text("{}", encoding="utf-8")
+    photos, groups, decided = [], [], []
+    for sid, rows in shoots.items():
+        for rel, secs, data in rows:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(data)
+            photos.append({"file": rel, "taken": (datetime(2026, 6, 6, 10) + timedelta(seconds=secs)).isoformat()})
+        groups.append({"id": "g-" + sid, "files": [r[0] for r in rows]})
+        decided.append({"id": sid, "name": sid, "groups": ["g-" + sid]})
+    for fn, obj in (("index", {"photos": photos}), ("groups", {"groups": groups}), ("shoots", {"shoots": decided})):
+        (st / f"{fn}.json").write_text(json.dumps(obj), encoding="utf-8")
+    return root, st, env
+
+
+def t19(work):
+    print("\nT19: the first-look records are saved whole")
+    red = jpeg(60, 40, (220, 30, 30))
+    root, st, env = peek_session(work, "t19", {s: [(f"{s}/IMG_00{s[1]}{i}.JPG", 60 * i, red) for i in range(3)] for s in ("s1", "s2")})
+    code, out = run("peek_sheets.py", "make", st, env=env)
+    pj, sheets = st / "sneak-peeks.json", st / "peek-sheets.json"
+    if code != 0 or not sheets.is_file():
+        return skip("t19", "no small pictures can be made here: " + out[-200:])
+    code, out = run("peek_sheets.py", "pick", st, "s1=2,1", "s2=1", "--by", "photographer", env=env)
+    same = lambda p: p.read_text(encoding="utf-8") == json.dumps(read(p), indent=1, ensure_ascii=False)  # noqa: E731
+    check("the pages' list and the picks have the bytes they always had, and nothing extra is left beside them",
+          code == 0 and same(sheets) and same(pj) and read(pj)["picked_by"] == "photographer"
+          and not [p.name for p in st.iterdir() if ".tmp" in p.name or "damaged" in p.name or ".prev" in p.name], out[-300:])
+
+    good = pj.read_bytes()
+    pj.write_bytes(good[:len(good) // 2])
+    cut = pj.read_bytes()
+    code, out = run("peek_sheets.py", "auto", st, env=env)
+    check("picks that can't be read are never taken for no picks: the script's own choice stops and saves nothing over them",
+          code == 1 and pj.read_bytes() == cut and "STOP" in out and "Traceback" not in out, out[-300:])
+    code, out = run("peek_sheets.py", "pick", st, "s1=3", "--by", "photographer", env=env)
+    check("a pick for one shoot stops too, in plain words, naming the other shoot", code == 1 and pj.read_bytes() == cut and "s2" in out and "Traceback" not in out, out[-300:])
+    code, out = run("sneak_peeks.py", "--night", st, env=env)
+    check("making their pictures says so in plain words", code == 1 and "STOP" in out and "Traceback" not in out, out[-300:])
+    code, out = run("peek_sheets.py", "pick", st, "s1=3", "s2=2", "--by", "photographer", env=env)
+    kept = list(st.glob("sneak-peeks.damaged-*.json"))
+    check("a pick for every shoot starts the list again, and what was in the damaged file is kept",
+          code == 0 and [p["n"] for p in read(pj)["picks"]] == [3, 2] and len(kept) == 1 and kept[0].read_bytes() == cut, out[-300:])
+
+    got, text = py(f"""
+import errno, this_computer, record_file, peek_sheets, sneak_peeks
+st = Path({str(st)!r})
+sneak_peeks.write_log(st, {{"at": "1", "marked": ["\u00e9.xmp"]}})
+sneak_peeks.write_log(st, {{"at": "2", "marked": []}})
+log = st / "picks-log.json"
+same = log.read_text(encoding="utf-8") == json.dumps([{{"at": "1", "marked": ["\u00e9.xmp"]}}, {{"at": "2", "marked": []}}], indent=1, ensure_ascii=False)
+before = [(st / n).read_bytes() for n in ("picks-log.json", "sneak-peeks.json")]
+def full(*a, **k): raise OSError(errno.ENOSPC, "No space left")
+this_computer.replace = full
+said = []
+for f in (lambda: sneak_peeks.write_log(st, {{"at": "3"}}), lambda: peek_sheets.save_json(st / "sneak-peeks.json", {{"picks": []}})):
+    try: f(); said.append("saved")
+    except OSError: said.append("refused")
+out([same, said, before == [(st / n).read_bytes() for n in ("picks-log.json", "sneak-peeks.json")], [p.name for p in st.iterdir() if ".tmp" in p.name]])
+""", env=env)
+    check("the marks' log has its bytes too, and a save the drive refuses leaves the old records whole and no scratch file",
+          got == [True, ["refused", "refused"], True, []], text[-500:])
+    log = st / "picks-log.json"
+    log.write_bytes(b'[{"at": "1"')
+    got, text = py(f"import sneak_peeks\nsneak_peeks.write_log(Path({str(st)!r}), {{'at': '4'}})\nout(1)", env=env)
+    kept = list(st.glob("picks-log.damaged-*.json"))
+    check("a marks' log that can't be read is kept beside the new one", got == 1 and len(kept) == 1 and kept[0].read_bytes() == b'[{"at": "1"', text[-300:])
+
+
+def t3(work):
+    print("\nT3: the newly listed raw kinds")
+    red, junk = jpeg(60, 40, (220, 30, 30)), b"not a picture this computer can open" * 20
+    got, text = py("import peek_sheets, clips, this_computer\nout([sorted(peek_sheets.PHOTO), sorted(this_computer.MORE_RAW), sorted(clips.VIDEO)])", env={"STUDIO_HOME": work})
+    old = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".jpg", ".jpeg", ".heic", ".tif", ".tiff"}
+    check("the first look's photo kinds are the old ones and the one shared tuple, nothing else; no video kind is added",
+          got and set(got[0]) == old | set(got[1]) and not set(got[1]) & set(got[2]), text[-300:])
+    kinds = (got or [[], [".3fr", ".iiq"]])[1]
+    root, st, env = peek_session(work, "t3", {
+        "s1": [("s1/A_0001.JPG", 0, red), ("s1/A_0002.JPG", 60, red)] + [(f"s1/B_{i:04d}{k.upper()}", 120 + 60 * i, junk) for i, k in enumerate(kinds)],
+        "s2": [("s2/C_0001.3FR", 0, junk), ("s2/C_0001.JPG", 0, red), ("s2/C_0002.3FR", 60, junk), ("s2/C_0002.JPG", 60, red)],
+        "s3": [("s3/D_0001.3FR", 0, junk)]})
+    code, out = run("peek_sheets.py", "make", st, env=env)
+    if not (st / "peek-sheets.json").is_file():
+        return skip("t3's pages", "no small pictures can be made here: " + out[-200:])
+    sh = read(st / "peek-sheets.json")["shoots"]
+    check("a raw file of each new kind counts as a photo of its shoot; one that can't be shown is left off the pages, with no error",
+          code == 0 and "Traceback" not in out and sh["s1"]["photos"] == 2 + len(kinds) and [m["file"] for m in sh["s1"]["list"]] == ["s1/A_0001.JPG", "s1/A_0002.JPG"], out[-500:])
+    check("a raw-and-JPEG pair of a new kind is still shown by its JPEG", [m["file"] for m in sh["s2"]["list"]] == ["s2/C_0001.JPG", "s2/C_0002.JPG"], str(sh["s2"])[-400:])
+    check("a shoot of nothing but those has no moments and no page", sh["s3"]["photos"] == 1 and sh["s3"]["moments"] == 0 and sh["s3"]["pages"] == [], str(sh["s3"]))
+    code, out = run("peek_sheets.py", "auto", st, env=env)
+    check("and the choice by script goes on without them", code == 0 and {p["shoot"] for p in read(st / "sneak-peeks.json")["picks"]} == {"s1", "s2"}, out[-400:])
+
+
+GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3}
 
 
 def main():
