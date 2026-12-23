@@ -81,6 +81,15 @@ OUR_WORDS = {
                   "anything. Nothing on the card or the drive was changed. Tell the Assistant."),
     "list_put_back": ("(This backup's list of files could not be read, so I put back the copy of it saved just before. "
                       "Nothing else was changed.)"),
+    "not_listed": ("The backup itself is whole: every photo is copied, checked and in its folder. But I couldn't put "
+                   "its shoots on Your backups just now, because the Assistant's own files on this {computer} could not "
+                   "be saved. Nothing is lost. Back up the same card (or folder) again and I'll add them; nothing "
+                   "is copied twice."),
+    "listed_later": ("(Your list of shoots is in use right now, so this backup's shoots go on Your backups the next "
+                     "time I look at it.)"),
+    "listed_now": "(Its shoots were missing from Your backups, so I put them there.)",
+    "still_not_listed": ("(Its shoots are not on Your backups yet, and I couldn't add them just now. The photos are fine. "
+                         "I'll try again the next time I look at it.)"),
     "unlisted_not_marked": "   (not everything on the card could be read, so the card is NOT marked as backed up)",
 }
 
@@ -563,6 +572,84 @@ def second_copy_after(session, second):
         say(f"   (the second copy could not be tried: {e.__class__.__name__}. One copy for now)")
 
 
+# T23: the last step puts the backup's shoots on Your backups (edit_queue.py register). What it answers with when
+# another program is changing the list and it waited its turn in vain: not a failed backup, only a step still owed.
+QUEUE_BUSY = 3
+OWED = "register-owed.json"      # in the backup's records, only while that step is owed
+
+
+def _still_owed(studio, owed):
+    """Note in the backup's records that its shoots are not on Your backups yet, or take the note away again.
+    Best effort: shoots_missing() looks at the list itself, so a note that can't be written loses nothing."""
+    note = Path(studio) / OWED
+    try:
+        if owed:
+            record_file.write_whole(note, {"register_owed": True, "when": datetime.now().isoformat(timespec="seconds")})
+        elif note.exists():
+            note.unlink()
+    except OSError:
+        pass
+
+
+def put_on_your_backups(studio):
+    """The last step of a backup (T23). True when the backup may say Done: its shoots are on Your backups, or the
+    list was only busy and the step is noted as owed. False when it failed, and that has been said: before, the
+    backup said Done all the same and its shoots were listed nowhere."""
+    code = run("edit_queue.py", "register", "--night", studio)
+    _still_owed(studio, code != 0)
+    if code == 0:
+        return True
+    if code == QUEUE_BUSY:
+        say(OUR_WORDS["listed_later"])
+        return True
+    say(OUR_WORDS["not_listed"].format(computer=this_computer.COMPUTER))
+    return False
+
+
+def shoots_missing(studio):
+    """Is that last step still to do for a finished backup? Looks only. The backup's note says so, or a shoot of
+    its own is not on the list at all (a backup from before the note)."""
+    studio = Path(studio)
+    if (studio / OWED).exists():
+        return True
+    if not (studio / "shoots.json").exists():
+        return False          # nothing was ever sorted here, so there is nothing to list
+    try:
+        import edit_queue
+        q = edit_queue.load()
+        _, st, shoots, _, _ = edit_queue.night_shoots(studio)
+
+        def listed(sid):
+            if edit_queue.existing(q, st, sid) is not None:
+                return True
+            # the same backup written down another way (other capitals, or its drive had another name that day):
+            # listed too, or a look would put every shoot of it on the list a second time
+            for x in q["shoots"]:
+                if x.get("shoot") != sid or not x.get("studio") or Path(x["studio"]).name != st.name:
+                    continue
+                if not os.path.exists(x["studio"]) or os.path.samefile(x["studio"], st):
+                    return True
+            return False
+        return not all(listed(s["id"]) for s in shoots)
+    except (Exception, SystemExit):  # noqa: BLE001  (can't tell: the step itself finds out, and says so)
+        return True
+
+
+def catch_up(studio, check):
+    """A look at a finished backup adds its shoots to Your backups when they were missed (T23). With nothing missed
+    it does nothing and prints nothing. Never under --check, which only looks."""
+    if check or not shoots_missing(studio):
+        return
+    try:
+        code = subprocess.run([sys.executable, str(HERE / "edit_queue.py"), "register", "--night", str(studio)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
+                              **backup_lock.for_a_step()).returncode
+    except (OSError, subprocess.SubprocessError):
+        code = 1
+    _still_owed(studio, code != 0)
+    say(OUR_WORDS["listed_now" if code == 0 else "still_not_listed"])
+
+
 def check_shoots(studio):
     """shoots.json must give every group to exactly one shoot, with a suggested name each."""
     groups = [g["id"] for g in groups_of(studio)]
@@ -821,6 +908,7 @@ def main():
                 say(f"{SAYS['already']}: {fp['count']:,} files backed up to {root} on {held['when'][:10]}. Nothing to do.")
                 say("(To copy it again anyway, run with --again.)")
                 say(f"Report: {held_studio / 'report.html'}")
+                catch_up(held_studio, a.check)
                 if a.open:
                     open_report(held_studio, held_studio)
                 sys.exit(0)
@@ -839,7 +927,9 @@ def main():
                     sys.exit(1)
                 run("first_look.py", held_studio)
                 run("report_page.py", held_studio)
-                run("edit_queue.py", "register", "--night", held_studio)
+                if not put_on_your_backups(held_studio):
+                    say(f"Report: {held_studio / 'report.html'}")
+                    sys.exit(1)
                 say(f"\nDone. Report: {held_studio / 'report.html'}")
                 return
             a.session = str(root)
@@ -853,6 +943,7 @@ def main():
                 root, st = None, None
             if st is not None and (st / "settled.json").exists():
                 say(f"{SAYS['settled']}: the shoots are in {root}.")
+                catch_up(st, a.check)
                 if a.open:
                     open_report(st, st)
                 return
@@ -911,6 +1002,7 @@ def main():
                 sys.exit(2)
             else:
                 say(f"{SAYS['settled']}: the shoots are in {root}. It was a sample of the card, so the card is not marked safe.")
+            catch_up(st, a.check)
             if a.open:
                 open_report(st, st)
             return
@@ -1219,9 +1311,12 @@ def main():
     except Exception:  # noqa: BLE001
         pass
     # every shoot of the night goes on "your shoots" (the archive below the queue); the queue question comes when they're back
-    run("edit_queue.py", "register", "--night", studio)
+    listed = put_on_your_backups(studio)       # T23: looked at, never taken for granted
     if unlisted:
         say(OUR_WORDS["unlisted"])     # D6: at the start of a line, for the home page's job; the card is not in the card list
+    if not listed:
+        say(f"Report: {studio / 'report.html'}")
+        sys.exit(1)
     say(f"\nDone. Report: {studio / 'report.html'}")
     # The report is not opened here: it is shown once, by Claude, when the first-look photos are in it
     # (Dustin, Oct 28: it opened early, twice, in two browsers). `night.py --open` shows it on request.

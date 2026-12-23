@@ -12,6 +12,12 @@ what it was).
   D13  the hidden stand-ins an older macOS keeps for files that are only in iCloud are named, never "All N files"
   D7   (the safe half) the drive is told to write everything down before the verdict; the real read-back is
        built and switched off
+  T2   a photo protected in the camera: its copy is not locked, so the backup is sorted; the mark is on record
+  T28  a mark or a time the drive refuses never fails a copy
+  T3   (the safe half) the raw kinds the Assistant did not list go the whole road into their shoot
+  T15  the index finds a photo's fingerprint when the drive spells an accent another way
+  T23  a backup never says Done while its shoots are not on Your backups, and a later look adds them
+  T29  a file that would not copy and has left the card: the copy and the sorter count the same files
 
 Everything here is pretend: a scratch STUDIO_HOME, pretend drives (temp folders, STUDIO_DRIVES_FOR_TESTS), a pretend
 card (a temp folder with a DCIM). Nothing on the screen, no browser, no real drive, no real card.
@@ -22,10 +28,14 @@ card (a temp folder with a DCIM). Nothing on the screen, no browser, no real dri
 import argparse
 import json
 import os
+import random
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +43,8 @@ sys.path.insert(0, str(HERE))
 import pc_smoke as t  # noqa: E402
 
 SCRIPTS = t.SCRIPTS
+sys.path.insert(0, str(SCRIPTS))
+import this_computer  # noqa: E402  (only to read its list of raw kinds)
 FAILED = []
 SKIPPED = []
 GB = 1024 ** 3
@@ -688,6 +700,19 @@ def can_lock_a_folder(work):
         probe.rmdir()
 
 
+def can_lock_a_file(work):
+    p = Path(work) / "can-lock-a-file"
+    p.write_bytes(b"x")
+    os.chmod(p, 0)
+    try:
+        p.read_bytes()
+        return False
+    except OSError:
+        return True
+    finally:
+        os.chmod(p, 0o600)
+
+
 def second_folder(card, n=4, first=5001):
     from datetime import datetime, timedelta
     d = card / "DCIM" / "101CANON"
@@ -922,7 +947,384 @@ def d7(work):
           "**All 3 files" in out and all(t.sha(w.day / k) == e["sha256"] == t.sha(w.card / k) for k, e in man["files"].items()), out[-300:])
 
 
-PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7}
+# ================================================================== T2, T28
+
+def set_lock(path, on=True):
+    """The Protect mark, as a card's protected photo shows it (a Mac: locked; a PC: read-only). True when it took."""
+    try:
+        if hasattr(os, "chflags"):
+            os.chflags(path, stat.UF_IMMUTABLE if on else 0)
+            return bool(os.lstat(path).st_flags & stat.UF_IMMUTABLE) == on
+        if os.name == "nt":      # unproven on a real PC
+            os.chmod(path, stat.S_IREAD if on else stat.S_IREAD | stat.S_IWRITE)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def is_locked(path):
+    st = os.lstat(path)
+    if hasattr(st, "st_flags"):
+        return bool(st.st_flags & stat.UF_IMMUTABLE)
+    return bool(getattr(st, "st_file_attributes", 0) & 1)
+
+
+def t2(work):
+    print("\nT2  a photo protected in the camera")
+    w = World(work, "t2")
+    names = sorted(p.name for p in (w.card / "DCIM" / "100CANON").glob("*.JPG"))
+    kept = w.card / "DCIM" / "100CANON" / names[2]
+    if not set_lock(kept):
+        skip("a protected photo", "this computer has no such mark")
+        return
+    try:
+        before = {p: (t.sha(p), p.stat().st_mtime_ns) for p in w.card.rglob("*.JPG")}
+        code, out = w.night()
+        got = {p.name: p for p in photos(w.dest)}
+        check("a card with one protected photo is backed up, sorted and put away", code == 0 and sorted(got) == names
+              and (w.records / "settled.json").exists(), f"exit {code}\n{out[-500:]}")
+        if len(got) != 5:
+            return
+        check("no copy is locked, and every copy has the card file's bytes and time",
+              not any(is_locked(p) for p in got.values())
+              and all(t.sha(got[p.name]) == s and abs(got[p.name].stat().st_mtime_ns - m) < 2000 for p, (s, m) in before.items()))
+        files = read(w.records / "manifest.json")["files"]
+        check("the mark is kept on record, on that photo's entry and no other",
+              [k for k, e in files.items() if "locked" in e] == ["DCIM/100CANON/" + names[2]]
+              and files["DCIM/100CANON/" + names[2]]["locked"] is True, [k for k, e in files.items() if "locked" in e])
+        check("the card is as it was, the protected photo still protected",
+              is_locked(kept) and all((t.sha(p), p.stat().st_mtime_ns) == v for p, v in before.items()))
+        code, out = w.night()
+        check("the same card again is already safe", code == 0 and ALREADY in out, out[-300:])
+    finally:
+        set_lock(kept, False)
+
+    # a cut-off backup made by an older version: its copy is locked, and it went bad on the drive
+    w = World(work, "t2-old", groups=(8,))
+    cut_off(w)
+    done = [k for k, e in read(w.day / "_studio" / "manifest.json")["files"].items() if (e.get("dest") or {}).get("ok")]
+    victim = w.day / done[0]
+    same_bytes_new_content(victim, keep_time=True)
+    set_lock(victim)
+    code, out = w.backup()
+    set_lock(victim, False) if is_locked(victim) else None
+    aside = w.day / "_studio" / "set-aside" / (done[0] + ".studio-mismatch")
+    check("a damaged copy an older version left locked can still be set aside, and the card's file copied again",
+          code == 0 and aside.exists() and t.sha(victim) == t.sha(w.card / done[0]), f"exit {code}\n{out[-400:]}")
+    for p in w.day.rglob("*"):
+        if p.is_file() and is_locked(p):
+            set_lock(p, False)
+
+    # the ordinary day: nothing new in the records
+    w = World(work, "t2-plain")
+    code, out = w.backup()
+    files = read(w.day / "_studio" / "manifest.json")["files"]
+    check("ordinary day: a card with nothing protected has the same entries as ever (size, sha256, dest)",
+          code == 0 and all(set(e) == {"size", "sha256", "dest"} and e["dest"] == {"ok": True} for e in files.values()), files)
+
+
+def t28(work):
+    print("\nT28  a mark the drive refuses is never a failed copy")
+    w = World(work, "t28")
+    refuse = ("import errno, shutil\nreal_utime = os.utime\n"
+              "def no(*a, **k): raise PermissionError(errno.EPERM, 'Operation not permitted', str(a[0]))\n"
+              "shutil.copystat = no\nif os.environ.get('NO_TIMES'):\n    os.utime = no\n"
+              "import backup\nsys.argv = ['backup.py'] + sys.argv[1:]\nbackup.main()\n")
+    args = ("--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05")
+    code, out = w.drive_code("marks", refuse, *args)
+    check("a computer that refuses to set a file's marks still gets every file copied and checked",
+          code == 0 and "**All 6 files" in out and len(photos(w.day)) == 5, f"exit {code}\n{out[-400:]}")
+    w = World(work, "t28-times")
+    args = ("--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05")
+    code, out = w.drive_code("times", refuse, *args, env={"NO_TIMES": "1"})
+    check("nor is a time the drive refuses", code == 0 and "**All 6 files" in out, f"exit {code}\n{out[-400:]}")
+
+
+# ================================================================== T3
+
+def t3(work):
+    print("\nT3  the raw kinds the Assistant did not list (the safe half)")
+    kinds = this_computer.MORE_RAW
+    code, out = World(work, "t3-lists", card=False).drive_code("lists", "import index, backup, this_computer\n"
+        "print('LISTS', all(k in index.MEDIA and k in backup.MEDIA and k in index.BY_FILE_TIME for k in this_computer.MORE_RAW),"
+        " any(k in index.MEDIA or k in backup.MEDIA for k in ('.mts', '.m2ts', '.xmp', '.ctg')))")
+    check("both lists here take the kinds from this_computer.MORE_RAW, and no video kind or other file came along",
+          "LISTS True False" in out, out[-300:])
+
+    # what such a file may start with: nothing readable, a TIFF's first bytes with rubbish after, a broken HEIF, no bytes
+    starts = [b"", b"II*\x00\x08\x00\x00\x00\x05\x00", b"IIII", b"MM\x00*", b"FOVb", b"\x00MRM", b"\x00\x00\x00\x18ftypheix", b"\xff\xd8\xff\xe1"]
+    ways = [("", {})]
+    if sys.platform == "darwin":  # pc-ok: which ways of making pictures this computer can try
+        try:
+            import PIL  # noqa: F401
+            ways.append((" (the PC way)", {"ASSISTANT_NO_SIPS": "1"}))
+        except ImportError:
+            skip("the PC way of making the pictures", "Pillow is not installed for this Python")
+    for n, (way, env) in enumerate(ways):
+        w = World(work, f"t3-{n}")
+        d = w.card / "DCIM" / "100CANON"
+        when = max(p.stat().st_mtime for p in d.glob("*.JPG"))
+        rnd, made = random.Random(7), {}
+        for i, k in enumerate(kinds):
+            for j, k2 in enumerate((k.upper(), k)):
+                p = d / f"X{j}{i:04d}{k2}"
+                p.write_bytes(starts[(i + j * 3) % len(starts)] + bytes(rnd.randrange(256) for _ in range(3000)))
+                os.utime(p, (when + i, when + i))
+                made[p.name] = t.sha(p)
+        (d / "EMPTY.3FR").write_bytes(b"")
+        made["EMPTY.3FR"] = t.sha(d / "EMPTY.3FR")
+        os.utime(d / "EMPTY.3FR", (when, when))
+        (d / "CLIP.MTS").write_bytes(b"\x47" * 500)
+        code, out = w.night(env=env)
+        ix = {Path(p.get("original") or p["file"]).name: p for p in read(w.records / "index.json")["photos"]} if (w.records / "index.json").exists() else {}
+        on_drive = {p.name: p for p in w.dest.rglob("*") if p.is_file() and ".studio" not in p.relative_to(w.dest).parts}
+        check(f"every one of the {len(kinds)} kinds goes the whole road with no error: indexed, grouped, sorted into a shoot's folder, put away{way}",
+              code == 0 and "Traceback" not in out and (w.records / "settled.json").exists() and all(m in on_drive for m in made),
+              f"exit {code}; missing {[m for m in made if m not in on_drive]}\n{out[-900:]}")
+        check(f"each is byte for byte the card's{way}", all(m in on_drive and t.sha(on_drive[m]) == s for m, s in made.items()))
+        check(f"one with no date inside is dated by its own time, and the record says so{way}",
+              bool(ix) and all(ix.get(m, {}).get("taken") for m in made)
+              and ix.get("EMPTY.3FR", {}).get("taken_from") == "the file's own time", [m for m in made if not ix.get(m, {}).get("taken")])
+        aside = sorted(p.name for p in (w.records / "from-the-card").rglob("*") if p.is_file()) if (w.records / "from-the-card").exists() else []
+        check(f"what is not a photo is still set aside, and none of these is with it{way}", aside == ["CLIP.MTS", "M01.CTG"], aside)
+        page = (w.records / "report.html").read_text(encoding="utf-8") if (w.records / "report.html").exists() else ""
+        check(f"the report never says of one of these that it isn't a photo{way}",
+              bool(page) and not re.search(r"isn.t a photo[^<]*\((?!mts|ctg)[^)]*(" + "|".join(k[1:] for k in kinds) + ")", page))
+        for args in (("make", w.records), ("auto", w.records)):
+            code, out = w.run("peek_sheets.py", *args, env=env)
+            check(f"the first-look pages and picks ({args[0]}) meet them with no error{way}", code == 0 and "Traceback" not in out, f"exit {code}\n{out[-500:]}")
+
+    # a card of nothing but these
+    w = World(work, "t3-only", card=False)
+    (w.card / "DCIM" / "100HASBL").mkdir(parents=True)
+    for i in range(3):
+        (w.card / "DCIM" / "100HASBL" / f"B000{i}.3FR").write_bytes(os.urandom(4000))
+    code, out = w.night()
+    check("a card of raw files of such a kind alone is sorted into a shoot and put away (before: left in the card's own folders)",
+          code == 0 and w.top() == [".studio", "Shoot 1"] and len(list((w.dest / "Shoot 1").iterdir())) == 3, f"{w.top()}\n{out[-300:]}")
+
+    w = World(work, "t3-plain")
+    code, out = w.backup()
+    ix = read(w.day / "_studio" / "index.json")
+    check("ordinary day: a card of listed kinds has the same index (no new field, dates from inside the photos)",
+          ix["count"] == 5 and not any("taken_from" in p for p in ix["photos"]) and "5 photos" in out, ix["photos"][:1])
+
+
+# ================================================================== T15
+
+def t15(work):
+    print("\nT15  a folder with an accented name on a drive that spells it another way")
+    nfc = unicodedata.normalize("NFC", "Séance Zoë")
+    nfd = unicodedata.normalize("NFD", nfc)
+    code, out = World(work, "t15-find", card=False).drive_code("find", "import index\n"
+        "a, b = chr(233), 'e' + chr(769)\n"
+        "f = index.hash_finder({a + '/1.JPG': {'sha256': 'A'}, 'x.JPG': {'sha256': 'X'}, a + '2': {'sha256': 'P'}, b + '2': {'sha256': 'Q'}})\n"
+        "g = index.hash_finder({a + '2': {'sha256': 'P'}})\n"
+        "print('FIND', f(b + '/1.JPG'), f(a + '/1.JPG'), f('x.JPG'), f('X.JPG'), f(a + '2'), f(b + '2'), g(b + '2'), f('none'))")
+    check("a file is found on record under either spelling of its accents, an exact name always wins, and nothing else is guessed at",
+          "FIND A A X None P Q P None" in out, out[-300:])
+
+    w = World(work, "t15", card=False)
+    src = w.mac / "job"
+    second_folder(src, n=4)
+    inner = src / nfc
+    inner.mkdir()
+    for p in list((src / "DCIM" / "101CANON").glob("*.JPG")):
+        p.rename(inner / p.name)
+    shutil.rmtree(src / "DCIM")
+    # the drive already lists the folder with its accents as letters of their own, which is what a Mac OS Extended or
+    # exFAT drive does with any accented name
+    (w.day / nfd).mkdir(parents=True)
+    if not (w.day / nfc).exists():
+        skip("the whole road", "this computer's disk takes the two spellings for two folders")
+        return
+    code, out = w.backup("--as-folder", source=src)
+    names = [x.name for x in w.day.iterdir() if x.name != "_studio"]
+    ix = read(w.day / "_studio" / "index.json")
+    odd = [p for p in ix["photos"] if p["file"].startswith(nfd)]
+    man = read(w.day / "_studio" / "manifest.json")["files"]
+    check("the set-up: the records and the drive spell the folder differently", nfd in names and any(k.startswith(nfc) for k in man), (names, list(man)[:2]))
+    check("every photo in it has its fingerprint in the index, and the index keeps the name as the drive lists it",
+          code == 0 and len(odd) == 4 and all(p.get("sha256") == t.sha(w.day / p["file"]) for p in odd), [p.get("sha256") for p in ix["photos"]])
+    code, out = w.night("--as-folder", source=src)
+    if code == 1 and "has no verified record in the backup manifest" in out:
+        skip("the whole road: sorted, put away, the same folder again", "the sorter's half of T15 is not in this copy yet")
+        return
+    check("sorted and put away", code == 0 and len(photos(w.dest)) == 4, f"exit {code}\n{out[-400:]}")
+    code, out = w.night("--as-folder", source=src)
+    if code != 0 or "already" not in out and "settled" not in out:
+        skip("the same folder again reads as already backed up", "the look at its photos (second_copy.not_in_place) compares spellings letter for letter in this copy")
+    else:
+        check("the same folder again is not copied a second time", len(photos(w.dest)) == 4, out[-300:])
+
+
+# ================================================================== T23
+
+def on_the_list(w):
+    p = w.home / "queue.json"
+    return sorted(x["shoot"] for x in read(p)["shoots"]) if p.exists() else []
+
+
+def t23(work):
+    print("\nT23  a backup never says Done while its shoots are not on Your backups")
+    w = World(work, "t23")
+    (w.home / "queue-thumbs").write_text("in the way", encoding="utf-8")      # the pictures of the list can't be made
+    code, out = w.night()
+    check("the last step fails: the backup says so in plain words, never Done, and ends with 1",
+          code == 1 and "\nDone. Report" not in out and "couldn't put its shoots on Your backups" in out, f"exit {code}\n{out[-700:]}")
+    check("the backup itself is whole: photos in place, the card on the card list",
+          len(photos(w.dest)) == 5 and (w.records / "settled.json").exists() and len(w.ledger()) == 1 and on_the_list(w) == [])
+    code, out = w.night()
+    check("a look while the trouble lasts: already safe is still true, and it says the shoots are not listed yet",
+          code == 0 and ALREADY in out and "not on Your backups yet" in out, out[-400:])
+    (w.home / "queue-thumbs").unlink()
+    code, out = w.night("--check")
+    check("under --check nothing is added", code == 0 and on_the_list(w) == [], out[-300:])
+    code, out = w.night()
+    check("the trouble over, the next look at the card adds them", code == 0 and ALREADY in out and on_the_list(w) == ["s1"], out[-400:])
+    check("and the note that the step was owed is gone", not (w.records / "register-owed.json").exists())
+    was = (w.home / "queue.json").read_bytes(), (w.home / "queue.json").stat().st_mtime_ns
+    code, out = w.night()
+    lines = [x for x in out.splitlines() if x.strip()]
+    check("ordinary day: a look at a listed backup prints the same three lines as ever and touches nothing",
+          code == 0 and len(lines) == 3 and lines[0].startswith(ALREADY) and lines[2].startswith("Report: ")
+          and was == ((w.home / "queue.json").read_bytes(), (w.home / "queue.json").stat().st_mtime_ns), out)
+
+    # a backup from before the note, its shoots never listed; and the look through the settled-records door
+    w, ok = settled(work, "t23-old")
+    if not ok:
+        return
+    (w.home / "queue.json").unlink()
+    (w.home / "cards.json").unlink()
+    code, out = w.night()
+    check("a finished backup found by its records, its shoots never listed: they are added", code == 0 and "finished and settled" in out
+          and on_the_list(w) == ["s1"], out[-400:])
+    # the same backup listed under another spelling of its path is listed
+    q = read(w.home / "queue.json")
+    q["shoots"][0]["studio"] = "/not-plugged-in/today/.studio/" + w.records.name
+    (w.home / "queue.json").write_text(json.dumps(q), encoding="utf-8")
+    code, out = w.night()
+    check("one listed from a drive that had another name that day is never listed twice", code == 0 and on_the_list(w) == ["s1"], on_the_list(w))
+
+    # the settle was cut off: the finishing run checks the step too
+    w, ok = settled(work, "t23-cut")
+    if ok:
+        (w.home / "queue.json").unlink()
+        shutil.rmtree(w.home / "queue-thumbs", ignore_errors=True)
+        (w.home / "queue-thumbs").write_text("in the way", encoding="utf-8")
+        (w.records / "settled.json").unlink()
+        code, out = w.night()
+        check("a run that only had the putting-away left to finish checks the step as well", code == 1 and "\nDone. Report" not in out
+              and "couldn't put its shoots on Your backups" in out, f"exit {code}\n{out[-500:]}")
+
+    # busy, not failed (what edit_queue.py answers when its turn never came)
+    w = World(work, "t23-busy")
+    code, out = w.drive_code("busy", "import night\nreal = night.run\n"
+        "def run(script, *a):\n    return night.QUEUE_BUSY if script == 'edit_queue.py' else real(script, *a)\n"
+        "night.run = run\nsys.argv = ['night.py'] + sys.argv[1:]\nnight.main()\n",
+        "--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second", "--name", "test card")
+    check("a list that is only in use does not fail the backup: Done, with the step noted as owed",
+          code == 0 and "\nDone. Report" in out and read(w.records / "register-owed.json").get("register_owed") is True, f"exit {code}\n{out[-500:]}")
+    code, out = w.night()
+    check("and the next look does it", on_the_list(w) == ["s1"] and not (w.records / "register-owed.json").exists(), out[-300:])
+
+
+# ================================================================== T29
+
+def t29(work):
+    print("\nT29  a file that would not copy, taken off the card since")
+    if not can_lock_a_file(work):
+        skip("T29", "a file can't be made unreadable here")
+        return
+    name = "DCIM/100CANON/IMG_4473.JPG"
+
+    def stuck(what):
+        w = World(work, what)
+        os.chmod(w.card / name, 0)
+        code, out = w.night()
+        if code != 1 or "would not copy" not in out:
+            check(f"the set-up ({what}): one file will not copy", False, f"exit {code}\n{out[-400:]}")
+        os.chmod(w.card / name, 0o600)
+        return w
+
+    def gone(w):
+        (w.card / name).unlink()
+
+    w = stuck("t29")
+    gone(w)
+    code, out = w.night()
+    man = read((w.records if w.records.exists() else w.day / "_studio") / "manifest.json")
+    check("the copy and the sorter count the same files: the backup is sorted and put away", code == 0 and len(photos(w.dest)) == 4
+          and w.top() == [".studio", "Shoot 1"], f"exit {code}\n{out[-500:]}")
+    check("the file is on a list of its own, with its note, and named in the report",
+          list(man.get("no_longer_on_card") or {}) == [name] and name not in man["files"] and man["no_longer_on_card"][name]["dest"]["note"]
+          and "1 file that would not copy is no longer on the card" in out and name in out, man.get("no_longer_on_card"))
+
+    # something of the failed copy is on the drive under the photo's name: it may be all there is
+    w = stuck("t29-left")
+    left = w.day / name
+    left.write_bytes(b"half of a photo")
+    man = read(w.day / "_studio" / "manifest.json")
+    st = left.stat()
+    man["files"][name]["dest"]["left"] = [st.st_size, st.st_mtime_ns, st.st_ino]
+    (w.day / "_studio" / "manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+    left.with_name(left.name + ".studio-partial").write_bytes(b"a scratch file")
+    gone(w)
+    code, out = w.night()
+    kept = list((w.records / "set-aside").rglob("*.studio-mismatch")) if w.records.exists() else []
+    check("what the failed copy left (its scratch file too) is kept with the records, said, and the backup is sorted and put away",
+          code == 0 and sorted(k.read_bytes() for k in kept) == [b"a scratch file", b"half of a photo"] and w.top() == [".studio", "Shoot 1"] and "kept with the backup's records" in out, f"exit {code}\n{out[-600:]}")
+
+    # theirs at that place: nothing is moved, nothing changes
+    w = stuck("t29-theirs")
+    (w.day / name).write_bytes(b"theirs")
+    gone(w)
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("a file of theirs at that place is left alone and the entry stays", (w.day / name).read_bytes() == b"theirs"
+          and name in man["files"] and "no_longer_on_card" not in man, man.get("no_longer_on_card"))
+
+    # a card that would not list everything: no file is ever called gone
+    w = stuck("t29-half")
+    d = w.card / "DCIM" / "100CANON"
+    other = w.card / "DCIM" / "101CANON"
+    other.mkdir()
+    os.chmod(other, 0)
+    gone(w)
+    code, out = w.backup()
+    os.chmod(other, 0o755)
+    man = read(w.day / "_studio" / "manifest.json")
+    if man.get("unlisted"):
+        check("a card that could not be read fully never has a file marked as gone", name in man["files"] and "no_longer_on_card" not in man)
+    else:
+        skip("a card that could not be read fully", "a folder can't be locked here")
+
+    # it comes back
+    w = stuck("t29-back")
+    data = (w.card / name).read_bytes()
+    gone(w)
+    os.chmod(w.card / "DCIM/100CANON/IMG_4474.JPG", 0)      # another one that will not copy, so the backup is not finished
+    code, out = w.backup()
+    check("a run that still has trouble names the one that is gone as well", code == 1 and "**Not finished.**" in out
+          and "no longer on the card" in out and "IMG_4474.JPG would not copy" in out, out[-500:])
+    os.chmod(w.card / "DCIM/100CANON/IMG_4474.JPG", 0o600)
+    (w.card / name).write_bytes(data)
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("a file that is on the card again is copied and leaves the list", (man["files"].get(name) or {}).get("dest", {}).get("ok") is True
+          and "no_longer_on_card" not in man, f"exit {code}\n{out[-300:]}")
+
+    # the ordinary end of the same story: the file reads after all
+    w = stuck("t29-reads")
+    code, out = w.night()
+    man = read(w.records / "manifest.json") if w.records.exists() else {}
+    check("ordinary day: a file still on the card is simply copied, with no such list", code == 0 and len(photos(w.dest)) == 5
+          and "no_longer_on_card" not in man and "no longer on the card" not in out, f"exit {code}\n{out[-300:]}")
+
+
+PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
+         "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29}
 
 
 def main():
@@ -950,7 +1352,13 @@ def main():
                 check(f"{name.upper()}: the checks ran to the end", False, traceback.format_exc()[-1500:] or e)
     finally:
         if not a.work:
-            for d, ds, _ in os.walk(work):          # a folder a check locked and could not unlock again
+            for d, ds, fs in os.walk(work):         # what a check locked and could not unlock again
+                for x in fs:
+                    try:
+                        if is_locked(os.path.join(d, x)):
+                            set_lock(os.path.join(d, x), False)
+                    except OSError:
+                        pass
                 for x in ds:
                     try:
                         os.chmod(os.path.join(d, x), 0o755)

@@ -29,10 +29,40 @@ CANT_READ = ("This backup's own list of files can't be read right now, so I can'
              "taken. Nothing was changed. Tell the Assistant.")
 
 MEDIA = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".jpg", ".jpeg", ".heic", ".heif", ".png",
-         ".tif", ".tiff", ".mov", ".mp4", ".m4v"}
+         ".tif", ".tiff", ".mov", ".mp4", ".m4v"} | set(this_computer.MORE_RAW)   # T3: the raw kinds that were missing
 
 
-BY_FILE_TIME = {".heic", ".heif"}   # photos dated by the file's own time when no date can be read inside them
+# photos dated by the file's own time when no date can be read inside them
+BY_FILE_TIME = {".heic", ".heif"} | set(this_computer.MORE_RAW)
+
+
+def facts_of(path):
+    """What the reader finds in one file. A raw kind it was never taught (T3) is only ever a file without facts,
+    never an error that stops the whole index."""
+    if path.suffix.lower() not in this_computer.MORE_RAW:
+        return exif_read.read(path)
+    try:
+        return exif_read.read(path)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def hash_finder(files):
+    """rel -> the fingerprint on record for that file, or None. Exactly the name on record first; failing that, the
+    one name on record that is the same name spelled another way (T15): a Mac OS Extended or exFAT drive lists
+    "Zoë" with its accent as a letter of its own, whatever way the backup wrote it. Two records that would answer
+    to one spelling answer nothing."""
+    exact = {k: v.get("sha256") for k, v in files.items()}
+    alike = {}
+    for k in exact:
+        alike.setdefault(this_computer.name_key(k), []).append(k)
+
+    def find(rel):
+        if rel in exact:
+            return exact[rel]
+        same = alike.get(this_computer.name_key(rel)) or []
+        return exact[same[0]] if len(same) == 1 else None
+    return find
 
 
 def file_time(path):
@@ -51,15 +81,15 @@ def build(session_dir):
     # it. There and unreadable with nothing to fall back on: record_file.Unreadable (an OSError) is passed on, and
     # the command below says CANT_READ and exits 2; nothing is written over a list nobody could read.
     manifest, _ = record_file.read(studio / "manifest.json", missing={"files": {}})
-    hashes = {k: v.get("sha256") for k, v in manifest.get("files", {}).items()}
+    hash_of = hash_finder(manifest.get("files", {}))
     t0 = time.time()
     records, unreadable = [], []
     for p in sorted(session_dir.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in MEDIA or "_studio" in p.parts or p.name.startswith("."):
             continue
         rel = p.relative_to(session_dir).as_posix()
-        rec = {"file": rel, "size": p.stat().st_size, "sha256": hashes.get(rel)}
-        facts = exif_read.read(p)
+        rec = {"file": rel, "size": p.stat().st_size, "sha256": hash_of(rel)}
+        facts = facts_of(p)
         rec.update(facts)
         if clips.is_clip(p):
             rec["clip"] = True   # by the file's ending, whether or not its date could be read
@@ -74,7 +104,8 @@ def build(session_dir):
         elif p.suffix.lower() in BY_FILE_TIME and not rec.get("taken"):
             # A phone's HEIC whose date the reader cannot find (it reads no HEIC yet) would be left out of every
             # shoot and set aside out of sight (found Nov 22, for Back up a folder). As for a clip: the file's own
-            # time, which the phone set when it wrote the photo and the backup kept, and the record says so.
+            # time, which the phone set when it wrote the photo and the backup kept, and the record says so. The
+            # same for a raw kind the reader does not know (T3).
             when = file_time(p)
             if when:
                 rec["taken"], rec["taken_from"] = when, "the file's own time"

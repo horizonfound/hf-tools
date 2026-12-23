@@ -19,7 +19,7 @@ this_computer.utf8_output()
 
 CHUNK = 8 * 1024 * 1024
 MEDIA = {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf",
-         ".rw2", ".mov", ".mp4", ".m4v", ".mxf", ".wav"}
+         ".rw2", ".mov", ".mp4", ".m4v", ".mxf", ".wav"} | set(this_computer.MORE_RAW)   # T3: the raw kinds that were missing
 SKIP_DIRS = {".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems", "System Volume Information", "$RECYCLE.BIN", "_studio"}
 
 # v26 drive safety (D7). False: the read-back after each copy is the ordinary read, as it always was (the Mac may
@@ -63,6 +63,10 @@ OUR_WORDS = {
                  "{names}. Let {them} download first (open the folder in iCloud Drive and wait until the cloud mark is "
                  "gone), then back the folder up again."),
     "not_here_head": "Not everything in the folder is on this computer",
+    "gone_card": "{n} file{s} that would not copy {is_} no longer on the card, so {it} {is_} not part of this backup: {names}",
+    "gone_folder": ("{n} file{s} that would not copy {is_} no longer in the folder, so {it} {is_} not part of this backup: "
+                    "{names}"),
+    "gone_kept": "What the earlier, failed copy left of {them} is kept with the backup's records (nothing is deleted).",
 }
 
 
@@ -104,7 +108,10 @@ def sha256_of(path, past_memory=False):
 def copy_with_hash(src, dst):
     """Copy src to dst, hashing the bytes as they are read, then re-read dst from disk and hash that too.
     With READ_BACK_FROM_DRIVE (off; see the note at the top) the copy is written past the computer's memory, the
-    drive is told to write everything down, and the read-back is asked for from the drive itself."""
+    drive is told to write everything down, and the read-back is asked for from the drive itself.
+    The copy gets the card file's times and nothing else of it (T2, T28): not the camera's Protect mark, which made a
+    locked copy that could never be sorted, and no other mark, since one the drive refuses ("archive" switched off)
+    used to stop a copy that was whole."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".studio-partial")
     h = hashlib.sha256()
@@ -119,7 +126,7 @@ def copy_with_hash(src, dst):
     # The file only gets its real name once every byte is on disk. On a PC the virus checker often has a file
     # open just after it is written, so the rename waits a moment there rather than stopping the copy.
     this_computer.replace(tmp, dst)
-    shutil.copystat(src, dst, follow_symlinks=False)
+    this_computer.copy_times(src, dst)
     if READ_BACK_FROM_DRIVE:
         this_computer.flush_drive(dst)           # the drive's own cache too, before anything is read back
         return h.hexdigest(), sha256_of(dst, past_memory=True)
@@ -281,9 +288,11 @@ def set_aside_mismatch(dst, dest_root, rel):
     """Move one of the backup's OWN copies that no longer reads as its record out of the way, into
     <dest>/_studio/set-aside/<its path>.studio-mismatch (a rename on the same drive; never deleted, never over a
     file: a name already taken gets .2, .3...). The place it was put, as the records spell it (under _studio), or
-    None when it could not be moved, and then nothing has changed."""
+    None when it could not be moved, and then it is where it was. A copy an older version made locked (T2: it took
+    the camera's Protect mark along) is unlocked first, or it could not be moved."""
     base = Path(dest_root) / "_studio" / "set-aside" / rel
     try:
+        this_computer.clear_lock_mark(dst)
         base.parent.mkdir(parents=True, exist_ok=True)
         for n in range(1, 100):
             there = base.with_name(base.name + ("" if n == 1 else f".{n}") + ".studio-mismatch")
@@ -292,6 +301,54 @@ def set_aside_mismatch(dst, dest_root, rel):
     except OSError:
         return None
     return None
+
+
+def note_protected(src, entry):
+    """T2: a photo protected in the camera is locked on the card. The copy is not (a locked copy can't be sorted), so
+    the mark is kept on record: "locked": true on its entry. Every other entry is what it always was."""
+    if this_computer.locked_mark(src):
+        entry["locked"] = True
+
+
+def let_go_of_gone(manifest, src, dest, files, complete):
+    """T29: a file that would not copy, and that has since been taken off the card, moves from the list of files to
+    manifest["no_longer_on_card"] ({name: its entry}), so the copy, the sorter and the report all count the same
+    files. Before, the copy said all safe and the sorter refused for good over the one unchecked entry.
+
+    Only when the card listed completely this time (`complete`; `files` is that whole listing), and the file is
+    really not there when it is asked for by name: a card that answered badly for a moment never has a file marked
+    as gone. What the failed copy left under the photo's own name (the backup's own file, never one of theirs), and
+    its scratch file, are set aside, since they may be all there is of that photo; if they can't be, or what is
+    there is theirs, the entry stays where it is and nothing changes. A file that is back on the card leaves the
+    list again."""
+    src, dest = Path(src), Path(dest)
+    try:
+        if not complete or not src.is_dir():
+            return
+    except OSError:
+        return
+    on_card = {p.relative_to(src).as_posix() for p, _ in files}
+    gone = {k: e for k, e in (manifest.get("no_longer_on_card") or {}).items() if k not in on_card}
+    for key, entry in list(manifest["files"].items()):
+        rec = entry.get("dest") or {}        # none at all: the card would not even say how big the file was
+        if key in on_card or rec.get("ok") or (entry.get("second") or {}).get("ok") or os.path.lexists(src / key):
+            continue
+        dst = dest / key
+        if os.path.lexists(dst):
+            aside = set_aside_mismatch(dst, dest, key) if ours_to_redo(rec, dst) else None
+            if aside is None:
+                continue
+            entry["set_aside"] = aside
+        scratch = dst.with_name(dst.name + ".studio-partial")      # a copy that broke off half way through the file
+        if scratch.is_file():
+            aside = set_aside_mismatch(scratch, dest, key + ".studio-partial")
+            if aside and "set_aside" not in entry:
+                entry["set_aside"] = aside
+        gone[key] = manifest["files"].pop(key)
+    if gone:
+        manifest["no_longer_on_card"] = gone
+    else:
+        manifest.pop("no_longer_on_card", None)
 
 
 def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget=None, carrying_on=False, cloud=False):
@@ -374,6 +431,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
                 if dst.stat().st_size == size and sha256_of(dst) == (entry.get("sha256") or sha256_of(p)):
                     entry["sha256"] = entry.get("sha256") or sha256_of(p)
                     entry[label] = {"ok": True, "note": "already there, identical"}
+                    note_protected(p, entry)
                     done += 1
                     continue
             except OSError:
@@ -381,6 +439,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             problems.append(f"{rel} already exists at the destination and is different. Not overwritten; check it by hand.")
             entry[label] = {"ok": False, "note": DIFFERS}
             continue
+        this_computer.clear_lock_mark(dst)   # only ever our own failed copy by now, or nothing at all (T2)
         try:
             src_hash, dst_hash = copy_with_hash(p, dst)
         except OSError as e:
@@ -399,6 +458,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             entry[label] = {"ok": False, "note": "hash mismatch", "left": identity(dst)}
             break
         entry[label] = {"ok": True}
+        note_protected(p, entry)
         done += 1
         progress.copied(size, rel.as_posix(), done)
         if save:
@@ -810,6 +870,7 @@ def main():
         done = sum(1 for e in manifest["files"].values() if e.get("dest", {}).get("ok"))
         say(f"PAUSED after {time.time() - t0:.0f} s: {done} of {len(files)} files copied and checked. Run the same command again to continue.")
         sys.exit(3)
+    let_go_of_gone(manifest, src, dest, all_files, inv["complete"])     # T29
 
     # what's on it, for the report
     kinds = {}
@@ -864,6 +925,16 @@ def main():
         notes.append(OUR_WORDS["recopied"].format(n=n, ies="y" if n == 1 else "ies", was="was" if n == 1 else "were",
                                                   them="it" if n == 1 else "them", s="" if n == 1 else "s",
                                                   names=", ".join(r["file"] for r in recopied[:5]) + (" ..." if n > 5 else "")))
+    gone = manifest.get("no_longer_on_card") or {}
+    if gone:
+        n = len(gone)
+        one = n == 1
+        line = OUR_WORDS["gone_folder" if a_folder else "gone_card"].format(
+            n=n, s="" if one else "s", is_="is" if one else "are", it="it" if one else "they",
+            names=", ".join(list(gone)[:5]) + (" ..." if n > 5 else "."))
+        if any(e.get("set_aside") for e in gone.values()):
+            line += " " + OUR_WORDS["gone_kept"].format(them="it" if one else "them")
+        notes.append(line)
     lines = [f"# Report · {folder}", ""]
     if problems:
         lines += ["## Needs you first", ""] + [f"- {p}" for p in problems + notes] + [""]
