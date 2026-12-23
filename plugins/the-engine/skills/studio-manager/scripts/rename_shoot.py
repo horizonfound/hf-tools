@@ -1636,14 +1636,54 @@ def being_made(studio):
     return None
 
 
+# N11 (v26 drive safety). "--dry-run: show the plan, touch nothing" first finished whatever had been cut off, for
+# real: files moved and records changed in a run that promised to touch nothing. A dry run now only says that something is
+# waiting and shows the plan; for a shoot that is itself part of what is waiting there is no true plan yet.
+WAIT_WORDS = {      # ours, drafts (the chat's own output; no page shows them)
+    "rename": "A rename that was cut off is waiting ({name}). A real run finishes it first; this is only a look, so it was left as it is.",
+    "join": "A join that was cut off is waiting ({name}). A real run finishes it first; this is only a look, so it was left as it is.",
+    "midway": "{name} is part of what was cut off, so its plan can't be shown until that is finished. Nothing was changed.",
+}
+
+
+def waiting_first(session, studio):
+    """For a dry run: say what a real run would finish first, and touch nothing. Returns (the ids of the shoots that are
+    part of it, the entries of the cut-off joins). Raises OSError, in plain words, when the notes can't be read
+    (never "nothing is waiting" on a guess)."""
+    import join_shoots
+    state, log = record_file.look(Path(studio) / "rename-log.json")
+    if state not in ("ok", "missing"):
+        raise OSError(STAND_WORDS["unreadable"])
+    renames = [e for e in (log or {}).get("renames") or [] if isinstance(e, dict) and not _finished_whole(e)]
+    try:
+        joins = join_shoots.waiting_joins(session, studio)
+    except join_shoots.Stop as e:       # (join_shoots.py run by itself has a Stop of its own: an OSError is one for both)
+        raise OSError(str(e))
+    for e in renames:
+        say(WAIT_WORDS["rename"].format(name=_entry_name(e)))
+    for e in joins:
+        say(WAIT_WORDS["join"].format(name=e.get("name")))
+    line = standing_words(standing(studio))     # D12: what still stands from an earlier rename is said here too
+    if line:
+        say(line)
+    return {e.get("shoot") for e in renames} | {i for e in joins for i in e.get("ids") or []}, joins
+
+
 def work(a, session, studio, join_shoots):
-    if not a.dry_run:
-        why = being_made(studio)
-        if why:
-            say("STOP: " + why)
+    why = being_made(studio)            # (N11: asked of a dry run too: its plan would be of folders still changing)
+    if why:
+        say("STOP: " + why)
+        sys.exit(2)
+    midway = set()                      # N11: the shoots a dry run can't plan, being part of something cut off
+    if a.dry_run:
+        try:
+            midway = waiting_first(session, studio)[0]
+        except OSError as e:
+            say(f"STOP: {e}")
             sys.exit(2)
-    finish_unfinished(session, studio)
-    if join_shoots is not None:   # a join of two shoots that was cut off is finished first too, from its own log
+    else:
+        finish_unfinished(session, studio)
+    if join_shoots is not None and not a.dry_run:   # a join of two shoots that was cut off is finished first too, from its own log
         try:
             join_shoots.finish_unfinished(session, studio)
         except join_shoots.Stop as e:   # T37: the join log can't be read; a join may be half done, so nothing is renamed
@@ -1671,6 +1711,9 @@ def work(a, session, studio, join_shoots):
             sys.exit(2)
         sh = next((s for s in load(studio, "shoots.json")["shoots"] if s["id"] == a.shoot), None) or {}
         keep = sh.get("name") or sh.get("suggested") or a.shoot
+        if a.shoot in midway:
+            say("STOP: " + WAIT_WORDS["midway"].format(name=keep))
+            sys.exit(2)
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, a.shoot, keep, files_base=base)
         if KIT_KEEPS_FILE_NAMES and moves and kit_reads(session, studio, a.shoot, moves):
             say("STOP: " + FILES_WORDS["has_kit"])
@@ -1688,9 +1731,17 @@ def work(a, session, studio, join_shoots):
     else:
         sys.exit("usage: --shoot <id> --name <name>, or --shoot <id> --files <name>, or --from-names")
 
+    skipped = False
     for shoot_id, new_name in jobs:
+        if shoot_id in midway:
+            sh = next((s for s in load(studio, "shoots.json")["shoots"] if s["id"] == shoot_id), None) or {}
+            say("STOP: " + WAIT_WORDS["midway"].format(name=sh.get("name") or sh.get("suggested") or shoot_id))
+            skipped = True
+            continue
         shoot, old_folder, new_folder, moves = plan_rename(session, studio, shoot_id, new_name)
         apply(session, studio, shoot, old_folder, new_folder, moves, new_name, a.dry_run)
+    if skipped:
+        sys.exit(2)
     if not a.dry_run:
         follow_kits(session, studio)
         mirror_follows(studio)

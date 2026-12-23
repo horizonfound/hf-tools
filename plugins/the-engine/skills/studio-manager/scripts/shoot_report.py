@@ -10,6 +10,7 @@ shows the shoot's page at /report.html and each card at /card/N/...
 
     python3 shoot_report.py link "<card 1's backup>" "<card 2's backup>" [...] [--shoot "Smith wedding"]
     python3 shoot_report.py unlink "<the card's backup that does not belong>"
+    python3 shoot_report.py unlink "<any other card's backup>" --card 2      a card whose drive is gone for good
     python3 shoot_report.py build "<any card's backup>"
     python3 shoot_report.py show "<any card's backup>"
 
@@ -48,6 +49,11 @@ OUR_WORDS = {
     "link_unfinished": ("NOT FINISHED: card {n}'s backup ({name}) has not finished, so that card is not backed up yet. "
                         "Keep that card until its backup has finished. The shoot's report says so too."),
     "link_unreadable": "I can't read the backup records of {name} right now, so nothing was linked. Try again in a moment.",
+    # N14, drafts (the chat's own output)
+    "link_away": "      (I can't see card {n} right now; is its drive plugged in? It stays part of this shoot.)",
+    "shoot_unreadable": "I can't read which cards {name} is on one report with, so nothing was changed. Try again in a moment.",
+    "no_such_card": "This shoot has no card {n}. Nothing changed.",
+    "card_is_here": "Card {n} can be seen right now. Name its own backup to take it out. Nothing changed.",
     "link_no_list": "{name} has no list of copied files yet, so it can't be linked. Run its backup first.",
 }
 
@@ -72,19 +78,66 @@ def records_of(spelled):
     return None
 
 
-def read(studio, heal=True):
-    """The shoot this card belongs to: shoot.json with every card's records found afresh, or None when the card is
-    not part of a shoot. A recorded path that has moved (a settle) is written back in place when heal is on."""
-    studio = Path(studio)
-    f = studio / SHOOT
+def _written(studio):
+    """shoot.json exactly as it is written, or None (not there, or can't be read)."""
+    f = Path(studio) / SHOOT
     if not f.exists():
         return None
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
-        cards = data["cards"]
-        assert isinstance(cards, list) and data.get("shoot")
+        assert isinstance(data["cards"], list) and data.get("shoot")
+        return data
     except (OSError, ValueError, KeyError, AssertionError, TypeError):
         return None
+
+
+def _unreadable(studio):
+    """True when this card's shoot.json is there and can't be read: never taken for "not part of a shoot"."""
+    return record_file.look(Path(studio) / SHOOT)[0] not in ("ok", "missing") or (
+        (Path(studio) / SHOOT).exists() and _written(studio) is None)
+
+
+def read(studio, heal=True):
+    """The shoot this card belongs to: shoot.json with every card's records found afresh, or None when the card is
+    not part of a shoot. A recorded path that has moved (a settle) is written back in place when heal is on.
+
+    N14 (v26 drive safety): a card that can't be seen today (its drive unplugged) stays in the list, with "found"
+    None. When the list was changed while it was away, the other cards' records carry "away" on it, since its own
+    could not be written: the first look that sees it again brings its list in step with theirs."""
+    studio = Path(studio)
+    data = _written(studio)
+    if not data:
+        return None
+    moved = _find(data["cards"])
+    for c in data["cards"]:         # was THIS card the one that was away? Then another card's list is the newer one
+        theirs = _written(c["found"]) if c.get("found") and not same_place(c["found"], str(studio)) else None
+        if theirs and any(x.get("away") and same_place(str(records_of(x.get("records", "")) or ""), str(studio)) for x in theirs["cards"]):
+            data = theirs
+            _find(data["cards"])
+            moved = True
+            break
+    back = [c for c in data["cards"] if c.get("away") and c.get("found")]
+    for c in back:
+        c.pop("away")
+    if back and heal:
+        for c in data["cards"]:
+            if c.get("found") and not same_place(c["found"], str(studio)):
+                try:
+                    save(c["found"], data)
+                except OSError:             # that one is asked again at the next look
+                    c["away"] = True
+        moved = True
+    if moved and heal:
+        try:
+            save(studio, data)
+        except OSError:
+            pass
+    return data
+
+
+def _find(cards):
+    """Every card's records as they are found today ("found", None when they can't be). True when a recorded path had
+    moved and was brought up to date."""
     moved = False
     for c in cards:
         # the path as written, then any earlier spelling of it (a settle moved it once; a drive came back)
@@ -98,12 +151,7 @@ def read(studio, heal=True):
             c["was"] = [w for w in [c.get("records")] + list(c.get("was") or []) if w and not same_place(w, str(rec))][:6]
             c["records"] = str(rec)
             moved = True
-    if moved and heal:
-        try:
-            save(studio, data)
-        except OSError:
-            pass
-    return data
+    return moved
 
 
 def write_whole(path, text):
@@ -116,7 +164,7 @@ def write_whole(path, text):
 
 
 def save(studio, data):
-    out = {"shoot": data["shoot"], "cards": [{"card": c["card"], "records": c["records"], "name": c.get("name", ""), **({"was": c["was"]} if c.get("was") else {})} for c in data["cards"]]}
+    out = {"shoot": data["shoot"], "cards": [{"card": c["card"], "records": c["records"], "name": c.get("name", ""), **({"was": c["was"]} if c.get("was") else {}), **({"away": True} if c.get("away") else {})} for c in data["cards"]]}
     write_whole(Path(studio) / SHOOT, json.dumps(out, indent=1, ensure_ascii=False))
 
 
@@ -152,10 +200,13 @@ def link(backups, shoot=None):
     if len({str(r) for r in found}) < len(found):
         say("STOP: the same backup is named twice.")
         return 1
+    if _unreadable(found[0]):       # N14: a list that can't be read is never "no other cards", and never saved over
+        say("STOP: " + OUR_WORDS["shoot_unreadable"].format(name=found[0].name))
+        return 1
     first = read(found[0], heal=False) or {"shoot": None, "cards": []}
-    cards = [c for c in first["cards"] if c.get("found")]
+    cards = list(first["cards"])    # N14: a card whose drive is not plugged in stays; only unlink takes one off
     for rec in found:
-        if not any(same_place(c["found"], str(rec)) for c in cards):
+        if not any(c.get("found") and same_place(c["found"], str(rec)) for c in cards):
             # (D10: read as a record that is there, not there, or can't be read; never a Python error, never a guess)
             try:
                 m, _ = record_file.read(rec / "manifest.json")
@@ -165,26 +216,48 @@ def link(backups, shoot=None):
             if not isinstance(m, dict):
                 say("STOP: " + OUR_WORDS["link_no_list"].format(name=rec.name))
                 return 1
-            cards.append({"card": len(cards) + 1, "records": str(rec), "found": str(rec), "name": m.get("session", rec.name)})
+            same = _came_back(cards, rec, m.get("session", rec.name), found[0])
+            if same:                # the card that could not be found, on a drive that has another name today
+                same["was"] = [w for w in [same.get("records")] + list(same.get("was") or []) if w][:6]
+                same["records"] = same["found"] = str(rec)
+                same.pop("away", None)
+                continue
+            cards.append({"card": max([len(cards)] + [int(c.get("card") or 0) for c in cards]) + 1, "records": str(rec), "found": str(rec), "name": m.get("session", rec.name)})
     if len(cards) < 2:
         say("Nothing to do: a shoot needs two or more cards to link.")
         return 2
     name = shoot or first.get("shoot") or shoot_name(cards[0]["name"])
     data = {"shoot": name, "cards": cards}
     for c in cards:
+        if not c.get("found"):
+            c["away"] = True
+    here = [c for c in cards if c.get("found")]
+    for c in here:
         save(Path(c["found"]), data)
     say(f"{name}: {len(cards)} cards linked")
     for c in cards:
         say(f"   card {c['card']}: {c['name']}")
-    for c in cards:     # D10: linked all the same (the shoot's page says which card to keep), and said here, loudly
+        if not c.get("found"):
+            say(OUR_WORDS["link_away"].format(n=c["card"]))
+    for c in here:      # D10: linked all the same (the shoot's page says which card to keep), and said here, loudly
         if finished_backup(c["found"]) is False:
             say("   " + OUR_WORDS["link_unfinished"].format(n=c["card"], name=c["name"]))
     # the pages, for every card whose report already exists (a card still being backed up gets its pages at step 6)
     import report_page
-    for c in cards:
+    for c in here:
         if (Path(c["found"]) / "report.html").exists():
             report_page.write_page(c["found"])
     return 0
+
+
+def _came_back(cards, rec, session, first):
+    """The card in this list that can't be found and IS this backup, seen at another place today: the same name, and
+    its own shoot.json names the first card too. None when there is none, or on any doubt (then it is a new card)."""
+    own = _written(rec)
+    if not own or not any(same_place(str(records_of(x.get("records", "")) or ""), str(first)) for x in own["cards"]):
+        return None
+    lost = [c for c in cards if not c.get("found") and c.get("name") == session]
+    return lost[0] if len(lost) == 1 else None
 
 
 def finished_backup(rec):
@@ -197,12 +270,16 @@ def finished_backup(rec):
     return bool(m.get("finished")) if isinstance(m, dict) else None
 
 
-def unlink(backup):
-    """Take one card out of its shoot. Records and pages only. 0 done, 1 a problem, 2 nothing to do."""
+def unlink(backup, card=None):
+    """Take one card out of its shoot. Records and pages only. 0 done, 1 a problem, 2 nothing to do. card: the number of
+    a card that can't be seen (its drive gone for good), taken out by way of any other card's backup (N14)."""
     from datetime import datetime
     rec = records_of(backup)
     if not rec:
         say(f"STOP: no backup records found for {backup}")
+        return 1
+    if _unreadable(rec):
+        say("STOP: " + OUR_WORDS["shoot_unreadable"].format(name=rec.name))
         return 1
     data = read(rec, heal=False)
     if not data:
@@ -212,8 +289,16 @@ def unlink(backup):
     if me is None:
         say("STOP: this backup's own shoot record does not list it. Nothing changed.")
         return 1
-    gone = [c for c in data["cards"] if not c.get("found")]
-    if gone:
+    if card is not None:
+        me = next((c for c in data["cards"] if int(c["card"]) == card), None)
+        if me is None or me.get("found"):
+            say("STOP: " + OUR_WORDS["no_such_card" if me is None else "card_is_here"].format(n=card))
+            return 1
+    gone = [c for c in data["cards"] if not c.get("found") and c is not me]
+    if card is not None:
+        for c in gone:          # the others that can't be seen stay, and their own lists follow when they are back
+            c["away"] = True
+    elif gone:
         say("STOP: I can't see " + ", ".join(f"card {c['card']}" for c in gone) + " of this shoot right now (is its drive "
             "plugged in?), so I won't take the shoot apart half way. Nothing changed.")
         return 1
@@ -242,22 +327,25 @@ def unlink(backup):
 
     try:
         for c in data["cards"]:
-            keep(c["found"])
+            if c.get("found"):
+                keep(c["found"])
         if len(rest) >= 2:
             for n, c in enumerate(rest, 1):
                 c["card"] = n
             for c in rest:
-                save(Path(c["found"]), {"shoot": data["shoot"], "cards": rest})
+                if c.get("found"):
+                    save(Path(c["found"]), {"shoot": data["shoot"], "cards": rest})
         else:
             for c in rest:
                 drop(c["found"])
-        drop(me["found"])
+        if me.get("found"):
+            drop(me["found"])
     except OSError as e:
         say(f"STOP: could not finish taking the cards apart ({e.__class__.__name__}). Run it again.")
         return 1
     import report_page
     for c in data["cards"]:
-        if (Path(c["found"]) / "report.html").exists():
+        if c.get("found") and (Path(c["found"]) / "report.html").exists():
             try:
                 report_page.write_page(c["found"])
             except Exception as e:  # noqa: BLE001  (the records are right; a page can be written again)
@@ -434,14 +522,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     lk = sub.add_parser("link"); lk.add_argument("backups", nargs="+"); lk.add_argument("--shoot", default=None)
-    sub.add_parser("unlink", help="take one card back out of its shoot (records and pages only)").add_argument("backup")
+    un = sub.add_parser("unlink", help="take one card back out of its shoot (records and pages only)"); un.add_argument("backup")
+    un.add_argument("--card", type=int, help="take out this card instead, one that can't be seen (its drive is gone for good)")
     sub.add_parser("build").add_argument("backup")
     sub.add_parser("show").add_argument("backup")
     a = ap.parse_args()
     if a.cmd == "link":
         return link(a.backups, a.shoot)
     if a.cmd == "unlink":
-        return unlink(a.backup)
+        return unlink(a.backup, a.card)
     rec = records_of(a.backup)
     if not rec:
         say(f"STOP: no backup records found for {a.backup}")

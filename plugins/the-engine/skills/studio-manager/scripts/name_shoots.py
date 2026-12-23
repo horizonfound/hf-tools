@@ -959,12 +959,12 @@ def run_job(tag):
         elif ask.get("mini"):
             name = ask.get("mini_name") or WORDS["mini_default"]
             note(now=name)
-            if run("join_shoots.py", "--all", "--name", name):
+            if run("join_shoots.py", "--all", "--name=" + name):    # N12: "=": a name that starts with a dash is a name, never a switch
                 note(done=1)
         else:
             for n, (sid, name) in enumerate(rec.get("todo") or []):
                 note(now=name)
-                if not run("rename_shoot.py", "--shoot", sid, "--name", name):
+                if not run("rename_shoot.py", "--shoot", sid, "--name=" + name):
                     break
                 note(done=n + 1)
         if not ask.get("mini"):

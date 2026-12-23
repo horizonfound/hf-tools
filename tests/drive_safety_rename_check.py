@@ -13,13 +13,18 @@ entry promises "stays the same").
     T13  other editing programs' files (IMG_4472.JPG.dop) follow their photo through a File names Rename and a join
     N13  a rename that outlived the naming job still counts as running, and nothing renames beside it
     N16  a rename or join done while the Assistant's home can't be saved reaches the editing queue later
+    N4   the report's page server never opens a window on the memory card
+    N11  a dry run of a rename or a join touches nothing, even with something cut off waiting
+    N12  a shoot name that starts with a dash is saved from the Name your shoots page
+    N14  linking another card while one card's drive is out keeps that card on the shoot's report
+    N15  a shoot with an accented name can be joined on a Mac OS Extended drive
 
 Everything is pretend: a scratch STUDIO_HOME, pretend drives and cards (temp folders handed over through
 STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at), whole pretend backups made by
-night.py itself. No page server, no browser, no window. The one disk image (D21, a Mac only) is a small scratch
-file of this test's own, attached inside its own temp folder and detached again.
+night.py itself. No page server, no browser, no window. The disk images (D21 and N15, a Mac only) are small scratch
+files of this test's own, attached inside its own temp folder and detached again.
 
-    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37,t35,t36,t13,n13,n16]
+    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37,t35,t36,t13,n13,n16,n4,n11,n12,n14,n15]
 """
 import json
 import os
@@ -1145,7 +1150,267 @@ def n16(work):
           and (b["records"] / "rename-log.json").read_bytes() == log, (out, out2))
 
 
-PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16]
+# ---------------------------------------------------------------- N4, N11, N12, N14, N15
+
+ASK_OPEN = """
+import io
+from email.message import Message
+from pathlib import Path
+from urllib.parse import quote
+import serve_report as s
+s.show_in_finder = lambda p: (OPENED.append(str(p)), (True, ''))[1]     # this test's own: no window, only a note of the ask
+OPENED = []
+ctx = s.context_for(sys.argv[1], sys.argv[1])
+s.Handler.root, s.Handler.allowed, s.Handler.studio = ctx, ctx['allowed'], sys.argv[1]
+class NoServer:                     # never bound: no port, no page server
+    server_address = ('127.0.0.1', 18765)
+out = []
+for path in sys.argv[2:]:
+    h = s.Handler.__new__(s.Handler)
+    h.server, h.client_address = NoServer(), ('127.0.0.1', 0)
+    h.command, h.path, h.request_version, h.requestline = 'GET', '/open?path=' + quote(path), 'HTTP/1.1', 'GET /open HTTP/1.1'
+    h.headers, h.rfile, h.wfile, h.directory, h.close_connection = Message(), io.BytesIO(), io.BytesIO(), sys.argv[1], True
+    h.headers['Host'] = '127.0.0.1:18765'
+    before = len(OPENED)
+    h.do_GET()
+    d = json.loads(h.wfile.getvalue().split(b'\\r\\n\\r\\n', 1)[1].decode('utf-8'))
+    out.append([d['ok'], d['words'], len(OPENED) - before])
+print('ANSWERS ' + json.dumps(out))
+"""
+
+
+def ask_open(w, studio, *paths):
+    code, out = snippet(w, ASK_OPEN, studio, *paths)
+    line = next((x for x in out.splitlines() if x.startswith("ANSWERS ")), None)
+    return json.loads(line[8:]) if line else out[-800:]
+
+
+def n4(work):
+    print("\nN4: the report's page server never opens a window on the memory card")
+    w = r.new_world(work, "n4")
+    drive, card = r.new_drive(w, "Big Kahuna", 2000), r.new_drive(w, "EOS_DIGITAL", 64)
+    t.run("studio_file.py", "set", "--drive", drive, "--offered", "1", env=w["env"])
+    os.rmdir(card)
+    t.make_card(card, groups=(3,))
+    code, out = t.run("backup.py", "--source", card, "--dest", drive, "--name", "test card", "--date", r.DAY1, env=w["env"])
+    day = drive / f"{r.DAY1} test card"
+    check("(a backup from a pretend card in a pretend reader finishes, and is not sorted)", code == 0 and (day / "DCIM").is_dir(), out[-400:])
+    NOT_OURS = [False, "That isn't a folder this report names.", 0]
+    got = ask_open(w, day / "_studio", card, card / "DCIM")
+    check("asked for the card, or a folder on it: said not to be a folder of the report, and nothing is opened", got == [NOT_OURS, NOT_OURS], got)
+    got = ask_open(w, day / "_studio", day, day / "DCIM")
+    check("ordinary day: Open photo folder still opens the folder of a backup that was not sorted (it holds the card's own DCIM)",
+          [x[0] for x in got] == [True, True] and [x[2] for x in got] == [1, 1] and got[0][1].startswith(f"Opened {day.name} in "), got)
+    # a photo drive with a stray camera folder at its top that is not the saved drive (a backup sent there from the chat)
+    other = r.new_drive(w, "Orange", 2000)
+    code, out = t.run("backup.py", "--source", card, "--dest", other, "--name", "there", "--date", r.DAY1, env=w["env"])
+    day2 = other / f"{r.DAY1} there"
+    (other / "DCIM" / "100CANON").mkdir(parents=True)
+    got = ask_open(w, day2 / "_studio", day2, card)
+    check("ordinary day: the backup's own folder opens too on a drive that itself has a camera folder at its top; the card still doesn't",
+          code == 0 and got[0][0] is True and got[1] == NOT_OURS, (got, out[-300:]))
+    # a folder that was backed up (not a card): it opens as before
+    src = r.new_drive(w, "Old drive", 500) / "Jones"
+    src.mkdir()
+    for x in sorted((card / "DCIM").rglob("*.JPG")):
+        shutil.copy2(x, src / x.name)
+    code, out = t.run("backup.py", "--source", src, "--dest", drive, "--name", "jones", "--date", r.DAY1, env=w["env"])
+    got = ask_open(w, drive / f"{r.DAY1} jones" / "_studio", src)
+    check("ordinary day: a folder on a drive that was backed up is still one of the report's folders", code == 0 and got[0][0] is True, (got, out[-300:]))
+
+
+def everything(root):
+    """Every file under root: its place, bytes and modified time."""
+    return {x.relative_to(root).as_posix(): (x.stat().st_mtime_ns, x.read_bytes()) for x in sorted(Path(root).rglob("*")) if x.is_file()}
+
+
+def n11(work):
+    print("\nN11: a dry run touches nothing")
+    WAITS = "is waiting ({}). A real run finishes it first; this is only a look"
+    w, b = world(work, "n11-rename", groups=(4, 3, 3), shoots=("Beach", "Palms", "Garden"))
+    rename(w, b, "--shoot", "s1", "--files", "Smith", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
+    was = everything(w["drive"])
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Other", "--dry-run")
+    check("a rename's dry run with a cut-off rename waiting: it says so, shows the plan (exit 0), and not a byte or a time on the drive changed",
+          code == 0 and WAITS.format("Smith") in out and '"Palms"  ->  "Other"' in out and "Dry run. Nothing renamed." in out
+          and "Finishing" not in out and everything(w["drive"]) == was, out)
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Other", "--dry-run")
+    code2, out2 = rename(w, b, "--shoot", "s1", "--files", "Other", "--dry-run")
+    check("... for the shoot that is itself half done: no made-up plan (exit 2, plain words), nothing touched",
+          code == 2 and code2 == 2 and "STOP: Beach is part of what was cut off" in out and "STOP: Beach is part of what was cut off" in out2
+          and "Dry run" not in out + out2 and everything(w["drive"]) == was, (out, out2))
+    code, out = join(w, b, "--shoots", "s2", "s3", "--name", "Eve", "--dry-run")
+    check("a join's dry run of two other shoots: the same (exit 0, the plan, nothing touched)",
+          code == 0 and WAITS.format("Smith") in out and "Dry run. Nothing joined." in out and everything(w["drive"]) == was, out)
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Other")
+    check("a real run still finishes the cut-off one first, and then does its own",
+          code == 0 and "Finishing a rename that was cut off" in out and out.strip().endswith("All done.")
+          and sorted(on_drive(w["drive"])["Beach_06-04-26"])[0] == "Smith_0001.JPG" and len(on_drive(w["drive"])["Other_06-04-26"]) == 3, out)
+    was = everything(w["drive"])
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Again", "--dry-run")
+    check("ordinary day: a dry run with nothing waiting says only its plan, as before, and touches nothing",
+          code == 0 and out.strip().splitlines()[0].startswith('s2: "Other"  ->  "Again"') and len(out.strip().splitlines()) == 4 and everything(w["drive"]) == was, out)
+
+    w, b = world(work, "n11-join", groups=(4, 3, 3, 2), shoots=("Beach", "Palms", "Garden", "Pool"))
+    join(w, b, "--shoots", "s3", "s4", "--name", "Late", STUDIO_JOIN_CUT_FOR_TESTS="moves:2")
+    was = everything(w["drive"])
+    code, out = join(w, b, "--shoots", "s1", "s2", "--name", "Morning", "--dry-run")
+    check("a join's dry run with a cut-off join of two other shoots waiting: said, the plan shown (exit 0), nothing touched",
+          code == 0 and WAITS.format("Late") in out and "Dry run. Nothing joined." in out and "Finishing" not in out and everything(w["drive"]) == was, out)
+    code, out = join(w, b, "--shoots", "s1", "s3", "--dry-run")
+    code2, out2 = join(w, b, "--all", "--dry-run")
+    code3, out3 = rename(w, b, "--shoot", "s3", "--name", "X", "--dry-run")
+    check("... with a shoot that is part of it, or all of them: exit 2 in plain words, nothing touched",
+          (code, code2, code3) == (2, 2, 2) and all("is part of what was cut off" in x for x in (out, out2, out3)) and everything(w["drive"]) == was, (out, out2, out3))
+    code, out = join(w, b, "--finish", "--dry-run")
+    check("--finish with --dry-run only says what is waiting (exit 1), and finishes nothing",
+          code == 1 and WAITS.format("Late") in out and everything(w["drive"]) == was, out)
+    log = b["records"] / "join-log.json"
+    good = log.read_bytes()
+    log.write_bytes(good[: len(good) // 2])
+    was = everything(w["drive"])
+    code, out = join(w, b, "--shoots", "s1", "s2", "--name", "Morning", "--dry-run")
+    check("with the join log damaged and its earlier copy good: a dry run reads the earlier copy and puts nothing back",
+          code == 0 and WAITS.format("Late") in out and everything(w["drive"]) == was, out)
+    log.write_bytes(good)
+    (b["records"] / "rename-log.json").write_bytes(b'{"renames": [')
+    code, out = rename(w, b, "--shoot", "s1", "--name", "X", "--dry-run")
+    code2, out2 = join(w, b, "--shoots", "s1", "s2", "--dry-run")
+    check("a list of renames that can't be read: a dry run stops in plain words, never a Python error, never 'nothing waiting'",
+          code == 2 and code2 == 2 and "STOP: The Assistant can't read this backup's list of renames" in out and "Traceback" not in out + out2, (out, out2))
+    (b["records"] / "rename-log.json").unlink()         # this test's own damaged file
+    code, out = join(w, b, "--finish")
+    check("a real finish then finishes it", code == 0 and len(on_drive(w["drive"]).get("Late_06-04-26", [])) == 5, out)
+
+    # --- a second copy that is being made: a rename's dry run is told so, as the real run always was
+    w, b = world(work, "n11-copying")
+    was = everything(w["drive"])
+    code, out = snippet(w, "import second_copy, rename_shoot\nsecond_copy.status = lambda *a, **k: {'state': 'copying'}\n"
+                           "sys.argv = ['rename_shoot.py'] + sys.argv[1:]\nrename_shoot.main()", b["records"], "--shoot", "s1", "--name", "X", "--dry-run")
+    check("while a second copy is being made, the rename's dry run says that (exit 2), like the real run",
+          code == 2 and "A second copy of this backup is being made right now" in out and everything(w["drive"]) == was, out)
+
+
+def n12(work):
+    print("\nN12: a shoot name that starts with a dash")
+    w, b = world(work, "n12", groups=(4, 3), shoots=("Beach", "Palms"))
+    for name in ("-Kim", "--dry-run"):
+        told = naming(w, b, {"names": {"s2": name}})
+        s = jread(b["records"] / "shoots.json")["shoots"][1]
+        check(f"Save the names with {name!r}: done, and the shoot and its folder have that name",
+              (told.get("job") or {}).get("state") == "done" and s["name"] == name and s["folder"] == f"{name}_06-04-26" and len(on_drive(w["drive"]).get(s["folder"], [])) == 3, (told, s))
+    told = naming(w, b, {"names": {"s1": "Smith Family"}})
+    check("ordinary day: any other name is saved as it always was",
+          (told.get("job") or {}).get("state") == "done" and jread(b["records"] / "shoots.json")["shoots"][0]["name"] == "Smith Family", told)
+    told = naming(w, b, {"names": {}, "mini": True, "mini_name": "-Minis"})
+    check("one folder for all of them, called '-Minis': done", (told.get("job") or {}).get("state") == "done"
+          and len(on_drive(w["drive"]).get("-Minis_06-04-26", [])) == 7, told)
+
+
+def on_list(st):
+    return [(c["card"], c["name"].split(" ", 1)[1], bool(c.get("away"))) for c in (jread(Path(st) / "shoot.json") or {"cards": []})["cards"]]
+
+
+def n14(work):
+    print("\nN14: linking another card while one card's drive is unplugged")
+
+    def link(*backups):
+        return t.run("shoot_report.py", "link", *backups, env=w["env"])
+
+    def show(st):
+        code, out = t.run("report_page.py", st, env=w["env"])
+        return page_says((Path(st) / "shoot-report.html").read_text(encoding="utf-8"))
+    w, b1 = world(work, "n14", groups=(3,), shoots=("One",))
+    other = r.new_drive(w, "Orange", 1000)
+    st1 = b1["records"]
+    t.run("studio_file.py", "set", "--drive", other, env=w["env"])          # card 2 goes onto another drive
+    st2 = r.a_backup(w, "CARD2", "second card", r.DAY2, (4,), ["Two"], other)["records"]
+    t.run("studio_file.py", "set", "--drive", w["drive"], env=w["env"])
+    st3 = r.a_backup(w, "CARD3", "third card", r.DAY2, (5,), ["Three"], w["drive"])["records"]
+    st4 = r.a_backup(w, "CARD4", "fourth card", r.DAY2, (2,), ["Four"], w["drive"])["records"]
+    code, out = link(st1, st2)
+    d = jread(st1 / "shoot.json")
+    check("ordinary day: linking with every drive in says and writes what it always did",
+          code == 0 and len(out.strip().splitlines()) == 3 and list(d) == ["shoot", "cards"] and [list(c) for c in d["cards"]] == [["card", "records", "name"]] * 2
+          and (st1 / "shoot.json").read_bytes() == (st2 / "shoot.json").read_bytes(), (out, d))
+    away = w["base"] / "drives" / "unplugged"
+    os.rename(other, away)              # card 2's drive is out
+    code, out = link(st1, st3)
+    check("card 3 linked with card 2's drive out: card 2 stays on the list, marked, and it is said",
+          code == 0 and "3 cards linked" in out and "I can't see card 2 right now" in out
+          and on_list(st1) == on_list(st3) == [(1, "first card", False), (2, "second card", True), (3, "third card", False)], (out, on_list(st1)))
+    head, pill, strips = show(st1)
+    check("the shoot's page says card 2 can't be seen and to keep the cards, never that they are safe to format",
+          "I can't see card 2 right now" in head and "Keep the cards" in pill and strips == ["Safe and verified", "Not found right now", "Safe and verified"], (head, pill, strips))
+    code, out = t.run("shoot_report.py", "unlink", st3, env=w["env"])
+    check("ordinary day: taking a card off while another can't be seen still stops, nothing changed", code == 1 and "I can't see card 2" in out and len(on_list(st1)) == 3, out)
+    os.rename(away, other)              # and back in: card 2's own list is one card behind
+    check("(card 2's own list is one card behind)", on_list(st2) == [(1, "first card", False), (2, "second card", False)], on_list(st2))
+    head, pill, strips = show(st2)
+    whole = [(1, "first card", False), (2, "second card", False), (3, "third card", False)]
+    check("with the drive back, card 2's own report shows all three, and all three lists agree with no mark left",
+          "all 3 cards, safely backed up" in head and len(strips) == 3 and on_list(st1) == on_list(st2) == on_list(st3) == whole, (head, on_list(st1), on_list(st2)))
+    # the same from the other side, and the drive back under another name
+    os.rename(other, away)
+    link(st1, st4)
+    renamed = w["base"] / "drives" / "Orange 2"
+    os.rename(away, renamed)
+    st2b = renamed / st2.relative_to(other)
+    code, out = link(st1, st2b)
+    check("card 2's drive back under another name, and linked again: it is still card 2, never a fifth card",
+          code == 0 and on_list(st1) == whole + [(4, "fourth card", False)] == on_list(st2b) and Path(jread(st1 / "shoot.json")["cards"][1]["records"]).resolve() == st2b.resolve(),
+          (out, on_list(st1), on_list(st2b), jread(st1 / "shoot.json")))
+    # a drive that is gone for good: only when asked
+    os.rename(renamed, away)
+    code, out = t.run("shoot_report.py", "unlink", st1, "--card", "3", env=w["env"])
+    check("unlink --card for a card that can be seen: refused, nothing changed", code == 1 and "Card 3 can be seen right now" in out and len(on_list(st1)) == 4, out)
+    code, out = t.run("shoot_report.py", "unlink", st1, "--card", "2", env=w["env"])
+    check("unlink --card 2, its drive gone for good: the others stay one shoot, and their page is safe again",
+          code == 0 and on_list(st1) == on_list(st3) == on_list(st4) == [(1, "first card", False), (2, "third card", False), (3, "fourth card", False)]
+          and "all 3 cards, safely backed up" in show(st1)[0] and len(list(st1.glob("shoot.before-unlink-*.json"))) == 1, (out, on_list(st1)))
+    # a list that can't be read is never "no other cards"
+    (st1 / "shoot.json").write_text("{", encoding="utf-8")
+    code, out = link(st1, st3)
+    code2, out2 = t.run("shoot_report.py", "unlink", st1, env=w["env"])
+    check("a shoot.json that can't be read: linking and unlinking stop in plain words, and it is not saved over",
+          code == 1 and code2 == 1 and "I can't read which cards" in out and "I can't read which cards" in out2 and (st1 / "shoot.json").read_text() == "{", (out, out2))
+
+
+def n15(work):
+    print("\nN15: a shoot with an accented name joined on a Mac OS Extended drive")
+    for fs in (None, "HFS+J"):
+        where = "a Mac OS Extended drive" if fs else "the computer's own kind of drive (the ordinary day)"
+        w, b = world(work, "n15-" + ("hfs" if fs else "own"), groups=(4, 3), shoots=("Zo\u00eb", "Palms"))
+        try:
+            if fs and not onto_image(w, w["drive"], fs):
+                print("  (skipped: no such drive can be made here)")
+                continue
+            if fs:
+                check("(that drive spells the folder with its accent as a letter of its own, and the records don't)",
+                      "Zoe\u0308_06-04-26" in os.listdir(w["drive"]), os.listdir(w["drive"]))
+            theirs = shoot_folder(w, b, "s1") / "notes \u00e9.txt"
+            theirs.write_text("theirs")
+            was = on_drive(w["drive"])
+            code, out = join(w, b, "--all")
+            check(f"{where}: something of theirs in that folder still stops the join, by name, nothing moved",
+                  code == 2 and "has things in it that I didn't put there" in out and on_drive(w["drive"]) == was, out)
+            theirs.unlink()             # this test's own file
+            code, out = join(w, b, "--all")
+            now = on_drive(w["drive"])
+            check(f"{where}: the report's button joins them: one folder, 7 photos, every one checked, nothing left waiting",
+                  code == 0 and "  Joined." in out and [len(v) for v in now.values()] == [7] and "7 of 7 files checked" in out and not last_join(b).get("problems"), (out, now))
+            code, out = join(w, b, "--all")
+            check(f"{where}: pressed again, nothing to do", code == 0 and "Nothing to do" in out and on_drive(w["drive"]) == now, out)
+        finally:
+            detach_images(w)
+    # another folder of that name that is not one of the shoots: still refused
+    w, b = world(work, "n15-taken", groups=(4, 3), shoots=("Beach", "Palms"))
+    (w["drive"] / "Zo\u00eb_06-04-26").mkdir()
+    code, out = join(w, b, "--all", "--name", "Zo\u00eb")
+    check("ordinary day: a folder of that name that is not one of these shoots is still in the way", code == 2 and "There is already a folder called" in out, out)
+
+
+PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16, n4, n11, n12, n14, n15]
 
 
 def main():

@@ -50,7 +50,6 @@ import subprocess
 import sys
 import threading
 import time
-import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -164,9 +163,9 @@ def agrees(session, log):
     try:
         session = Path(session)
         joins = log.get("joins") or []
-        waiting = {str(e["staging"]) for e in joins if not e.get("finished")}
+        waiting = {this_computer.name_key(e["staging"]) for e in joins if not e.get("finished")}    # (N15: as the drive may spell it)
         for n in os.listdir(session):
-            if n.endswith(STAGING_TAIL) and n not in waiting and (session / n).is_dir():
+            if n.endswith(STAGING_TAIL) and this_computer.name_key(n) not in waiting and (session / n).is_dir():
                 return False
         for e in joins:
             if e.get("finished"):
@@ -182,11 +181,11 @@ def agrees(session, log):
         return False
 
 
-def the_log(studio, session=None):
+def the_log(studio, session=None, look_only=False):
     """This backup's join log: a dict, or None when no join was ever made here. Raises Stop (plain words, nothing
     changed, the file kept) when the log is there and can't be read, or is gone while a version before is beside
     it, unless `session` is given and the version before agrees with the drive: then that is handed back, and
-    said once."""
+    said once. look_only (N11, a dry run): handed back and not put back as the log."""
     path = Path(studio) / LOG
     state, obj = record_file.look(path)
     if state == "ok":
@@ -197,6 +196,8 @@ def the_log(studio, session=None):
     if state == "busy":
         raise Stop(record_file.BUSY_WORDS)      # in use this instant (a PC): never the version before, never a guess
     if pstate == "ok" and session is not None and agrees(session, pobj):
+        if look_only:
+            return pobj
         if not _SAID_BEFORE:
             _SAID_BEFORE.append(True)
             say(WORDS["from_before"])
@@ -208,6 +209,14 @@ def the_log(studio, session=None):
             pass
         return pobj
     raise Stop(WORDS["log_unreadable"])
+
+
+def waiting_joins(session, studio):
+    """N11: the entries of the joins that were cut off and wait for a real run to finish them. Only looks; raises
+    Stop when the join log can't be read."""
+    log = the_log(studio, session, look_only=True)
+    joins = (log.get("joins") if isinstance(log, dict) else None) or []
+    return [e for e in joins if isinstance(e, dict) and not e.get("finished")]
 
 
 def log_readable(studio):
@@ -222,7 +231,7 @@ def log_readable(studio):
 
 def fold(name):
     """A name as a drive that ignores capitals and spells accents two ways would compare it."""
-    return unicodedata.normalize("NFC", name).casefold()
+    return this_computer.name_key(name).casefold()
 
 
 def sorter_named(p):
@@ -300,9 +309,9 @@ def in_use(studio, chosen, names):
     return None
 
 
-def already_joined(studio, ids, session=None):
+def already_joined(studio, ids, session=None, look_only=False):
     """The finished entry of an earlier join that took in every one of these shoots, or None."""
-    log = the_log(studio, session) or {}      # T37: a log that can't be read stops here (Stop), never "not joined yet"
+    log = the_log(studio, session, look_only) or {}      # T37: a log that can't be read stops here (Stop), never "not joined yet"
     for e in reversed(log.get("joins", [])):
         if e.get("finished") and not e.get("problems") and len(ids) > 1 and set(ids) <= set(e.get("ids", [])):
             return e
@@ -311,8 +320,9 @@ def already_joined(studio, ids, session=None):
 
 # ---------------------------------------------------------------- the plan
 
-def make_plan(session, studio, ids, name=None):
-    """The whole join, checked, as one log entry; nothing is touched. Raises Stop in plain words."""
+def make_plan(session, studio, ids, name=None, known=()):
+    """The whole join, checked, as one log entry; nothing is touched. Raises Stop in plain words. known (N11, a dry
+    run only): the gathering folders of cut-off joins of OTHER shoots, which a real run would have finished by now."""
     session, studio = Path(session), Path(studio)
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
@@ -335,8 +345,10 @@ def make_plan(session, studio, ids, name=None):
     # join this run knows of is finished before any plan is made, so this one is unknown to the log in hand).
     # Its photos are waiting in that folder: a new plan would find them "no longer in their folder" and leave
     # them out as deleted. Nothing is planned until it is gone.
+    known = {this_computer.name_key(k) for k in known}
     try:
-        waiting = sorted(n for n in os.listdir(session) if n.endswith(STAGING_TAIL) and (session / n).is_dir())
+        waiting = sorted(n for n in os.listdir(session) if n.endswith(STAGING_TAIL) and (session / n).is_dir()
+                         and this_computer.name_key(n) not in known)
     except OSError:
         waiting = []
     if waiting:
@@ -474,16 +486,27 @@ def make_plan(session, studio, ids, name=None):
             moves.append(m)
 
     # nothing may be in the way: the name the joined shoot takes, and the folder it is gathered in
-    chosen_names = {f.name for f in folders}
+    # N15 (v26 drive safety): is the folder that is there one of the shoots being joined? The drive is asked, not the
+    # spelling: a Mac OS Extended drive lists an accent as a letter of its own, so the first shoot's own
+    # folder was taken for somebody else's and the report's button could never join it.
+    here_now = this_computer.listing(session)
+    planned_as = {this_computer.name_key(x): Path(x).name for x in planned_from}
     for there in named_like(session, final.name):
-        if there not in chosen_names:
+        if not any(there == f.name or this_computer.same_entry(session / there, session / f.name, here_now) for f in folders):
             raise Stop(WORDS["name_taken"].format(folder=there))
         # the joined shoot takes the name of one of the shoots being joined: that folder must end up empty
         extras = []
         for dirpath, dirnames, filenames in os.walk(session / there):
             here = Path(dirpath).relative_to(session)
-            extras += [(here / fn).as_posix() for fn in filenames
-                       if (here / fn).as_posix() not in planned_from and not this_computer.housekeeping_file(fn)]
+            for fn in filenames:
+                rel = (here / fn).as_posix()
+                if rel in planned_from or this_computer.housekeeping_file(fn):
+                    continue
+                # the same file, its place spelled the way this drive spells it (N15); a drive that lists BOTH
+                # spellings holds two files, and then this one is not the planned one
+                planned = planned_as.get(this_computer.name_key(rel))
+                if planned is None or (planned != fn and planned in filenames):
+                    extras.append(rel)
         if extras:
             raise Stop(WORDS["extras"].format(folder=there, names=", ".join(Path(x).name for x in extras[:3])
                                               + (f" and {len(extras) - 3} more" if len(extras) > 3 else "")))
@@ -1144,15 +1167,24 @@ class held:
 def join(session, studio, ids, name=None, dry=False, deep=False):
     """Plan and carry out one join. Raises Stop (nothing changed); exits 1 through carry_out on a stop part way."""
     session, studio = Path(session), Path(studio)
-    rename_shoot.finish_unfinished(session, studio)
-    finish_unfinished(session, studio)
-    if not dry:
+    waiting = []
+    if dry:         # N11: a dry run touches nothing: what a real run would finish first is said, and left as it is
+        try:
+            midway, waiting = rename_shoot.waiting_first(session, studio)
+        except OSError as e:
+            raise Stop(str(e))
+        for s in listing(studio):
+            if s["id"] in ids and s["id"] in midway:
+                raise Stop(rename_shoot.WAIT_WORDS["midway"].format(name=s["name"]))
+    else:
+        rename_shoot.finish_unfinished(session, studio)
+        finish_unfinished(session, studio)
         rename_shoot.told_later(session, studio)    # ours (kit points): kits an earlier run could not tell
-    done = already_joined(studio, ids, session)
+    done = already_joined(studio, ids, session, look_only=dry)
     if done and (not name or " ".join(name.split()) == done.get("name")):
         say(WORDS["already"].format(name=done.get("name")))
         return done
-    entry = make_plan(session, studio, ids, name)
+    entry = make_plan(session, studio, ids, name, known=[e["staging"] for e in waiting if e.get("staging")])
     say(f"Joining {len(entry['ids'])} shoots into \"{entry['name']}\":")
     for i in entry["ids"]:
         say(f"  {i}  {entry['from_names'][i]}   ({entry['folders'][i]})")
@@ -1201,6 +1233,16 @@ def main():
         if not got:
             say("STOP: " + WORDS["busy"])
             sys.exit(2)
+        if a.finish and a.dry_run:      # N11: only a look at what is waiting
+            try:
+                waits = rename_shoot.waiting_first(session, studio)[0]
+            except OSError as e:
+                say(f"STOP: {e}")
+                sys.exit(2)
+            if waits:
+                sys.exit(1)
+            say("No join is waiting to be finished.")
+            return
         if a.finish:
             rename_shoot.finish_unfinished(session, studio)
             try:
@@ -1221,11 +1263,15 @@ def main():
         if a.all:
             ids = [s["id"] for s in listing(studio)]
             if len(ids) == 1:
-                rename_shoot.finish_unfinished(session, studio)
+                if not a.dry_run:
+                    rename_shoot.finish_unfinished(session, studio)
                 try:
-                    finish_unfinished(session, studio)
-                    log = the_log(studio, session) or {}
-                except Stop as e:           # T37
+                    if a.dry_run:           # N11
+                        rename_shoot.waiting_first(session, studio)
+                    else:
+                        finish_unfinished(session, studio)
+                    log = the_log(studio, session, look_only=a.dry_run) or {}
+                except (Stop, OSError) as e:           # T37
                     say(f"STOP: {e}")
                     sys.exit(2)
                 if not a.dry_run:

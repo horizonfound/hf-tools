@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from finder import open_folder as show_in_finder, open_file as open_in_player
 import clips  # noqa: E402  (which files are video)
+import studio_file  # noqa: E402  (which drive is a memory card)
 import fresh  # noqa: E402  (read at startup: which code this process loaded; see fresh.py)
 import look  # noqa: E402  (the pages' own font: GET /look-font)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -326,6 +327,19 @@ def named_as_text(want, folders):
     return False
 
 
+def on_a_card(folder, studio):
+    """N4 (v26 drive safety): is this folder on a memory card? A window on one makes the computer write its own notes
+    there (.DS_Store), and no button of the report asks for it. The card is in the list of folders this server knows
+    only because the backup's records name where the photos came from. Asked afresh at each press: a card comes
+    and goes. The drive that holds this backup's own records is never taken for one, so the backup's folder opens
+    whether or not it was sorted (an unsorted one holds the card's own DCIM folder)."""
+    try:
+        top = studio_file.is_card(folder)
+        return top is not None and not Path(studio).resolve().is_relative_to(Path(top).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 CARD_PATH = re.compile(r"^/card/(\d+)(/.*)?$")
 POST_CAP = 65536        # the most a page may send in one POST (every one is a few short fields)
 NAMING_SHOWN = 180      # seconds the "renamed to match" line stays beside its button after the last rename
@@ -599,7 +613,7 @@ class Handler(SimpleHTTPRequestHandler):
             ok, words = False, "That isn't a folder this report names."
         elif not target.is_dir():
             ok, words = False, f"That folder isn't there right now. Is {this_computer.drive_words(target) or 'the drive'} plugged in?"
-        elif not allowed:
+        elif not allowed or on_a_card(target.resolve(), self.studio):
             ok, words = False, "That isn't a folder this report names."
         else:
             now = time.monotonic()
