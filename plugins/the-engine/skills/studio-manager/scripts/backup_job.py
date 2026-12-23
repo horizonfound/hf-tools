@@ -104,6 +104,9 @@ OUR_WORDS = {
                  "and checked, and kept together in one folder: {folder}."),
     "still_going": ("The backup was interrupted, and one of its steps is still at work by itself. Nothing is lost. "
                     "Give it a few minutes, then press Try again."),
+    # T9 (v26 drive safety): Try again pressed with another card in the reader. Nothing is started.
+    "other_card": ("The card in the reader isn't the one whose backup stopped. Put that card back in and press "
+                   "Try again, or start a new backup for this one."),
 }
 
 
@@ -221,18 +224,24 @@ def ensure_naming():
     return True
 
 
-def facts_of(p):
+def facts_of(p, road=None):
     """What a backup's own records say, from the job's private notes: (records folder, its name, how many shoots,
-    what was set aside, how many files could not be sorted at all). All None when the records can't be found."""
+    what was set aside, how many files could not be sorted at all). All None when the records can't be found.
+    road: a list that is told HOW the records were found (D18): ("session",) for the folder this job named, or
+    ("list", the card's fingerprint as it is now, the card list's row) for the card list's answer."""
     from where import locate
     try:
         _, studio = locate(p["session"])
+        if road is not None:
+            road.append(("session",))
     except (SystemExit, KeyError, TypeError):
         # a card backed up before, on another day or under another name: the card ledger knows where
         try:
             import cards
-            _, held = cards.check(p["source"], prefer=p.get("dest"))
+            fp, held = cards.check(p["source"], prefer=p.get("dest"))
             _, studio = locate(held["studio"])
+            if road is not None:
+                road.append(("list", fp, held))
         except (Exception, SystemExit):  # noqa: BLE001
             return None, None, None, None, None
 
@@ -296,6 +305,60 @@ def files_in(studio, fallback=0):
         return fallback
 
 
+def kept_card(p):
+    """What this job kept of the card (or folder) it was started on, for cards.same_card and cards.made_from:
+    {"key", "listing"}; a job from before the listing was kept: its key alone; None when it kept nothing."""
+    if isinstance(p.get("made_from"), dict) and p["made_from"].get("key"):
+        return p["made_from"]
+    if isinstance(p.get("card_key"), str) and p["card_key"]:
+        return {"key": p["card_key"], "listing": None}
+    return None
+
+
+def in_place(root, studio):
+    """Are a finished backup's photos where its records say? True; False (at least one is not); None when it
+    can't be told (its list can't be read, or a rename or a join of it is half done). A look at names only."""
+    try:
+        import second_copy
+        if getattr(second_copy, "join_in_hand", None) and second_copy.join_in_hand(studio):   # the second lane's
+            return None
+        got = second_copy.not_in_place(root, studio)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    if not got or not got[1]:
+        return None             # None, or (0, 0): the list could not be read
+    return got[0] == 0
+
+
+def this_jobs(p, studio, road):
+    """D18 (v26 drive safety). A job that died WITHOUT recording its own finish may be shown as Done only when
+    the finished backup that was found is provably this job's doing, or a backup of this job's very card in the
+    very place this job was started for with its photos still there:
+      - found as the folder this job named: the card list must say that backup was made from this job's card.
+        (The name alone is no proof: a card backed up from the chat the same day takes the same day's name.)
+      - found through the card list (a backup from before, under another name): the card in the reader now
+        must be this job's card (cards.same_card), that backup must be inside the place this job was started
+        for, and its photos must all be where its records say. "Can't tell" is never Done.
+    Otherwise the job reads as a problem, and Try again carries on. A job whose own record reached done never
+    comes here."""
+    try:
+        import cards
+        mine = kept_card(p)
+        if not mine or not road:
+            return False
+        if road[0][0] == "session":
+            return cards.made_from(mine, studio) is True
+        _, fp, held = road[0]
+        if not cards.same_card(mine, fp, studio=studio, root=p.get("source")):
+            return False
+        root = Path(held["root"])
+        if not (backup_lock._same(root, p.get("dest")) or backup_lock._same(root.parent, p.get("dest"))):
+            return False
+        return in_place(root, studio) is True
+    except (Exception, SystemExit):  # noqa: BLE001  (anything that can't be worked out is not proof)
+        return False
+
+
 def left_alone(rec):
     """A record that says "running" whose job has died. The job starts night.py (and the second copy) so that they
     outlive it, so the job dying is not the backup dying (Nov 23 review: the record said "stopped, press Try
@@ -309,8 +372,9 @@ def left_alone(rec):
     if info is not None and (not info.get("source") or not p.get("source") or backup_lock._same(info.get("source"), p.get("source"))):
         return rec, False
     studio = bname = None
+    road = []
     if p.get("session"):
-        studio, bname, shoots, aside, unsorted = facts_of(p)
+        studio, bname, shoots, aside, unsorted = facts_of(p, road)
     whole = False
     if studio is not None and (studio / "settled.json").exists():
         for look in range(12):  # read only: a look at the record must never change a backup's own records
@@ -328,6 +392,8 @@ def left_alone(rec):
             except AttributeError:
                 whole = False
             break
+    if whole and not this_jobs(p, studio, road):
+        whole = False       # D18: a finished backup was found, but nothing proves it is this job's
     if not whole:
         rec.update({"state": "problem", "line": OUR_WORDS["died"], "finished": now()})
         return rec, True
@@ -470,9 +536,80 @@ def words(rec=None):
     return out
 
 
+CARD_LOOK_SECONDS = 10      # T9: how long Try again waits for the card to answer before it stops asking which card it is
+_ANOTHER = {}               # (the card's path, its DCIM folder's own time, the stopped job's start) -> (when, the answer)
+
+
+def another_card(before):
+    """T9 (v26 drive safety). True when a backup of a memory card stopped and the card in the reader now is
+    known NOT to be that card (cameras give every card the same name, so the path says nothing). False when it
+    is that card, or when it can't be told: then everything goes on as it always did.
+      - When the stopped backup had copied something, its own records decide (backup.not_this_card: every file
+        it copied must still be on the card at the size it had, and three of them must read the same). So the
+        same card with photos taken since is still that card, and its backup carries on and copies them.
+      - When it had copied nothing that can be read, the card's fingerprint is compared with the one the job
+        kept (cards.same_card: in the kept one's own form, so a job stopped before this update knows its card).
+      - A job that kept no fingerprint and copied nothing: can't be told.
+    The card is first asked whether it answers at all, by a small program of its own with a time limit, so a
+    card that has gone quiet never holds a page up: that too is "can't be told"."""
+    try:
+        p = before.get("private") if before.get("state") == "problem" else None
+        if not isinstance(p, dict) or not p.get("source") or p.get("is_card") is not True or p.get("as_folder"):
+            return False
+        src = Path(str(p["source"]))
+        if not src.is_dir():
+            return False
+        try:
+            stamp = os.stat(src / "DCIM").st_mtime_ns
+        except OSError:
+            stamp = 0
+        memo = (str(src), stamp, before.get("started"))
+        was = _ANOTHER.get(memo)
+        if was and time.monotonic() - was[0] < 5:       # Try again asks, and the start it leads to asks again
+            return was[1]
+        import cards
+        if not cards.answers(src, limit=CARD_LOOK_SECONDS):
+            return False
+        answer = _another_card(p, src, cards)
+        _ANOTHER.clear()
+        _ANOTHER[memo] = (time.monotonic(), answer)
+        return answer
+    except (Exception, SystemExit):  # noqa: BLE001  (can't be told)
+        return False
+
+
+def _another_card(p, src, cards):
+    import record_file
+    from backup import inventory, not_this_card
+    m = None
+    if p.get("session"):
+        try:
+            from where import locate
+            _, studio = locate(p["session"])
+            state, m = record_file.look(Path(studio) / "manifest.json", dict, 0.5)
+            m = m if state == "ok" else None
+        except (SystemExit, OSError, TypeError):
+            m = None
+    if m is not None:
+        try:
+            copied = [k for k, e in (m.get("files") or {}).items()
+                      if any((e.get(label) or {}).get("ok") for label in ("dest", "second"))]
+        except AttributeError:
+            copied = []
+        if copied:
+            # "finished" is left out on purpose: a card with photos taken since a finished copy is still this
+            # card (the backup's own rules then decide what becomes of the new photos, as they always did)
+            return not_this_card(dict(m, finished=None), src, inventory(src)[0], str(p.get("name") or "")) is not None
+    mine = kept_card(p)
+    if mine:
+        return not cards.same_card(mine, cards.fingerprint(src))
+    return False
+
+
 def start(source, dest, second=None, shoot_name=None, as_folder=False, with_records=None):
     """Start the one detached job. {"ok": True} or {"ok": False, "why": plain words}. Nothing is copied here;
-    nothing on the card is read beyond whether it is there. as_folder: it was picked as a folder ("Back up a
+    nothing on the card is read beyond whether it is there (one thing more since T9, only when a card's backup
+    that stopped would be carried on: is the card in the reader that card? another_card). as_folder: it was picked as a folder ("Back up a
     folder instead"), so it is never called a memory card, whatever is inside it.
     with_records: the records of the first card's backup of this shoot ("Card 2 is in (same shoot)", her v35):
     night.py is given --with, so both cards are on one report. Each card's photos stay in their own folders."""
@@ -515,8 +652,11 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False, with_reco
                    "with": str(with_) if with_ else None}
         # a Try again after a stop: the same card to the same place carries on under the same name and day
         old = before.get("private") or {}
+        # (T9: never when the card in the reader is known to be another card than the one whose backup stopped.
+        # That card gets a backup of its own, under its own name: it is not "the same backup carried on".)
         if before.get("state") == "problem" and old.get("name") and old.get("date") \
-                and backup_lock._same(old.get("source"), source) and backup_lock._same(old.get("dest"), dest):
+                and backup_lock._same(old.get("source"), source) and backup_lock._same(old.get("dest"), dest) \
+                and not another_card(before):
             private["resume"] = {"name": old["name"], "date": old["date"]}
         # Back up the next card, pressed on a backup's report just before (v35): this backup goes on that report too
         # (next_card.py; the note is taken here, by the one backup that uses it). Never for a Try again's own resume.
@@ -886,12 +1026,15 @@ class Job:
         total = total or 0
         # which card this is (the card ledger's own fingerprint), so a page can tell this card from the next one
         # put in: cameras give every card the same name
+        # D9, D18 (v26 drive safety): "made_from" keeps the key and, beside it, the listing (every file's path and
+        # size), for a card or a folder. "card_key" stays what it was, for a card only: the page reads it.
+        try:
+            fp = cards.fingerprint(src)
+        except (Exception, SystemExit):  # noqa: BLE001
+            fp = None
+        self.p["made_from"] = cards.kept(fp) if fp else None
         if self.p.get("is_card"):
-            try:
-                fp = cards.fingerprint(src)
-                self.p["card_key"] = cards.key(fp) if fp else None
-            except (Exception, SystemExit):  # noqa: BLE001
-                self.p["card_key"] = None
+            self.p["card_key"] = cards.key(fp) if fp else None
         self.save(total=total, backup=session.name)
 
         code, why, tail = None, [], []

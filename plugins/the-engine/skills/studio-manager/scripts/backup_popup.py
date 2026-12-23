@@ -758,7 +758,7 @@ def _records(rec):
     return found
 
 
-_CARD_KEYS = {}                 # (the card's path, how many files, its DCIM folder's own time) -> its fingerprint
+_CARD_KEYS = {}                 # (the card's path, how many files, its DCIM folder's own time, the job) -> is it another card
 
 
 def other_card_in(rec):
@@ -766,7 +766,8 @@ def other_card_in(rec):
     card, when no card is in, or when it cannot be told (a record from before the job kept the card's
     fingerprint). The fingerprint is the card ledger's own (cards.py) and is read once per card put in, not on
     every look."""
-    want = (rec.get("private") or {}).get("card_key") if isinstance(rec.get("private"), dict) else None
+    private = rec.get("private") if isinstance(rec.get("private"), dict) else {}
+    want = private.get("card_key")
     if not want or not isinstance(want, str):
         return False
     card = the_card()
@@ -776,17 +777,21 @@ def other_card_in(rec):
         stamp = os.stat(Path(card["path"]) / "DCIM").st_mtime_ns
     except OSError:
         stamp = 0
-    k = (card["path"], card["files"], stamp)
+    # D9 (v26 drive safety): the job's key AND, beside it, its listing (every file's path and size), compared in
+    # the kept side's own form (cards.same_card). A job from before the listing was kept: its key, and then the
+    # names on the card against the names in that backup's own list. Worked out once per card put in, per job.
+    mine = private.get("made_from") if isinstance(private.get("made_from"), dict) and private["made_from"].get("key") == want else want
+    k = (card["path"], card["files"], stamp, want, rec.get("started"), str(rec.get("records") or ""))
     if k not in _CARD_KEYS:
         try:
             import cards
             fp = cards.fingerprint(card["path"])
-            got = cards.key(fp) if fp else ""
+            other = (not cards.same_card(mine, fp, studio=_records(rec), root=card["path"])) if fp else True
         except (Exception, SystemExit):  # noqa: BLE001
             return False
         _CARD_KEYS.clear()
-        _CARD_KEYS[k] = got
-    return _CARD_KEYS[k] != want
+        _CARD_KEYS[k] = other
+    return _CARD_KEYS[k]
 
 
 # ---------------------------------------------------------------- v41: the Backing up panel (Nicole, Dec 14)
@@ -1104,6 +1109,17 @@ def again():
     if ask is None or mod is None or not hasattr(mod, "start"):
         return {"ok": False, "words": W("again_gone"), "job": job_view()}
     source, dest, second, name = ask
+    # T9 (v26 drive safety): another card is in the reader than the one whose backup stopped (cameras give every
+    # card the same name). Nothing is started: before, that card was quietly backed up as a new backup, and the
+    # stopped one was never finished. The job's own line says the two ways on.
+    try:
+        other = bool(mod.another_card(rec)) if hasattr(mod, "another_card") else False
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (can't be told: as before)
+        _log(f"could not tell which card is in the reader ({e.__class__.__name__})")
+        other = False
+    if other:
+        _log("Try again was pressed with another card in the reader: nothing was started")
+        return {"ok": False, "other_card": True, "words": mod.OUR_WORDS["other_card"], "job": job_view()}
     try:
         with_ = (rec.get("private") or {}).get("with")
         ans = _start_job(mod, source, dest, second, name, (rec.get("private") or {}).get("as_folder") is True,
