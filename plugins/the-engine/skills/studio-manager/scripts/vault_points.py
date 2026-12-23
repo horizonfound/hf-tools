@@ -328,6 +328,8 @@ def _save(vault_kit, pts):
     f = hid / POINTS
     if _TIMES:
         _times_now(pts)                         # T50: a photo whose time moved and whose bytes did not
+    if _COPY_TIMES:
+        _copy_times_now(vault_kit, pts)
     try:
         was = f.read_bytes()
         if isinstance(json.loads(was.decode("utf-8")), dict):
@@ -400,7 +402,9 @@ def copy_of(vault_kit, pt, verify=False):
     """The full copy kept in the vault, when the record says there is one and it is there AND it is still the copy
     that was made: the same size as the original it copied (a copy is the original byte for byte) and, when the
     record kept them, the size and time the copy had when it was made. `verify` reads the file and compares its
-    hash with the one recorded (a press: `use` asks for it; a page's listing never reads bytes). A file under that
+    hash with the one recorded (a press: `use` asks for it; a page's listing reads none on an ordinary day). A file under that
+    name whose time alone moved (T50: the Assistant folder on a FAT32 drive when the clocks change) is asked for its
+    first megabyte, as an original is, or for the whole of it with `verify`. A file under that
     name that is not the copy any more (saved over, replaced) is nobody's copy: None, and nothing is touched; the
     pointed photo is then read from its original where it is, or said to be away. An older record (no copied_size)
     is held to the original's size alone."""
@@ -417,14 +421,20 @@ def copy_of(vault_kit, pt, verify=False):
     want_size = pt.get("copied_size") if isinstance(pt.get("copied_size"), int) else pt.get("size")
     if isinstance(want_size, int) and st.st_size != want_size:
         return None
-    if isinstance(pt.get("copied_mtime"), int) and int(st.st_mtime) != pt["copied_mtime"]:
-        return None
-    if verify and isinstance(pt.get("sha256"), str) and pt["sha256"]:
+    hashed = verify and isinstance(pt.get("sha256"), str) and bool(pt["sha256"])
+    moved = isinstance(pt.get("copied_mtime"), int) and int(st.st_mtime) != pt["copied_mtime"]
+    if moved and not hashed and not _head_is(p, st, pt.get("head")):
+        return None                             # T50: only its time moved when its first megabyte is still the one written down
+    if hashed:
         try:
             if _vault()._sha(p) != pt["sha256"]:
                 return None
         except OSError:
             return None
+    if moved and isinstance(pt.get("id"), str):
+        if len(_COPY_TIMES) > SAME_MOST:
+            _COPY_TIMES.clear()
+        _COPY_TIMES[pt["id"]] = (str(p), st.st_size, st.st_mtime_ns, pt["copied_mtime"])
     return p
 
 
@@ -474,13 +484,13 @@ def where(vault_kit, pt):
 # can't be asked, and reads "changed" as before.
 _SAME = {}                          # (place, size, time in ns, first megabyte) -> is its first megabyte still that one
 _TIMES = {}                         # a pointed PHOTO's id -> that key: only its time moved; the record's time follows at the next save
+_COPY_TIMES = {}                    # a pointed item's id -> (its kept copy's place, size, time in ns, the time on record): the same for the copy
 SAME_MOST = 50000                   # a big library whose every time moved at once: remembered, so a page's next listing reads nothing again
 
 
-def _same_head(p, st, pt):
-    """A file of the recorded size whose time is not the recorded one: is it still the file that was added (its
-    first megabyte is the recorded one)? One megabyte read, once per file and time in this run. Can't be read: no."""
-    head = pt.get("head")
+def _head_is(p, st, head):
+    """Is `head` this file's first megabyte? One megabyte read, once per file and time in this run. Can't be read,
+    or nothing to compare with: no."""
     if not isinstance(head, str) or not head:
         return False
     key = (str(p), st.st_size, st.st_mtime_ns, head)
@@ -491,11 +501,19 @@ def _same_head(p, st, pt):
             _SAME[key] = head_hash(p) == head
         except OSError:
             return False
-    if _SAME[key] and pt.get("what") == "photo" and isinstance(pt.get("id"), str):
+    return _SAME[key]
+
+
+def _same_head(p, st, pt):
+    """A file of the recorded size whose time is not the recorded one: is it still the file that was added (its
+    first megabyte is the recorded one)?"""
+    if not _head_is(p, st, pt.get("head")):
+        return False
+    if pt.get("what") == "photo" and isinstance(pt.get("id"), str):
         if len(_TIMES) > SAME_MOST:
             _TIMES.clear()
-        _TIMES[pt["id"]] = key
-    return _SAME[key]
+        _TIMES[pt["id"]] = (str(p), st.st_size, st.st_mtime_ns, pt["head"])
+    return True
 
 
 def _times_now(pts):
@@ -518,6 +536,22 @@ def _times_now(pts):
         if st.st_size == size and st.st_mtime_ns == ns:
             pt["mtime"] = int(st.st_mtime)
         _TIMES.pop(i, None)
+
+
+def _copy_times_now(vault_kit, pts):
+    """The same for a kept copy's own time (no key is made from it, so a video's follows too)."""
+    for i, (place, size, ns, was) in list(_COPY_TIMES.items()):
+        pt = pts.get(i)
+        if pt is None or not pt.get("copied") or pt.get("copied_mtime") != was:
+            continue
+        p = copy_dir(vault_kit, pt) / pt["copied"]
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if str(p) == place and st.st_size == size and st.st_mtime_ns == ns:
+            pt["copied_mtime"] = int(st.st_mtime)
+        _COPY_TIMES.pop(i, None)
 
 
 def _where_now(pt):
@@ -561,7 +595,7 @@ def _note_other(vault_kit, pid, seen):
     is now: the way out the line gives. A record that is busy or can't be read: the note is missed, nothing else;
     the door that asked has refused the file either way."""
     try:
-        with _Held(vault_kit, wait=5.0):
+        with _Held(vault_kit, wait=0.5):        # a moment only: a press with several of these never waits on a long add
             pts = _for_write(vault_kit)
             pt = pts.get(pid)
             if pt is None or pt.get("copied") or pt.get("other") == seen:
@@ -1076,39 +1110,46 @@ class Locked(OSError):
     """T2: a checked copy stopped because the original is locked on the computer; its half-copy was taken away."""
 
 
-def drop_locked_half_copy(part, src, was_there=False):
+def drop_locked_half_copy(part, src):
     """T2 (v26 drive safety). A file that is LOCKED on the computer (the camera's Protect mark, or Locked in Finder)
     was copied with its lock, so the finished half-copy (posts.copy_checked's "<name>.studio-partial") could be
-    neither given its real name nor taken away again: it stayed in the folder, locked, and stopped every later try.
-    This takes that one half-copy away: the lock mark off OUR OWN copy, then our own copy removed. Only when it is
-    provably the copy just made: it was not there before the copy started (`was_there`), it is a plain file with no
-    second name, it carries the lock mark and so does the original, and it is the original's size. The original is
-    only looked at. True when it was taken away; False when nothing was touched (or only the mark on our own copy)."""
+    neither given its real name nor taken away again: it stayed in the folder, locked, and stopped every later try,
+    also once the original was unlocked. This takes that one half-copy away, whichever run left it (this one, one
+    that was cut off, an earlier version): the lock mark off OUR OWN copy, then our own copy removed. Only when it
+    is provably a copy of this very file: it has the half-copy's name, it is a plain file with no second name, it
+    carries the lock mark, and it is the original byte for byte (both are read in full: only ever done when such a
+    file is there). The original is only read. True when it was taken away; False when nothing was removed."""
     try:
-        if was_there:
+        part = Path(part)
+        if not part.name.endswith(".studio-partial"):
             return False
         st = os.lstat(part)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size != os.stat(src).st_size:
             return False
-        if not this_computer.locked_mark(part) or not this_computer.locked_mark(src):
+        if not this_computer.locked_mark(part):
             return False
+        sha = _vault()._sha
+        if sha(part) != sha(Path(src)):
+            return False                        # guard: not this file's copy: left where it is
         if not this_computer.clear_lock_mark(part):
             return False
-        os.unlink(part)                         # our own half-made copy, made a moment ago
+        os.unlink(part)                         # our own half-made copy: the same bytes are in the original
         return True
     except (OSError, TypeError, ValueError, AttributeError):
         return False
 
 
 def _copy_checked(src, dst, aside):
-    """posts.copy_checked, and T2: when it stops and has left its own locked half-copy of a locked original, that
-    half-copy is taken away and the stop is passed on as Locked. Every other answer and every other stop: as it came."""
+    """posts.copy_checked, and T2: a locked half-copy of this file left by an earlier try is taken away first, and
+    when the copy stops and has left its own, that one is taken away and the stop is passed on as Locked. Every
+    other answer and every other stop: as it came."""
     part = Path(dst).with_name(Path(dst).name + ".studio-partial")
-    was_there = os.path.lexists(str(part))
+    if os.path.lexists(str(part)):
+        drop_locked_half_copy(part, src)
     try:
         return posts.copy_checked(src, dst, aside=aside)
     except OSError as ex:
-        if drop_locked_half_copy(part, src, was_there):
+        if drop_locked_half_copy(part, src):
             raise Locked(ex.errno, ex.strerror or "locked") from ex
         raise
 
@@ -1186,7 +1227,10 @@ def use(vault_kit, numbers=(), ids=()):
                     seen = _other_seen(src, head)               # N23: written down, so add-again mends it and the pages say so
                     if pt.get("other") != seen:
                         pt["other"] = seen
-                        _save(vault_kit, pts)
+                        try:
+                            _save(vault_kit, pts)
+                        except OSError:
+                            pass                                # a full drive: only the note is missed; the file is refused either way
                     res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "changed", OUR_WORDS["changed"]))
                     continue
                 folder = copy_dir(vault_kit, pt)

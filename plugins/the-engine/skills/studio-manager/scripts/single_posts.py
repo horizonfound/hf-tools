@@ -225,10 +225,13 @@ WAITED_FOR = 10.0                       # ... and that wait is not paid again fo
 _WAITED = {}                            # a record's path -> when reading it again last came to nothing (this run)
 
 
-def _named_for(name):
-    """Is this folder name the standing kit's ("Single posts", or with a number after it)?"""
+def _number_of(name):
+    """Which of the standing kits this folder name is: "Single posts" is 1, "Single posts 2" is 2; None for any other
+    name, and for a number the Assistant never gives ("Single posts 2024" is somebody's own shoot)."""
+    if _fold(name) == _fold(NAME):
+        return 1
     base, _, n = _fold(name).rpartition(" ")
-    return _fold(name) == _fold(NAME) or (base == _fold(NAME) and n.isdigit())
+    return int(n) if base == _fold(NAME) and n.isascii() and n.isdigit() and 2 <= int(n) <= NAMES_MOST else None
 
 
 def _marked(d):
@@ -245,7 +248,7 @@ def _unread_standing(d):
     standing kit's record (it was only a moment); (False, None) for every other folder (no record at all, another
     kit's, or neither marked nor named for the standing kit)."""
     d = Path(d)
-    if not (_marked(d) or _named_for(d.name)):
+    if not (_marked(d) or _number_of(d.name)):
         return False, None
     import record_file
     p = d / ".kit" / "kit.json"
@@ -292,7 +295,44 @@ def _standing_found():
             if is_it:
                 out.append((str((again or {}).get("made") or ""), name, d, again is not None))
     out.sort()
+    if any(not made for made, *_ in out):
+        # one whose record can't be read has no date: the numbers in the names keep the order they were made in
+        out.sort(key=lambda x: _number_of(x[1]) or 0)
     return [(d, ok) for _, _, d, ok in out]
+
+
+def _mended(kit):
+    """N26: the standing kit's record is DAMAGED for good (cut short, not merely in use), so without this every new
+    single post would be refused for ever. Only for a folder that carries the kit's own mark file, and only after the
+    record has been read again under its lock: the damaged bytes are kept beside it under a ".damaged-" name, and
+    the version before (when there is a good one) or the small record the kit was made with is written. The single
+    posts themselves are in a record of their own (single-posts.json), which this never touches. True when the
+    record reads again; a record that is only busy, or that can't be written, is left as it is: False."""
+    import record_file
+    kit = Path(kit)
+    p = kit / ".kit" / "kit.json"
+    if not _marked(kit):
+        return False
+    try:
+        with record_file.held(kit / ".kit" / "kit.lock", 10.0) as got:
+            if got is False:
+                return False
+            state, rec = record_file.look(p, want=dict, wait=READ_AGAIN)
+            if state == "ok":
+                return is_standing(rec)
+            if state != "damaged":
+                return False
+            _state, rec = record_file.look(record_file.prev_path(p), want=dict, wait=0.0)
+            if not is_standing(rec):
+                rec = {"name": kit.name, "date": _now()[:10], "folder": kit.name, "single": True, MARK: True,
+                       "source": "single-posts", "photos": [], "made": _now()}
+            # (the damaged bytes are kept aside by write_whole before the new record goes in; it never moves them away)
+            record_file.write_whole(p, rec, prev=True, ensure_ascii=False)
+    except OSError:
+        return False
+    _WAITED.pop(str(p), None)
+    say(f"The record of \"{kit.name}\" was damaged. The damaged one is kept beside it, and a fresh one was written.")
+    return True
 
 
 def standing_kits():
@@ -326,13 +366,14 @@ def standing_kit(kind=None, make=True):
     and there is none.
 
     N26: when that kit's own record is there and can't be read right now (after reading it again), nothing new is
-    started: Trouble in plain words, and no second "Single posts" folder is made. With make False the kit is still
+    started: Trouble in plain words, and no second "Single posts" folder is made. One that is damaged for good is
+    written again first (_mended). With make False the kit is still
     the answer (a reader's question: which folder is it)."""
     import kit as kit_mod
     have = _standing_found()
     for kit, ok in reversed(have):
         if kind is None or not _full(kit, kind):
-            if make and not ok:
+            if make and not ok and not _mended(kit):
                 raise Trouble(OUR_WORDS["kit_unread"])
             return kit
     if not make:

@@ -319,7 +319,11 @@ def link_into(kit_folder, ids, sub, piece=None):
         log["runs"].append(run)
         B._plan_moves(run, tray["items"], kit, {"photo": sub, "video": sub})
         B.write_log(h, log)                     # the plan first, before a byte is moved
-        copied, there, bad, gone, locked = _copy_past_locked(B, h, log, run, kit)
+        got, locked = _past_locked(B, h, log, run, kit, lambda: B.copy_run(h, log, run, lambda **k: None))
+        copied, there, bad, gone = got or (0, 0, [], [])
+        if locked:                              # T2: more than one pass: what is in is counted from the plan itself
+            there = sum(1 for m in run["moves"] if m.get("done") and m.get("there"))
+            copied = sum(1 for m in run["moves"] if m.get("done")) - there
         if piece is not None and (copied or there):
             SP.added(kit, run, join_reel=False)
         if sub == "Photos" and (copied or there) and (copied or _unlisted(kit, run)):
@@ -330,6 +334,8 @@ def link_into(kit_folder, ids, sub, piece=None):
             SP.join_reel_of(kit, run)
         run["status"] = "problems" if bad else ("waiting" if gone else "done")
         run["finished"] = _now()
+        if locked:
+            _close_locked(run, locked)
         B.write_log(h, log)
         B._clear_tray(B.tray_dir(tray["id"]))
         by_item = {it["id"]: it for it in tray["items"]}
@@ -369,62 +375,62 @@ def _partials(kit, run):
     return out
 
 
-def _locked_half_copy(kit, run, before):
-    """T2 (v26 drive safety). A library file that is LOCKED on the computer (the camera's Protect mark, or Locked in
-    Finder) can't be given a second name, so it is copied; the copy took the lock with it, could then be neither
-    given its real name nor taken away again, and the whole run stopped there for good, every press. This finds that
-    one half-copy and takes it away (vault_points.drop_locked_half_copy: only a file that is provably this run's
-    own). It must have the half-copy name of a line of this run's plan that is not done, and not have been in the
-    folder before this run copied anything (`before`). The original is only looked at. Returns that line of the
-    plan, or None."""
+def _half_copy_of(m):
+    return str(m["into"]), str(m["dst"]) + ".studio-partial"
+
+
+def _past_locked(B, h, log, run, kit, step):
+    """Do `step` (the box's own copy_run or finish_run on this run) and get past files that are LOCKED on the
+    computer (T2, v26 drive safety: the camera's Protect mark, or Locked in Finder). Such a file can't be given a
+    second name, so it is copied; the copy took the lock with it, could then be neither given its real name nor
+    taken away again, and every press stopped there for good.
+
+    First, a locked half-copy an earlier try left for a file of this plan is taken away (whichever version left
+    it, and whether or not the original has been unlocked since). Then, when the step stops on a half-copy this run
+    has just made, that half-copy is taken away too, its line is moved out of the plan into the run's own "locked"
+    list (so the log never says it was unticked, or done), and the rest carry on. Both only through
+    vault_points.drop_locked_half_copy, which removes nothing but a byte-for-byte copy of our own. Any other stop
+    is passed on exactly as it came. Call it with the box's lock held.
+
+    Returns (what the step answered, or None when no line is left to copy; the lines left out). On an ordinary day
+    the step runs once and this only reads the names in the folder."""
     import vault_points
-    for m in run.get("moves") or []:
-        if m.get("done") or m.get("skip"):
-            continue
-        try:
-            part = kit / m["into"] / (str(m["dst"]) + ".studio-partial")
-            if vault_points.drop_locked_half_copy(part, Path(m["src"]), (str(m["into"]), part.name) in before):
-                return m
-        except (OSError, KeyError, TypeError, AttributeError):
-            continue
-    return None
-
-
-def _copy_past_locked(B, h, log, run, kit):
-    """The box's own copy of this run (new_kit_box.copy_run), and when it stops on a locked file's half-copy (T2):
-    that half-copy is taken away (_locked_half_copy), that one file is left out, and the rest carry on. Any other stop
-    is passed on exactly as it came, with the plan as it was. Returns copy_run's four answers and the lines of the
-    plan that were left out because their file is locked (each also named among the ones that went wrong, so the
-    run's status says "problems"). On an ordinary day copy_run runs once and this adds nothing."""
-    before = _partials(kit, run)
+    was = _partials(kit, run)
+    if was:
+        for m in run["moves"]:
+            at = _half_copy_of(m)
+            if at in was and vault_points.drop_locked_half_copy(kit / at[0] / at[1], m["src"]):
+                was.discard(at)
     locked = []
     while True:
         try:
-            copied, there, bad, gone = B.copy_run(h, log, run, lambda **k: None)
+            got = step()
             break
         except B.Trouble:
-            m = _locked_half_copy(kit, run, before) if len(locked) < len(run.get("moves") or []) else None
+            m = next((x for x in run["moves"] if not x.get("done") and not x.get("skip")
+                      and vault_points.drop_locked_half_copy(kit.joinpath(*_half_copy_of(x)), x["src"])), None)
             if m is None:
-                if locked:
-                    for x in locked:
-                        x.pop("skip", None)     # the plan as it was: a later run tries every line again
-                    try:
-                        B.write_log(h, log)
-                    except OSError:
-                        pass
                 raise
-            m["skip"] = True                    # for the next pass only: not unticked by anyone
+            if _half_copy_of(m) in was:
+                was.discard(_half_copy_of(m))   # an earlier try's, under a name this run only now chose: once more
+                continue
             locked.append(m)
-    if locked:
-        for m in locked:
-            m.pop("skip", None)
-            m["done"] = False
-            bad.append(Path(str(m["dst"])).name)
-        # more than one pass: what is in now is counted from the plan itself (a pass counts only its own)
-        done = [m for m in run["moves"] if m.get("done") and not m.get("skip")]
-        there = sum(1 for m in done if m.get("there"))
-        copied = len(done) - there
-    return copied, there, bad, gone, locked
+            run["moves"] = [x for x in run["moves"] if x is not m]
+            run.setdefault("locked", []).append({"src": m["src"], "dst": m["dst"]})
+            if not run["moves"]:
+                got = None
+                break
+    return got, locked
+
+
+def _close_locked(run, locked):
+    """The run is over and these lines were left out (T2): its status says so. (One that still waits for a file on a
+    drive that isn't plugged in keeps "waiting": a later run looks for it again.) Said only at the very end: a run
+    cut off before that is still "copying", and the next box run finishes what is in."""
+    if run.get("status") != "waiting":
+        run["status"] = "problems"
+    run["problems"] = (list(run.get("problems") or []) + [Path(str(m["dst"])).name for m in locked])[:50]
+    run["finished"] = _now()
 
 
 def _unlisted(kit, run):
@@ -845,7 +851,8 @@ def add_to_post(kit_name, piece, ids):
     kit): the plan in the box's log first, each file a link to the library's own (a checked copy only where a link
     can't be made), the kit's list made again by the one writer, and the files join THAT single post
     (single_posts.added; a clip becomes a clip of its reel, a photo joins its order). Only what the post's kind
-    holds goes in. Safe twice: the same ids again are "already there". (status, answer)."""
+    holds goes in. Safe twice: the same ids again are "already there". A file that is locked on the computer and could
+    not be copied is left out and said, and the others go in (T2: _past_locked). (status, answer)."""
     import arrange
     import kit as kit_mod
     import new_kit_box as B
@@ -890,10 +897,21 @@ def add_to_post(kit_name, piece, ids):
             B.tray_save(tray)
         try:
             h, log, run = B.start_run(tray, tray["ask"])
-            try:
-                B.finish_run(h, log, run)
-            except B.Waiting as w:
-                line = " ".join(t for t in (line, str(w)) if t)
+            waits = []
+
+            def finish():
+                try:
+                    B.finish_run(h, log, run)
+                except B.Waiting as w:
+                    waits.append(str(w))
+            _got, locked = _past_locked(B, h, log, run, kit, finish)
+            if locked:                                  # T2: the others are in; with none at all it is the answer
+                _close_locked(run, locked)
+                B.write_log(h, log)
+                waits.append(_locked_words(len(locked)))
+                if not any(m.get("done") for m in run["moves"]):
+                    raise B.Trouble(" ".join(waits))
+            line = " ".join(t for t in [line] + waits if t)
         except (B.Trouble, Exception, SystemExit) as e:  # noqa: BLE001
             B._clear_tray(B.tray_dir(tray["id"]))
             return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}

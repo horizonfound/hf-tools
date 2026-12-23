@@ -280,6 +280,46 @@ out({"added": res["added"], "there": res["there"], "ids": len(res["ids"]), "n": 
     check("... the photo's recorded time follows, the video's key stays, and the saved-again photo reads 'here' again (added again, as before)",
           ok and got["c"][0] == got["c"][1] and got["c"][2] is False and got["key"][0] == got["key"][1] and got["b"] == ["here", True], got)
 
+    # the Assistant folder itself is on such a drive: the library's own kept copy moves an hour too
+    code, text, got = py(T50_START + r"""
+drives_file = os.environ["STUDIO_DRIVES_FOR_TESTS"]
+drives = json.load(open(drives_file))
+def plugged(on):
+    json.dump([d for d in drives if on or d["name"] != "VFATDRV"], open(drives_file, "w"))
+    P.forget_drives()
+def move_copy(name, by=3600):
+    c = v / "Photos" / name
+    st = c.stat()
+    os.utime(c, (st.st_atime, st.st_mtime + by))
+    return int(c.stat().st_mtime)
+def listed():
+    vault.relist(v, quick=True)
+    return sorted((r["n"], Path(r["file"]).name) for r in vault._rows(v / ".kit" / "sheet.json"))
+i, k = pts()["a.jpg"]["id"], pts()["d.jpg"]["id"]
+P.keep(v, pid=i)
+P.keep(v, pid=k)
+rows0 = listed()
+READS.clear()
+quiet = [state("a.jpg"), list(READS)]
+moved = move_copy("a.jpg")
+plugged(False)
+away = [state("a.jpg"), P.use(v, ids=[i])["ok"]]
+plugged(True)
+used = P.use(v, ids=[i, pts()["c.jpg"]["id"]])                  # (c.jpg is copied now, so the record is saved)
+rows1 = listed()
+d = v / "Photos" / "d.jpg"                                      # a copy really saved over: the same size, other bytes
+d.write_bytes(os.environ["T50_D_NEW"].encode("utf-8"))
+move_copy("d.jpg")
+out({"quiet": quiet, "away": away, "used": [used["ok"], used["shared"]], "rows0": rows0, "rows1": rows1, "time": [on_disk()["a.jpg"]["copied_mtime"], moved],
+     "over": P.copy_of(v, pts()["d.jpg"]) is None})
+""", dict(env, T50_D_NEW=pretend_photo("d.jpg, saved over in the library").decode("utf-8")))
+    ok = code == 0 and got is not None
+    check("T50: a kept copy whose time moved is still the kept copy, also with the photo's own drive unplugged (it said to plug that drive in)",
+          ok and got["away"] == ["copied", True], got or text)
+    check("T50: ... with the drive back it is not forgotten and listed twice, and its recorded time follows at the next save",
+          ok and got["used"] == [True, []] and len(got["rows1"]) == len(got["rows0"]) and got["time"][0] == got["time"][1], got)
+    check("stays the same: with no time moved nothing is read; a copy really saved over is not the copy any more", ok and got["quiet"] == ["copied", []] and got["over"] is True, got)
+
 
 # ---------------------------------------------------------------- N26
 
@@ -383,10 +423,64 @@ out({"kits": first, "second": second, "took": took, "took2": took2, "reader": re
         check(f"N26 ({label}): the record is read again for about a second, once; the next look does not wait again",
               ok and (how == "missing" or (0.8 <= got["took"] < 5 and got["took2"] < 0.5)), got and (got["took"], got["took2"]))
 
+    mark_file = rec_file.with_name("single-post")
     rec_file.write_bytes(good[: len(good) // 2])                # cut short: damaged, or a save caught half way
-    faulty("its record is cut short", "damaged")
+    mark_file.unlink()                                          # ... and only its name says what it is: stopped, never guessed
+    faulty("its record is cut short, and its mark is gone", "damaged")
     check("... and the cut-short record itself was not touched", rec_file.read_bytes() == good[: len(good) // 2])
+    mark_file.write_text("singles", encoding="utf-8")
     rec_file.write_bytes(good)
+
+    # damaged for good, in a folder that carries the kit's own mark: there is a way out, and no second kit
+    code, text, got = py(N26_START + r"""
+rec_file = content / "Single posts" / ".kit" / "kit.json"
+SP.make_empty("photos")
+had = SP.load_posts(rec_file.parent.parent)["posts"]
+cut = rec_file.read_bytes()[:40]
+rec_file.write_bytes(cut)
+looked = [kits(), rec_file.read_bytes() == cut]                 # a page that only looks repairs nothing
+made = [stopped(lambda: SP.make_empty("photos"))[0] for _ in range(2)]
+rec = json.loads(rec_file.read_text(encoding="utf-8"))
+aside = [p for p in rec_file.parent.iterdir() if ".damaged-" in p.name]
+out({"looked": looked, "made": made, "listing": listing(), "rec": {k: rec.get(k) for k in ("name", "folder", "single", "singles", "source", "photos")},
+     "aside": [p.read_bytes() == cut for p in aside], "kept": [p["id"] for p in SP.load_posts(rec_file.parent.parent)["posts"]][:len(had)] == [p["id"] for p in had],
+     "n": len(SP.load_posts(rec_file.parent.parent)["posts"]) - len(had)})
+""", env)
+    ok = code == 0 and got is not None
+    check("N26: a record damaged for good no longer refuses every new single post for ever: it is written again and the posts are made in the same kit",
+          ok and got["made"] == ["made", "made"] and got["listing"] == others and got["n"] == 2
+          and got["rec"] == {"name": "Single posts", "folder": "Single posts", "single": True, "singles": True, "source": "single-posts", "photos": []}, got or text)
+    check("N26: ... the damaged bytes are kept beside it, once; the single posts already there are all there; only looking repaired nothing",
+          ok and got["aside"] == [True] and got["kept"] is True and got["looked"] == [["Single posts"], True], got)
+    for p in rec_file.parent.iterdir():
+        if ".damaged-" in p.name:
+            p.unlink()
+    (rec_file.parent / "single-posts.json").unlink()            # as it was before this part
+    rec_file.write_bytes(good)
+
+    # a shoot of their own whose name only looks like it; and the order when one record can't be read
+    code, text, got = py(N26_START + r"""
+c = content / "Single posts 2024"
+(c / ".kit").mkdir(parents=True)
+(c / ".kit" / "kit.json").write_text('{"name": "Sing', encoding="utf-8")
+a = kits()
+full = SP._full
+SP._full = lambda kit, kind: True
+two = SP.standing_kit("photos")
+SP._full = full
+f = two / ".kit" / "kit.json"
+healthy = kits()
+f.write_bytes(f.read_bytes()[:30])
+b = kits()
+out({"a": a, "two": two.name, "healthy": healthy, "b": b, "newest": SP.standing_kit(make=False).name})
+import shutil
+shutil.rmtree(c)
+shutil.rmtree(two)
+""", env)
+    ok = code == 0 and got is not None
+    check("N26: a shoot called 'Single posts 2024' with a damaged record is not taken for the Single posts kit", ok and got["a"] == ["Single posts"], got or text)
+    check("N26: with two kits and the newer one's record unreadable, the newer one is still the newest",
+          ok and got["two"] == "Single posts 2" and got["healthy"] == got["b"] == ["Single posts", "Single posts 2"] and got["newest"] == "Single posts 2", got)
     if WINDOWS or (hasattr(os, "geteuid") and os.geteuid() == 0):
         skip("N26 (its record can't be opened)", "this computer can't play a file that refuses to open")
     else:
@@ -749,6 +843,33 @@ out({"rows": member_rows, "fine": names(fine), "in": listing(kit / "Photos")})
               ok and all(k and pts for k, pts in got["rows"].values()) and got["fine"] == ["w2.png"] and "w2.png" in got["in"], got or text)
 
 
+    # the note about it can't be written: the refusal is the same plain one, and at once
+    code, text, got = py(N23_START + r"""
+import errno, subprocess
+i = next(p["id"] for p in P.load(v).values() if p["name"] == "d.png")
+saved_again(SHOOT / "d.png", bytes.fromhex(os.environ["N23_NEW"]))
+holder = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, sys.argv[1]); import vault_points as P\nwith P._Held(sys.argv[2]):\n print('held', flush=True); time.sleep(20)",
+                           sys.path[0], str(v)], stdout=subprocess.PIPE)
+holder.stdout.readline()
+t0 = time.monotonic()
+w = P.for_use(v, P.load(v)[i])["state"]
+took = time.monotonic() - t0
+holder.kill()
+holder.wait()
+real = vault._write_whole
+def full(path, *a, **k):
+    if Path(path).name == P.POINTS:
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return real(path, *a, **k)
+vault._write_whole = full
+u = P.use(v, ids=[i])
+out({"busy": [w, took], "full": [u["ok"], u["words"] == P.OUR_WORDS["changed"]]})
+""", env)
+    ok = code == 0 and got is not None
+    check("N23: with the library in use by another program, a saved-again photo is refused in a moment, not after five seconds", ok and got["busy"][0] == "changed" and got["busy"][1] < 2.5, got or text)
+    check("N23: with the drive full, Keep a copy of it still answers with the 'changed' line (it ended in a Python error)", ok and got["full"] == [False, True], got or text)
+
+
 # ---------------------------------------------------------------- T2 (the library's half)
 
 T2_START = LIB_START + r"""
@@ -860,57 +981,137 @@ out({"plain": [plain["ok"], plain["kept"], plain["words"] == P.OUR_WORDS["kept"]
                           and got["k"][1].endswith("Nothing was changed.") and got["again"] == got["k"] and got["copy"][0] is False)), got)
         check("... and the original is still locked", ok and got["src_locked"] is True and (shoot / "k1.png").read_bytes() == before["k1.png"])
 
-        # the guard itself: it only ever takes away a half-copy that is provably this run's own
+        # the guard itself: it only ever takes away what is provably a half-copy of that very file
         code, text, got = py("import this_computer, stat\n" + T2_START + r"""
 photos = kit / "Photos"
 src = SHOOT / "k1.png"                                          # locked by the test
-free = SHOOT / "k2.png"                                         # not locked, the same size
-def part(name, lock=True):
-    p = photos / (name + ".studio-partial")
-    p.write_bytes(src.read_bytes())
+free = SHOOT / "k2.png"                                         # not locked, the same size, other bytes
+def put(name, data, lock=True):
+    p = photos / name
+    p.write_bytes(data)
     if lock:
         os.chflags(p, stat.UF_IMMUTABLE)
     return p
-def run_for(name, source):
-    return {"moves": [{"src": str(source), "into": "Photos", "dst": name}]}
+def ask(p, source):
+    was = p.read_bytes()
+    return [P.drop_locked_half_copy(p, source), p.exists() and p.read_bytes() == was]
+data = src.read_bytes()
 res = {}
-p1 = part("there-before.png")
-r1 = run_for("there-before.png", src)
-res["there_before"] = [L._locked_half_copy(kit, r1, L._partials(kit, r1)) is None, p1.is_file(), this_computer.locked_mark(p1)]
-p2 = part("other-source.png")
-res["source_not_locked"] = [L._locked_half_copy(kit, run_for("other-source.png", free), set()) is None, p2.is_file(), this_computer.locked_mark(p2)]
-p3 = part("not-locked.png", lock=False)
-res["copy_not_locked"] = [L._locked_half_copy(kit, run_for("not-locked.png", src), set()) is None, p3.is_file()]
-p4 = part("two-names.png", lock=False)
-os.link(p4, photos / "their own name.png")
-os.chflags(p4, stat.UF_IMMUTABLE)
-res["second_name"] = [L._locked_half_copy(kit, run_for("two-names.png", src), set()) is None, p4.is_file(), (photos / "their own name.png").is_file()]
-p5 = photos / "short.png.studio-partial"
-p5.write_bytes(src.read_bytes()[:100])
-os.chflags(p5, stat.UF_IMMUTABLE)
-res["other_size"] = [L._locked_half_copy(kit, run_for("short.png", src), set()) is None, p5.is_file()]
-done = {"moves": [{"src": str(src), "into": "Photos", "dst": "there-before.png", "done": True}]}
-res["line_done"] = [L._locked_half_copy(kit, done, set()) is None, p1.is_file()]
-p6 = part("mine.png")
-r6 = run_for("mine.png", src)
-src_was = src.read_bytes()
-hit = L._locked_half_copy(kit, r6, set())
-res["mine"] = [hit is r6["moves"][0], p6.exists(), this_computer.locked_mark(src), src.read_bytes() == src_was]
-for p in (p1, p2, p4, p5, photos / "their own name.png"):
-    try:
-        os.chflags(p, 0)
-    except OSError:
-        pass
+p1 = put("a.png.studio-partial", data)
+res["other_bytes"] = ask(p1, free)
+p2 = put("b.png.studio-partial", data, lock=False)
+res["not_locked"] = ask(p2, src)
+p3 = put("c.png.studio-partial", data, lock=False)
+os.link(p3, photos / "their own name.png")
+os.chflags(p3, stat.UF_IMMUTABLE)
+res["second_name"] = ask(p3, src) + [(photos / "their own name.png").is_file()]
+p4 = put("d.png.studio-partial", data[:100])
+res["other_size"] = ask(p4, src)
+p5 = put("theirs.png", data)
+res["other_name"] = ask(p5, src)
+p6 = put("e.png.studio-partial", data)
+res["ours"] = ask(p6, src) + [this_computer.locked_mark(src), src.read_bytes() == data]
+for p in (p1, p3, p4, p5):
+    os.chflags(p, 0)
+for p in (p1, p2, p3, p4, p5, photos / "their own name.png"):
+    p.unlink()
 out(res)
 """, env)
         ok = code == 0 and got is not None
-        check("T2: a half-copy that was in the folder before this run is not touched (still there, still locked)", ok and got["there_before"] == [True, True, True], got or text)
-        check("T2: nor one whose original is not locked", ok and got["source_not_locked"] == [True, True, True], got)
-        check("T2: nor one that is not locked itself, one that has a second name, one of another size, or one for a line that is done",
-              ok and got["copy_not_locked"] == [True, True] and got["second_name"] == [True, True, True] and got["other_size"] == [True, True]
-              and got["line_done"] == [True, True], got)
-        check("T2: only this run's own locked half-copy of a locked original is unlocked and taken away; the original stays locked, untouched",
-              ok and got["mine"] == [True, False, True, True], got and got["mine"])
+        check("T2: a file that is not that photo byte for byte is never touched, half-copy's name or not", ok and got["other_bytes"] == [False, True] and got["other_size"] == [False, True], got or text)
+        check("T2: nor one that is not locked, one that has a second name, or one without the half-copy's name",
+              ok and got["not_locked"] == [False, True] and got["second_name"] == [False, True, True] and got["other_name"] == [False, True], got)
+        check("T2: our own locked half-copy is unlocked and taken away; the original stays locked, untouched", ok and got["ours"] == [True, False, True, True], got and got["ours"])
+
+        # the page's own door: From your library on a single post's page (add_to_post)
+        door = r"""
+if not SP.load_posts(kit)["posts"]:
+    SP.make_empty("photos")
+post = SP.load_posts(kit)["posts"][-1]
+def press(*ns):
+    a = L.add_to_post(kit.name, "reel:" + post["reel"], [pid(n) for n in ns])[1]
+    return {"ok": a["ok"], "added": sorted(a.get("added") or []), "words": a["words"]}
+"""
+        for p in ("d1.png", "d2.png", "d3.png", "d4.png"):
+            (shoot / p).write_bytes(png(90, 60, (sum(map(ord, p)) % 250, 7, int(p[1]))))
+            before[p] = (shoot / p).read_bytes()
+        _lock(shoot / "d1.png")
+        _lock(shoot / "d4.png")
+        code, text, got = py(T2_START + "P.point(sorted(SHOOT.iterdir()), v)\n" + door + r"""
+out({"mix": press("d1.png", "d2.png"), "alone": press("d4.png"), "plain": press("d3.png"), "partials": partials(), "in": listing(kit / "Photos"),
+     "status": [r["status"] for r in box_runs()][-3:], "skips": [m for r in box_runs()[-3:] for m in r["moves"] if m.get("skip")]})
+""", env)
+        ok = code == 0 and got is not None
+        in_now = ok and "d1.png" in got["in"]                   # (once posts.copy_checked copies no lock, it simply goes in)
+        check("T2: From your library on a single post's page: with a locked photo among the ticked, the others go in (nothing did, on every press)",
+              ok and got["mix"]["ok"] and "d2.png" in got["mix"]["added"] and got["partials"] == [], got or text)
+        check("T2: ... the page says one is locked and how to unlock it; ticked alone, that line is the answer; the runs are closed",
+              ok and got["skips"] == [] and all(s in ("done", "problems") for s in got["status"])
+              and (in_now or (got["mix"]["words"].startswith("1 of these is locked on your") and got["alone"]["ok"] is False
+                              and got["alone"]["words"].startswith("1 of these is locked on your") and got["status"] == ["problems", "problems", "done"])), got)
+        check("the ordinary day: an unlocked photo from the page goes in with nothing said, as before", ok and got["plain"] == {"ok": True, "added": ["d3.png"], "words": ""}, got and got["plain"])
+
+        # a locked half-copy an EARLIER version left (byte for byte what b9248ba leaves), and the photo unlocked as the line says
+        for n in ("d1.png", "d4.png"):
+            _lock(shoot / n, False)
+        left = r"""
+import stat
+for n, d in (("d1.png", v / "Photos"), ("d4.png", kit / "Photos"), ("d1.png", kit / "Photos")):
+    d.mkdir(exist_ok=True)
+    p = d / (n + ".studio-partial")
+    p.write_bytes((SHOOT / n).read_bytes())
+    os.chflags(p, stat.UF_IMMUTABLE)
+"""
+        code, text, got = py(T2_START + left + door + r"""
+a = press("d1.png")                                             # on the same drive: linked
+os.environ["STUDIO_NO_LINK_FOR_TESTS"] = "1"                    # as from another drive: copied
+b = stopped(lambda: L.link_into(kit.name, [pid("d4.png")], "Photos"))
+k = P.keep(v, pid=next(p["id"] for p in P.load(v).values() if p["name"] == "d1.png"))
+out({"a": a, "b": names(b), "k": [k["ok"], k["words"]], "partials": partials(), "lib": listing(v / "Photos"), "in": listing(kit / "Photos")})
+""", env)
+        ok = code == 0 and got is not None
+        check("T2: a locked half-copy left by an earlier version is cleared, and the unlocked photo goes in, linked or copied (it was refused for good)",
+              ok and got["a"]["ok"] and got["b"] == ["d4.png"] and got["partials"] == [] and {"d1.png", "d4.png"} <= set(got["in"]), got or text)
+        check("T2: ... and Keep a copy of it works again too, with no half-copy left", ok and got["k"][0] is True and "d1.png" in got["lib"]
+              and not any(n.endswith(".studio-partial") for n in got["lib"]), got)
+
+        # killed while the kit's list is made: the log never says a locked photo was unticked, or done
+        _lock(shoot / "k4.png")
+        (shoot / "d5.png").write_bytes(png(90, 60, (5, 5, 77)))
+        before["d5.png"] = (shoot / "d5.png").read_bytes()
+        code, text, _got = py(T2_START + r"""
+P.point(sorted(SHOOT.iterdir()), v)
+B._number = lambda *a: os._exit(9)
+L.link_into(kit.name, [pid("k4.png"), pid("d5.png")], "Photos")
+""", env)
+        code2, text2, got = py(T2_START + r"""
+run = box_runs()[-1]
+was = run["status"]
+B.finish_unfinished()                                           # the next box run
+listed = [Path(r["file"]).name for r in arrange.sheet_rows(kit)]
+out({"was": was, "now": box_runs()[-1]["status"], "listed": "d5.png" in listed, "skips": [m["dst"] for m in run["moves"] if m.get("skip")], "locked": [m["dst"] for m in run.get("locked") or []],
+     "done": [m["dst"] for m in run["moves"] if m.get("done")], "k4": (kit / "Photos" / "k4.png").is_file()})
+""", env)
+        ok = code == 9 and code2 == 0 and got is not None
+        check("T2: ... and what is in is still finished by the next box run (put on the kit's list), as any run cut off is",
+              ok and got["was"] == "copying" and got["now"] == "done" and got["listed"] is True, got)
+        check("T2: a run killed right after a locked photo was left out: the log says locked, never unticked",
+              ok and got["skips"] == [] and "d5.png" in got["done"] and (got["k4"] or got["locked"] == ["k4.png"]), got or (code, text, text2))
+
+        # + New single post from the library goes through the box's own detached job (new_kit_box.py): whole once posts.copy_checked copies no lock
+        if "copystat(" in (SCRIPTS / "posts.py").read_text(encoding="utf-8"):
+            skip("T2: + New single post with a locked library photo (the box's own job)", "waits on posts.copy_checked copying no lock (the kits lane's half)")
+        else:
+            _lock(shoot / "d2.png")
+            code, text, got = py(T2_START + r"""
+os.environ["STUDIO_NO_LINK_FOR_TESTS"] = "1"
+a = L.make("photos", [pid("d2.png"), pid("d3.png")])[1]
+r = B.run_job(a["tray"]) if a["ok"] else None
+out({"a": a, "r": r, "partials": partials(), "status": box_runs()[-1]["status"]})
+""", env)
+            ok = code == 0 and got is not None
+            check("T2: + New single post with a locked library photo among them is made, and no half-copy is left",
+                  ok and got["r"] == 0 and got["partials"] == [] and got["status"] == "done", got or text)
 
         # any other stop is passed on exactly as it came
         code, text, got = py(T2_START + r"""
