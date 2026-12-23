@@ -81,11 +81,13 @@ import fresh  # noqa: E402  (read at startup: which code this process loaded; se
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import clips  # noqa: E402  (which files are video, and how to say a count)
+import record_file  # noqa: E402  (a record read, changed and saved as one step, under a lock)
 from where import place_key, same_place  # noqa: E402  (two recorded paths, the same folder? case-blind on a PC)
 this_computer.utf8_output()
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 QFILE = HOME / "queue.json"
+QLOCK = HOME / "queue.lock"      # held only while the list is read, changed and saved (update); never written
 THUMBS = HOME / "queue-thumbs"
 PAGE = HOME / "queue.html"
 HEADS_UP_DAYS = 3
@@ -93,6 +95,15 @@ DUE_CHOICES = {"1w": ("1 week", 7), "2w": ("2 weeks", 14), "3w": ("3 weeks", 21)
 _POSTING_LOCK = threading.Lock() # one look for (or start of) the Assistant's own page server at a time
 POST_CAP = 65536                 # a press on the queue page is a few hundred bytes (as the posting page's)
 _QUEUE_LOCK = threading.Lock()   # the page server answers two presses at once: one reads, changes and saves at a time
+_PAGE_LOCK = threading.Lock()    # ...and one writes queue.html at a time (outside the list's lock)
+PRESS_WAIT = 10.0                # seconds a press or a chat command waits its turn for the list
+REGISTER_WAIT = 60.0             # ...and the backup's last step (register), which must not give up early
+BUSY_EXIT = 3                    # a command that could not get its turn ends with this, so a caller can tell
+                                 # "busy just now, do it later" from a failure
+# Ours, drafts, said in the chat only (never sent to the page, so the page's own table of words is as it was)
+OUR_CHAT_WORDS = {
+    "busy": "The editing queue is busy right now, so nothing was changed. Try again in a moment.",
+}
 _POSTS_LOCK = threading.Lock()   # Make posts from this shoot: one look for edited photos at a time
 POSTS_MIN_MATCH = 3              # edited photos that must match the shoot before a folder is taken as its exports
                                  # with nobody asked (a shoot of fewer photos needs them all); theirs to confirm
@@ -141,6 +152,82 @@ def save(q):
         except OSError:
             pass
         raise
+
+
+class Busy(OSError):
+    """The editing queue's list could not be had for this change: another program of the Assistant's kept its
+    lock for longer than the wait, or the file would not open. Nothing was read into a save and nothing was
+    saved. An OSError, so the page answers it as it answers any save that did not happen."""
+    words = OUR_CHAT_WORDS["busy"]
+
+    def __init__(self, why=""):
+        super().__init__(self.words + (f" ({why})" if why else ""))
+
+
+def update(change, wait=None, page=True):
+    """Read the editing queue, change it, save it, as ONE step under one lock (queue.lock beside the list), so
+    two programs changing it at the same moment each find the other's change (before this, each saved the list
+    it had read and one change was lost without a word). Every change to queue.json goes through here.
+
+    change(q) gets the list as load() hands it over and changes it in place. It may hand back
+    record_file.SAME to say "nothing to save". What it raises is passed on, and then nothing is saved. It must
+    not copy pictures, start a program or wait on anything: the lock is held only for read, change, save.
+    When the list was changed, the page (queue.html) is rewritten afterwards, outside the lock (page_after);
+    page=False leaves that to the caller, which this script's own commands use so each rewrites the page exactly
+    when it always did.
+
+    Returns the list as it is now. A list that comes out exactly as it went in is not saved again (so the
+    version before, queue.prev.json, stays the list before the last real change).
+    An unreadable list stops, as load() does, with "could not be read. Nothing changed.": it is never quietly
+    replaced by its version before. No list yet is an empty one, as ever.
+    A lock that something else keeps for longer than `wait` seconds (PRESS_WAIT when not said) raises Busy: it
+    never saves unlocked."""
+    wait = PRESS_WAIT if wait is None else wait
+    HOME.mkdir(parents=True, exist_ok=True)
+    out = {}
+
+    def step(q):
+        before = json.dumps(q, indent=1, ensure_ascii=False)
+        q.setdefault("shoots", [])
+        q.setdefault("picks", {})
+        q.setdefault("manual_order", False)
+        out["q"] = q
+        if change(q) is record_file.SAME:
+            return record_file.SAME
+        if json.dumps(q, indent=1, ensure_ascii=False) == before:
+            return record_file.SAME
+        out["saved"] = True
+        return None
+
+    if not _QUEUE_LOCK.acquire(timeout=max(0.0, wait)):     # this program's own threads take turns first
+        raise Busy("another press was still being answered")
+    try:
+        # prev_if_missing=False: no queue.json is "no queue yet", as it has always been, even beside an earlier copy
+        record_file.update(QFILE, step, lock=QLOCK, wait=wait, prev=True, fall_back=False, prev_if_missing=False,
+                           indent=1, ensure_ascii=False)
+    except record_file.Busy as e:
+        raise Busy(e.why) from None
+    except record_file.Unreadable:
+        sys.exit(f"STOP: {QFILE} could not be read. Nothing changed.")
+    finally:
+        _QUEUE_LOCK.release()
+    if page and out.get("saved"):
+        page_after(out["q"])                     # outside the lock
+    return out["q"]
+
+
+def page_after(q):
+    """Rewrite queue.html after a change, outside the list's lock. One writer at a time in this program; written
+    from the list as it is on the drive at that moment when it reads (another change may have landed since), so
+    the last one to write always writes the newest it can see."""
+    with _PAGE_LOCK:
+        state_, cur = record_file.look(QFILE, wait=0.0)
+        if state_ == "ok":
+            cur.setdefault("shoots", [])
+            cur.setdefault("picks", {})
+            cur.setdefault("manual_order", False)
+            q = cur
+        return write_page(q)
 
 
 def today():
@@ -474,22 +561,78 @@ def count_words(s):
     return clips.words(n, c) if (n or c) else ""
 
 
-def build_entry(q, root, studio, s, names, groups, status, due=None):
+def _pics(s, groups):
+    """The (up to three) small previews a shoot's row shows, as build_entry has always chosen them."""
+    gs = [groups[g] for g in s.get("groups", []) if g in groups]
+    pics = [p for g in gs for p in g.get("previews", [])]
+    if len(pics) > 3:
+        pics = [pics[len(pics) // 2], pics[0], pics[-1]]
+    return pics
+
+
+class Staged:
+    """A shoot's small pictures, copied BEFORE the list's lock is taken into a scratch folder of this run's own
+    inside queue-thumbs (copying from a drive can take a while, and a press on the page must not wait on it).
+    Under the lock build_entry only gives them their names (a rename each, on the same drive). clear() takes
+    away what was not used: only this run's own scratch copies and its own scratch folders, never a row's
+    pictures."""
+
+    def __init__(self):
+        self.root = THUMBS / f".new-{os.getpid()}-{threading.get_ident()}-{int(time.time() * 1000)}"
+        self.shoots = {}            # a shoot's id in its backup -> [(i, the scratch copy)]
+
+    def add(self, studio, s, groups):
+        got = []
+        for i, p in enumerate(_pics(s, groups)):
+            src = studio / "groups" / p
+            if src.exists():
+                d = self.root / f"{len(self.shoots)}"
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / f"{i}{src.suffix.lower()}"
+                shutil.copyfile(src, tmp)  # a copy of a small preview, never the photo
+                got.append((i, tmp))
+        self.shoots[s["id"]] = got
+
+    def clear(self):
+        for got in self.shoots.values():
+            for _, tmp in got:
+                try:
+                    tmp.unlink()           # a scratch copy made a moment ago by this run, never a row's picture
+                except OSError:
+                    pass
+        if self.root.is_dir():
+            for d in list(self.root.iterdir()):
+                try:
+                    d.rmdir()              # only when empty
+                except OSError:
+                    pass
+            try:
+                self.root.rmdir()
+            except OSError:
+                pass
+
+
+def build_entry(q, root, studio, s, names, groups, status, due=None, staged=None):
     name = names.get(s["id"]) or s.get("name") or s.get("suggested") or s["id"]
     gs = [groups[g] for g in s.get("groups", []) if g in groups]
     shot = gs[0]["start"][:10] if gs else None
     sid = new_id(q, name, shot)
-    pics = [p for g in gs for p in g.get("previews", [])]
-    if len(pics) > 3:
-        pics = [pics[len(pics) // 2], pics[0], pics[-1]]
     thumbs = []
     (THUMBS / sid).mkdir(parents=True, exist_ok=True)
-    for i, p in enumerate(pics):
-        src = studio / "groups" / p
-        if src.exists():
-            dst = THUMBS / sid / f"{i}{src.suffix.lower()}"
-            shutil.copyfile(src, dst)  # a copy of a small preview, never the photo
+    ready = staged.shoots.get(s["id"]) if staged is not None else None
+    if ready is not None:
+        # copied before the lock was taken (Staged): here each only gets its name, the one the copy below gives
+        for i, tmp in ready:
+            dst = THUMBS / sid / f"{i}{tmp.suffix}"
+            this_computer.replace(tmp, dst)
             thumbs.append(dst.relative_to(HOME).as_posix())
+    else:
+        for i, p in enumerate(_pics(s, groups)):
+            src = studio / "groups" / p
+            if src.exists():
+                dst = THUMBS / sid / f"{i}{src.suffix.lower()}"
+                shutil.copyfile(src, dst)  # a copy of a small preview, never the photo
+                thumbs.append(dst.relative_to(HOME).as_posix())
     n_photos, n_clips = counted(s, groups)
     return {"id": sid, "name": name, "shot": shot, "due": due, "count": n_photos, "clips": n_clips,
             "folder": str(root / s["folder"]) if s.get("folder") else None,
@@ -497,8 +640,10 @@ def build_entry(q, root, studio, s, names, groups, status, due=None):
             "added": datetime.now().isoformat(timespec="seconds")}
 
 
-def add_from_night(q, night, shoot_id, when, name=None):
-    root, studio, shoots, names, groups = night_shoots(night)
+def add_from_night(q, night, shoot_id, when, name=None, read=None, staged=None):
+    """read: what night_shoots(night) answered, when the caller read it already (before taking the lock);
+    staged: the shoot's small pictures copied already (Staged). Without them, everything is done here, as ever."""
+    root, studio, shoots, names, groups = read or night_shoots(night)
     s = next((x for x in shoots if x["id"] == shoot_id), None)
     if not s:
         sys.exit(f"STOP: no shoot {shoot_id} in that backup. Its shoots: " + ", ".join(x["id"] for x in shoots))
@@ -517,14 +662,58 @@ def add_from_night(q, night, shoot_id, when, name=None):
             q["shoots"].remove(x)
             place(q, x)
         return x, False
-    entry = build_entry(q, root, studio, s, names, groups, "waiting", due)
+    entry = build_entry(q, root, studio, s, names, groups, "waiting", due, staged=staged)
     place(q, entry)
     return entry, True
 
 
-def register_night(q, night):
+def add_night_shoot(night, shoot_id, when, name=None, wait=None):
+    """Put one backed-up shoot in the queue with a due date (the report's Add to my editing queue, and `add`):
+    (entry, new, q). The backup's records are read and the shoot's small pictures copied BEFORE the list's lock
+    is taken; the list is read, changed and saved under it (update); the page is rewritten after it."""
+    read = night_shoots(night)
+    root, studio, shoots, names, groups = read
+    s = next((x for x in shoots if x["id"] == shoot_id), None)
+    staged = Staged()
+    out = {}
+    try:
+        if s is not None and not existing(load(), studio, shoot_id):     # a look, no lock: only a new row needs pictures
+            staged.add(studio, s, groups)
+
+        def change(q):
+            out["entry"], out["new"] = add_from_night(q, night, shoot_id, when, name, read=read, staged=staged)
+        q = update(change, wait=wait, page=False)
+    finally:
+        staged.clear()
+    page_after(q)
+    return out["entry"], out["new"], q
+
+
+def register(night, wait=None):
+    """Every shoot of a backup goes in Uploaded shoots (the backup's last step, and `scan`): (how many were
+    added, q). As add_night_shoot: the reading and the copying of small pictures happen before the lock, which
+    is held only for read, change, save. The page is NOT rewritten here (the caller does it once, page_after)."""
+    read = night_shoots(night)
+    root, studio, shoots, names, groups = read
+    staged = Staged()
+    out = {}
+    try:
+        q0 = load()                                                      # a look, no lock
+        for s in shoots:
+            if not existing(q0, studio, s["id"]):
+                staged.add(studio, s, groups)
+
+        def change(q):
+            out["added"] = register_night(q, night, read=read, staged=staged)
+        q = update(change, wait=REGISTER_WAIT if wait is None else wait, page=False)
+    finally:
+        staged.clear()
+    return out["added"], q
+
+
+def register_night(q, night, read=None, staged=None):
     """Every shoot of a night goes in the archive (shoots already known are left as they are)."""
-    root, studio, shoots, names, groups = night_shoots(night)
+    root, studio, shoots, names, groups = read or night_shoots(night)
     added = 0
     for s in shoots:
         x = existing(q, studio, s["id"])
@@ -533,7 +722,7 @@ def register_night(q, night):
             n_photos, n_clips = counted(s, groups)
             x["count"], x["clips"] = (n_photos if n_photos is not None else x.get("count")), n_clips
             continue
-        q["shoots"].append(build_entry(q, root, studio, s, names, groups, "archived"))
+        q["shoots"].append(build_entry(q, root, studio, s, names, groups, "archived", staged=staged))
         added += 1
     return added
 
@@ -2221,11 +2410,12 @@ class Handler(SimpleHTTPRequestHandler):
                 except first_time.CantRead:   # ours (v42 pc): first-time.json busy just now: a quiet answer, not the queue's "couldn't be saved"
                     return self.answer({"ok": False, "busy": True}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return self.answer({"ok": True})
-            with _QUEUE_LOCK:               # two presses at once: the second reads the queue the first saved
-                q = load()
-                alike = None
-                act = body.get("action")
-                changed = True
+            act = body.get("action")
+            box = {"alike": None, "changed": True, "elsewhere": False}
+
+            def change(q):
+                # read, change, save as one step under the list's lock (update): two presses at once, or a press
+                # and a chat command or the end of a backup, each find the other's change
                 if act in ("done", "undo", "due", "requeue", "unqueue", "undue", "store", "unstore"):
                     sid = body.get("id")
                     s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
@@ -2240,10 +2430,11 @@ class Handler(SimpleHTTPRequestHandler):
                         else:
                             # a second press (a double click, a page a step behind the chat) finds the shoot
                             # already there: nothing is changed or saved, and the answer is the lists as they are
-                            changed = press(q, act, s, due_date(body["due"])[0] if act == "requeue" and body.get("due") else
-                                            (s.get("due") if act == "undo" else None))
+                            box["changed"] = press(q, act, s, due_date(body["due"])[0] if act == "requeue" and body.get("due") else
+                                                   (s.get("due") if act == "undo" else None))
                     except Elsewhere:
-                        return self.answer(state(q), HTTPStatus.CONFLICT)
+                        box["elsewhere"] = True
+                        return record_file.SAME
                 elif act == "rename":
                     # Rename (Nicole, v36 section 7): only the name the queue shows. The shoot's own name, from its
                     # backup, and its folder on the drive are never changed; a page can only name a shoot by id
@@ -2251,8 +2442,8 @@ class Handler(SimpleHTTPRequestHandler):
                     s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
                     if s is None:
                         raise ValueError("no such shoot")
-                    changed = rename_shown(s, body.get("name"))
-                    alike = same_name_as(q, s, shown_name(s)) if changed and s.get("shown") else None
+                    box["changed"] = rename_shown(s, body.get("name"))
+                    box["alike"] = same_name_as(q, s, shown_name(s)) if box["changed"] and s.get("shown") else None
                 elif act == "order":
                     reorder(q, [str(i) for i in body.get("ids", [])])
                 elif act == "add":
@@ -2263,14 +2454,19 @@ class Handler(SimpleHTTPRequestHandler):
                     add_manual(q, name, body.get("due") or None)
                 else:
                     raise ValueError("no such action")
-                if changed:
-                    save(q)
-                    write_page(q)
-                out = state(q)
-                if act == "rename":
-                    out["changed"] = bool(changed)              # so the page says Renamed only when something changed
-                    if alike is not None:                        # two shoots now read alike: the page says so
-                        out["alike"] = shown_name(alike)
+                return None if box["changed"] else record_file.SAME
+
+            q = update(change, page=False)
+            if box["elsewhere"]:
+                return self.answer(state(q), HTTPStatus.CONFLICT)
+            changed, alike = box["changed"], box["alike"]
+            if changed:
+                page_after(q)               # outside the lock
+            out = state(q)
+            if act == "rename":
+                out["changed"] = bool(changed)              # so the page says Renamed only when something changed
+                if alike is not None:                        # two shoots now read alike: the page says so
+                    out["alike"] = shown_name(alike)
         except (StopIteration, ValueError, SystemExit, TypeError, AttributeError) as e:   # AttributeError: a body that isn't {...}
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
@@ -2354,49 +2550,70 @@ def main():
     if a.cmd == "serve":
         write_page(load())
         return serve(a.port)
+    try:
+        return run_command(a)
+    except Busy as e:
+        # the list's lock was kept by something else for longer than this command waits: nothing was changed,
+        # nothing was saved unlocked. Its own exit code, so the backup can do its last step later instead.
+        say("STOP: " + e.words)
+        sys.exit(BUSY_EXIT)
+
+
+def run_command(a):
+    """Every command but serve. A command that changes the list does it inside update(): read, change, save as
+    one step under the list's lock; what it says and the page it rewrites come after, outside the lock."""
     q = load()
+    got = {}
     if a.cmd == "add":
-        entry, new = add_from_night(q, a.night, a.shoot, a.due, a.name)
-        save(q)
-        write_page(q)
+        entry, new, q = add_night_shoot(a.night, a.shoot, a.due, a.name)
         say(f"{'Added' if new else 'Updated'}: {entry['name']}, {due_words(entry['due'])}.")
     elif a.cmd == "add-manual":
-        entry = add_manual(q, a.name, a.due, a.shot, a.folder)
-        save(q)
-        write_page(q)
+        def change(q):
+            got["entry"] = add_manual(q, a.name, a.due, a.shot, a.folder)
+        q = update(change, page=False)
+        page_after(q)
+        entry = got["entry"]
         say(f"Added: {entry['name']}, {due_words(entry['due'])}.")
     elif a.cmd == "add-list":
         names = Path(a.file).read_text(encoding="utf-8").splitlines() if a.file else [n for n in (a.names or "").split(",")]
-        added = add_list(q, names)
-        if not added:
-            sys.exit("STOP: I didn't find any names in that list.")
-        save(q)
-        write_page(q)
+
+        def change(q):
+            got["added"] = add_list(q, names)
+            if not got["added"]:
+                sys.exit("STOP: I didn't find any names in that list.")
+            got["twins"] = [e.pop("dup_of", 0) for e in got["added"]]    # reported below, never kept in the list
+        q = update(change, page=False)
+        page_after(q)
+        added = got["added"]
         say(f"Added {len(added)} shoot{'s' if len(added) != 1 else ''} to the editing queue, in this order:")
-        for e in added:
-            twin = f"  (there was already a {e['name']}; this is a second one)" if e.pop("dup_of", 0) else ""
+        for e, dup in zip(added, got["twins"]):
+            twin = f"  (there was already a {e['name']}; this is a second one)" if dup else ""
             say(f"  {e['name']}" + (f", {due_words(e['due'])}" if e.get("due") else "") + twin)
-        save(q)
         dated = [e for e in added if e.get("due")]
         if len(dated) < len(added):
             say("No due dates yet on the rest; they sit in this order below anything with a date. Set one on the page (Set a due date on the shoot) or just say it: \"Cassandra's due Friday.\"")
     elif a.cmd == "list":
         show(q, a.all)
     elif a.cmd in ("done", "undo"):
-        s = find(q, a.which)
-        if a.cmd == "done":
-            if not is_waiting(s):            # only a shoot in the queue is ticked off (as before v26)
-                say(f"{shown_name(s)} was already delivered." if s.get("status") == "finished"
-                    else f"{shown_name(s)} isn't in the editing queue, so there is nothing to mark.")
-                return
-            mark_delivered(s, "claude")
-        else:
-            if is_waiting(s):
-                say(f"{shown_name(s)} is already in the queue.")
-                return
-            back_in_queue(q, s, s.get("due"))
-        save(q)
-        write_page(q)
+        def change(q):
+            s = got["s"] = find(q, a.which)
+            if a.cmd == "done":
+                if not is_waiting(s):            # only a shoot in the queue is ticked off (as before v26)
+                    got["said"] = (f"{shown_name(s)} was already delivered." if s.get("status") == "finished"
+                                   else f"{shown_name(s)} isn't in the editing queue, so there is nothing to mark.")
+                    return record_file.SAME
+                mark_delivered(s, "claude")
+            else:
+                if is_waiting(s):
+                    got["said"] = f"{shown_name(s)} is already in the queue."
+                    return record_file.SAME
+                back_in_queue(q, s, s.get("due"))
+        q = update(change, page=False)
+        if got.get("said"):
+            say(got["said"])
+            return
+        page_after(q)
+        s = got["s"]
         say(f"{'Delivered' if a.cmd == 'done' else 'Back in the queue'}: {shown_name(s)}.")
         if a.cmd == "done" and s.get("studio"):
             say(f"backup: {Path(s['studio'])}  shoot: {s['shoot']}")  # for the next step (finding the exports)
@@ -2424,46 +2641,52 @@ def main():
     elif a.cmd in ("unqueue", "undue", "store", "unstore"):
         # the shoot is looked for where the command would find it first (two shoots may share a word), then
         # over everything, so a repeat or a shoot that is somewhere else is named with where it is
-        pool = {"unqueue": waiting(q), "undue": waiting(q), "store": delivered(q), "unstore": stored(q)}[a.cmd]
-        t = a.which.strip().lower()
-        hits = [x for x in pool if x["id"] == a.which or t in x["name"].lower() or t in shown_name(x).lower()]
-        exact = [x for x in hits if x["id"] == a.which or t in (x["name"].lower(), shown_name(x).lower())]
-        hits = exact[:1] or hits
-        if len(hits) > 1:
-            sys.exit("STOP: more than one shoot matches '" + a.which + "': " + "; ".join(x["name"] for x in hits) + ". Say which.")
-        s = hits[0] if hits else find(q, a.which)
-        try:
-            changed = press(q, a.cmd, s)
-        except Elsewhere:
-            sys.exit(f"STOP: {shown_name(s)} is {where_words(s)}, so there is nothing to " +
-                     {"unqueue": "take out of the queue.", "store": "archive: only a delivered shoot can be archived.",
-                      "undue": "take a due date off: only a shoot in the queue has one.",
-                      "unstore": "bring back: it isn't archived."}[a.cmd])
-        if not changed:                 # asked twice: nothing changed, and that is fine
+        def change(q):
+            pool = {"unqueue": waiting(q), "undue": waiting(q), "store": delivered(q), "unstore": stored(q)}[a.cmd]
+            t = a.which.strip().lower()
+            hits = [x for x in pool if x["id"] == a.which or t in x["name"].lower() or t in shown_name(x).lower()]
+            exact = [x for x in hits if x["id"] == a.which or t in (x["name"].lower(), shown_name(x).lower())]
+            hits = exact[:1] or hits
+            if len(hits) > 1:
+                sys.exit("STOP: more than one shoot matches '" + a.which + "': " + "; ".join(x["name"] for x in hits) + ". Say which.")
+            s = got["s"] = hits[0] if hits else find(q, a.which)
+            try:
+                got["changed"] = press(q, a.cmd, s)
+            except Elsewhere:
+                sys.exit(f"STOP: {shown_name(s)} is {where_words(s)}, so there is nothing to " +
+                         {"unqueue": "take out of the queue.", "store": "archive: only a delivered shoot can be archived.",
+                          "undue": "take a due date off: only a shoot in the queue has one.",
+                          "unstore": "bring back: it isn't archived."}[a.cmd])
+            return None if got["changed"] else record_file.SAME
+        q = update(change, page=False)
+        s = got["s"]
+        if not got["changed"]:          # asked twice: nothing changed, and that is fine
             say({"unqueue": f"{shown_name(s)} is already out of your queue.", "store": f"{shown_name(s)} is already archived.",
                  "undue": f"{shown_name(s)} has no due date.",
                  "unstore": f"{shown_name(s)} is already in Delivered."}[a.cmd])
             return
         was = s.get("due_before")
-        save(q)
-        write_page(q)
+        page_after(q)
         say({"unqueue": f"{shown_name(s)} is out of your queue. It's back in Uploaded shoots.",
              "undue": f"{shown_name(s)}: no due date now" + (f" (it was {nice_day(was)})." if was else "."),
              "store": f"Archived: {shown_name(s)}. Nothing is deleted; it can come back any time.",
              "unstore": f"Back in Delivered: {shown_name(s)}."}[a.cmd])
     elif a.cmd == "rename":
         # the name the queue shows, in any list (Nicole, v36 section 7). Never the folder, never the backup's records.
-        s = find(q, a.which)
-        before = shown_name(s)
-        try:
-            changed = rename_shown(s, a.to)
-        except ValueError as e:
-            sys.exit(f"STOP: {e}.")
-        if not changed:
+        def change(q):
+            s = got["s"] = find(q, a.which)
+            got["before"] = shown_name(s)
+            try:
+                got["changed"] = rename_shown(s, a.to)
+            except ValueError as e:
+                sys.exit(f"STOP: {e}.")
+            return None if got["changed"] else record_file.SAME
+        q = update(change, page=False)
+        s, before = got["s"], got["before"]
+        if not got["changed"]:
             say(f"{before} is already called that in your queue.")
             return
-        save(q)
-        write_page(q)
+        page_after(q)
         if s.get("shown"):
             say(f"Renamed: {before} is {shown_name(s)} in your queue now. Your folder keeps its name.")
         else:
@@ -2473,20 +2696,24 @@ def main():
             say(f"Another shoot is called that too ({alike_words(other)}), so the two read alike in your queue. "
                 f"To tell them apart, say the shoot's own name, or its id: {s['id']}.")
     elif a.cmd == "due":
-        s = find(q, a.which, include_finished=False)
-        s["due"], how = due_date(a.when)
-        s.pop("reminded", None)
-        save(q)
-        write_page(q)
+        def change(q):
+            s = got["s"] = find(q, a.which, include_finished=False)
+            s["due"], how = due_date(a.when)
+            s.pop("reminded", None)
+        q = update(change, page=False)
+        page_after(q)
+        s = got["s"]
         say(f"{shown_name(s)}: now {due_words(s['due'])}.")
     elif a.cmd == "move":
-        s = find(q, a.which, include_finished=False)
-        ids = [x["id"] for x in waiting(q) if x["id"] != s["id"]]
-        want = max(0, min(len(ids), a.to - 1))
-        ids.insert(want, s["id"])
-        reorder(q, ids)
-        save(q)
-        write_page(q)
+        def change(q):
+            s = got["s"] = find(q, a.which, include_finished=False)
+            ids = [x["id"] for x in waiting(q) if x["id"] != s["id"]]
+            got["want"] = max(0, min(len(ids), a.to - 1))
+            ids.insert(got["want"], s["id"])
+            reorder(q, ids)
+        q = update(change, page=False)
+        page_after(q)
+        s, want = got["s"], got["want"]
         w = waiting(q)
         at = [x["id"] for x in w].index(s["id"])
         if at != want:  # soonest due is always on top, so a move across due dates needs a new date
@@ -2499,36 +2726,42 @@ def main():
     elif a.cmd == "reminders":
         hits = heads_up(q)
         if a.mark:
-            stamp = today().isoformat()
-            hits = [(n, s) for n, s in hits if s.get("reminded") != stamp]
-            for _, s in hits:
-                s["reminded"] = stamp
-            if hits:
-                save(q)
+            def change(q):
+                stamp = today().isoformat()
+                got["hits"] = [(n, s) for n, s in heads_up(q) if s.get("reminded") != stamp]
+                for _, s in got["hits"]:
+                    s["reminded"] = stamp
+                return None if got["hits"] else record_file.SAME
+            update(change, page=False)
+            hits = got["hits"]
         for n, s in hits:
             say(f"{shown_name(s)} is {due_words(s['due'])}.")
     elif a.cmd == "page":
         say(str(write_page(q)))
     elif a.cmd == "setup":
-        q["enabled"] = bool(a.on)
-        save(q)
+        def change(q):
+            q["enabled"] = bool(a.on)
+        update(change, page=False)
         say("The editing queue is on." if a.on else "No editing queue. Ask any time to turn it on.")
     elif a.cmd == "status":
         say("on" if q.get("enabled") else ("off" if "enabled" in q else "never asked"))
     elif a.cmd == "register":
-        n = register_night(q, a.night)
-        save(q)
-        write_page(q)
+        # the backup's last step: it waits its turn for up to a minute. Small pictures are copied before the lock
+        # is taken, so a press on the queue page meanwhile is answered at once.
+        n, q = register(a.night)
+        page_after(q)
         say(f"{n} shoot{'s' if n != 1 else ''} added, in Uploaded shoots." if n else "Those shoots were already there.")
     elif a.cmd == "scan":
         total = 0
         for night in nights_known():
             try:
-                total += register_night(q, night)
+                total += register(night, wait=PRESS_WAIT)[0]     # each backup its own read, change, save
+            except Busy:
+                raise     # the list is busy: stop here and say so (what was added stays; run it again)
             except (SystemExit, OSError, ValueError, KeyError):
                 continue  # a night that never finished, or a drive that is not plugged in
-        save(q)
-        write_page(q)
+        q = update(lambda q: None, page=False)      # the list as it is now (and, the first time ever, an empty list saved)
+        page_after(q)
         say(f"Found {total} shoot{'s' if total != 1 else ''} not on the queue page yet; added. {len(archive(q))} in all, {len(waiting(q))} in the queue.")
     elif a.cmd == "open":
         ok, words = open_folder(find(q, a.which))
@@ -2538,13 +2771,19 @@ def main():
     elif a.cmd == "offers":
         # delivered on the page and not yet offered; not one they have since archived (put away: it waits, unmarked,
         # and is offered once if it is brought back)
-        hits = [s for s in delivered(q) if s.get("finished_by") == "page" and not s.get("offered")]
+        def pick(q):
+            return [s for s in delivered(q) if s.get("finished_by") == "page" and not s.get("offered")]
+        hits = pick(q)
+        if a.mark:
+            def change(q):
+                got["hits"] = pick(q)
+                for s in got["hits"]:
+                    s["offered"] = datetime.now().isoformat(timespec="seconds")
+                return None if got["hits"] else record_file.SAME
+            update(change, page=False)
+            hits = got["hits"]
         for s in hits:
             say(f"{shown_name(s)}" + (f"  (backup: {s['studio']}  shoot: {s['shoot']})" if s.get("studio") else ""))
-            if a.mark:
-                s["offered"] = datetime.now().isoformat(timespec="seconds")
-        if a.mark and hits:
-            save(q)
 
 
 if __name__ == "__main__":

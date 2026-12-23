@@ -50,6 +50,7 @@ from urllib.parse import quote
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import posts  # noqa: E402
+import record_file  # noqa: E402  (a record saved whole, its version before kept; "can't read it" is never "nothing there")
 import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 
@@ -89,6 +90,8 @@ WORDS = {
     "busy": "A shoot is being copied in right now. One moment.",
     "room": "There isn't room for these photos on the drive your Assistant folder is on: they need about {need}, and {free} is free. Nothing was copied.",
     "stopped": "The copy stopped before it finished. Nothing is lost; pick the same folder again to finish.",
+    # the drive-safety fixes (Dec 23), said only when the list of shoots made this way is there and can't be read
+    "log_unread": "The Assistant's list of the shoots it has made can't be read right now, so nothing was copied. Try again in a moment, or tell the Assistant.",
 }
 
 
@@ -383,13 +386,24 @@ def log_path(h):
 
 
 def read_log(h):
-    d = _json(log_path(h))
+    """The log of shoots made from a picked folder. No log yet: an empty one, as ever. There and unreadable: the
+    version before (new-shoots.prev.json, kept at every save) when that reads; with none, a stop in plain words
+    (before Dec 23 it was read as "no shoot made yet", the same folder made a second shoot, and a new log was
+    saved over the old one)."""
+    try:
+        d, how = record_file.read(log_path(h), missing=None)
+    except record_file.Unreadable:
+        raise Trouble(WORDS["log_unread"]) from None
+    d = d if isinstance(d, dict) else {}
     runs = d.get("runs") if isinstance(d.get("runs"), list) else []
     return {"runs": [r for r in runs if isinstance(r, dict) and isinstance(r.get("kit"), str) and isinstance(r.get("moves"), list)]}
 
 
 def write_log(h, log):
-    _write_whole(log_path(h), log)
+    p = log_path(h)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    # whole or not at all, the same bytes as ever, and the log as it was is kept beside it (new-shoots.prev.json)
+    record_file.write_whole(p, log, prev=True, indent=1, ensure_ascii=False)
     try:
         posts.hide(h / ".studio")
     except Exception:  # noqa: BLE001

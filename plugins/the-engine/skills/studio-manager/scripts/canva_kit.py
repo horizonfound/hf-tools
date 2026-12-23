@@ -375,23 +375,28 @@ def fetch(kit, into, urls, names, start=1):
         say(f"STOP: {', '.join(blocked)} didn't go in: a file by that name turned up in {into} while I was working, and I "
             f"never write over a file. Run the same command again (the links last a day).")
     stopped = stop is not None or bool(blocked)
-    rec = kit_mod.load_rec(kit)
-    c = rec.setdefault("canva", {})
+    there = None
     if stopped:   # it says what is really there: the Canva files it knew of that are still in place, and the new ones
         try:
             there = {p.name for p in folder.iterdir()}
         except OSError:
             there = set(got)
-        got_all = sorted(n for n in set(c.get("files", {}).get(into, [])) | set(got) if n in there)
-    elif into == "Stories" or start != 1:   # one at a time: keep the others listed
-        had = [n for n in c.get("files", {}).get(into, []) if n not in got]
-        got_all = sorted(set(had + got))
-    else:
-        got_all = got
-    c.setdefault("files", {})[into] = got_all
-    if got or not stopped:
-        c.setdefault("fetched", {})[into] = datetime.now().isoformat(timespec="seconds")
-    kit_mod.save_rec_keeping_name(kit, rec)
+
+    def noted(rec):
+        # read, changed and saved as one step under the kit's lock, and only the Canva fields (Dec 23: before,
+        # the whole record was saved from a copy read without the lock)
+        c = rec.setdefault("canva", {})
+        if stopped:
+            got_all = sorted(n for n in set(c.get("files", {}).get(into, [])) | set(got) if n in there)
+        elif into == "Stories" or start != 1:   # one at a time: keep the others listed
+            had = [n for n in c.get("files", {}).get(into, []) if n not in got]
+            got_all = sorted(set(had + got))
+        else:
+            got_all = got
+        c.setdefault("files", {})[into] = got_all
+        if got or not stopped:
+            c.setdefault("fetched", {})[into] = datetime.now().isoformat(timespec="seconds")
+    kit_mod.update_rec(kit, noted)
     kit_mod.write_page(kit)
     refresh_posting(kit)
     if got or not stopped:
@@ -444,18 +449,20 @@ def design_for(kit, piece, n=None):
 
 
 def note(kit, piece, design_id, edit_url, template, n=None):
-    rec = kit_mod.load_rec(kit)
-    c = rec.setdefault("canva", {})
-    entry = {"design_id": design_id, "edit_url": edit_url, "template": template, "made": datetime.now().isoformat(timespec="seconds")}
-    if piece == "story":
-        c.setdefault("stories", {})[str(n or 1)] = entry
-    else:
-        if piece == "carousel":
-            # which photos, in which order, these Canva slides were filled from: how the Assistant knows
-            # later whether they still match the carousel (kit.canva_behind)
-            entry["picks"] = list((rec.get("picks") or {}).get("carousel") or [])
-        c[piece] = entry
-    kit_mod.save_rec_keeping_name(kit, rec)
+    def noted(rec):
+        # read, changed and saved as one step under the kit's lock, and only the Canva fields (Dec 23: before,
+        # the whole record was saved from a copy read without the lock)
+        c = rec.setdefault("canva", {})
+        entry = {"design_id": design_id, "edit_url": edit_url, "template": template, "made": datetime.now().isoformat(timespec="seconds")}
+        if piece == "story":
+            c.setdefault("stories", {})[str(n or 1)] = entry
+        else:
+            if piece == "carousel":
+                # which photos, in which order, these Canva slides were filled from: how the Assistant knows
+                # later whether they still match the carousel (kit.canva_behind)
+                entry["picks"] = list((rec.get("picks") or {}).get("carousel") or [])
+            c[piece] = entry
+    kit_mod.update_rec(kit, noted)
     kit_mod.write_page(kit)
     say(f"Noted: the {piece} is Canva design {design_id}. The kit page has an Open in Canva button for it.")
 

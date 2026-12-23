@@ -56,6 +56,7 @@ import brand  # noqa: E402
 import studio_file  # noqa: E402
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
+import record_file  # noqa: E402  (a record saved whole, its version before kept; "can't read it" is never "nothing there")
 this_computer.utf8_output()
 
 DROP_NAME = "Drop a shoot here"
@@ -73,6 +74,35 @@ RAW = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".pef", "
 VIDEO = {".mp4", ".mov", ".m4v", ".avi"}
 SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 LIBRARY_SUFFIX = {".lrcat", ".lrdata", ".lrcat-data", ".photoslibrary", ".cocatalog", ".cocatalogdb"}
+
+
+# Ours, every one a draft for Dustin and Nicole (the drive-safety fixes, Dec 23): said only when something is wrong.
+OUR_WORDS = {
+    "log_unread": ("STOP: the Assistant's list of what it has copied out of the drop box can't be read right now, so "
+                   "nothing was copied and nothing was changed. Try again in a moment. (The list is {file}.)"),
+    "log_prev": ("(The list of what was copied out of the drop box could not be read, so the copy of it kept from "
+                 "just before was used.)"),
+    # a sort that was cut off, finished later with the photos no longer in the drop box: its copies have nothing to
+    # be checked against. {n} of {of}; {names} is the copies by post kit; never "Every copy was checked".
+    "unchecked": ("{n} of the {of} copies from the sort that was cut off could not be checked. The photos they were "
+                  "copied from are not in the drop box any more, so there is nothing to check them against, and the "
+                  "sort stopped before it had noted them as checked. They may not be whole: {names}. Open each one and "
+                  "look before you rely on it, or put those photos back in the drop box, look again, and sort them "
+                  "under another name."),
+    "unchecked_also": "Also: {problem}",
+    "sources_gone": " The photos it was copied from are not all in the drop box any more.",
+    # "clear it out whenever you like" is said only when everything in the drop box has a checked copy. When
+    # something there has none, the line ends with what that is instead, and never says clear it.
+    "only_here": " Still only in the drop box: {things}. Keep {those}.",
+    "still_here_keep": (" What you dropped is still in the drop box, exactly as you dropped it: put it back where it "
+                        "came from if you moved it in by accident."),
+    "look_sorted_all": "Every photo in the drop box that can be sorted has already been copied into {content}{kits}. Nothing new to sort.",
+    "photo_never": ("photo that hasn't been copied", "photos that haven't been copied"),
+    "photo_changed": ("photo whose copy is gone or has changed since it was made", "photos whose copies are gone or have changed since they were made"),
+    "library": {".photoslibrary": ("Photos library", "Photos libraries"), ".lrcat": ("Lightroom catalog", "Lightroom catalogs"),
+                ".lrdata": ("Lightroom catalog", "Lightroom catalogs"), ".lrcat-data": ("Lightroom catalog", "Lightroom catalogs"),
+                ".cocatalog": ("Capture One catalog", "Capture One catalogs"), ".cocatalogdb": ("Capture One catalog", "Capture One catalogs")},
+}
 
 
 def say(msg):
@@ -351,6 +381,12 @@ def look(h, gap_minutes=120, previews_per=4):
     files = fresh
     if not files:
         kits_named = sorted({already[r][2].split("/")[1] for r in done_before if "/" in already[r][2]})
+        things, how_many = only_in_drop(h)
+        if things:
+            # a library the look never opens, or a photo whose copy is no longer what was copied: never "clear it"
+            say(OUR_WORDS["look_sorted_all"].format(content=CONTENT_NAME, kits=f" ({', '.join(kits_named)})" if kits_named else "")
+                + only_here_words(things, how_many))
+            return None
         say(f"Everything in the drop box has already been copied into {CONTENT_NAME}" + (f" ({', '.join(kits_named)})" if kits_named else "") +
             ". Nothing new to sort. You can clear the drop box whenever you like.")
         return None
@@ -657,10 +693,24 @@ def copy_checked(src, dst, aside=None):
                 h.update(chunk)
         return h.hexdigest()
     want = sha(src)
+    part = dst.with_name(dst.name + ".studio-partial")
     if dst.exists():
+        # A copy that was cut off between getting its real name and losing its partial one (rename_new) is one
+        # file under both names. The partial name goes; the file stays, under its real name. Only ever when the
+        # two names are that one file (this_computer.drop_old_name checks, and unlinks nothing else).
+        try:
+            this_computer.drop_old_name(part, dst)
+        except OSError:
+            pass                                 # it can wait for the next run; the copy itself is as it was
         return want if sha(dst) == want else None
     dst.parent.mkdir(parents=True, exist_ok=True)
-    part = dst.with_name(dst.name + ".studio-partial")
+    # A leftover of exactly the partial name is taken away BEFORE anything is written, so the new copy is always
+    # a new file. Writing into the leftover (as before Dec 23) wrote into whatever file that name still pointed
+    # at: after a cut-off rename that can be the photo itself, which they may since have moved or renamed, and it
+    # was rewritten under their own name. Only the name is removed here: a file with another name keeps every
+    # byte under that other name; with no other name it is our own half-made copy of an earlier run.
+    if os.path.lexists(part):
+        os.unlink(part)
     h = hashlib.sha256()
     try:
         with open(src, "rb") as f, open(part, "wb") as out:
@@ -698,38 +748,81 @@ def log_path(h):
     return h / ".studio" / "drop-log.json"
 
 
+class CantReadLog(Exception):
+    """The drop log is there and can't be read, and there is no version before to use in its place. Nothing is
+    read as "nothing copied yet" (before Dec 23 it was, and the next sort copied a shoot a second time and saved
+    a new log over the old one), and nothing is saved over it. main() says it in plain words and stops."""
+    def __init__(self, path):
+        self.path = Path(path)
+        super().__init__(OUR_WORDS["log_unread"].format(file=self.path))
+
+
+_SAID_PREV = set()
+
+
 def read_log(h):
+    """The drop log. No log yet: an empty one, as ever. There and unreadable (cut short, not ours to open, held
+    by another program at that moment): the version before (drop-log.prev.json, kept at every save) when that
+    reads, said once in a quiet line; with none, CantReadLog."""
     p = log_path(h)
-    if p.exists():
-        try:
-            log = json.loads(p.read_text(encoding="utf-8"))
-            for run in log.get("runs", []):          # older logs name the content folder as it was called then
-                for m in run.get("moves", []):
-                    if isinstance(m.get("dst"), str):
-                        m["dst"] = current_dst(m["dst"])
-            return log
-        except ValueError:
-            pass
-    return {"runs": []}
+    try:
+        log, how = record_file.read(p, missing=None)
+    except record_file.Unreadable:
+        raise CantReadLog(p) from None
+    if log is None:
+        return {"runs": []}
+    if how == "prev" and str(p) not in _SAID_PREV:
+        _SAID_PREV.add(str(p))
+        say(OUR_WORDS["log_prev"])
+    for run in log.get("runs", []):          # older logs name the content folder as it was called then
+        for m in run.get("moves", []):
+            if isinstance(m.get("dst"), str):
+                m["dst"] = current_dst(m["dst"])
+    return log
 
 
 def write_log(h, log):
-    p = log_path(h)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
-    this_computer.replace(tmp, p)
+    """Saved whole (the same bytes as ever), with the log as it was kept beside it as drop-log.prev.json."""
+    record_file.write_whole(log_path(h), log, prev=True, indent=1, ensure_ascii=False)
+
+
+def file_sha(p):
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def copy_proved_alone(m, dst):
+    """With its original gone from the drop box, is the copy still the one that was checked? Only when the log holds
+    the fingerprint written when it was first copied and read back, and the copy still has it. A copy that merely
+    has its name proves nothing: a sort cut off by a power cut can leave the name with half the photo behind it."""
+    want = m.get("sha256")
+    if not (isinstance(want, str) and want):
+        return False
+    try:
+        return file_sha(dst) == want
+    except OSError:
+        return False
 
 
 def finish_unfinished(h):
-    """A sort cut off mid-way: do the copies that still can be done, then mark the run done. Returns the runs
+    """A sort cut off mid-way: do the copies that still can be done, then close the run. Returns the runs
     it finished (empty when there were none). A copy that still can't be made right now raises CopyHeld,
-    with what did get done saved and the run still "copying" for the next time."""
+    with what did get done saved and the run still "copying" for the next time.
+
+    A copy is marked done only with a fingerprint behind it: its original is read and compared (copy_move), or,
+    with the original gone, the copy still has the fingerprint the log wrote when it was made. A copy with
+    neither stays NOT done and is named in the run's "unchecked" list (before Dec 23 it was marked done on its
+    name alone, and the closing words said every copy was checked); the run then ends as one with problems."""
     log = read_log(h)
     finished = []
     for run in log["runs"]:
         if run.get("status") != "copying":
             continue
-        problems = []
+        problems, unchecked = [], []
         try:
             for m in run["moves"]:
                 if m.get("done"):
@@ -737,7 +830,10 @@ def finish_unfinished(h):
                 src, dst = h / DROP_NAME / m["src"], h / m["dst"]
                 if not src.exists():
                     if dst.exists():
-                        m["done"] = True  # copied just before the cut; the drop box has been tidied since
+                        if copy_proved_alone(m, dst):
+                            m["done"] = True     # copied and checked just before the cut; the drop box has been tidied since
+                        else:
+                            unchecked.append(m["dst"])
                     else:
                         problems.append(f"{m['src']} is gone from the drop box and was never copied")
                     continue
@@ -746,12 +842,121 @@ def finish_unfinished(h):
             write_log(h, log)
             raise
         run["problems"] = problems
-        run["status"] = "problems" if problems else "done"
+        if unchecked:
+            run["unchecked"] = unchecked
+        run["status"] = "problems" if problems or unchecked else "done"
         write_kits(h, run)
         finished.append(run)
     if finished:
         write_log(h, log)
     return finished
+
+
+def only_in_drop(h, run=None):
+    """What is in the drop box and has no checked copy anywhere, as plain counted things ("3 photos that haven't
+    been copied", "1 Photoshop file", "a Photos library"); an empty list when everything there has one. A file
+    has a checked copy when a sort copied it, read the copy back and wrote its fingerprint in the log, the file is
+    still the one that was copied (its size and time), and the copy is still there at that size. A package (a
+    Photos library, a catalog) counts as one thing and is never opened. Hidden files are passed over, as the look
+    passes over them. `run`: a run just made, counted with the log's."""
+    drop = h / DROP_NAME
+    try:
+        runs = [r for r in read_log(h).get("runs", []) if isinstance(r, dict)]
+    except CantReadLog:
+        runs = []                                # then nothing counts as copied, and nothing is called clear
+    if run is not None and not any(r is run for r in runs):
+        runs.append(run)
+    copied = {}
+    for r in runs:
+        for m in r.get("moves") or []:
+            if (isinstance(m, dict) and m.get("done") and isinstance(m.get("sha256"), str) and m["sha256"]
+                    and type(m.get("size")) is int and isinstance(m.get("src"), str) and isinstance(m.get("dst"), str)):
+                copied.setdefault(m["src"], []).append((m["size"], m.get("mtime"), m["dst"]))
+
+    def has_copy(rel):
+        """"yes": a checked copy of this very file is still there at its size. "copy": this very file was copied,
+        and its copy is gone or is another size now. "no": this file (as it is now) was never copied."""
+        try:
+            st = (drop / rel).stat()
+        except OSError:
+            return "no"
+        state = "no"
+        for size, mtime, dst in copied.get(rel, []):
+            if st.st_size != size or int(st.st_mtime) != mtime:
+                continue                         # a file saved again since: this one has no copy
+            try:
+                if (h / dst).is_file() and (h / dst).stat().st_size == size:
+                    return "yes"
+            except OSError:
+                pass
+            state = "copy"
+        return state
+
+    counts, libraries = {}, {}
+    for root, dirs, files in os.walk(drop):
+        keep = []
+        for d in sorted(dirs):
+            if d.startswith("."):
+                continue
+            if Path(d).suffix.lower() in LIBRARY_SUFFIX:         # a package: one thing, never opened
+                words = OUR_WORDS["library"].get(Path(d).suffix.lower()) or ("library", "libraries")
+                libraries[words] = libraries.get(words, 0) + 1
+                continue
+            keep.append(d)
+        dirs[:] = keep
+        for f in sorted(files):
+            if f.startswith(".") or f in SKIP_NAMES or f.endswith(".studio-partial"):
+                continue
+            rel = (Path(root) / f).relative_to(drop).as_posix()
+            state = has_copy(rel)
+            if state == "yes":
+                continue
+            k = kind(rel)
+            if k == "photo":
+                key = ("1b", OUR_WORDS["photo_changed"]) if state == "copy" else ("1a", OUR_WORDS["photo_never"])
+            elif k == "working":
+                label = WORKING[Path(rel).suffix.lower()]
+                key = ("2", (label, label + "s"))
+            elif k == "raw":
+                key = ("3", ("RAW file", "RAW files"))
+            elif k == "video":
+                key = ("4", ("video", "videos"))
+            else:
+                key = ("5", ("other file", "other files"))
+            counts[key] = counts.get(key, 0) + 1
+    things = [f"{n} {one if n == 1 else many}" for (_, (one, many)), n in sorted(counts.items(), key=lambda kv: kv[0][0])]   # sorted() keeps the order they were met in within a kind
+    things += [(("an " if one[:1] in "AEIOU" else "a ") + one) if n == 1 else f"{n} {many}" for (one, many), n in libraries.items()]
+    return things, sum(counts.values()) + sum(libraries.values())
+
+
+def only_here_words(things, how_many):
+    return OUR_WORDS["only_here"].format(things=", ".join(things), those="those" if how_many != 1 else "it") if things else ""
+
+
+def unchecked_words(run):
+    """The copies of a finished cut-off sort that nothing could be checked against, in plain words; "" when none."""
+    unchecked = [u for u in run.get("unchecked") or [] if isinstance(u, str)]
+    if not unchecked:
+        return ""
+    by_kit = {}
+    for u in unchecked:
+        parts = u.split("/")
+        by_kit.setdefault(parts[1] if len(parts) > 2 else "", []).append(parts[-1])
+    shown, bits = 0, []
+    for kit_name, names in by_kit.items():
+        take = names[:max(0, 6 - shown)]
+        shown += len(take)
+        if take:
+            bits.append((f"in \"{kit_name}\", " if kit_name else "") + ", ".join(take))
+    names = "; ".join(bits) + (f" (and {len(unchecked) - shown} more)" if len(unchecked) > shown else "")
+    return OUR_WORDS["unchecked"].format(n=len(unchecked), of=len(run.get("moves") or unchecked), names=names)
+
+
+def say_unchecked(finished, but=None):
+    """Said by whatever finished a cut-off sort, when some of its copies could not be checked."""
+    for run in finished:
+        if run is not but and run.get("unchecked"):
+            say(unchecked_words(run))
 
 
 def stopped_brings(h):
@@ -871,15 +1076,33 @@ def put_look_away(h, run):
     this_computer.replace(h / ".studio" / "drop" / "look.json", h / ".studio" / "drop" / f"look-{run['started'].replace(':', '-')}.json")
 
 
-def sorted_words(run):
-    """The end of a sort in plain words, and its exit: 0 done, 1 a copy that did not match."""
+def sorted_words(run, h=None):
+    """The end of a sort in plain words, and its exit: 0 done, 1 a copy that did not match or could not be checked.
+    "Every copy was checked" is said only when every copy was; "still in the drop box" only when what was copied
+    is (h, the Assistant folder, is how that is looked at; with none the line is as it always was)."""
     problems, shoots = run.get("problems") or [], run["shoots"]
+    if run.get("unchecked"):
+        say("STOP: " + unchecked_words(run))
+        if problems:
+            say(OUR_WORDS["unchecked_also"].format(problem=problems[0] + (f" (and {len(problems) - 1} more)" if len(problems) > 1 else "")))
+        return 1
     if problems:
         say("STOP: " + problems[0] + (f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""))
         return 1
     n = sum(s["photos"] for s in shoots)
-    say(f"Done. Copied {n} photos into {CONTENT_NAME}: " + "; ".join(f"\"{s['folder']}\" ({s['photos']})" for s in shoots)
-        + ". Every copy was checked against the original. What you dropped is still in the drop box, exactly as you dropped it:"
+    done = (f"Done. Copied {n} photos into {CONTENT_NAME}: " + "; ".join(f"\"{s['folder']}\" ({s['photos']})" for s in shoots)
+            + ". Every copy was checked against the original.")
+    still_there = h is None or all((h / DROP_NAME / m["src"]).exists() for m in run.get("moves") or [] if isinstance(m.get("src"), str))
+    things, how_many = only_in_drop(h, run) if h is not None else ([], 0)
+    if not still_there:
+        say(done + OUR_WORDS["sources_gone"] + only_here_words(things, how_many))
+        return 0
+    if things:
+        # something in the drop box was never copied (another shoot's photos, working files, a library): the line
+        # ends by naming it, and never says clear it (before Dec 23 it always said "clear it out whenever you like")
+        say(done + OUR_WORDS["still_here_keep"] + only_here_words(things, how_many))
+        return 0
+    say(done + " What you dropped is still in the drop box, exactly as you dropped it:"
         " put it back where it came from if you moved it in by accident, or clear it out whenever you like.")
     return 0
 
@@ -892,16 +1115,21 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
         return 1
     if finished:
         say("Finished a sort that was cut off earlier.")
-    r = load_look(h)
     drop = h / DROP_NAME
-    shoots, moves = plan(h, r, mode, specs, one_name, undated_to)
+    try:
+        r = load_look(h)
+        shoots, moves = plan(h, r, mode, specs, one_name, undated_to)
+    except SystemExit:
+        say_unchecked(finished)                  # whatever stopped this sort, those copies are never passed over in silence
+        raise
     # The very sort that was just finished (it stopped part way, and they ran it again): it is done now, so
     # say how it went rather than stopping on its own folders as a name clash.
     want = [(m["src"], m["dst"]) for m in moves]
     same = next((run for run in finished if [(m.get("src"), m.get("dst")) for m in run.get("moves", [])] == want), None)
+    say_unchecked(finished, but=same if not dry_run else None)
     if same is not None and not dry_run:
         put_look_away(h, same)
-        return sorted_words(same)
+        return sorted_words(same, h)
     # everything still there, nothing in the way
     gone = [m["src"] for m in moves if not (drop / m["src"]).exists()]
     if gone:
@@ -947,7 +1175,7 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
     write_log(h, log)
     write_kits(h, run)
     put_look_away(h, run)
-    return sorted_words(run)
+    return sorted_words(run, h)
 
 
 # ---------- what's there ----------
@@ -1061,7 +1289,14 @@ def main():
     so.add_argument("--separate", action="store_true"); so.add_argument("--one"); so.add_argument("--only", action="store_true")
     so.add_argument("specs", nargs="*"); so.add_argument("--undated", default="leave"); so.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+    try:
+        return run_command(a)
+    except CantReadLog as e:
+        say(str(e))
+        return 1
 
+
+def run_command(a):
     if a.cmd == "bring":
         h = need_home()
         got = bring(h, a.folder)
@@ -1113,8 +1348,10 @@ def main():
     if a.cmd == "look":
         h = need_home()
         try:
-            if finish_unfinished(h):
+            finished = finish_unfinished(h)
+            if finished:
                 say("Finished a sort that was cut off earlier.")
+            say_unchecked(finished)              # copies nothing could be checked against are never passed over in silence
         except CopyHeld as held:
             say(held.words())
             return 1

@@ -454,10 +454,15 @@ def start_from_folder(folder, name=None):
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long()            # a PC only
     kit.mkdir(parents=True, exist_ok=True)
-    rec = load_rec(kit) or {"name": nm, "date": when[:10], "folder": folder_name, "source": "folder", "made": datetime.now().isoformat(timespec="seconds")}
-    rec["photos_dir"] = str(folder)
-    rec["photos"] = [f.name for f in files]
-    save_rec_keeping_name(kit, rec)
+    first = {"name": nm, "date": when[:10], "folder": folder_name, "source": "folder", "made": datetime.now().isoformat(timespec="seconds")}
+
+    def note(rec):
+        # one step under the kit's lock, and only this writer's own fields (Dec 23; see set_picks)
+        if not rec:
+            rec.update(first)
+        rec["photos_dir"] = str(folder)
+        rec["photos"] = [f.name for f in files]
+    update_rec(kit, note)
     return kit
 
 
@@ -499,10 +504,15 @@ def start_from_night(night, shoot_id, folder=None, only_new=False):
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long(night=True)  # a PC only
     kit.mkdir(parents=True, exist_ok=True)
-    rec = load_rec(kit) or {"name": name, "date": _shoot_day(find_exports, root, studio, shoot_id, s), "folder": folder_name, "source": "backup",
-                            "made": datetime.now().isoformat(timespec="seconds")}
-    rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": [f.name for f in photo_files(folder)]})
-    save_rec_keeping_name(kit, rec)
+    names_now = [f.name for f in photo_files(folder)]          # the folder is listed before the lock is taken
+
+    def note(rec):
+        # one step under the kit's lock, and only this writer's own fields (Dec 23; see set_picks)
+        if not rec:
+            rec.update({"name": name, "date": _shoot_day(find_exports, root, studio, shoot_id, s), "folder": folder_name, "source": "backup",
+                        "made": datetime.now().isoformat(timespec="seconds")})
+        rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": names_now})
+    update_rec(kit, note)
     return kit
 
 
@@ -684,33 +694,40 @@ def note_earlier_reel(rec, new_nums, new_marks):
 
 def set_picks(kit, singles, stories, carousel, reel, cover=None):
     by_n = numbered(kit)
-    rec = load_rec(kit)
-    picks = rec.get("picks", {})
-    for key, val in (("singles", singles), ("stories", stories), ("carousel", carousel), ("reel", reel), ("cover", cover)):
-        if val is None:
-            continue
-        marks = None
-        if key == "reel":
-            ns, marks = parse_reel(val)
-        else:
-            ns = parse_nums(val)
-        if key == "cover":
-            ns = ns[:1]
-        bad = [n for n in ns if n not in by_n]
-        if bad:
-            say(f"STOP: no photo numbered {bad[0]} on the sheet.")
-            sys.exit(1)
-        if key == "carousel" and len(ns) > CAROUSEL_MOST:
-            say(f"STOP: Instagram allows up to {CAROUSEL_MOST} photos in a carousel, and this pick has {len(ns)}. Nothing was changed.")
-            sys.exit(1)
-        if key == "reel":
-            note_earlier_reel(rec, ns, marks)
-        picks[key] = ns         # plain numbers, always; the reel's marks sit beside the picks, never inside
-        if marks is not None:
-            rec["reel_marks"] = marks       # replaced whole whenever --reel is given
-    rec["picks"] = picks
-    save_rec_keeping_name(kit, rec)
-    return picks
+    out = {}
+
+    def note(rec):
+        # Read, changed and saved as one step under the kit's lock (update_rec), and only the pick's own fields
+        # (picks, reel_marks, reel_earlier). Before Dec 23 the record was read here without the lock and saved
+        # whole a moment later, so a pick could put back an older value of anything another writer had just
+        # saved (a set of slides just laid out, say). A STOP below leaves the record exactly as it was.
+        picks = rec.get("picks", {})
+        for key, val in (("singles", singles), ("stories", stories), ("carousel", carousel), ("reel", reel), ("cover", cover)):
+            if val is None:
+                continue
+            marks = None
+            if key == "reel":
+                ns, marks = parse_reel(val)
+            else:
+                ns = parse_nums(val)
+            if key == "cover":
+                ns = ns[:1]
+            bad = [n for n in ns if n not in by_n]
+            if bad:
+                say(f"STOP: no photo numbered {bad[0]} on the sheet.")
+                sys.exit(1)
+            if key == "carousel" and len(ns) > CAROUSEL_MOST:
+                say(f"STOP: Instagram allows up to {CAROUSEL_MOST} photos in a carousel, and this pick has {len(ns)}. Nothing was changed.")
+                sys.exit(1)
+            if key == "reel":
+                note_earlier_reel(rec, ns, marks)
+            picks[key] = ns         # plain numbers, always; the reel's marks sit beside the picks, never inside
+            if marks is not None:
+                rec["reel_marks"] = marks       # replaced whole whenever --reel is given
+        rec["picks"] = picks
+        out["picks"] = picks
+    update_rec(kit, note)
+    return out["picks"]
 
 
 def cmd_picks(kit, a):
@@ -1041,12 +1058,19 @@ def _held(lock_file, wait):
             f.close()
 
 
+REC_LOCK_WAIT = 10.0     # seconds a writer of a kit's record waits its turn
+
+
 def update_rec(kit, change):
     """Read the kit record, change it (change(rec)), and save it, as one step that no other command of the
     Assistant's can get in the middle of. Every writer that works alongside another (the page's slide job,
     kit.py build, Claude's apply) changes the record this way, and only the keys that are its own, so one
-    never puts back an older copy over what another has just written."""
-    with _held(kit / ".kit" / "kit.lock", 10.0):
+    never puts back an older copy over what another has just written.
+    Since Dec 23 the older whole-record writers come this way too (a pick, the reel's note, kit.py start, the
+    Canva notes). A writer that could not have the lock after REC_LOCK_WAIT seconds carries on, as it always
+    has: the record is read here, AFTER the wait and just before the save, and only its own keys are changed,
+    so even then it never saves a copy it read earlier."""
+    with _held(kit / ".kit" / "kit.lock", REC_LOCK_WAIT):
         rec = load_rec(kit)
         change(rec)
         save_rec(kit, rec)
@@ -1866,15 +1890,17 @@ REEL_LINE = ("Reel: the pick is saved; the reel is made on the reel page (parts/
 def note_reel(kit, project_name, picks=None, picks_text=None):
     """The kit's record of its reel. picks_text: the order the reel was made in, as reel.py read it ("19,4,10+"),
     when it isn't Claude's pick (the reel page passes the order on the page)."""
-    rec = load_rec(kit)
     if picks_text:
         picks = parse_reel(picks_text)[0]
-    rec["reel"] = {"project": project_name, "picks": picks or rec.get("picks", {}).get("reel", []), "made": datetime.now().isoformat(timespec="seconds")}
-    if picks_text:
-        rec["reel"]["picks_text"] = picks_text
-    elif not picks:
-        rec["reel"]["picks_text"] = reel_picks_text(rec)      # the same picks with Longer (+) and Quicker (-) in place
-    save_rec_keeping_name(kit, rec)
+
+    def note(rec):
+        # one step under the kit's lock, and only the reel's own field (Dec 23; see set_picks)
+        rec["reel"] = {"project": project_name, "picks": picks or rec.get("picks", {}).get("reel", []), "made": datetime.now().isoformat(timespec="seconds")}
+        if picks_text:
+            rec["reel"]["picks_text"] = picks_text
+        elif not picks:
+            rec["reel"]["picks_text"] = reel_picks_text(rec)      # the same picks with Longer (+) and Quicker (-) in place
+    rec = update_rec(kit, note)
     _write_text_whole(own_file(kit, "Reel.txt"), f"The reel for this shoot is the CapCut project \"{project_name}\".\nOpen CapCut, style it the way you like, and export it from there.\n"
                       + ("Photos in it, in order: " + ", ".join(str(n) for n in rec["reel"]["picks"]) + "\n" if rec["reel"]["picks"] else ""))
     write_page(kit)
@@ -3564,8 +3590,13 @@ def main():
             kit = find_kit(a.words)
             rec = load_rec(kit)
             if not rec.get("photos") and not is_pointing(kit, rec):     # ours (kit points): a pointing kit's names come from its record, never a folder
-                rec["photos"] = [f.name for f in photo_files(photos_dir(kit, rec))]
-                save_rec_keeping_name(kit, rec)
+                names_now = [f.name for f in photo_files(photos_dir(kit, rec))]
+
+                def note(rec):
+                    # one step under the kit's lock, and only this field (Dec 23; see set_picks)
+                    if not rec.get("photos"):
+                        rec["photos"] = names_now
+                update_rec(kit, note)
         else:
             say("STOP: say which shoot (a few words, --night/--shoot, or --folder).")
             return 1

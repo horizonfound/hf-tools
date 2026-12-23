@@ -97,6 +97,7 @@ import this_computer  # noqa: E402
 import kit as kit_mod  # noqa: E402
 import pictures  # noqa: E402
 import posts  # noqa: E402
+import record_file  # noqa: E402  (a record saved whole, its version before kept; "can't read it" is never "nothing there")
 
 this_computer.utf8_output()
 
@@ -156,6 +157,11 @@ CANT_REACH = "Could not reach the Assistant. Tell the Assistant in the chat inst
 PHOTOS_CHANGED = "The photos in this shoot changed since this page opened."
 NEWER = "This order was changed somewhere else. Here's the newest."
 NOT_UNDERSTOOD = "That didn't arrive the way it should have. Reload the page and try again."
+# Ours, drafts, said in the chat only (the drive-safety fixes, Dec 23): when a kit's saved order is there and can't be read
+OUR_WORDS = {
+    "order_unread": ("STOP: this shoot's saved order can't be read right now, so nothing was changed and nothing was "
+                     "saved over it. Try again in a moment. (The order is kept in {file}.)"),
+}
 TOO_MANY = {"reel": "A reel holds up to 60 photos. Take one out first.",
             "carousel": "Instagram allows up to 20. Take one out first."}       # the page's own words for a full row
 # the carousel's final button: what the page shows under it (the job's own words, read from its status)
@@ -181,6 +187,16 @@ _logged = set()
 
 class Busy(Exception):
     """Another process has held a record for longer than LOCK_WAIT."""
+
+
+class Unreadable(Busy):
+    """A kit's saved order (arrange.json) is there and can't be read, and there is no version before to use in its
+    place. It is never read as "no order yet" (before Dec 23 it was: the order they had made and every earlier
+    order were replaced by the Assistant's pick, and saved over). A Busy, so every caller that already says "not
+    now, nothing changed" for a held record says it here too. `path` is the file, for the chat's line."""
+    def __init__(self, path):
+        self.path = Path(path)
+        super().__init__(f"{self.path.name} could not be read")
 
 
 @contextlib.contextmanager
@@ -1094,19 +1110,25 @@ def arrange_path(kit):
 
 
 def load(kit):
+    """The kit's saved orders. None saved yet: an empty record, as ever. There and unreadable: the version before
+    (arrange.prev.json, kept at every save) when that reads; with none, Unreadable, and nothing is saved over it."""
+    p = arrange_path(kit)
     try:
-        d = json.loads(arrange_path(kit).read_text(encoding="utf-8"))
-        if isinstance(d, dict):
-            return d
-    except (OSError, ValueError):
-        pass
-    return {"v": 1}
+        d, how = record_file.read(p, missing=None)
+    except record_file.Unreadable:
+        raise Unreadable(p) from None
+    if how == "prev":
+        log(f"{kit.name}: arrange.json could not be read; its version before was used")
+    return d if isinstance(d, dict) else {"v": 1}
 
 
 def save(kit, data):
     with _LOCK:
         data["v"] = 1
-        write_whole(arrange_path(kit), data)
+        p = arrange_path(kit)
+        make_folder(p.parent)
+        # whole or not at all, the same bytes as ever; the record as it was is kept beside it (arrange.prev.json)
+        record_file.write_whole(p, data, prev=True, indent=1, ensure_ascii=False)
 
 
 def pick_text(nums, marks=None):
@@ -2286,6 +2308,9 @@ def main():
             n = took(kit.name, a.piece)
             say("Cleared." if n else "Nothing was waiting for that one.")
             return 0
+    except Unreadable as e:
+        say(OUR_WORDS["order_unread"].format(file=e.path))
+        return 2
     except Busy:
         say("STOP: this shoot's order is being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
@@ -2293,7 +2318,11 @@ def main():
         say(f"STOP: {kit_mod._plain_os(e)}. Nothing was lost. Run this again once that is put right.")
         return 1
     if a.cmd == "earlier":
-        return cmd_earlier(kit, a.piece)
+        try:
+            return cmd_earlier(kit, a.piece)
+        except Unreadable as e:
+            say(OUR_WORDS["order_unread"].format(file=e.path))
+            return 2
     return 0
 
 
