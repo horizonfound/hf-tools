@@ -99,6 +99,12 @@ OUR_WORDS = {
     "look_sorted_all": "Every photo in the drop box that can be sorted has already been copied into {content}{kits}. Nothing new to sort.",
     "photo_never": ("photo that hasn't been copied", "photos that haven't been copied"),
     "photo_changed": ("photo whose copy is gone or has changed since it was made", "photos whose copies are gone or have changed since they were made"),
+    # Your Content is gone from inside the Assistant folder, and the Assistant's own records name post kits that were in it
+    "content_gone": ("Your post kits folder, {content}, isn't where it was inside {home}. If you renamed or moved it, put "
+                     "it back, or tell the Assistant where it is."),
+    # a sort that was cut off is finished, and the post kit it was making has a record that can't be read right now
+    "kit_unread": ("(The record of the post kit \"{kit}\" can't be read right now, so it was left exactly as it is. Its "
+                   "photos are in.)"),
     "library": {".photoslibrary": ("Photos library", "Photos libraries"), ".lrcat": ("Lightroom catalog", "Lightroom catalogs"),
                 ".lrdata": ("Lightroom catalog", "Lightroom catalogs"), ".lrcat-data": ("Lightroom catalog", "Lightroom catalogs"),
                 ".cocatalog": ("Capture One catalog", "Capture One catalogs"), ".cocatalogdb": ("Capture One catalog", "Capture One catalogs")},
@@ -257,6 +263,57 @@ def _home_word():
     return HOME_NAME[4:] if HOME_NAME.startswith("The ") else HOME_NAME
 
 
+def content_gone(h):
+    """Is Your Content missing from an Assistant folder that had post kits in it? The plain line to say, else None.
+    Someone who renames or moves that folder by hand still has every post kit, and a new empty one made in its place
+    (as before Dec 23) made them all look gone, and the same shoot picked again made a second post kit.
+    Only ever said on the Assistant's own word that post kits were in THIS folder: the logs kept inside it (the
+    drop box's, + A new shoot's, the box's), or a piece in the posting queue whose post kit was in it. With no such
+    record the folder is made, as it always was for a first-timer."""
+    try:
+        there = os.listdir(h)
+    except OSError:
+        return None                              # it can't be looked at: nothing to say (what follows says so itself)
+    if any(this_computer.name_key(n) in (CONTENT_NAME, *OLD_CONTENT_NAMES) for n in there) or (h / CONTENT_NAME).is_dir():
+        return None                              # (the second half: the same name in other capitals, on a drive that takes them for one)
+    if not kits_on_record(h):
+        return None
+    return OUR_WORDS["content_gone"].format(content=CONTENT_NAME, home=h.name)
+
+
+def kits_on_record(h):
+    """Do the Assistant's own records name a post kit that was inside this very Assistant folder? Reads only; a
+    record that can't be read says nothing."""
+    def rows(p, key):
+        try:
+            d, _ = record_file.read(p, missing={})
+        except record_file.Unreadable:
+            return []
+        got = d.get(key)
+        return [x for x in got if isinstance(x, dict)] if isinstance(got, list) else []
+
+    for name in (log_path(h).name, "new-shoots.json", "box-adds.json"):
+        for run in rows(h / ".studio" / name, "runs"):
+            if run.get("status") in (None, "copying"):
+                continue                         # stopped before it was finished: no proof that a post kit was made
+            if isinstance(run.get("kit"), str) and run["kit"]:
+                return True
+            if any(isinstance(s, dict) and s.get("folder") for s in run.get("shoots") or []):
+                return True
+    for x in rows(studio_file.HOME / "posting.json", "pieces"):
+        if not isinstance(x.get("kit"), str) or not x["kit"]:
+            continue
+        inside = Path(x["kit"]).parent
+        if this_computer.name_key(inside.name) not in (CONTENT_NAME, *OLD_CONTENT_NAMES):
+            continue
+        try:
+            if os.path.samefile(inside.parent, h):
+                return True
+        except OSError:
+            continue                             # a post kit in another Assistant folder, not there now
+    return False
+
+
 def need_home():
     h = home()
     if not h:
@@ -264,6 +321,10 @@ def need_home():
         sys.exit(2)
     if not h.is_dir():
         say(f"STOP: the {_home_word()} folder should be at {h} but it isn't there. Is the drive plugged in?")
+        sys.exit(2)
+    gone = content_gone(h)
+    if gone:
+        say("STOP: " + gone)
         sys.exit(2)
     for sub in (h / DROP_NAME, h / CONTENT_NAME, h / ".studio"):
         sub.mkdir(parents=True, exist_ok=True)
@@ -344,6 +405,14 @@ def draw_sheet(studio, groups, per_row=4, size=220):
     return out
 
 
+def size_is(p, size):
+    """Is there a file here, of exactly this many bytes?"""
+    try:
+        return p.is_file() and p.stat().st_size == size
+    except OSError:
+        return False
+
+
 def day_words(iso):
     d = datetime.fromisoformat(iso)
     return this_computer.strftime(d, "%B %-d, %Y")
@@ -364,6 +433,13 @@ def look(h, gap_minutes=120, previews_per=4):
         if run.get("status") == "done":
             for m in run.get("moves", []):
                 if m.get("done") and m.get("size") is not None:
+                    already[m["src"]] = (m["size"], m.get("mtime"), m["dst"])
+        elif run.get("status") == "problems":
+            # A sort in which one photo did not match: the copies that WERE checked (a fingerprint in the log, still
+            # there at their size) are used as they are, so only what has no copy is offered again. Before Dec 23 the
+            # whole shoot was offered, and sorting it under another name copied every photo a second time.
+            for m in run.get("moves", []):
+                if m.get("done") and m.get("sha256") and m.get("size") is not None and size_is(h / m["dst"], m["size"]):
                     already[m["src"]] = (m["size"], m.get("mtime"), m["dst"])
     done_before = []
     fresh = []
@@ -598,6 +674,21 @@ def plan(h, r, mode, specs, one_name, undated_to):
         if seen[m["dst"]] > 1 and "/" in m["src"]:
             sub = m["src"].rsplit("/", 1)[0].replace("/", "_")
             m["dst"] = m["dst"].rsplit("/", 1)[0] + f"/{sub}_{Path(m['src']).name}"
+    # ...and two names the drive takes for one (IMG_0001.jpg and img_0001.JPG: most drives ignore capitals and how an
+    # accent is spelled): the later photo gets "-2" before its ending. Before Dec 23 the second one was compared with
+    # the first, "did not match", and could never be brought in.
+    def as_drive(dst):
+        return this_computer.name_key(dst).casefold()
+    wanted, given = {as_drive(m["dst"]) for m in moves}, set()
+    for m in moves:
+        if as_drive(m["dst"]) in given:
+            top, name = m["dst"].rsplit("/", 1)
+            stem, ext = os.path.splitext(name)
+            n = 2
+            while as_drive(f"{top}/{stem}-{n}{ext}") in wanted | given:
+                n += 1
+            m["dst"] = f"{top}/{stem}-{n}{ext}"
+        given.add(as_drive(m["dst"]))
     return shoots, moves
 
 
@@ -1042,9 +1133,35 @@ def write_kits(h, run):
         hide(rec)
         photos = sorted(p.name for p in (kit / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")
                         and not p.name.endswith(".studio-partial")) if (kit / "Photos").is_dir() else []
-        save_text(rec / "kit.json", json.dumps({
-            "name": s["name"], "date": s["date"], "folder": s["folder"], "source": "drop",
-            "dropped_as": s.get("source_folders", []), "photos": photos, "made": run["started"]}, indent=1, ensure_ascii=False))
+        first = {"name": s["name"], "date": s["date"], "folder": s["folder"], "source": "drop",
+                 "dropped_as": s.get("source_folders", []), "photos": photos, "made": run["started"]}
+        if os.path.lexists(rec / "kit.json"):
+            # A sort that was cut off shows its post kit straight away, so by the time it is finished they may have
+            # picked photos, renamed it, made a reel: that record is only brought up to date, never written afresh
+            # (before Dec 23 it was, and the picks and the name were gone).
+            bring_kit_up_to_date(kit, first)
+        else:
+            save_text(rec / "kit.json", json.dumps(first, indent=1, ensure_ascii=False))
+
+
+def bring_kit_up_to_date(kit, first):
+    """A post kit that already has a record: its photo list and where they came from are set, what it was made as
+    (its name, day, folder) is filled in only where the record has none, and everything else stays. One step under
+    the kit's own lock (kit.update_rec). A record that can't be read is left exactly as it is, and said."""
+    import kit as kit_mod                        # here, not at the top: kit.py itself starts from this file
+
+    def note(rec):
+        for key in ("source", "dropped_as", "photos"):
+            rec[key] = first[key]
+        for key in ("name", "date", "folder", "made"):
+            rec.setdefault(key, first[key])
+    if record_file.look(kit / ".kit" / "kit.json")[0] == "ok":
+        try:
+            kit_mod.update_rec(kit, note)
+            return
+        except (OSError, ValueError):
+            pass
+    say(OUR_WORDS["kit_unread"].format(kit=kit.name))
 
 
 def tidy_drop(h):

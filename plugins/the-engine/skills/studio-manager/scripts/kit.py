@@ -73,6 +73,7 @@ import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import pictures  # noqa: E402
 import posts  # noqa: E402
+import record_file  # noqa: E402  ("can't read it" is never "nothing there")
 import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 
@@ -499,8 +500,9 @@ def start_from_night(night, shoot_id, folder=None, only_new=False):
     if only_new and kit.exists():
         if rec_path(kit).is_file():
             return kit                  # already a post kit: as it is, nothing re-pointed
-        say(f"STOP: there's already a folder in Content called \"{folder_name}\" that isn't a kit. Nothing was changed.")
-        sys.exit(6)
+        if not unfinished(kit):
+            say(f"STOP: there's already a folder in Content called \"{folder_name}\" that isn't a kit. Nothing was changed.")
+            sys.exit(6)
     if not kit.exists() and _kit_too_long(kit):
         _stop_kit_too_long(night=True)  # a PC only
     kit.mkdir(parents=True, exist_ok=True)
@@ -514,6 +516,21 @@ def start_from_night(night, shoot_id, folder=None, only_new=False):
         rec.update({"night": str(night), "shoot_id": shoot_id, "photos_dir": str(folder), "photos": names_now})
     update_rec(kit, note)
     return kit
+
+
+def unfinished(kit):
+    """Is this folder a post kit of ours that was cut off between being made and getting its record? Only when it is
+    completely empty, or holds nothing but a .kit that is empty too (or has only the scratch copy of the record that
+    was being saved). With anything else in it, it is somebody's folder and is left alone, as ever."""
+    try:
+        inside = os.listdir(kit)
+        if not inside:
+            return True
+        if inside != [".kit"] or (Path(kit) / ".kit").is_symlink():
+            return False
+        return all(n == "kit.lock" or re.fullmatch(r"kit\.json\.\d+\.tmp", n) for n in os.listdir(Path(kit) / ".kit"))
+    except OSError:
+        return False
 
 
 def _shoot_day(find_exports, root, studio, shoot_id, s):
@@ -532,9 +549,64 @@ def _shoot_day(find_exports, root, studio, shoot_id, s):
 
 # ---------- the sheet and the picks ----------
 
-def sheet(kit, quick=False):
+# T46 (Dec 23), ours, every one a draft: a post kit's numbered list that is there and can't be read is never made
+# again from 1, since every pick, reel, design and story of the shoot goes by those numbers.
+LIST_PREV = "sheet.prev.json"           # the list as it was before the last time it was made
+LIST_WORDS = {
+    "unread": "STOP: This post kit's photo list can't be read right now. Nothing was renumbered.",
+    "busy": " Something else has it open. Try again in a moment.",
+    "offer": " The list from the time before is kept and can be read ({n} photos): kit.py sheet \"{kit}\" --from-before goes back to it (a photo added since then may get another number; the list that can't be read is kept beside it).",
+    "no_offer": " There is no list from the time before to go back to. Numbering the photos again from 1 is the only way on, and the picks, reels and designs of this shoot could then show other photos: only if they say so, kit.py sheet \"{kit}\" --number-again.",
+    "not_needed": "STOP: This post kit's photo list reads fine, so nothing was changed. Run kit.py sheet without {flag}.",
+    "changed": "STOP: This post kit's photo list couldn't be read while it was being made again. Nothing was renumbered. Try again in a moment.",
+}
+
+
+def list_state(kit):
+    """The kit's numbered list as it is on the drive: ("ok", it), or "missing", "busy" (there, and it will not open
+    right now) or "damaged" (there, and not a list of photos) with None."""
+    return _list_at(Path(kit) / ".kit" / "sheet.json")
+
+
+def _list_at(p):
+    state, d = record_file.look(p)
+    return ("damaged", None) if state == "ok" and not isinstance(d.get("photos"), list) else (state, d)
+
+
+def list_unread(kit):
+    """Is the kit's numbered list there, and not to be read? (Never "no numbers yet".) Not asked of the library or of
+    a post kit that points: their list is only ever written from a record of their own, so it can be made again."""
+    rec = _rec_or_none(kit)
+    if is_vault(rec) or is_pointing(kit, rec):
+        return False
+    return record_file.cant_read(list_state(kit)[0])
+
+
+def _list_way_on(kit, state, way):
+    """A list that can't be read, or a way on asked for: the list to number from ("before", a file), ("again", None),
+    or None after saying why nothing was done."""
+    prev = Path(kit) / ".kit" / LIST_PREV
+    if state in ("ok", "missing"):
+        say(LIST_WORDS["not_needed"].format(flag="--from-before" if way == "before" else "--number-again"))
+        return None
+    if state == "busy":
+        say(LIST_WORDS["unread"] + LIST_WORDS["busy"])
+        return None
+    was, d = _list_at(prev)
+    if way == "before" and was == "ok":
+        return "before", prev
+    if way == "again" and was != "ok":
+        return "again", None
+    say(LIST_WORDS["unread"] + (LIST_WORDS["offer"].format(n=len(d["photos"]), kit=Path(kit).name) if was == "ok"
+                                else LIST_WORDS["no_offer"].format(kit=Path(kit).name)))
+    return None
+
+
+def sheet(kit, quick=False, way=None):
     """The kit's numbered list, made by reel.py sheet (the one writer) and copied to .kit/sheet.json. `quick`
-    (the reel page's own re-list when photos were added, her v27): the list only, no contact sheet drawn."""
+    (the reel page's own re-list when photos were added, her v27): the list only, no contact sheet drawn.
+    A list that is there and can't be read stops it (2), with nothing renumbered. `way`, only then and only from the
+    chat: "before" goes back to the list kept from the time before, "again" numbers from 1 (only when there is none)."""
     rec = load_rec(kit)
     if is_vault(rec):
         # The vault's list is references to every other kit's photos, and vault.py is its one writer: the same
@@ -569,11 +641,22 @@ def sheet(kit, quick=False):
     args = [sys.executable, str(REEL_PY), "sheet", "--folder", str(folder), "--shoot", rec.get("name", kit.name)]
     if quick:
         args.append("--no-sheets")
-    if (kit / ".kit" / "sheet.json").is_file():
+    state, last = list_state(kit)
+    before = kit / ".kit" / "sheet.json" if state == "ok" else None
+    if state == "missing" and not way and _list_at(kit / ".kit" / LIST_PREV)[0] == "ok":
+        before = kit / ".kit" / LIST_PREV       # the list is gone and the one from before is not: these photos had their numbers already
+        last = _list_at(before)[1]
+    if way or record_file.cant_read(state):
+        got = _list_way_on(kit, state, way)
+        if got is None:
+            return 2
+        before = got[1]
+        last = _list_at(before)[1] if before else None
+    if before:
         # Numbers stay fixed when photos are added (Nicole's v27): reel.py is the one writer of the numbered list,
         # and is handed the list from last time so every photo on it keeps its number, a new photo takes the next,
         # and a photo gone keeps its number unused. Nothing else ever renumbers a kit's photos.
-        args += ["--before", str(kit / ".kit" / "sheet.json")]
+        args += ["--before", str(before)]
     r = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
     say(r.stdout.strip())
     if r.returncode != 0:
@@ -582,12 +665,23 @@ def sheet(kit, quick=False):
     m = re.search(r"List: (.+)", r.stdout)
     if m and Path(m.group(1).strip()).exists():
         listing = json.loads(Path(m.group(1).strip()).read_text(encoding="utf-8"))
+        if last and any(isinstance(x, dict) and type(x.get("n")) is int and x["n"] >= 1 and isinstance(x.get("file"), str)
+                        and x["file"] for x in last["photos"]) and "added" not in listing:
+            # reel.py could not read the list it was handed (it says what is new only when it could), so it has
+            # numbered from 1: that list is never kept
+            say(LIST_WORDS["changed"])
+            return 2
         # whole or not at all: a page that reads the list while it is being re-made must see the old one or
         # the new one, never half of one (arrange.py takes a list it can't read as "not ready")
         tmp = kit / ".kit" / f"sheet.json.{os.getpid()}.tmp"
         try:
             shutil.copyfile(m.group(1).strip(), tmp)
+            _keep_list_before(kit)
             this_computer.replace(tmp, kit / ".kit" / "sheet.json")
+        except record_file.Busy:
+            _drop_scratch(tmp)
+            say(LIST_WORDS["unread"] + LIST_WORDS["busy"])
+            return 2
         except BaseException:
             _drop_scratch(tmp)      # the list stays as it was; no scratch copy is left behind (see save_rec)
             raise
@@ -602,6 +696,31 @@ def sheet(kit, quick=False):
         update_rec(kit, note)
     _photo_words_started(kit)
     return 0
+
+
+def _keep_list_before(kit):
+    """Just before a new list takes its place: the list that is there now is kept whole as sheet.prev.json when it can
+    be read, and set aside under a name of its own (its bytes copied, never moved) when it can't. A failure is passed
+    on, and the list then stays as it was."""
+    p = Path(kit) / ".kit" / "sheet.json"
+    state, _ = list_state(kit)
+    if state == "missing":
+        return
+    if state == "busy":
+        raise record_file.Busy(p)
+    raw = p.read_bytes()
+    if state == "ok":
+        to = p.with_name(LIST_PREV)
+        tmp = p.with_name(f"{LIST_PREV}.{os.getpid()}.tmp")
+        try:
+            tmp.write_bytes(raw)
+            this_computer.replace(tmp, to)
+        except BaseException:
+            _drop_scratch(tmp)
+            raise
+        return
+    with open(p.with_name(f"sheet.damaged-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}.json"), "xb") as f:
+        f.write(raw)
 
 
 def _photo_words_started(kit):
@@ -3550,7 +3669,12 @@ def main():
     tt.add_argument("--text", help="what they said, word for word")
     tt.add_argument("--text-file", help="the same, read from a UTF-8 text file (so on a PC it never passes through "
                                         "the command line, which can change quotes and $)")
-    sub.add_parser("sheet").add_argument("words")
+    sh = sub.add_parser("sheet"); sh.add_argument("words")
+    shw = sh.add_mutually_exclusive_group()
+    shw.add_argument("--from-before", dest="way", action="store_const", const="before",
+                     help="only when the photo list can't be read: number from the list kept from the time before")
+    shw.add_argument("--number-again", dest="way", action="store_const", const="again",
+                     help="only when the photo list can't be read and there is none from before, and only when they say so: number the photos from 1")
     pk = sub.add_parser("picks"); pk.add_argument("words")
     for k in ("singles", "stories", "carousel", "reel", "cover"):
         pk.add_argument(f"--{k}")
@@ -3615,7 +3739,7 @@ def main():
                 return 1
         told(kit, said); say("Kept."); return 0      # v36: no captions, so it shapes none
     if a.cmd == "sheet":
-        return sheet(kit)
+        return sheet(kit, way=a.way)
     if a.cmd == "picks":
         return cmd_picks(kit, a)
     if a.cmd == "build":

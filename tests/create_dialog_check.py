@@ -132,7 +132,7 @@ def check_making(w):
     # twice: the same kit, nothing copied again; a new photo in the folder joins it
     stamp = {n: (kit / "Photos" / n).stat().st_mtime_ns for n in photos}
     shutil.copy2(str(sorted((w.content / B / "Photos").glob("*.jpg"))[0]), str(src / "added later.jpg"))
-    r2 = run_new(env, src, "--for", "reel")
+    r2 = run_new(env, src, "--for", "reel", "--add")        # T10, v26 drive safety: new photos in the folder come in only when it is said they are the same shoot's
     case("picked again: the same kit, no second one", r2.returncode == 0 and content_names(w) == sorted(kits_before + made), (r2.stdout[-300:], content_names(w)))
     case("... the photos already there are left exactly as they were, a new one in the folder joins it",
          all((kit / "Photos" / n).stat().st_mtime_ns == stamp[n] for n in photos) and (kit / "Photos" / "added later.jpg").is_file())
@@ -144,7 +144,7 @@ def check_making(w):
     shutil.copy2(str(jp[1]), str(kit / "Photos" / "hand.jpg"))
     shutil.copy2(str(jp[2]), str(src / "hand.jpg"))
     mine = sha(kit / "Photos" / "hand.jpg")
-    r2b = run_new(env, src)
+    r2b = run_new(env, src, "--add")                        # T10, v26 drive safety
     case("a photo they put in the shoot by hand is never written over; the folder's photo of that name comes in as \"hand (2).jpg\"",
          r2b.returncode == 0 and sha(kit / "Photos" / "hand.jpg") == mine and (kit / "Photos" / "hand (2).jpg").is_file()
          and sha(kit / "Photos" / "hand (2).jpg") == sha(src / "hand.jpg"), r2b.stdout[-300:])

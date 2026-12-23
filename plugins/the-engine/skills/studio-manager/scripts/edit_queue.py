@@ -850,7 +850,8 @@ def make_posts(s):
         if not n:                       # only kinds a post kit does not take (TIFFs, say)
             return out("none", "posts_none")
         h, _ = new_shoot.ensure_home()  # only now: nothing is made for a shoot whose edits were not found
-        before = set(os.listdir(h / posts.CONTENT_NAME))
+        content = h / posts.CONTENT_NAME
+        before = {n for n in os.listdir(content) if not kit_mod.unfinished(content / n)}    # one cut off part way is finished now, not "there"
         try:
             kit = kit_mod.start_from_night(s["studio"], s["shoot"], folder=folder, only_new=True)
         except SystemExit as e:

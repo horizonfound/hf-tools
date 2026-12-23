@@ -889,10 +889,354 @@ def d1_clear_only_when_true(work):
         + [f"park_{i}.jpg" for i in (1, 2, 3)] + [f"beach_{i}.jpg" for i in (1, 2, 3)]), sorted(p.name for p in drop.iterdir()))
 
 
+# ---------------------------------------------------------------- T45: names the drive takes for one
+
+def shas(folder):
+    import hashlib
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(folder).iterdir()) if p.is_file()} if Path(folder).is_dir() else {}
+
+
+def t45_names_in_other_capitals(work):
+    print("\nT45. Two photos whose names differ only in capitals both come in, and a retry never copies the shoot again")
+    import unicodedata
+    base, home, env = world(work, "t45")
+    h = content_home(base, env)
+    drop = h / "Drop a shoot here" / "Beach"
+    a = photo(drop / "A" / "IMG_0001.jpg", n=1, when="2026:11:01 10:00:00")
+    b = photo(drop / "B" / "img_0001.JPG", n=2, when="2026:11:01 10:01:00")
+    photo(drop / "A" / "IMG_0002.jpg", n=3, when="2026:11:01 10:02:00")
+    photo(drop / "B" / "img_0001-2.jpg", n=4, when="2026:11:01 10:03:00")     # the free name is taken by a photo of its own
+    e1 = photo(drop / "A" / unicodedata.normalize("NFC", "Café.jpg"), n=5, when="2026:11:01 10:04:00")
+    e2 = photo(drop / "B" / unicodedata.normalize("NFD", "café.jpg"), n=6, when="2026:11:01 10:05:00")
+    run("posts.py", "look", env=env)
+    code, text = run("posts.py", "sort", "--one", "Beach", env=env)
+    got = shas(h / "Your Content" / "Beach_11-01-26" / "Photos")
+    check("every photo is in, exit 0 (before: 'did not match the original after copying')", code == 0 and len(got) == 6, (code, text[-400:], sorted(got)))
+    check("...each with its own picture", sorted(got.values()) == sorted(v for d in ("A", "B") for v in shas(drop / d).values()), got)
+    check("...the first keeps its name and the second takes the next free one, before its ending",
+          {"IMG_0001.jpg", "img_0001-2.jpg", "img_0001-3.JPG"} <= set(got) and got.get("img_0001-3.JPG") == shas(drop / "B")["img_0001.JPG"], sorted(got))
+    check("...and what they dropped is as it was", a.is_file() and b.is_file() and e1.is_file() and e2.is_file())
+
+    # the ordinary day: exact twins still take their subfolder's name in front, and nothing else changes its name
+    base, home, env = world(work, "t45-plain")
+    h = content_home(base, env)
+    drop = h / "Drop a shoot here" / "Park"
+    for i, name in enumerate(("One/P1.jpg", "Two/P1.jpg", "One/P2.jpg", "Two/P3.JPG"), 1):
+        photo(drop / name, n=i, when=f"2026:11:01 10:0{i}:00")
+    run("posts.py", "look", env=env)
+    code, text = run("posts.py", "sort", "--one", "Park", env=env)
+    check("a drop with no such twins: the names are what they always were",
+          code == 0 and sorted(shas(h / "Your Content" / "Park_11-01-26" / "Photos")) == ["P2.jpg", "P3.JPG", "Park_One_P1.jpg", "Park_Two_P1.jpg"],
+          sorted(shas(h / "Your Content" / "Park_11-01-26" / "Photos")))
+
+    # one copy that did not match, looked at again: only that photo is offered, and the checked copies are used as they are
+    base, home, env = world(work, "t45-retry")
+    h = content_home(base, env)
+    drop = h / "Drop a shoot here" / "Lake"
+    for i in (1, 2, 3):
+        photo(drop / f"L{i}.jpg", n=i, when=f"2026:11:01 10:0{i}:00")
+    run("posts.py", "look", env=env)
+    py("""
+import posts
+real = posts.copy_checked
+posts.copy_checked = lambda src, dst, aside=None: None if Path(src).name == "L2.jpg" else real(src, dst, aside)
+sys.argv = ["posts.py", "sort", "--one", "Lake"]
+sys.exit(posts.main())
+""", env)
+    first = shas(h / "Your Content" / "Lake_11-01-26" / "Photos")
+    code, text = run("posts.py", "look", env=env)
+    check("after a sort in which one photo did not match, the look offers only that one (before: the whole shoot)",
+          code == 0 and "I looked through the 1 photo in" in text and "(2 others in the drop box were copied into Your Content earlier" in text, text)
+    code, text = run("posts.py", "sort", "--one", "Lake again", env=env)
+    check("...sorted under another name it comes in, and the two checked copies are not copied a second time",
+          code == 0 and sorted(shas(h / "Your Content" / "Lake again_11-01-26" / "Photos")) == ["L2.jpg"]
+          and shas(h / "Your Content" / "Lake_11-01-26" / "Photos") == first and sorted(first) == ["L1.jpg", "L3.jpg"], (text, first))
+
+
+# ---------------------------------------------------------------- N31: finishing a cut-off sort keeps the kit's record
+
+def n31_cut_off_sort_keeps_the_record(work):
+    print("\nN31. Finishing a cut-off drop-box sort brings the post kit's record up to date and never wipes it")
+    base, h, env, drop, orig, kit, logp = cut_off_sort(work, "n31", copies=3, cut_after=1)
+    run("kit.py", "show", kit.name, env=env)
+    code, text = run("kit.py", "sheet", kit.name, env=env)
+    run("kit.py", "picks", kit.name, "--reel", "1", env=env)
+    run("kit.py", "rename", kit.name, "--to", "Garcia family", env=env)
+    rec = kit / ".kit" / "kit.json"
+    before = json.loads(rec.read_text(encoding="utf-8")) if rec.is_file() else {}
+    check("(the half-made post kit was picked from and renamed)", before.get("shown_name") == "Garcia family" and before.get("picks"), (code, text, before))
+    code, text = run("posts.py", "look", env=env)
+    after = json.loads(rec.read_text(encoding="utf-8"))
+    check("the picks and the name are still there after the sort is finished (before: gone)",
+          "Finished a sort that was cut off earlier." in text and all(after.get(k) == before[k] for k in before if k not in ("photos", "source", "dropped_as")), (before, after))
+    check("...the photo list is whole and the record says where it came from",
+          after.get("photos") == sorted(orig) and after.get("source") == "drop" and after.get("folder") == kit.name and after.get("name") == "Park" and after.get("made"), after)
+
+    # a record that can't be read is left exactly as it is
+    base, h, env, drop, orig, kit, logp = cut_off_sort(work, "n31-damaged", copies=3, cut_after=1)
+    rec = kit / ".kit" / "kit.json"
+    rec.parent.mkdir(exist_ok=True)
+    rec.write_text('{"name": "Park", "picks": {"reel": [1', encoding="utf-8")
+    code, text = run("posts.py", "look", env=env)
+    check("a record that can't be read is not written over (before: a fresh one), it is said, and the photos are in",
+          rec.read_text(encoding="utf-8") == '{"name": "Park", "picks": {"reel": [1' and "record of the post kit" in text and len(shas(kit / "Photos")) == 3, text)
+
+    # the ordinary day: a kit's first record, field for field
+    base, h, env, drop, orig, kit, logp = cut_off_sort(work, "n31-plain", copies=3, cut_after=1)
+    run("posts.py", "look", env=env)
+    rec = json.loads((kit / ".kit" / "kit.json").read_text(encoding="utf-8"))
+    check("a kit nobody had touched gets its first record as ever, and nothing else beside it",
+          list(rec) == ["name", "date", "folder", "source", "dropped_as", "photos", "made"] and sorted(os.listdir(kit / ".kit")) == ["kit.json"], (rec, sorted(os.listdir(kit / ".kit"))))
+
+
+# ---------------------------------------------------------------- T10: the one export folder, used for the next client
+
+def t10_same_folder_other_photos(work):
+    print("\nT10. The same export folder with other photos in it is never poured into the first shoot's post kit")
+    base, home, env = world(work, "t10")
+    h = content_home(base, env)
+    exp = base / "Final Exports"
+    for i in (1, 2, 3):
+        photo(exp / f"Export-{i}.jpg", n=i, when=f"2026:11:01 10:0{i}:00")
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    kits = kits_in(h)
+    kit = h / "Your Content" / kits[0]
+    one, logp = shas(kit / "Photos"), h / ".studio" / "new-shoots.json"
+
+    log0 = json.loads(logp.read_text(encoding="utf-8"))["runs"][0]["moves"]
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    check("the same, unchanged folder again: back to its shoot, nothing copied, nothing asked",
+          code == 0 and kits_in(h) == kits and shas(kit / "Photos") == one and "going back to it" in text
+          and json.loads(logp.read_text(encoding="utf-8"))["runs"][0]["moves"] == log0, text)
+    (exp / "Export-3.jpg").rename(base / "aside.jpg")
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    check("...and with a photo fewer in it, the same", code == 0 and kits_in(h) == kits and shas(kit / "Photos") == one, text)
+
+    # the folder is emptied and the next client's photos land in it, under the same names
+    for p in list(exp.iterdir()):
+        p.unlink()
+    for i in (1, 2, 3, 4):
+        photo(exp / f"Export-{i}.jpg", n=20 + i, when=f"2026:12:05 15:0{i}:00")
+    two, rec, logb = shas(exp), rb(kit / ".kit" / "kit.json"), rb(logp)
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    check("the next client's photos under the same names: stopped, exit 1 (before: 'Post kit: ...', exit 0)", code == 1 and "STOP: That folder made" in text, text)
+    check("...it says what changed and gives the two ways on", "3 photos are different now and 1 photo is new" in text and "--add" in text and "--name" in text, text)
+    check("...and nothing at all was written (before: the fourth photo went into the first client's kit)",
+          shas(kit / "Photos") == one and kits_in(h) == kits and rb(kit / ".kit" / "kit.json") == rec and rb(logp) == logb)
+    code, text = run("new_shoot.py", "make", exp, "--job", env=env)
+    job = json.loads((home / "new-shoot-job.json").read_text(encoding="utf-8"))
+    check("the page's job stops the same way, in words with no command and no path in them",
+          code == 1 and job.get("state") == "stopped" and "tell the Assistant" in job["words"] and "--" not in job["words"] and str(base) not in job["words"], job)
+
+    code, text = run("new_shoot.py", "make", exp, "--name", "Jones", env=env)
+    jones = [k for k in kits_in(h) if k not in kits]
+    check("a different shoot, by its own name: a post kit of its own with that client's four photos",
+          code == 0 and len(jones) == 1 and jones[0].startswith("Jones") and shas(h / "Your Content" / jones[0] / "Photos") == two and shas(kit / "Photos") == one, (text, jones))
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    check("...and the folder picked again goes back to THAT shoot", code == 0 and f"Post kit: {jones[0]}." in text and len(kits_in(h)) == 2, text)
+
+    # new edits of the same shoot: beside the earlier ones, which stay
+    again = photo(exp / "Export-2.jpg", n=60, when="2026:12:05 15:02:00")
+    photo(exp / "Export-5.jpg", n=61, when="2026:12:05 15:05:00")
+    code, text = run("new_shoot.py", "make", exp, "--add", env=env)
+    k2 = h / "Your Content" / jones[0]
+    got = shas(k2 / "Photos")
+    check("new edits of the same shoot (--add): the new photo comes in, the edited one comes in under a free name, the earlier one stays",
+          code == 0 and got.get("Export-2.jpg") == two["Export-2.jpg"] and got.get("Export-2 (2).jpg") == shas(exp)["Export-2.jpg"]
+          and "Export-5.jpg" in got and len(got) == 6 and len(kits_in(h)) == 2, (text, sorted(got)))
+    code, text = run("new_shoot.py", "make", exp, env=env)
+    check("...and picked again after that, unchanged: nothing asked, nothing copied", code == 0 and shas(k2 / "Photos") == got, text)
+
+
+# ---------------------------------------------------------------- T46: a numbered list that can't be read
+
+def t46_photo_numbers_never_start_again(work):
+    print("\nT46. A post kit's photos are never numbered again from 1 because its list can't be read")
+    base, home, env = world(work, "t46")
+    h = content_home(base, env)
+    kit = hand_kit(h, n=5)
+    sj, prev = kit / ".kit" / "sheet.json", kit / ".kit" / "sheet.prev.json"
+
+    def numbers():
+        return {x["n"]: Path(x["file"]).name for x in json.loads(sj.read_text(encoding="utf-8"))["photos"]}
+    was = numbers()
+    list0 = rb(sj)
+    photo(kit / "Photos" / "A-later.jpg", n=30, when="2026:11:01 11:00:00")      # first by name, so numbering from 1 would move every other
+    code, text = run("kit.py", "sheet", kit.name, env=env)
+    good = numbers()
+    check("a list that reads: a new photo takes the next number, every other keeps its own (as ever)", code == 0 and good == {**was, 6: "A-later.jpg"}, good)
+    check("...and the list from before is kept beside it, whole", rb(prev) == list0)
+    whole = rb(sj)
+    for what, spoil in (("cut to nothing", b""), ("cut short", whole[:len(whole) // 2]), ("a record with no photos in it", b'{"photos": 3}')):
+        sj.write_bytes(spoil)
+        code, text = run("kit.py", "sheet", kit.name, env=env)
+        check(f"a list that is {what}: stops, exit 2, nothing renumbered, the file as it was (before: numbered again from 1)",
+              code == 2 and "can't be read right now. Nothing was renumbered." in text and rb(sj) == spoil and rb(prev) == list0, (code, text))
+    check("...and the list from before is offered", "--from-before" in text and "(5 photos)" in text, text)
+    if not WINDOWS and os.geteuid() != 0:
+        sj.write_bytes(whole)
+        os.chmod(sj, 0)
+        code, text = run("kit.py", "sheet", kit.name, env=env)
+        way = run("kit.py", "sheet", kit.name, "--from-before", env=env)
+        os.chmod(sj, 0o644)
+        check("a list that will not open: stops too, and the list from before (one save old) is not used even when asked",
+              code == 2 and "Try again in a moment" in text and way[0] == 2 and rb(sj) == whole, (text, way))
+    sj.write_bytes(b"")
+    code, text = run("kit.py", "sheet", kit.name, "--number-again", env=env)
+    check("numbering again from 1 is refused while there is a list from before", code == 2 and rb(sj) == b"", text)
+    code, text = run("kit.py", "sheet", kit.name, "--from-before", env=env)
+    check("--from-before: the photos have the numbers they had", code == 0 and numbers() == good, (text, sj.read_bytes()[:200]))
+    check("...and the damaged list is kept under a name of its own", any(n.startswith("sheet.damaged-") for n in os.listdir(kit / ".kit")), sorted(os.listdir(kit / ".kit")))
+    code, text = run("kit.py", "sheet", kit.name, "--number-again", env=env)
+    check("with a list that reads, neither way on does anything", code == 2 and numbers() == good, text)
+    sj.unlink()
+    code, text = run("kit.py", "sheet", kit.name, env=env)
+    check("a list that is gone with the one from before still there: the numbers are kept (before: from 1)", code == 0 and numbers() == good, numbers())
+
+    # no list from before: the only way on is said, and taken only when asked for
+    kit = hand_kit(h, folder="2026-11-02 Fake park", n=3, name="Fake park")
+    sj, prev = kit / ".kit" / "sheet.json", kit / ".kit" / "sheet.prev.json"
+    sj.write_bytes(b"{")
+    code, text = run("kit.py", "sheet", kit.name, env=env)
+    check("damaged with none from before: stops and says what numbering again would mean", code == 2 and "--number-again" in text and "could then show other photos" in text and rb(sj) == b"{", text)
+    code, text = run("kit.py", "sheet", kit.name, "--number-again", env=env)
+    check("...and only then does it number from 1", code == 0 and sorted(numbers()) == [1, 2, 3], text)
+    kit = hand_kit(h, folder="2026-11-03 Fake first", n=3, name="Fake first")
+    sj = kit / ".kit" / "sheet.json"
+    sj.unlink()
+    code, text = run("kit.py", "sheet", kit.name, env=env)
+    check("a first list numbers from 1, with nothing beside it (as ever)", code == 0 and sorted(numbers()) == [1, 2, 3] and not (kit / ".kit" / "sheet.prev.json").exists(), text)
+
+    # the older reels' numbers
+    kit = hand_kit(h, folder="2026-11-04 Fake lake", n=4, name="Fake lake")
+    sj = kit / ".kit" / "sheet.json"
+    ask = """
+import bring_older as B
+kit = Path(sys.argv[1])
+n = B.Numbers(kit / "no-older", kit.name, kit, None)
+n.old_name = {1: "P01.jpg"}
+try:
+    got = n.turn(1)
+except B.Unproven as e:
+    got = "unproven: " + str(e)
+out({"predicted": n.predicted, "got": got})
+"""
+    code, text, got = py(ask, env, kit)
+    check("bring_older reads a good list as ever", got == {"predicted": False, "got": ["P01.jpg", 1]}, text)
+    sj.write_bytes(rb(sj)[:60])
+    code, text, got = py(ask, env, kit)
+    check("bring_older with a list cut short: no number is guessed and no new list is due (before: predicted from 1)",
+          bool(got) and got["predicted"] is False and str(got["got"]).startswith("unproven: this shoot's own numbered list"), text)
+    sj.unlink()
+    code, text, got = py(ask, env, kit)
+    check("...and with no list yet, the numbers a first list will give (as ever)", got == {"predicted": True, "got": ["P01.jpg", 1]}, text)
+
+
+# ---------------------------------------------------------------- T47: a post kit cut off before its record
+
+def t47_cut_off_make_posts(work):
+    print("\nT47. A Make posts press cut off between the kit's folder and its record is finished by the next press")
+    for name, leave, theirs in (("empty", (), False), ("empty-kit", (".kit",), False), ("scratch", (".kit", ".kit/kit.json.4242.tmp"), False),
+                                ("theirs", ("notes.txt",), True), ("theirs-inside", (".kit", ".kit/sheet.json"), True), ("theirs-folder", ("Photos",), True)):
+        base, home, env = world(work, "t47-" + name)
+        h = content_home(base, env)
+        rec = pretend_backup(base, shoots=(("s1", "Smith", 3),))
+        photos = [{"file": f"Smith_12-01-26/IMG_1{k:03d}.CR3", "taken": f"2026-12-01T10:00:0{k}", "serial": "X1"} for k in (1, 2, 3)]
+        (rec / "index.json").write_text(json.dumps({"photos": photos}), encoding="utf-8")
+        exp = base / "folders" / "Pictures" / "Exports"
+        for k in (1, 2, 3):
+            photo(exp / f"IMG_1{k:03d}.jpg", n=k, when=f"2026:12:01 10:00:0{k}")
+        run("edit_queue.py", "add", "--night", rec, "--shoot", "s1", "--due", "2026-12-20", env=env)
+        half = h / "Your Content" / "Smith_12-01-26"
+        half.mkdir()
+        for x in leave:
+            (half / x).write_text("{}", encoding="utf-8") if "." in Path(x).name[1:] else (half / x).mkdir()
+        sid = json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"][0]["id"]
+        code, text = run("edit_queue.py", "posts", "--id", sid, "--json", env=env)
+        line = [x for x in text.splitlines() if x.startswith("{")]
+        got = json.loads(line[-1]) if line else {}
+        kj = half / ".kit" / "kit.json"
+        if theirs:
+            check(f"a folder with something in it ({leave[-1]}): left alone, as ever", got.get("state") == "taken" and not kj.is_file()
+                  and sorted(p.relative_to(half).as_posix() for p in half.rglob("*")) == sorted(leave), (text, got))
+        else:
+            check(f"a folder of ours cut off ({name}): the post kit is made in it (before: refused for good)",
+                  got.get("state") == "made" and kj.is_file() and json.loads(kj.read_text(encoding="utf-8")).get("shoot_id") == "s1", (text, got))
+            code, text = run("edit_queue.py", "posts", "--id", sid, "--json", env=env)
+            check("...and pressed again it is there", '"state": "there"' in text, text)
+
+
+# ---------------------------------------------------------------- T48: Your Content renamed by hand
+
+def t48_your_content_renamed(work):
+    print("\nT48. Your Content renamed by hand: the Assistant says so and never starts an empty one")
+    line = "Your post kits folder, Your Content, isn't where it was inside The Assistant. If you renamed or moved it, put it back, or tell the Assistant where it is."
+
+    def renamed(name, make):
+        base, home, env = world(work, "t48-" + name)
+        h = content_home(base, env)
+        make(base, home, h, env)
+        os.rename(h / "Your Content", h / "My Content")
+        return base, home, h, env
+
+    def shoot(base, home, h, env):
+        photo(base / "Exports" / "Hannah" / "H1.jpg", n=1)
+        run("new_shoot.py", "make", base / "Exports" / "Hannah", env=env)
+    base, home, h, env = renamed("shoot", shoot)
+    code, text = run("posts.py", "list", env=env)
+    check("a post kit on record in this folder: posts.py stops in plain words (before: 'Nothing in Content yet.')", code == 2 and "STOP: " + line in text, text)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Hannah", env=env)
+    check("...a new shoot stops too (before: a second post kit of the same name)", code == 1 and line in text, text)
+    check("...and no Your Content was made", not (h / "Your Content").exists() and len(list((h / "My Content").iterdir())) == 1, sorted(os.listdir(h)))
+    os.rename(h / "My Content", h / "Your Content")
+    code, text = run("posts.py", "list", env=env)
+    check("put back: everything is as it was", code == 0 and "Hannah" in text, text)
+
+    def drop(base, home, h, env):
+        photo(h / "Drop a shoot here" / "Lake" / "L1.jpg", n=1)
+        run("posts.py", "look", env=env)
+        run("posts.py", "sort", "--one", "Lake", env=env)
+    base, home, h, env = renamed("drop", drop)
+    code, text = run("posts.py", "list", env=env)
+    check("a kit on the drop box's log stops it too", code == 2 and line in text and not (h / "Your Content").exists(), text)
+
+    def queued(folder):
+        def make(base, home, h, env):
+            (home / "posting.json").write_text(json.dumps({"pieces": [{"id": "x", "kit": str((folder or h) / "Your Content" / "Hannah")}]}), encoding="utf-8")
+        return make
+    base, home, h, env = renamed("queue", queued(None))
+    code, text = run("posts.py", "list", env=env)
+    check("a piece in the posting queue from this folder stops it too", code == 2 and line in text, text)
+    base, home, h, env = renamed("elsewhere", queued(work / "another drive" / "The Assistant"))
+    code, text = run("posts.py", "list", env=env)
+    check("a piece from another Assistant folder says nothing about this one: made as ever", line not in text and (h / "Your Content").is_dir(), text)
+
+    base, home, env = world(work, "t48-capitals")
+    h = content_home(base, env)
+    shoot(base, home, h, env)
+    os.rename(h / "Your Content", h / "YOUR CONTENT")
+    if (h / "Your Content").is_dir():            # a drive that takes the two for one, as nearly every one does
+        code, text = run("posts.py", "list", env=env)
+        check("renamed in capitals only, on a drive that takes that for the same name: carries on as ever", code == 0 and line not in text and "Hannah" in text, text)
+
+    # the ordinary days
+    base, home, h, env = renamed("first", lambda *a: None)
+    code, text = run("posts.py", "list", env=env)
+    check("a first-timer with no post kits on record: the folder is made as ever", line not in text and (h / "Your Content").is_dir(), text)
+    base, home, env = world(work, "t48-old-name")
+    h = content_home(base, env)
+    shoot(base, home, h, env)
+    os.rename(h / "Your Content", h / "Content")
+    code, text = run("posts.py", "list", env=env)
+    check("the old name \"Content\" is still renamed in place", code == 0 and "Hannah" in text and "Your Content" in os.listdir(h) and "Content" not in os.listdir(h), text)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [n42_queue_one_at_a_time, n33_kit_record_writers, n29_records_never_read_as_empty, d24_leftover_partial,
-              d23_cut_off_sort, d1_clear_only_when_true]
+              d23_cut_off_sort, d1_clear_only_when_true,
+              t45_names_in_other_capitals, n31_cut_off_sort_keeps_the_record, t10_same_folder_other_photos,
+              t46_photo_numbers_never_start_again, t47_cut_off_make_posts, t48_your_content_renamed]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
         for g in groups:

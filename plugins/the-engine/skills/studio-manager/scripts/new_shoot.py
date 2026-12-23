@@ -19,7 +19,10 @@ not on the post kit. It is the chat's "make my posts" for one folder, done by th
     the log first: <the Assistant folder>/.studio/new-shoots.json says what will be copied where before the first
     byte is written, and what was copied, with each copy's hash, as it goes;
     safe to run twice: the same folder picked again goes back to the shoot it made (photos already there are left
-    as they are, new ones are added), never a second shoot; a run cut off part way is finished by the next;
+    as they are), never a second shoot; a run cut off part way is finished by the next;
+    the same folder with OTHER photos in it (T10: most photographers export every client to one folder, under the
+    same file names) is never poured into the first shoot: nothing is copied until it is said which it is, new edits
+    of the same shoot (--add) or a different shoot (--name "<its name>");
     a name already taken asks for a new one (Nicole, Nov 23: "they need to be able to type a new name. So notify
     them its taken and give option for a new name"): when a folder of that name is already in Your Content and this
     did not make it, nothing is copied; the page's job says "taken" with the folder's name to start from, the box
@@ -30,7 +33,7 @@ not on the post kit. It is the chat's "make my posts" for one folder, done by th
     drawn when the chat asks for them, with the numbers kept).
 
 Commands (the page server runs `make` detached; a person may run either by hand):
-    new_shoot.py make "<folder>" [--for reel|carousel|stories|captions] [--name "<a name of their own>"] [--job]
+    new_shoot.py make "<folder>" [--for reel|carousel|stories|captions] [--name "<a name of their own>"] [--add] [--job]
     new_shoot.py status                     what the page follows, as JSON
 
 What the page follows is ~/.studio/new-shoot-job.json: {state: working | done | stopped | taken, words, done, of,
@@ -91,6 +94,13 @@ WORDS = {
     "room": "There isn't room for these photos on the drive your Assistant folder is on: they need about {need}, and {free} is free. Nothing was copied.",
     "stopped": "The copy stopped before it finished. Nothing is lost; pick the same folder again to finish.",
     # the drive-safety fixes (Dec 23), said only when the list of shoots made this way is there and can't be read
+    # the folder made a shoot before, and what is in it now is not what was copied then (T10): in the chat the
+    # Assistant asks which it is; {what} is "3 photos are different now" / "2 photos are new"
+    "changed": "That folder made \"{name}\" before, and it has changed since then: {what}. Nothing was copied.",
+    "changed_chat": " Ask them: are these new edits of the same shoot, or a different shoot? The same shoot: run this again with --add (what is already in it stays as it is, and the rest comes in beside it). A different shoot: run it again with --name \"<its name>\".",
+    "changed_page": " If this is a different shoot, or new edits of the same one, tell the Assistant.",
+    "changed_differ": "{n} photo{s} {are} different now",
+    "changed_new": "{n} photo{s} {are} new",
     "log_unread": "The Assistant's list of the shoots it has made can't be read right now, so nothing was copied. Try again in a moment, or tell the Assistant.",
 }
 
@@ -108,6 +118,20 @@ class NeedsName(Trouble):
         super().__init__(chat)
         self.page = page
         self.suggest = suggest
+
+
+class FolderChanged(Trouble):
+    """The folder made a shoot before, and holds other photos now (saved again, or new ones): the one export folder
+    reused for the next client looks exactly like this. Nothing was copied; `page` is the line for a page, str() the
+    chat's, with the two ways on."""
+
+    def __init__(self, kit_name, differ, new):
+        def part(key, n):
+            return WORDS[key].format(n=n, s=_s(n), are="is" if n == 1 else "are")
+        what = " and ".join(([part("changed_differ", differ)] if differ else []) + ([part("changed_new", new)] if new else []))
+        line = WORDS["changed"].format(name=kit_name, what=what)
+        super().__init__(line + WORDS["changed_chat"])
+        self.page = line + WORDS["changed_page"]
 
 
 def typed_name(name):
@@ -225,6 +249,9 @@ def ensure_home():
     """The Assistant folder, made where home_place says when there is none yet. (folder, made_now)."""
     h, there = where_home()
     if there:
+        gone = posts.content_gone(h)            # Your Content renamed or moved by hand: never a new empty one beside it
+        if gone:
+            raise Trouble(gone)
         return posts.need_home(), False
     return posts.setup(home_path=str(h)), True
 
@@ -426,6 +453,26 @@ def earlier_run(h, src, log):
     return None
 
 
+def since_then(src, rels, run):
+    """What the folder holds now against what its shoot was made from: (the photos that are different now, the photos
+    the shoot never had), as paths in the folder. Every photo that was copied then is read once and compared with the
+    fingerprint the log kept of it, so a photo of the same name is only "the same" when it is. A copy that never got
+    done (a run cut off) is neither: it is finished as always. A photo that can't be read right now is let be here."""
+    was = {m["src"]: m for m in run.get("moves", []) if isinstance(m, dict) and isinstance(m.get("src"), str)}   # the last one of a name is the newest
+    differ, new = [], []
+    for r in rels:
+        m = was.get(r)
+        if m is None:
+            new.append(r)
+        elif m.get("done") and isinstance(m.get("sha256"), str) and m["sha256"]:
+            try:
+                if posts.file_sha(src / r) != m["sha256"]:
+                    differ.append(r)
+            except OSError:
+                pass
+    return differ, new
+
+
 # ---------- the job record the page follows ----------
 
 def job_write(**facts):
@@ -488,11 +535,15 @@ def waiting_folder():
 
 # ---------- making it ----------
 
-def make(folder, progress=None, name=None):
+def make(folder, progress=None, name=None, add=False):
     """Make a post kit from one folder of finished photos (see the top of this file). Returns the kit folder.
     Raises Trouble with plain words for every stop. `name`: a name of their own for the shoot (the box's name box,
     or the chat's --name), used only when this folder has not made a shoot before; a name that is taken, theirs or
-    the folder's, raises NeedsName before anything is copied."""
+    the folder's, raises NeedsName before anything is copied.
+    A folder that made a shoot before goes back to it, as ever, when it holds the very photos it did (or some of
+    them). When it holds others (T10: the one export folder used again for the next client), nothing is copied
+    (FolderChanged) until it is said which it is: `add`, new edits of the same shoot; `name`, a different shoot,
+    made as a new one."""
     import kit as kit_mod
     progress = progress or (lambda **k: None)
     h, there = where_home()                         # nothing is made until the folder is known to be a shoot
@@ -504,12 +555,18 @@ def make(folder, progress=None, name=None):
     rels = finished_photos(src)
     if not rels:
         raise Trouble(WORDS["none"])
-    done_before = set()
+    done_before, afresh, again = set(), False, []
     if there:
         old = earlier_run(h, src, read_log(h))
+        if old:
+            again, new = since_then(src, rels, old)
+            if (again or new) and not add:
+                if name is None:
+                    raise FolderChanged(old["kit"], len(again), len(new))
+                old, again, afresh = None, [], True         # a different shoot, by its own name: a shoot of its own
         kit_now = _listing(h / posts.CONTENT_NAME / old["kit"] / "Photos") if old else set()
         done_before = {m["src"] for m in (old or {}).get("moves", []) if isinstance(m, dict) and m.get("done")
-                       and isinstance(m.get("dst"), str) and _listed(kit_now, m["dst"]) is not None}
+                       and isinstance(m.get("dst"), str) and _listed(kit_now, m["dst"]) is not None} - set(again)
     need = 0
     for r in rels:
         if r not in done_before:
@@ -524,7 +581,7 @@ def make(folder, progress=None, name=None):
     content = h / posts.CONTENT_NAME
     content.mkdir(parents=True, exist_ok=True)
     log = read_log(h)
-    run = earlier_run(h, src, log)
+    run = None if afresh else earlier_run(h, src, log)
     if run is None:
         when = shoot_date(src, rels)
         own = posts.clean_name(posts.date_name([{"folders": [src.name]}]))     # the folder's own name
@@ -553,10 +610,22 @@ def make(folder, progress=None, name=None):
         run["again"] = datetime.now().isoformat(timespec="seconds")
         say(f"This folder made \"{run['kit']}\" before: going back to it (photos already there are left as they are)."
             + (" The name it has is kept." if name is not None else ""))
+        if again:
+            say(f"{len(again)} photo{_s(len(again))} saved again since then: the new one{_s(len(again))} "
+                f"come{'s' if len(again) == 1 else ''} in beside the earlier one{_s(len(again))}, which stay{'s' if len(again) == 1 else ''}.")
     kit = content / run["kit"]
     before = {m["src"]: m["dst"] for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str) and isinstance(m.get("dst"), str)}
     names = names_for(rels, before, _listing(kit / "Photos"))
     by_src = {m["src"]: m for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str)}
+    if again:
+        # new edits under names the shoot already has: each comes in under a free name; the earlier photo, and its
+        # line in the log, stay (nothing is ever written over)
+        listing = set(_listing(kit / "Photos")) | set(before.values()) | set(names.values())
+        for r in again:
+            m = {"src": r, "dst": _free_name(names[r], listing)}
+            listing.add(m["dst"])
+            run["moves"].append(m)
+            by_src[r] = m
     for r in rels:
         if r not in by_src:
             m = {"src": r, "dst": names[r]}
@@ -624,7 +693,7 @@ def make(folder, progress=None, name=None):
     return kit
 
 
-def run_job(folder, name=None):
+def run_job(folder, name=None, add=False):
     """`make --job`: the page server's detached run. One at a time (a lock); every line the page sees in the job.
     A name that is taken leaves the job "taken", with the folder that is waiting kept for the page server (exit 4)."""
     import kit as kit_mod
@@ -635,7 +704,11 @@ def run_job(folder, name=None):
             return 3
         job_write(state="working", words=WORDS["starting"], done=0, of=0)
         try:
-            kit = make(folder, progress=lambda **k: job_write(**k), name=name)
+            kit = make(folder, progress=lambda **k: job_write(**k), name=name, add=add)
+        except FolderChanged as t:
+            job_write(state="stopped", words=t.page, done=0, of=0)
+            say("STOP: " + str(t))
+            return 1
         except NeedsName as t:
             job_write(state="taken", words=t.page, name=t.suggest, done=0, of=0, **{"from": str(Path(folder).expanduser())})
             say("NAME TAKEN: " + str(t))
@@ -661,6 +734,7 @@ def main():
     mk.add_argument("folder")
     mk.add_argument("--for", dest="make", choices=MAKES, default="reel", help="the page to name at the end")
     mk.add_argument("--name", help="a name of their own for the shoot, when the folder's name is taken (used only for a folder that has not made a shoot yet)")
+    mk.add_argument("--add", action="store_true", help="the folder made a shoot before and has changed since: these are new edits of that same shoot, so bring them into it")
     mk.add_argument("--job", action="store_true", help="the page server's run: follow it in new-shoot-job.json")
     sub.add_parser("status", help="what the page follows, as JSON")
     a = ap.parse_args()
@@ -668,7 +742,7 @@ def main():
         say(json.dumps(job(), ensure_ascii=False))
         return 0
     if a.job:
-        return run_job(a.folder, a.name)
+        return run_job(a.folder, a.name, a.add)
     import kit as kit_mod
     HOME.mkdir(parents=True, exist_ok=True)
     with kit_mod._held(LOCK, 2.0) as got:   # one at a time, the page's job and the chat's alike (review, Nov 21)
@@ -676,7 +750,7 @@ def main():
             say("STOP: " + WORDS["busy"])
             return 3
         try:
-            kit = make(a.folder, progress=lambda **k: None, name=a.name)
+            kit = make(a.folder, progress=lambda **k: None, name=a.name, add=a.add)
         except Trouble as t:
             say("STOP: " + str(t))
             return 1

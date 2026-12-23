@@ -100,6 +100,10 @@ ASK_UNCHANGED = ("The older page's own list of this shoot's photos isn't there, 
                  "or take any out?\" Only if they say no, never: run `look` again with --photos-unchanged, which lists "
                  "each reel's photos by file name for you to read back. If they did, or aren't sure, the reel stays where "
                  "it is.")
+# OUR numbered list, there and not readable: never "no numbers yet" (T46; bring_older_designs.py says the same words)
+SHEET_TROUBLE = ("this shoot's own numbered list of photos here is there but can't be read right now (the drive, or a "
+                 "file cut short). It is never taken for \"no numbers yet\" and never written over (numbering the photos "
+                 "again could give them other numbers), so nothing was brought for this shoot")
 NAME_ORDER_NOT_PROOF = ("its photos are matched by name order only, which is not proof (it is wrong if a photo was ever "
                         "added on the older pages). Read the photo names `look --photos-unchanged` lists for it back to "
                         "them, and only on their yes that those are its photos run bring with --photos-unchanged "
@@ -231,6 +235,9 @@ class Numbers:
         rows = arrange.sheet_rows(self.kit)
         self.ours = {}
         self.predicted = self.some_new = False
+        self.unread = kit_mod.list_unread(self.kit)
+        if self.unread:                 # there and not to be read: nothing is predicted, and `bring` makes no list
+            return
         try:
             names = [f for f in os.listdir(self.folder) if not f.startswith(".") and f.lower().endswith(OUR_PHOTOS)
                      and (self.folder / f).is_file()]
@@ -327,6 +334,8 @@ class Numbers:
         """(file name, our number) for an older number. Raises Unproven(why)."""
         if type(n) is not int:
             raise Unproven(f"\"{n}\" is not a photo number")
+        if self.unread:
+            raise Unproven(SHEET_TROUBLE)
         if not self.old_name:
             raise Unproven(self.why_not or "the photo numbers can't be checked")
         name = self.old_name.get(n)
@@ -1084,7 +1093,9 @@ class Shoot:
             return
         say(f"  Post kit: \"{self.kit.name}\".")
         n = self.numbers
-        if n.how:
+        if n.unread:
+            pass                                    # each line below says why; nothing is said about numbering
+        elif n.how:
             say(f"  How the photo numbers were checked: {n.how}."
                 + (" Some photos in this shoot's Photos folder have no number here yet; bringing numbers them first "
                    "(shown below as they will be)." if n.some_new else

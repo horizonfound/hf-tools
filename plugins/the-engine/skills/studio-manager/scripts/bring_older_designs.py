@@ -137,9 +137,7 @@ NAME_ORDER_NOT_PROOF = ("its photos are matched by name order only, which is not
                         "--names-confirmed")
 RECORD_TROUBLE = ("one of {what} here is there but can't be read right now (the drive, or a file cut short). It is "
                   "never taken for nothing and never written over, so none was brought")
-SHEET_TROUBLE = ("this shoot's own numbered list of photos here is there but can't be read right now (the drive, or a "
-                 "file cut short). It is never taken for \"no numbers yet\" and never written over (numbering the photos "
-                 "again could give them other numbers), so nothing was brought for this shoot")
+SHEET_TROUBLE = BO.SHEET_TROUBLE        # our own numbered list, there and not readable: the same words from both commands
 HER_LIST_TROUBLE = "the older page's list of this shoot's photos is there but can't be read as a list of photos"
 NOT_A_DESIGN = "the older record is not laid out as a design"
 WHY = {     # design.validate_state's short reasons, in plain words

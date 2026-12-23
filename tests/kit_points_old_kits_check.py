@@ -51,6 +51,9 @@ STAMP = re.compile(rb'"(pid|started|ended|at|when|tried|seen|mtime|mtime_ns|t|up
 # picture's cache mark (v=...), a page's stamp, a time in nanoseconds, a run's or a post's own id
 OF_THE_MOMENT = ((re.compile(rb"([?&;]v=)[0-9a-f]{8}"), rb"\1V"), (re.compile(rb'"stamp": ?"[0-9a-f]{12}"'), b'"stamp": "S"'),
                  (re.compile(rb"\b\d{13,}\b"), b"N"), (re.compile(rb'"[0-9a-f]{16}"'), b'"ID"'))
+# N29 and T46, v26 drive safety: the version before of the picker's order and of the numbered list is kept beside it
+# now. A new file of ours, never a changed record: left out by name here, and every other file is still compared.
+PREV_KEPT = {".kit/arrange.prev.json", ".kit/sheet.prev.json"}
 DATED_FOLDER = re.compile(r"/\d{4}-\d\d-\d\d \d{6}(-\d+)?/")
 
 
@@ -262,7 +265,7 @@ def main():
             w2, kits2, first2, second2, mid2, end2, old_records, exports2 = world(base / "was" / "w", a.port + 12, old)
             for name in kits:
                 x, y = old_records[name], now_records[name]
-                d = sorted(f for f in set(x) | set(y) if x.get(f) != y.get(f))
+                d = sorted(f for f in set(x) | set(y) if x.get(f) != y.get(f) and not (f in PREV_KEPT and f not in x))  # N29 and T46, v26 drive safety
                 case(f"{name}: after the very same steps, its records are file for file what the code as it was leaves (clock times and the scratch path aside)", d == [], d[:12])
             was_fix = {name: sorted(f for f in set(mid2[k.name]) | set(end2[k.name]) if mid2[k.name].get(f) != end2[k.name].get(f)) for name, k in kits2.items()}
             case("(the code as it was holds still the same way when driven again)", all(v == [] for v in was_fix.values()), was_fix)
