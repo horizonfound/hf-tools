@@ -78,14 +78,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import backup  # noqa: E402  (copy_with_hash, sha256_of, identity, ours_to_redo, onto_itself, DIFFERS: used, never copied)
 import cards  # noqa: E402  (the ledger: is the card that is in the card of this very backup?)
+import record_file  # noqa: E402  (one way to save a record whole and keep the version before; one way to read it back)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
-from where import locate, same_place  # noqa: E402
+from where import drive_note, locate, same_place, today  # noqa: E402
 this_computer.utf8_output()
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 LOCK = HOME / "second-copy.lock"            # one second copy at a time on this computer
 RUNNING = HOME / "second-copy.running.json"  # who holds the lock: {pid, studio, card, to_name}; read by the report and by eject
 RECORD = "second-copy.json"                 # in the backup's records: how far this copy has got
+#                                             (second-copy.prev.json beside it: the version before, kept by every
+#                                             save, and the same as the record whenever the copy is at rest)
 BEFORE = "manifest.before-second-copy.json"  # the backup's manifest as it was, kept once
 MISSED = "second-missed.json"               # written by night.py: the saved second drive was not plugged in
 MARGIN = 2 * 1024 ** 3                      # room kept free beyond the files themselves (as the backup keeps)
@@ -183,6 +186,24 @@ OUR_WORDS = {
     "follow_gone": "{n} file{s} of the copy {are} not where {they} {were} left.",
     "follow_unproved": "{n} file{s} could not be proved the same after the move.",
     "follow_cant": "something unexpected stopped it.",
+    # ---- drive safety, Dec 23 (all ours, all drafts)
+    # T38: the copy's own record is there and can't be read, and neither can the version before or the second
+    # drive's own copy of it. Nothing is written.
+    "record_unreadable": ("I can't read this second copy's own record right now, so I haven't changed anything. "
+                          "Tell the Assistant."),
+    "record_unreadable_made": ("I can't read this second copy's own record right now, so I can't tell whether it "
+                               "still has the same folders and names as {photos}. Tell the Assistant."),
+    # T39: the second drive stopped answering while the copy was taking its new names
+    "follow_dropped": ("Your second copy on {drive} was part way through taking its new folders and names when "
+                       "{drive} stopped answering. Plug {drive} back in and it will finish by itself."),
+    "follow_dropped_why": "the drive stopped answering part way.",
+    # T7: a drive is plugged in where the copy's drive used to be, and none of the copy's files are on it
+    "follow_not_here": ("I can't find your second copy on the drive called {drive} that is plugged in right now, "
+                        "so it still has the folders and names from before. If that is a different drive with the "
+                        "same name, plug in the one that has the copy and it will catch up."),
+    "follow_not_here_why": "this copy's files are not on the drive that is plugged in.",
+    # D15: carrying on after a stop, what was already copied is read again first
+    "rechecking": "Checking what was already copied to {drive} before carrying on: {done} of {total}.",
 }
 
 
@@ -207,9 +228,20 @@ def plural(n, **forms):
             "es": "es" if one else "", **forms}
 
 
-def write_whole(path, obj):
-    """A record written whole or not at all: a scratch name of our own, then put in place."""
+def write_whole(path, obj, prev=False, firm=False):
+    """A record written whole or not at all: a scratch name of our own, then put in place.
+    prev=True (the copy's own record, second-copy.json): the version before is kept beside it as
+    second-copy.prev.json (record_file.write_whole: the same bytes in the record itself); firm=True also waits for
+    the drive to have it. Only ever called with prev=True by whoever read the record first and holds this
+    computer's one second-copy lock, so what is being saved is the newest there is: if the file on the drive will
+    not open at that instant to be kept as the version before (a PC), it is saved the plain way, as before."""
     path = Path(path)
+    if prev:
+        try:
+            record_file.write_whole(path, obj, prev=True, sync=firm)
+            return
+        except record_file.Busy:
+            pass
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
@@ -233,6 +265,91 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
+
+
+# ---------------------------------------------------------------- the copy's own record (second-copy.json)
+
+def mirror_name_of(studio, manifest):
+    """The name a backup's second copy keeps its own hidden records under on the second drive."""
+    studio = Path(studio)
+    session = (manifest or {}).get("session") or (studio.parent.name if studio.name == "_studio" else studio.name)
+    return this_computer.safe_name(session, limit=120)
+
+
+def read_record(studio, places=(), wait=1.0):
+    """(the copy's own record, how) for a backup's records folder. Never raises. how is
+      "ok"          the record, as it is on the drive
+      "missing"     there is none (and no version before): this backup has no second copy on record. rec is None
+      "prev"        the record is there and can't be read (cut short, emptied), or is gone, and the version
+                    before (second-copy.prev.json) reads fine: that one
+      "mirror"      neither can be read, and the second drive's own copy of the record (keep_mirror_record) can,
+                    is this backup's, and one of its files is really there: that one
+      "busy"        the record would not open just now (another program has it, on a PC). rec is None
+      "unreadable"  it is there, it can't be read, and nothing stands in for it. rec is None
+    "busy" and "unreadable" are never "there is no second copy": the caller stops with a plain line and writes
+    nothing (T38: read as "none", the copy disowned the folders it had made). A record read as "prev" or
+    "mirror" may be a save behind: every file is found again by what is really on the drive (align, and the
+    copy's own compare), never trusted. `places`: folders a second copy of this backup may be in (the place just
+    pressed); the place the backup's own list names and every drive plugged in are looked at too."""
+    studio = Path(studio)
+    path = studio / RECORD
+    try:
+        rec, how = record_file.read(path, wait=wait)
+    except record_file.Busy:
+        return None, "busy"
+    except record_file.Unreadable:
+        rec, how = None, "unreadable"
+    except OSError:
+        return None, "busy"
+    if how == "prev":
+        _claim_going(studio, rec)
+    if how != "unreadable":
+        return rec, how
+    manifest = read_json(studio / "manifest.json", {}) or {}
+    files = manifest.get("files") or {}
+    name = mirror_name_of(studio, manifest)
+    tops = [str(p) for p in places if p] + ([str(manifest["second"])] if manifest.get("second") else [])
+    try:
+        tops += [str(v["path"]) for v in this_computer.volumes() if not v.get("system")]
+    except Exception:  # noqa: BLE001  (a look for a stand-in never stops anything)
+        pass
+    seen = set()
+    for top in tops:
+        if top in seen:
+            continue
+        seen.add(top)
+        state, got = record_file.look(Path(top) / MIRROR_RECORDS / name / RECORD, wait=0.2)
+        if (state == "ok" and got.get("layout") == LAYOUT_MAIN and got.get("mirror") == name
+                and isinstance(got.get("files"), dict) and set(got["files"]) <= set(files)
+                and holds_copy(Path(top), got["files"], files, Names())):
+            _claim_going(studio, got)
+            return got, "mirror"
+    return None, "unreadable"
+
+
+def _claim_going(studio, rec):
+    """A record that stands in for the real one may be one save behind, and that save may have been "this folder
+    is this copy's own" (written before the folder is made). The note of the file being copied says which folder:
+    it is only ever written after its folder was found free and put on record, so that folder is this copy's."""
+    going = read_json(Path(studio) / GOING)
+    if not (isinstance(rec, dict) and rec.get("layout") == LAYOUT_MAIN and isinstance(going, dict)):
+        return
+    rel = going.get("at")
+    if not (isinstance(rel, str) and "/" in rel and same_place(str(going.get("place") or ""), str(rec.get("place") or ""))):
+        return
+    top = rel.split("/")[0]
+    if top != MIRROR_RECORDS and not ours(rec, top):
+        rec.setdefault("folders", []).append(top)
+
+
+def save_record(studio, rec, rest=False, firm=False):
+    """Save the copy's own record, the version before kept beside it. rest=True (the copy has stopped, finished
+    or followed: nothing more is coming): saved twice, so the version before is the record itself, and a record
+    that later can't be read is stood in for by one that says exactly the same."""
+    path = Path(studio) / RECORD
+    write_whole(path, rec, prev=True, firm=firm or rest)
+    if rest:
+        write_whole(path, rec, prev=True, firm=True)
 
 
 # ---------------------------------------------------------------- drives, by name
@@ -378,7 +495,7 @@ def missed(studio):
     if note.get("there"):
         # the drive was plugged in and the copy was refused before a byte was written (night.py kept the words:
         # ours, from this file, never a path). A copy that started and stopped is said by status(), not here.
-        return str(note.get("words") or "") or None if not isinstance(read_json(studio / RECORD), dict) else None
+        return str(note.get("words") or "") or None if read_record(studio, wait=0.3)[1] == "missing" else None
     return OUR_WORDS["missed"]
 
 
@@ -563,15 +680,26 @@ class Names:
 
     def __init__(self):
         self.dirs = {}
+        self.failed = set()     # folders that are there and would not list (T39): the drive is not answering
 
     def of(self, folder):
         k = str(folder)
         if k not in self.dirs:
             try:
                 self.dirs[k] = {fold(n): n for n in os.listdir(folder)}
-            except OSError:
+            except (FileNotFoundError, NotADirectoryError):
                 self.dirs[k] = None          # no such folder (yet)
+            except OSError:
+                self.dirs[k] = None          # there, and it would not list: never read as "nothing is in it"
+                self.failed.add(k)
         return self.dirs[k]
+
+    def answering(self, top):
+        """Can the drive be listed right now? Asked afresh of the copy's own top folder. False when it can't (the
+        drive was pulled, or stopped answering), or when any folder looked at since would not list: then "that
+        name is not there" was never an answer, and nothing may be concluded from it (T39)."""
+        self.dirs.pop(str(top), None)
+        return self.of(top) is not None and not self.failed
 
     def has(self, path):
         """The name, as it is spelled there, of whatever holds this name in its folder (in any spelling), or None."""
@@ -656,9 +784,101 @@ def ours(rec, top):
     return fold(top) in {fold(x) for x in rec.get("folders") or []}
 
 
-def align(place, mirror_name, view, studio, rec, files, save):
+PROOF_TRIES = 3     # how many files that are there under the right name and size, and read as something else,
+#                     are tried before a folder is said not to hold the copy
+
+
+def holds_copy(place, recs, files, names, keys=None, also=()):
+    """Is this copy really in this folder (T7: a copy used to be known only by its drive's path, so another
+    drive plugged in under the same name had its folders renamed)? True when at least one of the copy's files is
+    there under the exact name on record, at its size, and reads in full as the hash the backup recorded. A
+    look and a read; nothing is changed. The smallest file is read first (one small read on an ordinary day), a
+    photo in a shoot's folder before a camera's own small file in the hidden records, and after PROOF_TRIES files
+    that read as something else the answer is no. `keys`: only these files (one shoot's folder); `also`: more
+    (key, place) pairs to look at, for a file a cut-off run's log says may have got further than the record."""
+    place = Path(place)
+    cands = [(k, (recs.get(k) or {}).get("at")) for k in (recs if keys is None else keys)
+             if k in files and (recs.get(k) or {}).get("ok") and (recs.get(k) or {}).get("at")]
+    cands += [(k, rel) for k, rel in also if k in files and isinstance(rel, str) and rel]
+    cands = [c for c in cands if (files[c[0]].get("size") or 0) > 0 and files[c[0]].get("sha256")]
+    cands.sort(key=lambda c: (Path(c[1]).parts[0] == MIRROR_RECORDS, files[c[0]]["size"], c[1]))
+    tried, seen = 0, set()
+    for k, rel in cands:
+        if (k, rel) in seen:
+            continue
+        seen.add((k, rel))
+        p = place / Path(*rel.split("/"))
+        try:
+            if not names.exact(p) or os.stat(p).st_size != files[k]["size"]:
+                continue
+        except OSError:
+            continue
+        if same_hash(p, files[k]):
+            return True
+        tried += 1
+        if tried >= PROOF_TRIES:
+            break
+    return False
+
+
+def rec_place(rec):
+    """The folder a copy's record says the copy is in: the place itself for a copy that looks like the photo
+    drive; for the earlier kind, the folder its own folder (named for the backup) sits in. None when unknown."""
+    if not isinstance(rec, dict):
+        return None
+    if rec.get("place"):
+        return Path(rec["place"])
+    if not rec.get("to"):
+        return None
+    return Path(rec["to"]) if rec.get("layout") == LAYOUT_MAIN else Path(rec["to"]).parent
+
+
+def place_now(rec):
+    """Where this copy's place is today, or None when its drive is not plugged in (T7). By the drive's own ID
+    when the record has it (where.today): the same drive under another path ("LaCie 1") is found, and another
+    drive sitting at the recorded path, when its own ID can be read and differs, is not taken for it. A record
+    with no ID goes by its path, as before."""
+    was = rec_place(rec)
+    if was is None:
+        return None
+    note = rec.get("drive") if isinstance(rec.get("drive"), dict) else None
+    try:
+        now = today(str(was), note)
+        return now if now is not None and now.is_dir() else None
+    except OSError:
+        return None
+
+
+def same_copy_place(rec, place):
+    """Is `place` (a folder on a drive plugged in now) where this record's copy is? By the drives' own IDs when
+    the record has one and the drive there says its own (T7: the same drive under another path is the same
+    copy, and another drive at the same path is not); otherwise by the path, as before."""
+    was = rec_place(rec)
+    if was is None:
+        return False
+    note = rec.get("drive") if isinstance(rec.get("drive"), dict) else None
+    now = drive_note(place)
+    if note and note.get("id") and now and now.get("id"):
+        return str(note["id"]) == str(now["id"]) and place_key(note.get("rel") or "") == place_key(now.get("rel") or "")
+    return same_place(str(was), str(place))
+
+
+def note_drive(rec, place):
+    """Put on record which drive this copy is on: its own ID, its name, and the copy's place on it (T7). An ID
+    already on record is never forgotten because the drive can't say its own just now."""
+    note = drive_note(place)
+    if note and (note.get("id") or not (rec.get("drive") or {}).get("id")):
+        rec["drive"] = note
+
+
+def align(place, mirror_name, view, studio, rec, files, save, was=None):
     """Give the files of this copy that are already on the second drive the folders and names the photo drive
-    has now. Returns {"moved", "problems" (plain words, never a path), "gone", "unproved"}.
+    has now. Returns {"moved", "problems" (plain words, never a path), "gone", "unproved"}, and, when it stopped
+    for one of these two reasons, "dropped": True (the drive stopped answering part way, T39: nothing is
+    concluded from a folder that would not list, and the copy's list of its own folders is as it was) or
+    "not_here": True (a drive is at this place and none of the copy's files could be proved to be on it, T7:
+    nothing was moved, and neither the record nor the log was changed). `was`: the path the record knows the
+    place by, when the same drive is plugged in under another one today.
 
     Renames on the second drive only. A whole shoot folder that only changed its name goes in one step, as on
     the photo drive; then each file whose name differs. Everything is written to the follow log before it is
@@ -681,16 +901,52 @@ def align(place, mirror_name, view, studio, rec, files, save):
     dirty = False               # the record changed here and is not saved yet
     log_dirty = False           # the log changed here and is not written yet
     changed = set()             # the files whose place on the second drive this run changed
+    proven = [False]            # one of this copy's files has been read here and is the backup's (T7)
 
     def at(k):
         return recs[k]["at"]
+
+    def here(p):
+        """Is a path a log or a note kept the place this copy is in (under the path it has today, or the one
+        the record knows it by)?"""
+        return same_place(str(p or ""), str(place)) or (was is not None and same_place(str(p or ""), str(was)))
+
+    def dropped():
+        """The second drive stopped answering (T39). What could not be listed is never read as "not there": no
+        file is called gone, no folder leaves the copy's list of its own folders, and the run in the log is left
+        unfinished, so the next follow picks it up from the log and from what is really on the drive. The record
+        is saved only where a file really moved."""
+        out.update({"problems": [OUR_WORDS["follow_dropped_why"]], "gone": 0, "dropped": True, "moved": len(changed)})
+        try:
+            if changed or dirty:
+                save()
+            if changed:                 # (never for a cut-off run only marked "picked up" in memory: with the drive
+                write_whole(log_path, log)   # not answering, its files were not looked for, and its log must stand)
+        except OSError:
+            pass
+        return out
+
+    def not_here():
+        """None of this copy's files could be proved to be in this place (T7): another drive under the same
+        name, or the copy is no longer on this one. Nothing is moved and nothing is written."""
+        out.update({"problems": [OUR_WORDS["follow_not_here_why"]], "gone": 0, "not_here": True, "moved": 0})
+        return out
+
+    def prove(only=None, also=()):
+        if holds_copy(place, recs, files, names, keys=only, also=also):
+            proven[0] = True
+            return True
+        return False
+
+    if not names.answering(place):
+        return dropped()
 
     # A copy killed in the moment between a file landing under its name and the record hearing of it: the note
     # written before that file's first byte says which file and where. When it is there, in one of this copy's
     # own folders, and its hash is the backup's, it is this copy's file: on record now, so it takes a new name
     # with the others instead of staying behind under the old one.
     going = read_json(Path(studio) / GOING)
-    if isinstance(going, dict) and same_place(str(going.get("place") or ""), str(place)):
+    if isinstance(going, dict) and here(going.get("place")):
         k, rel = going.get("key"), going.get("at")
         if (k in files and isinstance(rel, str) and rel and not (recs.get(k) or {}).get("ok")
                 and (Path(rel).parts[0] == MIRROR_RECORDS or ours(rec, Path(rel).parts[0]))
@@ -698,11 +954,28 @@ def align(place, mirror_name, view, studio, rec, files, save):
                 and names.exact(place / rel) and same_hash(place / rel, files[k])):
             recs[k] = {"ok": True, "from": "there", "note": "found where a copy that was cut off had left it", "at": rel}
             dirty = True
+            proven[0] = True
     keys = [k for k, r in recs.items() if r.get("ok") and r.get("at") and k in files]
+
+    # Before a cut-off run's log is acted on (and marked picked up): is this copy really here (T7)? A file of
+    # that run may be further along than the record says, so the places its log names are looked at too.
+    cut = [r for r in log["runs"] if isinstance(r, dict) and not r.get("finished") and here(r.get("place"))]
+    if cut and keys:
+        also = []
+        for r in cut:
+            for m in (r.get("moves") if isinstance(r.get("moves"), list) else []):
+                if isinstance(m, dict) and m.get("key") in recs:
+                    also += [(m["key"], m.get(x)) for x in ("to", "via", "from")]
+            for f in (r.get("folders") if isinstance(r.get("folders"), list) else []):
+                if isinstance(f, dict) and f.get("from") and f.get("to"):
+                    also += [(k, f["to"] + at(k)[len(f["from"]):]) for k in keys
+                             if at(k) == f["from"] or at(k).startswith(f["from"] + "/")]
+        if not prove(also=also):
+            return dropped() if not names.answering(place) else not_here()
 
     # a run that was cut off: where its log says a file may have got to is looked at first
     for run in log["runs"]:
-        if run.get("finished") or not same_place(str(run.get("place") or ""), str(place)):
+        if run.get("finished") or not here(run.get("place")):
             continue
         for f in run.get("folders", []):
             if names.exact(place / f["to"]) and not names.exact(place / f["from"]):
@@ -791,8 +1064,14 @@ def align(place, mirror_name, view, studio, rec, files, save):
         if loc is not None:           # (not on the photo drive just now: its copy stays where it is)
             want[k] = mirror_rel(loc, view, mirror_name)
     diffs = [k for k in want if at(k) != want[k]]
+    if not names.answering(place):
+        return dropped()        # (what "is not there" above was a drive that had stopped answering)
     if lost:
         out["gone"] += len(lost)
+    if diffs and not proven[0] and not prove():
+        # Something is to be moved, and not one of this copy's files could be proved to be here: this is not
+        # the drive the copy is on (or the copy has gone from it). Nothing on it is renamed.
+        return dropped() if not names.answering(place) else not_here()
     if not diffs:
         if rec.get("prefix") != view["prefix"] and not lost:
             rec["prefix"] = view["prefix"]
@@ -839,6 +1118,10 @@ def align(place, mirror_name, view, studio, rec, files, save):
         top = Path(v).parts[0]
         if len(Path(v).parts) > 1 and names.has(place / top) is not None and not ours(rec, top):
             continue
+        if not prove(only=ks):
+            continue                    # (T7) a whole folder is renamed only when one of the copy's own files is
+            #                             proved to be in it: a folder of that name that holds none of them is
+            #                             not this copy's to rename. Its files are looked at one by one, below.
         steps.append({"from": u, "to": v})
     if steps:
         run["folders"] = steps
@@ -870,6 +1153,8 @@ def align(place, mirror_name, view, studio, rec, files, save):
             write_whole(log_path, log)
             save()
         if out["problems"]:
+            if not names.answering(place):
+                return dropped()
             run["problems"] = list(out["problems"])
             out["moved"] = len(changed)
             write_whole(log_path, log)
@@ -903,6 +1188,8 @@ def align(place, mirror_name, view, studio, rec, files, save):
         if names.has(dst) is not None and "/".join(fold(x) for x in Path(m["to"]).parts) not in sources \
                 and not this_computer.same_file_twice(place / m["from"], dst):     # (its own second name: see one())
             stop(OUR_WORDS["follow_in_way"])
+    if not names.answering(place):
+        return dropped()                # (a name that "is not there" on a drive that is not answering says nothing)
     if out["problems"]:
         run["problems"] = list(out["problems"])
         out["moved"] = len(changed)
@@ -992,6 +1279,11 @@ def align(place, mirror_name, view, studio, rec, files, save):
                     save()
     except OSError:
         stop(OUR_WORDS["follow_cant"])
+    if not names.answering(place):
+        # (T39) the drive went away while files were taking their names. Before Dec 23 the lines below read "I
+        # can't list it" as "none of this copy's folders are there" and emptied the copy's list of its own
+        # folders: every later follow then found its own folders in its way, for good.
+        return dropped()
     out["moved"] = len(changed)
     if out["gone"]:
         out["problems"].append(OUR_WORDS["follow_gone"].format(**plural(out["gone"])))
@@ -1020,7 +1312,10 @@ def align(place, mirror_name, view, studio, rec, files, save):
         except OSError:
             continue
     names.forget()
-    rec["folders"] = [t for t in rec["folders"] if names.has(place / t) is not None]
+    listed = names.of(place)
+    if listed is None or names.failed:
+        return dropped()        # (T39) a folder leaves the copy's list only when the drive was listed and it is not there
+    rec["folders"] = [t for t in rec["folders"] if fold(t) in listed]
     if not out["problems"]:
         rec["prefix"] = view["prefix"]
         run["finished"] = datetime.now().isoformat(timespec="seconds")
@@ -1087,21 +1382,23 @@ def follow(arg):
 
 def _follow(arg):
     root, studio = locate(arg)
-    rec = read_json(studio / RECORD)
+    rec, how = read_record(studio)
+    if how in ("unreadable", "busy"):
+        # (T38) the record is there and can't be read: never "this backup has no second copy". Nothing is written.
+        return {"state": "problem", "moved": 0, "words": OUR_WORDS["record_unreadable"]}
     if not isinstance(rec, dict) or not any(r.get("ok") for r in (rec.get("files") or {}).values()):
         return {"state": "none", "moved": 0, "words": ""}
     if rec.get("layout") != LAYOUT_MAIN:
         return {"state": "card", "moved": 0, "words": ""}
     manifest = read_json(studio / "manifest.json", {}) or {}
     files = manifest.get("files") or {}
-    place = Path(rec.get("place") or rec.get("to") or "")
     name = str(rec.get("to_name") or "your second drive")
     photos = drive_name(root)
     was = dict(rec.get("follow") or {})
 
     def note(state, line="", **more):
         rec["follow"] = dict({"state": state, "when": datetime.now().isoformat(timespec="seconds"), "line": line}, **more)
-        write_whole(studio / RECORD, rec)
+        save_record(studio, rec, rest=True)
         behind = lambda f: (f.get("state"), f.get("line")) if f.get("state") in ("waiting", "problem") else None  # noqa: E731
         if behind(was) != behind(rec["follow"]) and (studio / "report.html").is_file():
             rebuild_report(studio)      # the line under "Second copy made" comes or goes on the page as a file too
@@ -1135,7 +1432,9 @@ def _follow(arg):
         return {"state": "waiting", "moved": 0, "words": line}
     lock, got = held
     try:
-        fresh = read_json(studio / RECORD)      # as it is now that the lock is ours (a follow just before may have moved files)
+        fresh, how = read_record(studio)        # as it is now that the lock is ours (a follow just before may have moved files)
+        if how in ("unreadable", "busy"):
+            return {"state": "problem", "moved": 0, "words": OUR_WORDS["record_unreadable"]}
         if isinstance(fresh, dict) and fresh.get("layout") == LAYOUT_MAIN:
             rec.clear()
             rec.update(fresh)
@@ -1148,11 +1447,10 @@ def _follow(arg):
                 was = {"state": "waiting", "line": str(later.get("line") or "")}
         mirror_name = rec.get("mirror") or this_computer.safe_name(manifest.get("session") or studio.name, limit=120)
 
-        try:
-            there = place.is_dir()
-        except OSError:
-            there = False
-        if not there:
+        # (T7) where the copy's drive is today: by its own ID when the record has it, so the same drive under
+        # another path is found, and another drive at the old path is not taken for it
+        place = place_now(rec)
+        if place is None:
             line = OUR_WORDS["follow_waiting"].format(drive=name)
             if (was.get("state"), was.get("line")) != ("waiting", line):
                 note("waiting", line)
@@ -1160,16 +1458,36 @@ def _follow(arg):
         view = main_view(root, studio, files)
         saved = []
         try:
-            got_ = align(place, mirror_name, view, studio, rec, files, lambda: (saved.append(1), write_whole(studio / RECORD, rec)))
+            got_ = align(place, mirror_name, view, studio, rec, files, lambda: (saved.append(1), save_record(studio, rec)),
+                         was=rec_place(rec))
         except OSError:
             got_ = {"moved": 0, "problems": [OUR_WORDS["follow_cant"]]}
+        if got_.get("dropped") or got_.get("not_here"):
+            # (T39) the drive stopped answering part way, or (T7) the drive at that place does not hold this copy:
+            # the copy waits for its drive. The next look that sees the drive carries on from the log.
+            line = OUR_WORDS["follow_dropped" if got_.get("dropped") else "follow_not_here"].format(drive=name)
+            if got_["moved"] or saved or (was.get("state"), was.get("line")) != ("waiting", line):
+                note("waiting", line, moved=got_["moved"])
+            return {"state": "waiting", "moved": got_["moved"], "words": line}
+        # A record that stood in for one that could not be read (T38) is saved back whole under its own name, and
+        # a record with no note of its drive's own ID learns it now (T7), once this very place is known to hold
+        # the copy's files.
+        mend = how != "ok"
+        if not (rec.get("drive") or {}).get("id"):
+            learned = drive_note(place)
+            if learned and learned.get("id") and holds_copy(place, rec.get("files") or {}, files, Names()):
+                rec["drive"] = learned
+                mend = True
         if got_["problems"]:
             line = OUR_WORDS["follow_problem"].format(drive=name, photos=photos, why=" ".join(got_["problems"]))
-            if got_["moved"] or saved or (was.get("state"), was.get("line")) != ("problem", line):
+            if got_["moved"] or saved or mend or (was.get("state"), was.get("line")) != ("problem", line):
                 note("problem", line, moved=got_["moved"])      # (the same problem met again, nothing moved: nothing rewritten)
                 keep_mirror_record(place, mirror_name, rec)
             return {"state": "problem", "moved": got_["moved"], "words": line}
         if not got_["moved"] and not saved and was.get("state") not in ("waiting", "problem"):
+            if mend:
+                save_record(studio, rec, rest=True)
+                keep_mirror_record(place, mirror_name, rec)
             return {"state": "same", "moved": 0, "words": ""}
         line = OUR_WORDS["follow_done"].format(drive=name, photos=photos)
         note("done", line, moved=got_["moved"])
@@ -1192,11 +1510,44 @@ def behind_how(studio, rec):
         return "waiting"
     log = read_json(Path(studio) / FOLLOW_LOG)
     place = str(rec.get("place") or "")
+    now = []                    # where the copy's drive is today (T7), asked only when a run names another path
     for run in (log.get("runs") if isinstance(log, dict) and isinstance(log.get("runs"), list) else []):
-        if isinstance(run, dict) and not run.get("finished") and "done" not in run and not run.get("problems") \
-                and same_place(str(run.get("place") or ""), place):
-            return "cut"
+        if isinstance(run, dict) and not run.get("finished") and "done" not in run and not run.get("problems"):
+            at = str(run.get("place") or "")
+            if same_place(at, place):
+                return "cut"
+            if not now:
+                now.append(place_now(rec))
+            if now[0] is not None and same_place(at, str(now[0])):
+                return "cut"
     return ""
+
+
+def learn_drive(studio, rec):
+    """(T7) A record made before the drive's own ID was kept learns it, the first time a drive with an ID is at the
+    recorded path and holds the copy's files. Asked only of a record with no ID; nothing but that one note is
+    written, and nothing on the second drive is touched. Quiet: a drive that can't say its ID is asked again next time."""
+    if (rec.get("drive") or {}).get("id") or rec.get("state") == "copying" or place_now(rec) is None:
+        return
+    if not (drive_note(place_now(rec)) or {}).get("id"):
+        return
+    held = _held_lock()
+    if held is None:
+        return
+    lock, got = held
+    try:
+        rec, how = read_record(studio, wait=0.3)        # as it is now that the lock is ours
+        if how != "ok" or (rec.get("drive") or {}).get("id"):
+            return
+        place = place_now(rec)
+        files = (read_json(Path(studio) / "manifest.json", {}) or {}).get("files") or {}
+        if place is not None and holds_copy(place, rec.get("files") or {}, files, Names()):
+            note_drive(rec, place)
+            save_record(studio, rec, rest=True)
+    finally:
+        if got:
+            this_computer.unlock(lock)
+        lock.close()
 
 
 def follow_all():
@@ -1212,10 +1563,13 @@ def follow_all():
     for folder in sessions:
         try:
             _, studio = locate(folder)
-            rec = read_json(Path(studio) / RECORD)
-            if not isinstance(rec, dict) or rec.get("layout") != LAYOUT_MAIN or not behind_how(studio, rec):
+            rec, how = read_record(studio, wait=0.3)
+            if not isinstance(rec, dict) or rec.get("layout") != LAYOUT_MAIN:
                 continue
-            if not Path(rec.get("place") or "").is_dir():
+            if not behind_how(studio, rec) and how == "ok":     # (a record that stood in for an unreadable one is
+                learn_drive(studio, rec)                        # brought in line and saved back whole: T38)
+                continue
+            if place_now(rec) is None:
                 continue
             if follow(studio).get("state") in ("followed", "same"):
                 n += 1
@@ -1293,19 +1647,35 @@ def preflight(arg, to):
     name = drive_name(place)
     # Which layout. Every new second copy looks like the photo drive. Only a copy of the earlier kind (the card's
     # own layout, in a folder named for the backup) that stopped part way is finished the way it was begun.
-    old = read_json(studio / RECORD)
+    old, how = read_record(studio, places=[place])
+    if how in ("unreadable", "busy"):
+        # (T38) the copy's own record is there and can't be read, and nothing stands in for it. Read as "no copy
+        # was ever started", the folders an earlier run made were taken for somebody else's and the copy could
+        # never be carried on. Stop here, in plain words, with nothing written.
+        raise Refused("record_unreadable", OUR_WORDS["record_unreadable"])
     layout = LAYOUT_MAIN
     if (isinstance(old, dict) and old.get("layout", LAYOUT_CARD) == LAYOUT_CARD and old.get("files")
-            and same_place(str(Path(old.get("to") or "")), str(place / mirror_name))):
+            and same_copy_place(old, place) and same_place(Path(str(old.get("to") or "")).name, mirror_name)):
         layout = LAYOUT_CARD
     main = layout == LAYOUT_MAIN
     second = place if main else place / mirror_name
     mirror = place / MIRROR_RECORDS / mirror_name if main else second / "_studio"
     had = has_second(manifest)
     if had:
-        if same_place(str(Path(had)), str(place)) or same_place(str(Path(had)), str(place / mirror_name)):
-            raise Refused("has_one", OUR_WORDS["has_one"].format(drive=drive_name(had)))
-        raise Refused("has_one_elsewhere", OUR_WORDS["has_one_elsewhere"].format(drive=drive_name(had)))
+        here = same_place(str(Path(had)), str(place)) or same_place(str(Path(had)), str(place / mirror_name))
+        on = drive_name(had)
+        if isinstance(old, dict) and same_place(str(Path(old.get("to") or "")), str(Path(had))):
+            # (T7) the record is that copy's own: where its drive is today says whether this is the same place
+            # (the same drive under another path is; another drive at the same path, when both say their own
+            # IDs, is not), and how to name it
+            if (old.get("drive") or {}).get("id"):
+                here = same_copy_place(old, place)
+            now = place_now(old)
+            if now is not None and not same_place(str(now), str(rec_place(old))):
+                on = drive_name(now)
+        if here:
+            raise Refused("has_one", OUR_WORDS["has_one"].format(drive=on))
+        raise Refused("has_one_elsewhere", OUR_WORDS["has_one_elsewhere"].format(drive=on))
     if main:
         # a copy that looks like the shoots needs the shoots: sorted, checked, and no rename half done
         import settle
@@ -1348,7 +1718,8 @@ def preflight(arg, to):
         # Where each file will go, and whose the folders are. A folder on the second drive with the name of one
         # of this backup's shoots that this copy did not make itself is never copied into: refused here, by name.
         view = main_view(root, studio, files)
-        mine = old.get("folders") or [] if isinstance(old, dict) and same_place(str(Path(old.get("to") or "")), str(place)) else []
+        mine = (old.get("folders") or [] if isinstance(old, dict) and old.get("layout") == LAYOUT_MAIN
+                and same_copy_place(old, place) else [])
         names = Names()
         for key, e in files.items():
             loc = on_main(key, e, view)
@@ -1424,6 +1795,35 @@ def readable(path):
         return False
 
 
+def our_failed_copy(r, dst):
+    """backup.ours_to_redo, believed only for a record that says a copy of OURS was really started there (D20).
+    Every record this file writes for a copy that was started and failed carries "left": what that copy left
+    behind. A record with no "left" (the "not found on the drive" note written before Dec 23), or one that says
+    "ours": false, was never a copy of ours: whatever is under the photo's name is compared with the backup's
+    fingerprint, counted when identical, and never written over."""
+    if not r or r.get("ours") is False or "left" not in r:
+        return False
+    return backup.ours_to_redo(r, dst)
+
+
+def set_aside_failed(dst, aside, rel):
+    """(D15) Move a copy that was recorded as checked and no longer reads as the backup's out from under the
+    photo's name, into `aside` (a folder in this copy's own hidden records on the same drive), under its own
+    place and name. Never deleted, and never over a file (a second one of the same name gets a number). True
+    when it is out of the way; False when it could not be moved (then it stays, and is never written over)."""
+    target = Path(aside) / Path(*str(rel).split("/"))
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if os.stat(dst).st_dev != os.stat(target.parent).st_dev:
+            return False                    # never a copy-and-delete
+        for n in range(1, 100):
+            if this_computer.rename_new(dst, target if n == 1 else target.with_name(f"{target.name}.{n}")):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def set_aside_unchecked(dst):
     """A copy that did not pass its check never stays under the photo's name on the second drive: it goes
     back to the unfinished name it was written under (which every later attempt writes afresh, and which no
@@ -1477,24 +1877,45 @@ def copy_all(plan, always=False):
 
     # the record, log first. A copy to this same place that stopped is carried on; one to another place is kept aside.
     rec_path = where["studio"] / RECORD
-    rec = read_json(rec_path)
-    if isinstance(rec, dict) and not (same_place(str(Path(rec.get("to") or "")), str(second))
+    rec, how = read_record(where["studio"], places=[place])
+    if how in ("unreadable", "busy"):       # (T38; preflight has just asked the same: a record that went bad since)
+        say("REFUSED, before anything was written: " + OUR_WORDS["record_unreadable"])
+        return 2, OUR_WORDS["record_unreadable"]
+    if isinstance(rec, dict) and not (same_copy_place(rec, place)
+                                      and (main or same_place(Path(str(rec.get("to") or "")).name, mirror_name))
                                       and rec.get("layout", LAYOUT_CARD) == plan.get("layout", LAYOUT_MAIN)):
-        try:
-            this_computer.rename_new(rec_path, rec_path.with_name(f"second-copy.older-{datetime.now():%Y%m%d-%H%M%S}.json"))
-        except OSError:
-            pass
+        # a copy to another place: its record is kept aside, and so is that record's version before (so it can
+        # never stand in for the record of the copy that starts now)
+        stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+        for had_, kept_ in ((record_file.prev_path(rec_path), f"second-copy.older-{stamp}.prev.json"),
+                            (rec_path, f"second-copy.older-{stamp}.json")):
+            try:
+                this_computer.rename_new(had_, rec_path.with_name(kept_))
+            except OSError:
+                pass
         rec = None
+    # (D15) a copy that did not end cleanly (it was killed, or it stopped: a drive that dropped out, say) is
+    # carried on by reading again every file it had recorded as checked, not by trusting that a file of the right
+    # size is still the right file. A copy made in one go never comes here.
+    reread = isinstance(rec, dict) and (how != "ok" or not rec.get("finished") or rec.get("state") == "stopped")
+    was_place = rec_place(rec) if isinstance(rec, dict) else None
     if not isinstance(rec, dict):
         rec = {"to": str(second), "to_name": name, "started": datetime.now().isoformat(timespec="seconds"), "files": {}}
         if main:    # where each file is on the second drive ("at"), and the folders this copy made, are kept as it goes
             rec.update({"layout": LAYOUT_MAIN, "place": str(place), "mirror": mirror_name, "folders": [],
                         "prefix": where["view"]["prefix"]})
+    elif not same_place(str(Path(rec.get("to") or "")), str(second)):
+        rec["to"] = str(second)             # (T7) the same drive, plugged in under another path today
+        if main:
+            rec["place"] = str(place)
+    note_drive(rec, place)                  # (T7) which drive this is, by its own ID: a path alone is not a drive
     rec.update({"to_name": name, "state": "copying", "total": total, "bytes": plan["bytes"], "problems": [],
                 "reading": "card" if card is not None else "drive", "pid": os.getpid(),
                 "photos_name": drive_name(where["root"])})
     rec.setdefault("files", {})
     rec.pop("finished", None)
+    recheck = sum(1 for x in rec["files"].values() if x.get("ok")) if reread else 0
+    rechecked = [0, 0.0]        # how many read again so far, and when the page and the job were last told
 
     def counts():
         ok = [r for r in rec["files"].values() if r.get("ok")]
@@ -1502,15 +1923,55 @@ def copy_all(plan, always=False):
         rec["from_card"] = sum(1 for r in ok if r.get("from") == "card")
         rec["from_drive"] = sum(1 for r in ok if r.get("from") == "drive")
 
-    def save(line=None):
+    def save(line=None, rest=False, firm=False):
+        """rest: the copy is stopping or done (the version before is made the same as the record). firm: wait for
+        the drive to have it (the first save, and a folder put on record before it is made)."""
         counts()
         if line is not None:
             rec["line"] = line
         if not where["studio"].is_dir():
             relocate()
-        write_whole(where["studio"] / RECORD, rec)
+        save_record(where["studio"], rec, rest=rest, firm=firm)
 
-    save(OUR_WORDS["copying"].format(drive=name, done=f"{sum(1 for r in rec['files'].values() if r.get('ok')):,}", total=f"{total:,}"))
+    def still_right(kept, entry):
+        """(D15) Does a file recorded as checked by a run that did not end cleanly still read, in full, as the
+        backup's? The page is told how far the checking has got, and so is whoever started this copy and is
+        watching that it still moves (the backup job stops a second copy that says nothing for ten minutes: the
+        count of files done does not change while they are only being read again)."""
+        rechecked[0] += 1
+        if rechecked[0] == 1 or rechecked[0] % 25 == 0 or time.time() - rechecked[1] >= 20:
+            rechecked[1] = time.time()
+            of = max(recheck, rechecked[0])
+            save(OUR_WORDS["rechecking"].format(drive=name, done=f"{rechecked[0]:,}", total=f"{of:,}"))
+            say(f"  second copy: reading again what was already copied, {rechecked[0]}/{of} files")
+        try:
+            return backup.sha256_of(kept) in ({entry.get("sha256")} if main else hashes_of(entry))
+        except OSError as e:
+            # One file that will not read while its drive still answers has failed its read-back: set aside and
+            # copied afresh, or the copy would stop at it every time. A drive that is not answering stops it.
+            if e.errno == errno.EIO and this_computer.listing(kept.parent) is not None:
+                return False
+            raise Stop("stopped_dest")
+
+    def not_right(key, r, kept, rel):
+        """(D15) A file an earlier run recorded as checked no longer reads as the backup's. It never stays under
+        the photo's name: it is moved into this copy's own hidden records on the second drive (never deleted,
+        never over a file) and the photo is copied afresh. One this copy did not make (it was already there,
+        identical, when the copy first met it), or one that can't be moved out of the way, is left exactly where
+        it is and said as different: never written over. Returns the record to carry on with, or None when the
+        file is left alone."""
+        if r.get("from") != "there" and set_aside_failed(kept, mirror / "set-aside" / "unchecked", rel):
+            rec["files"][key] = {"ok": False, "note": "no longer read as the backup's after the copy had stopped; set aside, copied again",
+                                 "left": None}
+            save()
+            return rec["files"][key]
+        rec["files"][key] = {"ok": False, "note": backup.DIFFERS}
+        differs.append(key)
+        save()
+        return None
+
+    save(OUR_WORDS["copying"].format(drive=name, done=f"{sum(1 for r in rec['files'].values() if r.get('ok')):,}", total=f"{total:,}"),
+         firm=True)
     try:
         mirror.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -1524,9 +1985,12 @@ def copy_all(plan, always=False):
             relocate()
         where["view"] = main_view(where["root"], where["studio"], files)
         try:
-            got = align(place, mirror_name, where["view"], where["studio"], rec, files, save)
+            got = align(place, mirror_name, where["view"], where["studio"], rec, files, save, was=was_place)
         except OSError:
             got = {"problems": [OUR_WORDS["follow_cant"]]}
+        if got.get("dropped"):              # (T39) the second drive stopped answering while names were being taken
+            done = sum(1 for x in rec["files"].values() if x.get("ok"))
+            return OUR_WORDS["stopped_dest"].format(drive=name, done=f"{done:,}", total=f"{total:,}") + " " + OUR_WORDS["nothing_removed"]
         if not got["problems"]:
             rec.pop("follow", None)         # (a note that it was waiting for this drive, or for something in the way)
             try:
@@ -1542,7 +2006,7 @@ def copy_all(plan, always=False):
         if line:
             rec["state"] = "stopped"
             rec["finished"] = datetime.now().isoformat(timespec="seconds")
-            save(line)
+            save(line, rest=True)
             say("PROBLEM: " + line)
             return 1, line
     made = Names()
@@ -1567,14 +2031,24 @@ def copy_all(plan, always=False):
                 if r and r.get("ok") and r.get("at"):
                     kept = place / Path(*r["at"].split("/"))
                     if kept.is_file() and kept.stat().st_size == size:
-                        continue        # checked on an earlier run and still there at its size: skip
+                        if not reread or still_right(kept, entry):
+                            continue    # checked on an earlier run and still there at its size: skip
+                        r = not_right(key, r, kept, r["at"])
+                        if r is None:
+                            continue
                 loc = on_main(key, entry, where["view"])
                 if loc is None and relocate():
                     loc = on_main(key, entry, where["view"])
                 if loc is None:
                     if not where["root"].is_dir():
                         raise Stop("stopped_photos")
-                    rec["files"][key] = {"ok": False, "note": "not found on the drive"}
+                    # (D20) No copy of this file was started on this run, and the record says so: "left" is what
+                    # a failed copy of OURS left behind (None: nothing), "ours" whether there is one. Before, this
+                    # record had neither, and the next run took whatever was under the photo's name on the second
+                    # drive for its own failed copy and wrote over it. An earlier failed copy of ours that is
+                    # still on record stays on record.
+                    left = r.get("left") if r and not r.get("ok") and r.get("ours") is not False else None
+                    rec["files"][key] = {"ok": False, "note": "not found on the drive", "left": left, "ours": left is not None}
                     missing.append(key)
                     save()
                     continue
@@ -1588,13 +2062,17 @@ def copy_all(plan, always=False):
                     if holder is not None:      # a folder of that name appeared since the questions were asked: not ours
                         raise Stop("stopped_folder", folder=holder)
                     rec["folders"].append(top)
-                    save()                      # on record as this copy's own before it is made
+                    save(firm=True)             # on record as this copy's own before it is made
             else:
                 dst = second / Path(*key.split("/"))
                 # checked on an earlier run and still there at its size: skip
                 if r and r.get("ok") and dst.is_file() and dst.stat().st_size == size:
-                    continue
-            if os.path.lexists(dst) and not backup.ours_to_redo(r, dst):
+                    if not reread or still_right(dst, entry):
+                        continue
+                    r = not_right(key, r, dst, key)
+                    if r is None:
+                        continue
+            if os.path.lexists(dst) and not our_failed_copy(r, dst):
                 # something is already there that is not our own failed copy: compared, never written over
                 same = False
                 try:
@@ -1722,7 +2200,7 @@ def copy_all(plan, always=False):
                            + [f"{k} could not be found on the drive. Not copied." for k in missing])
         rec["state"] = "stopped"
         rec["finished"] = datetime.now().isoformat(timespec="seconds")
-        save(" ".join(parts))
+        save(" ".join(parts), rest=True)
         for p in rec["problems"][:20]:
             say("PROBLEM: " + p)
         say(rec["line"])
@@ -1738,7 +2216,7 @@ def copy_all(plan, always=False):
     if not isinstance(fresh, dict) or set(fresh.get("files") or {}) != set(files) or any(
             not rec["files"].get(k, {}).get("ok") for k in fresh["files"]):
         rec["state"] = "stopped"
-        save(OUR_WORDS["stopped_killed"].format(done=f"{rec['done']:,}", total=f"{total:,}") + " " + OUR_WORDS["nothing_removed"])
+        save(OUR_WORDS["stopped_killed"].format(done=f"{rec['done']:,}", total=f"{total:,}") + " " + OUR_WORDS["nothing_removed"], rest=True)
         say("STOPPED: the backup's records changed while the copy ran. Run it again.")
         return 3, rec["line"]
     before = studio / BEFORE
@@ -1794,7 +2272,7 @@ def copy_all(plan, always=False):
     rec["upright"] = upright
     rec["reading"] = None
     try:
-        save(line)
+        save(line, rest=True)
     except OSError:
         pass                 # the copy is made, checked and in the manifest; only this note of it could not be written
     if main:
@@ -1809,7 +2287,7 @@ def finish_stopped(rec, save, key, name, total, **more):
     done = sum(1 for x in rec["files"].values() if x.get("ok"))
     line = OUR_WORDS[key].format(drive=name, done=f"{done:,}", total=f"{total:,}", **more) + " " + OUR_WORDS["nothing_removed"]
     try:
-        save(line)
+        save(line, rest=True)
     except OSError:
         rec["line"] = line
     say("STOPPED: " + line.replace(OUR_WORDS["nothing_removed"], "Nothing was removed. Run it again to carry on."))
@@ -1825,14 +2303,29 @@ def status(studio):
     catch: it is behind and its drive is in now (the report's server then runs follow). old: it is a copy
     of the earlier kind, laid out as the card was. Never a path."""
     studio = Path(studio)
-    out = _status(studio)
+    rec, read_how = read_record(studio, wait=0.3)
+    out = _status(studio, rec, read_how)
     out.update({"behind": "", "catch": False, "old": False})
-    rec = read_json(studio / RECORD)
     if out["state"] == "done":
         manifest = read_json(studio / "manifest.json", {}) or {}
         out["old"] = manifest.get("second_layout") != LAYOUT_MAIN
+        if read_how == "unreadable":
+            # (T38) the backup's own list says the copy is made, every file checked; its own record, which says
+            # where each file is and whether it is behind on a rename, can't be read. Said, never passed over.
+            try:
+                photos = drive_name(locate(studio)[0])
+            except (SystemExit, OSError):
+                photos = "your photo drive"
+            out["behind"] = OUR_WORDS["record_unreadable_made"].format(photos=photos)
     if isinstance(rec, dict) and rec.get("layout") == LAYOUT_MAIN and out["state"] != "copying":
         how = behind_how(studio, rec)
+        if read_how in ("prev", "mirror") and not how:
+            # (T38) the record itself can't be read and another copy of it stands in: worth one follow when the
+            # drive is in, which finds every file by what is really there and saves the record back whole
+            try:
+                out["catch"] = place_now(rec) is not None and not running()
+            except OSError:
+                pass
         if how:
             f = rec.get("follow") or {}
             if f.get("state") not in ("waiting", "problem"):
@@ -1843,7 +2336,7 @@ def status(studio):
             # is looked at again (they may have moved what was in the way). The server asks no oftener than every
             # 20 seconds, and a try that meets the same problem moves and writes nothing.
             try:
-                out["catch"] = Path(rec.get("place") or "").is_dir() and not running()
+                out["catch"] = place_now(rec) is not None and not running()     # (T7: its drive, wherever it is today)
             except OSError:
                 pass
             # While it is behind, the made line must not say it has the photo drive's folders and names: cut there.
@@ -1853,11 +2346,10 @@ def status(studio):
     return out
 
 
-def _status(studio):
+def _status(studio, rec=None, read_how="ok"):
     manifest = read_json(studio / "manifest.json", {}) or {}
     n = len(manifest.get("files") or {})
     had = has_second(manifest)
-    rec = read_json(studio / RECORD)
     if not isinstance(rec, dict):
         rec = None
     alive = False
@@ -1871,8 +2363,17 @@ def _status(studio):
         # the backup's own manifest is what says a second copy is made; the record only adds the honest line
         mine = bool(rec) and same_place(str(Path(rec.get("to") or "")), str(Path(had)))
         if not (mine and alive):     # (alive: every file is checked and it is writing the report; a moment more)
-            return {"state": "done", "done": n, "total": n, "name": drive_name(had), "card": False,
+            on = drive_name(had)
+            if mine:
+                now = place_now(rec)        # (T7) its drive, plugged in under another path today, by that name
+                if now is not None and not same_place(str(now), str(rec_place(rec))):
+                    on = drive_name(now)
+            return {"state": "done", "done": n, "total": n, "name": on, "card": False,
                     "line": str(rec.get("line") or "") if mine and rec.get("state") == "done" else ""}
+    if not rec and read_how == "unreadable":
+        # (T38) a copy was started, and its record can't be read: never "no second copy" (the report would offer
+        # to make one, and the press would be refused over the folders that copy made)
+        return {"state": "stopped", "done": 0, "total": n, "name": "", "card": False, "line": OUR_WORDS["record_unreadable"]}
     if not rec:
         return {"state": "none", "done": 0, "total": n, "name": "", "card": False, "line": ""}
     state = rec.get("state")
@@ -1966,7 +2467,7 @@ def main():
         if got:
             this_computer.unlock(lock)
         lock.close()
-    out(code, {0: "done", 1: "problems", 3: "stopped"}.get(code, "stopped"), line)
+    out(code, {0: "done", 1: "problems", 2: "record_unreadable", 3: "stopped"}.get(code, "stopped"), line)
 
 
 if __name__ == "__main__":
