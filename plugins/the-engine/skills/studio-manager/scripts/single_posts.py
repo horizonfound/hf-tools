@@ -47,6 +47,7 @@ import html
 import json
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -111,6 +112,10 @@ OUR_WORDS = {
     "renamed": "Renamed to {name}.",
     "didnt": "That didn't work. Try again in a moment.",
     "unread": "I can't read my notes about your single posts right now, so nothing was changed. Try again in a moment.",
+    # N26 (v26 drive safety): the standing kit's own record is there and can't be read, so no new single post is started
+    # (and no second "Single posts" folder is made beside it)
+    "kit_unread": ("I can't read my notes about your single posts right now, so I haven't made a new one. "
+                   "Try again in a moment. If it keeps happening, tell the Assistant."),
     "no_place": "There's no room left for another one of those here. Tell the Assistant.",
     "needs_photo_first": "{what} start from a photo. Tap Add photos and videos first.",   # Choose from your library on an empty carousel or stories: the designer cannot open on no photo at all today (design.py, another lane's file; see the lane's report)
     "old_talk": "Talking reel",
@@ -209,8 +214,58 @@ def is_standing_kit(kit):
     return is_standing(_json(Path(kit) / ".kit" / "kit.json"))
 
 
-def standing_kits():
-    """Every standing Single posts kit in Your Content (one, until one is full), oldest first. Real folders only."""
+# N26 (v26 drive safety). The standing kit is known by the mark in its record. When that record is there and can't
+# be read (a drive hiccup; on a PC a file in use for an instant; a damaged file), the folder is still the standing
+# kit when it carries the kit's own mark file (.kit/single-post holding "singles", written when the kit was made)
+# or is named for it ("Single posts", "Single posts 2"): "can't read it" is never "there is none", or a second
+# "Single posts 2" was made beside it and the next single post went there. The record is read again for about a
+# second first; a new single post is then stopped in plain words (standing_kit), and nothing is made.
+READ_AGAIN = 1.0                        # seconds the record is read again for before it is called unreadable
+WAITED_FOR = 10.0                       # ... and that wait is not paid again for the same record within this long
+_WAITED = {}                            # a record's path -> when reading it again last came to nothing (this run)
+
+
+def _named_for(name):
+    """Is this folder name the standing kit's ("Single posts", or with a number after it)?"""
+    base, _, n = _fold(name).rpartition(" ")
+    return _fold(name) == _fold(NAME) or (base == _fold(NAME) and n.isdigit())
+
+
+def _marked(d):
+    """Does this folder carry the standing kit's own mark file?"""
+    try:
+        return (Path(d) / ".kit" / MAKING).read_text(encoding="utf-8").strip() == MARK
+    except (OSError, ValueError):
+        return False
+
+
+def _unread_standing(d):
+    """A folder whose kit record did not read as a record just now: (True, None) when it is the standing kit and its
+    record is there and still can't be read after reading it again; (True, the record) when the second read got the
+    standing kit's record (it was only a moment); (False, None) for every other folder (no record at all, another
+    kit's, or neither marked nor named for the standing kit)."""
+    d = Path(d)
+    if not (_marked(d) or _named_for(d.name)):
+        return False, None
+    import record_file
+    p = d / ".kit" / "kit.json"
+    last = _WAITED.get(str(p))
+    wait = 0.0 if last is not None and time.monotonic() - last < WAITED_FOR else READ_AGAIN
+    state, rec = record_file.look(p, want=dict, wait=wait)
+    if state == "ok":
+        _WAITED.pop(str(p), None)
+        return (True, rec) if is_standing(rec) else (False, None)
+    if state == "missing":
+        return False, None
+    if wait:
+        if len(_WAITED) > 50:
+            _WAITED.clear()
+        _WAITED[str(p)] = time.monotonic()
+    return True, None
+
+
+def _standing_found():
+    """Every standing Single posts kit in Your Content, oldest first: [(folder, can its record be read)]."""
     try:
         h = posts.home()
     except OSError:
@@ -230,9 +285,21 @@ def standing_kits():
             continue
         rec = _json(d / ".kit" / "kit.json")
         if is_standing(rec):
-            out.append((str(rec.get("made") or ""), name, d))
+            out.append((str(rec.get("made") or ""), name, d, True))
+        elif not rec:
+            # N26: no record read. Not there, another kit's, or the standing kit's own that can't be read right now?
+            is_it, again = _unread_standing(d)
+            if is_it:
+                out.append((str((again or {}).get("made") or ""), name, d, again is not None))
     out.sort()
-    return [d for _, _, d in out]
+    return [(d, ok) for _, _, d, ok in out]
+
+
+def standing_kits():
+    """Every standing Single posts kit in Your Content (one, until one is full), oldest first. Real folders only.
+    One whose record is there and can't be read right now is still listed (N26: it is the standing kit; what a page
+    shows of it comes from its other records); standing_kit() is what stops a new post from being started in it."""
+    return [d for d, _ok in _standing_found()]
 
 
 def _full(kit, kind):
@@ -256,11 +323,17 @@ def _full(kit, kind):
 def standing_kit(kind=None, make=True):
     """The standing kit a new single post of this kind goes into: the newest that has room, made when there is none
     (or every one is full). The Assistant folder must be there (new_kit_box.py made it). None when make is False
-    and there is none."""
+    and there is none.
+
+    N26: when that kit's own record is there and can't be read right now (after reading it again), nothing new is
+    started: Trouble in plain words, and no second "Single posts" folder is made. With make False the kit is still
+    the answer (a reader's question: which folder is it)."""
     import kit as kit_mod
-    have = standing_kits()
-    for kit in reversed(have):
+    have = _standing_found()
+    for kit, ok in reversed(have):
         if kind is None or not _full(kit, kind):
+            if make and not ok:
+                raise Trouble(OUR_WORDS["kit_unread"])
             return kit
     if not make:
         return None

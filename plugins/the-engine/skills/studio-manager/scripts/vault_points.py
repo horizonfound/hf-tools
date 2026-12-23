@@ -29,7 +29,8 @@ Photos the vault COPIED in earlier versions are not touched by any of this: they
 
 A pointed file is never used silently when it is not the file that was added: where() says which of
     "copied"   a full copy is kept in the vault
-    "here"     it is where it was, the same size and time
+    "here"     it is where it was, the same size and time (or only its time moved and its first megabyte is the
+               one written down: a drive that keeps times its own way shifts every time and changes no byte)
     "away"     its drive is not plugged in         (hers: "This one's on Big Kahuna. Plug it in to use it.")
     "cloud"    only a placeholder is on this computer (iCloud); the computer is asked to fetch it
     "changed"  a file is there under that name, but it is not the one that was added
@@ -292,6 +293,8 @@ def _save(vault_kit, pts):
     V = _vault()
     hid = Path(vault_kit) / ".kit"
     f = hid / POINTS
+    if _TIMES:
+        _times_now(pts)                         # T50: a photo whose time moved and whose bytes did not
     try:
         was = f.read_bytes()
         if isinstance(json.loads(was.decode("utf-8")), dict):
@@ -416,7 +419,8 @@ def place_now(pt):
 
 def where(vault_kit, pt):
     """{"state": one of STATES, "path": the file to read (the copy, or the original where it is) or None,
-    "drive": the drive's name when it is away}. Never reads the file's bytes."""
+    "drive": the drive's name when it is away}. Reads the file's first megabyte only when its time moved and its
+    size did not (T50, _same_head); otherwise never a byte."""
     c = copy_of(vault_kit, pt)
     if c is not None:
         return {"state": "copied", "path": c, "drive": ""}
@@ -427,6 +431,60 @@ def where(vault_kit, pt):
         _ROOTS.pop((pt["drive"].get("id"), pt["drive"].get("name")), None)
         w = _where_now(pt)
     return w
+
+
+# T50 (v26 drive safety). A drive that keeps times its own way (FAT32 stores the clock's time with no zone, so
+# every file's time moves an hour when the clocks change) shifts a file's time and changes no byte. A file of the
+# recorded size whose time is not the recorded one is asked one more thing before it is called changed: is its
+# first megabyte the one written down when it was added? The second check post kits that point already have
+# (kit_points._same_head). A point with no first megabyte written down (it was only in iCloud when it was added)
+# can't be asked, and reads "changed" as before.
+_SAME = {}                          # (place, size, time in ns, first megabyte) -> is its first megabyte still that one
+_TIMES = {}                         # a pointed PHOTO's id -> that key: only its time moved; the record's time follows at the next save
+SAME_MOST = 50000                   # a big library whose every time moved at once: remembered, so a page's next listing reads nothing again
+
+
+def _same_head(p, st, pt):
+    """A file of the recorded size whose time is not the recorded one: is it still the file that was added (its
+    first megabyte is the recorded one)? One megabyte read, once per file and time in this run. Can't be read: no."""
+    head = pt.get("head")
+    if not isinstance(head, str) or not head:
+        return False
+    key = (str(p), st.st_size, st.st_mtime_ns, head)
+    if key not in _SAME:
+        if len(_SAME) > SAME_MOST:
+            _SAME.clear()
+        try:
+            _SAME[key] = head_hash(p) == head
+        except OSError:
+            return False
+    if _SAME[key] and pt.get("what") == "photo" and isinstance(pt.get("id"), str):
+        if len(_TIMES) > SAME_MOST:
+            _TIMES.clear()
+        _TIMES[pt["id"]] = key
+    return _SAME[key]
+
+
+def _times_now(pts):
+    """Just before a save: a pointed PHOTO whose time moved and whose bytes did not (_same_head said so in this
+    run) gets the time it has today written down, so the megabyte is not read again next time. Only when the file
+    is still at that place with that size and that time at this moment, and the line still holds that first
+    megabyte; anything else is left exactly as it is. A VIDEO's recorded time is never brought up to date: its key
+    on the reel page is made from it (video_key), and a reel's clips name their video by that key."""
+    for i, (place, size, ns, head) in list(_TIMES.items()):
+        pt = pts.get(i)
+        if pt is None or pt.get("what") != "photo" or pt.get("head") != head or pt.get("size") != size:
+            continue
+        try:
+            p, _away = place_now(pt)
+            if p is None or str(p) != place:
+                continue
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_size == size and st.st_mtime_ns == ns:
+            pt["mtime"] = int(st.st_mtime)
+        _TIMES.pop(i, None)
 
 
 def _where_now(pt):
@@ -441,8 +499,10 @@ def _where_now(pt):
             return {"state": "gone", "path": None, "drive": ""}
     except OSError:
         return {"state": "gone", "path": None, "drive": ""}
-    if st.st_size != pt["size"] or int(st.st_mtime) != pt.get("mtime"):
+    if st.st_size != pt["size"]:
         return {"state": "changed", "path": None, "drive": ""}
+    if int(st.st_mtime) != pt.get("mtime") and not _same_head(p, st, pt):
+        return {"state": "changed", "path": None, "drive": ""}     # guard: a file saved again is never used silently
     return {"state": "here", "path": p, "drive": ""}
 
 
@@ -709,6 +769,16 @@ def point(paths, vault_kit=None, progress=None, left=None):
                     continue
                 head = None if cloud else head_hash(p)
                 if old is not None and not old.get("copied") and not old.get("copying"):
+                    if head and old.get("head") == head and old["size"] == size:
+                        # T50 (v26 drive safety): the same place, the same size, the same first megabyte: the file
+                        # that was added, and only its time moved. In the library already; nothing is "added". A
+                        # photo's recorded time follows; a video's stays (its key is made from it: video_key)
+                        if what == "photo":
+                            old["mtime"] = mtime
+                            fresh += 1
+                        res["there"] += 1
+                        res["ids"].append(old["id"])
+                        continue
                     # the same place, a file that changed since: adding it again points at it as it is now
                     old.update(size=size, mtime=mtime, head=head, added=old.get("added") or now_iso(), again=now_iso())
                     res["added"] += 1
@@ -873,8 +943,8 @@ def use(vault_kit, numbers=(), ids=()):
     a reel, a carousel or stories: each gets its full copy in the vault's own Photos (or Footage) folder now, if
     it has none. A checked copy (posts.copy_checked), never over a file, the name written down BEFORE the first
     byte; an item already copied is left alone, so twice copies nothing and a run cut off is finished by the next.
-    The original is only read, and only when it is still the file that was added (its size, its time and its
-    first megabyte): anything else is said, never used.
+    The original is only read, and only when it is still the file that was added (its size and its first megabyte;
+    its time too, unless only the time moved: T50): anything else is said, never used.
 
     A file of the vault's own that already holds the very same bytes (they dragged the same photo into the vault's
     Photos folder too) IS the copy: nothing is written over or beside it, the record says `shared`, and that photo
