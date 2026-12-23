@@ -426,6 +426,16 @@ def kit_reels(kit_dir, rec=None):
     return got if isinstance(got, list) and len(got) > 1 else []
 
 
+def _reels_readable(kit_dir):
+    """v26 drive safety (D14): False only when the shoot's reel record is there and can't be read (reel_page.readable).
+    Anything else, a reel page that can't be asked included, is True: as before."""
+    try:
+        import reel_page
+        return reel_page.readable(Path(kit_dir)) is not False
+    except (Exception, SystemExit):  # noqa: BLE001
+        return True
+
+
 def kit_sid(p, kit_dir):
     """The name this kit's pieces go under ("kit:<short name>"), one no other kit's pieces have. The one its
     pieces already carry, when it has any (never changed). Else the short name; and when another shoot's pieces
@@ -735,7 +745,12 @@ def add_for_kit(p, kit_dir, reel=None):
 
     out = []
     several = kit_reels(kit_dir, rec)
-    if several:
+    if not _reels_readable(kit_dir):
+        # v26 drive safety (D14): this shoot's reel record is there and can't be read right now. That is "can't
+        # tell", never "no reels": its reel pieces stay exactly as they are (before: a shoot with several reels was
+        # read as a one-reel shoot, and a reel that was made could be put back to "not started").
+        out.extend(y for y in p["pieces"] if y.get("kind") == "reel" and same_kit(y, kit_dir))
+    elif several:
         have = kit_reel_pieces(p, kit_dir)
         first = next((r for r in several if r["id"] == REEL_FIRST_ID), several[0])
         base_id = have[REEL_FIRST_ID]["id"] if REEL_FIRST_ID in have else f"{sid}-reel"

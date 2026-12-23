@@ -381,6 +381,10 @@ REELS_WORDS = dict({k: v for k, v in reel_page.REELS_WORDS.items() if k not in (
 CRUMB_WORDS = {"reels": "Reels", "here": "Talking to camera"}
 
 OUR_WORDS = {
+    # v26 drive safety (T14): Choose video pressed again while a video from another drive is still being copied in
+    "chose_busy": ("A video is still being copied into this post. Give it a moment, then choose again.",
+                   "a video from another drive is copied and checked, which takes a while for a long one; hers copied "
+                   "under one hidden name, so a second press wrote into the first one's half-copy"),
     # several talking reels (v25): see reels.py; and a reel being made in CapCut is not left half way
     "reels_taken": (TR.reels.NAME_TAKEN, "hers lets two reels share a name; the chat tells them apart by name"),
     "reels_most": (TR.reels.TOO_MANY, "nothing can ever be removed, so there is an end to how many a shoot keeps"),
@@ -757,22 +761,19 @@ def choose_video(body):
         d.mkdir(exist_ok=True)
         same = _same_file_in(d, src)
         if same is not None:
-            return 200, {"ok": True, "name": same.name}
+            # (v26 drive safety, T14: "the same video chosen again is recognised and reused") _same_file_in answers
+            # the NAME; this read same.name, which raised, so the page said it didn't work
+            return 200, {"ok": True, "name": same}
         name, k = src.name, 1
         while (d / name).exists():
             k += 1
             name = f"{src.stem} ({k}){src.suffix}"
         dest = d / name
-        try:
-            os.link(src, dest)
-        except OSError:
-            import shutil
-            tmp = d / ("." + name + ".part")
-            shutil.copy2(src, tmp)
-            if tmp.stat().st_size != src.stat().st_size:
-                tmp.unlink()
-                raise OSError("the copy didn't match")
-            os.replace(tmp, dest)
+        # v26 drive safety (T14): the same file (a link) on one drive, as before; across drives the one checked
+        # copy (read back and compared, its own part file taken away on any failure), one at a time for a post kit
+        reel_page._link_or_copy(src, dest, kit)
+    except reel_page.BringingNow:
+        return 200, {"ok": False, "words": w["chose_busy"]}
     except OSError as e:
         arrange.log(f"talking page: a chosen video couldn't come in: {e.__class__.__name__}")
         return 200, {"ok": False, "words": w["chose_cant"]}

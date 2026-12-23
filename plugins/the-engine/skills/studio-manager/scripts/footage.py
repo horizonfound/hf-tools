@@ -144,6 +144,16 @@ def stop(msg, code=1):
     return code
 
 
+def _unreadable(kit, e):
+    """v26 drive safety (D14): the reel record can't be read: the reel page's own plain line, and for a damaged
+    record with no earlier save, the command that gets out of it (only on their yes)."""
+    line = e.words[0].lower() + e.words[1:]
+    if e.damaged:
+        line += (f" The file is damaged and there is no earlier save beside it. With their yes, "
+                 f"`reel_page.py set-aside \"{kit.name}\"` keeps the damaged file aside and starts this shoot's reel page afresh.")
+    return line
+
+
 def layout(w, h):
     """Hers: sheets stay about 1,560 px wide, the most Claude sees in one look, and each still keeps the video's
     shape: a tall phone video gets tall cells big enough to read faces and which way the camera points.
@@ -865,7 +875,7 @@ def their_clips(rec):
 def cmd_picks(kit, all_of_them=False):
     vm = reel_page._video()
     with arrange.locked(reel_page.lock_path(kit)):
-        rec = reel_page.load(kit)
+        rec = reel_page.load_strict(kit)      # v26 drive safety (D14): a record that can't be read is never "no clips"
     clips = their_clips(rec)
     todo = [c for c in clips if all_of_them or c[2] in reel_page.unnamed_picks([c[2]])]
     if not clips:
@@ -955,7 +965,7 @@ def cmd_describe(kit, file):
     except (OSError, ValueError) as e:
         return stop(f"couldn't read the names file ({e.__class__.__name__}). Nothing was saved.")
     with arrange.locked(reel_page.lock_path(kit)):
-        rec = reel_page.load(kit)
+        rec = reel_page.load_strict(kit)      # v26 drive safety (D14): never an empty record saved over the reels
         known = {m["id"] for _v, _n, m in their_clips(rec)}
         try:
             names = check_names(d, known)
@@ -1023,6 +1033,8 @@ def main():
             return cmd_describe(kit, a.file)
         except arrange.Busy:
             return stop("this shoot's reel page is being written by something else right now. Nothing was changed. Try again in a moment.", 2)
+        except reel_page.RecordUnreadable as e:      # v26 drive safety (D14)
+            return stop(_unreadable(kit, e), 2)
     try:
         # one video program at a time on this computer (video.turn, v19 review): the whole look takes its turn,
         # after any preview the reel page is making, and the page waits for it in turn
@@ -1042,6 +1054,8 @@ def main():
             return cmd_moments(kit, a.file, a.reel)
     except arrange.Busy:
         return stop("this shoot's reel page is being written by something else right now. Nothing was changed. Try again in a moment.", 2)
+    except reel_page.RecordUnreadable as e:          # v26 drive safety (D14)
+        return stop(_unreadable(kit, e), 2)
 
 
 if __name__ == "__main__":

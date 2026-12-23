@@ -4253,7 +4253,7 @@ def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None):
         return
     try:
         with arrange.locked(reel_page.lock_path(kit)):
-            rec = reel_page.load(kit)
+            rec = reel_page.load_strict(kit)      # v26 drive safety (D14): never an empty record saved over the reels
             # round 29: the draft's reel is set even when another reel is the one open on the page (this used to stop
             # there, leaving the draft on "I'll drag them in myself" and hiding "Do you like the photos I picked?").
             # The record is changed with that reel turned to the top, and saved after it is turned back.
@@ -4295,7 +4295,7 @@ def fill_notes(kit, vid, idea):
     keys = ["photo_ask"] + (["ask"] if idea.get("kind") in ("bts", "broll") or needs_video(idea) else [])
     try:
         with arrange.locked(reel_page.lock_path(kit)):
-            rec = reel_page.load(kit)
+            rec = reel_page.load_strict(kit)      # v26 drive safety (D14): never an empty record saved over the reels
             if reels.current(rec, reel_page.REEL_FIRST) != vid:
                 return False
             saved = rec.setdefault("saved", {})

@@ -937,11 +937,15 @@ def _remove_ours(path):
 
 
 def _scratch(out):
-    """The hidden name a sound is written under while it is being made: "<dot><name>.part-<number><ext>", in the
-    same folder, so a make cut off part way (power, a crash, a stopped job) never leaves a broken file under the
-    real name for the next make to trust. (It keeps its ending, which ffmpeg reads to choose the kind of file.)"""
+    """The hidden name a sound is written under while it is being made: "<dot><name>.part-<number>-<number><ext>",
+    in the same folder, so a make cut off part way (power, a crash, a stopped job) never leaves a broken file under
+    the real name for the next make to trust. (It keeps its ending, which ffmpeg reads to choose the kind of file.)
+    The numbers are this process's and this thread's (v26 drive safety, N37): before, the name carried the process
+    alone, so two requests in one page server shared one half-file; each took the other's away as it started, and
+    one was handed a sound cut off part way."""
+    import threading
     out = Path(out)
-    return out.with_name(f".{out.stem}.part-{os.getpid()}{out.suffix}")
+    return out.with_name(f".{out.stem}.part-{os.getpid()}-{threading.get_ident()}{out.suffix}")
 
 
 def _place(src, dst, tries=25):
@@ -975,9 +979,39 @@ def _place(src, dst, tries=25):
     return True
 
 
+class exact_name:
+    """with sound.exact_name(): a sound made by extract_audio in this thread takes the name asked for, or none at
+    all (v26 drive safety, N37). If that name was taken meanwhile (another request made the same sound in the same
+    moment), this run's own hidden file is taken away and extract_audio hands back None with its "already a file
+    called" words: the caller uses the file that is there, and no "<name> 2" twin is made. Outside it, a name taken
+    meanwhile gives "<name> 2", as before."""
+    _on = None
+
+    def __enter__(self):
+        import threading
+        if exact_name._on is None:
+            exact_name._on = threading.local()
+        self.was = getattr(exact_name._on, "yes", False)
+        exact_name._on.yes = True
+        return self
+
+    def __exit__(self, *a):
+        exact_name._on.yes = self.was
+        return False
+
+
 def _finish(part, out):
     """The finished sound, from its hidden name to out, or "<name> 2<ext>" and so on if out was taken meanwhile
-    (nothing already there is ever written over or removed). The path it now has, or None."""
+    (nothing already there is ever written over or removed). The path it now has, or None.
+    Inside `with exact_name():` only ever `out` itself (see there)."""
+    if exact_name._on is not None and getattr(exact_name._on, "yes", False):
+        try:
+            if _place(part, out):
+                return Path(out)
+        except OSError:
+            pass
+        _remove_ours(part)
+        return None
     for _ in range(100):
         cand = _free(out)
         try:
@@ -995,7 +1029,9 @@ def extract_audio(video, out, timeout=600):
     already there is written over. On a PC with no ffmpeg, Windows' own media parts write it as a .wav beside
     it instead (run on GitHub's Windows machines, not yet on a photographer's PC).
     It is written under a hidden name first and given its real name only once it is whole, so a run cut off
-    part way leaves nothing under the real name. timeout: seconds each program may take (a job's time left)."""
+    part way leaves nothing under the real name. timeout: seconds each program may take (a job's time left).
+    Inside `with exact_name():` the sound takes the name `out` or none at all; otherwise a name taken meanwhile
+    gives "<name> 2", as before."""
     video, out = str(video), Path(out)
     if out.exists():
         return None, f"there is already a file called {out.name} there"

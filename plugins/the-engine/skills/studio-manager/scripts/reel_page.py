@@ -164,6 +164,7 @@ from urllib.parse import parse_qs, quote
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer  # noqa: E402
+import record_file  # noqa: E402  (v26 drive safety: "can't read it" is never "nothing there")
 import arrange  # noqa: E402
 import kit as kit_mod  # noqa: E402
 import reels  # noqa: E402
@@ -999,6 +1000,10 @@ SELECT_WORDS = {
 OUR_WORDS = {
     # v37 (Nicole, Dec 2): a song from another reel, picked here
     "song_brought": "{name} is in this reel's music now. It's the same file as in your other reel, so nothing was copied.",
+    # (v26 drive safety, T14) the other reel is on another drive, so the song WAS copied (and checked): the line above
+    # would be false there. Drafts.
+    "song_brought_copy": "{name} is in this reel's music now. Your other reel is on another drive, so I copied it and checked the copy.",
+    "song_bring_busy": "A song or video is still being copied into this shoot. Give it a moment, then try again.",
     "song_bring_gone": "That song isn't in your other reel any more. Pick another, or press Add my music.",
     "song_bring_cant": "I couldn't add that song here. Press Add my music and drag it in instead.",
     "trim_saved": "Trimmed. Your reel uses {a} to {b} of this song.",
@@ -1058,6 +1063,13 @@ OUR_WORDS = {
     # (v36 fix round) the reel record is on the disk and can't be read just now: nothing is started or written over
     # it (a reel started on an empty record would have written over every reel the shoot has). A draft for Nicole.
     "record_unreadable": "This shoot's reels couldn't be read just now. Nothing was changed. Try again in a moment.",
+    # (v26 drive safety, D14) the reel record is damaged (cut short, empty) and there is no earlier save beside it
+    # that reads: nothing is drawn as an empty shoot and nothing is written over it. The way out is in the chat
+    # (reel_page.py set-aside, only on their yes). A draft.
+    "record_damaged": "This shoot's reels can't be read, and there is no earlier save to put back. Nothing was changed. Tell the Assistant.",
+    # (D14) the reel record was damaged and its earlier copy was good: the page works from the earlier copy and says
+    # so until they carry on. A draft.
+    "put_back": "The newest save of this shoot's reels couldn't be read, so I put it back from the last good save. Have a look that everything is how you left it.",
     "reels_most": reels.TOO_MANY,
     # decision 23: her server keeps the first 40 without a word
     "too_many": f"A reel holds up to {MAX_PICKS} photos. Take one out first.",
@@ -1218,7 +1230,111 @@ def load(kit):
 
 class RecordUnreadable(Exception):
     """The reel page's record is on the disk and can't be read or understood just now (v36 fix round, "can't read
-    it is never empty", as the vault (v29) and the talking record already go): nothing may be written over it."""
+    it is never empty", as the vault (v29) and the talking record already go): nothing may be written over it.
+    `damaged` (v26 drive safety, D14): True when the file was opened and positively is no record (empty, cut short)
+    and no earlier copy reads either: waiting will not mend it. False when it just would not open at this moment."""
+    damaged = False
+
+    def __init__(self, name="", damaged=False):
+        super().__init__(name)
+        self.damaged = bool(damaged)
+
+    @property
+    def words(self):
+        return OUR_WORDS["record_damaged" if self.damaged else "record_unreadable"]
+
+
+# ---------- v26 drive safety, D14: the strict read ----------
+# load() answers exactly as it always has (a record that can't be read comes back as an empty one): a dozen lists in
+# other scripts read it, and one shoot's odd record must never blank a list. But a WRITER that starts from that
+# empty record saves a blank reel page over every reel the shoot has, and the save after it pushes the last good
+# copy out of reel-page.prev.json too. So everything that goes on to save, and the reel page's own routes, read
+# through load_strict():
+#   * the record reads: the record.
+#   * no record yet: a new one, as load() gives.
+#   * the record is there and DAMAGED (empty, cut short, not a record) and the earlier copy beside it reads: the
+#     earlier copy, with its counter moved on by two, so that no page that had seen the lost save (or the one
+#     before) can save over it unseen: each is told there is something newer and is shown the earlier copy.
+#     sync() then puts it back under the record's own name (save(): the damaged file is kept aside first under a
+#     name of its own, and the earlier copy is left exactly as it is), and the page says so (OUR_WORDS["put_back"]).
+#   * anything else (it would not open; damaged with no earlier copy that reads): RecordUnreadable, nothing written.
+# A record that is MISSING is a new one even with an earlier copy beside it, as before (a test, or a hand, that
+# takes reel-page.json away to start over gets a fresh start).
+STRICT_WAIT = 0.3                       # seconds an empty or cut-short record is looked at again before it is "damaged"
+PUT_BACK = "reel-page.put-back.json"    # ours: {"when", "said"}: the record was put back from its earlier copy; the page
+                                        # says so until a save from a page lands ("said": true). Never read as a record.
+_PUT_BACK_NOW = []                      # the shoots put back by THIS process (a chat command then says so once)
+
+
+def _strict(kit):
+    """(the record, how). how: "ok"; "missing" (no record yet: a new one); "prev" (the record is damaged and this is
+    its earlier copy, the counter moved on by two). Raises RecordUnreadable. Only reads."""
+    p = record_path(kit)
+    state, obj = record_file.look(p, wait=STRICT_WAIT)
+    if state == "ok":
+        return obj, "ok"
+    if state == "missing":
+        return {"v": 1}, "missing"
+    if state == "damaged":
+        pstate, prev = record_file.look(prev_path(kit), wait=0.0)
+        if pstate == "ok":
+            try:
+                rev = int(prev.get("rev") or 0)
+            except (TypeError, ValueError):
+                rev = 0
+            prev["rev"] = rev + 2
+            prev.pop("from", None)
+            return prev, "prev"
+        raise RecordUnreadable(str(p.name), damaged=True)
+    raise RecordUnreadable(str(p.name))
+
+
+def load_strict(kit):
+    """The reel record for anything that goes on to save it, and for the reel page's own routes: the record; a new
+    one when there is none yet; the earlier copy when the record is damaged and the earlier copy reads; else
+    RecordUnreadable is raised (never an empty record in place of one that can't be read). Only reads; hold the
+    record's lock around the read and the save that follows, as before."""
+    return _strict(kit)[0]
+
+
+def put_back_path(kit):
+    return kit / ".kit" / PUT_BACK
+
+
+def _put_back(kit, rec):
+    """The record is damaged and `rec` is its earlier copy (_strict): put it back under the record's own name.
+    save() keeps the damaged file aside first and leaves the earlier copy as it is. The caller holds the lock.
+    Raises RecordUnreadable when it can't be written (then nothing has changed)."""
+    try:
+        save(kit, rec)
+    except OSError:
+        raise RecordUnreadable(RECORD)
+    _PUT_BACK_NOW.append(kit.name)
+    arrange.log(f"reel page: {kit.name}: the reel record was damaged and was put back from its earlier copy")
+    try:
+        record_file.write_whole(put_back_path(kit), {"when": time.time(), "said": False}, patient=False)
+    except (OSError, ValueError, TypeError):
+        pass                            # the note is only for the page's one line
+
+
+def put_back_words(kit):
+    """The line the page says after the record was put back from its earlier copy, until a save from a page has
+    landed; else None. Only reads."""
+    try:
+        state, note = record_file.look(put_back_path(kit), wait=0.0)
+    except (OSError, ValueError):
+        return None
+    return OUR_WORDS["put_back"] if state == "ok" and note.get("said") is not True else None
+
+
+def _put_back_seen(kit):
+    """A save from a page has landed since the record was put back: the line is not said again. Our own note only."""
+    try:
+        state, note = record_file.look(put_back_path(kit), wait=0.0)
+        if state == "ok" and note.get("said") is not True:
+            record_file.write_whole(put_back_path(kit), dict(note, said=True), patient=False)
+    except (OSError, ValueError, TypeError):
+        pass
 
 
 def readable(kit):
@@ -1279,7 +1395,10 @@ def save(kit, rec):
                 if not aside.exists():
                     _write_bytes_whole(aside, before)
                     break
-        _write_bytes_whole(prev_path(kit), before)
+        else:
+            # (v26 drive safety, D14) only a record that reads as one becomes the earlier copy. Before, the damaged
+            # bytes were written over reel-page.prev.json too, so the one good copy left was gone after one save.
+            _write_bytes_whole(prev_path(kit), before)
     arrange.write_whole(p, rec)
 
 
@@ -1518,8 +1637,13 @@ def has_list(kit, rows=None):
 def sync(kit):
     """The record, brought in line with the numbered list. Returns (record, rows, stamp); the stamp is "" (and
     rows []) when the list can't be read right now, and then NOTHING is changed. In the vault a list with no photo
-    yet is a list: rows is [] and the stamp is its own (has_list()). The caller holds the lock and goes by the stamp."""
-    rec = load(kit)
+    yet is a list: rows is [] and the stamp is its own (has_list()). The caller holds the lock and goes by the stamp.
+    (v26 drive safety, D14) The record is read strictly: one that can't be read raises RecordUnreadable (before: an
+    empty record, which the caller then saved over every reel), and a damaged one with a good earlier copy beside
+    it is put back from that copy here, once."""
+    rec, how = _strict(kit)
+    if how == "prev":
+        _put_back(kit, rec)
     rows = arrange.sheet_rows(kit)
     stamp = arrange.sheet_stamp(kit)
     if not has_list(kit, rows) or not stamp:
@@ -1798,6 +1922,7 @@ def state(kit, reel=None):
     own = single_scope(kit, reel or open_reel, rec_kit)
     if own is not None:                 # the standing Single posts kit (v35): this single post's own photos only
         photos = [x for x in photos if x["n"] in own["photos"]]
+    said = put_back_words(kit)
     return {
         **_pts_for_page(kit),                   # ours (kit points): "pts", only for a kit that points
         "ok": True,
@@ -1826,6 +1951,8 @@ def state(kit, reel=None):
         # her v27: Add this reel to my posting queue, once the reel is made; the queue's answer for each reel
         "made": {k: bool(v) for k, v in made_projects(whole, rec_kit).items()},
         "queue": queue_for_page(kit, whole),
+        # (v26 drive safety, D14) only after the record was put back from its earlier copy: the line the page says
+        **({"put_back": said} if said else {}),
     }
 
 
@@ -2211,42 +2338,114 @@ def trims_path(kit):
     return kit / ".kit" / "song-trims.json"
 
 
-def load_trims(kit):
+# v26 drive safety (N35): the reel page's three small lists (song-trims.json, song-list.json, photo-frames.json).
+# Before, each was read as "empty" when it could not be read, the next change was built on that empty list, and the
+# unreadable bytes were copied over the copy beside it: one press lost every trim, every song name and song taken
+# off, or every photo's place. Now:
+#   * read: a list that is damaged (empty, cut short) is read from the copy beside it (<name>.prev.json) when that
+#     reads; with none it is an empty list, as before. A list that will not open at this moment is an empty list
+#     for a page that only shows it, and stops a change (record_file.Busy), so nothing is ever saved over it.
+#   * save: whole (a scratch name of its own, then put in place: the same bytes as before), the list before kept
+#     as <name>.prev.json only when it reads as a list; a damaged file's bytes are kept under a .damaged-... name
+#     instead and never copied over the copy beside it. photo-frames.json has a copy beside it now too.
+# A list that is missing is an empty list even with a copy beside it, as before.
+
+def _list_read(path, strict=False):
+    """One of the three lists, as a dict. strict (a change is about to be saved): a file that will not open raises
+    record_file.Busy. Only reads."""
     try:
-        d = json.loads(trims_path(kit).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        d, _how = record_file.read(path, prev=True, prev_if_missing=False, wait=STRICT_WAIT)
+    except record_file.Busy:
+        if strict:
+            raise
         return {}
+    except record_file.Unreadable:
+        return {}                       # damaged and no copy beside it reads: an empty list (the save keeps its bytes aside)
+    return d if isinstance(d, dict) else {}
 
 
-def song_trim(kit, sid):
-    """(from, to) in seconds for this song in this post kit, or None (the whole song)."""
-    t = load_trims(kit).get(sid)
+def _list_save(path, d):
+    """Save one of the three lists whole, the list before kept beside it (never a damaged one). The caller holds the
+    list's lock. The same bytes as json.dumps(d, indent=1)."""
+    record_file.write_whole(path, d, prev=True)
+
+
+def load_trims(kit, strict=False):
+    return _list_read(trims_path(kit), strict)
+
+
+# v26 drive safety (N36): a trim is of one song FILE, not of a name. Before, it was kept by the song's place and name
+# alone, so another song saved under that name was cut where the old one had been (and a cut already made for the
+# old song was played for the new one). A trim now also keeps the song file's size, its time and a hash of its first
+# megabyte (recording_print); a different file under the same name has no trim (the page shows the whole song). A
+# trim saved before this (no facts) applies as before and gains them the next time it is saved.
+
+def _trim_facts(path):
+    """What tells this song file from another of the same name, for a trim: {size, time, head} or None. Only reads."""
+    got = recording_print(path) if path is not None else None
+    return {"size": got["size"], "time": got["time"], "head": got["head"]} if got else None
+
+
+def _trim_is_of(t, path):
+    """Is the trim `t` (an entry of song-trims.json) of the song file at `path`? An entry with no facts (saved before
+    v26), or a file that can't be looked at right now: yes, as before. By size, then time, then the hash of its
+    start (read only when the size matches and the time does not)."""
+    if not isinstance(t, dict) or "size" not in t or not t.get("head") or path is None:
+        return True
+    now = recording_print(path, head=False)
+    if now is None:
+        return True
+    if t.get("size") != now["size"]:
+        return False
+    if t.get("time") == now["time"]:
+        return True
+    full = recording_print(path)
+    return full is None or full["head"] == t["head"]
+
+
+def _trim_entry(kit, sid, s=None, trims=None):
+    """(from, to, mark) for this song in this post kit, or None (the whole song). `mark` is "" for a trim saved before
+    v26, else a few letters from the song file's own hash: the cut made for this trim is named with it, so a cut
+    made for another file that had this name is never played for this one."""
+    t = (trims if trims is not None else load_trims(kit)).get(sid)
     try:
         a, b = float(t["from"]), float(t["to"])
     except (TypeError, KeyError, ValueError):
         return None
-    return (a, b) if 0 <= a and b - a >= TRIM_LEAST else None
+    if not (0 <= a and b - a >= TRIM_LEAST):
+        return None
+    mark = ""
+    if "size" in t and t.get("head"):
+        s = s if s is not None else song_by_id(kit, sid)
+        if s is not None and not _trim_is_of(t, s["path"]):
+            return None                 # another file under this song's name: no trim
+        mark = re.sub(r"[^0-9a-f]", "", str(t["head"]))[:8]
+    return a, b, mark
+
+
+def song_trim(kit, sid, s=None):
+    """(from, to) in seconds for this song in this post kit, or None (the whole song)."""
+    e = _trim_entry(kit, sid, s)
+    return (e[0], e[1]) if e else None
 
 
 def save_trim(kit, sid, a=None, b=None):
     """Keep (a, b) for this song, or take its trim off (a None). The version before is kept beside it."""
     lock = kit / ".kit" / "song-trims.lock"
+    facts = None
+    if a is not None:
+        s = song_by_id(kit, sid)
+        facts = _trim_facts(s["path"]) if s is not None else None      # (N36) which file this trim is of
     with arrange.locked(lock):
-        d = load_trims(kit)
+        d = load_trims(kit, strict=True)
         p = trims_path(kit)
-        if p.is_file():
-            try:
-                (kit / ".kit" / "song-trims.prev.json").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
-            except OSError:
-                pass
         if a is None:
             d.pop(sid, None)
         else:
             d[sid] = {"from": round(float(a), 2), "to": round(float(b), 2), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        tmp = p.with_name(".song-trims.json.part")
-        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        os.replace(tmp, p)
+            if facts:
+                d[sid].update(facts)
+        _list_save(p, d)
 
 
 def _audio_of(kit, s, deadline=None):
@@ -2256,14 +2455,17 @@ def _audio_of(kit, s, deadline=None):
     return s["path"], None
 
 
-def trimmed_file(kit, sid, src, a, b):
+def trimmed_file(kit, sid, src, a, b, mark=""):
     """The part of the song from a to b, as its own .m4a in <kit>/.kit/song-cuts (made once, by name; never over a
     file; written under a hidden name first). A Mac cuts it with its own afconvert and Python's wave (no ffmpeg
-    needed); otherwise ffmpeg. None when it can't be made (then the whole song is used, and that is logged)."""
+    needed); otherwise ffmpeg. None when it can't be made (then the whole song is used, and that is logged).
+    `mark` (v26 drive safety, N36): a few letters from the song file's own hash, in the cut's name, so a cut made
+    for another file that had this song's name is never taken for this one's. "" (a trim saved before v26): the
+    name as it always was."""
     import shutil
     import wave
     d = kit / ".kit" / "song-cuts"
-    out = d / ("%s-%d-%d.m4a" % (sid, int(round(a * 100)), int(round(b * 100))))
+    out = d / ("%s-%d-%d%s.m4a" % (sid, int(round(a * 100)), int(round(b * 100)), ("-" + mark) if mark else ""))
     try:
         if out.is_file() and out.stat().st_size > 2000:
             return out
@@ -2317,10 +2519,10 @@ def trimmed_file(kit, sid, src, a, b):
 
 def song_for_reel(kit, sid, path):
     """The file a reel, the preview and Listen use for this song: its trimmed part when it has a trim, else itself."""
-    t = song_trim(kit, sid)
+    t = _trim_entry(kit, sid)
     if not t:
         return path
-    return trimmed_file(kit, sid, path, t[0], t[1]) or path
+    return trimmed_file(kit, sid, path, t[0], t[1], t[2]) or path
 
 
 # The timing they picked for a song in this shoot (round 26, timing_fix.py keep). ours (v39 fix): kept by the page's own
@@ -2434,7 +2636,9 @@ def trim_song(body):
     s = song_by_id(kit, sid)
     path, _why = _audio_of(kit, s)
     if path is not None:
-        trimmed_file(kit, sid, path, a, b)          # made now, so the preview doesn't wait for it
+        e = _trim_entry(kit, sid, s)
+        if e:
+            trimmed_file(kit, sid, path, e[0], e[1], e[2])      # made now, so the preview doesn't wait for it
     return 200, {"ok": True, "words": OUR_WORDS["trim_saved"].replace("{a}", _mmss(a)).replace("{b}", _mmss(b)),
                  "songs": songs_for_page(kit)}
 
@@ -2450,13 +2654,8 @@ def song_list_path(kit):
     return kit / ".kit" / "song-list.json"
 
 
-def load_song_list(kit):
-    try:
-        d = json.loads(song_list_path(kit).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
+def load_song_list(kit, strict=False):
+    d = _list_read(song_list_path(kit), strict)          # v26 drive safety (N35)
     d["names"] = d.get("names") if isinstance(d.get("names"), dict) else {}
     d["off"] = d.get("off") if isinstance(d.get("off"), dict) else {}
     return d
@@ -2473,17 +2672,9 @@ def _print_of(path):
 def change_song_list(kit, fn):
     """fn(d) changes the list; saved whole under its lock, the version before kept."""
     with arrange.locked(kit / ".kit" / "song-list.lock"):
-        d = load_song_list(kit)
+        d = load_song_list(kit, strict=True)
         fn(d)
-        pth = song_list_path(kit)
-        if pth.is_file():
-            try:
-                (kit / ".kit" / "song-list.prev.json").write_text(pth.read_text(encoding="utf-8"), encoding="utf-8")
-            except OSError:
-                pass
-        tmp = pth.with_name(".song-list.json.part")
-        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        os.replace(tmp, pth)
+        _list_save(song_list_path(kit), d)               # v26 drive safety (N35)
 
 
 def is_off(d, x):
@@ -2536,7 +2727,8 @@ def song_list_route(body):
 
 def songs_for_page(kit, rec=None):
     trims = load_trims(kit)   # v37: a trimmed song says so
-    return [dict({k: s[k] for k in ("id", "name", "where", "kind")}, **({"trim": [trims[s["id"]]["from"], trims[s["id"]]["to"]]} if isinstance(trims.get(s["id"]), dict) and "from" in trims[s["id"]] else {}))
+    # (v26 drive safety, N36) ...only while the file under that name is still the one the trim was made on
+    return [dict({k: s[k] for k in ("id", "name", "where", "kind")}, **({"trim": [trims[s["id"]]["from"], trims[s["id"]]["to"]]} if isinstance(trims.get(s["id"]), dict) and "from" in trims[s["id"]] and _trim_is_of(trims[s["id"]], s["path"]) else {}))
             for s in shown_songs(kit, rec)]   # v37: their names, and none taken off
 
 
@@ -2587,23 +2779,134 @@ def other_songs_for_page(kit):
     return [{k: o[k] for k in ("id", "name", "kind", "from")} for o in other_songs(kit)]
 
 
-def _link_or_copy(src, dest):
+# ---------- v26 drive safety (T14): a song, a recording or a talking video brought in from another drive ----------
+# Before, the copy was shutil.copy2 to a hidden ".<name>.part" and a look at its SIZE: a copy that came out wrong at
+# the right length was taken as good, and a copy that failed (a full drive) left its hidden half-file behind for
+# good, filling the drive with something nobody could see. Now the copy is posts.copy_checked, the one checked copy
+# the rest of the Assistant uses (a hash while writing, the copy read back and compared, never over a file, its own
+# part file taken away on any failure; a copy that landed and read back wrong is kept in the kit's hidden
+# copies-set-aside folder, never under the song's or video's name). A file on the SAME drive is linked, as before.
+#   * One such copy at a time for each post kit (BRING_LOCK, held for as long as the copy runs, in this process and
+#     across processes): a second press while a long copy runs is told to wait and touches nothing.
+#   * A hidden ".<name>.part" an OLDER version left in that folder (or the checked copy's own
+#     "<name>.studio-partial", when the computer or the page server stopped part way through one) is taken away the
+#     next time something is copied there, only while that lock is held (so no copy of ours is writing it), only a
+#     plain file of exactly that name pattern with one name, and only when it was last written more than a day ago
+#     (so no older page server still running can be writing it either).
+BRING_LOCK = "bring-in.lock"
+BRING_ASIDE = "copies-set-aside"       # as new_kit_box, new_shoot, one_video and the vault name theirs
+_BRING_KINDS = "(?:" + "|".join(re.escape(e) for e in SONG_EXTS + VIDEO_EXTS) + ")"
+OLD_PART = re.compile(r"\..+" + _BRING_KINDS + r"\.part|.+" + _BRING_KINDS + r"\.studio-partial", re.IGNORECASE)
+OLD_PART_AGE = 86400.0
+_BRINGING = set()
+_BRINGING_LOCK = threading.Lock()
+
+
+class BringingNow(OSError):
+    """Another song or video is still being copied into this post kit: nothing was started and nothing touched."""
+
+
+def _bring_hold(kit):
+    """Take this kit's bring-in turn without waiting. Returns what _bring_release needs; raises BringingNow."""
+    key = os.path.normcase(str(kit))
+    with _BRINGING_LOCK:
+        if key in _BRINGING:
+            raise BringingNow(kit.name)
+        _BRINGING.add(key)
+    f = None
+    try:
+        arrange.make_folder(kit / ".kit")
+        f = open(kit / ".kit" / BRING_LOCK, "a", encoding="utf-8")       # never written to: only held
+        got = this_computer.try_lock(f)
+    except OSError:
+        got = None
+    if got is False:                       # another program of the Assistant's is copying into this kit right now
+        f.close()
+        with _BRINGING_LOCK:
+            _BRINGING.discard(key)
+        raise BringingNow(kit.name)
+    if got is None and f is not None:      # no such locks on this drive: this process's own turn is all there is
+        f.close()
+        f = None
+    return key, f
+
+
+def _bring_release(held):
+    key, f = held
+    if f is not None:
+        this_computer.unlock(f)
+        f.close()
+    with _BRINGING_LOCK:
+        _BRINGING.discard(key)
+
+
+def _clear_old_parts(folder):
+    """Half-copies an older version left in this folder (see above). The caller holds the kit's bring-in turn.
+    Only our own scratch of that exact name pattern is ever taken away; never a link, never a file with a second
+    name, never anything written in the last day. Never raises."""
+    import stat
+    now = time.time()
+    for n in _listing(folder):
+        if not OLD_PART.fullmatch(n):
+            continue
+        p = Path(folder) / n
+        try:
+            st = p.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or now - st.st_mtime < OLD_PART_AGE:
+                continue
+            this_computer.clear_lock_mark(p)     # a locked original's mark, copied onto our half-copy, would keep it
+            p.unlink()                     # our own half-made copy from before; the original was never touched
+            arrange.log(f"reel page: a half-copy an older version left behind was taken away ({st.st_size} bytes)")
+        except OSError:
+            continue
+
+
+def _link_or_copy(src, dest, kit=None):
     """dest becomes the same file as src (a hard link: no space used), or a checked copy when they are on different
-    drives. Never over a file that is there."""
+    drives. Never over a file that is there. Returns "link" or "copy". Raises OSError (FileExistsError: the name is
+    taken; BringingNow: another copy into this kit is still running; anything else: it could not be made, or the
+    copy did not read back as its original), and then nothing of ours is left under the name or beside it.
+    `kit`: the post kit the file comes into (its bring-in turn, and where a copy that read back wrong is kept)."""
+    src, dest = Path(src), Path(dest)
     if os.path.lexists(dest):
         raise FileExistsError(dest.name)
     try:
         os.link(src, dest)
         return "link"
     except OSError:
-        import shutil
-        tmp = dest.with_name("." + dest.name + ".part")
-        shutil.copy2(src, tmp)
-        if tmp.stat().st_size != src.stat().st_size:
-            tmp.unlink()
-            raise OSError("the copy didn't match")
-        os.replace(tmp, dest)
-        return "copy"
+        pass
+    import posts
+    held = _bring_hold(kit) if kit is not None else None
+    try:
+        if held is not None:
+            _clear_old_parts(dest.parent)
+        got = None
+        try:
+            got = posts.copy_checked(src, dest, aside=(kit / ".kit" / BRING_ASIDE) if kit is not None else None)
+        finally:
+            if got is None:
+                _drop_own_part(dest)
+    finally:
+        if held is not None:
+            _bring_release(held)
+    if got is None:
+        raise OSError("the copy didn't match")
+    return "copy"
+
+
+def _drop_own_part(dest):
+    """After a copy that did not come good: the checked copy's own half-file for this name, if one is still there
+    (it takes its own away on nearly every failure; this is the rest). A plain file with one name only, so never a
+    second name for a file that has its real name already. Never raises."""
+    import stat
+    part = dest.with_name(dest.name + ".studio-partial")
+    try:
+        st = part.lstat()
+        if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            this_computer.clear_lock_mark(part)  # a locked original's mark, copied onto our half-copy, would keep it
+            part.unlink()
+    except OSError:
+        pass
 
 
 def bring_song(body):
@@ -2637,9 +2940,11 @@ def bring_song(body):
         return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
     try:
         m.mkdir(exist_ok=True)
-        how = _link_or_copy(src, m / names[0])
+        how = _link_or_copy(src, m / names[0], kit)
         for x, n in zip(sounds, names[1:]):
-            _link_or_copy(Path(x), m / n)
+            _link_or_copy(Path(x), m / n, kit)
+    except BringingNow:                                # (T14) a copy into this kit is still running: nothing touched
+        return _bad(OUR_WORDS["song_bring_busy"], 409, songs=songs_for_page(kit))
     except OSError as e:
         arrange.log(f"reel page: a song from another reel couldn't come in: {e.__class__.__name__}")
         return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
@@ -2650,7 +2955,9 @@ def bring_song(body):
     if t:
         save_trim(kit, new_id, t[0], t[1])
     arrange.log(f"reel page: {names[0]} from {o['src_kit'].name} into {kit.name}'s Music ({how})")
-    return 200, {"ok": True, "words": OUR_WORDS["song_brought"].replace("{name}", o["name"]), "songs": songs_for_page(kit),
+    # (T14) "nothing was copied" is said only when nothing was: a song from another drive was copied, and checked
+    said = OUR_WORDS["song_brought" if how == "link" else "song_brought_copy"]
+    return 200, {"ok": True, "words": said.replace("{name}", o["name"]), "songs": songs_for_page(kit),
                  "others": other_songs_for_page(kit), "id": new_id}
 
 
@@ -2803,7 +3110,35 @@ def _sound_is_of(kit, sound, video):
     return mine
 
 
+# v26 drive safety (N37): two requests for one recording's sound in the same moment (Listen and the watch step's
+# preview in one page server; the page server and a Make my reel job). Before, both wrote under one hidden name:
+# one was handed a sound cut off part way, the other "I couldn't take the sound out of that recording", or two
+# processes left a "<name> sound 2" twin. Now: in one process the second request waits for the first and uses its
+# file; across processes each writes under a hidden name of its own (sound._scratch), the first to finish takes
+# the real name, and the other uses that file and takes its own hidden one away.
+_SOUND_TURNS = {}
+_SOUND_TURNS_LOCK = threading.Lock()
+
+
+def _sound_turn(video):
+    with _SOUND_TURNS_LOCK:
+        return _SOUND_TURNS.setdefault(os.path.normcase(str(video)), threading.Lock())
+
+
 def sound_for(kit, s, deadline=None):
+    """The sound of a screen recording, one request at a time for each recording in this process (see above).
+    deadline: the job's own (time.time() it must be done by). Returns (path, None) or (None, her plain words)."""
+    turn = _sound_turn(s["path"])
+    left = (deadline - time.time()) if deadline else MAKE_LIMIT
+    if not turn.acquire(timeout=max(0.0, left)):
+        return None, WORDS["too_long"]
+    try:
+        return _sound_for(kit, s, deadline)
+    finally:
+        turn.release()
+
+
+def _sound_for(kit, s, deadline=None):
     """The sound of a screen recording (hers: sound_of), made ONCE and never written over: "<name> sound.m4a"
     beside the recording (a PC with no ffmpeg makes "<name> sound.wav"), or, when the recording sits in a Photos
     folder outside Your Content (an export folder the kit only points to), in the kit's own Music folder
@@ -2849,11 +3184,20 @@ def sound_for(kit, s, deadline=None):
         return None, WORDS["too_long"]
     before = recording_print(video)                # the recording as it is BEFORE its sound is read
     try:
-        got, how = _reel_module("sound").extract_audio(video, out, timeout=left)
+        snd = _reel_module("sound")
+        # (N37) the sound takes this name or none: a name taken meanwhile is another program's sound of this same
+        # recording, used below, never a "<name> sound 2" twin
+        with snd.exact_name():
+            got, how = snd.extract_audio(video, out, timeout=left)
     except Exception as e:  # noqa: BLE001
         arrange.log(f"reel page: the sound of a recording couldn't be taken: {e.__class__.__name__}: {str(e)[:200]}")
         return None, WORDS["no_sound"]
     if not got:
+        # (N37) another program made this recording's sound in the same moment and its file has the name: that
+        # file is used (it was whole before it was given the name), and no "<name> sound 2" twin is made
+        for h in (_named(folder, n) for n in names):
+            if h is not None and _sound_ok(h) and _sound_is_of(kit, h, video):
+                return h, None
         arrange.log(f"reel page: the sound of a recording couldn't be taken: {str(how)[:200]}")
         return None, WORDS["too_long"] if "took too long" in str(how) else WORDS["no_sound"]
     if before is not None:
@@ -4405,6 +4749,7 @@ def save_from_page(body):
             rec["from"] = {"page": page, "base": base}
             _stamp_names(rec, rows, stamp)
             save(kit, rec)
+            _put_back_seen(kit)             # (D14) they have carried on: the put-back line is not said again
             return 200, {"ok": True, "rev": rev + 1}
     st = state(kit)
     return _bad(OUR_WORDS["newer"], 409, why="newer", state=st)
@@ -4600,7 +4945,7 @@ def _ask_from_page(body, kit, allowed):
                               or any(not isinstance(x, str) or not MOMENT_ID.fullmatch(x) for x in clips)):
         return _bad()
     with arrange.locked(lock_path(kit)):
-        page_rec = load(kit)
+        page_rec = load_strict(kit)        # (D14) a record that can't be read starts no make (the page says why)
     if _other_reel(body, page_rec):
         return _bad(OUR_WORDS["newer"], 409, why="newer", state=state(kit))
     if footage and not moments_of(page_rec):
@@ -4857,7 +5202,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     capcut = _reel_module("capcut")
     picks = ask["picks"]
     with arrange.locked(lock_path(kit)):
-        page_rec = load(kit)
+        page_rec = load_strict(kit)        # (D14)
     # the reel this make is for (several reels, v25): the one the job was started on, else the one being worked on
     which = ask.get("reel") if isinstance(ask.get("reel"), str) else reels.current(page_rec, REEL_FIRST)
     try:
@@ -5006,7 +5351,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     project = st.get("project")
     if not dry and project:
         with arrange.locked(lock_path(kit)):
-            rec = load(kit)
+            rec = load_strict(kit)         # (D14) the made reel is noted in the record as it is, never in an empty one
             entry = {"project": project, "picks": picks, "vibe": ask["vibe"], "footage": style,
                      "clips": [c["moment"] for c in clip_list] if clip_list else None,
                      "song": song_name, "song_id": ask.get("song") or "", "when": time.time(),
@@ -5045,12 +5390,8 @@ def frames_path(kit):
     return kit / ".kit" / "photo-frames.json"
 
 
-def load_frames(kit):
-    try:
-        d = json.loads(frames_path(kit).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+def load_frames(kit, strict=False):
+    return _list_read(frames_path(kit), strict)          # v26 drive safety (N35)
 
 
 def _wide(row):
@@ -5112,7 +5453,7 @@ def frame_route(body):
     if type(n) is not int or n < 1:
         return _bad()
     with arrange.locked(kit / ".kit" / "photo-frames.lock"):
-        d = load_frames(kit)
+        d = load_frames(kit, strict=True)
         if body.get("auto") is True:
             d.pop(str(n), None)
         else:
@@ -5122,10 +5463,7 @@ def frame_route(body):
                 return _bad()
             d[str(n)] = {"x": round(max(0.0, min(1.0, x)), 4), "y": round(max(0.0, min(1.0, y)), 4),
                          "zoom": round(max(1.0, min(4.0, z)), 3)}
-        p = frames_path(kit)
-        tmp = p.with_name(".photo-frames.json.part")
-        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        os.replace(tmp, p)
+        _list_save(frames_path(kit), d)                  # v26 drive safety (N35)
     f = photo_frames(kit, [n]).get(n) or {"x": 0.5, "y": 0.5, "zoom": 1.0, "by": "middle"}
     return 200, {"ok": True, "frame": f,
                  "words": (OUR_WORDS["frame_auto"] if f.get("by") == "auto" else OUR_WORDS["frame_middle"]) if body.get("auto") is True
@@ -5231,7 +5569,7 @@ def save_video_from_page(body):
     # hers sends the song, the clips, the mix, the song's start and the words: B-roll has no photos and no pace
     # chips, so the pick is empty and the pace is the reel's saved one (the cut the watch step played)
     with arrange.locked(lock_path(kit)):
-        rec0 = load(kit)
+        rec0 = load_strict(kit)            # (D14)
     try:
         saved0 = as_reel(rec0, body.get("reel") if isinstance(body.get("reel"), str) else None).get("saved")
     except reels.Wrong:
@@ -5293,7 +5631,7 @@ def _make_video(kit, ask, jid, t0):
     goes in the job record: {state, video, seconds, words} or {state: problem, problem}."""
     deadline = t0 + VIDEO_LIMIT
     with arrange.locked(lock_path(kit)):          # ours (kit points): the full-size videos first, before anything is written
-        rec0 = load(kit)
+        rec0 = load_strict(kit)            # (D14)
     try:
         why = make_gate(kit, as_reel(rec0, ask.get("reel") if isinstance(ask.get("reel"), str) else None), ask)
     except reels.Wrong:
@@ -5312,7 +5650,7 @@ def _make_video(kit, ask, jid, t0):
              for c, p in zip(clip_list, pieces)]
     song_file, song_from = res.get("song_file"), (res.get("song") or {}).get("from") or 0
     with arrange.locked(lock_path(kit)):
-        rec = load(kit)
+        rec = load_strict(kit)             # (D14)
     try:
         page_rec = as_reel(rec, ask.get("reel") if isinstance(ask.get("reel"), str) else reels.current(rec, REEL_FIRST))
     except reels.Wrong:
@@ -5354,7 +5692,7 @@ def _make_video(kit, ask, jid, t0):
         return {"state": "problem", "problem": WORDS["went_wrong_make"]}
     which = ask.get("reel") if isinstance(ask.get("reel"), str) else None
     with arrange.locked(lock_path(kit)):
-        rec = load(kit)
+        rec = load_strict(kit)             # (D14) the saved video is noted in the record as it is, never in an empty one
         entry = {"video": name, "picks": "", "vibe": ask.get("vibe"), "footage": BROLL_STYLE,
                  "clips": [c["moment"] for c in clip_list], "song": res.get("song_name") or "", "song_id": ask.get("song") or "",
                  "when": time.time(), "variation": res.get("variation"), "song_start": song_from if song_file else None,
@@ -6157,6 +6495,19 @@ def handle_get(handler, path, query):
             code, out = song_wave(kit, sid)
             return arrange._send_json(handler, out, code)
         return handler.send_error(404)
+    except RecordUnreadable as e:
+        # (v26 drive safety, D14) the reel record can't be read: the plain line, never an empty shoot
+        arrange.log(f"GET {path}: the reel record can't be read ({'damaged, no earlier copy' if e.damaged else 'would not open'})")
+        try:
+            if path in ("/reel-font", "/reel-video", "/reel-strip", "/reel-moment-still", "/reel-song", "/reel-vault-still"):
+                handler.send_error(404)
+            elif path.endswith(".html"):
+                import arrange_page
+                arrange._send_page(handler, arrange_page.plain_page(e.words))
+            else:
+                arrange._send_json(handler, {"ok": False, "words": e.words, "why": "unreadable"}, 409)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
@@ -6211,6 +6562,21 @@ def handle_post(handler, path, query):
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
         code, out = route(body)
         return arrange._send_json(handler, out, code)
+    except record_file.Unreadable as e:
+        # (v26 drive safety, N35) one of the page's small lists would not open: nothing was saved over it
+        arrange.log(f"POST {path}: {e.path.name} can't be read right now, so nothing was saved")
+        try:
+            arrange._send_json(handler, {"ok": False, "words": e.words, "why": "unreadable"}, 409)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
+    except RecordUnreadable as e:
+        # (v26 drive safety, D14) nothing was written; the page says the plain line (a refusal trying again at once
+        # will not fix, so not a 5xx, which the page would try again every two seconds)
+        arrange.log(f"POST {path}: the reel record can't be read ({'damaged, no earlier copy' if e.damaged else 'would not open'})")
+        try:
+            arrange._send_json(handler, {"ok": False, "words": e.words, "why": "unreadable"}, 409)
+        except (Exception, SystemExit):  # noqa: BLE001
+            pass
     except (Exception, SystemExit) as e:  # noqa: BLE001
         arrange.log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
@@ -8037,6 +8403,7 @@ CORE_JS = r"""
     REEL = st.current || null;                       // which of the shoot's reels this page is showing (v25)
     if (BAR) BAR.set(st.versions, st.current);
     parts.forEach(function(p){ if (p.adopt) p.adopt(st, first); });
+    if (st.put_back) notice(st.put_back);            // ours (v26 drive safety): the reel was put back from its last good save
   }
   function withReel(o){ if (REEL) o.reel = REEL; return o; }
   // "This reel is saved exactly as it is first" (hers, before a new reel is started or another opened): true
@@ -8102,7 +8469,7 @@ CORE_JS = r"""
           dirty = false;
           R.stateAsked = sent;
           adopt(j.state, false);
-          notice(W.newer);
+          notice(j.state.put_back || W.newer);
           return;
         }
         if (res.code === 404) { dirty = true; notice(j.words || W.cant_reach); retryT = setTimeout(send, 2000); return; }
@@ -11440,6 +11807,34 @@ def _from_library(kit, a, which, post, ids, link_into):
     return 0
 
 
+def cmd_set_aside(kit):
+    """(v26 drive safety, D14) The way out when the reel record is damaged and no earlier save reads: only on their
+    yes. The damaged file is kept beside the record under a name of its own (save() does that, never over a file),
+    and the reel page starts afresh. A record that reads is left alone; one with a good earlier copy is put back
+    from it; one that just will not open right now stops, nothing changed. No photo, video, song or CapCut project
+    is touched."""
+    with arrange.locked(lock_path(kit)):
+        rec, how = None, None
+        try:
+            rec, how = _strict(kit)
+        except RecordUnreadable as e:
+            if not e.damaged:
+                say("STOP: " + e.words)
+                return 2
+        if how == "prev":
+            _put_back(kit, rec)
+            say("This shoot's reels were put back from the last good save. The damaged file is kept beside it. Nothing else was changed.")
+            return 0
+        if how is not None:
+            say("This shoot's reel record reads fine. Nothing to set aside, nothing changed.")
+            return 0
+        save(kit, {"v": 1})
+    say("Done. The damaged record is kept in this shoot's hidden folder (its name starts reel-page.damaged-), and the "
+        "reel page opens afresh: the reels chosen on it have to be chosen again. Reels already made are still in "
+        "CapCut and in the Reels folder. No photo, video or song was touched.")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -11483,6 +11878,8 @@ def main():
     fl.add_argument("--ids", nargs="+", default=[], help="library ids in play order: p12, s:<Single posts kit>:<n>, c:<shoot's folder>:<clip id>")
     fl.add_argument("--layouts", help="round 9, a carousel or stories post: your layouts with library ids, as JSON or a file: [{\"layout\": \"cs-4\", \"photos\": [\"p12\", \"p30\", \"p41\", \"p7\"]}, ...]")
     fl.add_argument("--replace", action="store_true", help="round 9, with --layouts: lay out a post whose slides already have photos (a plain one) anew; its words stay")
+    sa = sub.add_parser("set-aside", help="(only on their yes) a reel record that is damaged, with no earlier save to put back: keep it aside and start the shoot's reel page afresh")
+    sa.add_argument("words")
     j = sub.add_parser("job", help="(the page server's own) make the reel a page asked for")
     j.add_argument("kit")
     j.add_argument("--id", required=True)
@@ -11507,6 +11904,17 @@ def main():
             return 0
     kit = kit_mod.find_kit(a.words)
     try:
+        if a.cmd == "set-aside":
+            return cmd_set_aside(kit)
+        # (v26 drive safety, D14) every command starts from the record as it can be read: a damaged one is put back
+        # from its earlier copy here (and the command says so), one that can't be read stops the command below
+        with arrange.locked(lock_path(kit)):
+            rec0, how0 = _strict(kit)
+            if how0 == "prev":
+                _put_back(kit, rec0)
+        if kit.name in _PUT_BACK_NOW:
+            say("NOTE: the newest save of this shoot's reels couldn't be read, so it was put back from the last good "
+                "save (the damaged file is kept beside it). Tell them, and ask them to look that the reel is how they left it.")
         if a.cmd == "open":
             return cmd_open(kit)
         if a.cmd == "make":
@@ -11523,8 +11931,11 @@ def main():
     except arrange.Busy:
         say("STOP: this shoot's reel page is being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
-    except RecordUnreadable:
-        say("STOP: " + OUR_WORDS["record_unreadable"])
+    except RecordUnreadable as e:
+        say("STOP: " + e.words)
+        if e.damaged:
+            say("  The file is damaged and there is no earlier save beside it. With their yes, "
+                f"`reel_page.py set-aside \"{kit.name}\"` keeps the damaged file aside and starts this shoot's reel page afresh.")
         return 2
 
 
