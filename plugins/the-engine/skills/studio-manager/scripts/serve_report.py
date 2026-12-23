@@ -133,7 +133,16 @@ class Renames:
             else:
                 why = next((x.replace("STOP: ", "", 1).strip() for x in reversed(out) if x.strip().startswith("STOP: ")), "")
                 tail = " Tell the Assistant and it'll sort it out."
-                if not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
+                stand = ""
+                if not why and kind != "join":
+                    try:    # D12 (v26 drive safety): what stopped it was a file that failed its check at the end of
+                        import rename_shoot    # a rename: that is said, never "nothing was lost"
+                        stand = rename_shoot.standing_words([x for x in rename_shoot.standing(self.studio) if not x.get("unreadable")])
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        stand = ""
+                if stand:
+                    why, tail = stand, ""
+                elif not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
                     why = "Something stopped it, and nothing was lost."
                 elif any(x in why for x in SAYS_WHAT_TO_DO):
                     tail = ""          # the script's own plain words already say what to do (a name that is taken, a backup still running)

@@ -33,12 +33,23 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from where import locate, same_place  # noqa: E402
+import record_file  # noqa: E402  (a record read as "there", "not there" or "can't be read", never guessed)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 this_computer.utf8_output()
 
 SHOOT = "shoot.json"
 PAGE = "shoot-report.html"
 CARD_PAGE = "report-card.html"
+
+# Our words (drafts for Dustin and Nicole). D10, v26 drive safety: a card whose copy never finished is never
+# called safe, on the shoot's page or by the link command.
+OUR_WORDS = {
+    "card_unfinished": "Not finished: keep this card",
+    "link_unfinished": ("NOT FINISHED: card {n}'s backup ({name}) has not finished, so that card is not backed up yet. "
+                        "Keep that card until its backup has finished. The shoot's report says so too."),
+    "link_unreadable": "I can't read the backup records of {name} right now, so nothing was linked. Try again in a moment.",
+    "link_no_list": "{name} has no list of copied files yet, so it can't be linked. Run its backup first.",
+}
 
 
 def say(msg):
@@ -145,7 +156,15 @@ def link(backups, shoot=None):
     cards = [c for c in first["cards"] if c.get("found")]
     for rec in found:
         if not any(same_place(c["found"], str(rec)) for c in cards):
-            m = json.loads((rec / "manifest.json").read_text(encoding="utf-8"))
+            # (D10: read as a record that is there, not there, or can't be read; never a Python error, never a guess)
+            try:
+                m, _ = record_file.read(rec / "manifest.json")
+            except OSError:
+                say("STOP: " + OUR_WORDS["link_unreadable"].format(name=rec.name))
+                return 1
+            if not isinstance(m, dict):
+                say("STOP: " + OUR_WORDS["link_no_list"].format(name=rec.name))
+                return 1
             cards.append({"card": len(cards) + 1, "records": str(rec), "found": str(rec), "name": m.get("session", rec.name)})
     if len(cards) < 2:
         say("Nothing to do: a shoot needs two or more cards to link.")
@@ -157,12 +176,25 @@ def link(backups, shoot=None):
     say(f"{name}: {len(cards)} cards linked")
     for c in cards:
         say(f"   card {c['card']}: {c['name']}")
+    for c in cards:     # D10: linked all the same (the shoot's page says which card to keep), and said here, loudly
+        if finished_backup(c["found"]) is False:
+            say("   " + OUR_WORDS["link_unfinished"].format(n=c["card"], name=c["name"]))
     # the pages, for every card whose report already exists (a card still being backed up gets its pages at step 6)
     import report_page
     for c in cards:
         if (Path(c["found"]) / "report.html").exists():
             report_page.write_page(c["found"])
     return 0
+
+
+def finished_backup(rec):
+    """Did this card's backup finish? True, False (its list of files does not say finished: the copy was cut off or
+    is still running), or None when the list can't be read right now (nothing is concluded from that)."""
+    try:
+        m, _ = record_file.read(Path(rec) / "manifest.json")
+    except OSError:
+        return None
+    return bool(m.get("finished")) if isinstance(m, dict) else None
 
 
 def unlink(backup):
@@ -258,7 +290,10 @@ def facts(rec):
     return {"total": total, "bytes": sum(e.get("size", 0) for e in files.values() if e.get("size", 0) > 0),
             "ok": ok_dest, "problems": problems, "sample": m.get("sample"), "finished": m.get("finished"),
             "seconds": work if work else None, "started": m.get("started"),
-            "all_good": not problems and ok_dest == total and (ok_second == total if second else True),
+            # D10 (v26 drive safety): a card is good only when its backup says FINISHED. A copy that was cut off
+            # lists just the files it had reached, every one of them checked, so "all of them are checked" was true
+            # of a card with most of its photos never copied, and the page called the cards safe to format.
+            "all_good": bool(m.get("finished")) and not problems and ok_dest == total and (ok_second == total if second else True),
             "words": clips.words(media - n_clips, n_clips), "photos": media - n_clips, "name": m.get("session", rec.name)}
 
 
@@ -332,7 +367,8 @@ def build(data):
     for c, f in rows:
         k = int(c["card"])
         if f:
-            verdict = ("Needs you" if f["problems"] else "Not finished" if not f["all_good"] else "A sample, not a backup" if f["sample"] else "Safe and verified")
+            verdict = ("Needs you" if f["problems"] else OUR_WORDS["card_unfinished"] if not f["finished"]
+                       else "Not finished" if not f["all_good"] else "A sample, not a backup" if f["sample"] else "Safe and verified")
             cls = "bad" if f["problems"] else "wait" if (not f["all_good"] or f["sample"]) else ""
             out.append(f"<section class='wrap card-block' id='card-{k}'><div class='card-strip'><span class='eyebrow'>Card {k} of {n}</span>"
                        f"<h2>{e(f['words'])}</h2><span class='pill small {cls}'>{e(verdict)}</span></div>"

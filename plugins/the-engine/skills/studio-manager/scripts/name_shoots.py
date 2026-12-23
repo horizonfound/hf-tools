@@ -607,7 +607,7 @@ def facts(studio):
     return {"ok": True, "backup": backup_name(studio), "safe": st.get("safe") is True, "safe_line": safe_line,
             "shoots": shoots, "mark": MARK, "space": naming.get("space", " "), "mini_tpl": tpl(first_when),
             "mini_all": WORDS["mini_all"].format(count=clips.words(total_p, total_c)), "note": note,
-            "another": ANOTHER_CARD, "job": job_for_page(studio),
+            "another": ANOTHER_CARD, "job": job_for_page(studio) or standing_job(studio),
             "from_folder": bool(st.get("folder")), "typed": typed_before(studio, shoots),
             "half": half_done(studio) == "half", "stuck": half_done(studio) == "stuck"}
 
@@ -716,6 +716,32 @@ def half_done(studio):
     return out
 
 
+_STAND = {}
+
+
+def standing_line(studio):
+    """The one plain line for a rename of this backup that finished with a file it could not check, and that no
+    later run has settled yet (rename_shoot.standing; D12, v26 drive safety); "" when there is none. Read again
+    only when the rename log has changed. Said every time, in place of "All set" and of "Nothing is lost"."""
+    studio = Path(studio)
+    try:
+        st = os.stat(studio / "rename-log.json")
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ""
+    had = _STAND.get(str(studio))
+    if had and had[0] == stamp:
+        return had[1]
+    try:
+        rs = join_shoots.rename_shoot
+        rows = [r for r in rs.standing(studio) if not r.get("unreadable")]    # (a log that can't be read: half_done's to say)
+        line = rs.standing_words(rows)
+    except (Exception, SystemExit):  # noqa: BLE001  (an older rename_shoot beside this file: as before)
+        return ""
+    _STAND[str(studio)] = (stamp, line)
+    return line
+
+
 _PROBE = threading.Lock()
 
 
@@ -792,9 +818,25 @@ def job_state(studio):
         # what to do next is read from the drive's own logs now, never promised from memory: finish it, try
         # again, or (stopped on a problem, or twice over) tell the Assistant
         state = half_done(studio)
+        # (D12: when what stopped it was a file that failed its check at the end of a rename, that is said, never
+        # "Nothing is lost. Press Save the names to try again")
         d = dict(d, line=OUR_WORDS["needs_look"] if state == "stuck" else OUR_WORDS["half"] if state == "half"
-                 else OUR_WORDS["stopped"])
+                 else standing_line(studio) or OUR_WORDS["stopped"])
+    elif d.get("state") == "done":
+        stand = standing_line(studio)
+        if stand:       # D12: never "All set" over a failed check that still stands; the line, every time
+            d = dict(d, state="problem", line=stand)
     return d
+
+
+def standing_job(studio):
+    """With no job on record (the rename was asked for in the chat or on the report): the same line for the Name
+    your shoots page, as a job that ended with it (D12). None when nothing stands."""
+    line = standing_line(studio)
+    if not line:
+        return None
+    return {"state": "problem", "done": 0, "total": 0, "now": "", "mini": False, "finish": False, "line": line,
+            "ask": {"names": {}, "mini": False, "mini_name": ""}}
 
 
 def job_for_page(studio):

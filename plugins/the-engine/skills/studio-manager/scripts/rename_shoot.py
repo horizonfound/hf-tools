@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -33,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sort import safe_folder, prefix_for, sha256_of, load, say  # noqa: E402
+import record_file  # noqa: E402  (a record read as "there", "not there" or "can't be read", never guessed)
 import studio_file  # noqa: E402
 from sneak_peeks import TOOL as STUDIO_TOOL  # noqa: E402
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -168,10 +170,68 @@ def follow_sneak_peeks(studio, new_path):
         pj.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
-def case_twin(a, b):
-    """a and b are the same path apart from upper and lower case: on this kind of drive, the same file,
-    and renaming one to the other just changes the letters."""
-    return not same_text(a, b) and a.as_posix().lower() == b.as_posix().lower()
+def case_twin(a, b, names=None):
+    """a and b are the same path apart from upper and lower case AND one entry on the drive: the same file, and
+    renaming one to the other just changes the letters. The drive is asked, never the spelling alone (D21, v26
+    drive safety): on a drive that tells capitals apart, "garcia_0001.JPG" and "Garcia_0001.JPG" can be two
+    files, and then one is never renamed onto the other (a rename there replaces what it lands on without a
+    word). `names`: their folder's listing when the caller has it (this_computer.listing); else it is listed
+    here, once. A run that asks about many files uses Listed, below, which lists each folder once."""
+    if same_text(a, b) or Path(a).as_posix().lower() != Path(b).as_posix().lower():
+        return False
+    return this_computer.same_entry(a, b, names)
+
+
+class Listed:
+    """The exact names in each folder a run looks at, listed ONCE per folder per run (this_computer.listing) and
+    kept in step with the run's own renames, so "are these two spellings one file?" is answered for every file
+    of a capitals-only rename of 4,000 photos from one listing, not 4,000 (D21, v26 drive safety)."""
+
+    def __init__(self):
+        self.names, self.folds = {}, {}
+
+    @staticmethod
+    def fold(name):
+        return this_computer.name_key(name).casefold()
+
+    def of(self, folder):
+        """This folder's names as the drive lists them (a set), or None when it can't be listed."""
+        key = str(folder)
+        if key not in self.names:
+            names = this_computer.listing(folder)
+            self.names[key] = names
+            groups = {}
+            for n in names or ():
+                groups.setdefault(self.fold(n), set()).add(n)
+            self.folds[key] = groups
+        return self.names[key]
+
+    def twin(self, a, b):
+        """case_twin(a, b), from this run's one listing of their folder."""
+        a, b = Path(a), Path(b)
+        if same_text(a, b) or a.as_posix().lower() != b.as_posix().lower():
+            return False
+        names = self.of(a.parent)
+        if names is None:
+            return False
+        group = self.folds[str(a.parent)].get(self.fold(a.name), ())
+        if len(group) == 1:
+            return True         # one entry on the drive answers to this name, however it is spelled
+        return bool(group) and this_computer.same_entry(a, b, names)
+
+    def moved(self, a, b):
+        """This run renamed a to b: the listing it holds says so too."""
+        for path, there in ((Path(a), False), (Path(b), True)):
+            key = str(path.parent)
+            if self.names.get(key) is None:
+                continue
+            group = self.folds[key].setdefault(self.fold(path.name), set())
+            if there:
+                self.names[key].add(path.name)
+                group.add(path.name)
+            else:
+                self.names[key].discard(path.name)
+                group.discard(path.name)
 
 
 # A photo of the backup that is no longer in its shoot's folder (deleted or moved by hand since: ordinary
@@ -287,12 +347,22 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
     if len(set(dests)) != len(dests):
         sys.exit("STOP: two files would get the same new name. Nothing renamed.")
     # nothing may be in the way before the first move happens, so a rename never stops halfway
+    listed = Listed()   # D21: each folder listed once, and every file's answer comes from that list
     for x in moves:
         to_name, from_name = Path(x["to"]).name, Path(x["from"]).name
         if to_name.lower() != from_name.lower() and to_name.lower() in names_in(Path(x["from"]).parent):
             if files_base:
                 sys.exit("STOP: " + FILES_WORDS["taken"].format(name=to_name))
             sys.exit(f"STOP: {to_name} is already in {Path(x['from']).parent}. Nothing renamed.")
+        if to_name != from_name and to_name.lower() == from_name.lower():
+            # D21: only the capitals change. On most drives the two spellings are one file. On a drive that tells
+            # capitals apart a file under the new spelling is ANOTHER file, theirs, and the rename would replace
+            # it: a file in the way, found before the first move, as any other is.
+            here = session / x["from"]
+            if listed.of(here.parent) is not None and not listed.twin(here, here.with_name(to_name)):
+                if files_base:
+                    sys.exit("STOP: " + FILES_WORDS["taken"].format(name=to_name))
+                sys.exit(f"STOP: {to_name} is already in {Path(x['from']).parent}. Nothing renamed.")
     if files_base:
         # ... and no photo may land beside a stranger: a file already in the folder under the new STEM that is not
         # one of this rename's own (a sidecar left behind by a photo that was culled, Smith_0001.xmp, would be
@@ -367,19 +437,22 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
     if GONE.get(shoot["id"]):
         entry["gone"] = list(GONE[shoot["id"]])     # photos no longer in the folder when this rename was planned
     note_kits(session, entry, {old_folder.as_posix()})    # ours (kit points): written down with the moves, before the first one
-    log["renames"].append(entry)
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
-
     t0 = time.time()
     # each file's identity on the drive before anything moves: a rename never rewrites bytes, so the
-    # same inode, size and modified time at the new name proves it is the same file
+    # same inode, size and modified time at the new name proves it is the same file. (D12, v26 drive safety: taken
+    # before the log is first written, so it is on record with the moves. Before, it was only in memory until the
+    # moves were done, and a rename that was cut off had nothing to prove its files by but a full read, which a
+    # photo they had edited since the backup can never pass. The finished log's bytes are what they were.)
     for m in moves:
         try:
             st = os.stat(session / m["from"])
             m["ident"] = [st.st_ino, st.st_size, st.st_mtime_ns]
         except OSError:
             m["ident"] = None
+    log["renames"].append(entry)
+    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     folder_moved = same_text(new_folder, old_folder)
+    listed = Listed()   # D21: "is that other spelling this very file?" from one listing per folder, kept in step
     try:
         if not folder_moved:
             this_computer.rename(session / old_folder, session / new_folder)  # one atomic move of the whole folder
@@ -387,7 +460,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
         for m in moves:
             src = session / new_folder / inside(m["from"])
             dst = session / m["to"]
-            if dst.exists() and not same_text(src, dst) and not case_twin(src, dst):
+            if dst.exists() and not same_text(src, dst) and not listed.twin(src, dst):
                 entry["problems"].append(f"{m['to']} already exists; not overwritten")
                 break
             if not same_text(src, dst):
@@ -396,6 +469,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
                 except FileExistsError:  # a PC refuses a name that is there (a Mac is checked just above); unproven on a real PC
                     entry["problems"].append(f"{m['to']} already exists; not overwritten")
                     break
+                listed.moved(src, dst)
             m["moved"] = True
             _cut_for_tests("after-first-move")
     except this_computer.HeldOpen as e:
@@ -911,6 +985,7 @@ def finish_unfinished(session, studio):
     if not log_path.exists():
         return
     log = json.loads(log_path.read_text(encoding="utf-8"))
+    stood = []      # D12: finished renames that still have a failed check on record
     for entry in log.get("renames", []):
         moves = entry["moves"]
         # a move planned twice for one file (an older version saw .xmp and .XMP as two files) is a phantom
@@ -925,6 +1000,8 @@ def finish_unfinished(session, studio):
                 log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
                 say(f"Cleared {len(entry['phantoms_resolved'])} sidecar(s) the old renamer counted twice "
                     f"({entry.get('to_name')}); each real one matched the backup.")
+            if any(failed_file(q) for q in entry.get("problems") or []):
+                stood.append(entry)
             continue
         say(f"Finishing a rename that was cut off: {entry.get('from_name')} -> {entry.get('to_name')}")
         new_folder = top(real[0]["to"]) if real else None
@@ -937,6 +1014,7 @@ def finish_unfinished(session, studio):
         if new_folder:
             note_kits(session, entry, {new_folder.as_posix(), old_folder.as_posix()})    # ours (kit points)
         folder_moved = bool(new_folder) and (same_text(new_folder, old_folder) or on_disk(session / new_folder))
+        listed = Listed()   # D21: one listing per folder for the moves still to make
         try:
             if new_folder and not folder_moved and on_disk(session / old_folder):
                 # it stopped before the folder itself could take the new name (on a PC, something had a photo
@@ -951,8 +1029,9 @@ def finish_unfinished(session, studio):
             for m in real:
                 dst = session / m["to"]
                 src = session / new_folder / inside(m["from"])
-                if not m.get("moved") and on_disk(src) and not same_text(src, dst) and (not dst.exists() or case_twin(src, dst)):
+                if not m.get("moved") and on_disk(src) and not same_text(src, dst) and (not dst.exists() or listed.twin(src, dst)):
                     this_computer.rename(src, dst)
+                    listed.moved(src, dst)
                     m["moved"] = True
         except this_computer.HeldOpen as e:
             stopped(session, studio, log, log_path, entry, e, new_folder, real, folder_moved)
@@ -963,13 +1042,19 @@ def finish_unfinished(session, studio):
             src = session / new_folder / inside(m["from"])
             if on_disk(dst) and not (on_disk(src) and not same_text(src, dst)):
                 m["moved"] = True
-                if m.get("sha256") and sha256_of(dst) == m["sha256"]:
+                if proved_now(dst, m):      # D12: by its identity on the drive when the log has it, else read in full
                     entry["verified"] += 1
                     m["checked"] = True
                 elif m.get("theirs") and dst.is_file():
                     # their own sidecar (never the backup's): its hash was taken at the plan only to prove the
                     # move, and their editing program saved it again before this run finished the rename. It is
                     # beside its photo under its new name; what it holds is theirs. Noted, never a problem.
+                    entry["verified"] += 1
+                    m["checked"] = m["saved_again"] = True
+                elif saved_since(studio, m, dst):
+                    # D12: one of the backup's own files, saved again since the backup (an edited JPEG, a DNG
+                    # Lightroom writes into). It is under its new name; what it holds is theirs. A note, never a
+                    # problem: a rename that is NOT cut off has always passed such a file.
                     entry["verified"] += 1
                     m["checked"] = m["saved_again"] = True
                 else:
@@ -1017,11 +1102,282 @@ def finish_unfinished(session, studio):
         if tell_kits(session, studio, entry):     # ours (kit points)
             log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         say(f"  {entry['verified']} of {len(real)} verified" + (f"; problems: {entry['problems'][:5]}" if entry["problems"] else ""))
+        again = sum(1 for m in real if m.get("saved_again") and m.get("original") and not m.get("theirs"))
+        if again:
+            say("  " + STAND_WORDS["saved_again"].format(n=_files(again), name=_entry_name(entry), it="it" if again == 1 else "each"))
         if entry["problems"]:
+            if any(failed_file(q) for q in entry["problems"]):
+                say("  " + standing_words(standing_of(entry)))      # D12: in plain words, and again on every later run
             sys.exit(1)
         if entry.get("stops") and new_folder and not entry.get("files_only"):  # it stopped on a PC (a file held open) and is now done: the queue follows
             update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder)
         follow_second(studio)
+    if stood:
+        settle_standing(session, studio, log, log_path, stood)
+
+
+# ---------------------------------------------------------------- a failed check stays in sight   # D12, v26 drive safety
+#
+# A rename ends by proving every file is the file it was. A file that fails that proof leaves a line in the log
+# ("could not verify ...", "hash mismatch after the rename: ..."). Before, the line was said once, to whoever ran
+# that one command, and the entry was marked finished: the next press said "Nothing to do" (the page: "All set"),
+# while a second copy was refused for good with "part way through being renamed", which was not true and which
+# nothing could clear. Now:
+#   - the line STANDS: standing(studio) lists it, every later rename or join of the backup says it again, and the
+#     Name your shoots page says it in place of "All set";
+#   - every later run looks at the file once more, changing nothing on the drive: proved (its identity, or a full
+#     read against the backup's fingerprint), it is cleared; saved again since the backup (their own edit: its
+#     modified time is no longer what the backup's records hold), it becomes a note; no longer in its
+#     shoot's folder (deleted or moved by hand since), a note too. What was cleared, when and how is kept in the
+#     entry under "stood". Anything short of that and the line stays.
+
+# the log's lines for a failed check, as (what comes before the file's place, what comes after it)
+CHECK_FAILED = (("could not verify ", ""), ("hash mismatch after the rename: ", ""), ("no hash to check against: ", ""),
+                ("after the rename, ", " is not there"))
+
+
+def failed_file(problem):
+    """The place of the file a failed check in the log names, or None when the line is about something else."""
+    if isinstance(problem, str):
+        for before, after in CHECK_FAILED:
+            if problem.startswith(before) and problem.endswith(after):
+                return problem[len(before):len(problem) - len(after)] or None
+    return None
+
+
+STAND_WORDS = {   # ours, drafts. "page" lines are for a page: plain, a file's own name at most, never a path
+    "page_one": ("After a rename, 1 file could not be matched with the backup. "
+                 "Tell the Assistant and it will take a look."),
+    "page": ("After a rename, {n} files could not be matched with the backup. "
+             "Tell the Assistant and it will take a look."),
+    "unreadable": ("The Assistant can't read this backup's list of renames right now, so it can't tell whether "
+                   "one of them still needs a look."),
+    "file": "{file} could not be matched with the backup when it was checked after {name} was renamed.",
+    "other": "The rename of {name} ended with something that still needs a look.",
+    "still": "STILL NEEDS A LOOK after an earlier rename ({name}): {n} could not be matched with the backup: {files}. Nothing was changed.",
+    "wait_join": "(an earlier rename still has a file to look at again; that waits until the join that was cut off is finished)",
+    "now_ok": "A file an earlier rename could not check ({name}) checks out now: {n}.",
+    "saved_again": ("({n} of {name} had been saved again since the backup, by you or by an editing program: noted, "
+                    "not a problem. What {it} holds is yours.)"),
+    "gone_since": "({n} that an earlier rename of {name} could not check {is_} no longer in the folder (deleted or moved since): noted.)",
+    "none": "Nothing from an earlier rename of this backup still needs a look.",
+}
+
+
+def _files(n):
+    return "1 file" if n == 1 else f"{n:,} files"
+
+
+def _entry_name(entry):
+    return str((entry.get("file_base") if entry.get("files_only") else entry.get("to_name")) or entry.get("shoot") or "")
+
+
+def proved_now(path, m):
+    """How the file at `path` is known to be the very file this move named: "identity" (the number the drive gives
+    it, its size and its modified time are what the rename wrote down before its first move; a rename on one
+    drive never rewrites a byte), "read" (read in full, and it matches the backup's fingerprint), or None.
+    Never a pass without one or the other. A log from before identities were written first has none: read in full,
+    as before."""
+    ident = m.get("ident")
+    if isinstance(ident, list) and len(ident) == 3 and ident[0]:    # a drive that numbers no file (0) proves nothing by it
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        if [st.st_ino, st.st_size, st.st_mtime_ns] == ident:
+            return "identity"
+    try:
+        if m.get("sha256") and sha256_of(path) == m["sha256"]:
+            return "read"
+    except OSError:
+        pass
+    return None
+
+
+_SORTED_AT = {}
+
+
+def sorted_at(studio):
+    """{a file's place on the card: the modified time its copy had when the sorter placed it}, from the backup's
+    own sort log. Only read, once per run; {} when it can't be."""
+    key = str(studio)
+    if key not in _SORTED_AT:
+        out = {}
+        try:
+            for m in (load(Path(studio), "sort-log.json", required=False) or {}).get("moves") or []:
+                i = m.get("ident") if isinstance(m, dict) else None
+                if m and m.get("from") and isinstance(i, list) and len(i) == 3 and isinstance(i[2], int):
+                    out[m["from"]] = i[2]
+        except (OSError, ValueError, AttributeError, SystemExit):
+            pass
+        _SORTED_AT[key] = out
+    return _SORTED_AT[key]
+
+
+def time_moved(was_ns, now_ns):
+    """Is a file's modified time truly another one? A whole number of hours apart (to within two seconds, up to
+    about a day) is how some drives (FAT) show the very same time after the clocks change or in another time
+    zone: that is no sign anybody saved the file."""
+    apart = abs(int(now_ns) - int(was_ns)) / 1e9
+    if apart == 0:
+        return False
+    if 1800 <= apart <= 26 * 3600 and abs(apart - round(apart / 3600) * 3600) <= 2:
+        return False
+    return True
+
+
+def saved_since(studio, m, path):
+    """True when the file now under this name is one of the backup's own and shows it was SAVED AGAIN since the
+    backup copied it: an ordinary file, not empty, whose modified time is no longer the one the backup's records
+    hold for it (when it was sorted, or when the rename wrote its moves down). That is their own edit, or their
+    editing program's: theirs, and a note. A file with the very time the records hold whose contents do not match
+    (other bytes, or cut short) is NOT this: nobody saved it, so it stays a problem. No time to go by: False."""
+    if not m.get("original"):
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+        return False
+    ident = m.get("ident")
+    known = [sorted_at(studio).get(m["original"]), ident[2] if isinstance(ident, list) and len(ident) == 3 else None]
+    return any(isinstance(when, int) and not isinstance(when, bool) and time_moved(when, st.st_mtime_ns) for when in known)
+
+
+def _finished_whole(entry):
+    """A rename that is finished with every move made (or its photo noted as gone): nothing for a later run to move."""
+    moves = [m for m in entry.get("moves") or [] if isinstance(m, dict)]
+    tos = [str(m.get("to", "")).lower() for m in moves]
+    real = [m for m in moves     # a move an old version planned twice for one sidecar is no move
+            if not m.get("phantom") and not (not m.get("sha256") and tos.count(str(m.get("to", "")).lower()) > 1)]
+    return bool(entry.get("finished")) and all(m.get("moved") or m.get("gone") for m in real)
+
+
+def standing_of(entry):
+    """The rows of standing() for one log entry."""
+    rows, name = [], _entry_name(entry)
+    for q in entry.get("problems") or []:
+        if not isinstance(q, str):
+            continue
+        to = failed_file(q)
+        rows.append({"shoot": entry.get("shoot"), "name": name, "file": to, "problem": q,
+                     "words": (STAND_WORDS["file"].format(file=Path(to).name, name=name) if to
+                               else STAND_WORDS["other"].format(name=name))})
+    return rows
+
+
+def standing(studio):
+    """What still stands from a rename of this backup that finished with a problem (D12): a list, [] when nothing
+    does. One row per problem: {"shoot": the shoot's id, "name": the name that rename gave, "file": the file's
+    place as the log has it (None when the problem names no file), "problem": the log's own line, "words": a plain
+    line with the file's name and no path}. A rename that still has moves to make is NOT here (that is "half
+    done": join_shoots.half_done). Only reads; never raises. A list of renames that is there and can't be read is
+    one row with "unreadable": True: can't tell is never "nothing stands"."""
+    try:
+        state, log = record_file.look(Path(studio) / "rename-log.json")
+    except Exception:  # noqa: BLE001
+        state, log = "damaged", None
+    if state == "missing":
+        return []
+    if state != "ok":
+        return [{"unreadable": True, "shoot": None, "name": None, "file": None, "problem": "the rename log can't be read",
+                 "words": STAND_WORDS["unreadable"]}]
+    rows = []
+    for e in log.get("renames") or []:
+        if isinstance(e, dict) and e.get("problems") and _finished_whole(e):
+            rows += standing_of(e)
+    return rows
+
+
+def standing_words(rows):
+    """One plain line for a page from standing()'s rows ("" for none): never a path, never "nothing is lost"."""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    if not rows:
+        return ""
+    if any(r.get("unreadable") for r in rows):
+        return STAND_WORDS["unreadable"]
+    return STAND_WORDS["page_one"] if len(rows) == 1 else STAND_WORDS["page"].format(n=f"{len(rows):,}")
+
+
+def look_again(session, studio, entry):
+    """One finished rename with a failed check on record: each such file is looked at once more, where the
+    backup's records say it is NOW (a later rename or join may have moved it on). Nothing on the drive is changed
+    and no record but this log entry. Returns {"proved": n, "saved_again": n, "gone": n} for what was settled."""
+    got = {"proved": 0, "saved_again": 0, "gone": 0}
+    try:
+        now_at = {p.get("original"): p["file"] for p in load(studio, "index.json")["photos"] if p.get("original") and p.get("file")}
+    except (Exception, SystemExit):  # noqa: BLE001  (the list of photos can't be read: nothing is judged from a guess)
+        return got
+    by_to = {m.get("to"): m for m in entry.get("moves") or [] if isinstance(m, dict) and not m.get("phantom")}
+    for q in list(entry.get("problems") or []):
+        to = failed_file(q)
+        m = by_to.get(to) if to else None
+        if not m:
+            continue
+        places = [now_at.get(m["original"])] if m.get("original") else [now_named(studio, m["from"]), to]
+        places = [x for x in places if x] or [to]
+        here = next((x for x in places if on_disk(session / x)), None)
+        if here is None:
+            home = session / top(places[0])
+            if not (on_disk(home) and home.is_dir()):
+                continue                    # its shoot's folder can't be seen either: nothing is concluded from that
+            how = "no longer there"         # deleted or moved by hand since: theirs to have removed (as GONE is)
+            m["gone_since"] = True
+            got["gone"] += 1
+        else:
+            how = proved_now(session / here, m)
+            if how:
+                m["checked"] = True
+                got["proved"] += 1
+            elif saved_since(studio, m, session / here):
+                how = "saved again since the backup"
+                m["checked"] = m["saved_again"] = True
+                got["saved_again"] += 1
+            else:
+                continue
+            entry["verified"] = int(entry.get("verified") or 0) + 1
+        entry["problems"].remove(q)
+        entry.setdefault("stood", []).append({"problem": q, "settled": datetime.now().isoformat(timespec="seconds"), "how": how})
+    return got
+
+
+def settle_standing(session, studio, log, log_path, stood):
+    """After everything cut off has been finished: look again at each finished rename that has a failed check on
+    record, and say, every time, what still stands. Never stops the run it is part of: every file is where the
+    records say, so what was asked for can go ahead (as a join that ended with a problem is treated)."""
+    try:
+        import join_shoots
+        mid_join = any(isinstance(e, dict) and not e.get("finished")
+                       for e in (join_shoots.read_json(Path(studio) / join_shoots.LOG, {}) or {}).get("joins") or [])
+        if not join_shoots.log_readable(studio):
+            mid_join = True                 # T37: a join log that can't be read is never "no join is half done"
+    except (Exception, SystemExit):  # noqa: BLE001
+        mid_join = True
+    cleared = False
+    for entry in stood:
+        name = _entry_name(entry)
+        if mid_join:
+            # a join that was cut off has files on their way: the records may not say where each one is yet
+            say("  " + STAND_WORDS["wait_join"])
+        else:
+            got = look_again(session, studio, entry)
+            if sum(got.values()):
+                log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+                if got["proved"]:
+                    say(STAND_WORDS["now_ok"].format(name=name, n=_files(got["proved"])))
+                if got["saved_again"]:
+                    say("  " + STAND_WORDS["saved_again"].format(n=_files(got["saved_again"]), name=name,
+                                                               it="it" if got["saved_again"] == 1 else "each"))
+                if got["gone"]:
+                    say("  " + STAND_WORDS["gone_since"].format(n=_files(got["gone"]), name=name, is_="is" if got["gone"] == 1 else "are"))
+                cleared = cleared or not entry.get("problems")
+        left = [r for r in standing_of(entry) if r.get("file")]
+        if left:
+            names = ", ".join(Path(r["file"]).name for r in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+            say(STAND_WORDS["still"].format(name=name, n=_files(len(left)), files=names))
+    if cleared:
+        follow_second(studio)       # a second copy that looks like the shoots was not brought in line while it stood
 
 
 def main():
@@ -1032,9 +1388,18 @@ def main():
     ap.add_argument("--files", help="rename this one shoot's FILES instead: <this>_0001, <this>_0002 ... (the folder keeps its name)")
     ap.add_argument("--from-names", action="store_true", help="apply _studio/names.json to every shoot whose name differs")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--standing", action="store_true",
+                    help="only list what an earlier rename could not check and still needs a look (changes nothing)")
     a = ap.parse_args()
     from where import locate
     session, studio = locate(a.session)  # the folder the shoots sit in, and the records (before or after the night settles)
+    if a.standing:      # D12: a look, nothing else (no lock, nothing finished, nothing written)
+        rows = standing(studio)
+        for r in rows:
+            say(r["words"] + (f"   [{r['file']}]" if r.get("file") else ""))
+        if not rows:
+            say(STAND_WORDS["none"])
+        sys.exit(1 if rows else 0)
     try:
         import join_shoots
     except ImportError:
@@ -1081,7 +1446,11 @@ def work(a, session, studio, join_shoots):
             sys.exit(2)
     finish_unfinished(session, studio)
     if join_shoots is not None:   # a join of two shoots that was cut off is finished first too, from its own log
-        join_shoots.finish_unfinished(session, studio)
+        try:
+            join_shoots.finish_unfinished(session, studio)
+        except join_shoots.Stop as e:   # T37: the join log can't be read; a join may be half done, so nothing is renamed
+            say(f"STOP: {e}")
+            sys.exit(2)
     if not a.dry_run:
         follow_kits(session, studio)   # (a rename cut off after its files moved and before the kit was told)
         told_later(session, studio)    # ours (kit points): the same, for a kit that points
