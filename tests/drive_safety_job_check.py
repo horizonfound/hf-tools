@@ -9,12 +9,19 @@ One group per entry, each with the fault it closes and the ordinary day it must 
         (the listing beside the key; cards.same_card); cards and jobs saved before this are still known
   d18   a page backup that died before it recorded its finish is Done only when the backup found is its own
   t9    Try again with another card in the reader starts nothing; with the same card it carries on
+  t4    the watchdog: a copy that says it is still reading one file back is left alone; a silent one is stopped,
+        and what the stop says about the chat is true
+  t33   a card whose chat backup waits for the Assistant's look is not taken over by a start from a page
+  n2    Done says which card, when more than one is in or it can't be told
+  n7    See the report is offered only when there is a report
+  page  (--chrome only) n2 and n7 on the two pages themselves, in a hidden Chrome
 
 Everything is pretend: a scratch STUDIO_HOME per group, pretend drives and cards (temp folders handed over
-through STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at). No browser, no page
-server, no port, no window. Nothing on the real ~/.studio, no real card or drive.
+through STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at). No browser, page
+server or port without --chrome; never a window. Nothing on the real ~/.studio, no real card or drive.
 
-    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9]
+    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9,t4,t33,n2,n7]
+    lockf -k <the shared chrome lock> python3 tests/guard.py 3000 python3 tests/drive_safety_job_check.py --chrome [--port 9711]
 
 DRIVE_SAFETY_SCRIPTS=<folder> points the test at another copy of the scripts (how each check was seen to fail
 on the scripts as they were before the change).
@@ -598,11 +605,345 @@ def t9_checks(work):
           and (first / "_studio" / "manifest.json").read_bytes() == manifest_before, f"{st.get('state')} {st.get('backup')} {st.get('line')} {have}")
 
 
+# ---------------------------------------------------------------- T4: the watchdog and one very large file
+
+# A stand-in for night.py: three files to copy, one of them read back for SECONDS. MODE: "beat" (the copy's beat
+# moves on every half second), "stuck" (the progress file is written again and again with the SAME beat), "silent".
+STAND_IN = """
+import json, os, sys, time
+p, mode, secs = os.environ["STUDIO_BACKUP_PROGRESS"], os.environ["MODE"], float(os.environ["SECONDS"])
+print("  dest: 1/3 files", flush=True)
+end, beat = time.time() + secs, 7
+def tell(b):
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        f.write(json.dumps({"done": 1, "total": 3, "n": 1, "secs": 1.0, "last": None, "beat": b, "at": time.time()}))
+    for _ in range(20):
+        try:
+            os.replace(p + ".tmp", p)
+            return
+        except OSError:
+            time.sleep(0.05)
+while time.time() < end:
+    if mode != "silent":
+        tell(beat)
+        beat += mode == "beat"
+    time.sleep(0.5)
+print("  dest: 3/3 files", flush=True)
+"""
+
+
+def t4_checks(work):
+    print("T4. One very large file being read back is not a card that has stopped answering")
+    base, home, env = world(work, "t4")
+    fake = base / "stand-in"
+    fake.mkdir()
+    (fake / "night.py").write_text(STAND_IN, encoding="utf-8")
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    code = (f"import backup_job as b\nb.HERE = Path({str(fake)!r})\n"
+            "rec = b.blank(state='running', step='copying')\n"
+            f"rec['private'] = {{'source': {str(base)!r}, 'dest': {str(dest)!r}, 'name': 'x', 'date': '2026-12-21', 'session': {str(base / 'none')!r}}}\n"
+            "saves = []\nreal = b.write\nb.write = lambda r: (saves.append(1), real(r))\n"
+            "t0 = time.time()\ncode, why, tail = b.Job(rec).night()\n"
+            "out({'code': code, 'secs': round(time.time() - t0, 1), 'done': rec['done'], 'total': rec['total'], 'saves': len(saves)})")
+
+    def go(mode, seconds):
+        return py(dict(env, STUDIO_BACKUP_JOB_QUIET_FOR_TESTS="4", MODE=mode, SECONDS=str(seconds)), code)
+    a = go("beat", 10)
+    check("a read-back two and a half times as long as the watchdog's limit, the copy saying it is at work: left to finish "
+          "(before: stopped at the limit, and stopped again at every Try again)", a.get("code") == 0 and a.get("secs", 0) >= 9, str(a))
+    check("... and the page's numbers are what they always were; the job's record is not saved again for a beat",
+          (a.get("done"), a.get("total")) == (3, 3) and 0 < a.get("saves", 99) <= 5, str(a))
+    b = go("stuck", 30)
+    check("the same beat said again and again is nobody at work: stopped at the limit", b.get("code") == "quiet" and b.get("secs", 99) < 15, str(b))
+    c = go("silent", 30)
+    check("a copy that says nothing at all: stopped at the limit, as before", c.get("code") == "quiet" and c.get("secs", 99) < 15, str(c))
+
+    # the stop that remains, with a real half-made backup under it: what it says, and that it is true
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 4)], first_number=1001)
+    r = py(env, "import backup_job as b\nreal = b.Job.night\n"
+                "def night(self, budget=None):\n    real(self, budget=0.001)\n    return 'quiet', [], []\n"
+                "b.Job.night = night\n"
+                f"rec = b.blank(state='running', step='copying', card='EOS_DIGITAL', drive='G PAPA', started=b.now(), private={{'pid': None, 'source': {str(slot)!r}, "
+                f"'dest': {str(dest)!r}, 'second': None, 'shoot_name': 'Aurora', 'is_card': True, 'as_folder': False, 'with': None}})\n"
+                "b.write(rec)\nb.Job(rec).run()\nout({'state': rec['state'], 'line': rec['line'], 'said': b.words(rec), 'shown': None})")
+    v = view(env)
+    line = str(r.get("line") or "")
+    check("a backup the watchdog stopped says, after the words it always said, that the chat's \"backup now\" carries it on",
+          line.startswith("Your memory card or your drive has stopped answering") and "backup now" in line, str(r))
+    check("... and the home card shows the whole line, with Try again and no file path", v.get("head") == line and bool(v.get("again")) and str(work) not in line, str(v))
+    args = next((json.loads(x[x.index("["):]) for x in r.get("said") or [] if "exactly these arguments" in x), None)
+    check("... the chat is told exactly how that backup is carried on (the same card, place, name and day)",
+          isinstance(args, list) and "--source" in args and "Aurora" in args and "--by-time" in args, str(r.get("said")))
+    if args:
+        half = photos_on(dest)
+        code_, out = run("night.py", *args, env=env)
+        check("... and doing that finishes it: every photo once, nothing copied into a second folder",
+              0 < len(half) < 4 and code_ == 0 and photos_on(dest) == [f"IMG_{n}.JPG" for n in range(1001, 1005)], f"{half} {code_} {out[-600:]} {photos_on(dest)}")
+        a = py(env, "import backup_popup as p\na = p.again()\nout({'ok': a.get('ok'), 'words': a.get('words')})")
+        st = wait(env)
+        check("... after which Try again on the home page ends at Done, with nothing copied again",
+              a.get("ok") is True and st.get("state") == "done" and len(photos_on(dest)) == 4 and view(env).get("head") == DONE_HEAD, f"{a} {st.get('state')} {st.get('line')}")
+    r = py(env, "import backup_job as b\nrec = json.loads((b.HOME / 'backup-job.json').read_text(encoding='utf-8'))\n"
+                "out({'done': b.carry_on_args(rec), 'other': b.carry_on_args(dict(rec, state='problem', private=dict(rec['private'], stopped_quiet=None)))})")
+    check("every other record says none of this", r == {"done": None, "other": None}, str(r))
+
+
+# ---------------------------------------------------------------- T33: a chat backup waiting for the Assistant's look
+
+WAITING = "This card's backup is waiting on the Assistant."
+
+
+def t33_checks(work):
+    print("T33. A chat backup waiting for the Assistant's look is not taken over by a start from the home page")
+    base, home, env = world(work, "t33")
+    drive = base / "drives" / "G PAPA"
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 4), (D4.replace(hour=11), 3)], first_number=1001)
+    chat = ["--source", slot, "--dest", drive, "--name", "monday card", "--date", "2026-12-21"]
+    code, out = run("night.py", *chat, env=env)
+    session = drive / "2026-12-21 monday card"
+    st = session / "_studio"
+    check("(the chat's backup copied the card and stopped for the look)", code == 4 and (st / "groups.json").is_file(), f"{code} {out[-400:]}")
+    note = home / "backup-waiting.json"
+    # (night.py leaves the note itself once the copy lane's half is in; said again here it is still one note)
+    r = py(env, f"import backup_lock as b\nout([b.note_waiting({str(st)!r}, {str(slot)!r}), b.note_waiting({str(st)!r}, {str(slot)!r}), len(b.waiting())])")
+    check("the note is left as the chat stops for the look, once however often it is said", r == [True, True, 1] and note.is_file(), str(r))
+    before = sorted(str(p.relative_to(drive)) for p in drive.rglob("*"))
+    code, out = run("backup_job.py", "start", "--source", slot, "--dest", drive, env=env)
+    started = code == 0
+    check("a start from a page for that very card: nothing is started, and it says how to carry on "
+          "(before: a second backup of the card took the waiting one over)", code == 2 and WAITING in out and "backup now" in out and str(work) not in out, f"{code} {out[-300:]}")
+    if started:
+        wait(env)
+    press = ("import backup_popup as p\ncard = p.the_card()\n"
+             "try:\n    a = p.start({'source': 'card', 'card': card['name'], 'dest': {'d': next(i for i, d in enumerate(p.drive_rows()) if d['name'] == 'G PAPA'), 'name': 'G PAPA', 'path': []}, 'shoot_name': ''})\n"
+             "except p.Refused as e:\n    a = {'refused': str(e)}\nout({k: a.get(k) for k in ('ok', 'waiting', 'words', 'refused')})")
+    r = py(env, press)
+    check("... Start in the Back up a card box says the same", r.get("ok") is False and r.get("waiting") is True and str(r.get("words")).startswith(WAITING), str(r))
+    check("... nothing on the drive changed, no job was recorded, and where backups go was not saved",
+          sorted(str(p.relative_to(drive)) for p in drive.rglob("*")) == before and not (home / "backup-job.json").exists() and not (home / "studio.json").exists(),
+          str(sorted(x.name for x in home.iterdir())))
+
+    ask = "import backup_job as b, backup_lock as l\n"
+    asked = f"b.waiting_on_assistant({str(slot)!r})"
+    check("(asked by itself: waiting)", py(env, ask + f"out({asked})") is True)
+    text = note.read_text(encoding="utf-8")
+    old = json.loads(text)
+    old["waiting"][0]["at"] = (datetime.now() - timedelta(minutes=31)).isoformat(timespec="seconds")
+    note.write_text(json.dumps(old), encoding="utf-8")
+    check("a note more than half an hour old is ignored: the page finishes the backup itself, as it always did", py(env, ask + f"out({asked})") is False)
+    note.write_text(text[: len(text) // 2], encoding="utf-8")
+    check("a note that can't be read holds nothing up", py(env, ask + f"out({asked})") is False)
+    note.write_text(text, encoding="utf-8")
+    other = base / "card2" / "EOS_DIGITAL"
+    B.card_at(other, [(D4.replace(day=5, hour=9), 4)], first_number=2001)
+    swap_in(base, slot, other)
+    check("another card at the same place under the same name is not the waiting one", py(env, ask + f"out({asked})") is False)
+    shutil.move(str(slot), str(other))
+    shutil.move(str(base / "card1-out"), str(slot))
+    os.rename(session, base / "put away")
+    check("a backup that is no longer where it stopped is not waiting", py(env, ask + f"out({asked})") is False)
+    os.rename(base / "put away", session)
+    check("(and with everything back: waiting)", py(env, ask + f"out({asked})") is True)
+
+    groups = [g["id"] for g in json.loads((st / "groups.json").read_text(encoding="utf-8"))["groups"]]
+    names = ["Beach", "Palms"]
+    (st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": [
+        {"id": f"s{i + 1}", "suggested": names[min(i, 1)], "groups": [g], "photos": 1, "recap": "x", "why": "t"} for i, g in enumerate(groups)]}), encoding="utf-8")
+    r = py(env, f"import backup_lock as b\nout([b.clear_waiting({str(st)!r}), b.clear_waiting({str(st)!r}), b.waiting(), b.WAITING.exists()])")
+    check("carrying it on takes the note away; doing it twice is harmless", r == [1, 0, [], False], str(r))
+    check("... and the card can be started from a page again", py(env, ask + f"out({asked})") is False)
+    code, out = run("night.py", *chat, "--no-peeks", env=env)
+    check("the chat carries its own backup on, with the names it gave: nothing was taken over",
+          code == 0 and any("Beach" in x.name for x in drive.iterdir()) and any("Palms" in x.name for x in drive.iterdir()) and len(photos_on(drive)) == 7,
+          f"{code} {out[-400:]} {sorted(x.name for x in drive.iterdir())}")
+    r = py(env, "import backup_job as b\nimport cards\ncards.fingerprint = cards.answers = lambda *a, **k: 1 / 0\n" + f"out({asked})")
+    check("the ordinary day, no note: the card is not even looked at", r is False, str(r))
+
+
+# ---------------------------------------------------------------- N2: which card is safe to format
+
+LOOK = ("import backup_popup as p\ndef v():\n    p._CARD_KEYS.clear()\n    x = p.job_view()\n"
+        "    return {'safe': x.get('safe_format'), 'other': x.get('other_card', False), 'which': x.get('which_card'), 'head': x.get('head'), 'box': p.card_box(x)}\n")
+
+
+def done_backup(work, name):
+    """One card backed up by the page's own job, Done, and still in the reader."""
+    base, home, env = world(work, name)
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 4)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    code, out = run("backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+    return base, home, env, slot, dest, wait(env)
+
+
+def n2_checks(work):
+    print("N2. With more than one card in, Done says which card is safe to format")
+    base, home, env, slot, dest, st = done_backup(work, "n2")
+    check("(a card backed up from the page)", st.get("state") == "done", str(st))
+    one = py(env, LOOK + "out(v())")
+    check("the ordinary day, one card in: her Done words, safe to format, nothing added",
+          one.get("safe") is True and one.get("which") is None and one.get("head") == DONE_HEAD and "bkwhich" not in str(one.get("box")), str(one))
+    second = add_card_slot(base, "EOS_DIGITAL 1")
+    B.card_at(second, [(D4.replace(day=5, hour=9), 5)], first_number=2001)
+    two = py(env, LOOK + "out(v())")
+    check("two cards in: still safe to format, and our line names the card that was backed up (before: nothing said which)",
+          two.get("safe") is True and two.get("which") == "That is the card called EOS_DIGITAL. The other card was not part of this backup.", str(two))
+    check("... on the home card as the server draws it, too", str(two.get("which")) in str(two.get("box")), str(two))
+    # the cards the other way round in the computer's own list: the page looks at every card, not only the first
+    rows = json.loads((base / "drives.json").read_text(encoding="utf-8"))
+    (base / "drives.json").write_text(json.dumps(rows[:-2] + [rows[-1], rows[-2]]), encoding="utf-8")
+    r = py(env, LOOK + "out(v())")
+    check("... whichever of them the computer lists first", r.get("safe") is True and r.get("other") is False and "called EOS_DIGITAL." in str(r.get("which")), str(r))
+    (base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+    third = add_card_slot(base, "NIKON")
+    B.card_at(third, [(D4.replace(day=6, hour=9), 2)], first_number=3001)
+    r = py(env, LOOK + "out(v())")
+    check("three cards in: \"the other cards\"", r.get("safe") is True and "The other cards were not" in str(r.get("which")), str(r))
+    (base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+
+    forget = ("rec = p.job_record()\nrec['private'] = dict(rec['private'], card_key=None, made_from=None)\np.job_record = lambda: rec\n")
+    r = py(env, LOOK + forget + "out(v())")
+    check("two cards in and the job kept nothing to know its card by: it says it can't tell, and never \"safe to format\"",
+          r.get("safe") is False and "can't tell which one" in str(r.get("which")) and "safe to format" not in str(r.get("box")), str(r))
+    os.rename(slot, base / "card1-out")
+    os.rename(second, slot)
+    (base / "drives.json").write_text(json.dumps(rows[:-1]), encoding="utf-8")
+    r = py(env, LOOK + forget + "out(v())")
+    check("one card in and it can't be told whether it is that card: it says so (before: \"safe to format\", over a card nobody had backed up)",
+          r.get("safe") is False and "can't tell whether" in str(r.get("which")) and r.get("head") == DONE_HEAD, str(r))
+    r = py(env, LOOK + forget + "rec['private'].pop('card_key')\nout(v())")
+    check("... a record from before the job noted its card at all reads as it always did", r.get("safe") is True and r.get("which") is None, str(r))
+    r = py(env, LOOK + "import cards\ndef no(*a):\n    raise OSError('quiet')\ncards.fingerprint = no\nout(v())")
+    check("... the same when the card in the reader can't be read just now", r.get("safe") is False and "can't tell whether" in str(r.get("which")), str(r))
+    r = py(env, LOOK + "out(v())")
+    check("another card alone in the reader: as since Nov 23, no format line and no line of ours", r.get("safe") is False and r.get("other") is True and r.get("which") is None, str(r))
+    os.rename(slot, base / "card2-out")
+    r = py(env, LOOK + forget + "out(v())")
+    check("no card in at all: her words, nothing added", r.get("safe") is True and r.get("which") is None, str(r))
+    os.rename(base / "card1-out", slot)
+    r = py(env, LOOK + "out(v())")
+    check("the card back in by itself: exactly what it said at first", r == one, f"{r}\n{one}")
+
+
+# ---------------------------------------------------------------- N7: See the report, only when there is one
+
+def stopped_with(work, name, report):
+    """A page backup that stopped with a problem after copying: its records there, with or without a report."""
+    base, home, env = world(work, name)
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 3)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    night(env, slot, dest, "monday card", "2026-12-21", "--budget", "0.001")
+    session = dest / "2026-12-21 monday card"
+    rec = job_record(home, env, slot, dest, session, "problem", "monday card", "2026-12-21")
+    rec["records"] = str(session / "_studio")
+    (home / "backup-job.json").write_text(json.dumps(rec), encoding="utf-8")
+    (session / "_studio" / "report.html").unlink() if (session / "_studio" / "report.html").exists() else None
+    if report:
+        (session / "_studio" / "report.html").write_text("<!doctype html><title>report</title>", encoding="utf-8")
+    return base, home, env, slot, dest, session
+
+
+def n7_checks(work):
+    print("N7. See the report is offered only when there is a report")
+    end = ("import backup_job as b\nb.Job.night = lambda self, budget=None: (1, [], [])\n"
+           "b.facts_of = lambda p, road=None: (Path(p['records']), 'monday card', None, None, None)\n"
+           "rec = json.loads((b.HOME / 'backup-job.json').read_text(encoding='utf-8'))\nrec['private']['records'] = rec['records']\n"
+           "b.Job(rec).run()\nout({'line': rec['line'], 'said': b.words(rec)})")
+    base, home, env, slot, dest, session = stopped_with(work, "n7-none", False)
+    v = view(env)
+    check("a stop that left no report: Try again alone (before: See the report, which opened nothing)", v.get("link") is None and bool(v.get("again")), str(v))
+    r = py(env, end)
+    check("... the job's own words don't point at one either", "See the report" not in str(r.get("line")) and "Try again" in str(r.get("line")), str(r))
+    check("... and the chat is told that none was written", any("no report was written" in x for x in r.get("said") or []), str(r))
+    os.rename(base / "drives" / "G PAPA", base / "unplugged")
+    said = run("backup_job.py", "status", "--words", env=env)[1]
+    check("... with the drive unplugged nothing is claimed about a report", "no report was written" not in said, said)
+    base, home, env, slot, dest, session = stopped_with(work, "n7-there", True)
+    v = view(env)
+    check("the ordinary stop, with a report: See the report beside Try again, as before", (v.get("link") or {}).get("words") == "See the report" and bool(v.get("again")), str(v))
+    r = py(env, end)
+    check("... in the same words as before", r.get("line") == "The backup stopped with a problem. Nothing on your card was changed. See the report for what it found."
+          and any(x.startswith("Its records (for the report):") for x in r.get("said") or []), str(r))
+
+
+# ---------------------------------------------------------------- the pages themselves (--chrome)
+
+def page_checks(work, port):
+    print("N2 and N7 on the home page and on Your backups, in a hidden Chrome")
+    import chrome_drive
+    if not chrome_drive.find_chrome():
+        skip("the pages in a browser", "no Chrome on this computer")
+        return
+    base, home, env, slot, dest, st = done_backup(work, "page")
+    log = open(base / "server.log", "wb")
+    server = subprocess.Popen([sys.executable, str(SCRIPTS / "posting_queue.py"), "serve", "--port", str(port)], stdout=log, stderr=log, env=t.child_env(env))
+    try:
+        with chrome_drive.Chrome(work=str(work), size=(1280, 1200)) as c:
+            url = f"http://127.0.0.1:{port}"
+            import urllib.request
+            for _ in range(120):
+                try:
+                    urllib.request.urlopen(url + "/backup-job", timeout=2).read()
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            bar = "document.getElementById('bkJob')"
+            c.open(url + "/backups")
+            c.wait_for(f"{bar} && !{bar}.hidden", 30)
+            text = c.js(f"{bar}.innerText")
+            check("Your backups, one card in: her Done bar, nothing added", "Safe to format your card." in text and not c.js(f"!!{bar}.querySelector('.bkwhich')"), text)
+            second = add_card_slot(base, "EOS_DIGITAL 1")
+            B.card_at(second, [(D4.replace(day=5, hour=9), 5)], first_number=2001)
+            c.wait_for(f"!!{bar}.querySelector('.bkwhich')", 20)
+            text = c.js(f"{bar}.innerText")
+            check("... a second card goes in while the page is open: the bar says which card is meant",
+                  "Safe to format your card." in text and "That is the card called EOS_DIGITAL." in text, text)
+            os.rename(slot, base / "card1-out")
+            c.wait_for(f"!{bar}.innerText.includes('Safe to format')", 20)
+            check("... the card that was backed up is taken out, the other left in: the bar no longer says safe to format",
+                  "Safe to format" not in c.js(f"{bar}.innerText"), c.js(f"{bar}.innerText"))
+            os.rename(base / "card1-out", slot)
+            c.open(url + "/home")
+            c.wait_for("!!document.querySelector('#bkPan .bkwhich')", 30)
+            c.wait_for("!!document.querySelector('#n1 .bkwhich')", 30)
+            got = c.js("(() => { const q = s => [...document.querySelectorAll(s)].map(x => x.textContent); return {pan: q('#bkPan .bkwhich'), card: q('#n1 .bkwhich'), "
+                       "note: q('#bkNote .bkwhich'), safe: q('#bkPan .bkleft')[0], grid: getComputedStyle(document.querySelector('#n1 .bkwhich')).display}; })()")
+            line = ["That is the card called EOS_DIGITAL. The other card was not part of this backup."]
+            check("the home page: the panel, the card and the note each name the card, under her line, as plain text",
+                  got["pan"] == line and got["card"] == line and got["note"] == line and "safe to format" in got["safe"] and got["grid"] != "grid", str(got))
+            os.rename(slot, base / "card1-out")
+            c.wait_for("!document.querySelector('#bkPan').innerText.includes('safe to format')", 20)
+            check("... and the panel stops saying safe to format when only the other card is left in", "safe to format" not in c.js("document.querySelector('#bkPan').innerText"))
+            os.rename(base / "card1-out", slot)
+            rec = json.loads((home / "backup-job.json").read_text(encoding="utf-8"))
+            empty = base / "records-without-a-report"
+            empty.mkdir()
+            shutil.copy(str(Path(rec["records"]) / "manifest.json"), str(empty / "manifest.json"))
+            rec.update(state="problem", line="The backup stopped with a problem.", records=str(empty))
+            (home / "backup-job.json").write_text(json.dumps(rec), encoding="utf-8")
+            c.open(url + "/backups")
+            c.wait_for(f"{bar} && !{bar}.hidden", 30)
+            btns = c.js(f"[...{bar}.querySelectorAll('.acts button')].map(b => b.textContent)")
+            check("a stop with no report: Try again and Close, no See the report", btns == ["Try again", "Close"], str(btns))
+    finally:
+        server.terminate()
+        server.wait(timeout=20)
+        log.close()
+
+
 # ---------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
+    ap.add_argument("--chrome", action="store_true", help="also the two pages in a hidden Chrome (run under tests/guard.py)")
+    ap.add_argument("--port", type=int, default=9711)
     a = ap.parse_args()
     only = {x for x in a.only.split(",") if x}
     for k in ("STUDIO_DRIVES_FOR_TESTS", "STUDIO_BACKUP_JOB", "STUDIO_FOLDERS_FOR_TESTS"):
@@ -612,7 +953,10 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="drive-safety-job-"))
     os.environ["STUDIO_HOME"] = str(work / "never-used-home")     # nothing here may ever look at the real ~/.studio
     try:
-        for name, fn in (("t21", t21_checks), ("d9", d9_checks), ("d18", d18_checks), ("t9", t9_checks)):
+        for name, fn in (("t21", t21_checks), ("d9", d9_checks), ("d18", d18_checks), ("t9", t9_checks), ("t4", t4_checks), ("t33", t33_checks),
+                         ("n2", n2_checks), ("n7", n7_checks), ("page", lambda w: page_checks(w, a.port))):
+            if name == "page" and not a.chrome:
+                continue
             if only and name not in only:
                 continue
             try:

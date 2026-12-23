@@ -13,6 +13,9 @@ note beside it says who holds it (never shown on a page as it is: it holds paths
 
     python3 backup_lock.py            says whether a backup is running (one line), exit 0 no, 3 yes
 
+Also here (T33, v26 drive safety): the note a chat backup leaves when it stops for the Assistant's look
+(note_waiting, clear_waiting, waiting_on), so a backup started from the home page never takes it over meanwhile.
+
 Nothing here touches a card or a drive.
 """
 import json
@@ -24,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import record_file  # noqa: E402  (one way to save a record whole, and one way to read one back)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -243,6 +247,177 @@ def reading_card(card):
     if job is not None and (not src or _same(src, card)):
         return True
     return False
+
+
+# ---------------------------------------------------------------- a chat backup waiting for the Assistant's look
+#
+# T33 (v26 drive safety). The chat's "backup now" (night.py) copies and checks the card, then stops and lets go
+# of the backup lock while the Assistant looks at the contact sheet (exit 4) or picks the first-look photos
+# (exit 7). In that minute nothing said a backup of this card was in hand: Start on the home page began a backup
+# of the same card and took the waiting one over (the Assistant's names dropped, a stray folder; with unlucky
+# timing, every run after it ended in an error). So night.py leaves a small note here as it stops for the look
+# and takes it away when it carries on; a page-started backup of the SAME card is not started while the note
+# is fresh, and says how to carry on. The note is the Assistant's own (it holds paths: never shown on a page).
+
+WAITING = HOME / "backup-waiting.json"       # {"waiting": [{"source", "card", "studio", "session", "at"}, ...]}
+WAITING_LOCK = HOME / "backup-waiting.lock"
+WAITING_SECONDS = 30 * 60   # a note older than this is ignored: the look takes a few minutes; after that a page
+#                             backup of the card goes ahead and finishes it by itself, as it always did
+WAITING_MOST = 8            # notes kept at once (one per backup that is waiting)
+
+
+def _session_of(studio):
+    """The backup's own folder for a records folder inside it (<backup>/_studio), else the path as given."""
+    p = Path(str(studio))
+    return p.parent if p.name == "_studio" else p
+
+
+def _fresh_note(n, now=None):
+    try:
+        age = ((now or datetime.now()) - datetime.fromisoformat(str(n["at"])[:19])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return False
+    return -60 <= age <= WAITING_SECONDS
+
+
+def _notes():
+    """Every note on file that is a note at all (fresh or not). A file that can't be read: none."""
+    try:
+        state, got = record_file.look(WAITING, dict, 0.3)
+    except OSError:
+        return []
+    if state != "ok":
+        return []
+    return [n for n in (got.get("waiting") or []) if isinstance(n, dict) and n.get("studio")] if isinstance(got.get("waiting"), list) else []
+
+
+def _save_notes(notes):
+    """The notes written whole; no notes left: the file is taken away (it is the Assistant's own small note)."""
+    if notes:
+        record_file.write_whole(WAITING, {"waiting": notes[-WAITING_MOST:]}, prev=False, sync=False, indent=1, ensure_ascii=False)
+        return
+    try:
+        WAITING.unlink()
+    except OSError:
+        pass
+
+
+def note_waiting(studio, source=None, fingerprint=None, *_rest, **_more):
+    """night.py's call as it stops for the Assistant's look (exit 4 or 7): this backup (`studio`: its records
+    folder, or the backup's own folder) of this card or folder (`source`) is waiting, and is carried on by
+    running the same command again. Kept: the card's path, what tells the card again later (cards.kept: its key
+    and its listing; worked out here from the card when no `fingerprint` is handed in, only if the card answers
+    within a few seconds), the backup's folder, and when. True when the note is on file. Never raises, and
+    never holds a backup up: a note that can't be written is simply not there (everything is then as before)."""
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        card = None
+        if source:
+            try:
+                import cards
+                fp = fingerprint
+                if not isinstance(fp, dict) and Path(str(source)).is_dir() and cards.answers(source, limit=10):
+                    fp = cards.fingerprint(source)
+                card = cards.kept(fp) if isinstance(fp, dict) else None
+            except (Exception, SystemExit):  # noqa: BLE001  (then the note says where the card was, and no more)
+                card = None
+        note = {"source": str(source) if source else None, "card": card, "studio": str(studio),
+                "session": str(_session_of(studio)), "at": datetime.now().isoformat(timespec="seconds")}
+        with record_file.held(WAITING_LOCK, wait=3.0) as got:
+            if got is False:
+                return False
+            keep = [n for n in _notes() if _fresh_note(n) and not _same(n.get("session"), note["session"])]
+            _save_notes(keep + [note])
+        return True
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
+def clear_waiting(studio=None, source=None, *_rest, **_more):
+    """night.py's call when it carries a backup on (or anyone's, once the look is done): the note about this
+    backup goes. With `studio` (its records folder, or the backup's own folder): that backup's note alone. When
+    no note is about that backup, or only `source` is given: the notes about that card's path (so a caller that
+    hands over the card alone is understood too). With neither: every note. Notes that have gone stale go too.
+    Returns how many notes were taken away. Never raises."""
+    try:
+        if not WAITING.exists():
+            return 0
+        with record_file.held(WAITING_LOCK, wait=3.0) as got:
+            if got is False:
+                return 0
+            notes = _notes()
+            given = [x for x in (studio, source) if x is not None]
+
+            def by_backup(n):
+                return any(_same(n.get("session"), _session_of(g)) or _same(n.get("studio"), g) for g in given)
+
+            def by_card(n):
+                return any(_same(n.get("source"), g) for g in given)
+            meant = (lambda n: True) if not given else by_backup if any(by_backup(n) for n in notes) else by_card
+            keep = [n for n in notes if _fresh_note(n) and not meant(n)]
+            gone = len([n for n in notes if meant(n)])
+            if len(keep) != len(notes):
+                _save_notes(keep)
+            return gone
+    except (Exception, SystemExit):  # noqa: BLE001
+        return 0
+
+
+def _still_waiting(n):
+    """Is the backup a note names still where it was when it stopped for the look? Once it has been carried on
+    and put away, its day folder is gone (its records moved into the hidden .studio folder beside the shoots),
+    so a note that was never taken away stops counting by itself. A drive that is not plugged in: not waiting."""
+    try:
+        for st in (Path(str(n["studio"])), Path(str(n["studio"])) / "_studio"):     # the records folder, or the backup's own
+            if st.is_dir() and (st / "manifest.json").exists():
+                return not (st / "settled.json").exists()
+        return False
+    except (KeyError, TypeError, OSError):
+        return False
+
+
+def waiting():
+    """The notes that count right now: fresh (WAITING_SECONDS), and their backup still waiting where it was."""
+    try:
+        if not WAITING.exists():
+            return []
+        return [n for n in _notes() if _fresh_note(n) and _still_waiting(n)]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+
+
+def waiting_on(source, fingerprint=None):
+    """T33. The note of a chat backup of THIS card (or folder) that is waiting on the Assistant's look right
+    now, or None. Cameras give every card the same name, so the path alone is not the card:
+      - a note that kept the card's fingerprint: the card (or folder) at `source` now must be that one
+        (cards.same_card, in the note's own form). `fingerprint` is the fresh one when the caller has it; else it
+        is taken here, only when a note is there at all, and only if the card answers within a few seconds.
+        Can't be told (the card does not answer): None, and everything goes on as it always did.
+      - a note with no fingerprint: the same path is taken for the same card.
+    Never raises."""
+    try:
+        notes = waiting()
+        if not notes or not source:
+            return None
+        fp = fingerprint if isinstance(fingerprint, dict) else None
+        asked = fp is not None
+        for n in notes:
+            if isinstance(n.get("card"), dict) and n["card"].get("key"):
+                import cards
+                if not asked:
+                    asked = True
+                    try:
+                        if Path(str(source)).is_dir() and cards.answers(source, limit=10):
+                            fp = cards.fingerprint(source)
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        fp = None
+                if fp is not None and cards.same_card(n["card"], fp):
+                    return n
+            elif _same(n.get("source"), source):
+                return n
+        return None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 if __name__ == "__main__":

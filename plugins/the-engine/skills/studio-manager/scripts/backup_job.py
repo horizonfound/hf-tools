@@ -107,6 +107,14 @@ OUR_WORDS = {
     # T9 (v26 drive safety): Try again pressed with another card in the reader. Nothing is started.
     "other_card": ("The card in the reader isn't the one whose backup stopped. Put that card back in and press "
                    "Try again, or start a new backup for this one."),
+    # T4 (v26 drive safety): said after "quiet", on every stop by the watchdog. The chat's backup has no time
+    # limit on one file, so it gets past a file that is slow to read back (a very long video clip).
+    "quiet_chat": "Or say \"backup now\" to the Assistant: it carries this backup on, however long one file takes.",
+    # T33 (v26 drive safety): the chat's backup of this very card has stopped for the Assistant's look. Nothing is started.
+    "waiting": "This card's backup is waiting on the Assistant. Say \"backup now\" to the Assistant and it will finish it.",
+    "waiting_folder": "This folder's backup is waiting on the Assistant. Say \"backup now\" to the Assistant and it will finish it.",
+    # N7 (v26 drive safety): "problem", for a stop that left no report to see (the Assistant was updated mid-run)
+    "problem_no_report": "The backup stopped with a problem. Nothing on your card was changed. Press Try again.",
 }
 
 
@@ -531,9 +539,82 @@ def words(rec=None):
             out.append(rec["line"])
     else:
         out.append("The backup started from the home page stopped: " + (rec.get("line") or OUR_WORDS["died"]))
+        args = carry_on_args(rec)
+        if args:    # T4: the way the chat carries on a backup the page's watchdog stopped (no time limit on one file)
+            out.append("To carry it on from the chat, run night.py with exactly these arguments (JSON), then press "
+                       "Try again on the home page so its card says Done: " + json.dumps(args, ensure_ascii=False))
     if rec.get("records"):
-        out.append(f"Its records (for the report): {rec['records']}")
+        # N7: a backup that stopped before any report was written has none to show
+        # (said only when its records can be looked at: with the drive unplugged nothing is known about a report)
+        if st == "problem" and Path(str(rec["records"])).is_dir() and not has_report(rec["records"]):
+            out.append(f"Its records (no report was written): {rec['records']}")
+        else:
+            out.append(f"Its records (for the report): {rec['records']}")
     return out
+
+
+def has_report(studio):
+    """N7 (v26 drive safety). Is this backup's report there to be shown (report.html in its records, the file
+    serve_report.py serves)? A backup stopped by an update mid-run can have records and no report."""
+    try:
+        from where import locate
+        try:
+            _, found = locate(studio)
+        except SystemExit:
+            found = Path(str(studio))
+        return (Path(found) / "report.html").is_file()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def carry_on_args(rec):
+    """T4 (v26 drive safety). For a backup the page's own watchdog stopped: what night.py is run with to carry
+    on that very backup from the chat (the same card, place, name and day the job used; night.py has no time
+    limit on one file). None for every other record. A list of arguments, for the Assistant to quote its own
+    way on a Mac or a PC; never shown on a page."""
+    p = rec.get("private") if rec.get("state") == "problem" else None
+    if not isinstance(p, dict) or not p.get("stopped_quiet"):
+        return None
+    if not all(isinstance(p.get(k), str) and p.get(k) for k in ("source", "dest", "name", "date")):
+        return None
+    args = ["--source", p["source"], "--dest", p["dest"], "--name", p["name"], "--date", p["date"], "--by-time", "--no-second"]
+    if p.get("shoot_name"):
+        args += ["--shoot-name", p["shoot_name"]]
+    if p.get("with"):
+        args += ["--with", p["with"]]
+    if p.get("again"):
+        args += ["--again"]
+    if p.get("as_folder"):
+        args += ["--as-folder"]
+    return args
+
+
+_WAITING = {}       # (the source, its DCIM folder's own time, the note's time) -> (when, the answer): the box asks, then the start
+
+
+def waiting_on_assistant(source):
+    """T33 (v26 drive safety). True when the chat's backup of THIS card (or folder) has stopped for the
+    Assistant's look and is waiting to be carried on (backup_lock.waiting_on: a note night.py leaves, good for
+    30 minutes, and only while that backup is still where it stopped). A backup started from a page would take
+    it over, so none is started. False with no note, another card, or when it can't be told."""
+    try:
+        if not backup_lock.waiting():
+            return False            # the ordinary day: one look at a small file that is not there
+        src = Path(str(source))
+        try:
+            stamp = os.stat(src / "DCIM").st_mtime_ns
+        except OSError:
+            stamp = 0
+        memo = (str(src), stamp, tuple(sorted(str(n.get("at")) for n in backup_lock.waiting())))
+        was = _WAITING.get(memo)
+        if was and time.monotonic() - was[0] < 5:
+            return was[1]
+        answer = backup_lock.waiting_on(src) is not None
+        _WAITING.clear()
+        _WAITING[memo] = (time.monotonic(), answer)
+        return answer
+    except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as before)
+        return False
 
 
 CARD_LOOK_SECONDS = 10      # T9: how long Try again waits for the card to answer before it stops asking which card it is
@@ -637,6 +718,10 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False, with_reco
                 return {"ok": False, "why": OUR_WORDS["no_second"]}
         except OSError:
             return {"ok": False, "why": OUR_WORDS["no_source"]}
+        # T33: the chat's backup of this very card is waiting on the Assistant's look. Nothing is started (and the
+        # record of the last page backup is left as it is): a second backup of the card would take that one over.
+        if waiting_on_assistant(source):
+            return {"ok": False, "why": OUR_WORDS["waiting_folder" if as_folder else "waiting"]}
         with_ = None
         if with_records:
             try:
@@ -756,6 +841,7 @@ class Job:
             cmd += ["--budget", str(budget)]
         env = dict(os.environ, STUDIO_BACKUP_JOB=str(os.getpid()), PYTHONUNBUFFERED="1", STUDIO_BACKUP_PROGRESS=str(PROGRESS))
         self.seen_progress = None
+        self.seen_beat = self.beat_at = None      # T4: the copy's own sign of life while it reads a file back
         try:
             PROGRESS.unlink()
         except OSError:
@@ -787,6 +873,8 @@ class Job:
             if self.rec["step"] == "copying" and self.progress():
                 changed = True
                 last = time.monotonic()         # a photo copied and checked is progress, whatever the lines say
+            if self.beat_at is not None and self.beat_at > last:
+                last = self.beat_at             # T4: so is the copy saying "still reading this file back"
             while ln is not None and ln != "":
                 last = time.monotonic()
                 self.log(ln)
@@ -858,6 +946,13 @@ class Job:
                 return False
             self.seen_progress = (st.st_mtime_ns, st.st_size)
             info = json.loads(PROGRESS.read_text(encoding="utf-8"))
+            # T4 (v26 drive safety): "beat" is a number the copy moves on every few seconds while it reads one
+            # file back (one very long clip can take more than the watchdog's five minutes: no line is printed
+            # and no file grows meanwhile). A beat that moved is the copy at work: the watchdog's clock starts
+            # again (night()). It is not a change in the numbers, so the record is not saved for it.
+            beat = info.get("beat") if isinstance(info, dict) else None
+            if beat is not None and beat != self.seen_beat:
+                self.seen_beat, self.beat_at = beat, time.monotonic()
             done, total, n, secs = int(info["done"]), int(info["total"]), int(info.get("n") or 0), float(info.get("secs") or 0)
         except (OSError, ValueError, KeyError, TypeError):
             return False
@@ -1052,7 +1147,8 @@ class Job:
         if studio is not None:
             self.rec.update(records=str(studio), backup=bname)
         if code == "quiet":
-            return self.problem(OUR_WORDS["quiet"])
+            self.p["stopped_quiet"] = True          # T4: `status --words` then says how the chat carries it on
+            return self.problem(OUR_WORDS["quiet"] + " " + OUR_WORDS["quiet_chat"])
         if code == "held":
             return self.problem(OUR_WORDS["still_going"])
         if code == 2:
@@ -1060,7 +1156,9 @@ class Job:
             return self.problem(" ".join(said)[:600] if said else OUR_WORDS["stopped"])
         if code == 1:
             last = next((w for w in (no_path(x, self.p) for x in reversed(tail) if "Close it and say go" in x) if w), None)
-            return self.problem(last.replace("say go", "press Try again") if last else OUR_WORDS["problem"])
+            # (N7: "See the report" is only said when there is one; an update mid-run can leave none)
+            return self.problem(last.replace("say go", "press Try again") if last
+                                else OUR_WORDS["problem"] if studio is not None and has_report(studio) else OUR_WORDS["problem_no_report"])
         if code != 0:
             return self.problem(OUR_WORDS["died"])
         if studio is None:

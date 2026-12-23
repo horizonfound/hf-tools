@@ -287,6 +287,16 @@ OUR_WORDS = {
     "n_ok": "Every photo checked.",
     "n_small": "{name}, {total} files. Your card is safe to format when you're ready.",
     "n_small_folder": "{name}, {total} files.",
+    # N2 (v26 drive safety): more than one memory card is in when a card's backup is Done. Said under her "safe to
+    # format" line, which names no card. Each is true whatever became of the other card before or since.
+    "which_card": "That is the card called {name}. The other card was not part of this backup.",
+    "which_cards": "That is the card called {name}. The other cards were not part of this backup.",
+    # ... and when the page can't tell whether a card that is in is the one this backup was made from, it says so
+    # (her "safe to format" line is then left out: it would be read as being about the card in the slot)
+    "which_cant": ("I can't tell whether the card that is in now is the one this backup was made from. "
+                   "If you changed cards, back this one up before you format it."),
+    "which_cant_many": ("More than one memory card is in, and I can't tell which one this backup was made from. "
+                        "Back up each card before you format it."),
     "less_minute": "Less than a minute",
     "one_minute": "About 1 minute",
     "minutes": "About {n} minutes",
@@ -342,18 +352,30 @@ def _log(msg):
 
 # ---------------------------------------------------------------- the card, the drives, where backups go
 
+def cards_now():
+    """Every memory card that is in right now (this_computer.cards()), in the computer's own order."""
+    try:
+        return list(this_computer.cards())
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+
+
+def _card_facts(c):
+    n = 0
+    try:
+        for _, _, files in os.walk(Path(c["path"]) / "DCIM"):
+            n += len([f for f in files if not f.startswith(".")])
+            if n > 20000:
+                break
+    except OSError:
+        pass
+    return {"name": str(c["shown"]), "files": n, "path": str(c["path"])}
+
+
 def the_card():
     """The memory card that is in: {"name", "files", "path"} (the path is for this server only), or None."""
-    for c in this_computer.cards():
-        n = 0
-        try:
-            for _, _, files in os.walk(Path(c["path"]) / "DCIM"):
-                n += len([f for f in files if not f.startswith(".")])
-                if n > 20000:
-                    break
-        except OSError:
-            pass
-        return {"name": str(c["shown"]), "files": n, "path": str(c["path"])}
+    for c in cards_now():
+        return _card_facts(c)
     return None
 
 
@@ -758,21 +780,18 @@ def _records(rec):
     return found
 
 
-_CARD_KEYS = {}                 # (the card's path, how many files, its DCIM folder's own time, the job) -> is it another card
+_CARD_KEYS = {}                 # (the card's path, how many files, its DCIM folder's own time, the job) -> "same" | "other"
 
 
-def other_card_in(rec):
-    """True when a memory card is in right now and it is NOT the card this job backed up. False when it is that
-    card, when no card is in, or when it cannot be told (a record from before the job kept the card's
-    fingerprint). The fingerprint is the card ledger's own (cards.py) and is read once per card put in, not on
-    every look."""
+def jobs_card(rec, card):
+    """Is `card` (a memory card that is in right now: {"name", "files", "path"}) the card this job backed up?
+    "same", "other", or "unknown" when it cannot be told (the job kept no fingerprint of its card, or this
+    card's can't be taken right now). The fingerprint is the card ledger's own (cards.py) and is read once per
+    card put in, not on every look."""
     private = rec.get("private") if isinstance(rec.get("private"), dict) else {}
     want = private.get("card_key")
     if not want or not isinstance(want, str):
-        return False
-    card = the_card()
-    if card is None:
-        return False
+        return "unknown"
     try:
         stamp = os.stat(Path(card["path"]) / "DCIM").st_mtime_ns
     except OSError:
@@ -788,10 +807,61 @@ def other_card_in(rec):
             fp = cards.fingerprint(card["path"])
             other = (not cards.same_card(mine, fp, studio=_records(rec), root=card["path"])) if fp else True
         except (Exception, SystemExit):  # noqa: BLE001
-            return False
-        _CARD_KEYS.clear()
-        _CARD_KEYS[k] = other
+            return "unknown"
+        # (one answer kept for each card that is in now; before N2 there was only ever the one)
+        in_now = {str(c.get("path")) for c in cards_now()}
+        for old in [x for x in list(_CARD_KEYS) if x[0] == card["path"] or x[0] not in in_now]:
+            _CARD_KEYS.pop(old, None)
+        _CARD_KEYS[k] = "other" if other else "same"
     return _CARD_KEYS[k]
+
+
+def other_card_in(rec):
+    """True when a memory card is in right now and it is NOT the card this job backed up. False when it is that
+    card, when no card is in, or when it cannot be told (a record from before the job kept the card's
+    fingerprint). With more than one card in (N2), it is about the first one, as it always was; cards_in_slot
+    looks at every one."""
+    card = the_card()
+    if card is None:
+        return False
+    return jobs_card(rec, card) == "other"
+
+
+def cards_in_slot(rec):
+    """N2 (v26 drive safety). Every memory card that is in right now, each with whether it is the card this job
+    backed up: [(the card's name as the computer shows it, "same" | "other" | "unknown")]."""
+    return [(f["name"], jobs_card(rec, f)) for f in (_card_facts(c) for c in cards_now())]
+
+
+def which_card(rec):
+    """N2 (v26 drive safety). What a finished card backup's Done view says about the card(s) in right now:
+    (other, cant_tell, line).
+      - no card in, or one card in that is the card backed up: (False, False, ""): her words, nothing added
+      - every card in is another card: (True, False, ""): the format line is not said, as since Nov 23
+      - more than one card in, and exactly one of them is the card backed up: (False, False, our line naming it)
+      - it can't be told whether a card that is in is the one backed up: (False, True, our line saying so).
+        Before, the page took the card in the slot for the one it had backed up.
+    A record that never noted which card it was at all (no "card_key" in it, from before the job kept one; the job
+    has always written it since, empty when the card could not be read) reads as it always did with one card in."""
+    slot = cards_in_slot(rec)
+    if not slot:
+        return False, False, ""
+    same = [n for n, a in slot if a == "same"]
+    unknown = [n for n, a in slot if a == "unknown"]
+    if len(slot) == 1:
+        if unknown:
+            private = rec.get("private") if isinstance(rec.get("private"), dict) else {}
+            if "card_key" not in private:
+                return False, False, ""
+            return False, True, W("which_cant")
+        return not same, False, ""
+    if len(same) == 1 and not unknown and [n for n, _ in slot].count(same[0]) == 1:
+        return False, False, W("which_card" if len(slot) == 2 else "which_cards").format(name=same[0])
+    if not same and not unknown:
+        return True, False, ""
+    if len(same) == len(slot):
+        return False, False, ""         # every card in holds exactly what was backed up (two copies of one card)
+    return False, True, W("which_cant_many")
 
 
 # ---------------------------------------------------------------- v41: the Backing up panel (Nicole, Dec 14)
@@ -1002,7 +1072,10 @@ def job_view(rec=None):
         # The card that is in now is not the card this backup was made from (card 1 out, card 2 in: cameras give
         # every card the same name). Nothing here may read as "the card in the slot is safe to format": the box
         # leaves the finished backup's lines out, and the format line is never said (Nov 23 review).
-        other = other_card_in(rec) if not from_folder else False
+        # N2 (v26 drive safety): with more than one card in, our line under hers names the card that was backed
+        # up; when it can't be told whether a card that is in is that card, the page says so and her format line
+        # is left out. One card in that is the card backed up, or no card in: her words, nothing added.
+        other, cant_tell, which = which_card(rec) if not from_folder else (False, False, "")
         if other:
             v["other_card"] = True
         v["steps"] = [{"t": t, "dn": True, "on": False} for _, t in names]
@@ -1030,9 +1103,11 @@ def job_view(rec=None):
             found = (W("found_one_folder") if shoots == 1 else W("found_many_folder").format(n=shoots)) if from_folder else \
                     (W("found_one") if shoots == 1 else W("found_many").format(n=shoots))
             # the one page after a backup is the report (her v35, section 6): the link opens it, never Name your shoots
-            v.update(head=W("done_head"), sub=found if shoots else "", safe_format=not from_folder and not other,
+            v.update(head=W("done_head"), sub=found if shoots else "", safe_format=not from_folder and not other and not cant_tell,
                      link={"kind": "report", "words": W("see_report")},
                      backed=(W("backed_one") if shoots == 1 else W("backed_many").format(n=shoots)) if shoots else "")
+            if which:
+                v["which_card"] = which
             v["names"], v["next_card"] = shoot_names(records), cards_so_far(records) + 1
             # v41: the done panel and the note: how many files, the shoot's name, where it is, and its photos
             p = rec.get("private") if isinstance(rec.get("private"), dict) else {}
@@ -1053,13 +1128,23 @@ def job_view(rec=None):
     since = _hours_since(rec.get("finished") or rec.get("started"))
     v["show"] = since is None or since <= PROBLEM_SHOWS_HOURS
     line = " ".join(str(rec.get("line") or "").split())[:300]
+    # N7 (v26 drive safety): See the report only when a report is there to see. A backup stopped by an update
+    # mid-run has records and no report; its card then has Try again alone.
     v.update(head=line or W("problem_head"), sub=W("problem_do"), sub_open=W("problem_do_open"), bad=True,
-             link={"kind": "report", "words": W("see_report")} if _records(rec) is not None else None)
+             link={"kind": "report", "words": W("see_report")} if has_report(_records(rec)) else None)
     if rec.get("nothing") is True:          # an empty card or folder: nothing was copied, nothing to try again
         v.update(sub="", sub_open="", link=None)
     elif _again_ask(rec) is not None:       # the page's own job: Try again starts the same backup again
         v.update(again=W("try_again"), sub=W("problem_again"), sub_open=W("problem_again"))
     return v
+
+
+def has_report(records):
+    """Is this backup's report there to open (report.html in its records: what serve_report.py serves)?"""
+    try:
+        return records is not None and (Path(records) / "report.html").is_file()
+    except (OSError, TypeError):
+        return False
 
 
 def shoot_names(records):
@@ -1154,7 +1239,8 @@ def card_box(view=None):
     if v["state"] == "done" and v.get("checked") and v.get("link"):     # v41: See the report, as a real button
         sub = W("p_card_done_sub").format(name=v["name"]) if v.get("safe_format") and v.get("name") else (v.get("sub") or "")
         note = f"<small class='nt'>{e(v['note'])}</small>" if v.get("note") else ""
-        return (f"<div class='bk'><b class='dn'>{e(v['head'])}</b><small>{e(sub)}</small>"
+        which = f"<small class='nt bkwhich'>{e(v['which_card'])}</small>" if v.get("which_card") else ""     # N2
+        return (f"<div class='bk'><b class='dn'>{e(v['head'])}</b><small>{e(sub)}</small>{which}"
                 f"<button type='button' class='bkrep' data-bk='report'>{e(W('p_report'))}</button>{note}</div>")
     link = v.get("link")
     lk = f" · <button type='button' class='lk' data-bk='{e(link['kind'], quote=True)}'>{e(link['words'])}</button>" if link else ""
@@ -1255,6 +1341,17 @@ def start(body):
         source, from_name = str(Path(folder)), Path(folder).name
         if job_record().get("state") == "running":      # one started from the chat while the window was open
             return {"ok": False, "running": True, "words": W("already"), "job": job_view()}
+    # T33 (v26 drive safety): the chat's backup of this very card has stopped for the Assistant's look. Nothing is
+    # started and nothing is saved (before, Start began a second backup of the card, which took that one over).
+    try:
+        waits = bool(mod.waiting_on_assistant(source)) if hasattr(mod, "waiting_on_assistant") else False
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (can't be told: as before)
+        _log(f"could not tell whether a chat backup of this card is waiting ({e.__class__.__name__})")
+        waits = False
+    if waits:
+        _log("Start was pressed while the chat's backup of this card waits for the Assistant's look: nothing was started")
+        return {"ok": False, "waiting": True, "job": job_view(),
+                "words": mod.OUR_WORDS["waiting_folder" if body["source"] == "folder" else "waiting"]}
     place, computer = _dest(body, source)
     # the second copy: asked each time, never saved (Nicole, Nov 23)
     second_path = None
@@ -1752,11 +1849,13 @@ const BK = (function(){
     if (copying && v.seq && v.seq !== panSeq) { panSeq = v.seq; panShow('/backup-live?s=' + v.seq + '&t=' + Date.now(), v.file); }
   }
   function panDone(v){
-    const mid = $('bkMid'), key = 'done:' + v.fin; if (panMode === key) return; panMode = key; panSeq = -1; mid.textContent = ''; delete mid.dataset.run;
+    const mid = $('bkMid'), key = 'done:' + v.fin + ':' + (v.safe_format ? 1 : 0) + ':' + (v.which_card || '');   // (N2: a card put in or taken out since: said again)
+    if (panMode === key) return; panMode = key; panSeq = -1; mid.textContent = ''; delete mid.dataset.run;
     const x = btn('bkpx', '\u00d7'); x.setAttribute('aria-label', BW.p_close); x.onclick = () => { store.set('bkPanShut', v.fin); pan.hidden = true; }; mid.append(x);
     mid.append(el('p', 'bkeye dn', BW.p_done_eye));
     const h = el('h3'); if (v.name) rich(h, BW.p_done_head, {name: v.name, total: fmtN(v.total)}); else h.append(fill(BW.p_done_head_plain, {total: fmtN(v.total)})); mid.append(h);
     if (v.safe_format) mid.append(el('p', 'bkleft', BW.p_safe));
+    if (v.which_card) mid.append(el('p', 'bkleft bkwhich', v.which_card));
     if (v.final) { const w = el('p', 'bkwhere'); rich(w, fill(BW.p_in, {where: '\u0000'}).replace('\u0000', '<b>{where}</b>'), {where: v.final});
       const ob = btn('', BW.p_open); ob.onclick = () => panOpen(ob); w.append(' \u00b7 ', ob); mid.append(w); }
     const g = btn('bkgo', BW.p_report); g.onclick = () => go('report', g); mid.append(g);
@@ -1783,6 +1882,7 @@ const BK = (function(){
     const g = btn('go', BW.p_report); g.onclick = () => { store.set('bkNoteSeen', v.fin); n.remove(); go('report', g); };
     n.append(x, el('p', 'ak', BW.n_kicker), b, im, g);
     if (v.name) n.append(el('small', '', fill(v.safe_format ? BW.n_small : BW.n_small_folder, {name: v.name, total: fmtN(v.total)})));
+    if (v.which_card) n.append(el('small', 'bkwhich', v.which_card));
     document.body.append(n);
   }
   function paintCard(){
@@ -1795,6 +1895,7 @@ const BK = (function(){
     else if (v.state === 'running') { k.append(el('b', '', v.head), barOf(v), el('small', '', v.sub || ''), el('small', 'nw', BW.no_wait)); }
     else if (v.state === 'done' && v.checked && v.link) { k.append(el('b', 'dn', v.head));
       k.append(el('small', '', v.safe_format && v.name ? fill(BW.p_card_done_sub, {name: v.name}) : (v.sub || '')));
+      if (v.which_card) k.append(el('small', 'nt bkwhich', v.which_card));
       const rb = btn('bkrep', BW.p_report); rb.onclick = e => { e.stopPropagation(); go('report', rb); }; k.append(rb);
       if (v.note) k.append(el('small', 'nt', v.note)); }
     else { k.append(el('b', v.bad ? 'bad' : 'dn', v.head)); const sm = el('small', '', v.sub || ''); tail(v, sm, v.sub); k.append(sm);
@@ -1807,7 +1908,7 @@ const BK = (function(){
     if (v.state === 'running') p.append(barOf(v));
     if ((v.steps || []).length) { const st = el('div', 'bksteps'); v.steps.forEach((x, i) => { if (i) st.append(el('span', '', '\u00b7'));
       st.append(el('span', x.bad ? 'bad' : x.dn ? 'dn' : x.on ? 'on' : '', (x.dn ? '\u2713 ' : '') + x.t)); }); p.append(st); }
-    const sub = v.state === 'problem' ? (v.sub_open || v.sub) : v.state === 'done' ? [v.safe_format ? BW.safe_format : '', v.backed || '', v.sub || ''].filter(Boolean).join(' ') : (v.sub || '');
+    const sub = v.state === 'problem' ? (v.sub_open || v.sub) : v.state === 'done' ? [v.safe_format ? BW.safe_format : '', v.which_card || '', v.backed || '', v.sub || ''].filter(Boolean).join(' ') : (v.sub || '');
     const sm = el('small', '', sub); tail(v, sm, sub); p.append(sm);
     if (v.state === 'done' && v.note) p.append(el('small', 'nt', v.note));
     if (v.state === 'running') p.append(el('small', 'nw', BW.run_nw));

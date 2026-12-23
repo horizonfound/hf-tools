@@ -427,7 +427,9 @@ window.BK_PAINT = function(v){
   if (v.state === 'running' && was && was.state === 'running' && bar.querySelector('.bar3')) {      // only the numbers move: no redraw under a pointer
     bar.querySelector('small').textContent = [v.head, W.keep_working].filter(Boolean).join(' · ');
     bar.querySelector('.bar3 i').style.width = Math.round(100 * (v.frac || 0)) + '%'; bar.hidden = false; return; }
-  if (was && jobKey(was) === jobKey(v) && !bar.hidden && bar.childNodes.length) return;        // the same bar: left alone, so a press in progress is never lost
+  // (N2, v26 drive safety: a memory card put in or taken out since changes what may be said about "your card")
+  const cardSays = x => (x.safe_format ? 1 : 0) + '|' + (x.which_card || '');
+  if (was && jobKey(was) === jobKey(v) && cardSays(was) === cardSays(v) && !bar.hidden && bar.childNodes.length) return;        // the same bar: left alone, so a press in progress is never lost
   bar.textContent = ''; bar.hidden = false;
   if (v.state === 'running') {
     const b3 = el('div', 'bar3'), i = el('i'); i.style.width = Math.round(100 * (v.frac || 0)) + '%'; b3.append(i);
@@ -442,6 +444,7 @@ window.BK_PAINT = function(v){
     if (v.checked && v.shoots) { const nm = names(v.names, v.shoots);
       sub = nm ? fill(v.shoots === 1 ? W.done_one : W.done_many, {n: v.shoots, names: nm}) : (v.shoots === 1 ? W.done_one_plain : fill(W.done_many_plain, {n: v.shoots})); }
     bar.append(el('small', '', sub));
+    if (v.which_card) bar.append(el('small', 'bkwhich', v.which_card));     // N2: more than one card in, or it can't be told which
     if (v.note) bar.append(el('small', '', v.note));
     if (v.link) acts.append(btn(W.see_report, 'rep', true));
     if (v.checked && (!v.second || v.second_bad)) acts.append(btn(W.make_second, 'two'));
