@@ -170,6 +170,17 @@ def follow_sneak_peeks(studio, new_path):
         pj.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
+def edit_files(names):
+    """T13: {a photo's whole name, folded: [the files called that name plus one more ending]} from a folder's
+    listing: "IMG_4472.JPG" -> ["IMG_4472.JPG.dop"]. One ending only, and never a hidden file."""
+    out = {}
+    for n in sorted(names):
+        head, dot, ending = n.rpartition(".")
+        if dot and ending and "." in head.lstrip(".") and not n.startswith("."):
+            out.setdefault(_fold(head), []).append(n)
+    return out
+
+
 def case_twin(a, b, names=None):
     """a and b are the same path apart from upper and lower case AND one entry on the drive: the same file, and
     renaming one to the other just changes the letters. The drive is asked, never the spelling alone (D21, v26
@@ -285,6 +296,8 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
 
     moves = []
     planned_sidecars = set()   # one sidecar is planned once, however many photos share its stem (a RAW and its JPEG)
+    photo_places = {_fold(p["file"]) for p in in_folder}
+    edits_in = {}              # T13: each folder's edit files, by the photo they belong to (read once per folder)
     gone = GONE[shoot_id] = [p["file"] for p in in_folder if not on_disk(session / p["file"])]
     stems = files_plan(in_folder, gone, files_base) if files_base else {}
     for p in in_folder:
@@ -339,6 +352,21 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
                     ours = studio_wrote(session / sc)
                     moves.append({"from": sc.as_posix(), "to": (into / sidecar_name(Path(found).suffix)).as_posix(),
                                   "original": None, "sha256": sha256_of(session / sc), **({"studio": True} if ours else {"theirs": True})})
+        if new.name != cur.name:
+            # T13 (v26 drive safety): what other editing programs keep beside a photo under its WHOLE name plus one
+            # more ending (IMG_4472.JPG.dop, IMG_4472.CR3.xmp, IMG_4472.CR3.pp3). When the photo's own name
+            # changes they take the new one with it, checked by their own hash, as the sidecars above do; left
+            # behind, the program no longer finds its edit. (A rename of the folder alone changes no name: they
+            # are simply in the folder that moves, and the plan and the log are what they always were.)
+            if cur.parent not in edits_in:
+                edits_in[cur.parent] = edit_files(names_in(cur.parent).values())
+            for found in edits_in[cur.parent].get(_fold(cur.name), []):
+                sc = cur.parent / found
+                if _fold(sc) in photo_places or sc.as_posix().lower() in planned_sidecars or not (session / sc).is_file():
+                    continue            # (one of the backup's own photos that happens to be called that is a photo)
+                planned_sidecars.add(sc.as_posix().lower())
+                moves.append({"from": sc.as_posix(), "to": (into / (new.name + found[len(found.rpartition(".")[0]):])).as_posix(),
+                              "original": None, "sha256": sha256_of(session / sc), "theirs": True})
     if not moves:
         sys.exit(f"STOP: no sorted photos found in {old_folder}. Nothing renamed.")
     if gone:
@@ -376,7 +404,9 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
             if Path(x["to"]).name.lower() == Path(x["from"]).name.lower():
                 continue
             folder = Path(x["from"]).parent
-            for real in by_stem.get((folder.as_posix().lower(), Path(x["to"]).stem.lower()), []):
+            for real in (by_stem.get((folder.as_posix().lower(), Path(x["to"]).stem.lower()), [])
+                         # T13: nor beside an edit file an earlier photo left under that whole name (Smith_0001.JPG.dop)
+                         + by_stem.get((folder.as_posix().lower(), Path(x["to"]).name.lower()), [])):
                 if (folder / real).as_posix().lower() not in ours:
                     sys.exit("STOP: " + FILES_WORDS["taken"].format(name=real))
     if same_text(new_folder, old_folder) and all(Path(x["to"]).name == Path(x["from"]).name for x in moves):
@@ -428,6 +458,10 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
     if dry:
         say("  Dry run. Nothing renamed.")
         return
+    full = studio_file.own_disk_full()      # N16: the editing queue and Your backups could not be told, so nothing moves
+    if full:
+        say("STOP: " + full)
+        sys.exit(2)
     log_path = studio / "rename-log.json"
     log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {"renames": []}
     entry = {"shoot": shoot["id"], "from_name": shoot.get("name"), "to_name": new_name,
@@ -473,8 +507,19 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
             m["moved"] = True
             _cut_for_tests("after-first-move")
     except this_computer.HeldOpen as e:
+        if nothing_moved(session, old_folder, new_folder, moves):
+            # T36: on a PC "something has it open" stops the folder before anything moved. The same words as ever
+            # (close it, run it again: the same command plans the rename afresh); nothing else waits on it.
+            refuse(log, log_path, entry, e.words, e)
+            say(f"  the {this_computer.COMPUTER} would not rename {Path(e.src).name} ({e.cause}). Nothing was moved.")
+            say(e.words)
+            sys.exit(1)
         stopped(session, studio, log, log_path, entry, e, new_folder, moves, folder_moved)
     except OSError as e:
+        if nothing_moved(session, old_folder, new_folder, moves):       # T36: refused, not cut off
+            words = REFUSE_WORDS["files" if files_base else "folder"]
+            refuse(log, log_path, entry, words, e)
+            sys.exit("STOP: " + words)
         failed(session, studio, log, log_path, entry, e, new_folder, moves, folder_moved)
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     say(f"  renamed in {time.time() - t0:.0f} s; checking every file is the same file it was...")
@@ -517,8 +562,9 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
     if files_base:
         # how many photos and video clips took the name (their sidecars travel along and are not counted)
         say(f"  RENAMED {sum(1 for m in moves if m.get('original') and Path(m['from']).suffix.lower() != '.xmp')}")
-    else:
-        update_queue(session, studio, shoot["id"], new_name, new_folder)
+    elif not update_queue(session, studio, shoot["id"], new_name, new_folder):
+        entry["queue_told"] = False     # N16: the next rename, join or register of this backup tells it (queue_told_later)
+        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     say("  All done.")   # a second copy follows once, after the last rename of this run (work() -> mirror_follows)
 
 
@@ -532,6 +578,91 @@ FILES_WORDS = {   # ours, drafts: what a files rename says when it changes nothi
     "has_kit": ("You already made a post kit from these photos, and it knows each one by its file name. "
                 "So the file names stay as they are, and nothing was renamed."),
 }
+
+# T36 and T35 (v26 drive safety). A rename the drive refuses before anything has moved (a locked folder) used to stay
+# in the log as "cut off", so every later rename or join of ANY shoot of that backup tried it again first and
+# stopped on it, for good. It is now on record as REFUSED: the reason is said, once, and nothing waits on it. The
+# entry is finished with no moves of its own ("moves" is empty; what was planned is kept under "refused_moves"),
+# so everything that reads this log, whichever part of the Assistant or an older one, sees nothing to finish or follow.
+REFUSE_WORDS = {   # ours, drafts: plain, never a path
+    "folder": ("The folder would not take the new name, so nothing was renamed and every photo is where it was. "
+               "If the folder or its drive is locked, unlock it and try again."),
+    "files": ("The files would not take their new names, so nothing was renamed and every photo is where it was. "
+              "If the folder or its drive is locked, unlock it and try again."),
+    "in_way": ("There is already another folder called {folder}, so {old} keeps the name it has and nothing in it was "
+               "renamed. Pick another name for it."),
+    "empty": "None of the photos of {old} are in its folder now, so it keeps the name it has and nothing was renamed.",
+    "not_its_folder": ("An earlier rename of {old} was cut off, and the folder called {folder} doesn't hold its photos. "
+                       "Nothing was changed. Tell the Assistant, and it will look at where the photos are."),
+}
+REFUSED_NOW = []        # what this run dropped as refused while finishing earlier work (join_shoots.py --finish says it last)
+
+
+def nothing_moved(session, old_folder, new_folder, moves):
+    """True only when the drive itself shows that a rename that failed moved nothing: no move is marked, the shoot's
+    folder is there under its old name, and its files are in it under their old ones. A drive that can't be
+    looked at is False: that rename stays unfinished, as before."""
+    if any(m.get("moved") for m in moves):
+        return False
+    if not same_text(new_folder, old_folder):
+        return on_disk(session / old_folder) and any(on_disk(session / m["from"]) for m in moves)
+    return on_disk(session / moves[0]["from"]) and not on_disk(session / moves[0]["to"])
+
+
+def refuse(log, log_path, entry, words, e=None):
+    """Put a rename that moved nothing on record as refused, with the reason (see REFUSE_WORDS)."""
+    when = datetime.now().isoformat(timespec="seconds")
+    entry["refused"] = {"when": when, "why": words, **({"detail": f"{e.__class__.__name__}: {e}"} if e else {})}
+    entry["refused_moves"], entry["moves"] = entry["moves"], []
+    entry["problems"], entry["verified"] = [], 0
+    entry.pop("kits", None)         # (no post kit has anything to follow)
+    entry["finished"] = when
+    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+
+
+def whose_folder(session, studio, entry, real, old_folder, new_folder):
+    """T35. A rename was cut off and a folder by its NEW name is there. Is it this shoot's own, already moved, or
+    somebody else's (made by hand, or another backup's shoot given the same name)? Never told by the name:
+      "moved"    it holds at least one of this shoot's files, by its identity on the drive or read in full against
+                 the backup's fingerprint (or this backup's records already say the shoot is in it, and it is not
+                 under the old name)
+      "in_way"   the shoot is still in its old folder, and this is another one
+      "unsure"   neither can be shown: nothing may be changed on a guess"""
+    rows = [m for m in real if not m.get("gone")]
+    if not rows:
+        return "moved"
+    here_old = on_disk(session / old_folder)
+
+    def in_new(m):
+        return (session / new_folder / inside(m["from"]), session / m["to"])
+
+    def is_it(path, m):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        return bool(m.get("ident") and m["ident"][0]) and [st.st_ino, st.st_size, st.st_mtime_ns] == m["ident"]
+
+    def reads_as(path, m):
+        try:
+            return bool(m.get("sha256")) and path.is_file() and sha256_of(path) == m["sha256"]
+        except OSError:
+            return False
+
+    for same in (is_it, reads_as):          # identity first (instant); reading only when no file has one that says
+        if here_old and any(same(session / m["from"], m) for m in rows):
+            return "in_way"
+        if any(same(p, m) for m in rows for p in in_new(m)):
+            return "moved"
+    if here_old:
+        named_old = any(on_disk(session / m["from"]) for m in rows)
+        return "in_way" if named_old and not any(on_disk(p) for m in rows for p in in_new(m)) else "unsure"
+    try:
+        recorded = next((s.get("folder") for s in load(studio, "shoots.json")["shoots"] if s["id"] == entry["shoot"]), None)
+    except (Exception, SystemExit):  # noqa: BLE001
+        recorded = None
+    return "moved" if recorded and same_text(recorded, new_folder) else "unsure"
+
 
 # A post kit made from a backed-up shoot (the editing queue's Make posts from this shoot) can leave its photos where
 # they are: in the shoot's own folder (a JPEG shooter) or a folder inside it. Two things follow (review of v12):
@@ -790,6 +921,7 @@ def told_later(session, studio):
     for _, _, name, log, e in sorted(rows, key=lambda x: x[:2]):
         if tell_kits(session, studio, e):
             write_json(Path(studio) / name, log)
+    queue_told_later(session, studio)       # N16: the same for the editing queue's list
 
 
 def pointed_files(session, moves):
@@ -849,7 +981,9 @@ def follow_second(studio):
 
 
 def update_queue(session, studio, shoot_id, new_name, new_folder):
-    """The editing queue shows the new name and folder too."""
+    """The editing queue (and Your backups, which reads the same list) shows the new name and folder too. True when
+    it does, or has no row for this shoot; False when it could not be told (N16: the Assistant's own folder on the
+    computer can't be saved to just now). The rename is done either way."""
     try:
         import edit_queue
         q = edit_queue.load()
@@ -859,8 +993,43 @@ def update_queue(session, studio, shoot_id, new_name, new_folder):
                 edit_queue.save(q)
                 edit_queue.write_page(q)
                 break
-    except Exception:  # noqa: BLE001  the queue is a convenience; the rename is done
-        pass
+        return True
+    except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the rename is done
+        return False
+
+
+def queue_told_later(session, studio):
+    """N16 (v26 drive safety). Renames and joins of this backup that were done while the editing queue's list could
+    not be saved are noted in their logs ("queue_told": false). Told now, oldest first; every row then takes the
+    name and the folder the backup's records hold TODAY, whatever was renamed since. Called by every later
+    rename or join of the backup, and for edit_queue.py register to call. Nothing on the drive but the two logs
+    is written; nothing at all when nothing is waiting. Never raises. True when something was told."""
+    try:
+        import join_shoots
+        session, studio = Path(session), Path(studio)
+        rows, logs = [], []
+        for name, key in (("rename-log.json", "renames"), (join_shoots.LOG, "joins")):
+            log = join_shoots.read_json(studio / name)
+            here = [e for e in (log.get(key) or [] if isinstance(log, dict) else [])
+                    if isinstance(e, dict) and e.get("finished") and e.get("queue_told") is False]
+            if here:
+                logs.append((studio / name, log))
+                rows += [(str(e.get("started") or ""), len(rows) + i, key, e) for i, e in enumerate(here)]
+        if not rows:
+            return False
+        shoots = {s["id"]: s for s in load(studio, "shoots.json")["shoots"]}
+        for _, _, key, e in sorted(rows, key=lambda x: x[:2]):
+            if key == "joins" and not join_shoots.update_queue(session, studio, e):
+                return False                # still can't be saved: the notes stay, and the next run tries again
+            s = shoots.get(e["kept"] if key == "joins" else e["shoot"])     # (joined away since: the join's own line does it)
+            if s and s.get("folder") and s.get("name") and not update_queue(session, studio, s["id"], s["name"], Path(s["folder"])):
+                return False
+            e["queue_told"] = True
+        for path, log in logs:
+            join_shoots.write_json(path, log)
+        return True
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
 
 
 def where_they_are(session, new_folder, moves):
@@ -1014,16 +1183,37 @@ def finish_unfinished(session, studio):
         if new_folder:
             note_kits(session, entry, {new_folder.as_posix(), old_folder.as_posix()})    # ours (kit points)
         folder_moved = bool(new_folder) and (same_text(new_folder, old_folder) or on_disk(session / new_folder))
+        if new_folder:
+            # T35, T36: is there anything here to finish, and is the folder of the new name this shoot's own?
+            why = None
+            if folder_moved and not same_text(new_folder, old_folder):
+                why = {"in_way": "in_way", "unsure": "not_its_folder"}.get(whose_folder(session, studio, entry, real, old_folder, new_folder))
+            elif not folder_moved and on_disk(session / old_folder):
+                if (session / new_folder).exists() and not case_twin(session / old_folder, session / new_folder):
+                    why = "in_way"
+            if why is None:
+                rows = [m for m in real if not m.get("gone")]
+                at = [old_folder] if not folder_moved else [new_folder]
+                if rows and all(on_disk(session / f) for f in at) and not any(
+                        on_disk(p) for m in rows for p in (session / m["to"], session / at[0] / inside(m["from"]))):
+                    # a finish that would call every photo of the shoot deleted is no finish
+                    why = "not_its_folder" if folder_moved else "empty"
+            if why:
+                words = REFUSE_WORDS[why].format(folder=new_folder, old=entry.get("from_name") or old_folder)
+                if why != "not_its_folder" and not any(m.get("moved") for m in real):
+                    refuse(log, log_path, entry, words)     # nothing of it ever moved: dropped, said, and this run carries on
+                    REFUSED_NOW.append(words)
+                    say("  " + words)
+                    continue
+                entry.setdefault("stops", []).append({"when": datetime.now().isoformat(timespec="seconds"), "detail": words})
+                log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+                sys.exit("STOP: " + words)
         listed = Listed()   # D21: one listing per folder for the moves still to make
         try:
             if new_folder and not folder_moved and on_disk(session / old_folder):
                 # it stopped before the folder itself could take the new name (on a PC, something had a photo
-                # in it open): the folder goes first, exactly as the first run would have done it
-                if (session / new_folder).exists() and not case_twin(session / old_folder, session / new_folder):
-                    entry["problems"].append(f"a folder named {new_folder} is in the way of {old_folder}; both left as they are")
-                    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
-                    say(f"  problems: {entry['problems'][-1:]}")
-                    sys.exit(1)
+                # in it open): the folder goes first, exactly as the first run would have done it (another folder
+                # already under that name was found just above)
                 this_computer.rename(session / old_folder, session / new_folder)
                 folder_moved = True
             for m in real:
@@ -1033,9 +1223,15 @@ def finish_unfinished(session, studio):
                     this_computer.rename(src, dst)
                     listed.moved(src, dst)
                     m["moved"] = True
-        except this_computer.HeldOpen as e:
-            stopped(session, studio, log, log_path, entry, e, new_folder, real, folder_moved)
-        except OSError as e:
+        except OSError as e:        # (this_computer.HeldOpen is one)
+            if nothing_moved(session, old_folder, new_folder, real):    # T36: refused again (or by an older version): dropped
+                words = REFUSE_WORDS["files" if entry.get("files_only") else "folder"]
+                refuse(log, log_path, entry, words, e)
+                REFUSED_NOW.append(words)
+                say("  " + words)
+                continue
+            if isinstance(e, this_computer.HeldOpen):
+                stopped(session, studio, log, log_path, entry, e, new_folder, real, folder_moved)
             failed(session, studio, log, log_path, entry, e, new_folder, real, folder_moved)
         for m in real:
             dst = session / m["to"]
@@ -1109,8 +1305,10 @@ def finish_unfinished(session, studio):
             if any(failed_file(q) for q in entry["problems"]):
                 say("  " + standing_words(standing_of(entry)))      # D12: in plain words, and again on every later run
             sys.exit(1)
-        if entry.get("stops") and new_folder and not entry.get("files_only"):  # it stopped on a PC (a file held open) and is now done: the queue follows
-            update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder)
+        # it is now done: the queue follows (N16: whatever cut it off; before, only a stop the first run had noted itself)
+        if new_folder and not entry.get("files_only") and not update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder):
+            entry["queue_told"] = False
+            log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         follow_second(studio)
     if stood:
         settle_standing(session, studio, log, log_path, stood)

@@ -74,6 +74,8 @@ REFUSE_IF_IN_USE = True          # a shoot with a due date, delivered, or with a
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 LOCK = HOME / "shoot-files.lock"  # one join (or one Name your shoots job) at a time on this computer
 LOCK_HELD = "STUDIO_SHOOT_LOCK_HELD"   # set by the Name your shoots job for the scripts it runs: it holds the lock itself
+WORK_LOCK = HOME / "shoot-files.work.lock"   # N13: held by such a script itself, for as long as IT lives (class held)
+WORK_HELD = "STUDIO_SHOOT_WORK_LOCK_HELD"    # set by that script for anything it runs in turn
 
 # Our words (drafts for Dustin and Nicole): what a refusal says. Plain, no paths.
 WORDS = {
@@ -418,6 +420,7 @@ def make_plan(session, studio, ids, name=None):
         return listings[folder]
 
     moves, planned_from, dests = [], set(), set()
+    edits_in, photo_places = {}, {fold(p["file"]) for p in photos}     # T13: each folder's edit files, by their photo
     for into, n, p in placed:
         cur = Path(p["file"])
         orig_name = Path(p["original"]).name
@@ -445,6 +448,16 @@ def make_plan(session, studio, ids, name=None):
                 if sc.as_posix() in planned_from or not (session / sc).is_file():
                     continue
                 cands.append((sc, into / f"{new.stem}{fp.suffix}", None, sha256_of(session / sc), "sidecar"))
+        # T13 (v26 drive safety): and what other editing programs keep beside a photo under its whole name plus one
+        # more ending (IMG_4471.JPG.dop, IMG_4471.CR3.xmp), carried the same way. Before, they were "things I
+        # didn't put there": the join was refused for them, or they were left behind in the old folder.
+        if cur.parent not in edits_in:
+            edits_in[cur.parent] = rename_shoot.edit_files(names_in(cur.parent))
+        for found in edits_in[cur.parent].get(fold(cur.name), []):
+            sc = cur.parent / found
+            if fold(sc.as_posix()) in photo_places or sc.as_posix() in planned_from or not (session / sc).is_file():
+                continue
+            cands.append((sc, into / (new.name + found[len(found.rpartition(".")[0]):]), None, sha256_of(session / sc), "sidecar"))
         for a, b, original, digest, kind in cands:
             key = fold(b.as_posix())
             if key in dests:
@@ -632,7 +645,8 @@ def write_records(session, studio, entry):
 
 def update_queue(session, studio, entry):
     """The editing queue's list: the shoot that stays shows the joined shoot; the joined-away shoots' lines are
-    kept under "joined" in the same file, out of every list."""
+    kept under "joined" in the same file, out of every list. False when the list could not be saved (N16); the
+    join is done either way."""
     try:
         import edit_queue
         q = edit_queue.load()
@@ -653,8 +667,9 @@ def update_queue(session, studio, entry):
             q["shoots"] = stay
             edit_queue.save(q)
             edit_queue.write_page(q)
+        return True
     except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the join is done
-        pass
+        return False
 
 
 def after(session, studio, second=True):
@@ -924,7 +939,9 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     # The files are where the records now say, problem or not, so everything that shows the shoots follows them:
     # the editing queue's list and the report. (Before, a problem at the check left both showing the joined-away
     # shoots, with folders that were gone, for good.)
-    update_queue(session, studio, entry)
+    if not update_queue(session, studio, entry):
+        entry["queue_told"] = False         # N16: the next rename, join or register of this backup tells it
+        write_json(log_path, log)
     if entry["problems"]:
         after(session, studio, second=False)   # the second copy is not brought in line with a join that has a problem
         say(f"  PROBLEMS (every move is in {LOG}):")
@@ -970,7 +987,9 @@ def look_again(session, studio, log, log_path, entry):
     entry["verified"], entry["looked_again"] = len(entry["moves"]) - len(gone), now()
     write_json(log_path, log)
     say(f"A join that ended with a problem checks out now: {entry.get('name')}")
-    update_queue(session, Path(studio), entry)
+    if not update_queue(session, Path(studio), entry):
+        entry["queue_told"] = False         # N16
+        write_json(log_path, log)
     after(session, Path(studio))
     return True
 
@@ -1037,39 +1056,88 @@ def unfinished(studio):
     return any(not e.get("finished") or e.get("problems") for e in log.get("joins", []))
 
 
+def _lock(lock_file, until):
+    """(the open file, True) with the lock taken; (None, True) when there is no such lock to be had here (carry on
+    without one, as before); (None, False) when something else kept it past `until`."""
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        f = open(lock_file, "ab")
+    except OSError:
+        return None, True
+    while True:
+        got = this_computer.try_lock(f)
+        if got:
+            return f, True
+        if got is None or time.time() > until:
+            f.close()
+            return None, got is None
+        time.sleep(0.05)
+
+
+def _let_go(f):
+    if f is not None:
+        try:
+            this_computer.unlock(f)
+        except OSError:
+            pass
+        f.close()
+
+
+def work_outlived():
+    """N13: is a rename or join that the Name your shoots job started still at work right now (whether or not that
+    job is)? Told by the lock the script holds itself. Only looks."""
+    if not WORK_LOCK.exists():
+        return False
+    try:
+        f = open(WORK_LOCK, "ab")
+    except OSError:
+        return False
+    try:
+        got = this_computer.try_lock(f)
+        if got:
+            this_computer.unlock(f)
+        return got is False
+    finally:
+        f.close()
+
+
 class held:
     """Hold the one lock for the length of the work, unless the job that started us holds it already. Waits up
-    to `wait` seconds for whoever has it; False from the with-line when they kept it longer."""
+    to `wait` seconds for whoever has it; False from the with-line when they kept it longer.
+
+    N13 (v26 drive safety): the naming job holds the lock FOR the script it runs, and the computer lets go of it the
+    moment that job dies, though its script may still be at work: a second rename then ran beside the first
+    and wrote over its log. So a script run that way holds a second lock file of its own for as long as it lives,
+    and whoever takes the one lock also waits until no such script is left. (Two files, not one handed over: a
+    PC's locks belong to one program and can't be passed on.)"""
     def __init__(self, wait=2.0):
         self.wait = wait
 
     def __enter__(self):
-        self.f = None
+        self.f, self.mine = None, False
+        until = time.time() + self.wait
         if os.environ.get(LOCK_HELD):
-            return True
-        try:
-            HOME.mkdir(parents=True, exist_ok=True)
-            self.f = open(LOCK, "ab")
-        except OSError:
-            return True                      # no lock to be had: carry on without one, as before
-        end = time.time() + self.wait
-        while True:
-            got = this_computer.try_lock(self.f)
-            if got or got is None:
-                return True
-            if time.time() > end:
-                self.f.close()
+            if os.environ.get(WORK_HELD):
+                return True                  # run by a script that holds it already
+            self.f, ok = _lock(WORK_LOCK, until)
+            if ok:
+                self.mine = True
+                os.environ[WORK_HELD] = "1"
+            return ok
+        self.f, ok = _lock(LOCK, until)
+        if ok and WORK_LOCK.exists():
+            work, ok = _lock(WORK_LOCK, until)
+            _let_go(work)                    # only asked: with the one lock in hand, nobody new can start such a script
+            if not ok:
+                _let_go(self.f)
                 self.f = None
-                return False
-            time.sleep(0.05)
+        return ok
 
     def __exit__(self, *exc):
-        if self.f is not None:
-            try:
-                this_computer.unlock(self.f)
-            except OSError:
-                pass
-            self.f.close()
+        if self.mine:
+            os.environ.pop(WORK_HELD, None)
+        _let_go(self.f)
+        self.f = None
         return False
 
 
@@ -1100,6 +1168,9 @@ def join(session, studio, ids, name=None, dry=False, deep=False):
     if dry:
         say("  Dry run. Nothing joined.")
         return entry
+    full = studio_file.own_disk_full()      # N16: the editing queue and Your backups could not be told, so nothing moves
+    if full:
+        raise Stop(full)
     log_path = studio / LOG
     log = the_log(studio, session) or {"joins": []}     # T37: never a fresh log saved over one that can't be read
     log["joins"].append(entry)
@@ -1142,6 +1213,9 @@ def main():
             rename_shoot.told_later(session, studio)    # ours (kit points)
             if unfinished(studio):
                 sys.exit(1)                  # one that ended with a problem is still on record
+            if rename_shoot.REFUSED_NOW:     # T36: a rename that could not be done was dropped: said, once, last
+                say("STOP: " + rename_shoot.REFUSED_NOW[-1])
+                sys.exit(1)
             return
         ids = a.shoots or []
         if a.all:

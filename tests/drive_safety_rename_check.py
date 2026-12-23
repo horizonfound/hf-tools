@@ -8,13 +8,18 @@ entry promises "stays the same").
     D10  the one report for a shoot on several cards never says "safe to format" for a card whose copy never finished
     T18  one photo deleted while a join is half done no longer jams that backup
     T37  a join log that can't be read is never taken for "no join"
+    T35  finishing a cut-off rename never takes another folder of the new name for the shoot's own
+    T36  a folder rename the drive refuses is dropped and said, never retried for ever
+    T13  other editing programs' files (IMG_4472.JPG.dop) follow their photo through a File names Rename and a join
+    N13  a rename that outlived the naming job still counts as running, and nothing renames beside it
+    N16  a rename or join done while the Assistant's home can't be saved reaches the editing queue later
 
 Everything is pretend: a scratch STUDIO_HOME, pretend drives and cards (temp folders handed over through
 STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at), whole pretend backups made by
 night.py itself. No page server, no browser, no window. The one disk image (D21, a Mac only) is a small scratch
 file of this test's own, attached inside its own temp folder and detached again.
 
-    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37]
+    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37,t35,t36,t13,n13,n16]
 """
 import json
 import os
@@ -799,7 +804,348 @@ def t37(work):
           [n for n, v in recs.items() if (st / n).read_bytes() != v])
 
 
-PARTS = [d12, d21, d10, t18, t37]
+# ---------------------------------------------------------------- T35, T36, T13, N13, N16
+
+HOOK = """
+# this test's own: a drive that is slow, or that refuses one folder or file its new name. Nothing else changes.
+import errno, os, time
+_real = os.rename
+def _rename(a, b, *more, **k):
+    if os.environ.get("TEST_SLOW_RENAME"):
+        time.sleep(float(os.environ["TEST_SLOW_RENAME"]))
+    no = os.environ.get("TEST_REFUSE_RENAME")
+    if no and os.path.basename(os.fspath(a)) == no:
+        raise OSError(errno.EROFS, "refused by the test", os.fspath(a))
+    return _real(a, b, *more, **k)
+os.rename = _rename
+"""
+
+
+def hooked(w, **env):
+    d = w["base"] / "hook"
+    d.mkdir(exist_ok=True)
+    (d / "sitecustomize.py").write_text(HOOK, encoding="utf-8")
+    return dict(env, PYTHONPATH=str(d))
+
+
+def half(w, b):
+    code, out = snippet(w, "import join_shoots as j\nprint(json.dumps([j.half_done(sys.argv[1]), j.unfinished(sys.argv[1])]))", b["records"])
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def index_ok(w, b):
+    """Every photo of the index is where the index says."""
+    return [p["file"] for p in jread(b["records"] / "index.json")["photos"] if not (w["drive"] / p["file"]).is_file()] == []
+
+
+def unfinished_folder_rename(w, b, sid, name):
+    """The log as a rename cut off just before its folder moved leaves it (and as version 25 left a refused one)."""
+    code, out = rename(w, b, "--shoot", sid, "--name", name, **hooked(w, TEST_REFUSE_RENAME=shoot_folder(w, b, sid).name))
+    log = jread(b["records"] / "rename-log.json")
+    e = log["renames"][-1]
+    if e.pop("refused", None):
+        e["moves"] = e.pop("refused_moves")
+    e.pop("finished", None)
+    jwrite(b["records"] / "rename-log.json", log)
+    return e
+
+
+def t35(work):
+    print("\nT35: finishing a cut-off rename never takes another folder of the new name for the shoot's own")
+    # --- the ordinary day: cut off after the folder moved: finished as ever
+    w, b = world(work, "t35-ordinary")
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Lopez", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
+    (w["drive"] / "Beach_06-04-26").mkdir()          # (a program that saves into the old place made that folder again)
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim")
+    e = jread(b["records"] / "rename-log.json")["renames"][0]
+    check("ordinary day: a rename cut off after its folder moved is finished first, every file verified, then the new one is done",
+          code == 0 and "4 of 4 verified" in out and e.get("finished") and not e.get("refused") and not e.get("gone")
+          and shoot_folder(w, b, "s1").name == "Lopez_06-04-26" and index_ok(w, b), out)
+
+    # --- the fault: cut off before the folder moved, and an (empty) folder of the new name made by hand
+    w, b = world(work, "t35-by-hand")
+    unfinished_folder_rename(w, b, "s1", "Lopez")
+    (w["drive"] / "Lopez_06-04-26").mkdir()
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim")
+    e = jread(b["records"] / "rename-log.json")["renames"][0]
+    check("a folder of the new name made by hand: no photo is called deleted, the shoot keeps its folder in the records, and it is said",
+          code == 0 and "no longer in its folder" not in out and "already another folder called Lopez_06-04-26" in out
+          and not e.get("gone") and shoot_folder(w, b, "s1").name == "Beach_06-04-26" and index_ok(w, b), out)
+    check("... and the rename that was asked for is done", shoot_folder(w, b, "s2").name == "Kim_06-04-26", out)
+
+    # --- another shoot's folder, with photos of the very same names in it (another card, another backup)
+    w, b = world(work, "t35-another-shoot")
+    unfinished_folder_rename(w, b, "s1", "Lopez")
+    other = w["drive"] / "Lopez_06-04-26"
+    other.mkdir()
+    for f in shoot_folder(w, b, "s1").iterdir():
+        (other / f.name).write_bytes(f.read_bytes() + b"another card's photo")
+    before = on_drive(w["drive"])
+    code, out = join(w, b, "--finish")
+    check("another backup's folder with the same photo names: --finish changes nothing on the drive and says why, last (exit 1)",
+          code == 1 and on_drive(w["drive"]) == before and out.strip().splitlines()[-1].startswith("STOP: There is already another folder called")
+          and shoot_folder(w, b, "s1").name == "Beach_06-04-26" and index_ok(w, b), out)
+    check("... nothing waits on it any more", half(w, b) == [None, False], half(w, b))
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Our day")
+    check("... and the next rename of that shoot renames the shoot's own folder, never the other one",
+          code == 0 and shoot_folder(w, b, "s1").name == "Our day_06-04-26" and index_ok(w, b) and len(on_drive(w["drive"]).get(other.name, [])) == 4, out)
+
+    # --- the shoot's own folder is nowhere and a stranger has the new name: stop, change nothing
+    w, b = world(work, "t35-unsure")
+    unfinished_folder_rename(w, b, "s1", "Lopez")
+    own = shoot_folder(w, b, "s1")
+    own.rename(w["base"] / "moved-away")
+    (w["drive"] / "Lopez_06-04-26").mkdir()
+    (w["drive"] / "Lopez_06-04-26" / "IMG_4471.JPG").write_bytes(b"somebody else's")
+    records = {n: (b["records"] / n).read_bytes() for n in ("index.json", "shoots.json", "groups.json")}
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim")
+    e = jread(b["records"] / "rename-log.json")["renames"][0]
+    check("a folder of the new name that does not hold the shoot's photos, and the old one nowhere: stops in plain words, no record changed",
+          code == 1 and "doesn't hold its photos" in out and not e.get("gone") and not e.get("finished")
+          and all((b["records"] / n).read_bytes() == v for n, v in records.items()) and half(w, b)[0] in ("half", "stuck"), out)
+    shutil.rmtree(w["drive"] / "Lopez_06-04-26")      # the test's own pretend folder
+    (w["base"] / "moved-away").rename(own)
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim")
+    check("... and once the photos are back it finishes by itself", code == 0 and shoot_folder(w, b, "s1").name == "Lopez_06-04-26"
+          and shoot_folder(w, b, "s2").name == "Kim_06-04-26" and index_ok(w, b), out)
+
+    # --- a files rename whose photos are all nowhere is never finished as "all deleted"
+    w, b = world(work, "t35-all-gone")
+    rename(w, b, "--shoot", "s1", "--files", "Lopez", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
+    for f in shoot_folder(w, b, "s1").iterdir():
+        f.rename(w["base"] / f.name)
+    code, out = join(w, b, "--finish")
+    e = last_rename(b)
+    check("a finish that would call every photo of the shoot deleted is refused", code == 1 and "doesn't hold its photos" in out
+          and not e.get("finished") and not e.get("gone"), out)
+
+
+def t36(work):
+    print("\nT36: a folder rename the drive refuses is dropped and said, never retried for ever")
+    w, b = world(work, "t36", groups=(4, 3, 2), shoots=("Beach", "Palms", "Garden"))
+    locked = hooked(w, TEST_REFUSE_RENAME="Beach_06-04-26")
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia", **locked)
+    e = last_rename(b)
+    last = out.strip().splitlines()[-1]
+    check("a refused folder rename stops with a plain reason (no path, nothing about 'part way'), exit 1",
+          code == 1 and last.startswith("STOP: ") and "nothing was renamed" in last and "/" not in last and "part way" not in out, out)
+    check("... it is on record as refused, with the reason and the drive's own words, what was planned kept, nothing left to finish",
+          e.get("refused", {}).get("why") and "refused by the test" in e["refused"].get("detail", "") and e["moves"] == []
+          and len(e.get("refused_moves", [])) == 4 and e.get("finished") and half(w, b) == [None, False], {k: v for k, v in e.items() if k != "refused_moves"})
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim", **locked)
+    check("another shoot of that backup can be renamed", code == 0 and "Finishing" not in out and shoot_folder(w, b, "s2").name == "Kim_06-04-26", out)
+    code, out = join(w, b, "--shoots", "s2", "s3", "--name", "Both", **locked)
+    check("and two others joined", code == 0 and "  Joined." in out and index_ok(w, b), out)
+    first = next(p["file"] for p in jread(b["records"] / "index.json")["photos"] if p["file"].endswith("IMG_4475.JPG"))
+    code, out = snippet(w, "import rename_shoot as r\nprint(r.now_named(sys.argv[1], 'Beach_06-04-26/IMG_4471.JPG'), r.now_named(sys.argv[1], 'Palms_06-04-26/IMG_4475.JPG'))", b["records"])
+    check("following a photo through the logs skips the refused rename", out.strip().splitlines()[-1] == f"Beach_06-04-26/IMG_4471.JPG {first}", out)
+    told = naming(w, b, {"names": {"s1": "Garcia"}})
+    check("(the Name your shoots page goes through when nothing is locked)", (told.get("job") or {}).get("state") == "done"
+          and shoot_folder(w, b, "s1").name == "Garcia_06-04-26", told)
+
+    w, b = world(work, "t36-page")
+    w["env"].update(hooked(w, TEST_REFUSE_RENAME="Beach_06-04-26"))
+    told = naming(w, b, {"names": {"s1": "Garcia"}})
+    job = told.get("job") or {}
+    check("the page says the plain reason, once: no Finish it, not stuck", job.get("state") == "problem" and "unlock it and try again" in job.get("line", "")
+          and told.get("half") is False and told.get("stuck") is False, told)
+
+    # --- the same on a PC, where "something has it open" is the refusal (played: this_computer.rename raises HeldOpen)
+    w, b = world(work, "t36-held")
+    held = ("import this_computer as tc, rename_shoot\ndef no(a, b, wait=6.0):\n    raise tc.HeldOpen(a, b, PermissionError(13, 'in use'))\n"
+            "tc.rename = no\nsys.argv = ['rename_shoot.py'] + sys.argv[1:]\nrename_shoot.main()")
+    code, out = snippet(w, held, b["records"], "--shoot", "s1", "--name", "Garcia")
+    check("held open before anything moved: the same plain words as ever, and nothing left waiting", code == 1 and "Close it and say go" in out
+          and last_rename(b).get("refused") and half(w, b) == [None, False], out)
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    check("... and the very same command afterwards does it", code == 0 and shoot_folder(w, b, "s1").name == "Garcia_06-04-26" and index_ok(w, b), out)
+
+    # --- a backup version 25 left stuck on one
+    w, b = world(work, "t36-v25")
+    unfinished_folder_rename(w, b, "s1", "Garcia")
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim", **hooked(w, TEST_REFUSE_RENAME="Beach_06-04-26"))
+    e = jread(b["records"] / "rename-log.json")["renames"][0]
+    check("one an older version left waiting: tried once more, dropped with the reason, and the rename asked for is done",
+          code == 0 and "would not take the new name" in out and e.get("refused") and shoot_folder(w, b, "s2").name == "Kim_06-04-26", out)
+
+    # --- a files rename whose first file is refused; and stays the same: cut off after a move is still finished first
+    w, b = world(work, "t36-files")
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Garcia", **hooked(w, TEST_REFUSE_RENAME="IMG_4471.JPG"))
+    check("a files rename refused at its first file moved nothing: refused, not cut off", code == 1 and last_rename(b).get("refused") and half(w, b)[0] is None, out)
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Garcia", **hooked(w, TEST_REFUSE_RENAME="IMG_4473.JPG"))
+    check("ordinary: one refused after a file HAS moved is unfinished, as before", code == 1 and not last_rename(b).get("refused") and half(w, b)[0] == "half", out)
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Kim")
+    check("ordinary: and the next run finishes it first", code == 0 and "4 of 4 verified" in out
+          and sorted(os.listdir(shoot_folder(w, b, "s1"))) == [f"Garcia_000{n}.JPG" for n in (1, 2, 3, 4)], out)
+
+
+def t13(work):
+    print("\nT13: other programs' edit files follow their photo through a File names Rename and a join")
+    w, b = world(work, "t13", groups=(4, 3))
+    f = shoot_folder(w, b, "s1")
+    edits = {"IMG_4471.JPG.dop": "DxO", "IMG_4472.JPG.xmp": "darktable", "IMG_4473.jpg.pp3": "RawTherapee", "IMG_4474.xmp": "Lightroom"}
+    for n, text in edits.items():
+        (f / n).write_text(text, encoding="utf-8")
+    (f / "IMG_4471.JPG.old.dop").write_text("two endings: not carried", encoding="utf-8")
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Garcia")
+    have = {p.name: p.read_text(encoding="utf-8") for p in f.iterdir() if p.suffix != ".JPG"}
+    check("each edit file takes its photo's new whole name, byte for byte; a file with two endings more is left",
+          code == 0 and have == {"Garcia_0001.JPG.dop": "DxO", "Garcia_0002.JPG.xmp": "darktable", "Garcia_0003.JPG.pp3": "RawTherapee",
+                                 "Garcia_0004.xmp": "Lightroom", "IMG_4471.JPG.old.dop": "two endings: not carried"} and "RENAMED 4" in out, (have, out))
+    e = last_rename(b)
+    check("they are in the log with their own hash, each checked afterwards", e["verified"] == len(e["moves"]) == 8 and e["problems"] == []
+          and all(m["sha256"] and m.get("theirs") for m in e["moves"] if not m["original"]), e.get("problems"))
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Garcia")
+    check("run twice it does nothing", code == 0 and "Nothing to do" in out, out)
+    n = len(last_rename(b)["moves"])
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Smith")
+    f = shoot_folder(w, b, "s1")
+    check("a rename of the folder alone plans what it always did (they are simply in the folder that moves)",
+          code == 0 and len(last_rename(b)["moves"]) == 5 and (f / "Garcia_0001.JPG.dop").is_file(), out)
+
+    # --- an edit file left by a photo they deleted is never paired with another photo
+    w, b = world(work, "t13-stranger")
+    f = shoot_folder(w, b, "s1")
+    (f / "Garcia_0002.JPG.dop").write_text("the edit of a photo that is gone", encoding="utf-8")
+    before = on_drive(w["drive"])
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Garcia")
+    check("a photo never lands beside a stranger's edit file: found before the first move, nothing renamed",
+          code == 1 and "Garcia_0002.JPG.dop" in out and "nothing was renamed" in out and on_drive(w["drive"]) == before, out)
+
+    # --- a rename cut off, and the edit saved again before it is finished
+    w, b = world(work, "t13-cut")
+    f = shoot_folder(w, b, "s1")
+    (f / "IMG_4472.JPG.dop").write_text("first edit", encoding="utf-8")
+    rename(w, b, "--shoot", "s1", "--files", "Garcia", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
+    (f / "IMG_4472.JPG.dop").write_text("a later edit", encoding="utf-8")
+    code, out = join(w, b, "--finish")
+    check("cut off and edited meanwhile: finished, the later edit beside its photo, never a problem",
+          code == 0 and (f / "Garcia_0002.JPG.dop").read_text(encoding="utf-8") == "a later edit" and last_rename(b)["problems"] == [], out)
+
+    # --- a join, by the report's button (the joined shoot takes the first shoot's own name)
+    w, b = world(work, "t13-join")
+    (shoot_folder(w, b, "s1") / "IMG_4471.JPG.dop").write_text("one", encoding="utf-8")
+    (shoot_folder(w, b, "s2") / "IMG_4476.JPG.xmp").write_text("two", encoding="utf-8")
+    code, out = join(w, b, "--all")
+    f = shoot_folder(w, b, "s1")
+    check("a join is not refused for them, and carries them along; the other folder comes down",
+          code == 0 and "  Joined." in out and (f / "IMG_4471.JPG.dop").read_text() == "one" and (f / "IMG_4476.JPG.xmp").read_text() == "two"
+          and not (w["drive"] / "Palms_06-04-26").exists() and len(os.listdir(f)) == 9, out)
+    w, b = world(work, "t13-ordinary")
+    code, out = join(w, b, "--all")
+    check("ordinary day: with none of them a join has one move a photo and nothing else", code == 0 and len(last_join(b)["moves"]) == 7
+          and not any(m.get("kind") for m in last_join(b)["moves"]), out)
+
+
+JOB_DIES = """
+import name_shoots
+from pathlib import Path
+st = Path(sys.argv[1])
+print(json.dumps(name_shoots.start(st, {'s1': 'Garcia'})))
+for i in range(400):
+    pid = (name_shoots.job_read(st) or {}).get('pid')
+    if pid and (st / 'rename-log.json').exists():
+        break
+    time.sleep(0.05)
+print(pid)
+"""
+PEEK = """
+import name_shoots
+from pathlib import Path
+st = Path(sys.argv[1])
+j = name_shoots.job_for_page(st) or {}
+print(json.dumps({'state': j.get('state'), 'running': name_shoots.job_running(name_shoots.tag_of(st)),
+                  'again': name_shoots.start(st, {'s2': 'Lopez'}) if len(sys.argv) > 2 else None}))
+"""
+
+
+def peek(w, b, *more):
+    return json.loads(snippet(w, PEEK, b["records"], *more)[1].strip().splitlines()[-1])
+
+
+def n13(work):
+    print("\nN13: a rename that outlived the naming job still counts as running, and nothing renames beside it")
+    import signal
+    w, b = world(work, "n13")
+    code, out = snippet(w, JOB_DIES, b["records"], **hooked(w, TEST_SLOW_RENAME="6"))
+    pid = int(out.strip().splitlines()[-1])
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))      # the job this test just started, by its own number
+    time.sleep(0.5)
+    got = peek(w, b, "again")
+    check("the job has died and its rename is still at work: the page is told 'working', and a second job is refused",
+          got["state"] == "working" and got["running"] is True and got["again"].get("ok") is False, got)
+    code, out = join(w, b, "--shoots", "s1", "s2")
+    check("a join asked for beside it is told to wait, nothing changed", code == 2 and "already at work" in out, out)
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Lopez")
+    log = jread(b["records"] / "rename-log.json")["renames"]
+    check("a rename asked for beside it waits its turn: both are done, both whole in the log",
+          code == 0 and "Finishing" not in out and [(e["to_name"], bool(e.get("finished")), e["problems"]) for e in log] == [("Garcia", True, []), ("Lopez", True, [])]
+          and index_ok(w, b), (out, log))
+    got = peek(w, b)
+    check("once it has ended the page stops saying 'working'", got["state"] != "working" and got["running"] is False, got)
+    told = naming(w, b, {"names": {"s1": "Garcia", "s2": "Kim"}})
+    check("ordinary day: the naming job runs its renames one after another and ends done", (told.get("job") or {}).get("state") == "done"
+          and shoot_folder(w, b, "s2").name == "Kim_06-04-26", told)
+    code, out = snippet(w, "import join_shoots as j\nwith j.held(wait=0.2) as a:\n    print(a, j.work_outlived())\n"
+                           "import os\nos.environ[j.LOCK_HELD] = '1'\nwith j.held(wait=0.2) as a:\n    with j.held(wait=0.2) as c:\n        print(a, c, j.work_outlived())\nprint(j.work_outlived())")
+    check("ordinary day: the lock is had and let go as before, by a job's script and by what that runs in turn",
+          out.split() == ["True", "False", "True", "True", "True", "False"], out)
+
+
+def queue_rows(w):
+    q = jread(Path(w["env"]["STUDIO_HOME"]) / "queue.json", {}) or {}
+    return sorted((x["name"], Path(x["folder"]).is_dir()) for x in q.get("shoots", []))
+
+
+def n16(work):
+    print("\nN16: a rename or join done while the Assistant's home can't be saved reaches the editing queue later")
+    w, b = world(work, "n16", groups=(3, 3, 2, 2), shoots=("Beach", "Palms", "Garden", "Pier"))
+    home = Path(w["env"]["STUDIO_HOME"])
+    t.run("edit_queue.py", "register", "--night", b["records"], env=w["env"])
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Sunday")
+    check("ordinary day: the queue follows a rename at once, and the log says nothing about it",
+          ("Sunday", True) in queue_rows(w) and "queue_told" not in last_rename(b), queue_rows(w))
+    if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        print("  SKIP  a home that can't be saved is played by taking write permission away, which this computer does not honour")
+    else:
+        before = (home / "queue.json").read_bytes()
+        os.chmod(home, 0o555)
+        try:
+            code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+            code2, out2 = join(w, b, "--shoots", "s2", "s3", "--name", "Evening")
+        finally:
+            os.chmod(home, 0o755)
+        check("with the home not to be saved, the rename and the join are done and each notes that the queue was not told",
+              code == 0 and code2 == 0 and (home / "queue.json").read_bytes() == before
+              and last_rename(b).get("queue_told") is False and last_join(b).get("queue_told") is False, (out, out2))
+        code, out = rename(w, b, "--shoot", "s4", "--name", "Kim")
+        check("the next rename of that backup tells it both: every row has today's name and a folder that is there",
+              code == 0 and queue_rows(w) == [("Evening", True), ("Garcia", True), ("Kim", True)]
+              and jread(b["records"] / "rename-log.json")["renames"][1].get("queue_told") is True and last_join(b).get("queue_told") is True, queue_rows(w))
+        os.chmod(home, 0o555)
+        try:
+            rename(w, b, "--shoot", "s1", "--name", "One")
+            rename(w, b, "--shoot", "s1", "--name", "Two")
+        finally:
+            os.chmod(home, 0o755)
+        code, out = snippet(w, "import rename_shoot\nfrom where import locate\nr, st = locate(sys.argv[1])\n"
+                               "print(rename_shoot.queue_told_later(r, st), rename_shoot.queue_told_later(r, st))", b["records"])
+        check("rename_shoot.queue_told_later (for the queue's own register) gives the name of today, once",
+              out.split()[-2:] == ["True", "False"] and ("Two", True) in queue_rows(w), (out, queue_rows(w)))
+    # --- a rename cut off by the power, finished later: the queue follows
+    rename(w, b, "--shoot", "s1", "--name", "Late", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
+    code, out = join(w, b, "--finish")
+    check("a rename that was cut off and finished later reaches the queue too", code == 0 and ("Late", True) in queue_rows(w), queue_rows(w))
+    # --- the computer's own disk is full: nothing moves
+    before, log = on_drive(w["drive"]), (b["records"] / "rename-log.json").read_bytes()
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Full", STUDIO_OWN_DISK_FREE_FOR_TESTS="1000")
+    code2, out2 = join(w, b, "--all", STUDIO_OWN_DISK_FREE_FOR_TESTS="1000")
+    check("the computer's own disk full: a rename and a join both stop with that line before the first move",
+          code == 2 and code2 == 2 and "own disk is full" in out and "own disk is full" in out2 and on_drive(w["drive"]) == before
+          and (b["records"] / "rename-log.json").read_bytes() == log, (out, out2))
+
+
+PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16]
 
 
 def main():
@@ -808,7 +1154,10 @@ def main():
     try:
         for part in PARTS:
             if not only or part.__name__ in only:
-                part(work)
+                try:
+                    part(work)
+                except Exception as e:  # noqa: BLE001  (one part's trouble is a FAIL, and the others still run)
+                    check(f"{part.__name__} ran to its end", False, f"{e.__class__.__name__}: {e}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(os.environ["STUDIO_HOME"], ignore_errors=True)

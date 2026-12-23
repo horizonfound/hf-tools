@@ -753,7 +753,17 @@ def job_running(tag):
     """Is this backup's job at work right now? Told by the lock the job holds for as long as it lives (the
     computer lets go of it the moment the job dies, however it dies), never by its process number: after a
     power cut and a restart that number belongs to some other program. True, False, or None when this computer
-    has no such locks."""
+    has no such locks.
+    N13 (v26 drive safety): also True when the job itself is gone, its record still says working, and a rename or join
+    such a job started is still at work: what outlived its starter still counts, so the page goes on saying
+    "working" and no second job is started beside it."""
+    alive = _job_alive(tag)
+    if alive is False and (_json(JOBS / f"{tag}.json", {}) or {}).get("state") == "working" and join_shoots.work_outlived():
+        return True
+    return alive
+
+
+def _job_alive(tag):
     with _PROBE:
         try:
             f = open(job_lock_file(tag), "ab")
