@@ -95,6 +95,9 @@ OUR_WORDS = {
     # T49: the editing queue could not be told where this backup is now
     "queue_not_followed": ("(I couldn't bring your editing queue up to date with where this backup is now. "
                            "Say go and I'll set it right.)"),
+    # a post kit that points at these photos could not be told where they are now (its own record can't be read)
+    "kits_not_followed": ("(A post kit that uses these photos couldn't be told where they are now. If its page can't "
+                          "find them, press Find my photos there, or tell the Assistant.)"),
     # T19: one of the backup's own records is there and can't be read (damaged), or is in use this instant (a PC)
     "cant_read_record": ("One of this backup's own records can't be read right now, so I haven't moved anything more. "
                          "Nothing is lost: every photo is in its shoot folder. Tell the Assistant."),
@@ -332,6 +335,32 @@ def queue_follows(log, log_path, records):
         pass
 
 
+def kits_follow(log, log_path):
+    """ours (kit points): a post kit made while the shoots were still in the day folder points at them in there, and
+    is told where they went. One whose own record can't be read right now is named by kit_points.follow and left as it
+    is: before, that answer was dropped without a word and the kit's photos read as gone. Now it is one plain line and
+    a note in the settle log ("kits_follow": retry), which the next run on this backup tries again. A point moves
+    only when the file at the new place is the one it recorded, so asking twice changes nothing."""
+    session, parent = Path(log["session_was"]), Path(log["parent"])
+    waiting = (log.get("kits_follow") or {}).get("state") == "retry"
+    try:
+        import kit_points
+        unread = list(kit_points.follow([(str(session / f), str(parent / f)) for f in log["folders"]]).get("unread") or [])
+    except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
+        return
+    if not unread and not waiting:
+        return          # the ordinary day: nothing is written
+    if unread:
+        log["kits_follow"] = {"state": "retry", "when": now(), "kits": unread}
+        say(OUR_WORDS["kits_not_followed"])
+    else:
+        log.pop("kits_follow", None)
+    try:
+        save_log(log_path, log)
+    except OSError:
+        pass
+
+
 def note_words(gone, saved):
     """The plain lines for what the last check found changed since the backup (T24), one per kind."""
     out = []
@@ -489,6 +518,30 @@ def backup_hashes(records, strict=False):
     return out
 
 
+def moves_log(studio, name):
+    """This backup's list of renames (rename-log.json) or of joins (join-log.json); {} when there never was one.
+    T19, T37: both are written before files move, and both keep a version before. One that is there and can't be
+    read, or that is gone with a version before beside it, is read the way its own script reads it
+    (rename_shoot.the_log, join_shoots.the_log): the version before, only when the drive looks the way it says. A
+    look only: nothing is put back from here. Else record_file.Unreadable (Busy when it is only in use), never
+    "no rename was ever started"."""
+    path = Path(studio) / name
+    state, obj = record_file.look(path)
+    if state == "ok":
+        return obj
+    if state == "busy":
+        raise record_file.Busy(path)
+    if state == "missing" and record_file.look(record_file.prev_path(path), wait=0.3)[0] == "missing":
+        return {}
+    try:
+        import join_shoots
+        import rename_shoot
+        its = rename_shoot if name == rename_shoot.LOG else join_shoots
+        return its.the_log(studio, locate(studio)[0], look_only=True) or {}
+    except (Exception, SystemExit):  # noqa: BLE001  (join_shoots.Stop is not an OSError)
+        raise record_file.Unreadable(path)
+
+
 def gates(studio):
     """The night must be finished and clean before anything moves."""
     # T19: each of these logs is written before files move. One that is there and can't be read is never taken
@@ -500,28 +553,27 @@ def gates(studio):
         return "the sort reported problems"
     if log.get("verified", 0) < len(log.get("moves", [])):
         return "not every sorted photo has been checked"
-    renames = (record_file.read(studio / "rename-log.json", prev=False, missing={})[0] or {}).get("renames", [])
-    if renames:
-        still = standing(studio)
-        for e in renames:
-            if not e.get("finished"):
-                return "a rename is unfinished or had problems"     # half done
-            if e.get("problems") and not (still == [] and "later run" in str(e["finished"])):
-                return "a rename is unfinished or had problems"
-        if still:
-            return "a rename is unfinished or had problems"         # (D12) what still stands from one finished later
+    renames = moves_log(studio, "rename-log.json").get("renames") or []
+    for e in renames:
+        # half done, or finished with a problem that still stands. (D12: rename_shoot takes a problem off the entry,
+        # and keeps it under "stood", once a later run has proved the file or found it was their own edit or their own
+        # delete; so one still on the entry is never only a note, whatever standing() says: standing() leaves out a
+        # rename that finished with moves still to make.)
+        if not e.get("finished") or e.get("problems"):
+            return "a rename is unfinished or had problems"
+    if renames and standing(studio):
+        return "a rename is unfinished or had problems"
     # two shoots being joined into one (join_shoots.py)
-    for e in (record_file.read(studio / "join-log.json", prev=False, missing={})[0] or {}).get("joins", []):
+    for e in moves_log(studio, "join-log.json").get("joins") or []:
         if not e.get("finished") or e.get("problems"):
             return "a join of two shoots is unfinished or had problems"
     return None
 
 
 def standing(studio):
-    """D12: what still stands from a rename that was finished on a later run (rename_shoot.standing, when this
-    copy of the Assistant has it): a list, empty when nothing stands. None when there is no such answer to be
-    had: then every rename with a problem on record closes the gate, as before. An answer of any other shape is
-    taken as "something stands", never as "nothing"."""
+    """D12: what still stands from a rename that has finished (rename_shoot.standing): a list, empty when nothing
+    does. None when there is no such answer to be had: the log's own entries then decide, as before. An answer of
+    any other shape is taken as "something stands", never as "nothing"."""
     try:
         import rename_shoot
         ask = getattr(rename_shoot, "standing", None)
@@ -586,6 +638,26 @@ def plan(session, studio):
             "started": datetime.now().isoformat(timespec="seconds"), "problems": []}
 
 
+def rmdir_any_spelling(path):
+    """Take down an empty folder (this_computer.rmdir), whichever way its accents are spelled. T15, N21: a Mac's exFAT
+    drive lists a just-made "Séance" with the accent in pieces and then says there is no such folder when asked to
+    remove it under that very name; under the other spelling it goes. Only after such a "not there", and never on
+    a PC (a name there is what it is written as). A folder with anything in it is refused, as ever."""
+    try:
+        return this_computer.rmdir(path)
+    except FileNotFoundError:
+        if this_computer.WINDOWS:
+            raise
+        for form in ("NFC", "NFD"):
+            other = unicodedata.normalize(form, str(path))
+            if other != str(path):
+                try:
+                    return this_computer.rmdir(other)
+                except FileNotFoundError:
+                    pass
+        raise
+
+
 def take_down_day_folder(session, records):
     """Set the computer's own notes aside with the records, then remove the emptied day folder. rmdir refuses a
     folder with anything else in it (OSError, and it stays); on a PC a folder window holding it is HeldOpen."""
@@ -595,7 +667,7 @@ def take_down_day_folder(session, records):
             if not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 this_computer.rename(x, dst)
-    this_computer.rmdir(session)
+    rmdir_any_spelling(session)
 
 
 DAY_FOLDER_LEFT = ("Everything is in its place and checked. One empty folder, {name}, is still there because a folder "
@@ -771,7 +843,7 @@ def later_moves(studio, since):
     (finished, {old place: new place}, the folder a join gathered in or None). Raises record_file.Unreadable."""
     out = []
     for name, key in (("rename-log.json", "renames"), ("join-log.json", "joins")):
-        for e in (record_file.read(studio / name, prev=False, missing={})[0] or {}).get(key) or []:
+        for e in moves_log(studio, name).get(key) or []:
             when = str(e.get("started") or e.get("planned") or "")
             if when >= str(since or ""):
                 moves = {m["from"]: m["to"] for m in e.get("moves") or [] if m.get("from") and m.get("to") and not m.get("phantom")}
@@ -856,7 +928,12 @@ def cards_follow(session_was, records):
         if callable(getattr(cards, "repoint", None)):
             cards.repoint(str(session_was), str(records))
             how = getattr(cards, "state", None)
-            return not (callable(how) and how() == "unreadable")
+            if callable(how) and how() == "unreadable":
+                return False
+            # repoint never raises and answers 0 both for "no row to move" and "it could not be saved" (a full disk):
+            # a row that still names the day folder says which
+            return not any(this_computer.same_place(s.get("folder") or "", session_was)
+                           for entry in (cards.load().get("cards") or {}).values() for s in entry.get("sessions") or [])
         if record_file.cant_read(record_file.look(cards.LEDGER)[0]):
             return False
         ledger = cards.load()
@@ -904,6 +981,8 @@ def already(root, studio, quiet=False):
         done = record_file.look(studio / "settle-log.json")[1] or {}
         if (done.get("queue_follow") or {}).get("state") == "retry":
             queue_follows(done, studio / "settle-log.json", studio)
+        if (done.get("kits_follow") or {}).get("state") == "retry":
+            kits_follow(done, studio / "settle-log.json")
     except (OSError, ValueError, AttributeError):
         pass
     return True
@@ -951,11 +1030,7 @@ def main():
             say(got["words"])
     except Exception:  # noqa: BLE001  (the settle is done; the copy catches up the next time it is looked at)
         pass
-    try:    # ours (kit points): a post kit made while the shoots were still in the day folder points at them in there
-        import kit_points
-        kit_points.follow([(str(Path(log["session_was"]) / f), str(parent / f)) for f in log["folders"]])
-    except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
-        pass
+    kits_follow(log, records / "settle-log.json")
     queue_follows(log, records / "settle-log.json", records)     # T49
     if log.get("day_folder_left"):
         say(DAY_FOLDER_LEFT.format(name=session.name))

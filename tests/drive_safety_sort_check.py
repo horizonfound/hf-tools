@@ -704,6 +704,71 @@ def t49(work):
           and (w.records / "settled.json").exists() and no_traceback(out), out)
 
 
+    # the real thing, both sides
+    w = World(work, "t49-joined").sorted_backup(shoots=(("Beach", 3), ("Palms", 2)))
+    code, out = w.run("edit_queue.py", "add", "--night", w.studio, "--shoot", "s1", "--due", "2w")
+    row = next(x for x in read(w.home / "queue.json")["shoots"] if x.get("shoot") == "s1")
+    check("(the test's own row: put in the queue while the backup was in its day folder)", code == 0
+          and row["studio"] == str(w.studio) and row["folder"] == str(w.session / "Beach"), f"{row}\n{out}")
+    code, out = w.settle()
+    after = next(x for x in read(w.home / "queue.json")["shoots"] if x.get("shoot") == "s1")
+    check("joined: after the settle the queue's row points at the records and the shoot's folder where they are now, its date kept",
+          code == 0 and after["studio"] == str(w.records) and after["folder"] == str(w.drive / "Beach") and after.get("due") == row.get("due")
+          and "editing queue" not in out and "queue_follow" not in read(w.records / "settle-log.json"), f"{after}\n{out}")
+
+    w = World(work, "t49-joined-retry").sorted_backup(shoots=(("Beach", 3),))
+    w.run("edit_queue.py", "add", "--night", w.studio, "--shoot", "s1", "--due", "2w")
+    good = (w.home / "queue.json").read_bytes()
+    prev = w.home / "queue.prev.json"
+    aside = prev.read_bytes() if prev.exists() else None
+    if aside is not None:
+        prev.unlink()
+    (w.home / "queue.json").write_bytes(good[:40])       # damaged, with no version before
+    code, out = w.settle()
+    log = read(w.records / "settle-log.json") if (w.records / "settle-log.json").exists() else {}
+    check("joined: a queue that can't be read is one plain line and a note to try again, and it is left as it is",
+          code == 0 and "I couldn't bring your editing queue up to date" in out and (log.get("queue_follow") or {}).get("state") == "retry"
+          and (w.home / "queue.json").read_bytes() == good[:40] and no_traceback(out), f"exit {code} {log.get('queue_follow')}\n{out}")
+    (w.home / "queue.json").write_bytes(good)
+    code, out = w.settle(w.records)
+    after = read(w.home / "queue.json")["shoots"][0]
+    check("joined: once it reads again, the next run of the settle sets the row right and clears the note",
+          code == 0 and after["studio"] == str(w.records) and "queue_follow" not in read(w.records / "settle-log.json"), f"{after}\n{out}")
+    kits_point(work)
+
+
+def kits_point(work):
+    """A post kit that points at the shoots while they are still in the day folder (kit_points.follow, for real)."""
+    w = World(work, "kits").sorted_backup(shoots=(("Beach", 3),))
+    home = w.drive / "The Assistant"
+    kit = home / "Your Content" / "Beach post"
+    (kit / ".kit").mkdir(parents=True)
+    write(w.home / "studio.json", {"session": str(w.drive), "naming": A_NAMING, "posts": {"home": str(home)}})
+    write(kit / ".kit" / "kit.json", {"name": "Beach post", "points": True})
+    code, out = w.py("import kit_points\nprint(kit_points.point(Path(sys.argv[2]), sys.argv[3:]))\n", kit, *sorted((w.session / "Beach").iterdir()))
+    rec = kit / ".kit" / "kit-points.json"
+
+    def places():
+        return sorted(p["place"] for p in read(rec)["points"].values())
+    if code != 0 or not rec.exists() or places() != sorted(str(p) for p in (w.session / "Beach").iterdir()):
+        return check("(the test's own kit points at the photos in the day folder)", False, out)
+    good = rec.read_bytes()
+    prevs = [p for p in (kit / ".kit").glob("kit-points.prev*")]
+    for p in prevs:
+        p.unlink()
+    rec.write_bytes(good[:30])
+    code, out = w.settle()
+    log = read(w.records / "settle-log.json") if (w.records / "settle-log.json").exists() else {}
+    check("joined: a kit whose record can't be read when its shoots go up is said, in one plain line, and noted to be told later",
+          code == 0 and "couldn't be told where they are now" in out and (log.get("kits_follow") or {}).get("state") == "retry"
+          and rec.read_bytes() == good[:30] and no_traceback(out), f"exit {code}\n{out}")
+    rec.write_bytes(good)
+    code, out = w.settle(w.records)
+    check("joined: the next run on that backup tells the kit, and clears the note", code == 0
+          and places() == sorted(str(p) for p in (w.drive / "Beach").iterdir())
+          and "kits_follow" not in read(w.records / "settle-log.json"), f"{places()}\n{out}")
+
+
 # ---------------------------------------------------------------- N6
 
 def n6(work):
@@ -1054,11 +1119,6 @@ def t20(work):
           and (w.drive / "Garcia Family").is_dir() and "settings" not in out + out2, out + out2)
 
 
-CARDS_STAND_IN = ("\n\ndef repoint(was, now):\n    import json as _j\n    with open(Path(__file__).with_name('repoint-asked.jsonl'), 'a', encoding='utf-8') as f:\n"
-                  "        f.write(_j.dumps([str(was), str(now)]) + '\\n')\n    return 1\n\n\ndef state():\n"
-                  "    return 'unreadable' if Path(__file__).with_name('say-unreadable').exists() else 'ok'\n")
-
-
 def t21(work):
     print("T21: a list of memory cards that can't be read is never saved over as an empty one", flush=True)
 
@@ -1088,29 +1148,112 @@ def t21(work):
           and rows["9:9999:def"]["sessions"][0]["folder"].endswith("an earlier card") and "list of memory cards" not in out
           and whole(w.home / "cards.json"), out)
 
-    tool = Path(work) / "t21-scripts"
-    shutil.copytree(SCRIPTS, tool, ignore=shutil.ignore_patterns("__pycache__"))
-    with open(tool / "cards.py", "a", encoding="utf-8") as f:
-        f.write(CARDS_STAND_IN)
-    w = World(work, "t21-repoint", scripts=tool).sorted_backup(shoots=(("Beach", 3),))
+    w = World(work, "t21-repoint").sorted_backup(shoots=(("Beach", 3),))
+    ledger(w, w.session)
+    code, out = w.run_with("import cards\nreal = cards.repoint\ndef r(was, now):\n    n = real(was, now)\n    print('REPOINTED', n, was, now)\n"
+                           "    return n\ncards.repoint = r\n"
+                           "def no(*a):\n    raise SystemExit('the settle saved the list by itself')\ncards.save = no\n", "settle.py", w.session)
+    check("joined: the settle asks the card list's own repoint(), once, from the day folder to the records, and saves nothing itself",
+          code == 0 and out.count("REPOINTED") == 1 and f"REPOINTED 1 {w.session} {w.records}" in out
+          and read(w.home / "cards.json")["cards"]["4:1336:abc"]["sessions"][0]["folder"] == str(w.records), out)
+
+    w = World(work, "t21-not-saved").sorted_backup(shoots=(("Beach", 3),))
     ledger(w, w.session)
     kept = (w.home / "cards.json").read_bytes()
-    code, out = w.settle()
-    asked = [json.loads(x) for x in (tool / "repoint-asked.jsonl").read_text(encoding="utf-8").splitlines()] if (tool / "repoint-asked.jsonl").exists() else []
-    check("when the list has its own repoint(was, now), the settle asks that, once, and saves nothing itself",
-          code == 0 and asked == [[str(w.session), str(w.records)]] and (w.home / "cards.json").read_bytes() == kept
-          and "list of memory cards" not in out, f"{asked}\n{out}")
-    (tool / "say-unreadable").write_text("x", encoding="utf-8")
-    w = World(work, "t21-repoint-unreadable", scripts=tool).sorted_backup(shoots=(("Beach", 3),))
-    code, out = w.settle()
-    check("... and a list its own state() calls unreadable is one plain line, never a failed settle",
-          code == 0 and (w.records / "settled.json").exists() and "I couldn't update my list of memory cards just now." in out, out)
+    code, out = w.run_with("import record_file\nfor f in ('write_whole', 'update'):\n    def wrap(real):\n        def no(p, *a, **k):\n"
+                           "            if Path(str(p)).name == 'cards.json':\n                raise OSError(28, 'No space left on device')\n"
+                           "            return real(p, *a, **k)\n        return no\n    setattr(record_file, f, wrap(getattr(record_file, f)))\n",
+                           "settle.py", w.session)
+    check("joined: a list that reads and can't be saved (a full disk) is said too, though repoint() itself never raises; the settle is done",
+          code == 0 and (w.records / "settled.json").exists() and "I couldn't update my list of memory cards just now." in out
+          and (w.home / "cards.json").read_bytes() == kept and no_traceback(out), out)
 
 
 GATE = ("import settle, rename_shoot\nd = Path(sys.argv[2])\nwhat = json.loads(sys.argv[3])\n"
         "if what != 'absent':\n    rename_shoot.standing = lambda studio: what\n"
         "elif hasattr(rename_shoot, 'standing'):\n    del rename_shoot.standing\n"
         "print('GATE:' + json.dumps(settle.gates(d)))\n")
+
+
+CUT_RENAME = ("import runpy, this_computer\nreal, n = this_computer.rename, [0]\ndef r(a, b, *x, **k):\n    n[0] += 1\n    if n[0] == 3:\n"
+              "        os._exit(9)\n    return real(a, b, *x, **k)\nthis_computer.rename = r\nscript = str(Path(sys.argv[1]) / 'rename_shoot.py')\n"
+              "sys.argv = [script] + sys.argv[2:]\nrunpy.run_path(script, run_name='__main__')\n")
+
+
+def d12_joined(work):
+    """The gate against renames the rename script itself made: nothing stood in for."""
+    def half_renamed(name):
+        w = World(work, name).sorted_backup(shoots=(("Beach", 4),))
+        got, said = w.py(CUT_RENAME, w.session, "--shoot", "s1", "--files", "Garcia")
+        return w, got == 9, said
+
+    w, ready, out = half_renamed("d12-half")
+    code, said = w.settle()
+    check("joined: a rename that is really half done keeps the backup together (exit 6), nothing moved",
+          ready and code == 6 and "a rename is unfinished" in said and w.session.is_dir(), out + said)
+
+    w, ready, out = half_renamed("d12-stands")
+    victim = sorted(p for p in w.session.rglob("*.JPG") if "_studio" not in p.parts)[-1]
+    good, was = victim.read_bytes(), os.stat(victim)
+    spoiled = bytes([good[0] ^ 1]) + good[1:]                   # other bytes, the same size and the same saved-at time
+    victim.unlink()                                              # (and another file number, so it is read in full)
+    (victim.parent / "x.tmp").write_bytes(spoiled)
+    (victim.parent / "x.tmp").rename(victim)
+    os.utime(victim, ns=(was.st_atime_ns, was.st_mtime_ns))
+    code, said = w.run("rename_shoot.py", w.session, "--shoot", "s1", "--files", "Garcia")
+    entry = read(w.studio / "rename-log.json")["renames"][0]
+    check("(the test's own rename: finished on a later run, with a photo that could not be verified)", ready and entry.get("finished")
+          and "later run" in entry["finished"] and any("could not verify" in q for q in entry["problems"]), f"{entry.get('problems')}\n{said}")
+    code, said = w.settle()
+    check("joined: while that problem stands the backup stays together (exit 6)", code == 6 and w.session.is_dir(), said)
+    now_at = next(p for p in w.session.rglob("*.JPG") if "_studio" not in p.parts and p.read_bytes() == spoiled)
+    now_at.write_bytes(good)                                     # a good copy is put back
+    w.run("rename_shoot.py", w.session, "--shoot", "s1", "--name", "Garcia Family")
+    code, said = w.settle()
+    check("joined: once the rename script has proved the photo, the problem is off its log and the backup goes up",
+          code == 0 and (w.records / "settled.json").exists() and w.all_bytes_there(), said)
+
+    # a rename that "finished on a later run" with a photo it never moved: standing() has no row for it (it is half done)
+    w = World(work, "d12-never-moved").sorted_backup(shoots=(("Beach", 3),))
+    write(w.studio / "rename-log.json", {"renames": [{"shoot": "s1", "from_name": "Beach", "to_name": "Garcia", "verified": 2,
+          "finished": "2026-06-05T21:00:00 (finished on a later run)", "problems": ["never moved: Beach/IMG_0003.JPG"],
+          "moves": [{"from": f"Beach/IMG_000{i}.JPG", "to": f"Garcia/IMG_000{i}.JPG", "sha256": "0" * 64, **({"moved": True} if i < 3 else {})}
+                    for i in (1, 2, 3)]}]})
+    code, out = w.py("import rename_shoot\nprint('STANDS', rename_shoot.standing(Path(sys.argv[2])))\n", w.studio)
+    code2, said = w.settle()
+    check("joined: a rename with a photo it never moved keeps the backup together, though standing() names nothing for it",
+          "STANDS []" in out and code2 == 6 and w.session.is_dir(), out + said)
+
+    # T19, T37: the lists of renames and joins, damaged, against the scripts that keep them
+    w = World(work, "d12-damaged").sorted_backup(shoots=(("Beach", 3), ("Palms", 2)))
+    w.run("rename_shoot.py", w.session, "--shoot", "s1", "--name", "Garcia")
+    log = w.studio / "rename-log.json"
+    whole_log = log.read_bytes()
+    check("(the rename script keeps a version before of its list)", (w.studio / "rename-log.prev.json").exists())
+    log.write_bytes(whole_log[:len(whole_log) // 2])
+    prev_fits = w.py("import rename_shoot\nprint('FITS', bool(rename_shoot.the_log(Path(sys.argv[2]), Path(sys.argv[3]), look_only=True)))\n",
+                     w.studio, w.session)[1]
+    before = w.tree()
+    code, said = w.settle()
+    check("joined: a damaged list of renames is read as the rename script reads it (the version before, one save behind: that "
+          "rename not yet finished), so the backup is left together, never a dead end", "FITS True" in prev_fits and code == 6
+          and "a rename is unfinished" in said and w.tree() == before and log.read_bytes() == whole_log[:len(whole_log) // 2], prev_fits + said)
+    got, out = w.run("rename_shoot.py", w.session, "--shoot", "s1", "--name", "Garcia")
+    code, said = w.settle()
+    check("joined: once the rename script has finished its list again, the backup goes up", code == 0
+          and (w.records / "settled.json").exists() and (w.drive / read(w.records / "shoots.json")["shoots"][0]["folder"]).is_dir()
+          and w.all_bytes_there(), out + said)
+    for name in ("rename-log", "join-log"):
+        w = World(work, f"d12-{name}-lost").sorted_backup(shoots=(("Beach", 3),))
+        (w.studio / f"{name}.json").write_bytes(b"{")
+        before = w.tree()
+        code, said = w.settle()
+        check(f"joined: a damaged {name}.json with nothing to fall back on stops the settle plainly, nothing moved", code == 1
+              and "can't be read right now" in said and no_traceback(said) and w.tree() == before, f"exit {code}\n{said}")
+        (w.studio / f"{name}.json").rename(w.studio / f"{name}.prev.json")
+        code, said = w.settle()
+        check(f"joined: {name}.json gone, with a version before beside it, is never 'nothing was ever moved'", code == 1
+              and w.tree() == before, f"exit {code}\n{said}")
 
 
 def d12(work):
@@ -1128,9 +1271,9 @@ def d12(work):
         return json.loads(out.split("GATE:", 1)[1]) if "GATE:" in out else f"exit {code}: {out}"
 
     note = {"shoot": "s1", "moves": [], "finished": later, "problems": ["could not verify Beach/IMG_0001.xmp"]}
-    check("a rename finished on a later run whose problem no longer stands (standing() is empty) opens the gate",
-          gate(note, []) is None, gate(note, []))
-    check("... while something still stands it stays closed", gate(note, ["could not verify Beach/IMG_0001.xmp"]) == closed
+    check("a problem that is still on the rename's entry closes the gate, whatever standing() says (one that was settled is taken off it)",
+          gate(note, []) == closed, gate(note, []))
+    check("... and so does something that still stands with no problem on the entry", gate(note, ["could not verify Beach/IMG_0001.xmp"]) == closed
           and gate(dict(note, problems=[]), ["could not verify Beach/IMG_0001.xmp"]) == closed)
     check("a rename that is half done closes the gate whatever stands", gate({"shoot": "s1", "moves": [], "problems": []}, []) == closed)
     check("an ordinary rename that ended with a problem closes it too: standing() only answers for renames finished later",
@@ -1140,6 +1283,7 @@ def d12(work):
           gate(note) == closed and gate({"shoot": "s1", "moves": [], "problems": []}) == closed)
     check("stays the same: a finished, clean rename leaves it open, asked or not",
           gate(dict(note, problems=[]), []) is None and gate(dict(note, problems=[], finished=plain_end)) is None)
+    d12_joined(work)
 
 
 LOCK = getattr(stat, "UF_IMMUTABLE", 0x2)       # Finder's "Locked": what a card's Protect mark was copied as
@@ -1255,6 +1399,47 @@ def t15(work):
     check("the settle knows each photo by the backup's own fingerprint (none has to be worked out afresh)",
           code == 0 and sorted(Path(k).suffix for k in done.get("extra_hash") or {"x": 0}) == [".xmp"] * 3 and done.get("checked") == 9,
           f"exit {code} {sorted(done.get('extra_hash') or {})}\n{out}")
+
+    original = {p["file"]: p["original"] for p in read(w.records / "index.json")["photos"]}
+    check("the index keeps each photo's place on the card as the list of files spells it, so whoever looks it up there finds it",
+          len(original) == 6 and set(original.values()) <= set(m["files"]), original)
+    code, out = w.py("import second_copy\nprint('GONE', second_copy.not_in_place(Path(sys.argv[2]), Path(sys.argv[3])))\n", w.drive, w.records)
+    check("joined: every photo is found where it is (before: all of them 'no longer where the backup put them')",
+          "GONE (0, 10)" in out, out)
+    code, out = w.run("rename_shoot.py", w.records, "--shoot", "s1", "--name", "Côte")
+    check("joined: the shoot can be renamed", code == 0 and any(p.name.startswith("Côte") or unicodedata.normalize("NFC", p.name).startswith("Côte")
+          for p in w.drive.iterdir()) and no_traceback(out), out)
+    second = w.base / "drives" / "LaCie"
+    second.mkdir()
+    write(w.listing, read(w.listing) + [dict(read(w.listing)[0], path=str(second), name="LaCie", shown="LaCie")])
+    code, out = w.run("second_copy.py", w.records, "--to", second)
+    check("joined: and a second copy of it can be made, every file checked", code == 0 and "10 files, every one checked" in out, out)
+
+    # a cut-off sort of such a backup is finished
+    w = World(work, "t15-cut").make_backup(shoots=(("Beach", 4),), sidecar=True, folder=f"DCIM/{drive_way}")
+    m = read(w.studio / "manifest.json")
+    m["files"] = {k.replace(drive_way, card_way): v for k, v in m["files"].items()}
+    write(w.studio / "manifest.json", m)
+    code, out = w.sort(env={"STUDIO_SORT_STOP_FOR_TESTS": f"after-index|{w.base / 'stopped-once'}"})
+    code2, out2 = w.sort()
+    log = read(w.studio / "sort-log.json")
+    check("a sort of such a backup that was cut off after its index was written is finished, every file checked",
+          code == 9 and code2 == 0 and log.get("verified") == len(log["moves"]) == 8 and not log["problems"] and w.settle()[0] == 0, out2)
+
+    # exFAT on a Mac lists a just-made name with its accents in pieces and won't remove the emptied folder under that name (N21)
+    if not WINDOWS:
+        w = World(work, "t15-exfat").make_backup(shoots=(("Beach", 3),), folder=f"DCIM/{card_way}")
+        odd = ("import os, unicodedata\nreal, lst = os.rmdir, os.listdir\ndef r(p, *a, **k):\n"
+               "    if unicodedata.normalize('NFC', str(p)) != str(p):\n        raise FileNotFoundError(2, 'No such file or directory', str(p))\n"
+               "    return real(p, *a, **k)\nos.rmdir = r\n")
+        inner = w.session / "DCIM" / card_way
+        inner.rename(w.session / "DCIM" / "x")
+        (w.session / "DCIM" / "x").rename(w.session / "DCIM" / drive_way)       # the drive's listing has it in pieces
+        code, out = w.run_with(odd, "sort.py", w.session)
+        check("an emptied folder the drive won't remove under the name it lists comes down under its other spelling (exFAT)",
+              code == 0 and sorted(p.name for p in w.session.iterdir()) == ["Beach", "_studio"], f"{sorted(p.name for p in w.session.iterdir())}\n{out}")
+        code, out = w.settle()
+        check("... so the backup is put away (before: 'there is something else in' it, for good)", code == 0 and not w.session.exists(), out)
 
     w = World(work, "t15-undated").make_backup(shoots=(("Beach", 3),), folder=f"DCIM/{drive_way}")
     index, groups = read(w.studio / "index.json"), read(w.studio / "groups.json")
