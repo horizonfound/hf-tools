@@ -253,8 +253,12 @@ def cut_off(work):
     code, out = rename(w, b, "s1", "Two")
     check("cut off, then the same shoot renamed again: followed through both", code == 0 and same(was, now(w, k)), out)
     rename(w, b, "s1", "Half", STUDIO_RENAME_CUT_FOR_TESTS="after-first-move|" + str(w["base"] / "m5"))
-    t.run("rename_shoot.py", b["records"], "--shoot", "s2", "--name", "Never", "--dry-run", env=w["env"])
-    check("a cut-off rename finished as a dry run comes by (it finishes one first, as it always has): the kit is told then too", same(was, now(w, k)))
+    held = f.listing(w["drive"])                                                                                                     # N11  # v26 drive safety
+    code, out = t.run("rename_shoot.py", b["records"], "--shoot", "s2", "--name", "Never", "--dry-run", env=w["env"])                # N11  # v26 drive safety
+    check("a dry run comes by a cut-off rename: it says one is waiting and touches nothing, so the kit does not know yet",            # N11  # v26 drive safety
+          code == 0 and "A rename that was cut off is waiting" in out and now(w, k)["state"] == "gone" and f.listing(w["drive"]) == held, out)   # N11  # v26 drive safety
+    code, out = rename(w, b, "s2", "Palms still")                                                                                    # N11  # v26 drive safety
+    check("... and the next real rename finishes it and tells the kit", code == 0 and same(was, now(w, k)), out)                      # N11  # v26 drive safety
     rename(w, b, "s1", "Three", STUDIO_RENAME_CUT_FOR_TESTS="after-first-move|" + str(w["base"] / "m4"))
     log = jread(b["records"] / "rename-log.json")
     log["renames"][-1].pop("kits")

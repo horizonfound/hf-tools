@@ -747,8 +747,15 @@ def clip_stills(studio, g, most=3):
     g["previews"], g["clip_previews"] = made, list(made)
 
 
+def peek_picture(studio, shoot_id, file):
+    """Where the first-look picture of one pick is (N8, v26 drive safety: rename_shoot.peek_picture, which asks
+    sneak_peeks.preview_path when it is there)."""
+    from rename_shoot import peek_picture as find
+    return find(studio, shoot_id, file)
+
+
 def peeks_by_shoot(studio):
-    """{shoot id: [preview file names]} of the sneak peeks that have a preview, in the order they were picked."""
+    """{shoot id: [previews, by their place inside sneak-peeks/]} of the sneak peeks that have a preview, in the order they were picked."""
     out = {}
     pj = studio / "sneak-peeks.json"
     if not pj.exists() and (studio / "picks.json").exists():
@@ -760,9 +767,9 @@ def peeks_by_shoot(studio):
     except ValueError:
         return out
     for pk in picks:
-        name = Path(pk["file"]).stem + ".jpg"
-        if (studio / "sneak-peeks" / name).exists():
-            out.setdefault(pk.get("shoot", ""), []).append(name)
+        pic = peek_picture(studio, pk.get("shoot"), pk["file"])
+        if pic.exists():
+            out.setdefault(pk.get("shoot", ""), []).append(pic.relative_to(studio / "sneak-peeks").as_posix())
     return out
 
 
@@ -887,7 +894,7 @@ def peek_marks(studio):
     shown = {}
     for pk in picks:
         f, sid = Path(str(pk.get("file", ""))), pk.get("shoot", "")
-        if not (studio / "sneak-peeks" / (f.stem + ".jpg")).exists():
+        if not peek_picture(studio, sid, f).exists():
             continue
         shown[sid] = shown.get(sid, 0) + 1
         if shown[sid] <= 6 and f.suffix.lower() not in NO_SIDECAR:   # the report shows the first six
