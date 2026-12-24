@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 from finder import open_folder as show_in_finder, open_file as open_in_player
 import clips  # noqa: E402  (which files are video)
 import studio_file  # noqa: E402  (which drive is a memory card)
+import record_file  # noqa: E402  (records saved whole)
 import fresh  # noqa: E402  (read at startup: which code this process loaded; see fresh.py)
 import look  # noqa: E402  (the pages' own font: GET /look-font)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -49,7 +50,10 @@ def quiet():
 # a refusal that already tells them what to do next is said as it is; any other stop gets "Tell the Assistant..."
 SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of your queue first", "Try this again when it's done",
                    "Try again when it's done", "Type a name", "So the file names stay as they are",
-                   "unlock it and try again", "Tell the Assistant, and it will look", "Free some space")
+                   "unlock it and try again", "Tell the Assistant, and it will look", "Free some space",
+                   # T19, T20 (v26 drive safety)
+                   "Tell the Assistant, and it will take a look", "Check it, then try again", "Try again in a moment",
+                   "changed anything. Tell the Assistant")
 JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
 
 
@@ -66,6 +70,8 @@ class Renames:
         self.queue = []
         self.lock = threading.Lock()
         self.worker = None
+        self.hold = None
+        self.ended = False
 
     @staticmethod
     def key(kind, shoot_id):
@@ -79,7 +85,10 @@ class Renames:
             waiting = "Waiting its turn." if self.queue or self._busy() else {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]
             self.state[key] = {"state": "queued", "name": name, "line": waiting}
             self.queue = [q for q in self.queue if q[0] != key] + [(key, kind, shoot_id, name)]
-            if not self.worker or not self.worker.is_alive():
+            if self.hold is None:       # N17 (v26 drive safety): an update never starts this server over while a rename waits its turn
+                self.hold = fresh.hold("renames")
+            if not self.worker or self.ended or not self.worker.is_alive():
+                self.ended = False
                 self.worker = threading.Thread(target=self._run, daemon=True)
                 self.worker.start()
 
@@ -102,8 +111,13 @@ class Renames:
         V, O = first_look.V35, first_look.OUR_V35
         while True:
             with self.lock:
+                if self.hold is not None:       # N17: (a hold is only believed for ten minutes, so each rename in line renews it)
+                    self.hold.release()
+                    self.hold = None
                 if not self.queue:
+                    self.ended = True           # said under the lock: an ask that comes now starts a new worker
                     return
+                self.hold = fresh.hold("renames")
                 key, kind, shoot_id, name = self.queue.pop(0)
                 self.state[key] = {"state": "running", "name": name,
                                    "line": {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]}
@@ -667,7 +681,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if st.get("state") == "done" and st.get("name"):
                     # her words for a copy that is made (v35, item 9): in the box, and on the line that stays
                     import report_page
-                    st["made"] = report_page.V35["two_done"].format(drive=st["name"])
+                    st["made"] = report_page.V35["two_done"].format(drive=st["name"])      # (only on second_copy.status's own "done": D2, D22)
                     try:
                         manifest = json.loads((Path(self.studio) / "manifest.json").read_text(encoding="utf-8"))
                         st["both"] = report_page.two_copies_words(manifest, second_copy.has_second(manifest) or manifest.get("second") or "")
@@ -675,7 +689,11 @@ class Handler(SimpleHTTPRequestHandler):
                         pass
                 return self.answer(st)
             rows = second_copy.offered_drives(self.studio)
-            return self.answer({"drives": [{"i": i, "name": r["name"], "free": r["free"]} for i, r in enumerate(rows)]})
+            import report_page
+            # D5 (v26 drive safety): a drive in a card reader is shown with one plain line; the press on it is their yes
+            return self.answer({"drives": [dict({"i": i, "name": r["name"], "free": r["free"]},
+                                                **({"confirm": True, "line": report_page.reader_line(r)} if r.get("confirm") else {}))
+                                           for i, r in enumerate(rows)]})
         except Exception as ex:  # noqa: BLE001  (a press must always get an answer; the reason goes to the log)
             sys.stderr.write(f"{parts.path}: {ex.__class__.__name__}: {ex}\n")
             if parts.path == "/second-status":
@@ -704,6 +722,8 @@ class Handler(SimpleHTTPRequestHandler):
             rows = second_copy.offered_drives(self.studio)
             if not (0 <= i < len(rows)) or rows[i]["name"] != name:
                 return self.answer({"ok": False, "words": W["sc_changed"]}, HTTPStatus.CONFLICT)
+            if rows[i].get("confirm") and d.get("asked") is not True:       # D5: never without their yes
+                return self.answer({"ok": False, "words": report_page.reader_line(rows[i])}, HTTPStatus.CONFLICT)
             to = rows[i]["path"]
             if names:
                 import backup_popup
@@ -711,7 +731,7 @@ class Handler(SimpleHTTPRequestHandler):
                     to = str(backup_popup._limited(lambda: backup_popup.walk(rows[i]["path"], names), backup_popup.LIST_SECONDS + 2))
                 except backup_popup.Refused as r:
                     return self.answer({"ok": False, "words": r.words}, HTTPStatus.CONFLICT)
-            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", to]
+            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", to] + (["--asked"] if rows[i].get("confirm") else [])
             r = subprocess.run(cmd + ["--check", "--json"], capture_output=True, encoding="utf-8", errors="replace",
                                timeout=120, **quiet())
             said = json.loads((r.stdout or "").strip().splitlines()[-1])
@@ -1053,13 +1073,17 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             try:
                 import edit_queue
-                q = edit_queue.load()
-                entry, new = edit_queue.add_from_night(q, self.directory, shoot, due)
-                edit_queue.save(q)
-                edit_queue.write_page(q)
+                if hasattr(edit_queue, "add_night_shoot"):
+                    # N42 (v26 drive safety): added under the list's own lock (edit_queue.update), the pictures copied before it
+                    entry, new, _ = edit_queue.add_night_shoot(self.directory, shoot, due)
+                else:
+                    q = edit_queue.load()
+                    entry, new = edit_queue.add_from_night(q, self.directory, shoot, due)
+                    edit_queue.save(q)
+                    edit_queue.write_page(q)
                 words = f"Added to your queue: {entry['name']}, {edit_queue.due_words(entry['due'])}."
                 out = {"ok": True, "due": entry["due"], "words": words}
-            except SystemExit as ex:
+            except (SystemExit, OSError) as ex:     # (N42: OSError, the list is in use or could not be saved)
                 self.send_error(HTTPStatus.BAD_REQUEST, str(ex)[:200])
                 return
             body = json.dumps(out).encode()
@@ -1120,7 +1144,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.BAD_REQUEST, "expected {shoot id: name}")
             return
         clean = {k[:40]: " ".join(v.split())[:120] for k, v in names.items() if v.strip()}
-        (Path(self.directory) / "names.json").write_text(json.dumps(clean, indent=1, ensure_ascii=False), encoding="utf-8")
+        try:        # T19 (v26 drive safety): whole or not at all, the same bytes
+            record_file.write_whole(Path(self.directory) / "names.json", clean, ensure_ascii=False)
+        except OSError as ex:
+            sys.stderr.write(f"names not saved: {ex}\n")
+            self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "the names could not be saved")
+            return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/plain")
         self.end_headers()

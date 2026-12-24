@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sort import safe_folder, prefix_for, sha256_of, load, say  # noqa: E402
+from sort import safe_folder, prefix_for, sha256_of, forward_slashes, say  # noqa: E402
 import record_file  # noqa: E402  (a record read as "there", "not there" or "can't be read", never guessed)
 import studio_file  # noqa: E402
 from sneak_peeks import TOOL as STUDIO_TOOL  # noqa: E402
@@ -98,6 +98,159 @@ def files_plan(in_folder, gone, base):
     return out
 
 
+# ---------------------------------------------------------------- the backup's own records, read and saved whole   # T19, v26 drive safety
+#
+# Every record here used to be saved in place, so a full drive or a stop at the wrong instant left it empty: after
+# that every rename and join of the backup ended in a crash, and the readers that swallow errors took the empty
+# list of renames for "nothing was ever renamed". Now each is saved whole or not at all (record_file.write_whole,
+# the same bytes as ever), the list of renames keeps its version before beside it (rename-log.prev.json), and a
+# record that is there and can't be read stops the run in plain words before anything moves.
+LOG = "rename-log.json"
+RECORD_WORDS = {   # ours, drafts: plain, never a path
+    "unreadable": ("I can't read this backup's own records right now, so I stopped. No photo was deleted or written "
+                   "over. Tell the Assistant, and it will take a look."),
+    "log_unreadable": ("I can't read this backup's list of renames right now, so I stopped. No photo was deleted or "
+                       "written over. Tell the Assistant, and it will look at where the photos are."),
+    "from_before": ("(My list of this backup's renames could not be read. The copy kept just before it matches where the "
+                    "photos are, so I'm carrying on from that. The list that could not be read is kept.)"),
+    "not_saved": ("I couldn't save my notes on the photos' drive, so nothing was renamed. The drive may be full or "
+                  "unplugged. Check it, then try again."),
+    "not_saved_midway": ("The rename stopped part way: I couldn't save my notes on the photos' drive. No photo was deleted "
+                         "or written over. The drive may be full or unplugged. Check it, then try again, and I'll finish it."),
+}
+
+
+def stop(words):
+    say("STOP: " + words)
+    sys.exit(2)
+
+
+def load(studio, name, required=True):
+    """A record of the backup, as sort.load gives it (None when it is not there and not required). One that is there
+    and can't be read ends the run in plain words: never a crash, and never taken for an empty one."""
+    p = Path(studio) / name
+    state, obj = record_file.look(p)
+    if state == "ok":
+        return forward_slashes(name, obj)
+    if state == "missing":
+        if required:
+            sys.exit(f"STOP: {p} is missing. Run the earlier steps first.")
+        return None
+    say(f"  ({name} can't be read: {state})")
+    stop(record_file.BUSY_WORDS if state == "busy" else RECORD_WORDS["unreadable"])
+
+
+def save_record(path, obj, ensure_ascii=True, prev=False, moved=True):
+    """Save one of the backup's records whole, with the bytes it always had. When the drive refuses, the record is
+    as it was and the run ends in plain words; whatever had moved by then is on the log, and the next run finishes it."""
+    try:
+        record_file.write_whole(path, obj, prev=prev, ensure_ascii=ensure_ascii)
+    except OSError as e:
+        say(f"  ({Path(path).name} could not be saved: {e.__class__.__name__}: {e})")
+        stop(RECORD_WORDS["not_saved_midway" if moved else "not_saved"])
+
+
+def save_log(log_path, log, moved=True):
+    """The list of renames, its version before kept. moved=False: the save made before the first file moves."""
+    save_record(log_path, log, prev=True, moved=moved)
+
+
+class LogUnreadable(OSError):
+    """The list of renames is there and can't be read. str() is plain words."""
+
+
+_SAID_BEFORE = []
+
+
+def log_agrees(session, studio, log):
+    """Does the drive look the way this version of the list of renames says? The version before is one save behind, so
+    it may not know of the newest rename. The files of every rename it holds as unfinished are at one of their three
+    places; and every other shoot's folder is there under the name on record, holding its photos, with nothing in
+    it that looks like one of them under another name. Only looks; anything odd is False."""
+    try:
+        session, seen = Path(session), {}
+
+        def names(folder):
+            key = str(folder)
+            if key not in seen:
+                seen[key] = {this_computer.name_key(n) for n in this_computer.listing(folder) or ()}
+            return seen[key]
+
+        def there(rel):
+            p = session / rel
+            return this_computer.name_key(p.name) in names(p.parent)
+
+        def strangers(files, known):
+            """Is there anything in these files' folders of the same kinds, under a name this version doesn't know?"""
+            kinds, known = {Path(f).suffix.lower() for f in files}, {this_computer.name_key(n) for n in known}
+            return any(Path(n).suffix.lower() in kinds and n not in known for d in {(session / f).parent for f in files} for n in names(d))
+
+        # a file that is nowhere: deleted since (theirs to), or renamed by a run this version knows nothing of? Then its
+        # new name is a stranger in the folder, or the whole folder is under another name.
+        waiting = [e for e in log["renames"] if not _finished_whole(e)]
+        for e in waiting:
+            moves = [m for m in e["moves"] if not m.get("gone") and not m.get("phantom")]
+            at = [next((x for x in (m["to"], (top(m["to"]) / inside(m["from"])).as_posix(), m["from"]) if there(x)), None) for m in moves]
+            here = [x for x in at if x]
+            if moves and not here:
+                return False
+            if len(here) < len(moves) and strangers(here, [Path(m[k]).name for m in e["moves"] for k in ("from", "to")]):
+                return False
+        busy = {e.get("shoot") for e in waiting}
+        photos = [p["file"] for p in load(studio, "index.json")["photos"] if p.get("original")]
+        for s in load(studio, "shoots.json")["shoots"]:
+            if not s.get("folder") or s["id"] in busy:
+                continue
+            if not there(s["folder"]):
+                return False
+            mine = [f for f in photos if this_computer.name_key(Path(f).parts[0]) == this_computer.name_key(s["folder"])]
+            here = [f for f in mine if there(f)]
+            if mine and not here:
+                return False
+            if len(here) < len(mine) and strangers(here, [Path(f).name for f in mine]):
+                return False
+        return True
+    except (OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, SystemExit):
+        return False
+
+
+def the_log(studio, session=None, look_only=False):
+    """This backup's list of renames: a dict, or None when nothing was ever renamed here. Raises LogUnreadable (plain
+    words, nothing changed, the file kept) when it is there and can't be read, or is gone while a version before is
+    beside it; unless `session` is given and the version before agrees with the drive: then that is handed back,
+    said once, and put back as the list (look_only: not put back). The list is written BEFORE files move, so the
+    version before is never used on trust (as join_shoots.the_log)."""
+    path = Path(studio) / LOG
+    state, obj = record_file.look(path)
+    if state == "ok":
+        return obj
+    pstate, pobj = record_file.look(record_file.prev_path(path), wait=0.3)
+    if state == "missing" and pstate == "missing":
+        return None
+    if state == "busy":
+        raise LogUnreadable(record_file.BUSY_WORDS)
+    if pstate == "ok" and session is not None and log_agrees(session, studio, pobj):
+        if not look_only:
+            if not _SAID_BEFORE:
+                _SAID_BEFORE.append(True)
+                say(RECORD_WORDS["from_before"])
+            try:
+                record_file.write_whole(path, pobj, prev=True)      # (the bytes that could not be read are kept beside it)
+            except OSError:
+                pass
+        return pobj
+    raise LogUnreadable(RECORD_WORDS["log_unreadable"])
+
+
+def log_readable(studio):
+    """False when the list of renames is there and can't be read (or is gone with a version before beside it)."""
+    try:
+        the_log(studio)
+        return True
+    except OSError:
+        return False
+
+
 def on_disk(p):
     """True only when a file (or folder) by exactly this name, letter for letter, is in its folder. The drive
     may ignore upper and lower case, so Path.exists() says yes to "black-sand-beach_0001.CR2" when the file on
@@ -143,6 +296,49 @@ def studio_wrote(sidecar):
         return False
 
 
+def peek_picture(studio, shoot_id, file):
+    """Where the first-look picture of one picked photo is (N8, v26 drive safety): sneak_peeks.preview_path when it is
+    there, else a folder of the shoot's own when the picture is in it, else the one place they all used to share.
+    A Path whether or not the picture has been made."""
+    try:
+        import sneak_peeks
+        if hasattr(sneak_peeks, "preview_path"):
+            return Path(sneak_peeks.preview_path(Path(studio), shoot_id, file))
+    except Exception:  # noqa: BLE001  (only a small picture: the shared place, as ever)
+        pass
+    name = Path(str(file)).stem + ".jpg"
+    if shoot_id and Path(str(shoot_id)).name == str(shoot_id):
+        own = Path(studio) / "sneak-peeks" / str(shoot_id) / name
+        if own.is_file():
+            return own
+    return Path(studio) / "sneak-peeks" / name
+
+
+def carry_picture(studio, shoot_was, shoot_now, old, to):
+    """A first-look picture follows its photo from `old` to `to` (the records' places), from wherever it is: in the
+    folder all shoots share it stays there, in a shoot's own folder it goes to (or stays in) the shoot's own folder.
+    When another picture already has the new name in the shared folder, this one goes into its shoot's own folder,
+    so no shoot is ever shown another's photo. Never over a picture; a picture that can't be moved stays."""
+    pics = Path(studio) / "sneak-peeks"
+    src = peek_picture(studio, shoot_was, old)
+    if not on_disk(src):
+        return
+    name = Path(to).stem + ".jpg"
+    own = pics / str(shoot_now or "") / name
+    places = [own] if src.parent != pics else [pics / name] + ([own] if own.parent != pics else [])
+    for dst in places:
+        if same_text(src, dst):
+            return
+        if dst.exists() and not case_twin(src, dst):
+            continue
+        try:
+            dst.parent.mkdir(exist_ok=True)
+            this_computer.rename(src, dst)
+        except OSError:  # only the report's small copy; the photo and its record matter, and they move on
+            pass
+        return
+
+
 def follow_sneak_peeks(studio, new_path):
     """After a rename, the sneak-peeks list and their report previews follow the photos to their new names."""
     pj = studio / "sneak-peeks.json"
@@ -157,17 +353,11 @@ def follow_sneak_peeks(studio, new_path):
         to = new_path.get(pk.get("file"))
         if not to:
             continue
-        old_pv = studio / "sneak-peeks" / (Path(pk["file"]).stem + ".jpg")
-        new_pv = studio / "sneak-peeks" / (Path(to).stem + ".jpg")
-        if on_disk(old_pv) and not same_text(old_pv, new_pv) and (not new_pv.exists() or case_twin(old_pv, new_pv)):
-            try:
-                this_computer.rename(old_pv, new_pv)
-            except OSError:  # only the report's small copy; the photo and its record matter, and they move on
-                pass
+        carry_picture(studio, pk.get("shoot"), pk.get("shoot"), pk["file"], to)
         pk["file"] = to
         changed = True
     if changed:
-        pj.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
+        save_record(pj, d, ensure_ascii=False)
 
 
 def edit_files(names):
@@ -268,8 +458,11 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
     old_folder = Path(shoot["folder"])
     if len(old_folder.parts) != 1:
         sys.exit(f"STOP: {shoot_id}'s folder is recorded as {old_folder}, which is not a shoot folder I made. Nothing renamed.")
+    load(studio, "groups.json"), load(studio, "names.json", required=False)      # T19: read after the files move, so known to be readable before
     # their naming, from the Studio File: folder pattern, and whether photos keep their frame names
     naming = studio_file.load().get("naming", {})
+    if studio_file.cant_read():         # T20: settings that can't be read are never "no settings"
+        stop(studio_file.CANT_READ)
     keep_names = bool(files_base) or not FOLDER_RENAMES_FILES or studio_file.camera_names(naming)
     in_folder = [p for p in index["photos"] if old_folder in Path(p["file"]).parents and p.get("original")]
     shoot_date = min((p["taken"] for p in in_folder if p.get("taken")), default=None)
@@ -431,8 +624,9 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
             picks = []
         for pk in picks:
             to = to_of.get(pk.get("file"))
-            if to and this_computer.records_path_too_long(studio / "sneak-peeks" / (Path(to).stem + ".jpg")):
-                long.append((studio / "sneak-peeks" / (Path(to).stem + ".jpg")).name)
+            pic = peek_picture(studio, pk.get("shoot"), pk.get("file")).with_name(Path(to).stem + ".jpg") if to else None
+            if pic and this_computer.records_path_too_long(pic):
+                long.append(pic.name)
     if long:
         say(f"  too long for this {this_computer.COMPUTER}: {long[0]}" + (f" (and {len(long) - 1} more)" if len(long) > 1 else ""))
         sys.exit(f"STOP: the new name would make a photo's place longer than {this_computer.FILES_APP} can open "
@@ -463,7 +657,10 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
         say("STOP: " + full)
         sys.exit(2)
     log_path = studio / "rename-log.json"
-    log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {"renames": []}
+    try:
+        log = the_log(studio, session) or {"renames": []}       # T19: never a fresh list saved over one that can't be read
+    except LogUnreadable as e:
+        stop(str(e))
     entry = {"shoot": shoot["id"], "from_name": shoot.get("name"), "to_name": new_name,
              "started": datetime.now().isoformat(timespec="seconds"), "moves": moves, "verified": 0, "problems": []}
     if files_base:
@@ -484,7 +681,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
         except OSError:
             m["ident"] = None
     log["renames"].append(entry)
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log, moved=False)        # on record before anything moves
     folder_moved = same_text(new_folder, old_folder)
     listed = Listed()   # D21: "is that other spelling this very file?" from one listing per folder, kept in step
     try:
@@ -521,7 +718,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
             refuse(log, log_path, entry, words, e)
             sys.exit("STOP: " + words)
         failed(session, studio, log, log_path, entry, e, new_folder, moves, folder_moved)
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log)
     say(f"  renamed in {time.time() - t0:.0f} s; checking every file is the same file it was...")
     t1 = time.time()
     hashed = 0
@@ -550,10 +747,10 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
 
     write_records(session, studio, shoot["id"], new_folder, moves, None if files_base else new_name)
     entry["finished"] = datetime.now().isoformat(timespec="seconds")
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log)
     _cut_for_tests("before-kits")
     if tell_kits(session, studio, entry):     # ours (kit points): problem or not, the files are where the records say
-        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+        save_log(log_path, log)
     if entry["problems"]:
         say("  PROBLEMS (every move is in rename-log.json):")
         for p in entry["problems"][:10]:
@@ -564,7 +761,7 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
         say(f"  RENAMED {sum(1 for m in moves if m.get('original') and Path(m['from']).suffix.lower() != '.xmp')}")
     elif not update_queue(session, studio, shoot["id"], new_name, new_folder):
         entry["queue_told"] = False     # N16: the next rename, join or register of this backup tells it (queue_told_later)
-        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+        save_log(log_path, log)
     say("  All done.")   # a second copy follows once, after the last rename of this run (work() -> mirror_follows)
 
 
@@ -617,7 +814,7 @@ def refuse(log, log_path, entry, words, e=None):
     entry["problems"], entry["verified"] = [], 0
     entry.pop("kits", None)         # (no post kit has anything to follow)
     entry["finished"] = when
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log)
 
 
 def whose_folder(session, studio, entry, real, old_folder, new_folder):
@@ -960,8 +1157,8 @@ def now_named(studio, rel):
     steps = []
     for name, key in (("rename-log.json", "renames"), ("join-log.json", "joins")):
         try:
-            entries = json.loads((Path(studio) / name).read_text(encoding="utf-8")).get(key) or []
-        except (OSError, ValueError, AttributeError):
+            entries = (record_file.read(Path(studio) / name)[0] or {}).get(key) or []      # (one save behind is near enough to follow a name)
+        except OSError:
             entries = []
         for e in entries:
             if isinstance(e, dict):
@@ -980,19 +1177,34 @@ def follow_second(studio):
     mirror_follows(studio)
 
 
+def change_queue(edit_queue, change):
+    """One change to the editing queue's list (N42, v26 drive safety): read, changed and saved as one step under the
+    list's own lock (edit_queue.update, which rewrites the page after it), so a press on the queue page at the same
+    moment is not lost. Without that function, as before. change(q) hands back record_file.SAME for "no change".
+    What can't be saved is raised."""
+    if hasattr(edit_queue, "update"):
+        edit_queue.update(change)
+        return
+    q = edit_queue.load()
+    if change(q) is not record_file.SAME:
+        edit_queue.save(q)
+        edit_queue.write_page(q)
+
+
 def update_queue(session, studio, shoot_id, new_name, new_folder):
     """The editing queue (and Your backups, which reads the same list) shows the new name and folder too. True when
     it does, or has no row for this shoot; False when it could not be told (N16: the Assistant's own folder on the
     computer can't be saved to just now). The rename is done either way."""
     try:
         import edit_queue
-        q = edit_queue.load()
-        for x in q["shoots"]:
-            if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") == shoot_id:
-                x["name"], x["folder"] = new_name, str(session / new_folder)
-                edit_queue.save(q)
-                edit_queue.write_page(q)
-                break
+
+        def change(q):
+            for x in q["shoots"]:
+                if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") == shoot_id:
+                    x["name"], x["folder"] = new_name, str(session / new_folder)
+                    return None
+            return record_file.SAME
+        change_queue(edit_queue, change)
         return True
     except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the rename is done
         return False
@@ -1058,11 +1270,11 @@ def write_records(session, studio, shoot_id, new_folder, moves, new_name=None):
     index = load(studio, "index.json")
     for p in index["photos"]:
         p["file"] = new_path.get(p["file"], p["file"])
-    (studio / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+    save_record(studio / "index.json", index)
     g = load(studio, "groups.json")
     for grp in g["groups"]:
         grp["files"] = [new_path.get(f, f) for f in grp["files"]]
-    (studio / "groups.json").write_text(json.dumps(g, indent=1), encoding="utf-8")
+    save_record(studio / "groups.json", g)
     follow_sneak_peeks(studio, new_path)
     sh = load(studio, "shoots.json")
     for s in sh["shoots"]:
@@ -1070,11 +1282,11 @@ def write_records(session, studio, shoot_id, new_folder, moves, new_name=None):
             s["folder"] = new_folder.as_posix()
             if new_name is not None:
                 s["name"] = new_name
-    (studio / "shoots.json").write_text(json.dumps(sh, indent=1), encoding="utf-8")
+    save_record(studio / "shoots.json", sh)
     if new_name is not None:
         names = load(studio, "names.json", required=False) or {}
         names[shoot_id] = new_name
-        (studio / "names.json").write_text(json.dumps(names, indent=1, ensure_ascii=False), encoding="utf-8")
+        save_record(studio / "names.json", names, ensure_ascii=False)
 
 
 def stopped(session, studio, log, log_path, entry, e, new_folder, moves, folder_moved):
@@ -1083,7 +1295,7 @@ def stopped(session, studio, log, log_path, entry, e, new_folder, moves, folder_
     the next run of this script finishes it before anything else. Never a problem in the log: it is not one."""
     entry.setdefault("stops", []).append({"when": datetime.now().isoformat(timespec="seconds"),
                                           "file": e.src, "detail": str(e)})
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log)
     if folder_moved:
         write_records(session, studio, entry["shoot"], new_folder, moves)
     say(f"  stopped part way: the {this_computer.COMPUTER} would not rename {Path(e.src).name} ({e.cause}). "
@@ -1103,7 +1315,7 @@ def failed(session, studio, log, log_path, entry, e, new_folder, moves, folder_m
     folder that is gone), and the entry stays unfinished, so nothing settles and the next run tries to finish it."""
     entry.setdefault("stops", []).append({"when": datetime.now().isoformat(timespec="seconds"), "unexpected": True,
                                           "file": getattr(e, "filename", None), "detail": f"{e.__class__.__name__}: {e}"})
-    log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+    save_log(log_path, log)
     if folder_moved:
         write_records(session, studio, entry["shoot"], new_folder, moves)
     say(f"  stopped part way: {e.__class__.__name__}: {e}. Every move so far is in rename-log.json.")
@@ -1151,9 +1363,12 @@ def finish_unfinished(session, studio):
     still waiting under its old name (never over anything), verify every file, update the records.
     Runs before anything new."""
     log_path = studio / "rename-log.json"
-    if not log_path.exists():
+    try:
+        log = the_log(studio, session)
+    except LogUnreadable as e:      # T19: a rename may be half done and not known of: nothing is started on a guess
+        stop(str(e))
+    if log is None:
         return
-    log = json.loads(log_path.read_text(encoding="utf-8"))
     stood = []      # D12: finished renames that still have a failed check on record
     for entry in log.get("renames", []):
         moves = entry["moves"]
@@ -1166,12 +1381,15 @@ def finish_unfinished(session, studio):
         pending = [m for m in real if not m.get("moved") and not m.get("gone")]
         if entry.get("finished") and not pending:
             if resolve_phantoms(session, entry):
-                log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+                save_log(log_path, log)
                 say(f"Cleared {len(entry['phantoms_resolved'])} sidecar(s) the old renamer counted twice "
                     f"({entry.get('to_name')}); each real one matched the backup.")
             if any(failed_file(q) for q in entry.get("problems") or []):
                 stood.append(entry)
             continue
+        if moves:       # T19: records that can't be read stop it here, before anything more is moved
+            for name in ("index.json", "groups.json", "shoots.json"):
+                load(studio, name)
         say(f"Finishing a rename that was cut off: {entry.get('from_name')} -> {entry.get('to_name')}")
         new_folder = top(real[0]["to"]) if real else None
         old_folder = top(real[0]["from"]) if real else None
@@ -1206,7 +1424,7 @@ def finish_unfinished(session, studio):
                     say("  " + words)
                     continue
                 entry.setdefault("stops", []).append({"when": datetime.now().isoformat(timespec="seconds"), "detail": words})
-                log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+                save_log(log_path, log)
                 sys.exit("STOP: " + words)
         listed = Listed()   # D21: one listing per folder for the moves still to make
         try:
@@ -1284,19 +1502,19 @@ def finish_unfinished(session, studio):
         entry["problems"] = [q for q in entry["problems"] if q not in culled]
         if culled:
             say(GONE_WORDS.format(n=len(culled), is_="is" if len(culled) == 1 else "are", are="were"))
-        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+        save_log(log_path, log)
         if new_folder:
             # (a files rename never names the shoot: its folder and its name are not that entry's)
             write_records(session, studio, entry["shoot"], new_folder, real, None if entry.get("files_only") else entry["to_name"])
         else:
             names = load(studio, "names.json", required=False) or {}
             names[entry["shoot"]] = entry["to_name"]
-            (studio / "names.json").write_text(json.dumps(names, indent=1, ensure_ascii=False), encoding="utf-8")
+            save_record(studio / "names.json", names, ensure_ascii=False)
         resolve_phantoms(session, entry)
         entry["finished"] = datetime.now().isoformat(timespec="seconds") + " (finished on a later run)"
-        log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+        save_log(log_path, log)
         if tell_kits(session, studio, entry):     # ours (kit points)
-            log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+            save_log(log_path, log)
         say(f"  {entry['verified']} of {len(real)} verified" + (f"; problems: {entry['problems'][:5]}" if entry["problems"] else ""))
         again = sum(1 for m in real if m.get("saved_again") and m.get("original") and not m.get("theirs"))
         if again:
@@ -1308,7 +1526,7 @@ def finish_unfinished(session, studio):
         # it is now done: the queue follows (N16: whatever cut it off; before, only a stop the first run had noted itself)
         if new_folder and not entry.get("files_only") and not update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder):
             entry["queue_told"] = False
-            log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+            save_log(log_path, log)
         follow_second(studio)
     if stood:
         settle_standing(session, studio, log, log_path, stood)
@@ -1476,7 +1694,7 @@ def standing(studio):
         state, log = record_file.look(Path(studio) / "rename-log.json")
     except Exception:  # noqa: BLE001
         state, log = "damaged", None
-    if state == "missing":
+    if state == "missing" and not record_file.prev_path(Path(studio) / LOG).exists():
         return []
     if state != "ok":
         return [{"unreadable": True, "shoot": None, "name": None, "file": None, "problem": "the rename log can't be read",
@@ -1561,7 +1779,7 @@ def settle_standing(session, studio, log, log_path, stood):
         else:
             got = look_again(session, studio, entry)
             if sum(got.values()):
-                log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
+                save_log(log_path, log)
                 if got["proved"]:
                     say(STAND_WORDS["now_ok"].format(name=name, n=_files(got["proved"])))
                 if got["saved_again"]:
@@ -1651,9 +1869,7 @@ def waiting_first(session, studio):
     part of it, the entries of the cut-off joins). Raises OSError, in plain words, when the notes can't be read
     (never "nothing is waiting" on a guess)."""
     import join_shoots
-    state, log = record_file.look(Path(studio) / "rename-log.json")
-    if state not in ("ok", "missing"):
-        raise OSError(STAND_WORDS["unreadable"])
+    log = the_log(studio, session, look_only=True)      # (raises LogUnreadable, an OSError with the plain line)
     renames = [e for e in (log or {}).get("renames") or [] if isinstance(e, dict) and not _finished_whole(e)]
     try:
         joins = join_shoots.waiting_joins(session, studio)

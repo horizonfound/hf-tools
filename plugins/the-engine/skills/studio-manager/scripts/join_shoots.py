@@ -55,9 +55,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from sort import safe_folder, prefix_for, sha256_of, load, say, Stems  # noqa: E402
+from sort import safe_folder, prefix_for, sha256_of, say, Stems  # noqa: E402
 from rename_shoot import on_disk, top, inside, same_text  # noqa: E402
 import rename_shoot  # noqa: E402
+load = rename_shoot.load     # T19 (v26 drive safety): a record that can't be read ends the run in plain words, never a crash
 import studio_file  # noqa: E402
 import record_file  # noqa: E402  (a record read as "there", "not there" or "can't be read"; saved whole, the version before kept)
 import clips  # noqa: E402  (which files are video, the count in words, and the Photos and Videos folders)
@@ -124,6 +125,9 @@ def write_json(path, obj):
         # that is there and damaged has its bytes kept under another name before the new one goes in. The log's
         # own bytes are what they always were.
         record_file.write_whole(path, obj, prev=True, ensure_ascii=False)
+        return
+    if path.name == rename_shoot.LOG:       # T19: the same for the list of renames, with its own bytes
+        record_file.write_whole(path, obj, prev=True)
         return
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
@@ -380,6 +384,8 @@ def make_plan(session, studio, ids, name=None, known=()):
     kept = chosen[0]
     name = " ".join((name or shoot_name(kept, names)).split())
     naming = studio_file.load().get("naming", {})
+    if studio_file.cant_read():         # T20 (v26 drive safety): settings that can't be read are never "no settings"
+        raise Stop(studio_file.CANT_READ)
     keep_names = studio_file.camera_names(naming)
     stems = Stems()      # photos that keep their names: two with one name never land on each other (sort.Stems)
     folders = [Path(s["folder"]) for s in chosen]
@@ -598,13 +604,7 @@ def follow_picks(studio, entry, new_path):
     for pk in d.get("picks", []):
         to = new_path.get(pk.get("file"))
         if to and to != pk["file"]:
-            old_pv = studio / "sneak-peeks" / (Path(pk["file"]).stem + ".jpg")
-            new_pv = studio / "sneak-peeks" / (Path(to).stem + ".jpg")
-            if on_disk(old_pv) and not same_text(old_pv, new_pv) and not named_like(new_pv.parent, new_pv.name):
-                try:
-                    this_computer.rename(old_pv, new_pv)
-                except OSError:      # only the report's small copy; the photo and its record matter
-                    pass
+            rename_shoot.carry_picture(studio, pk.get("shoot"), entry["kept"], pk["file"], to)      # N8
             pk["file"] = to
         if pk.get("shoot") in gone:
             pk["shoot_was"], pk["shoot"] = pk["shoot"], entry["kept"]
@@ -672,24 +672,26 @@ def update_queue(session, studio, entry):
     join is done either way."""
     try:
         import edit_queue
-        q = edit_queue.load()
         gone = set(entry["ids"]) - {entry["kept"]}
-        changed, stay = False, []
-        for x in q["shoots"]:
-            mine = this_computer.same_place(x.get("studio") or "", studio)
-            if mine and x.get("shoot") == entry["kept"]:
-                x["name"], x["folder"] = entry["name"], str(session / entry["final"])
-                x["count"], x["clips"] = entry.get("photos", x.get("count")), entry.get("clips", x.get("clips", 0))
-                changed = True
-            elif mine and x.get("shoot") in gone:
-                q.setdefault("joined", []).append(dict(x, joined_into=entry["kept"], joined_at=now()))
-                changed = True
-                continue
-            stay.append(x)
-        if changed:
+
+        def change(q):
+            changed, stay = False, []
+            for x in q["shoots"]:
+                mine = this_computer.same_place(x.get("studio") or "", studio)
+                if mine and x.get("shoot") == entry["kept"]:
+                    x["name"], x["folder"] = entry["name"], str(session / entry["final"])
+                    x["count"], x["clips"] = entry.get("photos", x.get("count")), entry.get("clips", x.get("clips", 0))
+                    changed = True
+                elif mine and x.get("shoot") in gone:
+                    q.setdefault("joined", []).append(dict(x, joined_into=entry["kept"], joined_at=now()))
+                    changed = True
+                    continue
+                stay.append(x)
+            if not changed:
+                return record_file.SAME
             q["shoots"] = stay
-            edit_queue.save(q)
-            edit_queue.write_page(q)
+            return None
+        rename_shoot.change_queue(edit_queue, change)       # N42: one step, under the list's own lock
         return True
     except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the join is done
         return False
@@ -1042,6 +1044,15 @@ def finish_unfinished(session, studio):
     return did
 
 
+def _next_to(studio):
+    """The folder this backup's shoots sit in, or None when it can't be told."""
+    try:
+        from where import locate
+        return locate(studio)[0]
+    except (OSError, SystemExit):
+        return None
+
+
 def half_done(studio):
     """What the next run would have to finish before anything new, for the Name your shoots page:
     "half" (a join or a rename was cut off and the next run finishes it), "stuck" (it has stopped on a problem,
@@ -1050,13 +1061,17 @@ def half_done(studio):
     out = None
     if not log_readable(studio):
         return "stuck"          # T37: a join log that can't be read is never "nothing is half done"
+    try:                        # T19: nor is a list of renames that can't be (its version before, when the drive agrees with it)
+        renames = rename_shoot.the_log(studio, _next_to(studio), look_only=True) or {}
+    except OSError:
+        return "stuck"
     for e in (read_json(studio / LOG, {}) or {}).get("joins", []):
         if not isinstance(e, dict) or e.get("finished"):
             continue                                   # finished with a problem does not stand in a later run's way
         if e.get("problems") or len(e.get("stops") or []) >= STUCK_AFTER:
             return "stuck"
         out = "half"
-    for e in (read_json(studio / "rename-log.json", {}) or {}).get("renames", []):
+    for e in renames.get("renames", []):
         if not isinstance(e, dict):
             continue
         tos = [str(m.get("to", "")).lower() for m in e.get("moves", [])]

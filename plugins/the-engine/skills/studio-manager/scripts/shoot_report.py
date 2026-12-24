@@ -54,6 +54,11 @@ OUR_WORDS = {
     "shoot_unreadable": "I can't read which cards {name} is on one report with, so nothing was changed. Try again in a moment.",
     "no_such_card": "This shoot has no card {n}. Nothing changed.",
     "card_is_here": "Card {n} can be seen right now. Name its own backup to take it out. Nothing changed.",
+    # D6, D13 (v26 drive safety), drafts: part of the card (or folder) could not be read at all
+    "card_short": "Not all of it was copied: keep this card",
+    "short_h": "Keep the cards: not everything on {which} was copied",
+    "short_p": "{ok} files across the cards are copied and checked. What could not be read is in that card's section below.",
+    "card_unreadable": "Its records are there, but I can't read them right now. Keep that card.",
     "link_no_list": "{name} has no list of copied files yet, so it can't be linked. Run its backup first.",
 }
 
@@ -364,8 +369,9 @@ def facts(rec):
     """What the shoot's page says about one card, from its manifest: the same sums report_page.py makes."""
     import clips
     import report_page as rp
-    m = json.loads((rec / "manifest.json").read_text(encoding="utf-8"))
+    m, _ = record_file.read(rec / "manifest.json", prev=False, missing={})      # (raises Unreadable: never an empty backup)
     files = m.get("files", {})
+    short = bool(m.get("unlisted") or m.get("not_here"))       # D6, D13: never "all of it", never safe to format
     total = len(files)
     kinds = Counter(Path(k).suffix.lower().lstrip(".") or "other" for k in files)
     media = sum(n for k, n in kinds.items() if f".{k}" in rp.MEDIA)
@@ -381,7 +387,8 @@ def facts(rec):
             # D10 (v26 drive safety): a card is good only when its backup says FINISHED. A copy that was cut off
             # lists just the files it had reached, every one of them checked, so "all of them are checked" was true
             # of a card with most of its photos never copied, and the page called the cards safe to format.
-            "all_good": bool(m.get("finished")) and not problems and ok_dest == total and (ok_second == total if second else True),
+            "short": short,
+            "all_good": bool(m.get("finished")) and not problems and not short and ok_dest == total and (ok_second == total if second else True),
             "words": clips.words(media - n_clips, n_clips), "photos": media - n_clips, "name": m.get("session", rec.name)}
 
 
@@ -393,11 +400,15 @@ def build(data):
     e = html.escape
     shoot = data["shoot"]
     cards = data["cards"]
-    rows = []
+    rows, unread = [], []
     for c in cards:
         rec = Path(c["found"]) if c.get("found") else None
         if rec and (rec / "manifest.json").exists():
-            rows.append((c, facts(rec)))
+            try:
+                rows.append((c, facts(rec)))
+            except record_file.Unreadable:      # v26 drive safety: there and unreadable is not "safe", and not a crash
+                unread.append(c["card"])
+                rows.append((c, None))
         else:
             rows.append((c, None))
     n = len(cards)
@@ -406,7 +417,8 @@ def build(data):
     size = sum(f["bytes"] for _, f in rows if f)
     missing = [c for c, f in rows if not f]
     bad = [(c, f) for c, f in rows if f and f["problems"]]
-    unfinished = [(c, f) for c, f in rows if f and not f["problems"] and not f["all_good"]]
+    short = [(c, f) for c, f in rows if f and not f["problems"] and f["short"] and f["finished"]]
+    unfinished = [(c, f) for c, f in rows if f and not f["problems"] and not f["all_good"] and not (f["short"] and f["finished"])]
     samples = [(c, f) for c, f in rows if f and f["all_good"] and f["sample"]]
     finished = max((f["finished"] for _, f in rows if f and f["finished"]), default=None)
     both = "both" if n == 2 else f"all {n}"
@@ -418,7 +430,8 @@ def build(data):
     if missing:
         which = ", ".join(f"card {c['card']}" for c in missing)
         out.append(f"<h1 class='h1 bad'>I can't see {e(which)} right <span class='swap'>now.</span></h1>")
-        out.append("<p class='lede'>Its records aren't where they were. Is the drive plugged in? The other cards are below.</p>")
+        out.append("<p class='lede'>" + (e(OUR_WORDS["card_unreadable"]) if len(unread) == len(missing) else "Its records aren't where they were. Is the drive plugged in?")
+                   + " The other cards are below.</p>")
         out.append("<span class='pill wait'><span class='dot'>…</span>Keep the cards for now</span>")
     elif bad:
         which = ", ".join(f"card {c['card']}" for c, _ in bad)
@@ -430,6 +443,11 @@ def build(data):
         which = ", ".join(f"card {c['card']}" for c, _ in unfinished)
         out.append(f"<h1 class='h1'>{e(which.capitalize())} isn't finished <span class='swap'>yet.</span></h1>")
         out.append(f"<p class='lede'>{ok:,} of {total:,} files across the cards are copied and checked so far.</p>")
+        out.append("<span class='pill wait'><span class='dot'>…</span>Keep the cards for now</span>")
+    elif short:
+        which = ", ".join(f"card {c['card']}" for c, _ in short)
+        out.append(f"<h1 class='h1 bad'>{e(OUR_WORDS['short_h'].format(which=which))}</h1>")
+        out.append(f"<p class='lede'>{e(OUR_WORDS['short_p'].format(ok=f'{ok:,}'))}</p>")
         out.append("<span class='pill wait'><span class='dot'>…</span>Keep the cards for now</span>")
     elif samples:
         which = ", ".join(f"card {c['card']}" for c, _ in samples)
@@ -456,6 +474,7 @@ def build(data):
         k = int(c["card"])
         if f:
             verdict = ("Needs you" if f["problems"] else OUR_WORDS["card_unfinished"] if not f["finished"]
+                       else OUR_WORDS["card_short"] if f["short"]
                        else "Not finished" if not f["all_good"] else "A sample, not a backup" if f["sample"] else "Safe and verified")
             cls = "bad" if f["problems"] else "wait" if (not f["all_good"] or f["sample"]) else ""
             out.append(f"<section class='wrap card-block' id='card-{k}'><div class='card-strip'><span class='eyebrow'>Card {k} of {n}</span>"
@@ -464,7 +483,7 @@ def build(data):
         else:
             out.append(f"<section class='wrap card-block' id='card-{k}'><div class='card-strip'><span class='eyebrow'>Card {k} of {n}</span>"
                        f"<h2>{e(c.get('name') or 'This card')}</h2><span class='pill small wait'>Not found right now</span></div>"
-                       "<p class='also'>Its records aren't where they were. Is the drive plugged in?</p></section>")
+                       f"<p class='also'>{e(OUR_WORDS['card_unreadable']) if c['card'] in unread else 'Its records aren' + chr(39) + 't where they were. Is the drive plugged in?'}</p></section>")
     # the next step, once for the whole shoot (each card's own section leaves it out): open the folder and start
     # editing, and where to come back to when the edits are done (Nicole, Nov 13)
     if any(f for _, f in rows):

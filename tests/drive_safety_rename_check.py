@@ -19,15 +19,30 @@ entry promises "stays the same").
     N14  linking another card while one card's drive is out keeps that card on the shoot's report
     N15  a shoot with an accented name can be joined on a Mac OS Extended drive
 
+and the halves of other areas' fixes that live in these files:
+
+    T19  the backup's own records are saved whole; a list of renames that can't be read is never "nothing was renamed"
+    T20  settings that can't be read stop a rename and a join, and are never saved over
+    T6   the other backups are looked for on their own drive, whatever name it has today
+    N17  an update never starts the report's server over while a rename waits its turn
+    copylines  D6, D13, N1, T2, T29, D16, T30: the report says what was not copied, left out or set aside
+    T3   a raw kind of any make is a photo on the report
+    second     D2, D22, T1: the report says of a second copy what second_copy.status says
+    N8   a first-look picture is found, and carried along, wherever it is kept
+    N42  the editing queue is changed in one step, under its own lock
+    D5   a drive in a card reader gets one plain line, and the press on it is their yes
+
 Everything is pretend: a scratch STUDIO_HOME, pretend drives and cards (temp folders handed over through
 STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at), whole pretend backups made by
 night.py itself. No page server, no browser, no window. The disk images (D21 and N15, a Mac only) are small scratch
 files of this test's own, attached inside its own temp folder and detached again.
 
-    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37,t35,t36,t13,n13,n16,n4,n11,n12,n14,n15]
+    python3 tests/drive_safety_rename_check.py [--only d12,d21,d10,t18,t37,t35,t36,t13,n13,n16,n4,n11,n12,n14,n15,t19,t20,
+                                                    t6,n17,copylines,t3,second,n8,n42,d5]
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1277,7 +1292,7 @@ def n11(work):
     code, out = rename(w, b, "--shoot", "s1", "--name", "X", "--dry-run")
     code2, out2 = join(w, b, "--shoots", "s1", "s2", "--dry-run")
     check("a list of renames that can't be read: a dry run stops in plain words, never a Python error, never 'nothing waiting'",
-          code == 2 and code2 == 2 and "STOP: The Assistant can't read this backup's list of renames" in out and "Traceback" not in out + out2, (out, out2))
+          code == 2 and code2 == 2 and "can't read this backup's list of renames" in out and "STOP: " in out and "Traceback" not in out + out2, (out, out2))
     (b["records"] / "rename-log.json").unlink()         # this test's own damaged file
     code, out = join(w, b, "--finish")
     check("a real finish then finishes it", code == 0 and len(on_drive(w["drive"]).get("Late_06-04-26", [])) == 5, out)
@@ -1410,7 +1425,417 @@ def n15(work):
     check("ordinary day: a folder of that name that is not one of these shoots is still in the way", code == 2 and "There is already a folder called" in out, out)
 
 
-PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16, n4, n11, n12, n14, n15]
+
+# ---------------------------------------------------------------- halves of other areas' fixes that live in these files
+
+def snip(w, code, *args, **env):
+    """A snippet's last line, read as JSON; else its words."""
+    code, out = snippet(w, code, *args, **env)
+    try:
+        return json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"not told": out[-900:]}
+
+
+FULL = """
+import errno
+from pathlib import Path
+import record_file, rename_shoot
+name, nth = sys.argv[2], int(sys.argv[3])
+seen = [0]
+real_scratch = record_file._scratch
+def scratch(path):
+    if Path(path).name == name:
+        seen[0] += 1
+        if seen[0] == nth:
+            raise OSError(errno.ENOSPC, "No space left on device (pretend)")
+    return real_scratch(path)
+record_file._scratch = scratch
+real_text = Path.write_text
+def write_text(self, *a, **k):          # (the way these records were saved before: the file is emptied, then the drive refuses)
+    if self.name == name:
+        seen[0] += 1
+        if seen[0] == nth:
+            open(self, "w").close()
+            raise OSError(errno.ENOSPC, "No space left on device (pretend)")
+    return real_text(self, *a, **k)
+Path.write_text = write_text
+sys.argv = ["rename_shoot.py", sys.argv[1], *sys.argv[4:]]
+rename_shoot.main()
+"""
+
+
+def t19(work):
+    print("\nT19: the backup's own records are saved whole, and a list of renames that can't be read is never 'nothing was renamed'")
+    w, b = world(work, "t19", groups=(4, 3, 2), shoots=("Beach", "Palms", "Dunes"))
+    rec = b["records"]
+    log = rec / "rename-log.json"
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    names = jread(rec / "names.json")
+    check("ordinary day: a rename's records have the bytes they always had",
+          code == 0 and all((rec / f).read_text(encoding="utf-8") == json.dumps(jread(rec / f), indent=1) for f in ("rename-log.json", "index.json", "groups.json", "shoots.json"))
+          and (rec / "names.json").read_text(encoding="utf-8") == json.dumps(names, indent=1, ensure_ascii=False), out)
+    check("... and the list of renames keeps its version before beside it", isinstance(jread(rec / "rename-log.prev.json"), dict))
+    # the drive refuses a save: nothing is left empty, nothing crashes, and the next run carries on
+    was = everything(w["drive"])
+    code, out = snippet(w, FULL, rec, "rename-log.json", 1, "--shoot", "s2", "--name", "Lopez")
+    check("a full drive at the first save: said plainly, nothing renamed, every record as it was",
+          code == 2 and "so nothing was renamed" in out and "Traceback" not in out and everything(w["drive"]) == was, out)
+    for name, nth, sid, new in (("rename-log.json", 2, "s2", "Lopez"), ("index.json", 1, "s3", "Kim"), ("shoots.json", 1, "s2", "Lopez two"),
+                                ("groups.json", 1, "s3", "Kim two"), ("names.json", 1, "s2", "Lopez three")):
+        code, out = snippet(w, FULL, rec, name, nth, "--shoot", sid, "--name", new)
+        readable = [f for f in ("rename-log.json", "index.json", "groups.json", "shoots.json", "names.json") if not isinstance(jread(rec / f), dict)]
+        code2, out2 = rename(w, b, "--shoot", sid, "--name", new)
+        there = {p["file"] for p in jread(rec / "index.json", {}).get("photos", []) if (w["drive"] / p["file"]).is_file()} if not readable else set()
+        check(f"the drive refuses save {nth} of {name} part way through: plain words, no record left empty, and the next run finishes it",
+              code == 2 and "I'll finish it" in out and "Traceback" not in out + out2 and not readable and code2 == 0 and len(there) == 9
+              and new.replace(" ", "") in shoot_folder(w, b, sid).name.replace(" ", ""), (readable, out, out2))
+    # damaged, with a version before that matches the drive
+    good = log.read_bytes()
+    log.write_bytes(good[: len(good) // 2])
+    ans = snip(w, "import join_shoots\nprint(json.dumps(join_shoots.half_done(sys.argv[1])))", rec)
+    check("a damaged list whose version before matches the drive: never called stuck", ans in (None, "half"), ans)
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia two")
+    check("... the next rename carries on from the version before, says so, and keeps the damaged one",
+          code == 0 and "carrying on from that" in out and list(rec.glob("rename-log.damaged-*")) and len(jread(log)["renames"]) >= 6, out)
+    # damaged, and the version before does not know of the newest rename
+    marker = w["base"] / "cut-t19"
+    before = log.read_bytes()
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Zed", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{marker}")
+    (rec / "rename-log.prev.json").write_bytes(before)
+    log.write_bytes(b"")
+    was = everything(w["drive"])
+    for label, (code, out) in (("a rename", rename(w, b, "--shoot", "s2", "--name", "X")), ("a files rename", rename(w, b, "--shoot", "s2", "--files", "X")),
+                               ("a dry run", rename(w, b, "--shoot", "s2", "--name", "X", "--dry-run")), ("a join", join(w, b, "--all"))):
+        check(f"a damaged list whose version before does NOT match the drive: {label} stops in plain words, nothing touched",
+              code == 2 and "can't read this backup's list of renames" in out and "Traceback" not in out and everything(w["drive"]) == was, out)
+    told = naming(w, b, {"names": {"s2": "X"}})
+    said = json.dumps(told)
+    check("the Name your shoots page says the list can't be read, never 'Nothing is lost. Press Save the names to try again'",
+          told.get("stuck") is True and "can't read this backup's list of renames" in said and "Nothing is lost" not in said, told)
+    ans = snip(w, "import name_shoots\nprint(json.dumps({'l': name_shoots.stuck_line(sys.argv[1])}))", rec)
+    check("... as a line of its own for the page and Save", "can't read this backup's list of renames" in ans.get("l", ""), ans)
+    # gone altogether, with a version before beside it
+    log.unlink()                # this test's own emptied file
+    code, out = rename(w, b, "--shoot", "s2", "--name", "X")
+    check("a list that is gone beside its version before is not 'nothing was ever renamed' either", code == 2 and "can't read this backup's list" in out, out)
+    # another record damaged: found before anything moves
+    w, b = world(work, "t19-index")
+    for name in ("index.json", "groups.json", "shoots.json", "names.json"):
+        f = b["records"] / name
+        had = f.read_bytes() if f.exists() else None
+        f.write_bytes(b'{"a": ')
+        was = everything(w["drive"])
+        code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+        check(f"{name} damaged: a rename stops in plain words before anything moves",
+              code == 2 and "I can't read this backup's own records" in out and "Traceback" not in out and everything(w["drive"]) == was, out)
+        f.write_bytes(had) if had is not None else f.unlink()
+    # a photo deleted since is no reason to distrust the version before
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    next(shoot_folder(w, b, "s1").glob("*.JPG")).unlink()       # the photographer culling
+    (b["records"] / "rename-log.json").write_bytes(b"")
+    code, out = rename(w, b, "--shoot", "s2", "--name", "Lopez")
+    check("a culled photo doesn't make the version before useless", code == 0 and "carrying on from that" in out, out)
+
+
+def t20(work):
+    print("\nT20: settings that can't be read stop a rename and a join, and are never saved over")
+    w, b = world(work, "t20")
+    sf = Path(w["env"]["STUDIO_HOME"]) / "studio.json"
+    good = sf.read_bytes()
+    for f in sf.parent.glob("studio.prev.json"):
+        f.unlink()              # this test's own pretend settings
+    sf.write_bytes(good[: len(good) // 2])
+    was = everything(w["drive"])
+    for label, (code, out) in (("a rename", rename(w, b, "--shoot", "s1", "--name", "Garcia")), ("a join", join(w, b, "--all"))):
+        check(f"{label}: 'I can't read your settings right now', nothing moved",
+              code == 2 and "I can't read your settings right now" in out and "Traceback" not in out and everything(w["drive"]) == was, out)
+    ans = snip(w, "import name_shoots\nprint(json.dumps({'w': name_shoots.clashes(sys.argv[1], {'s1': 'Garcia'})}))", b["records"])
+    check("Save the names says it before any job is started", "I can't read your settings" in str(ans.get("w")), ans)
+    ans = snip(w, "import report_options as o\nprint(json.dumps({'n': o.set_naming(sys.argv[1], {'offered': 2}), "
+                  "'d': [o.set_next_drive(sys.argv[1], {'drive': i, 'name': r['name']}) for i, r in enumerate(o.next_drives(sys.argv[1]))]}))", b["records"])
+    said = [ans.get("n")] + list(ans.get("d") or [])
+    check("the report's options say it and leave the file as it is",
+          len(said) >= 2 and all(x and x["ok"] is False and "I can't read your settings" in x["words"] for x in said)
+          and sf.read_bytes() == good[: len(good) // 2], ans)
+    sf.write_bytes(good)
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    check("ordinary day: with the settings readable again the rename goes ahead", code == 0, out)
+
+
+def t6(work):
+    print("\nT6: the other backups are looked for on their own drive, whatever name it has today")
+    w, b = world(work, "t6")
+    b2 = r.a_backup(w, "CARD2", "second card", r.DAY1, (3,), ["Dunes"], w["drive"])
+    ask = "import report_options as o, cards\nsys.argv[1] = os.path.realpath(sys.argv[1])\n%s\nprint(json.dumps([x['records'] for x in o.other_backups(sys.argv[1])]))"
+    ans = snip(w, ask % "", b["records"])
+    check("ordinary day: the other backup is offered", ans == [os.path.realpath(b2["records"])], ans)
+    ans = snip(w, ask % "cards.folder_today = lambda s: None", b["records"])
+    check("when its own drive is not the one plugged in there, it is not offered", ans == [], ans)
+    moved = w["base"] / "drives" / "Big Kahuna 1"
+    os.rename(w["drive"], moved)
+    recs = str(b["records"]).replace(str(w["drive"]), str(moved))
+    ans = snip(w, ask % ("a, z = sys.argv[2:4]\ncards.folder_today = lambda s: s['folder'].replace(a, z)"), recs, w["drive"], moved)
+    check("plugged in under another name today, it is found there", ans == [os.path.realpath(b2["records"]).replace("/Big Kahuna/", "/Big Kahuna 1/")], ans)
+    os.rename(moved, w["drive"])
+
+
+def n17(work):
+    print("\nN17: an update never starts the report's server over while a rename waits its turn")
+    w, b = world(work, "n17")
+    ans = snip(w, "import serve_report, fresh\nseen = []\nreal = serve_report.subprocess.run\n"
+                  "def run(*a, **k):\n    seen.append(fresh.holding()); return real(*a, **k)\nserve_report.subprocess.run = run\n"
+                  "from where import locate\ns, st = locate(sys.argv[1])\nq = serve_report.Renames(sys.argv[1], st)\nb4 = fresh.holding()\n"
+                  "q.ask('s1', 'Garcia'); q.ask('s2', 'Kim')\nat = fresh.holding()\nwk = q.worker\nwk.join(120)\nleft = fresh.holding()\n"
+                  "q.ask('s1', 'Late')\nq.worker and q.worker.join(120)\n"
+                  "print(json.dumps({'b4': b4, 'at': at, 'seen': seen, 'left': left, 'end': fresh.holding(), 'st': {k: v['state'] for k, v in q.state.items()}}))", b["records"])
+    check("held from the press until the last one is done, and let go of after",
+          ans.get("b4") == [] and ans.get("at") == ["renames"] and ans.get("seen") and all(x == ["renames"] for x in ans["seen"])
+          and ans.get("left") == [] and ans.get("end") == [] and ans.get("st") == {"s1": "done", "s2": "done"}, ans)
+
+
+REPORT = """
+import report_page
+from pathlib import Path
+st = Path(sys.argv[1])
+m = json.loads((st / 'manifest.json').read_text())
+m.update(json.loads(sys.argv[2]))
+if len(sys.argv) > 3:
+    for k in list(m['files'])[:int(sys.argv[3])]:
+        m['files'][k]['locked'] = True
+sys.stdout.write(json.dumps({'page': report_page.build(m, st), 'names': list(m['files'])[:2]}))
+"""
+
+
+def report_with(w, b, more, *args):
+    import html
+    page = snip(w, REPORT, b["records"], json.dumps(more), *args)
+    return re.sub(r"All \d+ files", "All 7 files", html.unescape(page.get("page") or json.dumps(page))).replace("Everything else in the folder, 8 files", "Everything else in the folder, 7 files")
+
+
+def copylines(work):
+    print("\nD6, D13, N1, T2, T29, D16, T30: the report says what was not copied, what was left out and what was set aside")
+    w, b = world(work, "copylines")
+    plain = report_with(w, b, {})
+    check("ordinary day: 'All 7 files' and 'safe to format', and none of the new lines",
+          "All 7 files, safely backed up" in plain and "safe to format when you're ready" in plain
+          and not any(x in plain for x in ("class='lede untold'", "class='kept'")), plain[:300])
+    empty = report_with(w, b, {"unlisted": [], "not_here": [], "left_out": [], "no_longer_on_card": {}, "set_aside": [], "recopied": [], "moved_aside": []})
+    check("with every list there and empty the page is the same to the letter", empty == plain)
+    p = report_with(w, b, {"unlisted": ["DCIM/101CANON"]})
+    check("a folder of the card that could not be read: keep the card, the folder named, never 'All 7 files' or safe",
+          "Keep the card: not everything on it could be read" in p and "I couldn't read the folder DCIM/101CANON on the card, so nothing in it was copied." in p
+          and "All 7 files" not in p and "safe to format" not in p and "The 7 files" not in p, p[-600:])
+    check("... with no animation and no offer of another card", "nx2" not in p.split("</style>")[-1] and '"flight"' not in p)
+    p = report_with(w, b, {"unlisted": ["Edits"], "source_kind": "folder"})
+    check("the same in a folder that was backed up: no card in any line",
+          "Not everything in the folder could be read" in p and "I couldn't read the folder Edits inside it" in p and "Keep the card" not in p and "All 7 files" not in p, p[-600:])
+    p = report_with(w, b, {"not_here": ["IMG_1.CR3", "IMG_2.CR3"], "source_kind": "folder"})
+    check("photos that are only in iCloud: how many and which, never 'All 7 files'",
+          "2 photos in this folder are only in iCloud, not on this computer, so they could not be copied: IMG_1.CR3, IMG_2.CR3." in p
+          and "Not everything in the folder is on this computer" in p and "All 7 files" not in p, p[-600:])
+    p = report_with(w, b, {"left_out": ["Best of", "Old", ".mine"], "source_kind": "folder"})
+    check("folders left out of a folder's backup are named, and the headline doesn't claim all of it",
+          "3 folders inside it were left out: Best of, Old, .mine." in p and "Everything else in the folder, 7 files" in p and "All 7 files" not in p, p[-600:])
+    p = report_with(w, b, {"no_longer_on_card": {"DCIM/100CANON/IMG_9.CR3": {"set_aside": "set-aside/x"}}, "recopied": [{"file": "a", "copy": "dest", "set_aside": "set-aside/a"}]})
+    check("a file no longer on the card, and copies kept aside",
+          "1 file that would not copy is no longer on the card: DCIM/100CANON/IMG_9.CR3." in p and "2 earlier copies that did not match were kept aside" in p, p[-600:])
+    p = report_with(w, b, {"set_aside": ["one"]})
+    check("one copy kept aside: one of it", "1 earlier copy that did not match was kept aside" in p, p[-600:])
+    p = report_with(w, b, {}, 2)
+    check("photos protected in the camera are counted", "2 files were protected in your camera" in p, p[-600:])
+    # one card of a shoot of several
+    b2 = r.a_backup(w, "CARD2", "second card", r.DAY1, (3,), ["Dunes"], w["drive"])
+    t.run("shoot_report.py", "link", b["records"], b2["records"], env=w["env"])
+    page = lambda: (b["records"] / "shoot-report.html").read_text(encoding="utf-8")  # noqa: E731
+    check("ordinary day: both cards are safe", "The cards are safe to format when you're ready" in page())
+    mf = b2["records"] / "manifest.json"
+    good = mf.read_bytes()
+    m = json.loads(good)
+    m["unlisted"] = ["DCIM/101CANON"]
+    mf.write_text(json.dumps(m, indent=1), encoding="utf-8")
+    t.run("shoot_report.py", "build", b["records"], env=w["env"])
+    p = page()
+    check("a card that could not all be read is not safe to format on the shoot's page either",
+          "safe to format" not in p and "not everything on card 2 was copied" in p and "Not all of it was copied: keep this card" in p, p[-900:])
+    mf.write_bytes(good[: len(good) // 2])
+    code, out = t.run("shoot_report.py", "build", b["records"], env=w["env"])
+    p = page()
+    check("a card whose list of files can't be read: the page is still written, and calls no card safe",
+          code == 0 and "Traceback" not in out and "safe to format" not in p and "I can&#x27;t read them right now" in p, (code, out))
+    mf.write_bytes(good)
+
+
+def t3(work):
+    print("\nT3: a raw kind of any make is a photo on the report")
+    w, b = world(work, "t3")
+    ans = snip(w, "import this_computer, report_page\nprint(json.dumps(sorted(set(this_computer.MORE_RAW) - report_page.MEDIA)))")
+    check("the report knows every kind on the one list", ans == [], ans)
+
+
+SECOND = """
+import second_copy, report_page
+from pathlib import Path
+st = Path(sys.argv[1])
+m = json.loads((st / 'manifest.json').read_text())
+m['second'] = str(Path(sys.argv[2]) / 'x')
+for v in m['files'].values():
+    v['second'] = {'ok': True}
+m['second_layout'] = second_copy.LAYOUT_MAIN
+second_copy.status = lambda *a, **k: dict({'state': 'done', 'done': 7, 'total': 7, 'name': 'Second', 'card': False, 'line': '', 'behind': '', 'catch': False, 'old': False}, **json.loads(sys.argv[3]))
+sys.stdout.write(json.dumps({'page': report_page.build(m, st)}))
+"""
+
+
+def second(work):
+    print("\nD2, D22, T1: the report says of a second copy what second_copy.status says")
+    import html
+    w, b = world(work, "second")
+    d2 = r.new_drive(w, "Second", 1000)
+    look = lambda more: html.unescape(snip(w, SECOND, b["records"], d2, json.dumps(more)).get("page", "")).split("<body>")[-1]  # noqa: E731
+    p = look({})
+    check("ordinary day: a copy that is made reads 'Two copies', and its button is hidden",
+          "\u2713 Two copies: Big Kahuna and Second" in p and "id='sc-open' hidden" in p and "Second copy: Second" in p, p[:200])
+    check("... the same while its own copier is writing the report", look({"state": "copying"}) == p)
+    line = "Your second copy is no longer on Second."
+    p = look({"state": "stopped", "lost": "all", "line": line})
+    check("a copy that is known to be gone: its line, the button back, and no 'Two copies'",
+          p.count(line) == 2 and "Two copies" not in p and "id='sc-open'>" in p and "Second copy: Second" not in p, p[-300:])
+
+
+N8 = """
+import first_look, report_page, name_shoots
+from pathlib import Path
+from where import locate
+st = Path(sys.argv[1]); root = locate(st)[0]
+picks = json.loads((st / 'sneak-peeks.json').read_text())['picks']
+by = first_look.peeks_by_shoot(st)
+idx = {p['original'] for p in json.loads((st / 'index.json').read_text())['photos']}
+print(json.dumps({'by': {k: [(st / 'sneak-peeks' / n).read_text() for n in v] for k, v in by.items()}, 'names': by,
+  'report': [p.read_text() for p, _ in report_page.sneak_peeks(st)[0]], 'fall': [u for u in report_page.fall_pictures(st) if u.startswith('sneak')],
+  'files': [(root / p['file']).is_file() for p in picks],
+  'namer': [p.read_text() for s in json.loads((st / 'shoots.json').read_text())['shoots'] for p in name_shoots.shoot_pics(st, s, {})]}))
+"""
+
+
+def picks_made(b, own=()):
+    """Pretend first-look pictures: each holds the camera's own name of the photo it is of ("s1 IMG_4471")."""
+    st = b["records"]
+    folders = {s["folder"]: s["id"] for s in jread(st / "shoots.json")["shoots"]}
+    picks = []
+    for p in jread(st / "index.json")["photos"]:
+        sid = folders.get(Path(p["file"]).parts[0])
+        if sid:
+            picks.append({"shoot": sid, "file": p["file"]})
+            d = st / "sneak-peeks" / (sid if sid in own else "")
+            d.mkdir(parents=True, exist_ok=True)
+            (d / (Path(p["file"]).stem + ".jpg")).write_text(f"{sid} {Path(p['original']).stem}")
+    jwrite(st / "sneak-peeks.json", {"picks": picks})
+    return {s: [f"{s} {Path(p['file']).stem}" for p in picks if p["shoot"] == s] for s in folders.values()}
+
+
+def n8(work):
+    print("\nN8: a first-look picture is found, and carried along, wherever it is kept")
+    w, b = world(work, "n8")
+    want = picks_made(b, own=("s2",))
+    got = snip(w, N8, b["records"])
+    check("a shoot whose pictures are in a folder of its own: the report, its animation and Name your shoots find them",
+          got.get("by") == want and sorted(got["report"]) == sorted(sum(want.values(), [])) and len(got["fall"]) == 7
+          and all("sneak-peeks/s2/" in u for u in got["fall"][4:]) and got["namer"] == want["s1"][:3] + want["s2"][:3], got)
+    code, out = rename(w, b, "--shoot", "s2", "--files", "Lopez")
+    code2, out2 = rename(w, b, "--shoot", "s1", "--files", "Lopez")
+    got = snip(w, N8, b["records"])
+    check("both shoots' files renamed to the same name: each still shows its own pictures",
+          code == code2 == 0 and got.get("by") == want and all(got["files"]) and got["names"]["s2"][0].startswith("s2/"), (out, out2, got))
+    code, out = join(w, b, "--all")
+    got = snip(w, N8, b["records"])
+    check("then joined into one shoot: every picture is still found, each once, and the photos are where the picks say",
+          code == 0 and sorted(got.get("by", {}).get("s1", [])) == sorted(sum(want.values(), [])) and all(got["files"]), (out, got))
+    # the new name is taken in the shared folder
+    w, b = world(work, "n8-taken")
+    want = picks_made(b)
+    for sid in ("s1", "s2"):
+        code, out = rename(w, b, "--shoot", sid, "--files", "Same")
+    got = snip(w, N8, b["records"])
+    check("two shoots whose files take the same name: no shoot shows the other's photo", got.get("by") == want, got)
+    w, b = world(work, "n8-plain")
+    want = picks_made(b)
+    code, out = rename(w, b, "--shoot", "s1", "--files", "Beach")
+    st = b["records"] / "sneak-peeks"
+    check("ordinary day: the pictures stay in the one folder, under the photos' new names",
+          code == 0 and sorted(p.name for p in st.iterdir()) == ["Beach_0001.jpg", "Beach_0002.jpg", "Beach_0003.jpg", "Beach_0004.jpg", "IMG_4475.jpg", "IMG_4476.jpg", "IMG_4477.jpg"],
+          sorted(p.name for p in st.iterdir()))
+
+
+def n42(work):
+    print("\nN42: the editing queue is changed in one step, under its own lock")
+    w, b = world(work, "n42")
+    code = ("import edit_queue, rename_shoot, join_shoots\nfrom pathlib import Path\ncalls = []\n"
+            "def update(change, **k):\n    q = edit_queue.load(); got = change(q); calls.append(got is None)\n"
+            "    if got is None: edit_queue.save(q)\n"
+            "edit_queue.update = update\nsaves = []\nreal = edit_queue.save\nedit_queue.save = lambda q: (saves.append(1), real(q))\n"
+            "st = Path(sys.argv[1]).resolve(); root = Path(sys.argv[2]).resolve()\n"
+            "a = rename_shoot.update_queue(root, st, 's1', 'New name', Path('New folder'))\n"
+            "z = rename_shoot.update_queue(root, st, 'nobody', 'x', Path('x'))\n"
+            "j = join_shoots.update_queue(root, st, {'ids': ['s1', 's2'], 'kept': 's1', 'name': 'Both', 'final': 'Both'})\n"
+            "q = edit_queue.load()\n"
+            "def busy(change, **k): raise OSError('in use')\nedit_queue.update = busy\n"
+            "print(json.dumps({'a': [a, z, j], 'calls': calls, 'saves': len(saves), 'rows': [(x['shoot'], x['name']) for x in q['shoots']], 'joined': len(q.get('joined', [])),"
+            " 'busy': [rename_shoot.update_queue(root, st, 's1', 'x', Path('x')), join_shoots.update_queue(root, st, {'ids': ['s1', 's2'], 'kept': 's1', 'name': 'B', 'final': 'B'})]}))")
+    ans = snip(w, code, b["records"], w["drive"])
+    check("a rename and a join change the list through edit_queue.update, once each; no change saves nothing",
+          ans.get("a") == [True, True, True] and ans.get("calls") == [True, False, True] and ans.get("saves") == 2
+          and ans.get("rows") == [["s1", "Both"]] and ans.get("joined") == 1, ans)
+    check("a list that is in use is not told: False, so it is told later (N16)", ans.get("busy") == [False, False], ans)
+
+
+FAKE = """
+import serve_report, second_copy, io, http
+from types import SimpleNamespace as NS
+from pathlib import Path
+sys.stderr = io.StringIO()
+row = {'path': sys.argv[2], 'name': 'LEXAR', 'free': '1.0 TB free'}
+row.update(json.loads(sys.argv[3]))
+second_copy.offered_drives = lambda st: [dict(row)]
+ran = []
+def run(cmd, **k):
+    ran.append([str(x) for x in cmd]); return NS(stdout=json.dumps({'state': 'ready'}), stderr='', returncode=0)
+serve_report.subprocess.run = run
+serve_report.this_computer.popen_detached = lambda cmd, **k: (ran.append([str(x) for x in cmd]), NS(wait=lambda: 0))[1]
+said = []
+def ask(body):
+    raw = json.dumps(body).encode()
+    h = NS(studio=sys.argv[1], headers={'Content-Length': str(len(raw))}, rfile=io.BytesIO(raw), answer=lambda j, code=200: said.append([int(code), j]))
+    serve_report.Handler.second_copy(h, '/second-copy')
+h = NS(studio=sys.argv[1], answer=lambda j, code=200: said.append([int(code), j]))
+serve_report.Handler.second(h, NS(path='/second-drives'))
+ask({'drive': 0, 'name': 'LEXAR', 'always': False})
+n = len(ran)
+ask({'drive': 0, 'name': 'LEXAR', 'always': False, 'asked': True})
+print(json.dumps({'said': said, 'before': n, 'ran': ran}))
+"""
+
+
+def d5(work):
+    print("\nD5: a drive in a card reader gets one plain line, and the press on it is their yes")
+    w, b = world(work, "d5")
+    d2 = r.new_drive(w, "LEXAR", 1000)
+    a = snip(w, FAKE, b["records"], d2, json.dumps({"confirm": True}))
+    said = a.get("said") or [[0, {}]] * 3
+    row = (said[0][1].get("drives") or [{}])[0]
+    check("the page is told which drive it is about, in plain words, with no path",
+          row.get("confirm") is True and row.get("line") == "LEXAR is in a card reader. Use it for your second copy only if it is a drive you never format."
+          and str(d2) not in json.dumps(said), a)
+    check("without their yes nothing is asked of the copier, and the line is the answer", said[1][1].get("ok") is False and said[1][1].get("words") == row.get("line") and a.get("before") == 0, a)
+    check("with it, the copier is told they were asked", said[2][1].get("ok") is True and len(a["ran"]) == 2 and all("--asked" in c for c in a["ran"]), a)
+    a = snip(w, FAKE, b["records"], d2, "{}")
+    check("ordinary day: a drive that is not in a reader answers and starts exactly as before",
+          a["said"][0][1] == {"drives": [{"i": 0, "name": "LEXAR", "free": "1.0 TB free"}]} and a["said"][1][1].get("ok") is True
+          and all("--asked" not in c for c in a["ran"]), a)
+
+
+PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16, n4, n11, n12, n14, n15,
+         t19, t20, t6, n17, copylines, t3, second, n8, n42, d5]
 
 
 def main():

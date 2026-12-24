@@ -125,7 +125,7 @@ OUR_WORDS = {
     "finishing": "Finishing what was cut off.",
     "needs_look": ("This stopped on something I can't sort out from this page. Nothing is lost. "
                    "Tell the Assistant and it will take a look."),
-    "problem": "{line} Nothing is lost.",
+    "problem": "{line} Nothing is lost.",       # (never after a line in NO_CLAIM: there nobody can say that)
     "cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
     "busy": "A rename or a join is already at work. Give it a moment.",
     "same_name": ("Two shoots can't both be called {name}: they would share a folder. Give one of them another "
@@ -301,7 +301,7 @@ function draw(){
   clearTimeout(timer);
   const st = D.job ? D.job.state : 'none';
   if (st === 'working'){ working(); timer = setTimeout(load, 1000); return; }
-  if (D.stuck){ onlyLine(W.needs_look); return; }
+  if (D.stuck){ onlyLine(D.stuck_line || W.needs_look); return; }
   if (D.half){ half(); return; }
   if (st === 'done' && !FORM){ allSet(); return; }
   if ((st === 'problem' || st === 'stopped') && !SAY){
@@ -527,7 +527,7 @@ def shoot_pics(studio, s, groups):
     picks = (_json(studio / "sneak-peeks.json") or _json(studio / "picks.json") or {}).get("picks") or []
     for pk in picks:
         if isinstance(pk, dict) and pk.get("shoot") == s["id"] and pk.get("file"):
-            f = studio / "sneak-peeks" / (Path(str(pk["file"])).stem + ".jpg")
+            f = join_shoots.rename_shoot.peek_picture(studio, s["id"], pk["file"])      # N8 (v26 drive safety)
             if f.is_file():
                 out.append(f)
     if len(out) < 3:
@@ -609,7 +609,8 @@ def facts(studio):
             "mini_all": WORDS["mini_all"].format(count=clips.words(total_p, total_c)), "note": note,
             "another": ANOTHER_CARD, "job": job_for_page(studio) or standing_job(studio),
             "from_folder": bool(st.get("folder")), "typed": typed_before(studio, shoots),
-            "half": half_done(studio) == "half", "stuck": half_done(studio) == "stuck"}
+            "half": half_done(studio) == "half", "stuck": half_done(studio) == "stuck",
+            **({"stuck_line": stuck_line(studio)} if half_done(studio) == "stuck" else {})}
 
 
 TYPED_MARK = "Shoot name typed before the backup: "   # night.py's own line in told.json (the by-time backup)
@@ -643,6 +644,8 @@ def clashes(studio, names):
     sh = [s for s in (_json(studio / "shoots.json", {}) or {}).get("shoots") or [] if isinstance(s, dict) and s.get("folder")]
     groups = {g["id"]: g for g in (_json(studio / "groups.json", {}) or {}).get("groups") or [] if isinstance(g, dict) and g.get("id")}
     naming = studio_file.load().get("naming", {}) or {}
+    if studio_file.cant_read():         # T20 (v26 drive safety): said before a job is started
+        return studio_file.CANT_READ
     mine = {join_shoots.fold(str(s["folder"])) for s in sh}
     will = {}
     for s in sh:
@@ -745,6 +748,25 @@ def standing_line(studio):
 _PROBE = threading.Lock()
 
 
+NO_CLAIM = ("can't read", "could not be read", "couldn't save")      # T19 (v26 drive safety): "Nothing is lost" is never said with these
+
+
+def stuck_line(studio):
+    """What to say when half_done is "stuck": which of this backup's two logs can't be read, in its own plain words,
+    or that it stopped on something the page can't sort out."""
+    root = join_shoots._next_to(studio)
+    try:
+        join_shoots.the_log(studio, root, look_only=True)
+        join_shoots.rename_shoot.the_log(studio, root, look_only=True)
+    except join_shoots.Stop as e:
+        return str(e)
+    except OSError as e:
+        return getattr(e, "words", None) or str(e)
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return OUR_WORDS["needs_look"]
+
+
 def job_lock_file(tag):
     return JOBS / f"{tag}.lock"
 
@@ -830,7 +852,7 @@ def job_state(studio):
         state = half_done(studio)
         # (D12: when what stopped it was a file that failed its check at the end of a rename, that is said, never
         # "Nothing is lost. Press Save the names to try again")
-        d = dict(d, line=OUR_WORDS["needs_look"] if state == "stuck" else OUR_WORDS["half"] if state == "half"
+        d = dict(d, line=stuck_line(studio) if state == "stuck" else OUR_WORDS["half"] if state == "half"
                  else standing_line(studio) or OUR_WORDS["stopped"])
     elif d.get("state") == "done":
         stand = standing_line(studio)
@@ -949,7 +971,7 @@ def run_job(tag):
             # Refused in plain words before anything moved: that line. Anything else stopped part way: what to
             # do about it (finish it, try again, tell the Assistant) is read from the logs when the page asks.
             why = plain(r.stdout + r.stderr, "")
-            end_as.update({"state": "problem", "line": OUR_WORDS["problem"].format(line=why)} if why
+            end_as.update({"state": "problem", "line": why if any(x in why for x in NO_CLAIM) else OUR_WORDS["problem"].format(line=why)} if why
                           else {"state": "stopped", "line": ""})
             return False
 
@@ -1168,7 +1190,7 @@ def handle_post(handler, path, query):
         with _SAVING:
             state = half_done(studio)
             if state == "stuck":
-                return _answer(handler, {"ok": False, "words": OUR_WORDS["needs_look"]})
+                return _answer(handler, {"ok": False, "words": stuck_line(studio)})
             if state == "half":
                 # a join or a rename of this backup was cut off: whatever this page asked for, the one thing
                 # done is finishing it (the page shows only Finish it; a page a step behind may still send names)
