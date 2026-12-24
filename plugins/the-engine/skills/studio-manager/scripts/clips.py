@@ -571,12 +571,17 @@ OUR_WORDS = {
     "cant_read": "I can't read this backup's own lists right now, so no video clip was changed. Try again in a moment.",
     "rebuilt": ("The list of turned video clips could not be read, so it was put back together from the backup's own "
                 "list of files and the clips themselves. What was there before is kept beside it."),
-    "waiting": ("A rename is still at work on this computer, so the video clips were not looked at for turning this "
-                "time. Nothing was changed: they are exactly as the camera wrote them. The backup carries on."),
+    "waiting": ("A rename is still at work on this computer, so no video clip was turned this time. Nothing was "
+                "changed. The backup carries on."),
+    "nothing_waiting": "There is no video clip left to turn.",
+    "cant_save": ("The drive would not take what was being saved (it may be full), so the turning stopped there. No "
+                  "clip is lost. Make some room and run this again: it picks up where it stopped."),
+    "stopped_part_way": ("The backup's lists are in use right now, so the turning stopped part way. No clip is lost. "
+                         "Run this again in a moment: it picks up where it stopped."),
     "undo_waiting": ("A rename is still at work on this computer, so no video clip was put back. Nothing was changed. "
                      "Try again in a moment."),
-    "owed": ("{n} video clip{s} {were} not looked at for turning in this backup, because a rename was at work on this "
-             "computer at that moment. {they_are} exactly as the camera wrote {them}."),
+    "owed": ("{n} video clip{s} filmed with the camera on its side {were} not turned upright in this backup, because a "
+             "rename was at work on this computer at that moment. {they_are} exactly as the camera wrote {them}."),
     "keep_card": ("Keep the card. A clip's copy on the drive is not what the backup checked, so the Assistant changed "
                   "nothing in it. Copying the card again makes a fresh copy."),
     "only_none": "I can't find a video clip called {name} in that backup.",
@@ -589,6 +594,9 @@ LINK_WHY = "it is a link to a file kept somewhere else, so it is left as it is"
 SIZE_WHY = "not the size the backup recorded, so nothing in it was changed"
 TURN_WHY = "the rest of the file does not match the backup's record, so nothing in it was changed"
 UNDO_WHY = "it is no longer the clip the backup turned, so nothing in it was changed"
+NOTE_WHY = "its orientation note was changed by something else since the backup, so nothing in it was changed"
+GONE_WHY = "it is no longer in the backup's folder"
+REBUILT_WHY = ("the list that said what was done with it was lost, so it is left exactly as the camera wrote it")
 MOVED_WHY = "it changed while it was being checked, so nothing in it was changed"
 ASKED_WHY = "put back when asked, so it stays as the camera wrote it"
 REFUSED_WHY = "the drive would not let it be changed, so it is exactly as the camera wrote it"
@@ -683,6 +691,16 @@ def _owed_words(records):
                                     they_are="It is" if one else "They are", them="it" if one else "them")
 
 
+def _owed_on_the_report(night):
+    """The records folder of a backup whose report is written and says clips are still owed a turn, else None."""
+    try:
+        from where import locate
+        records = locate(night)[1]
+        return records if (records / "report.html").is_file() and _owed_words(records) else None
+    except Exception:  # noqa: BLE001  (the step itself says what is wrong with the folder)
+        return None
+
+
 def _turn_of(records, root, rec, sheet_turns, group_of):
     """(turn, how) for one clip: from the clip pages, from its still, or from a fresh look at three frames (a Mac
     only). (None, why) when nothing can be told."""
@@ -745,8 +763,11 @@ def _rebuild(records, root, index, files, base):
       - a clip the list does not call turned but whose header carries one of this step's turns: one full read
         tells the camera's own turn (the file is the backup's, as it is) from a turn of ours that was never
         written down (the backup's file apart from those 36 bytes: "written", proved and finished by the run);
-      - every other clip is left exactly as it is, and is not judged again (a clip put back by an undo must not be
-        turned again because the log that remembered the undo was lost). The one thing taken from the version
+      - a clip whose record shows it was once turned and put back (card_sha256, and no turn now) is left exactly as
+        it is, and is not judged again (it must not be turned again because the log that remembered the undo was
+        lost);
+      - every other clip was never touched, so it is not in the answer: _plan judges it as on a first run, and it
+        is proved before a byte is written as every turn is. The one thing taken from the version
         before the lost log (`base`) is which clips were still waiting to be turned, and each of those is proved
         against the card's fingerprint before a byte is written, as every turn is."""
     base_turns = {t.get("original"): t for t in (base or {}).get("turns", []) if isinstance(t, dict)}
@@ -760,14 +781,15 @@ def _rebuild(records, root, index, files, base):
         was = base_turns.get(orig) or {}
         entry = {"file": cur, "original": orig, "turn": 0, "how": was.get("how") or REBUILT_HOW, "status": "left"}
         path = root / cur
-        tm = None if os.path.islink(path) else track_matrix(path)
+        linked = _linked(root, path)
+        tm = None if linked else track_matrix(path)
         try:
             size = os.stat(path).st_size
         except OSError:
             size = None
         said = rec.get("turned") if rec.get("card_sha256") else 0
         if tm is None:
-            entry["why"] = LINK_WHY if os.path.islink(path) else "not a video this can read"
+            entry["why"] = LINK_WHY if linked else "not a video this can read"
         elif said:
             now = matrix_for(said, tm["w"], tm["h"])
             facts = dict(turn=said, at=tm["at"], was=IDENTITY.hex(), now=now.hex(), size=rec.get("size", size), card_sha256=rec["card_sha256"])
@@ -782,6 +804,10 @@ def _rebuild(records, root, index, files, base):
                 entry.update(asked=True, why=was.get("why") or ASKED_WHY)
             elif waiting and was.get("status") == "planned" and was.get("turn") and was.get("card_sha256"):
                 entry = dict(was, file=cur)             # still waiting its turn: proved before anything is written
+            elif "card_sha256" not in rec and not rec.get("turned"):
+                continue                                # never turned, never put back: nothing here to protect
+            else:
+                entry["why"] = REBUILT_WHY
         else:
             turn = _turn_in(tm["matrix"], tm["w"], tm["h"])
             entry["why"] = "already carries a turn of its own, so it is left as it is"
@@ -821,8 +847,10 @@ def _work_log(records, root, index, files):
     return _rebuild(records, root, index, files, prev if pstate == "ok" else None), "rebuilt"
 
 
-def _plan(night):
-    """(root, records, plan, log, how): plan_rotations' answer, with the log it was planned from."""
+def _plan(night, known=None):
+    """(root, records, plan, log, how): plan_rotations' answer, with the log it was planned from. `known`: a dict
+    that keeps which way up each clip was found to be, so a second plan a moment later does not look again."""
+    known = {} if known is None else known
     from where import locate
     root, records = locate(night)
     index, _h = record_file.read(records / "index.json", prev=False, missing=None)
@@ -846,6 +874,14 @@ def _plan(night):
     except (OSError, ValueError):
         pass
     clip_recs = [r for r in index.get("photos", []) if is_clip(r)]
+    if log.get("status") == "undoing":
+        # an undo that was cut off: a clip the log still calls "checked" may already hold the card's 36 bytes with
+        # the records not yet saying so (version 25 left it that way). It is half way, so it is proved again.
+        for r in clip_recs:
+            orig = r.get("original") or r["file"]
+            o = old.get(orig) or {}
+            if o.get("status") == "checked" and o.get("turn") and _window_is(root, root / r["file"], o, "was"):
+                o["status"] = "written"
 
     def kept(orig):
         """An entry that is not judged again: checked; or put back because they asked for that one clip (N9); or
@@ -860,7 +896,14 @@ def _plan(night):
         if kept(orig):
             turns_now[orig] = (old[orig]["turn"], old[orig]["how"])
             continue
-        turns_now[orig] = _turn_of(records, root, r, sheet_turns, group_of)
+        if orig not in known:
+            looked = _turn_of(records, root, r, sheet_turns, group_of)
+            if not (root / r["file"]).is_file():        # moved while it was being looked at: that look says nothing
+                turns_now[orig] = looked
+            else:
+                known[orig] = looked
+        if orig in known:
+            turns_now[orig] = known[orig]
         groups_order.setdefault(group_of.get(r["file"]) or group_of.get(orig) or "", []).append(orig)
     for gid, origs in groups_order.items():
         sure = [o for o in origs if turns_now[o][0] is not None]
@@ -888,8 +931,8 @@ def _plan(night):
             entry.update(status="left", why="no verified record in the backup, so it is left as it is")
             plan.append(entry)
             continue
-        if os.path.islink(root / r["file"]):
-            # N10: a clip that is a link leads to a file kept somewhere else; it is never written through
+        if _linked(root, root / r["file"]):
+            # N10: a clip that is a link (or sits in a folder that is one) leads to a file kept somewhere else; it is never written through
             entry.update(status="left", why=LINK_WHY)
             plan.append(entry)
             continue
@@ -982,19 +1025,36 @@ def _second_name(path):
         return False
 
 
+def _linked(root, path):
+    """Is this clip a link, or does a folder on the way to it lead out of the backup's own place (N10)? Writing it
+    would change a file kept somewhere else, on a memory card perhaps."""
+    if os.path.islink(path):
+        return True
+    try:
+        top = os.path.normcase(os.path.realpath(root))
+        return os.path.normcase(os.path.commonpath([top, os.path.normcase(os.path.realpath(path))])) != top
+    except (OSError, ValueError):       # ValueError: another drive altogether, on a PC
+        return True
+
+
 class _NotOurs(Exception):
     """The file at a clip's name is not provably the backup's own clip. Nothing was written into it."""
 
 
 class _PutBack(Exception):
-    """The 36 bytes did not read back as written. `ok`: the bytes that were there before are back in place."""
-    def __init__(self, ok):
-        self.ok = ok
+    """The 36 bytes did not read back as written. `ok`: the bytes that were there before are back in place.
+    `window`: those bytes."""
+    def __init__(self, ok, window=b""):
+        self.ok, self.window = ok, window
         super().__init__("the orientation note did not read back as written")
 
 
 class _Refused(Exception):
-    """The drive would not let the proved clip be written, and the clip is exactly as it was."""
+    """The drive would not let the proved clip be written, and the clip is exactly as it was. `window`: the 36
+    bytes it holds."""
+    def __init__(self, why, window):
+        self.window = window
+        super().__init__(why)
 
 
 def _same_file(st):
@@ -1028,14 +1088,17 @@ def _write_window(path, at, data, expect=None, same=None):
             f.flush()
             os.fsync(f.fileno())
             f.seek(at)
-            raise _PutBack(f.read(len(before)) == before)
+            raise _PutBack(f.read(len(before)) == before, before)
         return found
 
 
-def _turn_one(path, t, to_card):
+def _turn_one(path, t, to_card, mark):
     """Prove first, write second (v26 drive safety, D11 and T40). The clip must be the recorded size, and ONE read
-    must show it is the card's file apart from the 36 bytes of its orientation note, which must hold either the
-    card's bytes or the turn. Only then are the 36 bytes written (to_card False: the turn; True: the card's own),
+    must show it is the card's file apart from the 36 bytes of its orientation note. Those must hold either the
+    card's bytes or the turn, unless this step was already half way with this clip: a write cut off by the power or
+    a pulled drive can leave them half written, and everything else is proved. Then mark() is called (it writes
+    down that this clip is half way, before the clip or any record changes), and only then are the 36 bytes
+    written (to_card False: the turn; True: the card's own),
     and only those 36 are read back. Returns the fingerprint the file has afterwards, worked out in that one read.
     _NotOurs: not provably the backup's clip, nothing written. _PutBack: the write did not hold."""
     was, now = bytes.fromhex(t["was"]), bytes.fromhex(t["now"])
@@ -1043,8 +1106,11 @@ def _turn_one(path, t, to_card):
     if t.get("size") is not None and st.st_size != t["size"]:
         raise _NotOurs(SIZE_WHY)
     real, as_was, window, as_now = _hash_two(path, t["at"], was, now, both=True)
-    if as_was != t["card_sha256"] or window not in (was, now):
+    if as_was != t["card_sha256"]:
         raise _NotOurs(UNDO_WHY if to_card else TURN_WHY)
+    if window not in (was, now) and (t.get("status") not in ("planned", "written") or len(window) != len(was)):
+        raise _NotOurs(NOTE_WHY)
+    mark()
     want = was if to_card else now
     if window != want:
         # T2: a clip protected in the camera left a locked copy (backups made before v26). This is the backup's own
@@ -1059,7 +1125,7 @@ def _turn_one(path, t, to_card):
                 f.seek(t["at"])
                 if f.read(len(window)) != window:
                     raise
-            raise _Refused(str(e))
+            raise _Refused(str(e), window)
     return as_was if to_card else as_now
 
 
@@ -1094,14 +1160,15 @@ def _key(name):
     return this_computer.name_key(str(name).replace("\\", "/").strip().strip("/")).casefold()
 
 
-def _holds_turn(path, t):
-    """Does the file at a planned clip's name already hold the 36 bytes of its turn? Reads only those 36."""
+def _window_is(root, path, t, which):
+    """Does the file at a clip's name hold the 36 bytes of its turn (which "now"), or the card's (which "was")?
+    Reads only those 36."""
     try:
-        if os.path.islink(path):
+        if _linked(root, path):
             return False
         with open(path, "rb") as f:
             f.seek(t["at"])
-            return f.read(36) == bytes.fromhex(t["now"])
+            return f.read(36) == bytes.fromhex(t[which])
     except (OSError, KeyError, ValueError, TypeError):
         return False
 
@@ -1114,32 +1181,47 @@ def _only(plan, only):
     return hits, [t for t in hits if t.get("status") == "written" or (t.get("status") == "checked" and t.get("turn"))]
 
 
-def _skipped(night, undo):
+def _skipped(night, undo, waiting):
     """A rename still had the files when the wait ran out (N10). An undo says so and changes nothing. The backup's
-    own turn is skipped for this run with one plain line, the log notes the clips as owed, and the backup carries
-    on: it is never a stopped backup. The next run of the step turns them, proved as every turn is."""
+    own turn is skipped for this run with one plain line, the log notes the clips as owed (`waiting`: how many the
+    look found to turn, None when it could not say), and the backup carries on: it is never a stopped backup. The
+    next run of the step turns them, proved as every turn is."""
     if undo:
         print(OUR_WORDS["undo_waiting"])
         return 1
-    print(OUR_WORDS["waiting"])
+    print(OUR_WORDS["nothing_waiting" if waiting == 0 else "waiting"])
+    if not waiting:
+        return 0
     try:
         from where import locate
         _root, records = locate(night)
         state, log = record_file.look(rotations_file(records))
         if state == "missing":
             log = {}
-        # a log that is in the middle of a turn or an undo is left alone: the program at work may be that very run,
-        # and its log is the plan of what it is changing (it is not "done" either, so the next run looks again)
-        if isinstance(log, dict) and state in ("ok", "missing") and log.get("status") not in ("done", "turning", "undoing"):
-            n = 0
-            istate, index = record_file.look(records / "index.json")
-            if istate == "ok":
-                n = sum(1 for r in index.get("photos", []) if isinstance(r, dict) and is_clip(r))
-            log["owed"] = {"since": datetime.now().isoformat(timespec="seconds"), "clips": n}
+        # only where no run has written its clips down yet: a log that already holds them says itself which are
+        # turned and which are not, and may be the plan of the very program at work (it is not "done" either, so
+        # the next run looks again)
+        if isinstance(log, dict) and state in ("ok", "missing") and not log.get("turns") and log.get("status") not in ("done", "turning", "undoing"):
+            log["owed"] = {"since": datetime.now().isoformat(timespec="seconds"), "clips": waiting}
             _save_json(rotations_file(records), log)
     except Exception:  # noqa: BLE001  (the note is a courtesy; the backup carries on either way)
         pass
     return 0
+
+
+def _look_first(night):
+    """(known, waiting): the slow look at which way up each clip is, taken BEFORE the rename lock, so a rename of
+    another shoot never waits for it. Only reads. The plan is made again under the lock (the files may have moved),
+    with these answers kept. ({}, None) when it can't be done now: then all of it happens under the lock."""
+    known = {}
+    try:
+        from where import locate
+        if record_file.look(rotations_file(locate(night)[1]))[0] not in ("ok", "missing"):
+            return {}, None                     # a log to be put back together: read the clips once, not twice
+        plan = _plan(night, known)[2]
+        return known, len([t for t in plan if t.get("status") in ("planned", "written")])
+    except (OSError, ValueError, KeyError):
+        return known, None
 
 
 def apply_rotations(night, dry_run=False, undo=False, only=None):
@@ -1147,8 +1229,8 @@ def apply_rotations(night, dry_run=False, undo=False, only=None):
     Prints one line per clip. 0 done or nothing to do, 1 a problem (the log says which clip, and everything else
     is as it was), 2 `only` names no clip, or more than one.
 
-    One rename, join or turn at a time on this computer (N10): the step takes the rename lock for its run and
-    waits its turn as a rename does. A dry run only reads, and takes no lock."""
+    One rename, join or turn at a time on this computer (N10): the step takes the rename lock to turn the clips
+    and waits its turn as a rename does. A dry run only reads, and takes no lock."""
     if dry_run:
         return _guarded(night, True, undo, only)
     try:
@@ -1159,25 +1241,32 @@ def apply_rotations(night, dry_run=False, undo=False, only=None):
         held = None
     if held is None:
         return _guarded(night, False, undo, only)
+    known, waiting = ({}, None) if undo else _look_first(night)
     with held(wait=wait) as got:
         if not got:
-            return _skipped(night, undo)
-        return _guarded(night, False, undo, only)
+            return _skipped(night, undo, waiting)
+        return _guarded(night, False, undo, only, known)
 
 
-def _guarded(night, dry_run, undo, only):
+def _guarded(night, dry_run, undo, only, known=None):
+    begun = []                                  # not empty once the first save is made: then "nothing was changed" is not said
     try:
-        return _apply(night, dry_run, undo, only)
+        return _apply(night, dry_run, undo, only, known, begun)
     except record_file.Busy:
-        print("STOP: " + OUR_WORDS["busy"])
+        print("STOP: " + OUR_WORDS["stopped_part_way" if begun else "busy"])
         return 1
     except record_file.Unreadable:
-        print("STOP: " + OUR_WORDS["cant_read"])
+        print("STOP: " + OUR_WORDS["stopped_part_way" if begun else "cant_read"])
+        return 1
+    except OSError as e:
+        if e.errno not in (errno.ENOSPC, errno.EDQUOT if hasattr(errno, "EDQUOT") else errno.ENOSPC, errno.EROFS, errno.EIO):
+            raise
+        print("STOP: " + OUR_WORDS["cant_save"])
         return 1
 
 
-def _apply(night, dry_run, undo, only):
-    root, records, plan, old_log, how = _plan(night)
+def _apply(night, dry_run, undo, only, known=None, begun=None):
+    root, records, plan, old_log, how = _plan(night, known)
     log_path = rotations_file(records)
     log = dict(old_log, turns=plan, planned=datetime.now().isoformat(timespec="seconds"))
     if how == "rebuilt" and not dry_run:
@@ -1186,7 +1275,7 @@ def _apply(night, dry_run, undo, only):
         # a run cut off between its write and its note leaves a clip "planned" that already holds the turn: it is
         # half way, so an undo puts it back too, proved first like every other (T40)
         for t in plan:
-            if t.get("status") == "planned" and _holds_turn(root / t["file"], t):
+            if t.get("status") == "planned" and _window_is(root, root / t["file"], t, "now"):
                 t["status"] = "written"
         # a clip an earlier run changed and never proved ("written") is put back too, proved first (T40)
         todo = [t for t in plan if t.get("status") == "written" or (t.get("status") == "checked" and t.get("turn"))]
@@ -1205,7 +1294,7 @@ def _apply(night, dry_run, undo, only):
             print(OUR_WORDS["only_not_turned"].format(name=Path(hits[0]["file"]).name))
             return 0
         todo = mine
-    if not [t for t in plan if t.get("turn")]:
+    if not [t for t in plan if t.get("turn") or t.get("why") == REBUILT_WHY]:
         print("No video clip on this card needs turning." if plan else "No video clips on this card.")
     for t in plan:
         if t.get("turn") and t.get("status") in ("planned", "checked", "written"):
@@ -1216,10 +1305,15 @@ def _apply(night, dry_run, undo, only):
         print(f"Dry run: {len(todo)} clip{'s' if len(todo) != 1 else ''} would be {'put back' if undo else 'turned'}. Nothing changed.")
         return 0
 
+    # clips an earlier run had still to turn: putting ONE clip back never makes the step finished over them
+    to_come = {t.get("original") for t in old_log.get("turns", []) if t.get("status") == "planned"} if only is not None else set()
+
     def unsettled():
         """A clip that was changed and never proved, or that failed its proof: the step is never called finished
-        while there is one, by a turn or by an undo (T40)."""
-        return [t for t in log["turns"] if t.get("status") == "written" or t.get("problem")]
+        while there is one, by a turn or by an undo (T40). (Version 25 left a "problem" behind on a clip that a
+        later run turned and checked: that one is settled.)"""
+        return [t for t in log["turns"] if t.get("status") == "written" or (t.get("problem") and t.get("status") not in ("checked", "left"))
+                or (t.get("status") == "planned" and t["original"] in to_come)]
 
     if not todo:
         if not undo:
@@ -1231,14 +1325,20 @@ def _apply(night, dry_run, undo, only):
     log["status"] = "undoing" if undo else "turning"
     log.pop("owed", None)
     _save_json(log_path, log)   # the log first, before any byte changes
+    if begun is not None:
+        begun.append(True)
     problems = 0
     name_of = lambda t: Path(t["file"]).name  # noqa: E731
     for t in todo:
         path = root / t["file"]
-        if os.path.islink(path):
-            # N10: never written through, on any road (a file can be swapped for a link after it was planned)
-            t.update(status="left", why=LINK_WHY)
-            t.pop("problem", None)
+        if _linked(root, path):
+            # N10: never written through, on any road (a file can be swapped for a link after it was planned). A
+            # clip this step has already changed keeps its place in the log, so nothing claims it was put back.
+            if t.get("status") == "planned":
+                t.update(status="left", why=LINK_WHY)
+                t.pop("problem", None)
+            else:
+                t["held"] = LINK_WHY
             print(f"{name_of(t)}: left as it is ({LINK_WHY})")
             _save_json(log_path, log)
             continue
@@ -1252,13 +1352,49 @@ def _apply(night, dry_run, undo, only):
             continue
         t.pop("held", None)
         began = t.get("status")
+
+        def mark(t=t, began=began):
+            """This clip is half way from here: written down BEFORE the clip or a record changes, so a run cut off
+            anywhere after this is finished (or put back) by the next one, whichever way it was going (T40)."""
+            if began == "written":
+                return
+            t["status"] = "written"
+            try:
+                _save_json(log_path, log)
+            except OSError:
+                t["status"] = began             # nothing has changed yet
+                raise
+
+        def as_the_card_has_it(why, line, t=t):
+            """A turn the drive would not take, on a clip that holds the card's own bytes: left on its side, and the
+            records are made to say so where they still called it turned (an undo that was cut off)."""
+            if _on_record_as_turned(records, t["original"]):
+                _record_hash(records, t["original"], t["file"], t["card_sha256"], t["card_sha256"], 0)
+            t.update(status="left", why=why)
+            t.pop("problem", None)
+            print(line)
+
+        def lists_not_saved(t=t):
+            t["problem"] = "the backup's own lists could not be read or saved just now, so this clip is finished by the next run"
+            print(f"PROBLEM: {name_of(t)}: {t['problem']}")
+            return 1
+
+        def half_written(t=t):
+            t.update(status="written", problem="the drive did not keep what was written, and the clip could not be put back as it was")
+            print(f"PROBLEM: {name_of(t)}: {t['problem']}")
+            return 1
+
+        was = bytes.fromhex(t["was"])
         try:
             # prove first, write second (D11): one full read, before the write; only the 36 bytes are read back
-            after = _turn_one(path, t, undo)
+            after = _turn_one(path, t, undo, mark)
             if undo:
                 if _on_record_as_turned(records, t["original"]):
                     _record_hash(records, t["original"], t["file"], after, t["card_sha256"], 0)
-                t.update(status="undone", sha256=after, undone=datetime.now().isoformat(timespec="seconds"))
+                if only is not None:            # they asked for this one clip: from here no later run turns it again
+                    t.update(status="left", turn=0, sha256=after, asked=True, why=ASKED_WHY)
+                else:
+                    t.update(status="undone", sha256=after, undone=datetime.now().isoformat(timespec="seconds"))
                 print(f"{name_of(t)}: put back as the card has it, checked")
             else:
                 _record_hash(records, t["original"], t["file"], after, t["card_sha256"], t["turn"])
@@ -1267,6 +1403,7 @@ def _apply(night, dry_run, undo, only):
             t.pop("problem", None)
         except _NotOurs as e:
             why = str(e)
+            t["status"] = began                 # nothing was written
             if began == "written" or (not undo and FAILED_PROOF_STOPS):
                 # changed by an earlier run and not provable (T40), or no longer what the backup checked: nothing
                 # is written, it stays a problem, and the step is not called finished
@@ -1278,47 +1415,56 @@ def _apply(night, dry_run, undo, only):
                 t.update(status="left", why=why)
                 t.pop("problem", None)
                 print(f"{name_of(t)}: left as it is ({why})")
-        except _Refused:
+        except _Refused as e:
             if undo:
-                # still turned, exactly as the records say; the next --undo tries again
+                # exactly as it was before this run; the next --undo tries again
                 problems += 1
+                t["status"] = began
                 print(f"PROBLEM: {name_of(t)}: {REFUSED_UNDO_WHY}")
+            elif e.window != was:
+                problems += half_written()
             else:
                 # the copy is proved to be the card's file, only still on its side: it never holds the backup up
-                t.update(status="left", why=REFUSED_WHY)
-                t.pop("problem", None)
-                print(f"{name_of(t)}: left as it is ({REFUSED_WHY})")
+                try:
+                    as_the_card_has_it(REFUSED_WHY, f"{name_of(t)}: left as it is ({REFUSED_WHY})")
+                except record_file.Unreadable:
+                    problems += lists_not_saved()
         except _PutBack as e:
             problems += 1
             if e.ok and undo:
                 # the clip is still turned, exactly as it was before this run: the records go on saying so, and
                 # the next --undo tries again
+                t["status"] = began
                 print(f"PROBLEM: {name_of(t)}: {PUT_BACK_WHY}")
-            elif e.ok:
-                t.update(status="left", why=PUT_BACK_WHY)
-                print(f"PROBLEM: {name_of(t)}: {PUT_BACK_WHY}")
+            elif e.ok and e.window == was:
+                try:
+                    as_the_card_has_it(PUT_BACK_WHY, f"PROBLEM: {name_of(t)}: {PUT_BACK_WHY}")
+                except record_file.Unreadable:
+                    lists_not_saved()
             else:
-                t.update(status="written", problem="the drive did not keep what was written, and the clip could not be put back as it was")
-                print(f"PROBLEM: {name_of(t)}: {t['problem']}")
+                half_written()
         except record_file.Unreadable:
             # the clip itself is proved; it is the backup's own lists that could not be read or saved just now
-            problems += 1
-            t["problem"] = "the backup's own lists could not be read or saved just now, so this clip is finished by the next run"
-            print(f"PROBLEM: {name_of(t)}: {t['problem']}")
+            problems += lists_not_saved()
         except OSError as e:
-            problems += 1
-            t["problem"] = str(e)
-            print(f"PROBLEM: {name_of(t)}: {e}")
+            if undo and isinstance(e, FileNotFoundError) and root.is_dir() and not os.path.lexists(path):
+                # they have taken this clip out of the folder since: nothing to put back, and nothing is claimed
+                t["held"] = GONE_WHY
+                t.pop("problem", None)
+                print(f"{name_of(t)}: left as it is ({GONE_WHY})")
+            else:
+                problems += 1
+                t["problem"] = str(e)
+                print(f"PROBLEM: {name_of(t)}: {e}")
         _save_json(log_path, log)
     if undo:
-        asked = {"asked": True, "why": ASKED_WHY} if only is not None else {}
-        log["turns"] = [dict(t, status="left", turn=0, how=t.get("how", ""), **asked) if t.get("status") == "undone" else t for t in log["turns"]]
+        log["turns"] = [dict(t, status="left", turn=0, how=t.get("how", "")) if t.get("status") == "undone" else t for t in log["turns"]]
         for t in log["turns"]:
             t.pop("undone", None)
     if problems and not undo and any(t.get("problem") in (TURN_WHY, SIZE_WHY) for t in todo):
         print(OUR_WORDS["keep_card"])
     left = unsettled()
-    log["status"] = "done with problems" if problems or [t for t in left if t.get("problem")] else ("undoing" if undo else "turning") if left else "done"
+    log["status"] = "done with problems" if problems or [t for t in left if t.get("problem")] else ("undoing" if undo and only is None else "turning") if left else "done"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     _save_json(log_path, log)
     return 1 if problems else 0
@@ -1367,7 +1513,12 @@ if __name__ == "__main__":
             rest = rest[1:]
         if flags - {"--dry-run", "--undo"} or (only is not None and ("--undo" not in flags or not only.strip())):
             sys.exit(usage)
-        sys.exit(apply_rotations(sys.argv[2], dry_run="--dry-run" in flags, undo="--undo" in flags, only=only))
+        owed = _owed_on_the_report(sys.argv[2])
+        code = apply_rotations(sys.argv[2], dry_run="--dry-run" in flags, undo="--undo" in flags, only=only)
+        if owed is not None and _owed_on_the_report(sys.argv[2]) is None:
+            # the clips a finished backup still owed are turned now, so its report stops saying they are not
+            subprocess.run([sys.executable, str(HERE / "report_page.py"), str(owed)], capture_output=True, encoding="utf-8", errors="replace")
+        sys.exit(code)
     elif len(sys.argv) == 3 and sys.argv[1] == "sheets":
         code = sheets(sys.argv[2])
         if code == 0:

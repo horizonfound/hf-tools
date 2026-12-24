@@ -16,6 +16,8 @@ alone:
   t2   a clip protected in the camera left a locked copy: the backup's own copy is unlocked and turned, and a
        drive that still refuses is said in plain words and never holds the backup up
   t19  the first-look records are saved whole with the same bytes, and picks that can't be read are never "no picks"
+  review  what two reviewers found in the above: an undo cut off anywhere and then a plain run, half-written notes,
+       a lost log over clips never turned, a linked folder, a full drive, the lock not held for the slow look
   t3   the newly listed raw kinds count as photos; one that can't be shown is a gap, never an error
 
 Everything is pretend: a scratch STUDIO_HOME per backup, no drives looked at (STUDIO_DRIVES_FOR_TESTS names an
@@ -584,9 +586,9 @@ def n10(work):
         log = b.log() if (b.st / "clip-rotations.json").is_file() else {}
         check("while a rename has the files the turn steps aside: one plain line, exit 0 (never a stopped backup), not a byte changed",
               code == 0 and "A rename is still at work" in out and all(b.is_cards(i) for i in range(3)) and "PROBLEM" not in out, out[-600:])
-        check("the log notes the clips as owed, the step is not called done, and the report's line says how many were not looked at",
+        check("the log notes the clips as owed, the step is not called done, and the report's line says how many are still on their side",
               (log.get("owed") or {}).get("clips") == 3 and log.get("status") != "done" and f.get("done") is False
-              and "3 video clips were not looked at for turning" in f.get("words", ""), str(log)[:300] + str(f))
+              and "3 video clips filmed with the camera on its side were not turned upright" in f.get("words", ""), str(log)[:300] + str(f))
         halfway = json.dumps(dict(log, status="turning"))
         (b.st / "clip-rotations.json").write_text(halfway, encoding="utf-8")
         b.rotate()
@@ -601,7 +603,7 @@ def n10(work):
     f = b.facts()
     check("the next run, with the rename over, turns the owed clips, each proved as every turn is, and the note is gone",
           code == 0 and all(b.is_turned(i) for i in range(3)) and "owed" not in b.log() and b.log()["status"] == "done"
-          and "not looked at" not in f.get("words", "") and f.get("turned") == 3, out[-600:])
+          and "not turned upright" not in f.get("words", "") and f.get("turned") == 3, out[-600:])
     with holding(b.home) as held:
         code, out = b.rotate("--undo", env={"STUDIO_SHOOT_LOCK_HELD": "1"})
         check("a run started by the job that itself holds the lock goes ahead", held and code == 0 and all(b.is_cards(i) for i in range(3)), out[-400:])
@@ -697,9 +699,9 @@ def n8(work):
                                   ("s2", "Blue family/IMG_0010.JPG", tall, blue), ("s2", "Blue family/IMG_0030.JPG", tall, blue)])
     code, out = run("sneak_peeks.py", "--night", root, env=env)
     got = listing(st) if (st / "sneak-peeks").is_dir() else []
-    check("a photo name picked in two shoots gets one picture per shoot, each in its shoot's own folder; every other picture is where it always was",
-          code == 0 and got == ["IMG_0020.jpg", "IMG_0030.jpg", "s1/IMG_0010.jpg", "s2/IMG_0010.jpg"], out[-400:] + str(got))
-    if len(got) == 4:
+    check("a photo name picked in two shoots gets one picture per shoot, each in its shoot's own folder; every other picture is where it always was, and the old place still holds one of the shared name for a script that looks only there",
+          code == 0 and got == ["IMG_0010.jpg", "IMG_0020.jpg", "IMG_0030.jpg", "s1/IMG_0010.jpg", "s2/IMG_0010.jpg"], out[-400:] + str(got))
+    if len(got) == 5:
         a, b = jpeg_size(st / "sneak-peeks" / "s1" / "IMG_0010.jpg"), jpeg_size(st / "sneak-peeks" / "s2" / "IMG_0010.jpg")
         check("each shoot's picture is of its own photo (s1's is the wide one, s2's the tall one)",
               bool(a and b) and a[0] > a[1] and b[0] < b[1], f"{a} {b}")
@@ -916,7 +918,255 @@ def t3(work):
     check("and the choice by script goes on without them", code == 0 and {p["shoot"] for p in read(st / "sneak-peeks.json")["picks"]} == {"s1", "s2"}, out[-400:])
 
 
-GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3}
+# ---------------------------------------------------------------- what the reviewers found (Dec 23)
+
+KILL = """
+import clips, os
+c = [0]
+def tick(what):
+    c[0] += 1
+    if c[0] == %d:
+        print("CUT", what, flush=True)
+        os._exit(77)
+def wrap(name):
+    f = getattr(clips, name)
+    def g(*a, **k):
+        tick("before " + name)
+        got = f(*a, **k)
+        tick("after " + name)
+        return got
+    setattr(clips, name, g)
+wrap("_save_json"); wrap("_write_window")
+out({"code": clips.apply_rotations(%r, undo=True, only=%r)})
+"""
+
+
+def review(work):
+    print("\nThe review: what two reviewers found")
+    b = Backup(work, "v")
+    if not b.ok:
+        return check("the pretend backup reached its look", False, b.out[-800:])
+    first = work / "v-first"
+    shutil.copytree(b.session, first)
+    turned = work / "v-turned"
+
+    def back_to(kept):
+        shutil.rmtree(b.session)
+        shutil.copytree(kept, b.session)
+
+    def agree(i):
+        """The clip, the list of files and the index all say the same fingerprint."""
+        ix = next(q for q in read(b.st / "index.json")["photos"] if (q.get("original") or q["file"]) == b.files[i])
+        return b.manifest(i)["sha256"] == ix.get("sha256", b.manifest(i)["sha256"]) == sha(b.path(i))
+
+    def set_note(i, data):
+        e, raw = b.entry(i), bytearray(b.path(i).read_bytes())
+        raw[e["at"]:e["at"] + 36] = data
+        b.path(i).write_bytes(bytes(raw))
+
+    b.rotate()
+    shutil.copytree(b.session, turned)
+    back_to(first)
+
+    # ---- a lost log over clips nothing was ever done to: nothing to protect, so they are judged as on a first run
+    (b.st / "clip-rotations.json").write_text("", encoding="utf-8")
+    (b.st / "clip-rotations.prev.json").unlink(missing_ok=True)
+    code, out = b.rotate()
+    check("an emptied log on a backup where no clip was ever turned: the sideways clips are turned, never left on their side for good",
+          code == 0 and all(b.is_turned(i) for i in range(3)) and b.log()["status"] == "done", out[-600:])
+
+    # ---- an undo cut off at every save and every write, then a plain run
+    for only in (None, "MVI_8002.MP4"):
+        bad, n = [], 0
+        while n < 80:
+            n += 1
+            back_to(turned)
+            got, text = py(KILL % (n, str(b.st), only), env=b.env)
+            if got is not None:
+                break
+            code, out = b.rotate()
+            if code or not all(agree(i) for i in range(3)) or b.log()["status"] != "done" or not all(b.is_cards(i) or b.is_turned(i) for i in range(3)):
+                bad.append((n, text.strip()[-60:], code, [agree(i) for i in range(3)], b.log()["status"]))
+        check(f"an undo{' of one clip' if only else ''} cut off at any of its {n - 1} saves and writes, then a plain run: every clip and both lists agree",
+              n > 8 and not bad, str(bad[:4]))
+    # as version 25 left it: the clip put back, the log still "checked", the lists still the turned fingerprint
+    back_to(turned)
+    log = b.log()
+    set_note(0, bytes.fromhex(b.entry(0)["was"]))
+    (b.st / "clip-rotations.json").write_text(json.dumps(dict(log, status="undoing")), encoding="utf-8")
+    code, out = b.rotate()
+    check("the same left behind by the version before this one is found and finished too", code == 0 and all(agree(i) for i in range(3))
+          and b.is_turned(0) and b.log()["status"] == "done", out[-500:])
+
+    # ---- the 36 bytes half written
+    for kind in ("half", "noughts"):
+        for flags in ((), ("--undo",)):
+            back_to(first)
+            b.planned()
+            e = b.entry(0)
+            set_note(0, bytes.fromhex(e["now"])[:20] + bytes.fromhex(e["was"])[20:] if kind == "half" else bytes(36))
+            log = b.log()
+            log["turns"][0]["status"] = "written"
+            (b.st / "clip-rotations.json").write_text(json.dumps(log), encoding="utf-8")
+            code, out = b.rotate(*flags)
+            check(f"a clip whose 36 bytes were cut off half way ({kind}) is {'put back' if flags else 'finished'}, since the rest is proved",
+                  code == 0 and (b.is_cards(0) if flags else b.is_turned(0)) and "PROBLEM" not in out, out[-500:])
+    back_to(turned)
+    set_note(0, bytes(36))
+    was = sha(b.path(0))
+    code, out = b.rotate("--undo")
+    check("a finished clip whose note something else changed since is not written into, and the words say that is what differs",
+          code == 0 and sha(b.path(0)) == was and "orientation note was changed by something else" in out and b.is_cards(1), out[-500:])
+
+    # ---- a rename at work over a log that already has clips turned
+    back_to(first)
+    b.planned()
+    raw = bytearray(b.path(0).read_bytes()); raw[-1] ^= 1
+    b.path(0).write_bytes(bytes(raw))
+    b.rotate()
+    with holding(b.home):
+        code, out = b.rotate()
+    f = b.facts()
+    check("with two clips turned and one not, a run that steps aside never says all three are as the camera wrote them",
+          code == 0 and f.get("turned") == 2 and "as the camera wrote" not in f.get("words", "") + out and f.get("done") is False, out + str(f))
+
+    # ---- one clip put back while others still wait to be turned
+    back_to(turned)
+    log = b.log()
+    planned_first = work / "v-plan"
+    shutil.copytree(first, planned_first)
+    back_to(planned_first)
+    b.planned()
+    waiting = {t["original"]: t for t in b.log()["turns"]}
+    back_to(turned)
+    set_note(2, bytes.fromhex(b.entry(2)["was"]))
+    m, ix = read(b.st / "manifest.json"), read(b.st / "index.json")
+    for rec in [m["files"][b.files[2]]] + [q for q in ix["photos"] if (q.get("original") or q["file"]) == b.files[2]]:
+        rec["sha256"] = b.before[b.files[2]]
+        rec.pop("card_sha256", None), rec.pop("turned", None)
+    (b.st / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    (b.st / "index.json").write_text(json.dumps(ix), encoding="utf-8")
+    log.update(status="turning", turns=[waiting[t["original"]] if t["original"] == b.files[2] else t for t in log["turns"]])
+    (b.st / "clip-rotations.json").write_text(json.dumps(log), encoding="utf-8")
+    code, out = b.rotate("--undo", "--only", "MVI_8001.MP4")
+    check("putting one clip back in a turning that was cut off does not call the step finished while another still waits",
+          code == 0 and b.is_cards(0) and b.facts().get("done") is False, out[-400:] + str(b.log()["status"]))
+    code, out = b.rotate()
+    check("and the next run turns the one that waited, never the one they asked back", code == 0 and b.is_turned(2) and b.is_cards(0) and b.facts().get("done") is True, out[-400:])
+
+    # ---- a "problem" the version before left on a clip it later turned
+    back_to(turned)
+    log = b.log()
+    log["turns"][0]["problem"] = "[Errno 1] Operation not permitted"
+    (b.st / "clip-rotations.json").write_text(json.dumps(log), encoding="utf-8")
+    code, out = b.rotate("--undo", "--only", "MVI_8002.MP4")
+    check("an old note of trouble on a clip since turned and checked does not keep the step unfinished", code == 0 and b.log()["status"] == "done", str(b.log()["status"]))
+
+    # ---- a clip they have deleted since
+    back_to(turned)
+    b.path(0).unlink()
+    code, out = b.rotate("--undo")
+    check("--undo with one clip gone from the folder says so in plain words and puts the others back (exit 0)",
+          code == 0 and "no longer in the backup's folder" in out and "Errno" not in out and b.is_cards(1) and b.is_cards(2), out[-500:])
+
+    # ---- the drive refuses, on a clip an undo had already put back
+    back_to(turned)
+    set_note(0, bytes.fromhex(b.entry(0)["was"]))
+    (b.st / "clip-rotations.json").write_text("{", encoding="utf-8")
+    (b.st / "clip-rotations.prev.json").unlink(missing_ok=True)
+    got, text = py(f"""
+import clips, errno
+real = clips._write_window
+def no(path, *a, **k):
+    raise PermissionError(errno.EACCES, "no")
+clips._write_window = no
+out(clips.apply_rotations({str(b.st)!r}))
+""", env=b.env)
+    check("a clip that holds the card's bytes and can't be written is left, and both lists are made to say what it really is",
+          got == 0 and b.is_cards(0) and agree(0) and not b.manifest(0).get("turned") and b.log()["status"] == "done", text[-500:])
+
+    # ---- a full drive, from any save on
+    bad = []
+    for n in range(1, 13):
+        back_to(first)
+        got, text = py(f"""
+import clips, errno, record_file
+c, real = [0], record_file.write_whole
+def full(p, *a, **k):
+    c[0] += 1
+    if c[0] >= {n}: raise OSError(errno.ENOSPC, "No space left on device")
+    return real(p, *a, **k)
+record_file.write_whole = full
+out(clips.apply_rotations({str(b.st)!r}))
+""", env=b.env)
+        plain = got == 1 and "STOP: The drive would not take" in text and "Traceback" not in text
+        code, out = b.rotate()
+        if not plain or code or not all(b.is_turned(i) for i in range(3)):
+            bad.append((n, got, text[-200:], code))
+    check("a drive that fills up at any point: a plain line, never a program error, and the next run finishes", not bad, str(bad[:3]))
+
+    # ---- the slow look is taken before the lock, and only once
+    back_to(first)
+    got, text = py(f"""
+import clips, join_shoots, this_computer
+Path(join_shoots.LOCK).parent.mkdir(parents=True, exist_ok=True)
+seen, real = [], clips._turn_of
+def look(*a):
+    with open(join_shoots.LOCK, "ab") as f:
+        free = this_computer.try_lock(f)
+        if free: this_computer.unlock(f)
+    seen.append(bool(free))
+    return real(*a)
+clips._turn_of = look
+code = clips.apply_rotations({str(b.st)!r})
+out([code, seen])
+""", env=b.env)
+    check("which way up each clip is gets looked at once, while the rename lock is free for others", got == [0, [True] * 3], text[-400:])
+
+    # ---- the report of a finished backup stops saying the clips are owed once they are turned
+    s = Backup(work, "w")
+    s.decide()
+    for p in s.st.glob("clip-rotations*.json"):
+        p.unlink()
+    with holding(s.home):
+        code, out = s.night()
+    s.st = s.drive / ".studio" / s.session.name
+    page = s.st / "report.html"
+    said = page.is_file() and "were not turned upright in this backup" in page.read_text(encoding="utf-8")
+    if this_computer_is_a_mac():
+        check("a backup made while a rename was at work finishes, and its report says the clips are still on their side", code == 0 and said, out[-500:])
+        code, out = s.rotate()
+        text = page.read_text(encoding="utf-8")
+        check("turned later, the report is written again and says they are upright",
+              code == 0 and all(s.is_turned(i) for i in range(3)) and "were not turned upright" not in text and "have been turned upright" in text, out[-400:])
+
+    # ---- a folder of the backup that is a link
+    if WINDOWS:
+        return skip("a clip in a linked folder is never written through", "making a link needs a special right on a PC")
+    for name, to_card in (("a folder kept elsewhere", False), ("the memory card itself", True)):
+        back_to(first)
+        b.planned()
+        real = b.session / "DCIM"
+        away = b.card / "DCIM" if to_card else work / "v-elsewhere"
+        if to_card:
+            shutil.rmtree(real)
+        else:
+            real.rename(away)
+        os.symlink(away, real)
+        was = {q.name: sha(q) for q in away.rglob("*.MP4")}
+        code, out = b.rotate()
+        check(f"clips reached through a folder that is a link to {name} are never written into",
+              code == 0 and {q.name: sha(q) for q in away.rglob("*.MP4")} == was and all(b.entry(i)["status"] == "left" for i in range(3)), out[-400:])
+        real.unlink()
+        real.mkdir()
+    check("the cards are exactly as they were", b.card_untouched() and s.card_untouched())
+
+
+def this_computer_is_a_mac():
+    return sys.platform == "darwin"
+
+
+GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review}
 
 
 def main():
