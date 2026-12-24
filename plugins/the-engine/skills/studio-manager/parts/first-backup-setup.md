@@ -22,7 +22,8 @@ It writes nothing. It answers one of these ways:
 
 - **`WOULD CHOOSE: <place> | <drive name> | <where in words>`** (exit 0). Exactly one external drive is plugged in, photos can be saved to it today and it has room for this card, so that is the drive. Ask nothing; go on with `parts/backup.md`. The backup itself saves the choice, and only after its own checks have passed, so a drive that turns out not to work is never left on file. (`SET: ...` means a drive was already on file: the same, go on.)
 - **`ASK which-drive`** (exit 3), followed by the drives. More than one drive is plugged in and it cannot tell which is theirs. This is the one question (below).
-- **`ASK is-this-the-drive`** (exit 3). One thing is plugged in and it may be a memory card or a USB stick, so it is not chosen by itself. The one question in a yes or no shape; the lines it prints give the words and the command.
+- **`ASK is-this-the-drive`** (exit 3). One thing is plugged in and it may be a memory card or a USB stick (it is called Untitled or NO NAME, or sits in a card reader, say), so it is not chosen by itself. The one question in a yes or no shape; the lines it prints give the words and the command.
+- **`NOT OFFERED: ...`** under a question: say it only if they ask about that drive; its `set --mine` line only when they say it is their photo drive.
 - **`ASK no-drive`** (exit 4). No external drive is plugged in, or the only one cannot be used today (it can be read but not written to, or has no room for this card). When it prints a line to say first, say it as it is. This is the same one question in its other shape (below).
 - **`STOP: Your memory card has stopped answering...`**: pass it on as it is (`parts/backup.md`, step 4).
 

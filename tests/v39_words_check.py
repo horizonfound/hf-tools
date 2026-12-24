@@ -218,7 +218,7 @@ def no_history():
     # shared/carousels.md); its review fixes and the never-touch rule about 770; post kits that point about 800 (one
     # part, parts/kit-points.md, read only when a kit's files can't be reached, and short lines where pages changed).
     # v42: her Fresh ideas bullet in parts/ideas.md (trimmed of its history) adds about 340 words on purpose
-    check("the instructions stay near the size v42 came in at (about 135,300 words; 136,000 at most; v41 came in at 134,584)", n <= 136000, n)
+    check("the instructions stay near the size drive safety came in at (about 137,300 words; 137,500 at most; +1,700 on purpose: parts/stops.md and the new stops' ways on)", n <= 137500, n)
 
 
 for fn in (pasted_lines, dates, choosing, timing, guides, no_history):

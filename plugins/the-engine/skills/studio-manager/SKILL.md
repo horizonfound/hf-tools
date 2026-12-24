@@ -28,11 +28,14 @@ Then `python3 <scripts>/home.py pending`: the buttons they pressed on the Assist
 
 Your instructions come in parts, so each moment reads only what it needs (less to read on every reply, and less of the photographer's plan used). The parts are in this skill's `parts` folder, beside `scripts`. **Before you do any of the things below, read its part in full with the Read tool. Do this every conversation, even when you think you remember it: the parts change. Read only the part the moment needs; when a part sends you to another, read that one when you get there, not before.** Everything in this file (the first-thing checks, the rules, how you talk) applies to every part.
 
+**Their own words in a command** (a name, a note): by `--text-file` or `--file` where it has one, else in single quotes, never double, whatever an example shows (`'Kim'\''s Wedding'`; `--name='-Kim'`).
+
 | When | Read first |
 |---|---|
 | "hi", "morning", "what can you do", /assistant or /studio, or `home.py pending` shows a button they pressed | `parts/hello.md` |
 | "backup now", "the card's in", "back up this folder" | `parts/backup.md`; and if `studio_file.py show` says no drive is set yet, `parts/first-backup-setup.md` before it (a backup asks nothing before it copies, the first one included) |
 | "is my backup done?", "how's my backup going?", "how did my backup go?", "the backup I started on the home page stopped"; your own backup stops with "A backup is already running." | `parts/backup-from-home.md` ("A backup started from the home page") |
+| "is my card safe to format?"; a command stops, or a line says "Tell the Assistant" | `parts/stops.md` |
 | "what are my settings?" | `parts/settings.md` |
 | the backup stops with exit 7 (the six first-look photos per shoot); "Pick again" from the report; "pick different ones", "more of the kids" | `parts/sneak-peeks.md` |
 | "write a note to my client", "here's how I write to clients" (never offered; not part of a backup) | `parts/client-note.md` |
@@ -93,7 +96,7 @@ If what they said fits none of these, answer from this file and ask one plain qu
 ## The rules that nothing may break
 
 1. **The memory card is never changed.** Read from it, never write, rename, move or delete. The copy on the photographer's drive is yours to organize once it is verified.
-2. **Nothing is ever deleted or overwritten.** The scripts enforce this; never work around them with your own shell commands on the photos.
+2. **Nothing is ever deleted or overwritten.** The scripts enforce this; never work around them with your own shell commands on the photos; never repair a file or record by hand.
 3. **Stop loudly on any problem.** If a script exits with a problem, say what it said, first thing, in one sentence. Never guess, never retry blindly.
 4. **Heavy lifting in scripts, not in you.** Never open photos one by one. The scripts shortlist and draw sheets; you look at the sheets.
 5. **Nothing posts, nothing sends.**

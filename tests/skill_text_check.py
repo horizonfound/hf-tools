@@ -2657,8 +2657,87 @@ def check_v12_review_fixes():
          "**+ Add photos** on a post kit's own page and on its reel page" in photos and "the reel page's button opens that folder instead" in photos)
 
 
+def check_drive_safety():
+    """The drive safety build: "is my card safe to format?", what to do at a stop, their own words in a command, and
+    every new command, flag and line the parts name (each held to the script that has it)."""
+    print("\nDrive safety: the card question, the stops, and the new ways on")
+    core, part = read(SM / "SKILL.md"), lambda n: re.sub(r"\s+", " ", read(SM / "parts" / n)) if (SM / "parts" / n).exists() else ""
+    stops, backup = part("stops.md"), part("backup.md")
+    whole = " ".join(re.sub(r'"[ \t]*(?:#[^\n]*)?\n\s*(?:\+\s*)?f?"', "", read(p)) for p in sorted(SCRIPTS.glob("*.py")))
+    row = next((ln for ln in core.splitlines() if ln.startswith("|") and "`parts/stops.md`" in ln), "")
+    case("the core's table sends the card question, a stop and Tell the Assistant to parts/stops.md",
+         "is my card safe to format?" in row and "a command stops" in row and "Tell the Assistant" in row, row)
+    case("D3: the answer never comes from memory or an old report, only from the card that is in now",
+         "Never answer from memory or a past backup's report." in stops and "studio_file.py cards" in stops and "night.py --check --source" in stops
+         and "No card in:" in stops)
+    yes, no = stops.partition("**Anything else: \"Keep the card.\"**")[::2]
+    case("... only two lines mean yes, and both are night.py's own", '"This card is already safe"' in yes and '"The card is in the ledger."' in yes
+         and "This card is already safe" in whole and "The card is in the ledger." in whole)
+    case("... every doubtful case keeps the card: another card, unfinished, damaged, can't tell, a rename, a sample, an unread folder, a stop",
+         all(x in no for x in ("PREFLIGHT OK", "Picking up where the backup left off", "damaged copies", "I can't tell", "a rename or join to finish",
+                               "a sample", "not everything on it could be read", "any STOP or question")))
+    case("... backup.md sends the question there, and its Done line calls a card safe only after a clean end",
+         'or "is my card safe to format?": `parts/stops.md`' in backup and 'only when it ended clean, no "Keep the card"' in backup
+         and "Keep the card: not everything on it could be read" in backup)
+    never = stops[stops.find("**Never, to get past a stop:**"):stops.find("| The line |")]
+    case("T17: a stop is never got past by hand: no file moved, renamed, copied or deleted, no record edited, no log used to undo, no card touched",
+         all(x in never for x in ("move, rename, copy or delete a file of theirs with the shell", "edit, delete or swap a record", "undo moves by hand from a log",
+                                  "write to, eject or format a card", "without the yes it names")))
+    case("... with nothing left to try: change nothing more, say what is known, and keep the card",
+         "change nothing more, say what is known, say this one needs Horizon Found, and keep the card" in stops)
+    case("... the core holds the same rule", "never repair a file or record by hand" in core)
+    lines = ("I can't tell whether this card is already backed up", "This card was backed up, but", "A rename or join of this backup has to finish first",
+             "already exists at the destination and is different", "You already have a folder called", "is not the one your photos go on",
+             "I can't read your settings", "own disk is full", "no longer match what came off the card", "I can't read my own note",
+             "own records can't be read", "could not be matched", "STILL NEEDS A LOOK")
+    missing = [x for x in lines if '"' + x not in stops or x not in whole]
+    case("... each line the table names is one a script really says", not missing, missing)
+    asked = [ln for ln in read(SM / "parts" / "stops.md").splitlines() if ln.startswith("|")] if stops else []
+    flags = {"--again": "only when they ask", "--set-aside-differing": "On a yes", "--mine": "Only when they say it is their own drive", "adopt": "on their yes", "--another": "only if they ask",
+             "reel_page.py set-aside": "only on a yes"}
+    bad = [f for f, w in flags.items() if not any(f in ln and w in ln for ln in asked)]
+    case("... and a flag that changes something stands beside the yes it needs", not bad, bad)
+    n = len(read(SM / "parts" / "stops.md").split()) if stops else 0
+    case("... the part stays short (700 words at most)", 0 < n <= 700, n)
+    # every script and flag named by the new text exists in that script
+    named = {"stops.md": ("night.py --check", "night.py --again", "night.py --set-aside-differing", "join_shoots.py --finish", "studio_file.py --mine", "studio_file.py --drive",
+                          "studio_file.py found", "studio_file.py adopt", "edit_queue.py --place", "posts.py --another", "posts.py --home", "rename_shoot.py --standing", "reel_page.py set-aside"),
+             "backup.md": ("night.py --second-asked", "clips.py --undo", "clips.py --only", "clips.py rotate", "client_note.py --text-file"),
+             "backup-from-home.md": ("backup_job.py --words",), "second-copy.md": ("second_copy.py --asked", "second_copy.py --replace-lost"),
+             "kit-points.md": ("kit_points.py repair", "kit_points.py back"), "new-kit-box.md": ("new_kit_box.py mend", "new_shoot.py --add", "new_shoot.py --name"),
+             "arrange-shared.md": ("kit.py --from-before", "kit.py --number-again"), "carousel-picker.md": ("kit.py --bring-back", "kit.py set-aside"),
+             "report-changes.md": ("shoot_report.py --card", "shoot_report.py unlink")}
+    bad = [(p, x) for p, xs in named.items() for x in xs if x.split()[1] not in part(p) or '"' + x.split()[1] + '"' not in read(SCRIPTS / x.split()[0])]
+    case("every command and flag the parts now name is in the part and in its script", not bad, bad)
+    sec = part("second-copy.md")
+    case("second-copy.md: --asked and --replace-lost only on their yes, never for a drive merely unplugged, and their changed files are theirs to move",
+         "Only on a yes, the same command with `--asked`" in sec and "never merely unplugged" in sec and "only on a yes `--to" in sec and "They move them out of that folder first; you never do." in sec)
+    home = part("backup-from-home.md")
+    case("backup-from-home.md: a watchdog's stop is carried on with the printed arguments and no others; another card is refused",
+         "backup_job.py status --words" in home and "use those and no others" in home and "Another card in the reader is refused" in home)
+    case("first-backup-setup.md names the drives that get the one question", "Untitled or NO NAME, or sits in a card reader" in part("first-backup-setup.md")
+         and "`NOT OFFERED: ...`" in part("first-backup-setup.md") and "NOT OFFERED" in whole)
+    case("hello.md: settings that can't be read are not a first hello", '"settings-unreadable": they are not new' in part("hello.md") and '"settings-unreadable"' in whole)
+    case("kit-points.md and new-kit-box.md: a damaged record is repaired by its command, and what it could not put back is added again",
+         "read its lines back" in part("kit-points.md") and "add again with + Add photos and videos" in part("kit-points.md") and "`new_kit_box.py mend`" in part("new-kit-box.md"))
+    case("arrange-shared.md: photos are numbered again only on their yes, told what it can do", "`--number-again` only on their yes, after saying" in part("arrange-shared.md"))
+    case("photos-in.md: the drop box is called clear only when the command says so", "Say \"clear\" only when the command's own last line does" in part("photos-in.md"))
+    after = part("after-the-report.md")
+    case("after-the-report.md: a refused folder rename is run again, not --finish", "(not `--finish`)" in after and "(or `--finish`)" not in after)
+    small = part("where-things-live.md")
+    case("where-things-live.md names the new small files, to be left alone", all(x in small for x in (".prev.json", ".damaged-", "set-aside/", "partly-read.json", "card-key.json", "Leave them all.")))
+    # N50
+    case("N50: the core says their own words go by a file, else in single quotes, never double",
+         "by `--text-file` or `--file` where it has one, else in single quotes, never double" in core and "`--name='-Kim'`" in core)
+    left = [p.name for p in [SM / "SKILL.md", *sorted((SM / "parts").rglob("*.md"))] if re.search(r"client_note\.py told[^`\n]*--text \"|kit\.py told[^`\n]*--text \"", read(p))]
+    case("... and no part passes what they said inside double quotes", not left, left)
+    for g in ("SETUP-GUIDE.md", "SETUP-GUIDE-PC.md"):
+        case(f"docs/{g} says the one question a first backup may ask about an Untitled drive, and that protected photos are backed up like any other",
+             "Should your photos go on Untitled?" in read(ROOT / "docs" / g) and "marked Protect in the camera" in read(ROOT / "docs" / g))
+
+
 def main():
-    for fn in (check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_words_v36, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_posting, check_whole_build, check_talking,
+    for fn in (check_drive_safety, check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_words_v36, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:

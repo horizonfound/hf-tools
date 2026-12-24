@@ -118,7 +118,7 @@ Nothing is ever posted for you. The kit is yours to post from. Every post kit yo
 
 1. Put your memory card in.
 2. In the Code message box, type **backup now** and press Return. (You can also press the microphone key on your keyboard and say it. **[check: which dictation to point to; Claude's own `/voice` is documented for the terminal only]**)
-3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks that. (Or start from the home page: **Back up a card**, pick the drive and the folder the first time, then **Start the backup**.)
+3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks that. It also asks once, "Should your photos go on Untitled?", when your drive looks like it could be a memory card: say yes only if it is your own drive, never a card. Photos you marked Protect in the camera are backed up like any other, and the copies aren't locked. (Or start from the home page: **Back up a card**, pick the drive and the folder the first time, then **Start the backup**.)
 4. Then it says:
 
    **You can walk away. I'll have the report ready when you're back.**
