@@ -75,6 +75,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import posts  # noqa: E402
+import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -142,6 +143,19 @@ def content():
         return None
     c = h / posts.CONTENT_NAME
     return c if c.is_dir() else None
+
+
+def _why_no_content():
+    """T20 and T48 (v26 drive safety): why there is no Your Content, when it is one of the two reasons that have a line of
+    their own (the settings can't be read right now; Your Content is gone from an Assistant folder that had post kits).
+    None for a first-timer and for a drive that isn't plugged in, whose line is what it always was. A look."""
+    try:
+        h = posts.home()
+        if h is None:
+            return studio_file.CANT_READ if posts.settings_unread() else None
+        return posts.content_gone(h) if h.is_dir() else None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
 
 
 def _kit_dirs(c):
@@ -237,6 +251,9 @@ def ensure():
     Raises Trouble when the Assistant's folder is not set up or not there."""
     c = content()
     if c is None:
+        why = _why_no_content()                 # T20, T48 (v26 drive safety): the true reason, when it is known
+        if why:
+            raise Trouble(why)
         raise Trouble("The Assistant's folder isn't set up yet, or its drive isn't plugged in. Nothing was made.")
     kit_mod = _kit()
     HOME.mkdir(parents=True, exist_ok=True)
@@ -384,15 +401,17 @@ def member_point(vault_kit, row):
     return home, pt
 
 
-def _point_at(home, pt, ask=False):
+def _point_at(home, pt, ask=False, strict=False):
     """What a page is told about one pointed item of a post kit: None when it can be used as it is, else {"s": state,
-    "w": the plain line, "l": the small label}. Never a path. `ask`: a file only in iCloud is asked for."""
+    "w": the plain line, "l": the small label}. Never a path. `ask`: a file only in iCloud is asked for.
+    `strict` (N23, v26 drive safety): it is about to be USED at full size, so its first megabyte is asked too (kit_points.where):
+    a photo saved again in the same second at the same size is "changed", as it is in the post kit itself."""
     import kit_points
     import vault_points as VP
     if pt is None:
         why = kit_points.why_unreadable(home)
         return {"s": "unreadable" if why else "gone", "w": why or POINT_WORDS["gone"], "l": ""}
-    w = kit_points.where(home, pt)
+    w = kit_points.where(home, pt, strict=True) if strict else kit_points.where(home, pt)
     if w["state"] == "here":
         return None
     if w["state"] == "away":
@@ -407,10 +426,10 @@ def _point_at(home, pt, ask=False):
     return {"s": w["state"], "w": words, "l": VP.label(w), "d": w["drive"]}
 
 
-def member_at(vault_kit, row, ask=False):
+def member_at(vault_kit, row, ask=False, strict=False):
     """_point_at for a row of the vault's list. None too for a row that is not from a post kit that points."""
     got = member_point(vault_kit, row)
-    return None if got is None else _point_at(got[0], got[1], ask)
+    return None if got is None else _point_at(got[0], got[1], ask, strict)
 
 
 def video_point(home, name):
@@ -1055,6 +1074,11 @@ ADD_WORDS = {
     "working": "Copying {n} of {of}…",
     "starting": "Looking at the photos in that folder…",
     "stopped": "The copy stopped before it finished. Nothing is lost; add the same folder again to finish.",
+    # D1 and D13 (v26 drive safety), for this older way too: a folder that wouldn't open, and photos that are only in iCloud
+    "shut": " {n} folder{s} in there couldn't be opened, so nothing in {it} was copied. Once {it} can be opened, add this folder again.",
+    "shut_only": "That folder, or a folder in it, couldn't be opened, so nothing was copied. Check that it opens, then add it again.",
+    "not_here": " {n} more {are} only in iCloud, not on this {computer} yet, so {they} copied. Open that folder in {files}, download {them}, then add this folder again.",
+    "not_here_only": "Nothing was copied: the {n} photo{s} there {are} only in iCloud, not on this {computer} yet. Open that folder in {files}, download {them}, then add it again.",
 }
 
 
@@ -1076,7 +1100,43 @@ def _adds(vault_kit):
     return {"adds": [r for r in runs if isinstance(r, dict) and isinstance(r.get("files"), list)]}
 
 
+ADD_JOB_LOCK = "vault-add-job.lock"      # held by the page's own add for as long as that program lives (T51)
+_JOB_HOLD = []
+
+
+def _hold_job(vault_kit):
+    """T51 (v26 drive safety), as new_shoot's job: the page's add holds a lock until its program ends, however it ends (the
+    computer lets go of it), so "is it still running?" is asked of the lock and never of a number that belongs to some
+    other program after a restart ("Adding 12 of 48..." for ever). No locks on this drive: by its number, as before."""
+    try:
+        f = open(Path(vault_kit) / ".kit" / ADD_JOB_LOCK, "ab")
+    except OSError:
+        return
+    if this_computer.try_lock(f):
+        _JOB_HOLD.append(f)                     # kept open, and so held, until this program ends
+    else:
+        f.close()
+
+
+def _job_running(vault_kit, d):
+    """Is the add of this record still running? False only when it is surely gone."""
+    if this_computer.still_running(d.get("pid")) is False:
+        return False
+    if d.get("lock") is not True:
+        return True
+    try:
+        with open(Path(vault_kit) / ".kit" / ADD_JOB_LOCK, "ab") as f:
+            if this_computer.try_lock(f):
+                this_computer.unlock(f)
+                return False
+    except OSError:
+        pass
+    return True
+
+
 def _job_write(vault_kit, **facts):
+    if _JOB_HOLD:
+        facts["lock"] = True
     try:
         _write_whole(Path(vault_kit) / ".kit" / ADD_JOB, dict(facts, pid=os.getpid(), when=datetime.now().isoformat(timespec="seconds")))
     except OSError:
@@ -1099,8 +1159,11 @@ def add_job(vault_kit):
     """What the page follows: {"state": "none" | "working" | "done" | "stopped", "words", "done", "of", "copied"}.
     A job whose process is gone while its record still says working is "stopped" (the next add finishes it)."""
     d = _json(Path(vault_kit) / ".kit" / ADD_JOB)
+    if d.get("state") == "working" and not _job_running(vault_kit, d):
+        # (v26 drive safety) it ended between the two looks: its own last line is read, never "stopped" over a finished one
+        d = _json(Path(vault_kit) / ".kit" / ADD_JOB) or d
     state = d.get("state") if d.get("state") in ("working", "done", "stopped") else "none"
-    if state == "working" and this_computer.still_running(d.get("pid")) is False:
+    if state == "working" and not _job_running(vault_kit, d):
         words = ADD_WORDS["stopped"]
         if d.get("kind") == "point":            # v35: an add that points (nothing was being copied)
             import vault_points
@@ -1235,8 +1298,15 @@ def _add_words(res):
         return w["held"].format(why=res["held"], n=res["copied"] + res["there"], of=res["photos"])
     left = sum(res["left"].values())
     tail = w["left"].format(n=left, s=_s(left), they="it is" if left == 1 else "they are") if left else ""
+    shut, away = len(res.get("shut") or []), len(res.get("not_here") or [])
+    facts = {"n": away, "s": _s(away), "are": "is" if away == 1 else "are", "them": "it" if away == 1 else "them",
+             "computer": this_computer.COMPUTER, "files": this_computer.FILES_APP}
+    shut_line = w["shut"].format(n=shut, s=_s(shut), it="it" if shut == 1 else "them") if shut else ""      # D1
     if not res["photos"]:
-        return w["none"] + tail
+        if away:                                # D13: never "no finished photos" over photos that are only in iCloud
+            return w["not_here_only"].format(**facts) + tail + shut_line
+        return (w["shut_only"] if shut else w["none"]) + tail
+    tail += (w["not_here"].format(they="it wasn't" if away == 1 else "they weren't", **facts) if away else "") + shut_line
     unread = len(res.get("unread") or [])
     bad = len(res["problems"]) - unread
     out = ""
@@ -1342,7 +1412,7 @@ def add(vault_kit, folder, progress=None):
     if not is_vault(vault_kit):
         raise Trouble("That folder isn't the vault. Nothing was changed.")
     res = {"ok": False, "refused": None, "photos": 0, "copied": 0, "there": 0, "left": {}, "problems": [], "held": None,
-           "unread": []}
+           "unread": [], "shut": [], "not_here": []}
     try:
         src = Path(folder).expanduser()
         src = src.resolve() if src.is_dir() else src
@@ -1371,7 +1441,7 @@ def add(vault_kit, folder, progress=None):
                         earlier[f["src"]] = f
         run = next((r for r in log["adds"] if r.get("status") == "copying" and this_computer.same_place(r.get("from", ""), where)), None)
         files, left = [], {}
-        for rel in posts.walk(src):
+        for rel in posts.walk(src, res["shut"]):        # D1 (v26 drive safety): a folder that can't be opened is said, never nothing
             k = posts.kind(rel)
             if k != "photo":
                 label = {"raw": "RAW file", "video": "video", "working": posts.WORKING.get(Path(rel).suffix.lower(), "working file")}.get(k, "other file")
@@ -1379,6 +1449,7 @@ def add(vault_kit, folder, progress=None):
                 continue
             files.append(rel)
         res["photos"], res["left"] = len(files), left
+        res["not_here"] = [Path(r).name for r in posts.only_in_icloud(src) if posts.kind(r) == "photo"]     # D13
         taken, seen, plan = _taken(photos_dir), {}, []
         shoots, shoot_seen = _shoot_index(vault_kit), {}
         own_sizes, own_seen = _own_by_size(vault_kit), {}
@@ -2076,7 +2147,7 @@ def members_held(vault_kit, numbers):
     out = []
     for x in _rows(Path(vault_kit) / ".kit" / "sheet.json"):
         if x["n"] in want:
-            at = member_at(vault_kit, x, ask=True)
+            at = member_at(vault_kit, x, ask=True, strict=True)     # N23 (v26 drive safety): the very gate Make goes through
             if at:
                 out.append({"id": "", "n": x["n"], "what": "photo", "state": at["s"], "words": at["w"], "at": at})
     return out
@@ -2095,6 +2166,15 @@ def keep(vault_kit, number=None, pid=None):
 
 def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
+
+
+def _say_shut(res):
+    """D1 (v26 drive safety): the folders inside the one they added that wouldn't open, by name (for the chat)."""
+    shut = list(res.get("shut") or [])
+    for rel in shut[:20]:
+        say(f"Couldn't be opened, so nothing in it was added: {rel or 'the folder itself'}")
+    if len(shut) > 20:
+        say(f"... and {len(shut) - 20} more folders that couldn't be opened.")
 
 
 def _say_relist(res):
@@ -2180,6 +2260,7 @@ def main():
             job = getattr(a, "job", False)
             prog = None
             if job:
+                _hold_job(v)
                 _job_write(v, state="working", words=vault_points.OUR_WORDS["starting"], done=0, of=0, kind="point")
 
                 def prog(done, of):
@@ -2201,6 +2282,7 @@ def main():
                 say(f"Left out: {n} {label}{'' if n == 1 else 's'}.")
             for name in res["unread"]:
                 say(f"Could not be read, left out: {name}")
+            _say_shut(res)
             away = list(res.get("not_here") or [])          # D13 (v26 drive safety): never passed over in silence
             for name in away[:20]:
                 say(f"Only in iCloud, not on this computer, not added: {name}")
@@ -2218,6 +2300,7 @@ def main():
                 say(f"Made the vault: \"{v.name}\" in {posts.CONTENT_NAME}.")
             prog = None
             if a.job:
+                _hold_job(v)
                 _job_write(v, state="working", words=ADD_WORDS["starting"], done=0, of=0)
 
                 def prog(done, of, _end):
@@ -2239,6 +2322,9 @@ def main():
                 say(f"Left where it is, not copied: {n} {label}{'' if n == 1 else 's'}.")
             for name in res["problems"]:
                 say(f"Not in the vault: {name}")
+            _say_shut(res)
+            for name in (res.get("not_here") or [])[:20]:
+                say(f"Only in iCloud, not on this computer, not copied: {name}")
             if res["refused"] == "busy":
                 return 2                        # another copy is running: a stop to try again, not "not a folder to add"
             if res["refused"]:

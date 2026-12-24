@@ -766,7 +766,8 @@ out({"added": res["added"], "looked": [len(looked[0]), looked[1]], "reads_look":
     check("the ordinary day: an unchanged library photo goes into a single post exactly as before (the same file, in one go)",
           ok and names_of(got["got"]) == ["a.png"] and got["got"][1][0]["linked"] is (not os.environ.get("STUDIO_NO_LINK_FOR_TESTS"))
           and got["same"] is True and got["runs"] == 1 and got["box"][-1] == "done", got)
-    check("the price: one megabyte of that one photo is read at the press", ok and got["reads_use"] == ["a.png"], got and got["reads_use"])
+    # (joined with the points area's N22: the box's own mark of what was chosen is a second look at that megabyte)
+    check("the price: one megabyte of that one photo is read at the press, twice at most", ok and set(got["reads_use"]) == {"a.png"} and len(got["reads_use"]) <= 2, got and got["reads_use"])
     if not ok:
         return
 
@@ -1136,9 +1137,410 @@ out({"got": got, "runs": len(RUNS), "status": last["status"], "skips": [m.get("s
     check("no original was changed by any of it", {p.name: p.read_bytes() for p in shoot.iterdir()} == before)
 
 
+# ---------------------------------------------------------------- the joined build: this area's side of each connection, with the real code of both
+
+JOIN_START = LIB_START + r"""
+import studio_file, new_shoot, this_computer, kit as K
+SHOOT = Path(os.environ["J_SHOOT"])
+content = posts_home = None
+import posts
+content = posts.home() / posts.CONTENT_NAME if posts.home() else None
+def saved_again(path, data):
+    st = path.stat()
+    assert len(data) == st.st_size
+    path.write_bytes(data)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+def new(n):
+    return bytes.fromhex(os.environ["J_NEW"]).replace(b"\x0a\x0a\xc8", bytes((10, 10, 200 + n)))
+def tree(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in Path(d).rglob("*") if p.is_file() and not p.name.endswith(".lock")}
+def job(a):
+    code = B.run_job(a["tray"])
+    return code, B._json(B.tray_dir(a["tray"]) / "job.json") if hasattr(B, "_json") else None
+"""
+
+
+def join_world(work, name, drives=("PHOTODRV", "OTHERDRV")):
+    base, places, env = world(work, name, drives)
+    shoot = places[drives[-1]] / "Finals"
+    shoot.mkdir()
+    for i, n in enumerate(("a.png", "b.png", "c.png", "d.png")):
+        (shoot / n).write_bytes(png(90, 60, (200, 40 * i, 10)))
+    return base, places, dict(env, J_SHOOT=str(shoot), J_NEW=png(90, 60, (10, 10, 200)).hex()), shoot
+
+
+def JOIN_POINTS(work):
+    group("joined with the points area: a pointing post kit's photo and video asked strictly, the box's mark on a library file, the box's own job")
+    if not can_measure():
+        skip("JOIN_POINTS", "this computer can't measure a picture (no sips, no Pillow), so no single post can be filled")
+        return
+    base, drives, env, shoot = join_world(work, "join-points")
+    exp = drives["PHOTODRV"] / "Wedding exports"
+    exp.mkdir()
+    for i, n in enumerate(("w1.png", "w2.png")):
+        (exp / n).write_bytes(png(90, 60, (20, 60 * i, 210)))
+    (exp / "v1.mov").write_bytes(pretend_photo("v1", 5000))
+    (exp / "v2.mov").write_bytes(pretend_photo("v2", 5000))
+    code, text = run("new_kit_box.py", "new", "Wedding", exp / "w1.png", exp / "w2.png", exp / "v1.mov", exp / "v2.mov", env=env)
+    check("a pretend post kit that points at two photos and two videos was made (new_kit_box.py, the real command)", code == 0, text)
+    env["J_EXP"] = str(exp)
+    clips = r"""
+import reel_page
+EXP = Path(os.environ["J_EXP"])
+kit = SP.standing_kit()
+W = next(k for k in posts.kits(posts.home()) if "Wedding" in Path(k if not isinstance(k, dict) else k.get("path", k.get("kit"))).name)
+W = Path(W if not isinstance(W, dict) else W.get("path", W.get("kit")))
+with arrange.locked(reel_page.lock_path(W)):
+    rec, _rows, _stamp = reel_page.sync(W)
+    if not rec.get("moments"):
+        rec["moments"] = [{"id": "m%d-abcdef" % i, "video": "Footage/v%d.mov" % i, "start": 0.0, "end": 1.5, "photo": None, "label": "", "keep": True,
+                           "named": False, "by": "you", "set": True} for i in (1, 2)]
+        reel_page.save(W, rec)
+"""
+    ask = r"""
+ids = [pid("w1.png"), pid("w2.png")]
+cids = ["c:%s:m%d-abcdef" % (W.name, i) for i in (1, 2)]
+"""
+    code, text, got = py(JOIN_START + clips + ask + r"""
+out({"before": [len(L.resolve(ids, use=True)[0]), len(L.resolve(cids, use=True)[0]), vault.members_held(v, [rows()["w1.png"]["n"], rows()["w2.png"]["n"]])]})
+""", env)
+    check("the ordinary day: a pointing post kit's photos and clips are all usable, through kit_points' own record",
+          code == 0 and got is not None and got["before"] == [2, 2, []], got or text)
+    # (a program of its own: kit_points remembers a first megabyte it has just read for a few seconds)
+    code, text, got = py(JOIN_START + clips + ask + r"""
+saved_again(EXP / "w1.png", new(1))
+saved_again(EXP / "v1.mov", (b"saved again " * 500)[:5000])
+P.forget_drives()
+READS.clear()
+look = [len(L.resolve(ids)[0]), len(L.resolve(cids)[0]), list(READS)]
+n1, n2 = rows()["w1.png"]["n"], rows()["w2.png"]["n"]
+held = vault.members_held(v, [n1, n2])
+used = vault.use(v, [n1, n2])
+photo = stopped(lambda: L.link_into(kit.name, ids, "Photos"))
+other = stopped(lambda: L.link_into(kit.name, ids[1:], "Photos"))
+hc = []
+kept, _left = L.resolve(cids, hc, use=True)
+made = L.make("broll", cids[:1])
+out({"look": look, "held": [[h["n"], h["state"], h["words"]] for h in held], "n1": n1, "used": [used["ok"], used["words"]],
+     "photo": photo, "other": names(other), "clips": [[k["name"] for k in kept], [h["at"]["s"] for h in hc]], "made": [made[1]["ok"], made[1]["words"]],
+     "line": vault.POINT_WORDS["changed"], "started": len(STARTED), "in": listing(kit / "Photos")})
+""", env)
+    ok = code == 0 and got is not None
+    line = ok and got["line"]
+    check("stays the same: a page that only looks still finds them, and reads nothing", ok and got["look"] == [2, 2, []], got and got["look"] or text)
+    check("N23, joined: the gate a reel, a carousel or a talking reel made from the library goes through (vault.use) holds the shoot's photo that was saved again in the same second",
+          ok and got["held"] == [[got["n1"], "changed", line]] and got["used"] == [False, line], got and (got["held"], got["used"]))
+    check("N23, joined: ... and so does linking it into a single post; the photo beside it, not saved again, goes in",
+          ok and got["photo"] == ["stopped", line] and got["other"] == ["w2.png"] and got["in"] == ["w2.png"], got and (got["photo"], got["other"]))
+    check("N23, joined: ... and a clip whose video was saved again: held, and no single post is started from it",
+          ok and got["clips"] == [["v2.mov"], ["changed"]] and got["made"] == [False, line] and got["started"] == 0, got and (got["clips"], got["made"]))
+
+    # N22: the mark on a library file in a tray, and a run that has to wait for it
+    code, text, got = py(JOIN_START + r"""
+P.point(sorted(SHOOT.iterdir()), v)
+kit = SP.standing_kit()
+with B._TRAY:
+    tray = B.tray_new("single")
+    items = L.resolve([pid("a.png"), pid("b.png")], use=True)[0]
+    n = L.into_tray(tray, items)
+    again = L.into_tray(tray, items)
+    heads = [it.get("head") == P.head_hash(Path(it["src"])) for it in tray["items"]]
+    marks = [it["head"] for it in tray["items"]]
+    saved_again(SHOOT / "b.png", new(2))
+    L.into_tray(tray, [dict(items[1])])                         # ticked again after it was saved again: that file from now on
+    after = [it["head"] == P.head_hash(Path(it["src"])) for it in tray["items"]]
+out({"n": n, "again": again, "heads": heads, "after": after, "moved": marks[1] != tray["items"][1]["head"], "same": marks[0] == tray["items"][0]["head"]})
+""", env)
+    ok = code == 0 and got is not None
+    check("N22, joined: a library file in a tray carries its first megabyte's mark, as a file picked in the box does",
+          ok and got["n"] == 2 and got["again"] == 0 and got["heads"] == [True, True], got or text)
+    check("N22, joined: ticked again after it was saved again, it is that file from now on; the one beside it is as it was",
+          ok and got["after"] == [True, True] and got["moved"] is True and got["same"] is True, got)
+    away = base / "taken away by the test.png"
+    code, text, got = py(JOIN_START + r"""
+P.forget_drives()
+with B._TRAY:
+    tray = B.tray_new("single")
+    L.into_tray(tray, L.resolve([pid("c.png"), pid("d.png")], use=True)[0])
+    tray["ask"] = {"ticked": [it["id"] for it in tray["items"]], "name": None, "make": None, "kind": "photos"}
+    B.tray_save(tray)
+os.rename(SHOOT / "c.png", os.environ["J_AWAY"])                # its drive went between the choice and its turn
+r1 = B.run_job(tray["id"])
+first = box_runs()[-1]
+other = new(3)
+(SHOOT / "c.png").write_bytes(other)                            # and another picture is at that very place by the time it is finished
+B.finish_unfinished()
+kit = SP.standing_kit()
+in_kit = [n for n in listing(kit / "Photos") if (kit / "Photos" / n).read_bytes() == other]
+last = [r for r in box_runs() if r["id"] == first["id"]][0]
+out({"r1": r1, "status": first["status"], "heads": ["head" in m for m in first["moves"]], "wrong": in_kit, "now": last["status"], "in": listing(kit / "Photos")})
+""", dict(env, J_AWAY=str(away)))
+    ok = code == 0 and got is not None
+    check("N22, joined: a library photo that had to be waited for is never replaced by another picture found at its place later (it went into the single post)",
+          ok and got["heads"] == [True, True] and got["wrong"] == [] and "d.png" in got["in"], got or text)
+
+    # N26 through the box's own job: the plain line, not "stopped"
+    code, text, got = py(JOIN_START + r"""
+kit = SP.standing_kit()
+rec_file, mark = kit / ".kit" / "kit.json", kit / ".kit" / "single-post"
+good, m = rec_file.read_bytes(), mark.read_bytes()
+P.forget_drives()
+a = L.make("photos", [pid("d.png")])[1]
+rec_file.write_bytes(good[:30])
+mark.unlink()
+r = B.run_job(a["tray"])
+said = json.loads((B.tray_dir(a["tray"]) / B.JOB_NAME if hasattr(B, "JOB_NAME") else next(B.tray_dir(a["tray"]).glob("job*.json"))).read_text(encoding="utf-8"))
+listing_now = sorted(n for n in os.listdir(content) if n.startswith("Single posts"))
+rec_file.write_bytes(good)
+mark.write_bytes(m)
+b = L.make("photos", [pid("d.png")])[1]
+r2 = B.run_job(b["tray"])
+out({"a": a["ok"], "r": r, "state": said.get("state"), "words": said.get("words"), "line": SP.OUR_WORDS["kit_unread"], "kits": listing_now, "r2": r2})
+""", env)
+    ok = code == 0 and got is not None
+    check("N26, joined: + New single post through the box's own job says it can't read its notes, in the plain line (it said only that the copy stopped), and makes no second kit",
+          ok and got["a"] and got["r"] == 1 and got["state"] == "stopped" and got["words"] == got["line"] and got["kits"] == ["Single posts"], got or text)
+    check("N26, joined: once it reads again, the same press makes the single post", ok and got["r2"] == 0, got)
+
+    # the reel page's record can't be read (media's D14): its own line, nothing written over it
+    code, text, got = py(JOIN_START + r"""
+import reel_page
+kit = SP.standing_kit()
+SP.make_empty("photos")
+f = next((kit / ".kit").glob("reel-page.json"))
+was = f.read_bytes()
+os.chmod(f, 0)
+try:
+    got = SP._start_reel.__name__ and None
+    try:
+        SP._start_reel(kit, "Beach", "photos", [1])
+        got = "made"
+    except SP.Trouble as t:
+        got = str(t)
+    a = L.make("photos", [pid("d.png")])[1]
+    r = B.run_job(a["tray"])
+    said = json.loads(next(B.tray_dir(a["tray"]).glob("job*.json")).read_text(encoding="utf-8")).get("words")
+finally:
+    os.chmod(f, 0o644)
+out({"got": got, "line": reel_page.OUR_WORDS["record_unreadable"], "r": r, "said": said, "same": f.read_bytes() == was})
+""", env)
+    if WINDOWS or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        skip("D14 joined (the reel page's record)", "this computer can't play a file that refuses to open")
+    else:
+        ok = code == 0 and got is not None
+        check("D14, joined: a new single post while the kit's reel record can't be read stops with the reel page's own plain line, and that record is untouched",
+              ok and got["got"] == got["line"] and got["r"] == 1 and got["said"] == got["line"] and got["same"] is True, got or text)
+
+
+def JOIN_FOUNDATION(work):
+    group("joined with the foundation and the kits area: a full disk, settings that can't be read, Your Content gone, a folder that won't open, iCloud, a job that died")
+    base, drives, env, shoot = join_world(work, "join-found")
+    if can_measure():
+        code, text, got = py(JOIN_START + r"""
+P.point(sorted(SHOOT.iterdir()), v)
+kit = SP.standing_kit()
+if not SP.load_posts(kit)["posts"]:
+    SP.make_empty("photos")
+piece = SP.piece_now(kit, "reel")
+a, b = pid("a.png"), pid("b.png")
+boxes = lambda: sorted(p.name for p in (Path(os.environ["STUDIO_HOME"]) / "box").iterdir()) if (Path(os.environ["STUDIO_HOME"]) / "box").is_dir() else []
+os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000000"
+b0, runs0 = boxes(), len(box_runs())
+full = [stopped(lambda: L.link_into(kit.name, [a], "Photos")), L.make("photos", [a]), L.add_to_post(kit.name, piece, [a])]
+mid = [boxes() == b0, len(box_runs()) == runs0, len(STARTED), listing(kit / "Photos")]
+del os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"]
+fine = [stopped(lambda: L.link_into(kit.name, [a], "Photos"))[0], L.add_to_post(kit.name, piece, [b])[1].get("added")]
+out({"full": full, "mid": mid, "fine": fine, "line": this_computer.OWN_DISK_FULL})
+""", env)
+        ok = code == 0 and got is not None
+        no = ok and {"ok": False, "words": got["line"]}
+        check("T22, joined: with the computer's own disk full, linking, + New single post and From your library each say so in the one plain line",
+              ok and got["full"] == [["stopped", got["line"]], [200, no], [200, no]], got or text)
+        check("T22, joined: ... before a tray, a plan or a job is made; with room again the same presses work", ok and got["mid"] == [True, True, 0, []] and got["fine"] == ["in", ["b.png"]], got)
+    else:
+        skip("T22, joined", "this computer can't measure a picture (no sips, no Pillow)")
+
+    # T20: the settings can't be read. T48: Your Content is gone from a folder that had post kits
+    base2, drives2, env2, _s = join_world(work, "join-settings")
+    sf = Path(env2["STUDIO_HOME"]) / "studio.json"
+    good = sf.read_bytes()
+    ask = r"""
+import studio_file, posts, vault, single_posts as SP, new_shoot, library_page as L
+def stop(fn):
+    try:
+        return ["made", str(fn())]
+    except (SP.Trouble, vault.Trouble) as t:
+        return ["stopped", str(t)]
+    except SystemExit as e:
+        return ["exit", str(e)]
+out({"kit": stop(SP.standing_kit), "vault": stop(vault.ensure), "page": L.make_empty("photos"), "cant": studio_file.CANT_READ,
+     "unplugged": new_shoot.WORDS["unplugged"], "content": posts.CONTENT_NAME})
+"""
+    old_prev = {p: p.read_bytes() for p in Path(env2["STUDIO_HOME"]).glob("studio.prev*")}
+    for p in [sf, *old_prev]:
+        p.write_bytes(b'{"posts": {"ho')
+    code, text, got = py(ask, env2)
+    ok = code == 0 and got is not None
+    check("T20, joined: with settings that can't be read, a new single post and the library each say exactly that (they said 'didn't work' and 'isn't set up yet')",
+          ok and got["kit"] == ["stopped", got["cant"]] and got["vault"] == ["stopped", got["cant"]] and got["page"] == [200, {"ok": False, "words": got["cant"]}], got or text)
+    sf.write_bytes(good)
+    for p, b in old_prev.items():
+        p.write_bytes(b)
+    home = drives2["PHOTODRV"] / "The Assistant"
+    (home / ".studio").mkdir(exist_ok=True)
+    (home / ".studio" / "new-shoots.json").write_text(json.dumps({"runs": [{"id": "x", "status": "done", "kit": "2026-11-01 Beach"}]}), encoding="utf-8")
+    (home / "Your Content").rename(home / "Posts of mine")
+    code, text, got = py(ask, env2)
+    ok = code == 0 and got is not None
+    check("T48, joined: with Your Content renamed by hand, neither makes an empty one in its place; both say what is missing, by name",
+          ok and got["kit"][0] == "stopped" and got["kit"] == got["vault"] and "Your Content" in got["kit"][1] and got["page"][1]["words"] == got["kit"][1]
+          and sorted(n for n in os.listdir(home) if not n.startswith(".")) == ["Drop a shoot here", "Posts of mine"], got or text)
+    (home / "Posts of mine").rename(home / "Your Content")
+    moved = base2 / "unplugged by the test"
+    home.rename(moved)
+    code, text, got = py(ask, env2)
+    ok = code == 0 and got is not None
+    check("joined: with the Assistant folder's drive away, a new single post says to plug it in; the library's line is the one it always had",
+          ok and got["kit"] == ["stopped", got["unplugged"]] and got["vault"][0] == "stopped" and "isn't plugged in" in got["vault"][1], got or text)
+    moved.rename(home)
+
+    # D1 and D13 in both ways of adding a folder, with posts.walk's and posts.only_in_icloud's real answers
+    top = drives["PHOTODRV"] / "Export"
+    for d in ("open", "shut"):
+        (top / d).mkdir(parents=True)
+        (top / d / f"{d}.png").write_bytes(png(20, 30, (1, 2, len(d))))
+    (top / ".gone.jpg.icloud").write_bytes(b"stand-in")
+    (top / ".gone.mov.icloud").write_bytes(b"stand-in")
+    (top / "open" / ".open.png.icloud").write_bytes(b"leftover")
+    lone = drives["PHOTODRV"] / "Lone"
+    (lone / "shut").mkdir(parents=True)
+    (lone / "shut" / "x.png").write_bytes(b"x")
+    cannot = WINDOWS or (hasattr(os, "geteuid") and os.geteuid() == 0)
+    if cannot:
+        skip("D1, joined", "this computer can't play a folder that refuses to open")
+    else:
+        os.chmod(top / "shut", 0)
+        os.chmod(lone / "shut", 0)
+        try:
+            code, text, got = py(JOIN_START + r"""
+TOP, LONE = Path(os.environ["J_TOP"]), Path(os.environ["J_LONE"])
+a = P.point_folder(v, TOP)
+b = P.point_folder(v, LONE)
+stubs = sorted(P._nfc(P.stub_for(p.name)) for p in P._stubs(TOP)) if hasattr(P, "_nfc") else sorted(P.stub_for(p.name) for p in P._stubs(TOP))
+out({"a": [a["added"], a["shut"], sorted(a["not_here"]), a["words"]], "b": [b["added"], b["shut"], b["words"], P.OUR_WORDS["shut_only"], P.OUR_WORDS["none"]],
+     "stubs": stubs, "posts": sorted(Path(r).name for r in posts.only_in_icloud(TOP) if posts.kind(r) in ("photo", "video"))})
+""", dict(env, J_TOP=str(top), J_LONE=str(lone)))
+            code2, text2 = run("vault.py", "add", top, env=env)
+            v2 = world(work, "join-copy")
+            code3, text3 = run("vault.py", "add", "--copy", top, env=v2[2])
+            code4, text4 = run("vault.py", "add", "--copy", lone, env=v2[2])
+        finally:
+            os.chmod(top / "shut", 0o755)
+            os.chmod(lone / "shut", 0o755)
+        ok = code == 0 and got is not None
+        check("D1, joined: + Add to the library says a folder inside couldn't be opened, after what was added (it was passed over without a word)",
+              ok and got["a"][0] == 1 and got["a"][1] == ["shut"] and "1 folder in there couldn't be opened, so nothing in it was added." in got["a"][3] and str(top) not in got["a"][3], got or text)
+        check("D1, joined: with nothing else in there it never says 'No finished photos or videos there'", ok and got["b"][:2] == [0, ["shut"]] and got["b"][2] == got["b"][3] and not got["b"][2].startswith(got["b"][4]), got and got["b"])
+        check("D13, joined: the library's own rule for an iCloud stand-in and posts.only_in_icloud name the same photos and videos",
+              ok and got["stubs"] == got["posts"] == ["gone.jpg", "gone.mov"] and got["a"][2] == got["stubs"], got and (got["stubs"], got["posts"]))
+        check("D1, joined: the chat's `vault.py add` names the folder", code2 == 0 and "Couldn't be opened, so nothing in it was added: shut" in text2, text2)
+        check("D1 and D13, joined: the older `vault.py add --copy` says both too",
+              code3 == 0 and "Copied 1 finished photo into your vault." in text3 and "1 folder in there couldn't be opened, so nothing in it was copied." in text3
+              and "1 more is only in iCloud" in text3 and "not copied: gone.jpg" in text3, text3)
+        check("D1, joined: ... and never 'No finished photos' over a folder that wouldn't open", "couldn't be opened, so nothing was copied" in text4 and "No finished photos" not in text4, text4)
+    code, text = run("vault.py", "add", "--copy", lone.parent / "Nothing here", env=env)
+    plain = drives["PHOTODRV"] / "Plain"
+    plain.mkdir()
+    (plain / "p.png").write_bytes(png(20, 30, (9, 9, 9)))
+    env3 = world(work, "join-plain")[2]
+    code, text = run("vault.py", "add", "--copy", plain, env=env3)
+    check("the ordinary day: `vault.py add --copy` of a folder with nothing odd in it says what it always said, and no more",
+          code == 0 and text.strip().splitlines()[-1] == "Copied 1 finished photo into your vault. Your originals weren't moved.", text)
+
+    # T51: one_video's job after a restart: its number belongs to some other program
+    code, text, got = py(r"""
+import one_video as O, kit as K, subprocess, new_shoot
+other = os.getppid()                                            # a program that is running and is not that job
+def rec(**k):
+    O._write_whole(O.JOB, dict({"state": "working", "words": "w", "pid": other}, **k))
+rec(lock=True)
+dead = O.job()["state"]
+rec()
+older = O.job()["state"]                                        # a record with no such word goes by its number, as before
+rec(lock=True)
+with K._held(O.LOCK, 1.0):
+    alive = O.job()["state"]
+seen = {}
+real = O.make
+def fake(file, kind, progress=None):
+    seen["during"] = json.loads(O.JOB.read_text(encoding="utf-8"))
+    raise O.Trouble("the test's own stop")
+O.make = fake
+code = O.run_job("x.mov", "clip")
+end = O.job()
+# it ends between the two looks: its own last line is read
+O._write_whole(O.JOB, {"state": "working", "words": "w", "pid": other})
+def gone(pid):
+    O._write_whole(O.JOB, {"state": "done", "words": "Done.", "pid": other, "kit": "Clip", "as": "clip"})
+    return False
+new_shoot._alive = gone
+race = O.job()
+out({"dead": dead, "older": older, "alive": alive, "during": seen["during"].get("lock"), "code": code, "end": [end["state"], end["words"]], "race": race["state"]})
+""", env)
+    ok = code == 0 and got is not None
+    check("T51, joined: 'Just one video' after a restart is stopped, not copying for ever, when its number now belongs to another program", ok and got["dead"] == "stopped", got or text)
+    check("stays the same: while its lock is held it is working; an older version's record goes by its number", ok and got["alive"] == "working" and got["older"] == "working", got)
+    check("T51, joined: the job itself marks its lines and holds the lock to its last one; its own stop is what the page is told",
+          ok and got["during"] is True and got["code"] == 1 and got["end"] == ["stopped", "the test's own stop"], got)
+    check("joined: a job that ends between the two looks is told by its own last line, never as stopped", ok and got["race"] == "done", got)
+
+    # the same for the page's own + Add to the library (vault.py add --job)
+    env6 = world(work, "join-addjob")[2]
+    code, text, got = py(r"""
+import vault as V, this_computer as T, subprocess
+v, _ = V.ensure()
+f = v / ".kit" / V.ADD_JOB
+other = os.getppid()
+def rec(**k):
+    V._write_whole(f, dict({"state": "working", "words": "w", "pid": other, "done": 1, "of": 5}, **k))
+rec(lock=True)
+(v / ".kit" / V.ADD_JOB_LOCK).write_bytes(b"")
+dead = V.add_job(v)["state"]
+rec()
+older = V.add_job(v)["state"]
+r = subprocess.run([sys.executable, str(Path(V.__file__)), "add", os.environ["J_PLAIN"], "--job"], capture_output=True)
+last = json.loads(f.read_text(encoding="utf-8"))
+rec(lock=True)
+holder = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, sys.argv[1]); import vault as V; V._hold_job(sys.argv[2]); print('held', flush=True); time.sleep(20)",
+                           sys.path[0], str(v)], stdout=subprocess.PIPE)
+holder.stdout.readline()
+alive = V.add_job(v)["state"]
+holder.kill()
+holder.wait()
+out({"dead": dead, "older": older, "code": r.returncode, "last": [last["state"], last.get("lock"), last["words"]], "alive": alive, "after": V.add_job(v)["state"]})
+""", dict(env6, J_PLAIN=str(plain)))
+    ok = code == 0 and got is not None
+    check("T51: + Add to the library after a restart is stopped, not adding for ever, when its number now belongs to another program",
+          ok and got["dead"] == "stopped" and got["alive"] == "working" and got["after"] == "stopped", got or text)
+    check("stays the same: an older version's record goes by its number; the real page's add ends 'done' with the line it always had",
+          ok and got["older"] == "working" and got["code"] == 0 and got["last"][:2] == ["done", True] and got["last"][2].startswith("Added 1 photo to your library."), got)
+
+    # T16: an Assistant folder from before: the page's line, and the chat's with the ways on
+    base5, drives5, env5 = world(work, "join-before")
+    (drives5["PHOTODRV"] / "The Assistant" / "Your Content" / "Beach" / ".kit").mkdir(parents=True)
+    (drives5["PHOTODRV"] / "The Assistant" / "Your Content" / "Beach" / ".kit" / "kit.json").write_text('{"name": "Beach"}', encoding="utf-8")
+    vid = base5 / "talk.mov"
+    vid.write_bytes(pretend_photo("talk", 4000))
+    fresh_home = base5 / "home-again"
+    fresh_home.mkdir()
+    code, text = run("one_video.py", "make", vid, "--as", "clip", env=dict(env5, STUDIO_HOME=str(fresh_home)))
+    check("T16, joined: from the chat, 'Just one video' with an Assistant folder from before gives the chat's line with the ways on, and makes nothing",
+          code == 1 and "posts.py" in text and not any("talk" in n for n in os.listdir(drives5["PHOTODRV"] / "The Assistant" / "Your Content")), text)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
-    groups = [T50, N26, D13, N23, T2]
+    groups = [T50, N26, D13, N23, T2, JOIN_POINTS, JOIN_FOUNDATION]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-library-")).resolve()
     try:
         for g in groups:

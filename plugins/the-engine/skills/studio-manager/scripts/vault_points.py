@@ -132,6 +132,9 @@ OUR_WORDS = {
     "not_here_only": ("Nothing was added: {what} there {are} only in iCloud, not on this {computer} yet. "
                       "Open that folder in {files}, download {them}, then add {them} again."),
     "none": "No finished photos or videos there. Nothing was added.",
+    # D1 (v26 drive safety): a folder inside the one they added would not open (its permissions, a drive going)
+    "shut": " {n} folder{s} in there couldn't be opened, so nothing in {it} was added. Once {it} can be opened, add this folder again.",
+    "shut_only": "That folder, or a folder in it, couldn't be opened, so nothing was added. Check that it opens, then add it again.",
     "working": "Adding {n} of {of}…",
     "starting": "Looking at what is in there…",
     "stopped": "Adding stopped before it finished. Nothing is lost and nothing was moved; add the same folder again to finish.",
@@ -825,7 +828,7 @@ def _free_vname(name, taken):
     return None
 
 
-def point(paths, vault_kit=None, progress=None, left=None):
+def point(paths, vault_kit=None, progress=None, left=None, shut=None):
     """Add files to the vault by POINTING at them where they are: nothing is copied, nothing is moved, the files
     are only read (their first megabyte, to know them again). `paths`: any number of files, from anywhere. Makes
     the vault if there is none. Safe to run twice (the second adds nothing); a run cut off loses nothing (only
@@ -843,7 +846,7 @@ def point(paths, vault_kit=None, progress=None, left=None):
     if not V.is_vault(vault_kit):
         raise V.Trouble("That folder isn't the vault. Nothing was changed.")
     res = {"ok": False, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": dict(left or {}), "unread": [], "ids": [],
-           "not_here": []}
+           "not_here": [], "shut": list(shut or [])}        # shut (D1): folders point_folder could not open, named by it
     paths = [Path(str(p)).expanduser() for p in paths]
     content = vault_kit.parent
     try:
@@ -1031,6 +1034,9 @@ def point_words(res):
     if res["unread"]:
         n = len(res["unread"])
         tail += w["unread"].format(n=n, s=_s(n), were="was" if n == 1 else "were")
+    shut = len(res.get("shut") or [])
+    if shut and (res["added"] or res["there"] or res.get("not_here")):     # D1: with nothing at all to say but this, it is the line itself
+        tail += w["shut"].format(n=shut, s=_s(shut), it="it" if shut == 1 else "them")
     names = list(res.get("not_here") or [])
     away, one = len(names), len(names) == 1
     facts = {"n": away, "are": "is" if one else "are", "them": "it" if one else "them",
@@ -1045,7 +1051,7 @@ def point_words(res):
     if not res["added"]:
         if res["there"]:
             return w["already_all"].format(those="That one is" if res["there"] == 1 else "Those are") + tail
-        return w["none"] + tail
+        return (w["shut_only"] if shut else w["none"]) + tail
     parts = []
     if ph:
         parts.append(f"{ph:,} photo{_s(ph)}")
@@ -1089,9 +1095,10 @@ def point_folder(vault_kit, folder, progress=None):
     why = V.add_refusal(vault_kit, src)
     if why:
         return {"ok": False, "refused": why, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": {}, "unread": [],
-                "not_here": [], "ids": [], "words": V.ADD_WORDS[why]}
+                "not_here": [], "shut": [], "ids": [], "words": V.ADD_WORDS[why]}
     paths, left = [], {}
-    for rel in posts.walk(src):
+    shut = []                                       # D1 (v26 drive safety): folders that would not open: said, never "nothing there"
+    for rel in posts.walk(src, shut):
         if what_of(rel) is None or (what_of(rel) == "video" and not POINT_VIDEOS):
             k = posts.kind(rel)
             lab = {"raw": "RAW file", "video": "video", "working": posts.WORKING.get(Path(rel).suffix.lower(), "working file")}.get(k, "other file")
@@ -1099,7 +1106,7 @@ def point_folder(vault_kit, folder, progress=None):
             continue
         paths.append(src / rel)
     paths += _stubs(src)                            # D13: posts.walk passes over hidden files; an iCloud stand-in is not nothing
-    res = point(paths, vault_kit, progress, left=left)
+    res = point(paths, vault_kit, progress, left=left, shut=shut)
     res["refused"] = None
     return res
 

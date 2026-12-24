@@ -68,12 +68,14 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import addons  # noqa: E402
+import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 import vault  # noqa: E402
 
@@ -298,10 +300,17 @@ def link_into(kit_folder, ids, sub, piece=None):
         raise B.Trouble(vault.stuck_words([x["at"] for x in held]))
     if not items:
         return []
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): the tray and the notes go on the computer's own disk
+    if full:
+        raise B.Trouble(full)
     out = []
     with kit_mod._held(B.LOCK, LINK_WAIT) as got:
         if got is False:
             raise B.Trouble(OUR_WORDS["busy"])
+        try:
+            h, _there = new_shoot.where_home()
+        except new_shoot.Trouble as t:                  # its own plain line (T20, T48), before a tray is made
+            raise B.Trouble(str(t))
         with B._TRAY:
             tray = B.tray_new("add", kit.name)
             into_tray(tray, items)
@@ -312,7 +321,6 @@ def link_into(kit_folder, ids, sub, piece=None):
         except B.Trouble:
             B._clear_tray(B.tray_dir(tray["id"]))
             raise
-        h, _there = new_shoot.where_home()
         log = B.read_log(h)
         run = {"id": tray["id"], "mode": "add", "started": _now(), "status": "copying", "moves": [], "kit": kit.name,
                "name": SP.WORDS["h1_plain"], "ask": {"make": None, "kind": None, "piece": piece, "into": sub, "library": True}}
@@ -609,18 +617,20 @@ def _not_the_one(v, row):
     """N23 (v26 drive safety). A photo the library POINTS at, about to be USED where it is (linked or copied into a
     single post): is the file there still the one that was added? Its size and whole-second time say so already
     (that is how resolve found it); here its first megabyte is asked too (vault_points.for_use), so a photo saved
-    again at the same size within the same second is held like any saved-again photo. Returns None when it may be
+    again at the same size within the same second is held like any saved-again photo. A photo of a post kit that
+    points is asked the same way, by that kit's own record (vault.member_at, strict). Returns None when it may be
     used, else what to say ({"s", "w", "l", "d"}, as the other held items carry). One megabyte read. Every other
-    photo (the library's own, a shoot's) is none of this function's business."""
+    photo (the library's own, a copied shoot's) is none of this function's business."""
     import vault_points
     try:
-        if row.get("kit") != vault.OWN or not isinstance(row.get("pt"), str):
+        if row.get("kit") != vault.OWN:
+            return vault.member_at(v, row, ask=True, strict=True)
+        if not isinstance(row.get("pt"), str):
             return None
-        ask = getattr(vault_points, "for_use", None)
         pt = vault_points.load(v).get(row["pt"])
-        if ask is None or pt is None:
+        if pt is None:
             return None
-        w = ask(v, pt)
+        w = vault_points.for_use(v, pt)
         if w["state"] in vault_points.USABLE:
             return None
         return {"s": w["state"], "w": vault_points.line(v, pt, w, ask=True), "l": vault_points.label(w), "d": w["drive"]}
@@ -643,7 +653,7 @@ def resolve(ids, held=None, use=False):
     `use` (N23, v26 drive safety): the caller is about to USE these files at full size (link or copy them into a single
     post). A photo the library POINTS at is then also asked for its first megabyte, and one that is not the file that
     was added is held as "changed" (and counts in `left`). A caller that only looks leaves it off and nothing more is
-    read. (A photo or a video of a post kit that points is found as before, by that kit's own record.)"""
+    read. A photo or a video of a post kit that points is asked the same way, by that kit's own record."""
     import arrange
     import kit as kit_mod
     import kit_points
@@ -713,7 +723,7 @@ def resolve(ids, held=None, use=False):
                 if member and vault.points_at(home):
                     # ours (kit points): the shoot points at its videos: its record says where this one is right now
                     pt = vault.video_point(home, rel)
-                    at = vault._point_at(home, pt, ask=True)
+                    at = vault._point_at(home, pt, ask=True, strict=use)     # N23 (v26 drive safety)
                     f = None if at else kit_points.where(home, pt)["path"]
                     if f is None or f.suffix.lower() not in VIDEO_EXTS:
                         left += 1
@@ -778,8 +788,12 @@ def need_line(kind, items):
 def into_tray(tray, items):
     """Put library items in a box's tray, under the box's own rules (new_kit_box.py): one tray item per file (two
     clips of one video share it, each clip kept), marked "library" so the page labels it and the copy points to it
-    with a link. Returns how many came in."""
+    with a link. Returns how many came in. Each carries its first megabyte's mark, as a file picked in the box does
+    (N22, v26 drive safety): one that has to be waited for (its drive goes before its turn) is known again, never
+    taken for another file saved in its place; and one chosen again after it was saved again is that file from now on."""
     import new_kit_box as B
+    until = time.monotonic() + B.HEAD_SECONDS
+    now = set()
     by_src = {it.get("src"): it for it in tray["items"] if it.get("from") == "library"}
     n = 0
     for x in items:
@@ -793,13 +807,18 @@ def into_tray(tray, items):
             if len(tray["items"]) >= B.TRAY_MOST:
                 break
             have = {"id": B._new_item_id(tray), "name": x["name"], "kind": x["kind"], "size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                    "src": src, "from": "library", "lib": [x["id"]], "rel": "", "ready": True}
+                    "src": src, "from": "library", "lib": [x["id"]], "rel": "", "ready": True, "head": B._head_now(src, until)}
             tray["items"].append(have)
             by_src[src] = have
+            now.add(src)
             n += 1
-        elif x["id"] not in have.setdefault("lib", []):
-            have["lib"].append(x["id"])
-            n += 1
+        else:
+            if src not in now:                  # (two clips of one video, chosen together, are one look)
+                B._chosen_again(tray, have, src, st, until)
+                now.add(src)
+            if x["id"] not in have.setdefault("lib", []):
+                have["lib"].append(x["id"])
+                n += 1
         if x.get("clip"):
             clips = have.setdefault("clips", [])
             if not any(c["start"] == x["clip"]["start"] and c["end"] == x["clip"]["end"] for c in clips):
@@ -827,6 +846,9 @@ def make(kind, ids, plan=None):
     need = need_line(kind, kept)
     if need:
         return 200, {"ok": False, "words": need}
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): said before a tray is made
+    if full:
+        return 200, {"ok": False, "words": full}
     with B._TRAY:
         tray = B.tray_new("single")
         into_tray(tray, kept)
@@ -856,6 +878,7 @@ def add_to_post(kit_name, piece, ids):
     import arrange
     import kit as kit_mod
     import new_kit_box as B
+    import new_shoot
     import single_posts as SP
     kit = arrange.kit_by_name(kit_name)
     if kit is None or not SP.is_standing_kit(kit):
@@ -886,6 +909,9 @@ def add_to_post(kit_name, piece, ids):
     if not kept:
         words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
         return 200, {"ok": True, "added": [], "photos": [], "clips": [], "words": words}
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): said before a tray is made
+    if full:
+        return 200, {"ok": False, "words": full}
     with kit_mod._held(B.LOCK, LINK_WAIT) as got:
         if got is False:
             return 200, {"ok": False, "words": OUR_WORDS["busy"]}
@@ -914,7 +940,7 @@ def add_to_post(kit_name, piece, ids):
             line = " ".join(t for t in [line] + waits if t)
         except (B.Trouble, Exception, SystemExit) as e:  # noqa: BLE001
             B._clear_tray(B.tray_dir(tray["id"]))
-            return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}
+            return 200, {"ok": False, "words": str(e) if isinstance(e, (B.Trouble, new_shoot.Trouble)) else OUR_WORDS["didnt"]}
         B._clear_tray(B.tray_dir(tray["id"]))
     # what joined THIS post: a file new to its lists, whether the kit already had it (given to another single post)
     # or it came in now; one this post already had is not counted again

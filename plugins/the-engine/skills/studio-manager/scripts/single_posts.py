@@ -56,6 +56,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import posts  # noqa: E402
+import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 
 MARK = "singles"                        # the standing kit's own mark in its record: {"singles": true, "single": true}
@@ -181,8 +182,9 @@ def set_archived(pid, on):
     return True
 
 
-class Trouble(Exception):
-    """A stop in plain words."""
+class Trouble(new_shoot.Trouble):
+    """A stop in plain words. (v26 drive safety: one of new_shoot's own, so the box's job, new_kit_box.run_job, which makes
+    the standing kit through standing_kit, shows this line and not its own "stopped" one: N26.)"""
 
 
 def say(msg):
@@ -360,6 +362,21 @@ def _full(kit, kind):
         return False
 
 
+def _home_there():
+    """posts.need_home, and before it the stops that have a line of their own (T20, T48, v26 drive safety): it only prints
+    them and ends the program, so a page that asked was told "that didn't work" with no reason."""
+    h = posts.home()
+    if h is None and posts.settings_unread():
+        raise Trouble(studio_file.CANT_READ)
+    if h is not None:
+        if not h.is_dir():
+            raise Trouble(new_shoot.WORDS["unplugged"])
+        gone = posts.content_gone(h)
+        if gone:
+            raise Trouble(gone)
+    return posts.need_home()
+
+
 def standing_kit(kind=None, make=True):
     """The standing kit a new single post of this kind goes into: the newest that has room, made when there is none
     (or every one is full). The Assistant folder must be there (new_kit_box.py made it). None when make is False
@@ -378,7 +395,7 @@ def standing_kit(kind=None, make=True):
             return kit
     if not make:
         return None
-    h = posts.need_home()
+    h = _home_there()
     content = h / posts.CONTENT_NAME
     content.mkdir(parents=True, exist_ok=True)
     taken = {_fold(n) for n in _listing(content)}
@@ -547,7 +564,10 @@ def _start_reel(kit, name, kind, nums, videos=(), clips=(), marks=None, texts=No
     import reel_page
     import reels
     with arrange.locked(reel_page.lock_path(kit)):
-        rec, rows, stamp = reel_page.sync(kit)
+        try:
+            rec, rows, stamp = reel_page.sync(kit)
+        except reel_page.RecordUnreadable as ex:        # (v26 drive safety) its own plain line; nothing was written
+            raise Trouble(ex.words)
         if not stamp:
             raise Trouble(OUR_WORDS["cant_open"])
         have = reels.listed(rec, reel_page.REEL_FIRST)
