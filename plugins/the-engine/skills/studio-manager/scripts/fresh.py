@@ -327,12 +327,64 @@ def _spawn_over(server, argv, port):
     os._exit(0)
 
 
+# ---------------------------------------------------------------- work in hand that a restart would forget
+#
+# A page server keeps some work only in its own memory (renames waiting their turn on a backup's report). Starting
+# over for an update in the middle of that would forget it: the rename asked for never happens and the page never
+# says why. So whoever has such work in hand holds the server:
+#
+#     with fresh.hold("renames"):
+#         ...                      # or: h = fresh.hold("renames") ... h.release()
+#
+# While any hold is open, restart() answers False: the request that noticed the update is answered by the code
+# already running. The server starts over on the first page request after the last hold closes. A hold older than
+# ten minutes no longer counts (work that hangs must not pin an old server for ever).
+
+HOLD_LONGEST = 600.0
+_holds = {}
+_holds_lock = threading.Lock()
+
+
+class hold:
+    """One piece of work in hand. Open from the moment it is made; closed by release(), or at the end of a
+    `with` block. Releasing twice is harmless."""
+
+    def __init__(self, reason=""):
+        self.reason = str(reason)
+        self.since = time.monotonic()
+        with _holds_lock:
+            _holds[id(self)] = self
+
+    def release(self):
+        with _holds_lock:
+            _holds.pop(id(self), None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
+def holding():
+    """The reasons of the holds that are open right now (and not older than ten minutes). Empty: nothing in hand."""
+    now = time.monotonic()
+    with _holds_lock:
+        for key in [k for k, h in _holds.items() if now - h.since > HOLD_LONGEST]:
+            _holds.pop(key, None)
+        return [h.reason for h in _holds.values()]
+
+
 def restart(handler):
     """Answer this request with the "one moment" page, then start over with the code on disk, on the same
-    port. Returns True if it answered (the caller returns), False if the server stays as it is."""
+    port. Returns True if it answered (the caller returns), False if the server stays as it is (also while work
+    is in hand: see hold())."""
     if _restarting.is_set():
         _send_wait(handler)
         return True
+    if holding():
+        return False                       # asked again on the next page request; stale() stays true
     there = moved()
     bad = code_ok(there)
     if bad:

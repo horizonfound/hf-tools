@@ -317,6 +317,14 @@ name: Check it on a Windows PC
 #                                   command with its pretend drive in, pulled and back (kit_points_whole_check). A Mac
 #                                   (sips): "mac-v41" without a browser, the pages in "mac-page-v41". The old-kits check
 #                                   compares with an earlier commit, so that job checks out the whole history.
+#   tests/drive_safety_*_check.py   The drive-safety fixes (Dec 23; docs/drive-safety-fix-plan-2026-12-23.md), one test per
+#                                   area: foundation (record_file.py and the shared pieces), copy, job, sort, rename,
+#                                   second, bytes, points, library, kits, media. Pretend cards and drives only; on a Mac
+#                                   rename and second also attach small disk images inside their own temp folders. The Mac:
+#                                   "mac-drive-safety" and "mac-drive-safety-two" without a browser, the pages of job and
+#                                   rename in "mac-page-drive-safety". Windows: "windows-drive-safety" and
+#                                   "windows-drive-safety-two", all but media (it needs sips and afconvert). kits reads
+#                                   drive_safety_sort_check.py, and second reads drive_safety_bytes_check.py.
 #   tests/songs_check.py            Nicole's v25, songs (Nov 14): a short song starts after a glitchy opening (what
 #                                   ffmpeg's silencedetect would call a silence, measured in plain Python), a replaced
 #                                   recording gets its sound taken again ("<name> sound 2"); and Remove this song (her
@@ -468,6 +476,7 @@ on:
             "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/v41_backup_check.py", "tests/v41_talking_check.py", "tests/v41_ideas_check.py", "tests/v41_box_check.py", "tests/never_touch_check.py", "tests/hello_hook_check.py", "tests/kit_points_*.py", "tests/fake_kit.py",
             "tests/v42_*.py",
+            "tests/drive_safety_*.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
   pull_request:
     paths: ["plugins/**", "tests/pc_*.py", "tests/backup_safety.py", "tests/chrome_drive.py", "tests/fixtures/**", "tests/reel_timing_check.py", "tests/reel_hits_check.py", "tests/sheet_numbers_check.py", "tests/words_check.py", "tests/updates_check.py", "tests/words_page_check.py", "tests/kit_steps_check.py", "tests/posting_panel_check.py", "tests/edit_queue_v26_check.py", "tests/home_base_check.py", "tests/report_v26_check.py", "tests/posting_reminders_page_check.py", "tests/reminders_check.py", "tests/skill_text_check.py", "tests/v39_words_check.py", "tests/peek_check.py", "tests/fake_night.py", "tests/shoot_report_check.py",
@@ -479,6 +488,7 @@ on:
             "tests/v40_reel_text_check.py", "tests/v40_single_ideas_check.py", "tests/v40_ideas_check.py", "tests/v40_small_check.py",
             "tests/v41_backup_check.py", "tests/v41_talking_check.py", "tests/v41_ideas_check.py", "tests/v41_box_check.py", "tests/never_touch_check.py", "tests/hello_hook_check.py", "tests/kit_points_*.py", "tests/fake_kit.py",
             "tests/v42_*.py",
+            "tests/drive_safety_*.py",
             "tests/workflow_check.py", ".github/workflows/check-pc.yml"]
 permissions:
   contents: read
@@ -495,7 +505,8 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    # (Dec 24) 25 was not enough any more: Python 3.14 took 24 and a half minutes on Dec 16, and two runs were cut off
+    timeout-minutes: 45
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -794,6 +805,74 @@ jobs:
           path: ${{ runner.temp }}/pc-smoke-kept
           if-no-files-found: ignore
           retention-days: 7
+  windows-drive-safety:
+    # The drive-safety fixes (Dec 23) on a PC. None of these had ever run on Windows when they were added: the first run
+    # is the test. Jobs of their own, so the "windows" job keeps its 25 minutes. What needs a Mac (disk images, a locked
+    # file, permissions) skips itself; drive_safety_media_check.py is left out, since all of it needs sips and afconvert.
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: py
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Pillow, the one picture add-on a PC needs
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python -m pip install --quiet pillow
+      - name: Drive safety, the shared safety pieces (records saved whole or not at all, a drive known by its own ID, settings that can't be read, a full disk) (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_foundation_check.py
+      - name: Drive safety, the copy (carrying on after a cut-off, a list that can't be read, folders and files that would not copy named, never a false safe) (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_copy_check.py
+      - name: Drive safety, the card list, the page-started backup and the Back up a card box, without a browser (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_job_check.py
+      - name: Drive safety, the sort and the settle (cut off and finished, a name spelled another way, the ordinary day as it was) (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_sort_check.py
+      - name: Drive safety, the second copy (its own record, its own drive, nothing written over, never called made when it is gone) (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_second_check.py
+      - name: Drive safety, post kits that point (a missing or damaged record, a drive that drops out, Find my photos) (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_points_check.py
+  windows-drive-safety-two:
+    # The second half of windows-drive-safety, by the same rules.
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+      - id: py
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Pillow, the one picture add-on a PC needs
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python -m pip install --quiet pillow
+      - name: Drive safety, renames, joins and the report, without a browser (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_rename_check.py
+      - name: Drive safety, turning a sideways clip, and the first-look pictures (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_bytes_check.py
+      - name: Drive safety, Your library and the Single posts kit (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_library_check.py
+      - name: Drive safety, post kits, the drop box, + A new shoot, the editing queue and older pieces brought over (a first try on Windows)
+        if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        run: python tests/drive_safety_kits_check.py
   windows-addons:
     # A PC whose photographer said yes: the add-ons really added, by the Assistant's own command, then everything they
     # bring. A job of its own, so the "windows" job stays a PC without them.
@@ -1424,6 +1503,83 @@ jobs:
       - name: Nicole's v42, How it works and the kit header in a hidden Chrome
         if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
         run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/v42_home_kit_check.py --chrome
+  mac-drive-safety:
+    # The drive-safety fixes (Dec 23), everything but the pages in a browser: the eleven tests/drive_safety_*_check.py,
+    # one step each. Two jobs from the start: all eleven took 32 minutes on our own Mac (Dec 24) and GitHub's is up to 4
+    # times slower. The whole history is checked out here: the sort's test compares the ordinary day with an earlier
+    # commit, and skips that one part when the commit isn't there.
+    runs-on: macos-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Drive safety, the shared safety pieces (records saved whole or not at all, a drive known by its own ID, settings that can't be read, a full disk)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_foundation_check.py
+      - name: Drive safety, the copy (carrying on after a cut-off, a list that can't be read, folders and files that would not copy named, never a false safe)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_copy_check.py
+      - name: Drive safety, the card list, the page-started backup and the Back up a card box, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_job_check.py
+      - name: Drive safety, the sort and the settle (cut off and finished, a name spelled another way, the ordinary day as it was)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_sort_check.py
+      - name: Drive safety, the second copy (its own record, its own drive, nothing written over, never called made when it is gone)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_second_check.py
+      - name: Drive safety, post kits that point (a missing or damaged record, a drive that drops out, Find my photos)
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_points_check.py
+  mac-drive-safety-two:
+    # The second half of mac-drive-safety, by the same rules.
+    runs-on: macos-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Drive safety, renames, joins and the report, without a browser
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_rename_check.py
+      - name: Drive safety, turning a sideways clip, and the first-look pictures
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_bytes_check.py
+      - name: Drive safety, Your library and the Single posts kit
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_library_check.py
+      - name: Drive safety, post kits, the drop box, + A new shoot, the editing queue and older pieces brought over
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_kits_check.py
+      - name: Drive safety, reels, songs, CapCut's list and the home page
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_media_check.py
+  mac-page-drive-safety:
+    # The drive-safety fixes' pages in a hidden Chrome on GitHub's Mac: only the browser parts (--only), the rest of both
+    # tests runs in mac-drive-safety and mac-drive-safety-two. Same rules as mac-page: may fail without failing the
+    # check, one hidden Chrome at a time, under the guard.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - id: venv
+        name: A Python with Pillow
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow
+      - name: Which Chrome this machine carries
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/chrome_drive.py --where
+      - name: Drive safety, the home page, Your backups and the Back up a card box in a hidden Chrome
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_job_check.py --chrome --only page --port 9711
+      - name: Drive safety, the backup report over a second drive that is wiped, then erased, in a hidden Chrome
+        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        run: /tmp/v/bin/python tests/guard.py 3000 /tmp/v/bin/python tests/drive_safety_rename_check.py --chrome --only j_page
   mac-talking:
     # Turning a talking video into words (Nicole's v23), with the PRETEND transcriber only: the real app is never
     # built or started here, so macOS is never given a reason to ask about Speech Recognition. The clips are 6 seconds

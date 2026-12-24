@@ -109,6 +109,14 @@ class Trouble(Exception):
     """A stop in plain words (the page shows them as they are)."""
 
 
+def _ours(t):
+    """new_shoot's own stop as one of ours: str() is the page's line, and `chat` (T16: an Assistant folder from before
+    was found) the chat's, with the ways on."""
+    got = Trouble(str(t))
+    got.chat = getattr(t, "chat", str(t))
+    return got
+
+
 def say(msg):
     try:
         print(msg, flush=True)
@@ -358,7 +366,31 @@ def _same_file(entry, st):
 
 # ---------- the job record the page follows ----------
 
+_HOLDS_LOCK = False                     # this program is the page's job, and holds LOCK until its last line is written (T51)
+
+
+def _running(d):
+    """T51 (v26 drive safety), as new_shoot._running: is the job of this record still running? One that says it holds the
+    lock is asked for by the lock, which the computer lets go of when a program dies (after a restart its number can
+    belong to some other program, and the job read as "Copying..." for ever). A record with no such word (an older
+    version's job, the page's own first line) goes by its number, as before. False only when it is surely gone."""
+    if new_shoot._alive(d.get("pid")) is False:
+        return False
+    if d.get("lock") is not True:
+        return True
+    try:
+        with open(LOCK, "ab") as f:
+            if this_computer.try_lock(f):
+                this_computer.unlock(f)
+                return False
+    except OSError:
+        pass
+    return True
+
+
 def job_write(**facts):
+    if _HOLDS_LOCK:
+        facts["lock"] = True
     try:
         _write_whole(JOB, dict(facts, pid=os.getpid(), when=datetime.now().isoformat(timespec="seconds")))
     except OSError:
@@ -379,9 +411,14 @@ def job():
     """What the page follows: {state: none | working | done | stopped, words, kit, as, go}. A job whose process is
     gone while its record still says working is "stopped" (picking the same video again finishes it)."""
     d = _json(JOB)
+    gone = d.get("state") == "working" and not _running(d)
+    if gone:
+        now = _json(JOB)                # it ended between the two looks: its own last line, never "stopped" over a finished one
+        if now and now != d:
+            d, gone = now, now.get("state") == "working" and not _running(now)
     state = d.get("state") if d.get("state") in ("working", "done", "stopped") else "none"
     out = {"state": state, "words": str(d.get("words") or "")}
-    if state == "working" and new_shoot._alive(d.get("pid")) is False:
+    if gone:
         out.update(state="stopped", words=WORDS["stopped"])
     if state == "done" and isinstance(d.get("kit"), str) and d.get("as") in KINDS:
         out["kit"] = d["kit"]
@@ -563,7 +600,7 @@ def new_shoot_home():
     try:
         return new_shoot.where_home()
     except new_shoot.Trouble as t:
-        raise Trouble(str(t))
+        raise _ours(t)
 
 
 def _locked_make(file, kind, progress):
@@ -575,14 +612,34 @@ def _locked_make(file, kind, progress):
         try:
             return make(file, kind, progress)
         except new_shoot.Trouble as t:              # ensure_home's own stops, in its words
-            raise Trouble(str(t))
+            raise _ours(t)
 
 
 def run_job(file, kind):
-    """`make --job`: the page server's detached run; every line the page sees is in the job record."""
+    """`make --job`: the page server's detached run; every line the page sees is in the job record. The lock is held
+    from before the first line to after the last one (T51), so "is it still running?" can be asked of it."""
+    import kit as kit_mod
+    global _HOLDS_LOCK
+    HOME.mkdir(parents=True, exist_ok=True)
+    with kit_mod._held(LOCK, 2.0) as got:
+        if got is False:
+            say("Another video is being copied in right now.")
+            return 3
+        _HOLDS_LOCK = got == "held"
+        try:
+            return _run_job(file, kind)
+        finally:
+            _HOLDS_LOCK = False
+
+
+def _run_job(file, kind):
+    """The job itself, with the lock held (run_job)."""
     job_write(state="working", words=WORDS["starting"])
     try:
-        got = _locked_make(file, kind, lambda **k: job_write(**k))
+        try:
+            kit, kind = make(file, kind, lambda **k: job_write(**k))
+        except new_shoot.Trouble as t:              # ensure_home's own stops, in its words
+            raise _ours(t)
     except Trouble as t:
         job_write(state="stopped", words=str(t))
         say("STOP: " + str(t))
@@ -591,10 +648,6 @@ def run_job(file, kind):
         job_write(state="stopped", words=WORDS["stopped"])
         say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
         return 1
-    if got is None:
-        say("Another video is being copied in right now.")
-        return 3
-    kit, kind = got
     job_write(state="done", words=WORDS["done"], kit=kit.name, **{"as": kind})
     say(f"Done: {kit.name}")
     return 0
@@ -627,7 +680,7 @@ def main():
     try:
         got = _locked_make(a.file, a.kind, None)
     except Trouble as t:
-        say("STOP: " + str(t))
+        say("STOP: " + getattr(t, "chat", str(t)))
         return 1
     if got is None:
         say("STOP: " + WORDS["busy"])

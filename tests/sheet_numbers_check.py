@@ -234,8 +234,8 @@ def _main(work):
     bad = work / "not-a-list.json"
     bad.write_text("{", encoding="utf-8")
     code, out = run(env, R / "reel.py", "sheet", "--folder", folder, "--shoot", "Loose", "--before", bad)
-    lst = json.loads(Path(out.split("List: ", 1)[1].strip().splitlines()[0]).read_text(encoding="utf-8"))
-    check("reel.py sheet --before a file that can't be read: a first list by name, no stop", code == 0 and [x["n"] for x in lst["photos"]] == list(range(1, 9)), out[-300:])
+    check("reel.py sheet --before a file that is there and can't be read: refused, nothing renumbered (T46)",  # v26 drive safety T46: it numbered from 1 again
+          code == 2 and "can't be read right now. Nothing was renumbered." in out and "List: " not in out, out[-300:])  # v26 drive safety T46
     code, out = run(env, R / "reel.py", "sheet", "--folder", folder, "--shoot", "Loose", "--before", work / "missing.json")
     check("reel.py sheet --before a file that isn't there: the same", code == 0, out[-300:])
     sheets = [ln for ln in out.splitlines() if ln.startswith("Sheet: ")]

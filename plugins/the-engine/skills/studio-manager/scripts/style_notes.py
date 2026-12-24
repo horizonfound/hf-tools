@@ -59,7 +59,10 @@ def _from_page(kit, fmt, reel):
             vid, why = reel_page.which_reel(kit, reel)
             if vid is None:
                 return None, why
-        st = reel_page.state(kit, vid)
+        try:
+            st = reel_page.state(kit, vid)
+        except reel_page.RecordUnreadable as e:          # v26 drive safety (D14, review)
+            return None, reel_page.chat_words(kit, e)
         if st is None:
             return None, "couldn't read this shoot's reel."
         v = (st["saved"] or {}).get("likes_ask")

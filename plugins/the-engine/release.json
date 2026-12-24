@@ -1,7 +1,14 @@
 {
-  "number": 25,
-  "date": "Dec 16, 2026",
+  "number": 26,
+  "date": "Dec 24, 2026",
   "new": [
+    "Safer backups: \"safe to format\" is now decided in one place, and is never said when something about that backup can't be read or isn't where it was put.",
+    "If part of your card can't be read, the backup still copies the rest and tells you to keep the card.",
+    "Your photo drive is known by its own ID, so another drive with the same name is never mistaken for it, and a memory card can't be picked as your photo drive by accident.",
+    "Asked \"is my card safe to format?\", the Assistant checks the card that is in right now, never an old report.",
+    "When something stops, the Assistant says why in plain words and the one way on. A damaged record is set aside and the save before it is used, never written over.",
+    "Photos you marked Protect in the camera are backed up and sorted like any other.",
+    "In the designer, a quick press on Put it in the selected frame is no longer lost while the big photo is still loading.",
     "Saying hi now opens the Assistant every time, with its hello and home page.",
     "First time on a page (editing queue, calendar, grid, library, single post ideas), a short how-to shows what it's for. Got it hides it for good.",
     "Single posts are laid out like your post kits, and each one's three dots can put it on your calendar.",

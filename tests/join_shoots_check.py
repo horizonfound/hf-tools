@@ -274,11 +274,12 @@ def refusals(work):
     with open(w["home"] / "shoot-files.lock", "ab") as f:
         got = this_computer.try_lock(f)
         if got:
-            refused("while another rename or join holds the lock", ["--shoots", "s1", "s2"], "A rename or a join is already at work.")
+            refused("while another rename or join holds the lock", ["--shoots", "s1", "s2"], "I'm still working on some shoots' files.",
+                    env={"STUDIO_RENAME_WAIT_FOR_TESTS": "1"})      # v26 drive safety (N10): a join waits its turn too, and the words changed
             before = listing(w["drive"])
             code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--name", "Aurora", env=dict(w["env"], STUDIO_RENAME_WAIT_FOR_TESTS="1"))
             check("a rename asked while it is held waits its turn, then says so and changes nothing",
-                  code == 1 and "A rename or a join is already at work." in out and listing(w["drive"]) == before, out)
+                  code == 1 and "I'm still working on some shoots' files." in out and listing(w["drive"]) == before, out)      # v26 drive safety (N10)
             code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--name", "Beach", env=dict(w["env"], STUDIO_SHOOT_LOCK_HELD="1"))
             check("the job that holds the lock can still run a rename itself", code == 0 and "Nothing to do" in out, out)
             this_computer.unlock(f)
@@ -374,9 +375,9 @@ def unprovable(work):
         st = b["records"]
         code, out = join(w, b, "--shoots", "s1", "s2", STUDIO_JOIN_CUT_FOR_TESTS="after-name")
         bad = w["drive"] / "Beach_06-04-26" / "Beach_0005_IMG_4475.JPG"
-        data = bytearray(bad.read_bytes())
-        data[-20] ^= 0xFF
-        bad.write_bytes(bytes(data))        # a different file under the right name: its identity no longer matches
+        was = os.stat(bad)                                                                                                    # D12  # v26 drive safety
+        bad.write_bytes(bad.read_bytes()[:-20])     # a different file under the right name: its identity no longer matches   # D12  # v26 drive safety
+        os.utime(bad, ns=(was.st_atime_ns, was.st_mtime_ns))    # ... under the very time it had: nobody saved it (a file saved again is a note, as a rename has it)   # D12  # v26 drive safety
         code, out = join(w, b, "--finish")
         e = (jread(st / "join-log.json", {}).get("joins") or [{}])[0]
         check("a file that is not the one that was moved is caught (identity fails, the full read does not match): exit 1, said, never a pass",
@@ -505,7 +506,9 @@ def review_fixes(work):
         hurt = w["drive"] / "Beach_06-04-26 (joining)" / "Beach_0002_IMG_4472.JPG"
         good = hurt.read_bytes() if hurt.is_file() else b""
         check("cut off part way, with a photo in the gathering folder", code == 70 and bool(good), f"{code} {listing(w['drive'])}")
+        was = os.stat(hurt)                                                                                                    # D12  # v26 drive safety
         hurt.write_bytes(good + b" damaged")                    # the photo is no longer the file the plan named
+        os.utime(hurt, ns=(was.st_atime_ns, was.st_mtime_ns))   # ... under the very time it had: nobody saved it             # D12  # v26 drive safety
         code, out = join(w, b, "--finish")
         e = (jread(st / "join-log.json", {}).get("joins") or [{}])[0]
         check("the finish stops loudly (exit 1) with the problem on record", code == 1 and "PROBLEMS" in out and "not the same file after the join" in out

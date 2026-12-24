@@ -142,7 +142,7 @@ def check_words():
 def fresh_queue(s):
     """The kit's reel and carousel both ready to post, a rhythm set; the page server running."""
     s.stop()
-    for f in (s.studio / "posting.json", s.studio / "posting-url.txt", s.studio / "feed.json"):
+    for f in (s.studio / "posting.json", s.studio / "posting.prev.json", s.studio / "posting-url.txt", s.studio / "feed.json"):
         if f.exists():
             f.unlink()
     s.start()

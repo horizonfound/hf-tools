@@ -125,9 +125,9 @@ OUR_WORDS = {
     "finishing": "Finishing what was cut off.",
     "needs_look": ("This stopped on something I can't sort out from this page. Nothing is lost. "
                    "Tell the Assistant and it will take a look."),
-    "problem": "{line} Nothing is lost.",
+    "problem": "{line} Nothing is lost.",       # (never after a line in NO_CLAIM: there nobody can say that)
     "cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
-    "busy": "A rename or a join is already at work. Give it a moment.",
+    "busy": "I'm still working on some shoots' files. Give it a moment.",      # (N10: it can also be clips being turned, or shoots being put away)
     "same_name": ("Two shoots can't both be called {name}: they would share a folder. Give one of them another "
                   "name, or tick mini sessions to keep them in one folder."),
     "taken": "There is already a folder called {folder} next to these. Give {name} another name.",
@@ -301,7 +301,7 @@ function draw(){
   clearTimeout(timer);
   const st = D.job ? D.job.state : 'none';
   if (st === 'working'){ working(); timer = setTimeout(load, 1000); return; }
-  if (D.stuck){ onlyLine(W.needs_look); return; }
+  if (D.stuck){ onlyLine(D.stuck_line || W.needs_look); return; }
   if (D.half){ half(); return; }
   if (st === 'done' && !FORM){ allSet(); return; }
   if ((st === 'problem' || st === 'stopped') && !SAY){
@@ -355,7 +355,14 @@ def known_backups():
     spelled = []
     try:
         import edit_queue
-        spelled += [s.get("studio") for s in edit_queue.load().get("shoots", []) if isinstance(s, dict) and s.get("studio")]
+        rows = [s for s in edit_queue.load().get("shoots", []) if isinstance(s, dict) and s.get("studio")]
+        spelled += [s["studio"] for s in rows]
+        import home_base
+        for s in rows:              # T6: a drive that has another name today is followed by its own ID
+            note = home_base.note_of(s)
+            now = home_base.records_today(s["studio"], note) if note else None
+            if now and str(now) != s["studio"]:
+                spelled.append(str(now))
         spelled += edit_queue.nights_known()
     except (Exception, SystemExit):  # noqa: BLE001
         pass
@@ -407,7 +414,7 @@ def find_backup(name):
             import home_base
             for s in edit_queue.load().get("shoots", []):
                 if isinstance(s, dict) and s.get("id") == name and s.get("studio"):
-                    rec = home_base.records_of(s["studio"])
+                    rec = home_base.records_today(s["studio"], home_base.note_of(s))      # T6: its drive may have another name today
                     if rec:
                         hits.append(rec)
         except (Exception, SystemExit):  # noqa: BLE001
@@ -527,7 +534,7 @@ def shoot_pics(studio, s, groups):
     picks = (_json(studio / "sneak-peeks.json") or _json(studio / "picks.json") or {}).get("picks") or []
     for pk in picks:
         if isinstance(pk, dict) and pk.get("shoot") == s["id"] and pk.get("file"):
-            f = studio / "sneak-peeks" / (Path(str(pk["file"])).stem + ".jpg")
+            f = join_shoots.rename_shoot.peek_picture(studio, s["id"], pk["file"])      # N8 (v26 drive safety)
             if f.is_file():
                 out.append(f)
     if len(out) < 3:
@@ -546,6 +553,16 @@ def facts(studio):
     root = locate(studio)[0]
     import home_base
     st = home_base.backup_status(studio)
+    whole = _json(studio / "manifest.json", {}) or {}
+    # D6, D13, T24 (v26 drive safety): never "every photo is checked and safe" of a backup that left part of the card
+    # unread, or whose copies on the drive were found changed when its shoots were put away
+    import report_page
+    keep_card = report_page.damage_line(studio)
+    if not keep_card and (whole.get("unlisted") or whole.get("not_here")):
+        import backup_job
+        keep_card = backup_job.OUR_WORDS["unlisted_folder" if whole.get("source_kind") == "folder" else "unlisted"]
+    if keep_card and st.get("safe") is not False:
+        st = dict(st, safe=False)
     sh = (_json(studio / "shoots.json", {}) or {}).get("shoots") or []
     groups = {g["id"]: g for g in (_json(studio / "groups.json", {}) or {}).get("groups") or [] if isinstance(g, dict) and g.get("id")}
     names = _json(studio / "names.json", {}) or {}
@@ -557,7 +574,8 @@ def facts(studio):
         if st.get("second"):
             try:
                 import second_copy
-                second = second_copy.drive_name(second_copy.has_second(_json(studio / "manifest.json", {}) or {}))
+                had = second_copy.has_second(whole, studio)      # D2: only one that is still whole
+                second = second_copy.drive_name(had) if had else None
             except Exception:  # noqa: BLE001
                 second = None
         if st.get("folder"):
@@ -569,7 +587,7 @@ def facts(studio):
     elif not st.get("known"):
         safe_line = OUR_WORDS["unknown_safe"]
     else:
-        safe_line = OUR_WORDS["not_safe"]
+        safe_line = keep_card or OUR_WORDS["not_safe"]
 
     def tpl(when):
         if naming.get("folder_pattern") and when:
@@ -604,12 +622,14 @@ def facts(studio):
                        "count": clips.words(n_p, n_c), "named": " ".join(str(given or "").split()),
                        "folder": str(s["folder"]), "tpl": tpl(when), "pics": len(shoot_pics(studio, s, groups))})
     note = WORDS["keep_names"] if keep_names else OUR_WORDS["note"].format(example=example or "Name_0001_IMG_4471.JPG")
+    job, half = job_here(studio), half_done(studio)
     return {"ok": True, "backup": backup_name(studio), "safe": st.get("safe") is True, "safe_line": safe_line,
             "shoots": shoots, "mark": MARK, "space": naming.get("space", " "), "mini_tpl": tpl(first_when),
             "mini_all": WORDS["mini_all"].format(count=clips.words(total_p, total_c)), "note": note,
-            "another": ANOTHER_CARD, "job": job_for_page(studio),
+            "another": ANOTHER_CARD, "job": job,
             "from_folder": bool(st.get("folder")), "typed": typed_before(studio, shoots),
-            "half": half_done(studio) == "half", "stuck": half_done(studio) == "stuck"}
+            "half": half == "half", "stuck": half == "stuck",
+            **({"stuck_line": stuck_line(studio)} if half == "stuck" else {})}
 
 
 TYPED_MARK = "Shoot name typed before the backup: "   # night.py's own line in told.json (the by-time backup)
@@ -643,6 +663,8 @@ def clashes(studio, names):
     sh = [s for s in (_json(studio / "shoots.json", {}) or {}).get("shoots") or [] if isinstance(s, dict) and s.get("folder")]
     groups = {g["id"]: g for g in (_json(studio / "groups.json", {}) or {}).get("groups") or [] if isinstance(g, dict) and g.get("id")}
     naming = studio_file.load().get("naming", {}) or {}
+    if studio_file.cant_read():         # T20 (v26 drive safety): said before a job is started
+        return studio_file.CANT_READ
     mine = {join_shoots.fold(str(s["folder"])) for s in sh}
     will = {}
     for s in sh:
@@ -712,11 +734,75 @@ def half_done(studio):
         out = join_shoots.half_done(studio)
     except (Exception, SystemExit):  # noqa: BLE001  a log half written this instant: asked again in a second
         return None
-    _HALF[str(studio)] = (stamp, out)
+    if out == "stuck":          # never remembered: a log that was only in use for a moment (a PC) reads again with the
+        _HALF.pop(str(studio), None)        # very same time and size, and the page would have said "stuck" for good
+    else:
+        _HALF[str(studio)] = (stamp, out)
     return out
 
 
+_STAND = {}
+
+
+def standing_line(studio):
+    """What still stands from a rename of this backup, or from its newest join (R3: join_shoots.unproved), as the one line
+    the page says in place of "All set" and of "Nothing is lost"; "" when nothing does."""
+    line = _rename_line(studio)
+    if line or not (Path(studio) / "join-log.json").exists():
+        return line
+    try:
+        n = join_shoots.unproved(studio)
+        import first_look
+        return "" if not n else first_look.OUR_V35["one_unproved_one"] if n == 1 else first_look.OUR_V35["one_unproved"].format(n=f"{n:,}")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
+def _rename_line(studio):
+    """The one plain line for a rename of this backup that finished with a file it could not check, and that no
+    later run has settled yet (rename_shoot.standing; D12, v26 drive safety); "" when there is none. Read again
+    only when the rename log has changed. Said every time, in place of "All set" and of "Nothing is lost"."""
+    studio = Path(studio)
+    try:
+        st = os.stat(studio / "rename-log.json")
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ""
+    had = _STAND.get(str(studio))
+    if had and had[0] == stamp:
+        return had[1]
+    try:
+        rs = join_shoots.rename_shoot
+        rows = rs.standing(studio)
+        if any(r.get("unreadable") for r in rows):      # (half_done's to say; and never remembered, as there)
+            return ""
+        line = rs.standing_words(rows)
+    except (Exception, SystemExit):  # noqa: BLE001  (an older rename_shoot beside this file: as before)
+        return ""
+    _STAND[str(studio)] = (stamp, line)
+    return line
+
+
 _PROBE = threading.Lock()
+
+
+NO_CLAIM = ("can't read", "could not be read", "couldn't save")      # T19 (v26 drive safety): "Nothing is lost" is never said with these
+
+
+def stuck_line(studio):
+    """What to say when half_done is "stuck": which of this backup's two logs can't be read, in its own plain words,
+    or that it stopped on something the page can't sort out."""
+    root = join_shoots._next_to(studio)
+    try:
+        join_shoots.the_log(studio, root, look_only=True)
+        join_shoots.rename_shoot.the_log(studio, root, look_only=True)
+    except join_shoots.Stop as e:
+        return str(e)
+    except OSError as e:
+        return getattr(e, "words", None) or str(e)
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return OUR_WORDS["needs_look"]
 
 
 def job_lock_file(tag):
@@ -727,7 +813,17 @@ def job_running(tag):
     """Is this backup's job at work right now? Told by the lock the job holds for as long as it lives (the
     computer lets go of it the moment the job dies, however it dies), never by its process number: after a
     power cut and a restart that number belongs to some other program. True, False, or None when this computer
-    has no such locks."""
+    has no such locks.
+    N13 (v26 drive safety): also True when the job itself is gone, its record still says working, and a rename or join
+    such a job started is still at work: what outlived its starter still counts, so the page goes on saying
+    "working" and no second job is started beside it."""
+    alive = _job_alive(tag)
+    if alive is False and (_json(JOBS / f"{tag}.json", {}) or {}).get("state") == "working" and join_shoots.work_outlived():
+        return True
+    return alive
+
+
+def _job_alive(tag):
     with _PROBE:
         try:
             f = open(job_lock_file(tag), "ab")
@@ -792,9 +888,34 @@ def job_state(studio):
         # what to do next is read from the drive's own logs now, never promised from memory: finish it, try
         # again, or (stopped on a problem, or twice over) tell the Assistant
         state = half_done(studio)
-        d = dict(d, line=OUR_WORDS["needs_look"] if state == "stuck" else OUR_WORDS["half"] if state == "half"
-                 else OUR_WORDS["stopped"])
+        # (D12: when what stopped it was a file that failed its check at the end of a rename, that is said, never
+        # "Nothing is lost. Press Save the names to try again")
+        d = dict(d, line=stuck_line(studio) if state == "stuck" else OUR_WORDS["half"] if state == "half"
+                 else standing_line(studio) or OUR_WORDS["stopped"])
+    elif d.get("state") == "done":
+        stand = standing_line(studio)
+        if stand:       # D12: the renames asked for WERE done; what still stands from an earlier one is said beside that
+            d = dict(d, stands=stand)       # (Your backups says the row is saved; this page's own answer: job_here)
     return d
+
+
+def standing_job(studio):
+    """With no job on record (the rename was asked for in the chat or on the report): the same line for the Name
+    your shoots page, as a job that ended with it (D12). None when nothing stands."""
+    line = standing_line(studio)
+    if not line:
+        return None
+    return {"state": "problem", "done": 0, "total": 0, "now": "", "mini": False, "finish": False, "line": line,
+            "ask": {"names": {}, "mini": False, "mini_name": ""}}
+
+
+def job_here(studio):
+    """The job as the Name your shoots page shows it: never "All set" over a failed check that still stands from an earlier
+    rename of this backup; the line, every time, also with no job on record (D12)."""
+    d = job_for_page(studio)
+    if d and d.get("stands"):
+        d = dict(d, state="problem", line=d["stands"])
+    return d or standing_job(studio)
 
 
 def job_for_page(studio):
@@ -804,7 +925,7 @@ def job_for_page(studio):
     ask = d.get("ask") or {}
     return {"state": d.get("state"), "done": int(d.get("done") or 0), "total": int(d.get("total") or 0),
             "now": str(d.get("now") or ""), "mini": bool(ask.get("mini")), "finish": bool(ask.get("finish")),
-            "line": str(d.get("line") or ""),
+            "line": str(d.get("line") or ""), **({"stands": d["stands"]} if d.get("stands") else {}),
             "ask": {"names": ask.get("names") or {}, "mini": bool(ask.get("mini")), "mini_name": ask.get("mini_name") or ""}}
 
 
@@ -880,10 +1001,15 @@ def run_job(tag):
     note(pid=os.getpid())
     quiet = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}
     end_as = {}
-    with join_shoots.held() as got:
+    import rename_shoot
+    with join_shoots.held(wait=rename_shoot.RENAME_WAIT) as got:      # (N10: waits its turn; the page says it is at work)
         if not got:
             note(state="problem", line=OUR_WORDS["busy"], finished=datetime.now().isoformat(timespec="seconds"))
             return 1
+        try:
+            studio = locate(studio)[1]      # (a settle this waited for may just have moved the records)
+        except (SystemExit, OSError):
+            pass                            # (the script it runs says what is wrong)
         env = dict(os.environ, **{join_shoots.LOCK_HELD: "1"})
         ask = rec.get("ask") or {}
 
@@ -897,7 +1023,7 @@ def run_job(tag):
             # Refused in plain words before anything moved: that line. Anything else stopped part way: what to
             # do about it (finish it, try again, tell the Assistant) is read from the logs when the page asks.
             why = plain(r.stdout + r.stderr, "")
-            end_as.update({"state": "problem", "line": OUR_WORDS["problem"].format(line=why)} if why
+            end_as.update({"state": "problem", "line": why if any(x in why for x in NO_CLAIM) else OUR_WORDS["problem"].format(line=why)} if why
                           else {"state": "stopped", "line": ""})
             return False
 
@@ -907,12 +1033,12 @@ def run_job(tag):
         elif ask.get("mini"):
             name = ask.get("mini_name") or WORDS["mini_default"]
             note(now=name)
-            if run("join_shoots.py", "--all", "--name", name):
+            if run("join_shoots.py", "--all", "--name=" + name):    # N12: "=": a name that starts with a dash is a name, never a switch
                 note(done=1)
         else:
             for n, (sid, name) in enumerate(rec.get("todo") or []):
                 note(now=name)
-                if not run("rename_shoot.py", "--shoot", sid, "--name", name):
+                if not run("rename_shoot.py", "--shoot", sid, "--name=" + name):
                     break
                 note(done=n + 1)
         if not ask.get("mini"):
@@ -1116,7 +1242,7 @@ def handle_post(handler, path, query):
         with _SAVING:
             state = half_done(studio)
             if state == "stuck":
-                return _answer(handler, {"ok": False, "words": OUR_WORDS["needs_look"]})
+                return _answer(handler, {"ok": False, "words": stuck_line(studio)})
             if state == "half":
                 # a join or a rename of this backup was cut off: whatever this page asked for, the one thing
                 # done is finishing it (the page shows only Finish it; a page a step behind may still send names)

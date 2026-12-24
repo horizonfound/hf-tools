@@ -47,10 +47,27 @@ DESIGN_VIEW_JS = r"""
     var b = D.selected();
     D.label(useBtn, b && M.isFrame(b) ? WORDS.viewPut : WORDS.viewUse);
   }
+  // ours (v26): the picture's room is held from its measures before the picture itself has come. Without it the bar under it
+  // was in the middle of the window at first and dropped by some 200 px when the picture arrived, so a quick press on
+  // "Put it in the selected frame" landed on the picture and did nothing.
+  function room(p){
+    var w = p.w > 0 ? p.w : 0, h = p.h > 0 ? p.h : 0, ok = w > 0 && h > 0;
+    var f = ok ? Math.min(1, ((D.S && D.S.sizes && D.S.sizes.l) || 1600) / Math.max(w, h)) : 1;      // the copy shown, never larger than the photo's own
+    img.style.aspectRatio = ok ? w + ' / ' + h : '';
+    img.style.width = ok ? 'min(' + Math.round(w * f) + 'px, 92vw, 1400px, calc(80vh * ' + (w / h).toFixed(5) + '))' : '';
+  }
+  // ours (v26): pressed before its small copy was made: it opens as soon as the copy comes, unless they press something else
+  var later = null;
+  function forget(){ later = null; }
+  document.addEventListener('pointerdown', forget, true);
+  document.addEventListener('keydown', forget, true);
   function open(n){
     var p = D.by[n];
-    if (!D.st || !p || !p.have) return;
+    later = null;
+    if (!D.st || !p) return;
+    if (!p.have) { if (!p.missing) later = n; return; }
     VIEW = n;
+    room(p);
     var u = D.photoUrl(n, 'l');
     if (img.getAttribute('src') !== u) img.setAttribute('src', u);
     words(n);
@@ -84,8 +101,10 @@ DESIGN_VIEW_JS = r"""
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   // the design changing under the window (another window's save arriving, a reload): the window closes
+  D.on('design', forget);
   D.on('design', function(){ if (D.modals.isOpen(modal)) close(); });
   D.on('photos', function(){ if (VIEW != null && D.by[VIEW] && !D.by[VIEW].have) close(); });
+  D.on('photos', function(){ if (later != null && D.by[later] && D.by[later].have && !D.keysOff()) open(later); });
 
   D.big = {open: open, close: close, isOpen: function(){ return D.modals.isOpen(modal); }, n: function(){ return D.modals.isOpen(modal) ? VIEW : null; }};
 })();
@@ -99,7 +118,7 @@ DESIGN_VIEW_CSS = """
 @media(pointer:coarse){.th .see{opacity:1}}
 #view.dz-modal{background:rgba(12,12,14,.92);padding:16px 72px}
 .vw-box{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:100%}
-#view-img{display:block;max-width:min(92vw,1400px);max-height:80vh;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,.5);background:#222;-webkit-user-drag:none}
+#view-img{display:block;max-width:min(92vw,1400px);max-height:80vh;object-fit:contain;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,.5);background:#222;-webkit-user-drag:none}
 .vw-bar{display:flex;align-items:center;gap:10px;color:#fff;font-size:14px;flex-wrap:wrap;justify-content:center}
 .vw-bar .tb{border:0;border-radius:999px;padding:8px 14px;font:600 13.5px/1 var(--sans);background:rgba(255,255,255,.14);color:#fff}
 .vw-bar .tb.main{background:var(--accent)}

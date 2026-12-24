@@ -109,6 +109,11 @@ OUR_V35 = {
     "one_left": ("{folders} still there, because {it} something in it that I didn't put there. Your photos are not in "
                  "it any more, and nothing in it was touched."),
     "one_working": "Putting them in one folder...",
+    # the check at the end of the join found files that are not the ones the backup took (R3): never "nothing was lost"
+    "one_unproved_one": ("They're in one folder now, but 1 file could not be matched with the backup. "
+                         "Keep your memory card as it is, and tell the Assistant."),
+    "one_unproved": ("They're in one folder now, but {n} files could not be matched with the backup. "
+                     "Keep your memory card as it is, and tell the Assistant."),
     "one_cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
     "one_not_live": "Ask the Assistant to show the report, and this button will work.",
     "folder_working": "Renaming the folder...",
@@ -747,8 +752,15 @@ def clip_stills(studio, g, most=3):
     g["previews"], g["clip_previews"] = made, list(made)
 
 
+def peek_picture(studio, shoot_id, file):
+    """Where the first-look picture of one pick is (N8, v26 drive safety: rename_shoot.peek_picture, which asks
+    sneak_peeks.preview_path when it is there)."""
+    from rename_shoot import peek_picture as find
+    return find(studio, shoot_id, file)
+
+
 def peeks_by_shoot(studio):
-    """{shoot id: [preview file names]} of the sneak peeks that have a preview, in the order they were picked."""
+    """{shoot id: [previews, by their place inside sneak-peeks/]} of the sneak peeks that have a preview, in the order they were picked."""
     out = {}
     pj = studio / "sneak-peeks.json"
     if not pj.exists() and (studio / "picks.json").exists():
@@ -760,9 +772,9 @@ def peeks_by_shoot(studio):
     except ValueError:
         return out
     for pk in picks:
-        name = Path(pk["file"]).stem + ".jpg"
-        if (studio / "sneak-peeks" / name).exists():
-            out.setdefault(pk.get("shoot", ""), []).append(name)
+        pic = peek_picture(studio, pk.get("shoot"), pk["file"])
+        if pic.exists():
+            out.setdefault(pk.get("shoot", ""), []).append(pic.relative_to(studio / "sneak-peeks").as_posix())
     return out
 
 
@@ -887,7 +899,7 @@ def peek_marks(studio):
     shown = {}
     for pk in picks:
         f, sid = Path(str(pk.get("file", ""))), pk.get("shoot", "")
-        if not (studio / "sneak-peeks" / (f.stem + ".jpg")).exists():
+        if not peek_picture(studio, sid, f).exists():
             continue
         shown[sid] = shown.get(sid, 0) + 1
         if shown[sid] <= 6 and f.suffix.lower() not in NO_SIDECAR:   # the report shows the first six
@@ -977,11 +989,15 @@ def shoots_section(studio, closing=True):
     queued = {}   # shoot id -> due date (ISO), for shoots already in the editing queue
     try:
         import edit_queue
-        for x in edit_queue.load()["shoots"]:
-            if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") and edit_queue.is_waiting(x):
-                queued[x["shoot"]] = x.get("due")
-                inq.add(x["shoot"])
-    except Exception:  # noqa: BLE001  the queue is a convenience; the report still builds without it
+        import rename_shoot
+        q, note = edit_queue.load(), rename_shoot.queue_note(edit_queue, studio)
+        for s in shoots:
+            for x in rename_shoot.queue_rows(edit_queue, q, studio, s.get("id"), note):      # N43: the same backup, however its place is typed
+                if x.get("shoot") and edit_queue.is_waiting(x):
+                    queued[x["shoot"]] = x.get("due")
+                    inq.add(x["shoot"])
+                    break
+    except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the report still builds without it (a damaged list stops load())
         pass
 
     try:

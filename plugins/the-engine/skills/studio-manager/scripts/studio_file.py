@@ -25,14 +25,77 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import record_file  # noqa: E402  (a record saved whole, and "can't read it" told apart from "nothing there")
 this_computer.utf8_output()
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 JSON = HOME / "studio.json"
 MD = HOME / "studio-file.md"
+PREV = HOME / "studio.prev.json"      # the Studio File as it was before the last save (drive safety, Dec 23)
+
+# Lines of ours, drafts (drive safety, Dec 23).
+CANT_READ = "I can't read your settings right now, so I haven't changed anything. Tell the Assistant."
+CARD_WORDS = "That is a memory card. Photos belong on a drive that never gets formatted."   # as the home page box says it
+FOUND_WORDS = ("I found an Assistant folder on one of your drives from before. Say hi to the Assistant and it will "
+               "pick it up.")
+OUR_WORDS = {
+    # a save of the settings that the computer refused (T20): nothing was changed
+    "not_saved": "I couldn't save that just now, so your settings are as they were. Try again in a moment.",
+    # something else the computer refused while a command ran (not a save): it claims nothing about the settings
+    "trouble": "Something on this computer got in the way just now. Tell the Assistant.",
+    # the Assistant folder on file isn't there, and one is on a plugged-in drive (said to the Assistant, in the chat)
+    "home_lost": ("The Assistant folder on file is {was}, and it isn't there. If they say this one is it (a drive that was "
+                  "renamed), on their yes:  posts.py setup --home \"{home}\"   Nothing is moved or copied."),
+    # a drive left off a list, or refused, because it has a camera folder at its top (T5): the reason, and the way out
+    "card_like": "{name} has a camera folder ({folder}) at its top, so I'm treating it as a memory card. "
+                 "If it is your photo drive, say so.",
+    # a different drive sits where the saved one was (T8, a Mac)
+    "other_session": "The drive called {name} that is plugged in today is not the one your photos go on. Plug that "
+                     "one in. If this is your new drive, pick it again in the box, or tell the Assistant.",
+    "other_second": "The drive called {name} that is plugged in today is not the one your second copies go on. Plug "
+                    "that one in. If this is your new drive, pick it again, or tell the Assistant.",
+    "followed": "{name} is plugged in under another name today, so photos go to it where it is now.",
+    "found_named": "I found an Assistant folder on {drive} from before. Say hi to the Assistant and it will pick it up.",
+    "mine_no_id": "I can't tell that drive apart from others by its own ID, so I can't remember it as yours.",
+    "mine_not_needed": "That drive has no camera folder at its top, so it is already treated as a drive. Nothing to remember.",
+    "mine_not_there": "That drive is not plugged in right now.",
+    "mine_own_disk": "That is this computer's own disk, which is never taken for a memory card.",
+    "adopt_drive_on_file": "A place for your photos is already on file, so I left it as it is.",
+    "adopt_home_on_file": "An Assistant folder is already on file, so I left it as it is.",
+    "adopt_not_home": "That is not an Assistant folder I can see.",
+    "adopt_not_place": "That is not a folder I can see.",
+}
+
+# The folders the Assistant itself makes (posts.py: HOME_NAME and the folder it was called before; CONTENT_NAME and
+# its two earlier names). Here as constants so find_existing() needs nothing from posts.py; a test holds them equal.
+ASSISTANT_NAMES = ("The Assistant", "The Studio")
+CONTENT_NAMES = ("Your Content", "Your content", "Content")
+RECORDS_NAME = ".studio"      # the hidden folder beside the shoots that keeps the backups' records (where.RECORDS; the test holds them equal)
+
+
+class Unreadable(record_file.Unreadable):
+    """The Studio File is there and could not be read (or was only read from its version before while the real
+    file was in use), so nothing may be saved over it. An OSError; `words` is CANT_READ."""
+    words = CANT_READ
+
+    def __init__(self, path=None, why=""):
+        super().__init__(path or JSON, why)
+
+
+class NotSaved(OSError):
+    """The computer refused the save of the Studio File itself (a full disk, a folder that can't be written to).
+    A save is whole or not at all, so the settings on the drive are exactly as they were. Raised by save() in
+    place of the plain OSError (it is one), so a command can tell "the save failed" from any other trouble."""
+
+
+class _NotRead(dict):
+    """What load() and peek() hand back when the Studio File is there and could not be read ("busy" or
+    "unreadable"): {} or, for looking only, the version before. A dict in every way; save() refuses one whatever
+    has been read since, so settings that are not the real ones are never saved over the real ones."""
 
 # The two ways offered. 1 is the one every new backup gets (Nicole and Dustin, Nov 22 to 23: the shoot's name,
 # then the date, no periods: "Aurora_11-22-26"); 2 is year first, for anyone who wants folders in date order.
@@ -120,30 +183,140 @@ def newer_file_names(sf):
     return True
 
 
+_STATE = {"how": None}     # how the last read of the Studio File went (state())
+_BAD = {"version": None}   # the version of studio.json (size, time) that last read as damaged or in use
+
+
+def _version():
+    try:
+        st = os.stat(JSON)
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _read(wait=1.0):
+    """(the Studio File, how it was read), with no side effect at all. how:
+      "ok"          read.
+      "none"        there is no Studio File and no version before: a first-timer.
+      "prev"        the file is damaged (cut short, not a record), or MISSING while its version before is there
+                    (a save that was cut off: the Assistant never deletes the Studio File, so that is never a
+                    first-timer); read from the version before. The next save puts it right.
+      "busy"        the file is in use this instant (a PC, while another program puts a new one in place); read
+                    from the version before when there is one, FOR LOOKING ONLY.
+      "unreadable"  the file is damaged and there is no version before: {} is handed back, as before.
+    A file that is empty, cut short or in use is looked at again for about a second before it is called that
+    (record_file.look). That patience is given once per version of the file: the same file (same size and time)
+    that already read as damaged or in use is looked at once, with no wait, so a page that reads the settings
+    sixteen times does not wait sixteen seconds."""
+    before = _version()
+    if before is not None and before == _BAD["version"]:
+        wait = 0.0
+    state, sf = record_file.look(JSON, dict, wait)
+    if state in ("damaged", "busy"):
+        after = _version()
+        _BAD["version"] = after if after == before else None    # changed meanwhile: the next read is patient again
+    else:
+        _BAD["version"] = None
+    if state == "ok":
+        return sf, "ok"
+    pstate, prev = record_file.look(PREV, dict, 0.3 if wait else 0.0)
+    if state == "missing":
+        return (prev, "prev") if pstate == "ok" else ({}, "none")
+    if pstate == "ok":
+        return prev, ("prev" if state == "damaged" else "busy")
+    return {}, ("unreadable" if state == "damaged" else "busy")
+
+
 def load():
-    if JSON.exists():
+    """The Studio File. Never raises, and never hands back {} for a file that is damaged while a good version
+    before exists (then it is the version before). Ask state() or cant_read() how the read went before treating
+    "no Studio File" as a first-timer, or before changing a setting."""
+    sf, how = _read()
+    _STATE["how"] = how
+    if how in ("busy", "unreadable"):
+        sf = _NotRead(sf)     # not the real settings: save() refuses these whatever is read afterwards
+    if sf and (newer_naming(sf) | newer_file_names(sf)) and how in ("ok", "prev"):
         try:
-            sf = json.loads(JSON.read_text(encoding="utf-8"))
-        except ValueError:
-            return {}
-        if isinstance(sf, dict) and (newer_naming(sf) | newer_file_names(sf)):
-            try:
-                save(sf)
-            except OSError:
-                pass     # a Studio File that can't be written today is still read the new way
-        return sf
-    return {}
+            save(sf)
+        except OSError:
+            pass     # a Studio File that can't be written today is still read the new way
+    return sf
 
 
-def save(sf):
-    HOME.mkdir(parents=True, exist_ok=True)
-    sf["updated"] = datetime.now().isoformat(timespec="seconds")
-    if isinstance(sf.get("naming"), dict) and sf["naming"].get("folder_pattern"):
-        sf["naming"].setdefault("since", NAMING_SINCE)
-    if isinstance(sf.get("naming"), dict) and sf["naming"].get("file_names"):
-        sf["naming"].setdefault("files_since", FILES_SINCE)     # written today: today's rule, never switched later
-    JSON.write_text(json.dumps(sf, indent=1, ensure_ascii=False), encoding="utf-8")
-    MD.write_text(as_markdown(sf), encoding="utf-8")
+def peek():
+    """The Studio File, read with no side effect at all on the drive: the one-time naming switch is applied to the
+    copy handed back and never saved. For look-only commands. state() and cant_read() answer for this read too."""
+    sf, how = _read()
+    _STATE["how"] = how
+    if how in ("busy", "unreadable"):
+        sf = _NotRead(sf)
+    if sf:
+        newer_naming(sf)
+        newer_file_names(sf)
+    return sf
+
+
+def state():
+    """How the last read of the Studio File went: "ok", "none", "prev", "busy" or "unreadable" (see _read).
+    Looks now when nothing has read it yet."""
+    if _STATE["how"] is None:
+        _STATE["how"] = _read(0.3)[1]
+    return _STATE["how"]
+
+
+def cant_read():
+    """True when the Studio File is there and could not be read ("busy" or "unreadable"): the one thing to ask
+    before treating "no Studio File" as a first-timer or changing a setting."""
+    return state() in ("busy", "unreadable")
+
+
+def save(sf, afresh=False):
+    """Save the Studio File whole (studio.json, then its plain-words mirror), keeping the version before as
+    studio.prev.json. Raises Unreadable (an OSError) when the settings handed over are ones load() gave back
+    for a Studio File it could not read (whatever has been read since), or when cant_read() is true now: a
+    Studio File that could not be read is never saved over, and settings read from the version before while the
+    real file was busy are never saved back over the newer file.
+    Raises NotSaved (an OSError) when the computer refuses the save itself: the file is then exactly as it was.
+    The mirror (studio-file.md) is not the record: if only it can't be written, the save has still happened and
+    nothing is raised.
+    afresh=True is adopt()'s alone: new settings (never ones load() could not read) go in over a Studio File
+    that is damaged with no version before; the damaged file's bytes are kept beside it, and it is never moved
+    away first."""
+    if isinstance(sf, _NotRead):
+        raise Unreadable()
+    if cant_read() and not (afresh and state() == "unreadable"):
+        raise Unreadable()
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        sf["updated"] = datetime.now().isoformat(timespec="seconds")
+        if isinstance(sf.get("naming"), dict) and sf["naming"].get("folder_pattern"):
+            sf["naming"].setdefault("since", NAMING_SINCE)
+        if isinstance(sf.get("naming"), dict) and sf["naming"].get("file_names"):
+            sf["naming"].setdefault("files_since", FILES_SINCE)     # written today: today's rule, never switched later
+        record_file.write_whole(JSON, sf, prev=PREV, indent=1, ensure_ascii=False)
+    except record_file.Unreadable:
+        raise                                  # the file would not open at the moment of the save: nothing changed
+    except OSError as e:
+        raise NotSaved(*e.args) from e
+    _STATE["how"] = "ok"
+    _BAD["version"] = None
+    try:
+        record_file.write_text_whole(MD, as_markdown(sf))
+    except OSError:
+        pass                                   # the settings are saved; the mirror is written again by the next save
+
+
+def own_disk_full():
+    """Plain words when the computer's own disk (where the Assistant keeps its own records) has under 50 MB free,
+    else None. One cheap question a command asks before it starts."""
+    return this_computer.own_disk_full(HOME)
+
+
+def _say_label(d, key):
+    """A drive's name is written beside its path only on a PC (where the path is a letter), as before; on a Mac
+    the name is in the path itself, though the name is now kept on file there too."""
+    return bool(this_computer.WINDOWS and d.get(f"{key}_label"))
 
 
 CLIENT_NOTES = False   # True puts "Client notes written ..." back in the glance (notes to clients were taken out Nov 23)
@@ -158,8 +331,8 @@ def as_markdown(sf):
         lines += [f"- You call your helper **{sf['name']}**.", ""]
     lines += [
              "## Drives", "",
-             f"- Sessions go on: `{d.get('session', '(not set)')}`" + (f" ({d['session_label']})" if d.get("session_label") else ""),
-             (f"- Second copy: `{d.get('second')}`" + (f" ({d['second_label']})" if d.get("second_label") else ""))
+             f"- Sessions go on: `{d.get('session', '(not set)')}`" + (f" ({d['session_label']})" if _say_label(d, "session") else ""),
+             (f"- Second copy: `{d.get('second')}`" + (f" ({d['second_label']})" if _say_label(d, "second") else ""))
              if d.get("second") and second_remembered() else SECOND_EACH_TIME_MD, "",
              "## Naming", ""]
     if n.get("folder_pattern"):
@@ -285,16 +458,276 @@ def card_above(path):
     return None
 
 
-def can_write(folder):
-    """Can a file be made in this folder right now? (A drive a Mac can only read, such as one formatted for
-    Windows, or one that came back read-only after a bad eject, says no.) The test file is ours and is removed."""
-    probe = Path(folder) / ".studio-write-test"
+# ---------------------------------------------------------------- the memory-card tests (there are two, on purpose)
+#
+# card_above() and looks_like_card() above are the OLD test, asked only where it was asked before Dec 23:
+# set_backup_place, a drive named for the first backup in choose_defaults, and second_copy.preflight (each through
+# card_for_place, which also honours "this drive is mine"). card_above walks up from a folder and calls it a card
+# if any folder above it holds a camera folder: right for "may photos be put here?", wrong for anything else (a
+# card copied by hand into a folder on a drive, a backup's own day folder before it is sorted and a camera folder
+# dragged into Pictures all answer "card").
+# is_card() is the test for EVERY NEW PLACE: the top of the drive must look like a card.
+
+def card_folder_at(top):
+    """The camera folder that makes this folder look like the top of a memory card ("DCIM"), or None."""
+    top = Path(top)
+    for rel in CARD_FOLDERS:
+        try:
+            if top.joinpath(*rel.split("/")).is_dir():
+                return rel
+        except OSError:
+            return rel
+    return None
+
+
+def _drive_top(path):
+    """The top of the plugged-in drive a path is on, or None when it is on the computer's own disk (or on no
+    drive that is plugged in). With the tests' pretend drives, anything not on one of them is the computer's own
+    disk (as on_internal_disk has it)."""
+    row, _ = this_computer._volume_at(path)
+    if row is not None and not row.get("system"):
+        return Path(row["path"])
+    if this_computer._pretend_volumes() is not None or on_internal_disk(path):
+        return None
+    top = this_computer._mount_of(path)      # a drive the computer mounts somewhere volumes() does not list
+    if not top or top == os.path.abspath(os.sep):
+        return None
+    return Path(top)
+
+
+def _quiet():
+    """The Studio File for a quick look (the two marks, the saved drives): no side effect, and state() is left
+    as it was."""
+    return _read(0.3)[0]
+
+
+def _marked_id(kind, drive_id, sf=None):
+    rows = ((_quiet() if sf is None else sf).get("drives") or {}).get(kind) or []
+    return bool(drive_id) and any(isinstance(r, dict) and str(r.get("id")) == str(drive_id) for r in rows)
+
+
+def _marked(kind, path, sf=None):
+    """Is the drive `path` is on carrying this mark ("mine" or "asked")? A drive is known by its own ID, so the
+    computer is only asked for one when something is marked at all."""
+    sf = _quiet() if sf is None else sf
+    if not ((sf.get("drives") or {}).get(kind) or []):
+        return False
+    return _marked_id(kind, this_computer.drive_id(path), sf)
+
+
+def mine(path, sf=None):
+    """Did they say "this drive is mine even though it has camera folders at its top"? (drives.mine in the Studio
+    File, set by mark_mine / `set --mine`.) The only mark is_card, card_for_place, cards_in and drives() honour.
+    A card's ID changes when it is formatted, so a yes never outlives a format."""
+    return _marked("mine", path, sf)
+
+
+def asked(path, sf=None):
+    """Were they asked about this drive, and said yes (drives.asked, set by mark_asked)? It only stops the same
+    question being asked again; it never makes a card a drive (is_card ignores it), and it no longer counts the
+    moment that drive shows camera folders at its top."""
+    if not _marked("asked", path, sf):
+        return False
+    top = _drive_top(path)
+    return top is not None and not looks_like_card(top)
+
+
+def _backups_at(top, most=500):
+    """How many backups' hidden records sit at the top of this drive (<top>/.studio/<backup>/ with a list of
+    files or the put-away mark). A look at names only; nothing is opened."""
+    n = 0
     try:
-        probe.write_text("ok", encoding="utf-8")
+        for i, r in enumerate(sorted(os.listdir(Path(top) / RECORDS_NAME))):
+            if i >= most:
+                break
+            d = Path(top) / RECORDS_NAME / r
+            if (d / "settled.json").is_file() or (d / "manifest.json").is_file():
+                n += 1
+    except OSError:
+        return 0
+    return n
+
+
+def _assistant_folder(folder):
+    """(True, the content folder's name or None) when this folder is one the Assistant made: it holds a content
+    folder under one of its names, or the Assistant's own hidden folder. Exact names, as the drive lists them."""
+    inner = this_computer.listing(folder)
+    if inner is None:
+        return False, None
+    content = next((c for c in CONTENT_NAMES if c in inner and (Path(folder) / c).is_dir()), None)
+    return bool(content or ".studio" in inner), content
+
+
+def in_use(top, sf=None):
+    """True when this drive is one the Assistant already uses: it is the saved photo drive or second drive in the
+    Studio File (and not known by its own ID to be a different drive at that path), or holds an Assistant folder,
+    or holds the hidden records of at least one backup at its top. A look at the top of the drive only; nothing
+    written."""
+    top = Path(top)
+    d = ((_quiet() if sf is None else sf).get("drives") or {})
+    for key in ("session", "second"):
+        if d.get(key) and _inside(d[key], top):
+            # The saved path alone is not the saved drive: when that drive's own ID is on file and the drive at
+            # this path today has another, it is positively a different drive (a card called Untitled where a
+            # photo drive called Untitled was) and does not count.
+            sid = d.get(f"{key}_id")
+            here = this_computer.drive_id(top) if sid else None
+            if sid and here and str(here) != str(sid):
+                continue
+            return True
+    names = this_computer.listing(top) or set()
+    for a in ASSISTANT_NAMES:
+        if a in names and _assistant_folder(top / a)[0]:
+            return True
+    return _backups_at(top) > 0
+
+
+def is_card(path):
+    """The top of the memory card a path is on, or None. THE TEST FOR EVERY NEW PLACE that must never be written
+    to because it is a card. It is a card only when ALL of these hold:
+      the path is on a plugged-in drive that is not the computer's own disk;
+      the TOP OF THAT DRIVE looks like a card (a camera folder part way down a drive never counts);
+      the drive is not marked mine;
+      the drive is not one the Assistant already uses (in_use): that one is card_like_in_use's, a question."""
+    top = _drive_top(path)
+    if top is None or not looks_like_card(top):
+        return None
+    sf = _quiet()
+    if mine(top, sf) or in_use(top, sf):
+        return None
+    return top
+
+
+def card_like_in_use(path):
+    """The top of the drive when its top looks like a card, the Assistant already uses it, and it is not marked
+    mine; else None. This is the "ask once" case: a photo drive that works today and has a stray camera folder at
+    its top. NEVER a dead stop: the chat asks the one yes-or-no question, and a yes marks it mine (mark_mine)."""
+    top = _drive_top(path)
+    if top is None or not looks_like_card(top):
+        return None
+    sf = _quiet()
+    if mine(top, sf) or not in_use(top, sf):
+        return None
+    return top
+
+
+def card_for_place(path):
+    """The old test (card_above) for the three places that asked it before Dec 23, and None when that drive is
+    marked mine."""
+    top = card_above(path)
+    if top is not None and mine(top):
+        return None
+    return top
+
+
+def card_line(top):
+    """Why a drive is treated as a memory card, and the way out, in one plain line (ours, a draft)."""
+    name = this_computer.drive_called(top) or Path(top).name or str(top)
+    return OUR_WORDS["card_like"].format(name=name, folder=(card_folder_at(top) or "DCIM").split("/")[-1])
+
+
+def _card_why(path):
+    """What to say when card_for_place refuses a place: for a drive the Assistant already uses (their own photo drive
+    with a card's folder dragged onto it, T5) the reason and the way out, as set_drive says it; CARD_WORDS for the rest."""
+    looks = card_like_in_use(path)
+    return CARD_WORDS if looks is None else card_line(looks)
+
+
+def cards_in():
+    """The memory cards that are in right now: this_computer.cards() without any drive marked mine."""
+    found = this_computer.cards()
+    if not found:
+        return found
+    sf = _quiet()
+    if not ((sf.get("drives") or {}).get("mine") or []):
+        return found
+    return [c for c in found if not _marked_id("mine", this_computer._drive_id(c), sf)]
+
+
+def _mark(kind, path, why=None, need_card=False):
+    """Put a drive on one of the two lists in the Studio File (drives.mine, drives.asked), by its own ID. True
+    when the mark is on file after this (new, or already there). False, with the plain reason appended to `why`
+    when it is a list, when the drive can't be marked."""
+    def no(words):
+        if isinstance(why, list):
+            why.append(words)
+        return False
+    root = this_computer.drive_root(path)
+    if not Path(root).is_dir():
+        vol = this_computer.volume_by_name(str(path))
+        if not vol:
+            return no(OUR_WORDS["mine_not_there"])
+        root = Path(vol["path"])
+    top = _drive_top(root)
+    if top is None:
+        return no(OUR_WORDS["mine_own_disk"])
+    if need_card and not looks_like_card(top):
+        return no(OUR_WORDS["mine_not_needed"])
+    did = this_computer.drive_id(top)
+    if not did:
+        return no(OUR_WORDS["mine_no_id"])
+    sf = load()
+    if cant_read():
+        return no(CANT_READ)
+    d = sf.setdefault("drives", {})
+    if _marked_id(kind, did, sf):
+        return True
+    _add_mark(d, kind, top, did)
+    try:
+        save(sf)
+    except OSError:
+        return no(CANT_READ)
+    return True
+
+
+def _add_mark(d, kind, top, did=None):
+    """Add a drive to drives[kind] in a Studio File's drives in hand (nothing saved here). True when added."""
+    did = did or this_computer.drive_id(top)
+    if not did:
+        return False
+    rows = [r for r in (d.get(kind) or []) if isinstance(r, dict) and str(r.get("id")) != str(did)]
+    called = (this_computer._volume_at(top)[0] or {}).get("name") if this_computer.WINDOWS else this_computer.drive_words(top)
+    rows.append({"id": str(did), "name": called or Path(top).name})      # (a PC: the name without its letter, which moves)
+    d[kind] = rows
+    if kind == "mine":      # a drive that is theirs needs no "we asked" beside it
+        left = [r for r in (d.get("asked") or []) if isinstance(r, dict) and str(r.get("id")) != str(did)]
+        if left:
+            d["asked"] = left
+        else:
+            d.pop("asked", None)
+    return True
+
+
+def mark_mine(path, why=None):
+    """Remember "this drive is mine even though it has camera folders at its top" (drives.mine), after their yes.
+    `path` is the drive, a folder on it, or its name. Accepted only when the drive has camera folders at its top
+    at that moment (otherwise nothing needs it). True when it is on file; False with the reason in `why`."""
+    return _mark("mine", path, why, need_card=True)
+
+
+def mark_asked(path, why=None):
+    """Remember "we asked about this drive and they said yes" (drives.asked): it only stops the same question
+    being asked again. True when it is on file; False with the reason in `why`."""
+    return _mark("asked", path, why)
+
+
+def can_write(folder, probe=True):
+    """Can a file be made in this folder right now? (A drive a Mac can only read, such as one formatted for
+    Windows, or one that came back read-only after a bad eject, says no.) The test file is ours and is removed.
+    probe=False WRITES NOTHING: it asks whether the folder may be written to and whether the drive is one the
+    computer can only read. For a drive that is only being listed or asked about, never yet chosen."""
+    if not probe:
+        try:
+            return bool(os.access(str(folder), os.W_OK)) and this_computer.read_only(folder) is not True
+        except OSError:
+            return False
+    test = Path(folder) / ".studio-write-test"
+    try:
+        test.write_text("ok", encoding="utf-8")
     except OSError:
         return False
     try:
-        probe.unlink()
+        test.unlink()
     except OSError:
         pass
     return True
@@ -310,17 +743,23 @@ def room_needed(source):
         return None
 
 
-def cannot_use(place, need=None, found=None):
-    """Plain words when photos cannot go here today (it cannot be written to, or has no room for this card);
-    None when they can. Asked BEFORE a drive is ever saved (Nov 19 review: the first backup saved its drive
-    first and checked afterwards, so a drive that could not be used stayed on file and stopped every backup)."""
+def cannot_use(place, need=None, found=None, probe=True):
+    """Plain words when photos cannot go here today (it is a memory card, it cannot be written to, or has no
+    room for this card); None when they can. Asked BEFORE a drive is ever saved (Nov 19 review: the first backup
+    saved its drive first and checked afterwards, so a drive that could not be used stayed on file and stopped
+    every backup). probe=False makes no test file (can_write): for a drive that is only being listed."""
     place = Path(place)
     found = drives() if found is None else found
     row = next((x for x in found if _inside(place, x["path"])), None)
     name = row["name"] if row else (this_computer.drive_words(place) or f"this {this_computer.COMPUTER}")
     if not place.is_dir():
         return f"{name} is not there right now."
-    if not can_write(place):
+    card = is_card(place)
+    if card is not None:
+        return card_line(card)       # before any test file: nothing is ever written onto a memory card
+    if probe and card_like_in_use(place) is not None:
+        probe = False                # its top looks like a card and nobody has said it is theirs: no test file either
+    if not can_write(place, probe):
         return f"I can't save photos to {name}: it can be read but not written to."
     if need:
         free = row["free"] if row and row.get("free") else this_computer.free_bytes(place)
@@ -330,28 +769,46 @@ def cannot_use(place, need=None, found=None):
     return None
 
 
+BLANK_NAMES = re.compile(r"^(untitled|no name)( \d+)?$", re.IGNORECASE)   # what a card formatted on a computer is called
+
+
 def drives():
     """Volumes they might mean; the computer's own disk, camera cards, Time Machine and tiny helper volumes left out.
     Each carries its likely shoot folders; the one that already has shoots on it is `recommended`. maybe_card:
     the computer says it is removable media (a card in a reader, or a USB stick), so it is never chosen with
-    nobody asked."""
+    nobody asked. blank_name: it is called Untitled or NO NAME (with or without a number), holds nothing that
+    looks like shoots, and they have not answered for it: never chosen with nobody asked either. A drive marked
+    mine (mark_mine) is listed like any other, camera folder or not."""
     out = []
+    sf = None     # the Studio File's two marks, read only if a drive here could carry one
     for vol in this_computer.volumes():   # /Volumes on a Mac, drive letters on a PC
         v = Path(vol["path"])
         total, free = vol["total"], vol["free"]
         try:
-            if total < 8 * 1024 ** 3 or vol["system"] or looks_like_card(v):
-                continue  # too small to be a session drive, the computer itself, or a camera card
+            if total < 8 * 1024 ** 3 or vol["system"]:
+                continue  # too small to be a session drive, or the computer itself
+            if looks_like_card(v):
+                sf = _quiet() if sf is None else sf
+                if not ((sf.get("drives") or {}).get("mine") and _marked_id("mine", this_computer._drive_id(vol), sf)):
+                    continue  # a camera card (a drive they said is theirs is listed like any other)
             if (v / "Backups.backupdb").is_dir() or (v / ".com.apple.timemachine.supported").exists():
                 continue  # Time Machine
         except OSError:
             continue
         folders = shoot_folders(v)
         root_score, _ = _looks_like_shoot(v)
+        has_shoots = bool(folders) or root_score >= 3
+        blank = bool(BLANK_NAMES.match(str(vol["name"]).strip())) and not has_shoots
+        if blank:          # called Untitled or NO NAME with nothing on it that looks like shoots: unless they answered
+            sf = _quiet() if sf is None else sf
+            marks = sf.get("drives") or {}
+            if (marks.get("asked") or marks.get("mine")):
+                did = this_computer._drive_id(vol)
+                blank = not (_marked_id("asked", did, sf) or _marked_id("mine", did, sf))
         out.append({"path": str(v), "name": vol["shown"], "total_gb": round(total / 1024 ** 3),
                     "free_gb": round(free / 1024 ** 3), "free": free, "shoot_folders": folders,
-                    "maybe_card": this_computer.removable(vol) is True,
-                    "has_shoots": bool(folders) or root_score >= 3, "recommended": False})
+                    "maybe_card": this_computer.removable(vol) is True, "blank_name": blank,
+                    "has_shoots": has_shoots, "recommended": False})
     out.sort(key=lambda d: (-int(d["has_shoots"]), -d["total_gb"]))
     if out:
         out[0]["recommended"] = True
@@ -401,32 +858,387 @@ def drive_facts(path):
     return None, None
 
 
-def keep_drive_facts(d, key):
-    """Saved beside drives[key] at setup, on a PC only: which drive that letter was (its name and number)."""
-    for k in (f"{key}_label", f"{key}_id"):
-        d.pop(k, None)
-    if this_computer.WINDOWS and d.get(key):
+def keep_drive_facts(d, key, was=None):
+    """Saved beside drives[key] whenever a drive is saved: which drive that is. A PC: its name and number (the
+    letter can belong to another drive tomorrow), exactly as before. A Mac (since Dec 23): its name, its own ID
+    and the folder's place on that drive (<key>_label, <key>_id, <key>_rel), so another drive that sits at the
+    same path one day is told apart, and the same drive under another name is found. On a Mac nothing is kept
+    when the drive has no ID that can be read (the computer's own disk; a drive the Mac will not answer for).
+    was: the path that was on file for this key before this save. On a Mac, when the path is that same one and
+    today's ID can't be read (the Mac's disk tool silent for a moment, a drive asleep), the facts already on
+    file are LEFT AS THEY ARE: an ID once known is only ever replaced by one that was really read, or dropped
+    when the path changes."""
+    names = (f"{key}_label", f"{key}_id", f"{key}_rel")
+    if this_computer.WINDOWS or not d.get(key):
+        for k in names:
+            d.pop(k, None)
+        if not d.get(key):
+            return
         label, vid = drive_facts(d[key])
         if label:
             d[f"{key}_label"] = label
         if vid:
             d[f"{key}_id"] = vid
+        return
+    row, rel = this_computer._volume_at(d[key])
+    vid = this_computer._drive_id(row) if (row is not None and not row.get("system")) else None
+    if vid:
+        d[f"{key}_label"] = row["name"]
+        d[f"{key}_id"] = str(vid)
+        d[f"{key}_rel"] = rel or ""
+        return
+    if was and str(was) == str(d[key]) and d.get(f"{key}_id"):
+        return                         # the same path, and today the drive will not say which it is: nothing forgotten
+    for k in names:
+        d.pop(k, None)
+
+
+def learn_drive_facts(key="session"):
+    """Add the drive's facts to a Studio File that has a path and no ID yet (every one saved before Dec 23, on a
+    Mac). Only when called, by a backup that has just passed its checks; never on a plain read. True when the
+    Studio File was saved with them. A PC is untouched."""
+    learn_home_facts()               # and which drive the Assistant folder is on, once (both computers)
+    if this_computer.WINDOWS:
+        return False
+    sf = load()
+    if cant_read():
+        return False
+    d = sf.get("drives") or {}
+    if not d.get(key) or d.get(f"{key}_id"):
+        return False
+    keep_drive_facts(d, key)
+    if not d.get(f"{key}_id"):
+        return False
+    try:
+        save(sf)
+    except OSError:
+        return False
+    return True
+
+
+def _there(path):
+    try:
+        return Path(this_computer.drive_root(path)).expanduser().is_dir()
+    except OSError:
+        return False
+
+
+def drive_today(d, key):
+    """Where the saved drive is today (see _drive_today). Never raises: anything unexpected (a Studio File changed
+    by hand, a path that is not text) is "can't tell", which is always "same"."""
+    try:
+        return _drive_today(d, key)
+    except Exception:  # noqa: BLE001
+        path = d.get(key) if isinstance(d, dict) else None
+        return {"state": "same", "path": path, "name": None, "words": None}
+
+
+def _drive_today(d, key):
+    """Where the saved drive is today: {"state", "path", "name", "words"}. d is the Studio File's drives.
+      "same"       the saved ID is the drive at the saved path; OR there is no ID on file; OR today's ID can't be
+                   read (the Mac's disk tool is slow or silent). "Can't tell" is always "same", as before: it
+                   never stops a backup.
+      "elsewhere"  that drive is plugged in under another name or letter; `path` is the saved folder where it is
+                   today.
+      "other"      a different drive is at the saved path and the saved one is not plugged in; `words` says so.
+      "away"       nothing there.
+    The computer is asked once per drive per run (this_computer remembers for a minute)."""
+    path, sid = d.get(key), d.get(f"{key}_id")
+    label = d.get(f"{key}_label")
+    out = {"state": "same", "path": path, "name": label or (this_computer.drive_words(path) if path else None),
+           "words": None}
+    if not path:
+        out["state"] = "away"
+        return out
+    there = _there(path)
+    if not sid:
+        if not there:
+            out["state"] = "away"
+        return out
+    if this_computer.WINDOWS:   # unproven on a real PC
+        letter = _letter(path)
+        vols = this_computer.volumes()
+        here = next((v for v in vols if _letter(v["path"]) == letter), None) if letter else None
+        if here and (here.get("id") == sid or not here.get("id")):      # no number to read today: can't tell
+            return out
+        elsewhere = next((v for v in vols if v.get("id") == sid), None)
+        if elsewhere:
+            rest = str(path)[2:].lstrip("\\/")
+            out.update(state="elsewhere", path=str(Path(elsewhere["path"]) / rest) if rest else elsewhere["path"])
+        elif here:
+            out.update(state="other", name=here.get("shown") or here.get("name"), words=drive_moved(d, key))
+        else:
+            out["state"] = "away"
+        return out
+    row, _ = this_computer._volume_at(path)
+    here = None
+    if row is not None and not row.get("system"):
+        here = this_computer._drive_id(row)
+        if here and str(here) == str(sid):
+            return out
+    root = this_computer.drive_there({"id": sid, "name": label}, strict=True)
+    if root and not (row is not None and str(row["path"]) == str(root)):
+        rel = d.get(f"{key}_rel") or ""
+        out.update(state="elsewhere", path=str(Path(root).joinpath(*rel.split("/"))) if rel else str(root))
+        return out
+    if row is not None and not row.get("system") and here:
+        out.update(state="other", name=row["shown"],
+                   words=OUR_WORDS["other_second" if key == "second" else "other_session"].format(name=row["shown"]))
+        return out
+    if not there:
+        out["state"] = "away"
+    return out
+
+
+# ---------------------------------------------------------------- the Assistant folder's own drive (the review of Dec 24)
+#
+# The Assistant folder's place (posts.home) is only a path, like the photo drive's. Beside it goes a note of which drive
+# that is (posts.drive: where.drive_note's), so when the drive comes back under another name or letter every post kit
+# comes back with it, as the backups do (follow_drive).
+
+_HOME_LOOKED = {}                   # (the path, its drive's ID) -> when no drive with that ID was found (this run)
+HOME_LOOK_AGAIN = 2.0               # seconds before the drives are asked again; a page asks for the folder many times
+
+
+def _home_note(sf):
+    """Which drive the Assistant folder is on: the note beside its path, else (a Studio File from before there was
+    one) what the photo drive's own facts say, when the folder is on that same drive. None when it can't be told."""
+    p = sf.get("posts") if isinstance(sf.get("posts"), dict) else {}
+    note = p.get("drive")
+    if isinstance(note, dict) and note.get("id"):
+        return note
+    return _session_note(sf)
+
+
+def _session_note(sf):
+    """The same note made from the photo drive's own facts, when the Assistant folder's path is on that drive; else None."""
+    p = sf.get("posts") if isinstance(sf.get("posts"), dict) else {}
+    d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+    at, home = d.get("session"), p.get("home")
+    if not (d.get("session_id") and isinstance(at, str) and at and isinstance(home, str) and home):
+        return None
+    if this_computer.WINDOWS:   # unproven on a real PC
+        root = Path(at).anchor
+    else:
+        rel = [x for x in str(d.get("session_rel") or "").split("/") if x]
+        parts = Path(at).parts
+        if rel and list(parts[-len(rel):]) != rel:
+            return None
+        root = str(Path(*parts[:len(parts) - len(rel)]))
+    under = this_computer._under(home, root) if root and root != "/" else None
+    if under is None:
+        return None
+    name = d.get("session_label") or ""
+    return {"name": name, "shown": name, "id": str(d["session_id"]), "rel": under}
+
+
+def _home_apart(sf):
+    """Did they pick the Assistant folder on another drive than the photo drive on file (keep_home_facts, chosen)? Then
+    the note of its drive is the one to go by, not the photo drive. Only as long as that photo drive is the one on file."""
+    p = sf.get("posts") if isinstance(sf.get("posts"), dict) else {}
+    d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+    return bool(p.get("apart")) and str(p["apart"]) == str(d.get("session_id") or "")
+
+
+def home_today(sf):
+    """Where the Assistant folder on file is today (a Path), or None when none is on file. Only looks.
+      A folder is at the path on file: that one; except when the drive there is another one, and the drive the folder
+        is on is the photo drive on file and is plugged in under another name (a Mac adds " 1" when the name is
+        taken): then the folder on that drive, as the backups follow it (drive_today). The same for a folder they
+        picked on another drive than the photo drive (_home_apart).
+      None is there, and its drive is plugged in under another name or letter: the same folder there. Not when the
+        note names one drive and the photo drive picked for that same path is another (a new drive that took the old
+        one's place): the old drive's folder is never taken for the new one's, unless the new drive is plugged in and
+        has no such folder.
+      Truly away: the path on file, as ever."""
+    p = (sf.get("posts") or {}).get("home") if isinstance(sf.get("posts") or {}, dict) else None
+    if not p:
+        return None
+    h = Path(p)
+    try:
+        there = h.is_dir()
+        note = _home_note(sf)
+        if not note:
+            return h
+        d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+        sid = str(d.get("session_id") or "")
+        own = sid == str(note["id"]) or _home_apart(sf)       # the note's drive is the one to go by
+        if there:
+            if not own or not _another_drive_there(h, note):
+                return h
+        elif sid and not own:
+            now_on = _session_note(sf)
+            if now_on:
+                root = this_computer.drive_there(now_on, strict=True)
+                if not root or Path(root).joinpath(*[x for x in now_on["rel"].split("/") if x]).is_dir():
+                    return h
+        key = (str(p), str(note["id"]), there)
+        last = _HOME_LOOKED.get(key)
+        if last is not None and time.monotonic() - last < HOME_LOOK_AGAIN:
+            return h
+        import where
+        now = where.today(p, note)
+        if now is not None and now.is_dir():
+            return now
+        _HOME_LOOKED[key] = time.monotonic()
+    except Exception:  # noqa: BLE001  (a drive that will not answer: the path on file, as before)
+        pass
+    return h
+
+
+def home_on_other_drive(sf):
+    """Is the folder at the Assistant folder's path on ANOTHER drive than the one they picked it on, with that drive not
+    plugged in? The note of the drive it is really on, else None. A step that writes stops on it (posts.need_home): it
+    used the other drive's folder without a word, and the new post kits were gone from the list when the picked drive was
+    back. Only for a folder picked on another drive than the photo drive (posts.apart), and only when the drive at that
+    path has an ID that can be read and is another one: "can't tell" never stops. Never when that drive is the photo
+    drive picked since (a new one: the folder on it is theirs now, keep_home_facts). Only looks; never raises."""
+    try:
+        p = sf.get("posts")
+        note = p.get("drive") if isinstance(p, dict) and p.get("home") and p.get("apart") else None
+        if not (isinstance(note, dict) and note.get("id")) or not Path(p["home"]).is_dir():
+            return None
+        here = this_computer.drive_id(p["home"])
+        if not here or str(here) == str(note["id"]):
+            return None
+        d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+        if str(here) == str(d.get("session_id") or "") and not _home_apart(sf):
+            return None
+        return None if this_computer.drive_there(note, strict=True) else note
+    except Exception:  # noqa: BLE001  (a drive that will not answer: as before)
+        return None
+
+
+def _another_drive_there(h, note):
+    """Is the drive at the Assistant folder's path known to be another one than the note's? Asked only when a second
+    drive is plugged in (with one drive in there is nowhere else to look), and at most every HOME_LOOK_AGAIN seconds."""
+    key = (str(h), str(note["id"]), os.stat(h).st_dev)
+    last = _HOME_LOOKED.get(key)
+    if last is not None and time.monotonic() - last < HOME_LOOK_AGAIN:
+        return False
+    if sum(1 for v in this_computer.volumes() if not v.get("system")) > 1:
+        here = this_computer.drive_id(h)
+        if here and str(here) != str(note["id"]):
+            return True
+    _HOME_LOOKED[key] = time.monotonic()
+    return False
+
+
+def keep_home_facts(sf, chosen=False):
+    """Bring the Assistant folder's place in the settings up to date, before they are saved for a reason of their
+    own: its path as it is today, and the note of its drive. While another drive's folder is at the path on file
+    (home_today's first case) both are left as they are: which of the two is theirs is the photo drive's to say, each
+    time.
+    A note once made moves to a drive with ANOTHER ID only when that drive is the photo drive on file (they picked it:
+    a new drive that took the old one's place), whoever asks and whether or not the old one is still plugged in: left
+    on the old one, the post kits went back to it as soon as the two were plugged in the other way round. Never because
+    another drive of the same name happens to be at that path (it did, and the post kits then stayed on that one with
+    the photo drive back in).
+    chosen=True: the folder on file was picked this moment (posts.py setup, "this is my Assistant folder"). The note is
+    that folder's own drive, whatever the photo drive is; when they are two drives that is kept too (_home_apart).
+    True when something changed. Saves nothing."""
+    p = sf.get("posts")
+    if not isinstance(p, dict) or not p.get("home"):
+        return False
+    d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+    sid = str(d.get("session_id") or "")
+    if chosen and sid:
+        import where
+        now = where.drive_note(Path(p["home"]))
+        if now and now.get("id") and str(now["id"]) != sid:
+            p["drive"], p["apart"] = now, sid
+            return True
+    note, today = _home_note(sf), home_today(sf)
+    changed = False
+    if p.get("apart") and note and sid == str(note["id"]):
+        p.pop("apart")                              # the drive they picked is the photo drive now: nothing is apart any more
+        changed = True
+    if note and p.get("drive") != note:
+        p["drive"], changed = dict(note), True
+    try:
+        if str(today) != str(p["home"]):
+            if Path(p["home"]).is_dir():
+                return changed
+            p["home"], changed = str(today), True
+        if today.is_dir():
+            import where
+            now = where.drive_note(today)
+            if (not chosen and note and now and str(now.get("id")) != str(note["id"])
+                    and (sid != str(now.get("id")) or _home_apart(sf))):
+                return changed                      # another drive is at that path, and nobody picked it
+            if now and now.get("id") and now != p.get("drive") and (changed or not note or str(now["id"]) != str(note["id"])):
+                p["drive"], changed = now, True
+                if str(now["id"]) == sid:
+                    p.pop("apart", None)            # the folder is on the photo drive now
+    except OSError:
+        pass
+    return changed
+
+
+def learn_home_facts():
+    """Save what keep_home_facts found, when it found something. Never raises; settings that can't be read or saved
+    right now stay as they are.
+    Asking about the drives can take seconds (one asleep), so the settings are read again just before the save, and only
+    the Assistant folder's own two facts are put in them: nothing at all when that folder or a drive was changed
+    meanwhile (a drive they picked in those seconds was put back to the one before)."""
+    try:
+        sf = load()
+        if not sf or cant_read():
+            return False
+        about = lambda s: json.dumps([s.get("posts"), s.get("drives")], sort_keys=True, default=str)  # noqa: E731
+        before = about(sf)
+        if keep_home_facts(sf):
+            now = load()
+            if not now or cant_read() or about(now) != before:
+                return False
+            now["posts"] = sf["posts"]
+            save(now)
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def follow_drive(key="session"):
+    """When the saved drive is plugged in under another name or letter today ("elsewhere"), save the path it has
+    today (through set_drive, with a note) and hand that path back; else None. Nothing is moved on any drive."""
+    sf = load()
+    if cant_read():
+        return None
+    d = sf.get("drives") or {}
+    today = drive_today(d, key)
+    if today["state"] != "elsewhere" or not today.get("path"):
+        return None
+    name = today.get("name") or "Your drive"
+    keep_home_facts(sf)          # the Assistant folder on that drive comes along (home_today goes by the photo drive's ID)
+    if not set_drive(d, key, today["path"]):
+        return None
+    sf["drives"] = d
+    sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note": OUR_WORDS["followed"].format(name=name)})
+    try:
+        save(sf)
+    except OSError:
+        return None
+    return d[key]
 
 
 def drive_moved(d, key):
     """On a PC, plain words when the drive at the saved letter today is not the drive saved at setup (the card,
     or another drive, took its letter); None when it is the same drive, when nothing was saved to compare with
-    (a Studio File from before Nov 6), or on a Mac. Never a guess: a drive is the same only when its own number
-    matches. A drive that is simply not plugged in is left to the preflight, which says so."""
+    (a Studio File from before Nov 6). Never a guess: a drive is the same only when its own number
+    matches. A drive that is simply not plugged in is left to the preflight, which says so.
+    On a Mac (since Dec 23): plain words when a DIFFERENT drive sits at the saved path today and the saved one
+    is not plugged in (drive_today's "other"); None otherwise, also when either drive's ID can't be read."""
     if not this_computer.WINDOWS:
-        return None
+        today = drive_today(d, key)
+        return today["words"] if today["state"] == "other" else None
     saved, path = d.get(f"{key}_id"), d.get(key)
     letter = _letter(path)
     if not saved or not letter:
         return None
     vols = this_computer.volumes()   # unproven on a real PC
     here = next((v for v in vols if _letter(v["path"]) == letter), None)
-    if here and here.get("id") == saved:
+    if here and (here.get("id") == saved or not here.get("id")):      # no number to read today: can't tell
         return None
     elsewhere = next((v for v in vols if v.get("id") == saved), None)
     if here is None and elsewhere is None:
@@ -445,16 +1257,34 @@ def drive_moved(d, key):
             "where your photos are going.")
 
 
-def set_drive(d, key, path):
+def set_drive(d, key, path, why=None):
     """Save a drive (or a folder on one) as drives[key]: the one way it is ever written, by `set --drive`,
-    `set --second` and the first backup's own choice alike, so a PC's drive facts are always kept beside it.
-    False, and nothing changed, when the folder is not there. drive_root: on a PC a bare "E:" means the top of
-    drive E (Python alone would read it as wherever it last was on E); on a Mac it is the path as given."""
+    `set --second` and the first backup's own choice alike, so the drive's facts are always kept beside it.
+    False, and nothing changed, when the folder is not there, when it is on a memory card (is_card: the top of
+    the drive looks like a card), or when the top of its drive looks like a card and nobody has said the drive is
+    theirs (card_like_in_use: the one question, with its way out); when `why` is a list the plain reason is
+    appended to it. drive_root: on a PC a
+    bare "E:" means the top of drive E (Python alone would read it as wherever it last was on E); on a Mac it is
+    the path as given. An explicit save always saves the drive's facts again, also when the path is the one
+    already on file (a new drive bought to replace the old one under the same name is taken on the first pick)."""
     root = this_computer.drive_root(path)
     if not root.is_dir():
         return False
+    if is_card(root) is not None:
+        if isinstance(why, list):
+            why.append(CARD_WORDS)
+        return False
+    looks = card_like_in_use(root)
+    if looks is not None:
+        # Its top looks like a card, and it only passes is_card because the Assistant already uses it (or it sits
+        # at the saved drive's path with nothing on file to tell the two apart). A new save is the moment to ask,
+        # never to assume: the reason and the way out (they say it is theirs: mark_mine / `set --mine`).
+        if isinstance(why, list):
+            why.append(card_line(looks))
+        return False
+    was = d.get(key)
     d[key] = str(root.expanduser().resolve())
-    keep_drive_facts(d, key)   # a PC: which drive that letter is (its name and number); a Mac: nothing
+    keep_drive_facts(d, key, was)   # which drive that is: its name and own ID (a PC and, since Dec 23, a Mac)
     return True
 
 
@@ -472,9 +1302,20 @@ def skipped_lines(skipped):
     return out
 
 
-def ask_words(state, found=(), skipped=()):
+def ask_words(state, found=(), skipped=(), left_off=()):
     """What the assistant is told when the drive cannot be chosen: the one question, and the command that
-    saves the answer. `state` is "ask-which" (more than one drive) or "ask-none" (no external drive)."""
+    saves the answer. `state` is "ask-which" (more than one drive), "ask-sure" (one drive that may be a card) or
+    "ask-none" (no external drive). left_off: drives that are not offered because they have a camera folder at
+    their top; each gets one quiet line at the end, with the way out, to say only if they ask about that drive."""
+    lines = _ask_words(state, found, skipped)
+    for x in left_off or ():
+        lines.append(f"NOT OFFERED: {x['name']}: {x['why']}  (say this in one plain line only if they ask about that "
+                     f"drive. If they say it is their photo drive:  studio_file.py set --mine \"{x['path']}\"   and run "
+                     "the backup again.)")
+    return lines
+
+
+def _ask_words(state, found=(), skipped=()):
     if state == "ask-which":
         lines = ["ASK which-drive",
                  "More than one drive is plugged in, so this is the one question, asked once ever:",
@@ -532,7 +1373,7 @@ def _inside(inner, outer):
     """True when `inner` is `outer` or sits somewhere inside it."""
     try:
         i, o = Path(inner).expanduser().resolve(), Path(outer).expanduser().resolve()
-    except OSError:
+    except (OSError, TypeError, ValueError):     # a path that is not text (a Studio File changed by hand) is inside nothing
         return False
     return i == o or o in i.parents
 
@@ -575,6 +1416,8 @@ def use_next(drive=None, computer=False):
     is where second copies go, so it cannot also be the first place: nothing written), or "stop" (`why`).
     With a choice: place, drive (its name), where (in words). Run twice it writes once."""
     sf = load()
+    if cant_read():
+        return {"state": "stop", "why": CANT_READ}
     d = sf.setdefault("drives", {})
     now = d.get("session")
     if computer:
@@ -586,10 +1429,14 @@ def use_next(drive=None, computer=False):
         root = this_computer.drive_root(drive or "")
         if not drive or not root.is_dir():
             return {"state": "stop", "why": "That drive is not plugged in right now."}
-        if now and _inside(now, root):
+        # T8: the path on file is this drive's, but the drive there today is known to be ANOTHER one (a new drive under
+        # the old one's name): picking it here is their yes to it, so it is saved, and the next backup does not stop.
+        # "elsewhere": the same, with the old drive still plugged in beside it under another name.
+        replaced = bool(now) and _inside(now, root) and drive_today(d, "session")["state"] in ("other", "elsewhere")
+        if now and _inside(now, root) and not replaced:
             n, w = _where_words(now, drives())
             return {"state": "same", "place": now, "drive": n, "where": w}
-        place = place_on(root)
+        place = Path(now) if replaced and Path(now).is_dir() else place_on(root)
         name, where = _where_words(place, drives())
         if d.get("second") and second_remembered() and (_inside(d["second"], root) or _inside(place, d["second"])):
             return {"state": "second", "place": str(place), "drive": name, "where": where}
@@ -598,8 +1445,11 @@ def use_next(drive=None, computer=False):
             return {"state": "stop", "why": why, "cannot": True}
     if computer:
         place.mkdir(parents=True, exist_ok=True)
-    if not set_drive(d, "session", place):
-        return {"state": "stop", "why": "That drive is not plugged in right now."}
+    why = []
+    keep_home_facts(sf)          # which drive the Assistant folder is on, while the old photo drive's facts still say
+    if not set_drive(d, "session", place, why):
+        return {"state": "stop", "why": why[0] if why else "That drive is not plugged in right now."}
+    keep_home_facts(sf)          # and again: the drive just picked may be a new one, with the Assistant folder on it
     sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
                                        (f"Shoots are kept on this {this_computer.COMPUTER}'s own disk, in {SHOOTS_ON_COMPUTER} inside Pictures; "
                                         "chosen on the report." if computer else
@@ -608,7 +1458,7 @@ def use_next(drive=None, computer=False):
     return {"state": "saved", "place": d["session"], "drive": name, "where": where}
 
 
-def set_backup_place(place, source=None, need=None, computer=False):
+def set_backup_place(place, source=None, need=None, computer=False, picked=False):
     """The Back up a card popup's own writer (Nicole's v31; built Nov 23): where backups go from now on is EXACTLY
     the folder picked there, a drive AND a folder on it. Nothing is guessed and nothing is swapped in: not the
     top of the drive (use_next cuts a pick down to it), not the drive's likely shoot folder (place_on). Called
@@ -618,6 +1468,9 @@ def set_backup_place(place, source=None, need=None, computer=False):
     not there, is on a memory card, would put the copy on or inside what is being backed up (backup.onto_itself),
     cannot be written to, or has no room for this card (cannot_use). "same": backups already go exactly there.
     computer: they chose the computer itself (no external drive): <Pictures>/Shoots, made if missing.
+    picked: they chose the drive or folder in THIS opening of the box, or said it in the chat. That is their yes:
+    the drive's facts (its name and own ID) are saved again even when the answer is "same", so a new drive that
+    replaced the old one under the same name is taken on the first pick.
     It never touches drives.second, and leaves a naming on file alone. Run twice it writes once."""
     if computer:
         folder = this_computer.known_folder("Pictures") / SHOOTS_ON_COMPUTER
@@ -625,8 +1478,8 @@ def set_backup_place(place, source=None, need=None, computer=False):
         folder = Path(str(place or "")).expanduser()
         if not place or not folder.is_absolute() or not folder.is_dir():
             return {"state": "stop", "why": "That folder is not there right now."}
-    if card_above(folder if folder.is_dir() else folder.parent) is not None:
-        return {"state": "stop", "why": "That is a memory card. Photos belong on a drive that never gets formatted."}
+    if card_for_place(folder if folder.is_dir() else folder.parent) is not None:
+        return {"state": "stop", "why": _card_why(folder if folder.is_dir() else folder.parent)}
     if source:
         if _inside(source, folder) or _inside(folder, source):
             return {"state": "stop", "why": "That is where the photos are coming from. Pick a different place."}
@@ -643,6 +1496,8 @@ def set_backup_place(place, source=None, need=None, computer=False):
     if why:
         return {"state": "stop", "why": why}
     sf = load()
+    if cant_read():
+        return {"state": "stop", "why": CANT_READ}
     d = sf.setdefault("drives", {})
     try:
         exact = str(folder.resolve())
@@ -651,9 +1506,19 @@ def set_backup_place(place, source=None, need=None, computer=False):
     n = sf.setdefault("naming", {})
     named = bool(n.get("folder_pattern"))
     if d.get("session") == exact and named:
+        if picked:      # their pick is their yes: which drive this is, saved again (nothing else changes)
+            before = {k: d.get(k) for k in ("session_label", "session_id", "session_rel")}
+            keep_drive_facts(d, "session", d["session"])
+            posts_ = sf.get("posts") if isinstance(sf.get("posts"), dict) else {}
+            moved = bool(posts_.get("drive")) and keep_home_facts(sf)       # a new drive in the old one's place: the Assistant folder on it, too
+            if moved or before != {k: d.get(k) for k in ("session_label", "session_id", "session_rel")}:
+                save(sf)
         return {"state": "same", "place": exact}
-    if not set_drive(d, "session", folder):
-        return {"state": "stop", "why": "That folder is not there right now."}
+    why = []
+    keep_home_facts(sf)          # which drive the Assistant folder is on, while the old photo drive's facts still say
+    if not set_drive(d, "session", folder, why):
+        return {"state": "stop", "why": why[0] if why else "That folder is not there right now."}
+    keep_home_facts(sf)          # and again: the drive just picked may be a new one, with the Assistant folder on it
     if not named:                            # only when no naming is on file (as the first backup's own choice)
         n.update(OFFERED[0])
         n.pop("example", None)
@@ -671,6 +1536,8 @@ def set_offered(n):
     if type(n) is not int or not 1 <= n <= len(OFFERED):
         raise ValueError("not one of the offered ways")
     sf = load()
+    if cant_read():
+        raise Unreadable()       # never a naming saved over settings that could not be read
     now, way = sf.setdefault("naming", {}), OFFERED[n - 1]
     if now.get("folder_pattern") == way["folder_pattern"] and now.get("date_format") == way["date_format"]:
         return False
@@ -681,6 +1548,26 @@ def set_offered(n):
     return True
 
 
+def _left_off(source=None):
+    """Drives big enough to be a photo drive that drives() leaves out because they have a camera folder at their
+    top (and are not marked mine), other than the card being backed up: [{"name", "path", "why"}]. The reason and
+    the way out are said only if they ask about that drive."""
+    out = []
+    for vol in this_computer.volumes():
+        v = Path(vol["path"])
+        try:
+            if vol["system"] or vol["total"] < 8 * 1024 ** 3 or not looks_like_card(v):
+                continue
+        except OSError:
+            continue
+        if source and (_inside(source, v) or _inside(v, source)):
+            continue
+        if mine(v):
+            continue
+        out.append({"name": vol["shown"], "path": str(v), "why": card_line(v)})
+    return out
+
+
 def choose_defaults(drive=None, computer=False, write=True, source=None, need=None):
     """The first backup's setup, done by the Assistant itself (Dustin, Nov 19: zero questions before the copy).
     Returns a dict: state "set" (a drive is already on file: nothing is changed, ever), "set-other" (a drive is
@@ -689,7 +1576,13 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
     drive and none named: `drives` holds them), "ask-sure" (one drive, and it may be a memory card or a stick),
     "ask-none" (no external drive, or the only one cannot be used today: `skipped` says why), or "stop" (`why`:
     a named place that is not there or cannot be used). With a choice: place (the folder shoots go in), drive
-    (its name), where (in words).
+    (its name), where (in words). An ask may carry `left_off`: drives not offered because they have a camera
+    folder at their top (ask_words says the way out).
+
+    The write test (a small file made and removed) is only ever made on the ONE place about to be used, and only
+    when this call may write: never on a drive that is only being listed for a question, never on a drive that
+    may be a card (maybe_card) or is called Untitled or NO NAME (blank_name) that nobody has answered for, and
+    never with write=False. Those are asked without writing anything (can_write(probe=False)).
 
     drive: the answer to the one question, a drive's path (its sure shoot folder is used when it has one) or a
     folder inside a drive (taken as given). computer: they chose the computer itself; <Pictures>/Shoots, made
@@ -700,6 +1593,8 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
     when the card is known, has room for it (cannot_use). Chosen with nobody asked only when it is the one drive
     plugged in. Run twice it writes once. It never touches drives.second, and leaves a naming on file alone."""
     sf = load()
+    if cant_read():
+        return {"state": "stop", "why": CANT_READ}     # never a first-timer's setup over settings that can't be read
     d = sf.get("drives") or {}
     if d.get("session"):
         name, where = _where_words(d["session"], drives())
@@ -727,39 +1622,50 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
         root = this_computer.drive_root(drive)
         if not root.is_dir():
             return {"state": "stop", "why": f"{drive} is not a folder I can see."}
-        if card_above(root) is not None:
-            return {"state": "stop", "why": "That is a memory card. Photos belong on a drive that never gets formatted."}
+        if card_for_place(root) is not None:
+            return {"state": "stop", "why": _card_why(root)}
         if source and (_inside(source, root) or _inside(root, source)):
             return {"state": "stop", "why": "That is where the photos are coming from. Pick a different drive."}
         place = place_on(root)
         name, where = _where_words(place, drives())
-        why = cannot_use(place, need)
+        why = cannot_use(place, need, probe=write)
         if why:
             return {"state": "stop", "why": why}
     elif len(found) == 1:
         only = found[0]
         place = sure_place(only)
         name, where = _where_words(place, found)
-        why = cannot_use(place, need, found)
+        unsure = bool(only.get("maybe_card") or only.get("blank_name")) and not asked(only["path"], sf)
+        why = cannot_use(place, need, found, probe=write and not unsure)
         if why:
-            return {"state": "ask-none", "drives": [], "skipped": [{"name": only["name"], "why": why}]}
-        if only.get("maybe_card"):
-            return {"state": "ask-sure", "drives": found}
+            return {"state": "ask-none", "drives": [], "skipped": [{"name": only["name"], "why": why}],
+                    "left_off": _left_off(source)}
+        if unsure:
+            return {"state": "ask-sure", "drives": found, "left_off": _left_off(source)}
     else:
         skipped = []
         for x in found:
-            why = cannot_use(sure_place(x), need, found)
+            why = cannot_use(sure_place(x), need, found, probe=False)    # only listed for a question: nothing written
             if why:
                 skipped.append({"name": x["name"], "why": why})
-        return {"state": "ask-which" if found else "ask-none", "drives": found, "skipped": skipped}
+        return {"state": "ask-which" if found else "ask-none", "drives": found, "skipped": skipped,
+                "left_off": _left_off(source)}
     got = {"state": "chose" if write else "would", "place": str(place), "drive": name, "where": where}
     if not write:
         return got
     if computer:
         place.mkdir(parents=True, exist_ok=True)
     d = sf.setdefault("drives", {})
-    if not set_drive(d, "session", place):
-        return {"state": "stop", "why": f"{place} is not a folder I can see."}
+    why = []
+    if not set_drive(d, "session", place, why):
+        return {"state": "stop", "why": why[0] if why else f"{place} is not a folder I can see."}
+    if drive and not computer:
+        # They named this drive: the answer to the one question. For a drive that may be a card, or is called
+        # Untitled or NO NAME, that yes is remembered by the drive's own ID, so it is asked once (it never makes a
+        # card a drive: see asked()).
+        row = next((x for x in drives() if _inside(place, x["path"])), None)
+        if row and (row.get("maybe_card") or row.get("blank_name")):
+            _add_mark(d, "asked", Path(row["path"]))
     got["place"] = d["session"]
     n = sf.setdefault("naming", {})
     if not n.get("folder_pattern"):          # only when no naming is on file
@@ -770,6 +1676,191 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
                                        f"Photos go onto {name}, {where}: chosen by itself on the first backup."})
     save(sf)
     return got
+
+
+# ---------------------------------------------------------------- the Assistant's work, found again (T16)
+
+def _plural(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+FIND_FOLDERS = 400      # how many of a drive's own top folders find_existing() looks inside, at the most
+FIND_SECONDS = 6.0      # and for how long in all, so a slow drive never holds a press up
+
+
+def _folders_at(top, most=None):
+    """The folders right at the top of a drive that could be the place somebody picked for their photos ("CLIENT
+    WORK"): never a hidden one, a link, a package (a photo library) or the Assistant's own folder."""
+    out = []
+    try:
+        with os.scandir(top) as rows:
+            for e in rows:
+                if e.name.startswith((".", "$")) or e.name in ASSISTANT_NAMES or e.name in ("Backups.backupdb", "System Volume Information") \
+                        or e.name.lower().endswith(PACKAGES):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        out.append(e.path)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return [Path(x) for x in sorted(out)[:FIND_FOLDERS if most is None else most]]
+
+
+def _found_at(place, row):
+    """What the Assistant made right in this folder (the top of a drive, or a folder on it): a row of
+    find_existing(), or None. Names only; nothing is opened."""
+    top, names = Path(row["path"]), this_computer.listing(place) or set()
+    home, kits = None, 0
+    for a in ASSISTANT_NAMES:
+        if a not in names or not (place / a).is_dir():
+            continue
+        ours, content = _assistant_folder(place / a)
+        if not ours:
+            continue
+        home = place / a
+        if content:
+            try:
+                kits = sum(1 for k in os.listdir(home / content)[:2000] if (home / content / k / ".kit").is_dir())
+            except OSError:
+                kits = 0
+        break
+    backups = _backups_at(place) if RECORDS_NAME in names else 0
+    if not home and not backups:
+        return None
+    said = []
+    if home:
+        said.append("an Assistant folder" + (f" with {_plural(kits, 'post kit')}" if kits else ""))
+    if backups:
+        said.append(_plural(backups, "backup"))
+    at = f" on {row['name']}" if place == top else f" in {place.name} on {row['name']}"
+    return {"drive": row["name"], "path": str(place), "home": str(home) if home else None, "kits": kits,
+            "backups": backups, "words": " and ".join(said) + at}
+
+
+def find_existing():
+    """What the Assistant already made on the drives that are plugged in, for someone whose settings are gone.
+    A LOOK, nothing written, at the top of each drive drives() lists and inside the folders right there, and nowhere
+    deeper (never Time Machine, never a network drive, never a walk): the home page's box lets them pick a folder
+    ("CLIENT WORK" on G PAPA), and the Assistant folder and the backups' records then sit in that folder, not at the
+    drive's top. One row per place that holds something, a drive's top first:
+      {"drive": the drive's name, "path": that place (the top of the drive, or the folder on it), "home": an
+       Assistant folder there (or None), "kits": post kits in it, "backups": how many backups' records are there,
+       "words": in plain words ("an Assistant folder with 14 post kits and 9 backups on Big Kahuna")}.
+    Nothing is adopted unasked: adopt() writes what they say yes to.
+    Under a test's own home (STUDIO_HOME) that did not say which drives there are, it finds nothing: the drives
+    really plugged in are never looked at for a test."""
+    if os.environ.get("STUDIO_HOME") and this_computer._pretend_volumes() is None:
+        return []
+    out, until = [], time.monotonic() + FIND_SECONDS
+    rows = drives()
+    for row in rows:
+        got = _found_at(Path(row["path"]), row)
+        if got:
+            out.append(got)
+    for row in rows:
+        for place in _folders_at(row["path"]):
+            if time.monotonic() > until:
+                break
+            got = _found_at(place, row)
+            if got:
+                out.append(got)
+    return out
+
+
+def found_words(found=None):
+    """One plain line for a page that meets this (a page press never ends in silence), naming the drive; None
+    when no Assistant folder is on a plugged-in drive. A page that only wants the constant says FOUND_WORDS."""
+    found = find_existing() if found is None else found
+    first = next((f for f in found if f.get("home")), None)
+    return OUR_WORDS["found_named"].format(drive=first["drive"]) if first else None
+
+
+def _adopt_drive_there(sf, h):
+    """Their yes to the folder at the path already on file, when the drive there today is another one than the note's:
+    the note goes to that drive, as `posts.py setup --home` puts it. True when it did. Saves nothing."""
+    p = sf["posts"]
+    note = p.get("drive")
+    here = this_computer.drive_id(h) if isinstance(note, dict) and note.get("id") and h.is_dir() and is_card(h) is None else None
+    if not here or str(here) == str(note["id"]):
+        return False
+    p.pop("drive")
+    p.pop("apart", None)
+    keep_home_facts(sf, chosen=True)
+    sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
+                                       f"Your Assistant folder is the one already in {place_words(h.parent)}."})
+    return True
+
+
+def adopt(place=None, home=None):
+    """Write what they said yes to after find_existing(): place, where backups go from now on (a drive or a
+    folder on one that already holds backups' records); home, an Assistant folder that is already there. Either
+    or both. Returns {"state": "saved" | "same" | "stop", "why", "place", "home"}. It never changes a drive or an
+    Assistant folder that is already on file, and makes no folder. A Studio File that is there and can't be read,
+    with no version before, has its bytes kept beside it (studio.damaged-..., never deleted) once there is
+    something of theirs to save in its place: their yes starts the settings afresh. With nothing to save it is
+    left exactly where it is."""
+    sf = load()
+    how = state()
+    if how == "busy":
+        return {"state": "stop", "why": CANT_READ}
+    afresh = how == "unreadable"      # set aside only if their yes really gives the settings something to hold
+    if afresh:
+        sf = {}
+    d = sf.setdefault("drives", {})
+    changed, stops = False, []
+    if place:
+        root = this_computer.drive_root(place)
+        if d.get("session"):
+            if not _same(d["session"], root):
+                stops.append(OUR_WORDS["adopt_drive_on_file"])
+        elif not root.is_dir():
+            stops.append(OUR_WORDS["adopt_not_place"])
+        else:
+            why = []
+            if set_drive(d, "session", root, why):
+                changed = True
+                n = sf.setdefault("naming", {})
+                if not n.get("folder_pattern"):          # only when no naming is on file
+                    n.update(OFFERED[0])
+                    n.pop("example", None)
+                    n.setdefault("file_names", FILE_NAMES_DEFAULT)
+                sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
+                                                   f"Backups go into {place_words(d['session'])}: found there from before."})
+            else:
+                stops.append(why[0] if why else OUR_WORDS["adopt_not_place"])
+    if home:
+        h = Path(home).expanduser()
+        on_file = (sf.get("posts") or {}).get("home")
+        if on_file:
+            if not _same(on_file, h):
+                stops.append(OUR_WORDS["adopt_home_on_file"])
+            elif _adopt_drive_there(sf, h):          # the same place, on another drive than the note says: theirs is this one
+                changed = True
+        elif not (h.is_dir() and h.name in ASSISTANT_NAMES and _assistant_folder(h)[0]) or is_card(h) is not None:
+            stops.append(OUR_WORDS["adopt_not_home"])
+        else:
+            try:
+                h = h.resolve()
+            except OSError:
+                pass
+            sf["posts"] = {"home": str(h), "made": datetime.now().isoformat(timespec="seconds")}
+            keep_home_facts(sf, chosen=True)
+            sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
+                                               f"Your Assistant folder is the one already in {place_words(h.parent)}."})
+            changed = True
+    got = {"place": d.get("session"), "home": (sf.get("posts") or {}).get("home")}
+    if afresh and not changed:
+        return dict(got, state="stop", why=" ".join(stops) or CANT_READ)
+    if changed:
+        try:
+            save(sf, afresh=afresh)      # afresh: the damaged file's bytes are kept beside it; it is never moved away first
+        except OSError:
+            return dict(got, state="stop", why=CANT_READ)
+    if stops:
+        return dict(got, state="stop", why=" ".join(stops), saved=changed)
+    return dict(got, state="saved" if changed else "same")
 
 
 def learn_pattern(example):
@@ -896,12 +1987,18 @@ def main():
     sub.add_parser("glance", help="the usual, as short plain lines to glance at before a backup, and as one line for the question")
     sub.add_parser("drives")
     sub.add_parser("cards", help="memory cards in right now: one line each, the path first")
+    sub.add_parser("found", help="what the Assistant already made on the drives plugged in (for someone whose settings are gone). A look; writes nothing")
+    ad = sub.add_parser("adopt", help="on their yes, after `found`: use the Assistant folder and the backups' place that are already there")
+    ad.add_argument("--home", help="the Assistant folder that `found` printed")
+    ad.add_argument("--place", help="where backups go from now on: the place `found` printed")
     i = sub.add_parser("internal", help="is this folder on the computer's own disk? prints yes or no")
     i.add_argument("path")
     s = sub.add_parser("set")
     s.add_argument("--drive")
     s.add_argument("--second")
     s.add_argument("--no-second", action="store_true")
+    s.add_argument("--mine", metavar="DRIVE", help="after THEY say so: this drive is their own photo drive even though it has a "
+                   "camera folder (DCIM) at its top, so it is no longer taken for a memory card. The drive's path or name")
     s.add_argument("--example", help="a folder name from a past shoot to match")
     s.add_argument("--folder-pattern")
     s.add_argument("--date-format")
@@ -959,13 +2056,54 @@ def main():
             if got["state"] == "would":
                 print("Nothing written (dry run).")
         elif got["state"] == "stop":
+            top = card_for_place(this_computer.drive_root(a.drive)) if a.drive else None
+            if top is not None and got["why"] in (CARD_WORDS, card_line(top)):      # the reason, and the way out, as `set --drive` says it
+                sys.exit(f"STOP: {got['why']}\n  Nothing was saved. Only if THEY say that drive is their own photo drive:  "
+                         f"studio_file.py set --mine \"{top}\"   and then this command again.")
             sys.exit(f"STOP: {got['why']}")
         else:
-            print("\n".join(ask_words(got["state"], got.get("drives", ()), got.get("skipped", ()))))
+            print("\n".join(ask_words(got["state"], got.get("drives", ()), got.get("skipped", ()), got.get("left_off", ()))))
             sys.exit(4 if got["state"] == "ask-none" else 3)
         return
+    if a.cmd == "found":
+        sf = peek()
+        found = find_existing()
+        on_file_home = (sf.get("posts") or {}).get("home")
+        lost_home = bool(on_file_home) and not _there(home_today(sf))      # on file, and not there: said, never adopted
+        on_file_drive = (sf.get("drives") or {}).get("session")
+        new = [f for f in found if (f["home"] and (lost_home or not on_file_home)) or (f["backups"] and not on_file_drive)]
+        if state() == "unreadable":
+            print("SETTINGS: there, and can't be read. `adopt` on their yes sets that file aside (never deleted) and starts the settings from what is found here.")
+        if not new:
+            print("NONE: nothing of the Assistant's found on the drives plugged in that is not already on file.")
+            return
+        for f in new:
+            print(f"FOUND: {f['drive']} | {f['words']}")
+            line = "  On their yes:  studio_file.py adopt"
+            if f["home"] and lost_home:
+                print("  " + OUR_WORDS["home_lost"].format(was=on_file_home, home=f["home"]))
+                if not (f["backups"] and not on_file_drive):
+                    continue
+            if f["home"] and not on_file_home:
+                print(f"  Assistant folder: {f['home']}")
+                line += f' --home "{f["home"]}"'
+            if f["backups"] and not on_file_drive:
+                print(f"  Backups' records at: {f['path']}")
+                line += f' --place "{f["path"]}"'
+            print(line)
+        print("Say what was found in one plain line and ask whether to use it. Adopt nothing unasked; make no new Assistant folder while one is found.")
+        return
+    if a.cmd == "adopt":
+        if not a.home and not a.place:
+            sys.exit("STOP: say what to adopt: --home and/or --place, as `studio_file.py found` printed them.")
+        got = adopt(place=a.place, home=a.home)
+        if got["state"] == "stop":
+            sys.exit(f"STOP: {got['why']}" + (" (The rest was saved.)" if got.get("saved") else ""))
+        print(f"{'ADOPTED' if got['state'] == 'saved' else 'SAME'}: photos go to {got.get('place') or '(not set)'} | "
+              f"Assistant folder {got.get('home') or '(not set)'}")
+        return
     if a.cmd == "cards":
-        found = this_computer.cards()
+        found = cards_in()
         if not found:
             print("No memory card in right now.")
         for c in found:
@@ -993,18 +2131,32 @@ def main():
         return
 
     sf = load()
+    if cant_read():
+        sys.exit(f"STOP: {CANT_READ}")     # never a setting saved over a Studio File that could not be read
+    if a.mine:
+        why = []
+        if not mark_mine(a.mine, why):
+            sys.exit(f"STOP: {why[0] if why else CANT_READ}")
+        sf = load()                        # the mark was saved; anything else on this command goes on top of it
     d = sf.setdefault("drives", {})
     n = sf.setdefault("naming", {})
     if a.note:
         sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note": a.note})
     if a.name is not None:
         sf["name"] = " ".join(a.name.split())[:40]
+    if a.drive:
+        keep_home_facts(sf)      # which drive the Assistant folder is on, while the old photo drive's facts still say
     # drive_root: on a PC a bare "E:" means the top of drive E (Python alone would read it as wherever it last
     # was on E). On a Mac it is the path as given, exactly as before.
-    if a.drive and not set_drive(d, "session", a.drive):
-        sys.exit(f"STOP: {a.drive} is not a folder I can see.")
-    if a.second and not set_drive(d, "second", a.second):
-        sys.exit(f"STOP: {a.second} is not a folder I can see.")
+    for key, named in (("session", a.drive), ("second", a.second)):
+        why = []
+        if named and not set_drive(d, key, named, why):
+            if why:      # a memory card: the reason, and (for the Assistant, not to be read out) the way out
+                sys.exit(f"STOP: {why[0]}\n  Nothing was saved. Only if THEY say that drive is their own photo drive:  "
+                         f"studio_file.py set --mine \"{named}\"   and then this command again.")
+            sys.exit(f"STOP: {named} is not a folder I can see.")
+    if a.drive:
+        keep_home_facts(sf)      # and again: the drive just picked may be a new one, with the Assistant folder on it
     if a.no_second:
         d["second"] = None
         keep_drive_facts(d, "second")
@@ -1029,5 +2181,43 @@ def main():
     print(as_markdown(sf))
 
 
+def _main():
+    """main(), with a save that could not be made said in a plain line (the settings stay as they were: a save is
+    whole or not at all), never as a Python error. Only a refused SAVE says "as they were": any other trouble
+    gets a line that claims nothing about the settings, and an output that was cut off (the Assistant piped the
+    command into `head`) ends quietly, since whatever the command did, it did."""
+    ending = None
+    try:
+        try:
+            main()
+        except SystemExit as e:
+            ending = e                   # the command's own ending, kept until its output is out
+        sys.stdout.flush()               # a closed output is met here, not as the program ends
+    except Unreadable as e:
+        raise SystemExit("STOP: " + e.words)
+    except record_file.Unreadable as e:
+        raise SystemExit("STOP: " + CANT_READ)
+    except NotSaved as e:                # the save itself was refused: the one case that may say "as they were"
+        full = own_disk_full()
+        raise SystemExit("STOP: " + (full or OUR_WORDS["not_saved"]) + f"\n(for the Assistant, not to be read out: {_cause(e)})")
+    except BrokenPipeError:
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+        if ending is None:
+            ending = SystemExit(0)
+    except OSError as e:                 # any other trouble: a line that does not say whether settings changed
+        full = own_disk_full()
+        raise SystemExit("STOP: " + (full or OUR_WORDS["trouble"]) + f"\n(for the Assistant, not to be read out: {type(e).__name__}: {e})")
+    if ending is not None:
+        raise ending
+
+
+def _cause(e):
+    c = e.__cause__ or e
+    return f"{type(c).__name__}: {c}"
+
+
 if __name__ == "__main__":
-    main()
+    _main()

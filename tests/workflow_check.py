@@ -97,11 +97,12 @@ def main():
         # v40 (Dec 11): an eighth page job, mac-page-v40, for the pages of her v40
         # v41 (Dec 15): mac-v41 (no browser) and a ninth page job, mac-page-v41, for her v41 and post kits that point
         # v42 (Dec 16): mac-v42 (no browser) and a tenth page job, mac-page-v42, for her v42
-        check("it has its eighteen jobs: windows, windows-addons, windows-page, mac, mac-two, mac-v41, mac-v42, mac-talking, and the ten page jobs on the Mac",
-              sorted(jobs) == ["mac", "mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault", "mac-talking", "mac-two", "mac-v41", "mac-v42", "windows", "windows-addons", "windows-page"], sorted(jobs))
+        # drive safety (Dec 24): two Mac jobs and two Windows jobs without a browser, and an eleventh page job
+        check("it has its twenty-three jobs: windows, windows-addons, windows-page, the two windows-drive-safety, mac, mac-two, mac-v41, mac-v42, mac-talking, the two mac-drive-safety, and the eleven page jobs on the Mac",
+              sorted(jobs) == ["mac", "mac-drive-safety", "mac-drive-safety-two", "mac-page", "mac-page-design", "mac-page-drive-safety", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault", "mac-talking", "mac-two", "mac-v41", "mac-v42", "windows", "windows-addons", "windows-drive-safety", "windows-drive-safety-two", "windows-page"], sorted(jobs))
         check("every page job on the Mac may fail without failing the check, and has a time limit of its own",
               all(isinstance(jobs.get(j), dict) and jobs[j].get("continue-on-error") is True and isinstance(jobs[j].get("timeout-minutes"), int)
-                  for j in ("mac-page", "mac-page-design", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault")))
+                  for j in ("mac-page", "mac-page-design", "mac-page-drive-safety", "mac-page-reel", "mac-page-v34", "mac-page-v35", "mac-page-v36", "mac-page-v40", "mac-page-v41", "mac-page-v42", "mac-page-vault")))
         # YAML reads a bare `on` as the boolean true (ruby's JSON then spells it "true"); GitHub reads it as the word
         on = next((doc[k] for k in ("on", True, "true") if isinstance(doc.get(k), dict)), {})
         push_paths = (on.get("push") or {}).get("paths") if isinstance(on.get("push"), dict) else None
@@ -109,6 +110,15 @@ def main():
         check("push and pull_request each have one list of paths, and the two lists are the same",
               isinstance(push_paths, list) and isinstance(pr_paths, list) and push_paths == pr_paths and len(push_paths) > 20,
               (type(push_paths).__name__, type(pr_paths).__name__))
+        check("the drive-safety jobs without a browser block the check when they fail",
+              all(isinstance(jobs.get(j), dict) and "continue-on-error" not in jobs[j]
+                  for j in ("mac-drive-safety", "mac-drive-safety-two", "windows-drive-safety", "windows-drive-safety-two")))
+        ran = {j: sorted(re.findall(r"tests/drive_safety_([a-z]+)_check\.py(?! --chrome)", " ".join(str(s.get("run")) for s in (jobs.get(j) or {}).get("steps") or [])))
+               for j in ("mac-drive-safety", "mac-drive-safety-two", "windows-drive-safety", "windows-drive-safety-two")}
+        have = sorted(f.name[len("drive_safety_"):-len("_check.py")] for f in (ROOT / "tests").glob("drive_safety_*_check.py"))
+        check("every drive-safety test there is runs once on the Mac, and once on Windows but for media (sips and afconvert)",
+              have and sorted(ran["mac-drive-safety"] + ran["mac-drive-safety-two"]) == have
+              and sorted(ran["windows-drive-safety"] + ran["windows-drive-safety-two"]) == [t for t in have if t != "media"], (have, ran))
         for name, job in sorted(jobs.items()):
             steps = job.get("steps") if isinstance(job, dict) else None
             check("job %s: a list of steps, each a mapping with a name or a uses" % name,

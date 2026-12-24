@@ -97,6 +97,7 @@ import this_computer  # noqa: E402
 import kit as kit_mod  # noqa: E402
 import pictures  # noqa: E402
 import posts  # noqa: E402
+import record_file  # noqa: E402  (a record saved whole, its version before kept; "can't read it" is never "nothing there")
 
 this_computer.utf8_output()
 
@@ -156,6 +157,15 @@ CANT_REACH = "Could not reach the Assistant. Tell the Assistant in the chat inst
 PHOTOS_CHANGED = "The photos in this shoot changed since this page opened."
 NEWER = "This order was changed somewhere else. Here's the newest."
 NOT_UNDERSTOOD = "That didn't arrive the way it should have. Reload the page and try again."
+# Ours, drafts, said in the chat only (the drive-safety fixes, Dec 23): when a kit's saved order is there and can't be read
+OUR_WORDS = {
+    "order_unread": ("STOP: this shoot's saved order can't be read right now, so nothing was changed and nothing was "
+                     "saved over it. Try again in a moment. (The order is kept in {file}.)"),
+    # the saved order is damaged and there is none from before it: the shoot starts again from the photos picked
+    "order_damaged": ("(This shoot's saved order is damaged and can't be read, so the order starts again from the photos "
+                      "that were picked. If they had moved photos on the page, they will need to do it again. The file is "
+                      "kept as it is, as {file}.)"),
+}
 TOO_MANY = {"reel": "A reel holds up to 60 photos. Take one out first.",
             "carousel": "Instagram allows up to 20. Take one out first."}       # the page's own words for a full row
 # the carousel's final button: what the page shows under it (the job's own words, read from its status)
@@ -181,6 +191,17 @@ _logged = set()
 
 class Busy(Exception):
     """Another process has held a record for longer than LOCK_WAIT."""
+
+
+class Unreadable(Busy):
+    """A kit's saved order (arrange.json) is there and will not open right now. It is never read as "no order yet"
+    (before Dec 23 it was: the order they had made and every earlier order were replaced by the Assistant's pick,
+    and saved over). A Busy, so every caller that already says "not now, nothing changed" for a held record says it
+    here too: trying again in a moment helps. (One that is damaged never comes right by itself: see load.)
+    `path` is the file, for the chat's line."""
+    def __init__(self, path):
+        self.path = Path(path)
+        super().__init__(f"{self.path.name} could not be read")
 
 
 @contextlib.contextmanager
@@ -945,7 +966,10 @@ def _own_output():
 
 
 def start_previews(kit):
-    """From the server: make the copies in a process of their own, so no request waits on them."""
+    """From the server: make the copies in a process of their own, so no request waits on them.
+    (STUDIO_NO_PREVIEWS_JOB_FOR_TESTS: for the tests only, one that makes the copies itself and must know when they are done.)"""
+    if os.environ.get("STUDIO_NO_PREVIEWS_JOB_FOR_TESTS"):
+        return False
     with _LOCK:
         old = _children.get(str(kit))
         if old is not None and old.poll() is None:
@@ -1094,19 +1118,32 @@ def arrange_path(kit):
 
 
 def load(kit):
+    """The kit's saved orders. None saved yet: an empty record, as ever. There and damaged: the version before
+    (arrange.prev.json, kept at every save) when that reads. There and it will not open right now: Unreadable.
+    Damaged with no good version before (any kit last saved before Dec 23 has none): nobody can read that order any
+    more, and refusing for good would shut the pickers and both designers of the shoot, whose designs are in files of
+    their own and are fine. So it is an empty record too, and the order starts from the pick; the next save keeps the
+    damaged file's bytes beside it as arrange.damaged-<date>.json (record_file.write_whole), and the chat is told."""
+    p = arrange_path(kit)
     try:
-        d = json.loads(arrange_path(kit).read_text(encoding="utf-8"))
-        if isinstance(d, dict):
-            return d
-    except (OSError, ValueError):
-        pass
-    return {"v": 1}
+        d, how = record_file.read(p, missing=None)
+    except record_file.Busy:
+        raise Unreadable(p) from None
+    except record_file.Unreadable:
+        log(f"{kit.name}: arrange.json is damaged and there is no version before; the order starts again from the pick")
+        return {"v": 1}
+    if how == "prev":
+        log(f"{kit.name}: arrange.json could not be read; its version before was used")
+    return d if isinstance(d, dict) else {"v": 1}
 
 
 def save(kit, data):
     with _LOCK:
         data["v"] = 1
-        write_whole(arrange_path(kit), data)
+        p = arrange_path(kit)
+        make_folder(p.parent)
+        # whole or not at all, the same bytes as ever; the record as it was is kept beside it (arrange.prev.json)
+        record_file.write_whole(p, data, prev=True, indent=1, ensure_ascii=False)
 
 
 def pick_text(nums, marks=None):
@@ -1652,9 +1689,9 @@ def handle_get(handler, path, query):
                 handler.send_error(404)
             elif path.endswith(".html"):
                 import arrange_page
-                _send_page(handler, arrange_page.plain_page(CANT_FIND))
+                _send_page(handler, arrange_page.plain_page(trouble_words(e, CANT_FIND)))
             else:
-                _send_json(handler, {"ok": False, "words": CANT_REACH}, 500)
+                _send_json(handler, {"ok": False, "words": trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -1833,6 +1870,13 @@ def _post_arrange(handler):
     _send_json(handler, out, code)
 
 
+
+def trouble_words(e, other=None):
+    """What a page is told when a request failed: a post kit's record that can't be read says so in its own plain line
+    (kit.RecordUnread), anything else what it always was."""
+    return e.words if isinstance(e, kit_mod.RecordUnread) else other or CANT_REACH
+
+
 def handle_post(handler, path, query):
     """Every POST for the arranging pages. Whatever goes wrong, the server answers and stays up."""
     try:
@@ -1842,7 +1886,7 @@ def handle_post(handler, path, query):
     except (Exception, SystemExit) as e:  # noqa: BLE001
         log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
-            _send_json(handler, {"ok": False, "words": CANT_REACH}, 500)
+            _send_json(handler, {"ok": False, "words": trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -1969,7 +2013,8 @@ def apply_reel(kit, dry=False):
 def _job_line(res, n):
     """What the page shows under the final button for a result from kit.rebuild_carousel."""
     if res["state"] == "done":
-        return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
+        return "done", (f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
+                        + kit_mod.aside_words(None, res.get("theirs") or [], page=True))      # ours (N30): "" unless a file of theirs went aside
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
     if res.get("why") in ("vault", "points") and res.get("detail"):
@@ -2195,6 +2240,10 @@ def apply_carousel(kit, dry=False, as_it_is=False):
     else:
         say(f"Carousel: {len(nums)} slides are in the Carousel folder, in this order ({res.get('made', 0)} new; "
             f"{res.get('aside', 0)} earlier one{'s' if res.get('aside', 0) != 1 else ''} set aside in the kit's hidden folder, not deleted).")
+    # said by the run that set them aside, and by this command after the page's own button did (the newest change only)
+    aside = res.get("theirs") or kit_mod.theirs_last_time(kit)
+    if aside:
+        say(kit_mod.aside_words(kit, aside))
     if moved_since and not again:
         say("Page: they have moved photos on the page since they pressed the button, and have not pressed it again. "
             "These slides are the order the button was pressed on; what they moved since is still on the page, not made.")
@@ -2204,8 +2253,20 @@ def apply_carousel(kit, dry=False, as_it_is=False):
     return 0
 
 
+def say_damaged(kit, since=False):
+    """The chat's line for an order that was damaged with none before it: before the next save (still under its own
+    name) and, with `since`, after it (its bytes kept beside it)."""
+    p = arrange_path(kit)
+    kept = sorted(p.parent.glob("arrange.damaged-*.json")) if since else []
+    if kept:
+        say(OUR_WORDS["order_damaged"].format(file=kept[-1]))
+    elif record_file.look(p)[0] == "damaged" and record_file.look(record_file.prev_path(p))[0] != "ok":
+        say(OUR_WORDS["order_damaged"].format(file=p))
+
+
 def cmd_earlier(kit, piece):
     p = load(kit).get(piece) or {}
+    say_damaged(kit, since=True)
     es = p.get("earlier") or []
     if not es:
         say("Nothing has been replaced.")
@@ -2251,6 +2312,8 @@ def main():
         say(f"  Photos on the numbered list: {len(rows)}" + ("" if rows else "  (none yet: kit.py sheet)"))
         say(f"  Stamp: {sheet_stamp(kit) or '(no list)'}")
         return 0
+    if a.cmd == "apply":
+        say_damaged(kit)
     if a.cmd == "previews":
         got = make_previews(kit, retry=not a.quiet_on_unreadable)
         if got.get("cant"):
@@ -2286,14 +2349,23 @@ def main():
             n = took(kit.name, a.piece)
             say("Cleared." if n else "Nothing was waiting for that one.")
             return 0
+    except Unreadable as e:
+        say(OUR_WORDS["order_unread"].format(file=e.path))
+        return 2
     except Busy:
         say("STOP: this shoot's order is being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
+    except kit_mod.RecordUnread:
+        raise                                   # its own plain line and the way on (kit._plain_stop)
     except OSError as e:
         say(f"STOP: {kit_mod._plain_os(e)}. Nothing was lost. Run this again once that is put right.")
         return 1
     if a.cmd == "earlier":
-        return cmd_earlier(kit, a.piece)
+        try:
+            return cmd_earlier(kit, a.piece)
+        except Unreadable as e:
+            say(OUR_WORDS["order_unread"].format(file=e.path))
+            return 2
     return 0
 
 

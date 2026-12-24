@@ -68,12 +68,14 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import addons  # noqa: E402
+import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 import vault  # noqa: E402
 
@@ -201,6 +203,10 @@ OUR_WORDS = {
     "single_posts": "Single posts",                                     # a dragged-in photo's search text carries it
     "reading_pc": "",                                                   # a PC: nothing is said of smiles
     "add_started": "Your library is being added to in the background. It shows here as it comes in.",   # a folder add running
+    "locked": ("{n} of these {are} locked on your {computer}, so {they} couldn't be brought in. "   # T2 (v26 drive safety): locked on the computer, so neither linked nor copied in
+               "Unlock {them} (in {files}, Get Info, untick Locked) and add {them} again."),
+    "locked_pc": ("{n} of these {are} marked read-only on your {computer}, so {they} couldn't be brought in. "    # T2: the same, in a PC's words
+                  "Untick Read-only (in {files}, Properties) and add {them} again."),
 }
 
 
@@ -289,15 +295,22 @@ def link_into(kit_folder, ids, sub, piece=None):
     if piece is not None and SP.post_of_piece(kit, piece) is None:
         raise B.Trouble(SP.OUR_WORDS["gone"])          # a piece that is no single post's: nothing is linked for it
     held = []
-    items, _left = resolve(ids, held)
+    items, _left = resolve(ids, held, use=True)         # N23: about to be linked or copied: the first megabyte is asked too
     if held:                                            # ours (kit points): one is on a drive that isn't plugged in: said, and nothing is put in
         raise B.Trouble(vault.stuck_words([x["at"] for x in held]))
     if not items:
         return []
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): the tray and the notes go on the computer's own disk
+    if full:
+        raise B.Trouble(full)
     out = []
     with kit_mod._held(B.LOCK, LINK_WAIT) as got:
         if got is False:
             raise B.Trouble(OUR_WORDS["busy"])
+        try:
+            h, _there = new_shoot.where_home()
+        except new_shoot.Trouble as t:                  # its own plain line (T20, T48), before a tray is made
+            raise B.Trouble(str(t))
         with B._TRAY:
             tray = B.tray_new("add", kit.name)
             into_tray(tray, items)
@@ -308,14 +321,17 @@ def link_into(kit_folder, ids, sub, piece=None):
         except B.Trouble:
             B._clear_tray(B.tray_dir(tray["id"]))
             raise
-        h, _there = new_shoot.where_home()
         log = B.read_log(h)
         run = {"id": tray["id"], "mode": "add", "started": _now(), "status": "copying", "moves": [], "kit": kit.name,
                "name": SP.WORDS["h1_plain"], "ask": {"make": None, "kind": None, "piece": piece, "into": sub, "library": True}}
         log["runs"].append(run)
         B._plan_moves(run, tray["items"], kit, {"photo": sub, "video": sub})
         B.write_log(h, log)                     # the plan first, before a byte is moved
-        copied, there, bad, gone = B.copy_run(h, log, run, lambda **k: None)
+        got, locked = _past_locked(B, h, log, run, kit, lambda: B.copy_run(h, log, run, lambda **k: None))
+        copied, there, bad, gone = got or (0, 0, [], [])
+        if locked:                              # T2: more than one pass: what is in is counted from the plan itself
+            there = sum(1 for m in run["moves"] if m.get("done") and m.get("there"))
+            copied = sum(1 for m in run["moves"] if m.get("done")) - there
         if piece is not None and (copied or there):
             SP.added(kit, run, join_reel=False)
         if sub == "Photos" and (copied or there) and (copied or _unlisted(kit, run)):
@@ -326,6 +342,8 @@ def link_into(kit_folder, ids, sub, piece=None):
             SP.join_reel_of(kit, run)
         run["status"] = "problems" if bad else ("waiting" if gone else "done")
         run["finished"] = _now()
+        if locked:
+            _close_locked(run, locked)
         B.write_log(h, log)
         B._clear_tray(B.tray_dir(tray["id"]))
         by_item = {it["id"]: it for it in tray["items"]}
@@ -338,7 +356,89 @@ def link_into(kit_folder, ids, sub, piece=None):
             # move, and each clip must reach the caller (from_id stays the first, as before)
             out.append({"name": m["dst"], "linked": bool(m.get("linked")), "from_id": lib[0] if lib else "",
                         "from_ids": [str(x) for x in lib if x]})
+    if locked:                                  # T2: said, never passed over; with nothing in at all it is the answer
+        line = _locked_words(len(locked))
+        if not out:
+            raise B.Trouble(line)
+        say("library: " + line)
     return out
+
+
+def _locked_words(n):
+    one = n == 1
+    return OUR_WORDS["locked_pc" if this_computer.WINDOWS else "locked"].format(
+        n=n, are="is" if one else "are", they="it" if one else "they", them="it" if one else "them",
+        computer=this_computer.COMPUTER, files=this_computer.FILES_APP)
+
+
+def _partials(kit, run):
+    """The half-copy names (posts.copy_checked's "<name>.studio-partial") in the folders this run puts files into,
+    as they are right now: {(folder, name)}. Only names are read."""
+    out = set()
+    for into in {str(m.get("into") or "") for m in run.get("moves") or []}:
+        try:
+            out |= {(into, n) for n in os.listdir(kit / into) if n.endswith(".studio-partial")}
+        except OSError:
+            pass
+    return out
+
+
+def _half_copy_of(m):
+    return str(m["into"]), str(m["dst"]) + ".studio-partial"
+
+
+def _past_locked(B, h, log, run, kit, step):
+    """Do `step` (the box's own copy_run or finish_run on this run) and get past files that are LOCKED on the
+    computer (T2, v26 drive safety: the camera's Protect mark, or Locked in Finder). Such a file can't be given a
+    second name, so it is copied; the copy took the lock with it, could then be neither given its real name nor
+    taken away again, and every press stopped there for good.
+
+    First, a locked half-copy an earlier try left for a file of this plan is taken away (whichever version left
+    it, and whether or not the original has been unlocked since). Then, when the step stops on a half-copy this run
+    has just made, that half-copy is taken away too, its line is moved out of the plan into the run's own "locked"
+    list (so the log never says it was unticked, or done), and the rest carry on. Both only through
+    vault_points.drop_locked_half_copy, which removes nothing but a byte-for-byte copy of our own. Any other stop
+    is passed on exactly as it came. Call it with the box's lock held.
+
+    Returns (what the step answered, or None when no line is left to copy; the lines left out). On an ordinary day
+    the step runs once and this only reads the names in the folder."""
+    import vault_points
+    was = _partials(kit, run)
+    if was:
+        for m in run["moves"]:
+            at = _half_copy_of(m)
+            if at in was and vault_points.drop_locked_half_copy(kit / at[0] / at[1], m["src"]):
+                was.discard(at)
+    locked = []
+    while True:
+        try:
+            got = step()
+            break
+        except B.Trouble:
+            m = next((x for x in run["moves"] if not x.get("done") and not x.get("skip")
+                      and vault_points.drop_locked_half_copy(kit.joinpath(*_half_copy_of(x)), x["src"])), None)
+            if m is None:
+                raise
+            if _half_copy_of(m) in was:
+                was.discard(_half_copy_of(m))   # an earlier try's, under a name this run only now chose: once more
+                continue
+            locked.append(m)
+            run["moves"] = [x for x in run["moves"] if x is not m]
+            run.setdefault("locked", []).append({"src": m["src"], "dst": m["dst"]})
+            if not run["moves"]:
+                got = None
+                break
+    return got, locked
+
+
+def _close_locked(run, locked):
+    """The run is over and these lines were left out (T2): its status says so. (One that still waits for a file on a
+    drive that isn't plugged in keeps "waiting": a later run looks for it again.) Said only at the very end: a run
+    cut off before that is still "copying", and the next box run finishes what is in."""
+    if run.get("status") != "waiting":
+        run["status"] = "problems"
+    run["problems"] = (list(run.get("problems") or []) + [Path(str(m["dst"])).name for m in locked])[:50]
+    run["finished"] = _now()
 
 
 def _unlisted(kit, run):
@@ -385,6 +485,7 @@ def data():
         return {"ok": True, "none": True, "away": away, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
                 "reading": {"done": 0, "total": 0, "running": False, "can": False}}
     import vault_page
+    vault.mended(v)                         # its own small record, when it is damaged or gone (Dec 24); nothing on an ordinary day
     vault_page._bring_up_to_date(v)
     start_reading(v)
     cat = vault.catalog(v)
@@ -513,7 +614,32 @@ def _clip_item(i, mom, src, name):
                      "label": label if named else "", "named": named}}
 
 
-def resolve(ids, held=None):
+def _not_the_one(v, row):
+    """N23 (v26 drive safety). A photo the library POINTS at, about to be USED where it is (linked or copied into a
+    single post): is the file there still the one that was added? Its size and whole-second time say so already
+    (that is how resolve found it); here its first megabyte is asked too (vault_points.for_use), so a photo saved
+    again at the same size within the same second is held like any saved-again photo. A photo of a post kit that
+    points is asked the same way, by that kit's own record (vault.member_at, strict). Returns None when it may be
+    used, else what to say ({"s", "w", "l", "d"}, as the other held items carry). One megabyte read. Every other
+    photo (the library's own, a copied shoot's) is none of this function's business."""
+    import vault_points
+    try:
+        if row.get("kit") != vault.OWN:
+            return vault.member_at(v, row, ask=True, strict=True)
+        if not isinstance(row.get("pt"), str):
+            return None
+        pt = vault_points.load(v).get(row["pt"])
+        if pt is None:
+            return None                                 # (no file is ever found for one of these: resolve says it is lost)
+        w = vault_points.for_use(v, pt)
+        if w["state"] in vault_points.USABLE:
+            return None
+        return {"s": w["state"], "w": vault_points.line(v, pt, w, ask=True), "l": vault_points.label(w), "d": w["drive"]}
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def resolve(ids, held=None, use=False):
     """The library items these ids name, as files where they are right now. Returns (items, left): each item
     {"id", "kind": "photo" | "video", "src": a Path, "name", "clip": {start, end, label, named} or None}; `left`
     counts the ids that name nothing usable now (gone, away, not of our shape). Never trusts a path from a page:
@@ -523,7 +649,12 @@ def resolve(ids, held=None):
     ours (kit points): one that IS in the library and can't be used only as it stands right now (its drive isn't plugged
     in, it is in iCloud, it was saved again or moved) is never "not in your library anymore". It counts in `left` as
     before; given a list as `held`, each is added there as an item with "src" None and "at": {"s": state, "w": the
-    plain line, "l", "d"} (vault.stuck_words makes one line of several), so the caller can stop and say it."""
+    plain line, "l", "d"} (vault.stuck_words makes one line of several), so the caller can stop and say it.
+
+    `use` (N23, v26 drive safety): the caller is about to USE these files at full size (link or copy them into a single
+    post). A photo the library POINTS at is then also asked for its first megabyte, and one that is not the file that
+    was added is held as "changed" (and counts in `left`). A caller that only looks leaves it off and nothing more is
+    read. A photo or a video of a post kit that points is asked the same way, by that kit's own record."""
     import arrange
     import kit as kit_mod
     import kit_points
@@ -550,13 +681,16 @@ def resolve(ids, held=None):
                     vrows = {x["n"]: x for x in vault._rows(v / ".kit" / "sheet.json")}
                 row = vrows.get(int(m.group(1)))
                 f = vault.row_file(v, row) if row else None
-                if f is None or not f.is_file():
+                other = _not_the_one(v, row) if use and f is not None and f.is_file() else None
+                if f is None or not f.is_file() or other:
                     left += 1
-                    at = vault.member_at(v, row, ask=True) if row else None
+                    at = other or (vault.member_at(v, row, ask=True) if row else None)
                     pt = vault_points.load(v).get(row["pt"]) if row and not at and isinstance(row.get("pt"), str) else None
                     if pt is not None:                  # a photo the library itself points at: the library's own line
                         w = vault_points.where(v, pt)
                         at = {"s": w["state"], "w": vault_points.line(v, pt, w, ask=True), "l": vault_points.label(w), "d": w["drive"]}
+                    elif row and not at and vault_points.lost_ids(v, [row]):
+                        at = dict(vault_points.lost_at(), d=None)
                     if at and held is not None:
                         held.append({"id": i, "kind": "photo", "src": None, "name": Path(row["file"]).name, "clip": None, "at": at})
                     continue
@@ -592,7 +726,7 @@ def resolve(ids, held=None):
                 if member and vault.points_at(home):
                     # ours (kit points): the shoot points at its videos: its record says where this one is right now
                     pt = vault.video_point(home, rel)
-                    at = vault._point_at(home, pt, ask=True)
+                    at = vault._point_at(home, pt, ask=True, strict=use)     # N23 (v26 drive safety)
                     f = None if at else kit_points.where(home, pt)["path"]
                     if f is None or f.suffix.lower() not in VIDEO_EXTS:
                         left += 1
@@ -657,8 +791,12 @@ def need_line(kind, items):
 def into_tray(tray, items):
     """Put library items in a box's tray, under the box's own rules (new_kit_box.py): one tray item per file (two
     clips of one video share it, each clip kept), marked "library" so the page labels it and the copy points to it
-    with a link. Returns how many came in."""
+    with a link. Returns how many came in. Each carries its first megabyte's mark, as a file picked in the box does
+    (N22, v26 drive safety): one that has to be waited for (its drive goes before its turn) is known again, never
+    taken for another file saved in its place; and one chosen again after it was saved again is that file from now on."""
     import new_kit_box as B
+    until = time.monotonic() + B.HEAD_SECONDS
+    now = set()
     by_src = {it.get("src"): it for it in tray["items"] if it.get("from") == "library"}
     n = 0
     for x in items:
@@ -672,13 +810,18 @@ def into_tray(tray, items):
             if len(tray["items"]) >= B.TRAY_MOST:
                 break
             have = {"id": B._new_item_id(tray), "name": x["name"], "kind": x["kind"], "size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                    "src": src, "from": "library", "lib": [x["id"]], "rel": "", "ready": True}
+                    "src": src, "from": "library", "lib": [x["id"]], "rel": "", "ready": True, "head": B._head_now(src, until)}
             tray["items"].append(have)
             by_src[src] = have
+            now.add(src)
             n += 1
-        elif x["id"] not in have.setdefault("lib", []):
-            have["lib"].append(x["id"])
-            n += 1
+        else:
+            if src not in now:                  # (two clips of one video, chosen together, are one look)
+                B._chosen_again(tray, have, src, st, until)
+                now.add(src)
+            if x["id"] not in have.setdefault("lib", []):
+                have["lib"].append(x["id"])
+                n += 1
         if x.get("clip"):
             clips = have.setdefault("clips", [])
             if not any(c["start"] == x["clip"]["start"] and c["end"] == x["clip"]["end"] for c in clips):
@@ -697,7 +840,7 @@ def make(kind, ids, plan=None):
     if kind == "talking" and not addons.talking_possible():
         return 200, {"ok": False, "words": this_computer.NO_TALKING_PC}
     held = []
-    items, left = resolve(ids, held)
+    items, left = resolve(ids, held, use=True)          # N23
     why = why_held(kind, ids, items, held)
     if why:                                             # ours (kit points): before anything is started or written
         return 200, {"ok": False, "words": why}
@@ -706,6 +849,9 @@ def make(kind, ids, plan=None):
     need = need_line(kind, kept)
     if need:
         return 200, {"ok": False, "words": need}
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): said before a tray is made
+    if full:
+        return 200, {"ok": False, "words": full}
     with B._TRAY:
         tray = B.tray_new("single")
         into_tray(tray, kept)
@@ -730,10 +876,12 @@ def add_to_post(kit_name, piece, ids):
     kit): the plan in the box's log first, each file a link to the library's own (a checked copy only where a link
     can't be made), the kit's list made again by the one writer, and the files join THAT single post
     (single_posts.added; a clip becomes a clip of its reel, a photo joins its order). Only what the post's kind
-    holds goes in. Safe twice: the same ids again are "already there". (status, answer)."""
+    holds goes in. Safe twice: the same ids again are "already there". A file that is locked on the computer and could
+    not be copied is left out and said, and the others go in (T2: _past_locked). (status, answer)."""
     import arrange
     import kit as kit_mod
     import new_kit_box as B
+    import new_shoot
     import single_posts as SP
     kit = arrange.kit_by_name(kit_name)
     if kit is None or not SP.is_standing_kit(kit):
@@ -755,7 +903,7 @@ def add_to_post(kit_name, piece, ids):
         return 404, {"ok": False, "words": SP.OUR_WORDS["gone"]}
     before = {SP._fold(str(n)) for n in (post.get("photos") or []) + (post.get("videos") or [])}
     held = []
-    items, left = resolve(ids, held)
+    items, left = resolve(ids, held, use=True)          # N23
     why = why_held(None if post["kind"] == "talking" else post["kind"], ids, items, held)
     if why:                                             # ours (kit points): before anything is put in
         return 200, {"ok": False, "words": why}
@@ -764,6 +912,9 @@ def add_to_post(kit_name, piece, ids):
     if not kept:
         words = " ".join(t for t in (OUR_WORDS["gone_some"].format(n=left) if left else "", line) if t)
         return 200, {"ok": True, "added": [], "photos": [], "clips": [], "words": words}
+    full = studio_file.own_disk_full()                  # T22 (v26 drive safety): said before a tray is made
+    if full:
+        return 200, {"ok": False, "words": full}
     with kit_mod._held(B.LOCK, LINK_WAIT) as got:
         if got is False:
             return 200, {"ok": False, "words": OUR_WORDS["busy"]}
@@ -775,13 +926,24 @@ def add_to_post(kit_name, piece, ids):
             B.tray_save(tray)
         try:
             h, log, run = B.start_run(tray, tray["ask"])
-            try:
-                B.finish_run(h, log, run)
-            except B.Waiting as w:
-                line = " ".join(t for t in (line, str(w)) if t)
+            waits = []
+
+            def finish():
+                try:
+                    B.finish_run(h, log, run)
+                except B.Waiting as w:
+                    waits.append(str(w))
+            _got, locked = _past_locked(B, h, log, run, kit, finish)
+            if locked:                                  # T2: the others are in; with none at all it is the answer
+                _close_locked(run, locked)
+                B.write_log(h, log)
+                waits.append(_locked_words(len(locked)))
+                if not any(m.get("done") for m in run["moves"]):
+                    raise B.Trouble(" ".join(waits))
+            line = " ".join(t for t in [line] + waits if t)
         except (B.Trouble, Exception, SystemExit) as e:  # noqa: BLE001
             B._clear_tray(B.tray_dir(tray["id"]))
-            return 200, {"ok": False, "words": str(e) if isinstance(e, B.Trouble) else OUR_WORDS["didnt"]}
+            return 200, {"ok": False, "words": str(e) if isinstance(e, (B.Trouble, new_shoot.Trouble)) else OUR_WORDS["didnt"]}
         B._clear_tray(B.tray_dir(tray["id"]))
     # what joined THIS post: a file new to its lists, whether the kit already had it (given to another single post)
     # or it came in now; one this post already had is not counted again
@@ -851,8 +1013,11 @@ def box_library(tray_id, ids):
             return 200, {"ok": False, "gone": True, "words": B.OUR_WORDS["gone"]}
         if not B.library_ok(tray) or isinstance(tray.get("ask"), dict):
             return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
+        full = studio_file.own_disk_full()              # T22 (v26 drive safety): the tray is on the computer's own disk
+        if full:
+            return 200, {"ok": False, "words": full}
         held = []
-        items, left = resolve(ids, held)
+        items, left = resolve(ids, held, use=True)      # N23: into the box's tray is on its way into a post
         into_tray(tray, items)
         B.tray_save(tray)
         left -= len(held)                               # ours (kit points): away is never "not in your library anymore"

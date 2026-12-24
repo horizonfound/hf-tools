@@ -14,6 +14,7 @@ Its log is ~/.studio/logs/report <backup> <tag>.log (log_name), never inside the
 """
 import argparse
 import hashlib
+import html
 import json
 import re
 import subprocess
@@ -28,6 +29,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from finder import open_folder as show_in_finder, open_file as open_in_player
 import clips  # noqa: E402  (which files are video)
+import studio_file  # noqa: E402  (which drive is a memory card)
+import record_file  # noqa: E402  (records saved whole)
 import fresh  # noqa: E402  (read at startup: which code this process loaded; see fresh.py)
 import look  # noqa: E402  (the pages' own font: GET /look-font)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -47,8 +50,15 @@ def quiet():
 
 # a refusal that already tells them what to do next is said as it is; any other stop gets "Tell the Assistant..."
 SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of your queue first", "Try this again when it's done",
-                   "Try again when it's done", "Type a name", "So the file names stay as they are")
+                   "Try again when it's done", "Type a name", "So the file names stay as they are",
+                   "unlock it and try again", "Tell the Assistant, and it will look", "Free some space",
+                   # T19, T20 (v26 drive safety)
+                   "Tell the Assistant, and it will take a look", "Check it, then try again", "Try again in a moment",
+                   "changed anything. Tell the Assistant")
 JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
+
+
+HOLD_AGAIN = 240        # seconds: how often the hold is renewed while one rename is at work (fresh.py believes one for ten minutes)
 
 
 class Renames:
@@ -64,6 +74,8 @@ class Renames:
         self.queue = []
         self.lock = threading.Lock()
         self.worker = None
+        self.hold = None
+        self.ended = False
 
     @staticmethod
     def key(kind, shoot_id):
@@ -77,7 +89,10 @@ class Renames:
             waiting = "Waiting its turn." if self.queue or self._busy() else {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]
             self.state[key] = {"state": "queued", "name": name, "line": waiting}
             self.queue = [q for q in self.queue if q[0] != key] + [(key, kind, shoot_id, name)]
-            if not self.worker or not self.worker.is_alive():
+            if self.hold is None:       # N17 (v26 drive safety): an update never starts this server over while a rename waits its turn
+                self.hold = fresh.hold("renames")
+            if not self.worker or self.ended or not self.worker.is_alive():
+                self.ended = False
                 self.worker = threading.Thread(target=self._run, daemon=True)
                 self.worker.start()
 
@@ -95,13 +110,32 @@ class Renames:
             return {"state": "none"}
         return {k: st[k] for k in ("state", "line", "ok") if k in st}
 
+    def _renew(self):
+        """With the lock held: a new hold, taken BEFORE the old one is let go, so there is never an instant with none."""
+        was, self.hold = self.hold, fresh.hold("renames")
+        if was is not None:
+            was.release()
+
+    def _keep_holding(self, over):
+        """While one rename runs (a big shoot on a slow drive can take longer than a hold is believed), renew it."""
+        while not over.wait(HOLD_AGAIN):
+            with self.lock:
+                if self.hold is None or over.is_set():
+                    return
+                self._renew()
+
     def _run(self):
         import first_look
         V, O = first_look.V35, first_look.OUR_V35
         while True:
             with self.lock:
                 if not self.queue:
+                    if self.hold is not None:
+                        self.hold.release()
+                        self.hold = None
+                    self.ended = True           # said under the lock: an ask that comes now starts a new worker
                     return
+                self._renew()                   # N17: (a hold is only believed for ten minutes, so each rename in line renews it)
                 key, kind, shoot_id, name = self.queue.pop(0)
                 self.state[key] = {"state": "running", "name": name,
                                    "line": {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]}
@@ -111,7 +145,12 @@ class Renames:
                 cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--files=" + name]      # "=": a name that starts with a dash is a name, never a flag
             else:
                 cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name=" + name]
-            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
+            over = threading.Event()
+            threading.Thread(target=self._keep_holding, args=(over,), daemon=True).start()
+            try:
+                r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
+            finally:
+                over.set()
             out = (r.stdout + r.stderr).strip().splitlines()
             last = out[-1] if out else ""
             ok = r.returncode == 0
@@ -133,7 +172,23 @@ class Renames:
             else:
                 why = next((x.replace("STOP: ", "", 1).strip() for x in reversed(out) if x.strip().startswith("STOP: ")), "")
                 tail = " Tell the Assistant and it'll sort it out."
-                if not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
+                stand = ""
+                if not why and kind != "join":
+                    try:    # D12 (v26 drive safety): what stopped it was a file that failed its check at the end of
+                        import rename_shoot    # a rename: that is said, never "nothing was lost"
+                        stand = rename_shoot.standing_words([x for x in rename_shoot.standing(self.studio) if not x.get("unreadable")])
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        stand = ""
+                if not why and kind == "join":
+                    try:    # R3: the same for a join: what its check at the end found is said, never "nothing was lost"
+                        import join_shoots
+                        n = join_shoots.unproved(self.studio)
+                        stand = (O["one_unproved_one"] if n == 1 else O["one_unproved"].format(n=f"{n:,}")) if n else ""
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        stand = ""
+                if stand:
+                    why, tail = stand, ""
+                elif not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
                     why = "Something stopped it, and nothing was lost."
                 elif any(x in why for x in SAYS_WHAT_TO_DO):
                     tail = ""          # the script's own plain words already say what to do (a name that is taken, a backup still running)
@@ -156,6 +211,55 @@ def rebuild_report(session):
                        capture_output=True, encoding="utf-8", errors="replace", **quiet())
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip()[-300:])
+
+
+_HURT_BUILT = {}        # a backup's records -> the settle's log its report was last built again for
+
+
+def built_unread(studio):
+    """Does the report on disk (or the shoot's page over it, for one of several cards) say that one of the backup's own notes
+    could not be read (settle.keep_card, "unread")?"""
+    import settle
+    for name in ("report.html", "report-card.html", "shoot-report.html"):
+        try:
+            text = (Path(studio) / name).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if any(html.escape(settle.OUR_WORDS[k]) in text for k in ("unread", "unread_folder")):
+            return True
+    return False
+
+
+def say_what_was_found(studio):
+    """T24 (v26 drive safety). When copies on the drive were found changed or missing after the report was written (while the
+    shoots were put away, by a rename or a join from the chat, by a look at the card put in again), the report on disk
+    still says "safe to format": it is built again before it is handed over, once for each time one of those records
+    is newer than it. Nothing on any other backup (a few small looks)."""
+    try:
+        studio = Path(studio)
+        if built_unread(studio):        # written while a record could not be read: again as soon as that can be told
+            import settle
+            if not settle.keep_card(studio)["unread"]:
+                rebuild_report(studio)
+            return
+        newest = []
+        for name in ("settle-log.json", "settled.json", "rename-log.json", "join-log.json", "clip-rotations.json", "damage-found.json"):
+            try:
+                newest.append((studio / name).stat().st_mtime_ns)
+            except OSError:
+                continue
+        if not newest:
+            return
+        now = max(newest)
+        page = studio / "report.html"
+        if _HURT_BUILT.get(str(studio)) == now or not page.exists() or page.stat().st_mtime_ns > now:
+            return
+        import report_page
+        if report_page.damage_line(studio):
+            rebuild_report(studio)
+        _HURT_BUILT[str(studio)] = now
+    except Exception as ex:  # noqa: BLE001  (the report is still shown; the reason goes to the log)
+        sys.stderr.write(f"report not built again: {ex.__class__.__name__}: {ex}\n")
 
 
 def log_name(studio):
@@ -316,6 +420,19 @@ def named_as_text(want, folders):
     return False
 
 
+def on_a_card(folder, studio):
+    """N4 (v26 drive safety): is this folder on a memory card? A window on one makes the computer write its own notes
+    there (.DS_Store), and no button of the report asks for it. The card is in the list of folders this server knows
+    only because the backup's records name where the photos came from. Asked afresh at each press: a card comes
+    and goes. The drive that holds this backup's own records is never taken for one, so the backup's folder opens
+    whether or not it was sorted (an unsorted one holds the card's own DCIM folder)."""
+    try:
+        top = studio_file.is_card(folder)
+        return top is not None and not Path(studio).resolve().is_relative_to(Path(top).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 CARD_PATH = re.compile(r"^/card/(\d+)(/.*)?$")
 POST_CAP = 65536        # the most a page may send in one POST (every one is a few short fields)
 NAMING_SHOWN = 180      # seconds the "renamed to match" line stays beside its button after the last rename
@@ -458,7 +575,13 @@ class Handler(SimpleHTTPRequestHandler):
         # the report's own "has it been rebuilt?" check asks for report.html this way, every 4 seconds
         if self.ours():
             self.context()
+            if urlsplit(self.path).path in ("/report.html", "/shoot-report.html"):
+                self.found_first()
             super().do_HEAD()
+
+    def found_first(self):
+        for one in {str((c or {}).get("studio") or "") for c in [self.root, *self.cards.values()]} - {""} if self.shoot else {str(self.studio)}:
+            say_what_was_found(one)
 
     def list_directory(self, path):
         # Never a bare list of the backup's records (Dustin, Nov 5: the pane's play button opened the server's
@@ -473,6 +596,8 @@ class Handler(SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         if fresh.page_path(parts.path) and fresh.stale() and fresh.restart(self):
             return
+        if parts.path in ("/report.html", "/shoot-report.html"):
+            self.found_first()
         if parts.path == look.FONT_ROUTE:
             # the report's font: the plugin's own DM Sans (look.py), never a file from the backup's folder
             return look.serve_font(self, parts.query)
@@ -589,7 +714,7 @@ class Handler(SimpleHTTPRequestHandler):
             ok, words = False, "That isn't a folder this report names."
         elif not target.is_dir():
             ok, words = False, f"That folder isn't there right now. Is {this_computer.drive_words(target) or 'the drive'} plugged in?"
-        elif not allowed:
+        elif not allowed or on_a_card(target.resolve(), self.studio):
             ok, words = False, "That isn't a folder this report names."
         else:
             now = time.monotonic()
@@ -643,7 +768,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if st.get("state") == "done" and st.get("name"):
                     # her words for a copy that is made (v35, item 9): in the box, and on the line that stays
                     import report_page
-                    st["made"] = report_page.V35["two_done"].format(drive=st["name"])
+                    st["made"] = report_page.V35["two_done"].format(drive=st["name"])      # (only on second_copy.status's own "done": D2, D22)
                     try:
                         manifest = json.loads((Path(self.studio) / "manifest.json").read_text(encoding="utf-8"))
                         st["both"] = report_page.two_copies_words(manifest, second_copy.has_second(manifest) or manifest.get("second") or "")
@@ -651,7 +776,11 @@ class Handler(SimpleHTTPRequestHandler):
                         pass
                 return self.answer(st)
             rows = second_copy.offered_drives(self.studio)
-            return self.answer({"drives": [{"i": i, "name": r["name"], "free": r["free"]} for i, r in enumerate(rows)]})
+            import report_page
+            # D5 (v26 drive safety): a drive in a card reader is shown with one plain line; the press on it is their yes
+            return self.answer({"drives": [dict({"i": i, "name": r["name"], "free": r["free"]},
+                                                **({"confirm": True, "line": report_page.reader_line(r)} if r.get("confirm") else {}))
+                                           for i, r in enumerate(rows)]})
         except Exception as ex:  # noqa: BLE001  (a press must always get an answer; the reason goes to the log)
             sys.stderr.write(f"{parts.path}: {ex.__class__.__name__}: {ex}\n")
             if parts.path == "/second-status":
@@ -680,6 +809,8 @@ class Handler(SimpleHTTPRequestHandler):
             rows = second_copy.offered_drives(self.studio)
             if not (0 <= i < len(rows)) or rows[i]["name"] != name:
                 return self.answer({"ok": False, "words": W["sc_changed"]}, HTTPStatus.CONFLICT)
+            if rows[i].get("confirm") and d.get("asked") is not True:       # D5: never without their yes
+                return self.answer({"ok": False, "words": report_page.reader_line(rows[i])}, HTTPStatus.CONFLICT)
             to = rows[i]["path"]
             if names:
                 import backup_popup
@@ -687,7 +818,7 @@ class Handler(SimpleHTTPRequestHandler):
                     to = str(backup_popup._limited(lambda: backup_popup.walk(rows[i]["path"], names), backup_popup.LIST_SECONDS + 2))
                 except backup_popup.Refused as r:
                     return self.answer({"ok": False, "words": r.words}, HTTPStatus.CONFLICT)
-            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", to]
+            cmd = [sys.executable, str(HERE / "second_copy.py"), self.studio, "--to", to] + (["--asked"] if rows[i].get("confirm") else [])
             r = subprocess.run(cmd + ["--check", "--json"], capture_output=True, encoding="utf-8", errors="replace",
                                timeout=120, **quiet())
             said = json.loads((r.stdout or "").strip().splitlines()[-1])
@@ -1029,13 +1160,17 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             try:
                 import edit_queue
-                q = edit_queue.load()
-                entry, new = edit_queue.add_from_night(q, self.directory, shoot, due)
-                edit_queue.save(q)
-                edit_queue.write_page(q)
+                if hasattr(edit_queue, "add_night_shoot"):
+                    # N42 (v26 drive safety): added under the list's own lock (edit_queue.update), the pictures copied before it
+                    entry, new, _ = edit_queue.add_night_shoot(self.directory, shoot, due)
+                else:
+                    q = edit_queue.load()
+                    entry, new = edit_queue.add_from_night(q, self.directory, shoot, due)
+                    edit_queue.save(q)
+                    edit_queue.write_page(q)
                 words = f"Added to your queue: {entry['name']}, {edit_queue.due_words(entry['due'])}."
                 out = {"ok": True, "due": entry["due"], "words": words}
-            except SystemExit as ex:
+            except (SystemExit, OSError) as ex:     # (N42: OSError, the list is in use or could not be saved)
                 self.send_error(HTTPStatus.BAD_REQUEST, str(ex)[:200])
                 return
             body = json.dumps(out).encode()
@@ -1096,7 +1231,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.BAD_REQUEST, "expected {shoot id: name}")
             return
         clean = {k[:40]: " ".join(v.split())[:120] for k, v in names.items() if v.strip()}
-        (Path(self.directory) / "names.json").write_text(json.dumps(clean, indent=1, ensure_ascii=False), encoding="utf-8")
+        try:        # T19 (v26 drive safety): whole or not at all, the same bytes
+            record_file.write_whole(Path(self.directory) / "names.json", clean, ensure_ascii=False)
+        except OSError as ex:
+            sys.stderr.write(f"names not saved: {ex}\n")
+            self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "the names could not be saved")
+            return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/plain")
         self.end_headers()

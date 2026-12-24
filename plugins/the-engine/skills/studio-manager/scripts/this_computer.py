@@ -135,6 +135,20 @@ def drive_words(path):
     return None
 
 
+def drive_called(path):
+    """What to call the drive a folder is on while it IS plugged in: its name, "My Passport (E:)" on a PC, where
+    drive_words can only say "the drive that was E:" (the words for one that has gone). None on the computer's own
+    disk. A Mac: exactly drive_words, since a drive's name is in the path there."""
+    if WINDOWS:   # unproven on a real PC
+        try:
+            row, _ = _volume_at(path)
+        except (OSError, ValueError):
+            row = None
+        if row is not None:
+            return None if row.get("system") else (row.get("shown") or row.get("name"))
+    return drive_words(path)
+
+
 def safe_name(name, limit=80, fallback="Untitled"):
     """A folder or file name every Mac, PC and cloud drive accepts: none of  \\ / : * ? " < > |  or control
     characters, no dot or space at the end, not one of the few names Windows keeps for itself (CON, AUX,
@@ -291,7 +305,9 @@ def rename_new(src, dst, tries=25):
     no links (exFAT, FAT, some network drives) the name is checked and then renamed. A plain os.rename on a Mac
     would quietly replace a file that is there. (Moved here from posts.into_place, Nov 6; unchanged.)
     A PC: os.rename, which Windows refuses onto a name that is there (FileExistsError). A virus checker still
-    reading the new file gets a few short waits (about three seconds in all) before its refusal is passed on."""
+    reading the new file gets a few short waits (about three seconds in all) before its refusal is passed on.
+    A caller that writes to a ".studio-partial" name first must take any leftover of that name away before it
+    writes (it may be a second name for a file they have since moved; see posts.copy_checked)."""
     if WINDOWS:
         # unproven on a real PC. os.rename there is MoveFileEx without "replace".
         for i in range(tries):
@@ -644,7 +660,8 @@ def _pretend_volumes():
     """The tests' switch for the drives: STUDIO_DRIVES_FOR_TESTS names a JSON file holding a list of pretend
     volumes in the shape volumes() returns. With it set, volumes() gives that list and nothing else, so a test
     never looks at the drives really plugged in. Only a test sets it. A file that cannot be read is no drives at
-    all (never the real ones). None when the switch is not set."""
+    all (never the real ones). None when the switch is not set. A row may also carry "format" ("FAT32",
+    "exFAT"...: file_limit), "device" (the physical drive it is on: same_device) and "read_only" (read_only)."""
     where = os.environ.get("STUDIO_DRIVES_FOR_TESTS")
     if not where:
         return None
@@ -658,9 +675,13 @@ def _pretend_volumes():
         if not isinstance(r, dict) or not r.get("path"):
             continue
         name = str(r.get("name") or Path(str(r["path"])).name)
-        out.append({"path": str(r["path"]), "name": name, "shown": str(r.get("shown") or name),
-                    "total": int(r.get("total") or 0), "free": int(r.get("free") or 0),
-                    "system": bool(r.get("system")), "removable": r.get("removable"), "id": r.get("id")})
+        row = {"path": str(r["path"]), "name": name, "shown": str(r.get("shown") or name),
+               "total": int(r.get("total") or 0), "free": int(r.get("free") or 0),
+               "system": bool(r.get("system")), "removable": r.get("removable"), "id": r.get("id")}
+        for extra in ("format", "device", "read_only"):     # only when the test gave one: a row is otherwise as before
+            if r.get(extra) is not None:
+                row[extra] = r[extra]
+        out.append(row)
     return out
 
 
@@ -679,7 +700,78 @@ def volumes():
     return []
 
 
+# What a Mac was asked about a drive is remembered, so a page does not ask diskutil on every request. Each answer is
+# kept under the drive's path, ITS DEVICE NUMBER, ITS SIZE and when its top folder was made, and for a minute: a
+# page server runs for days, and another drive at the same path (a second "Untitled", a card in the reader a hard
+# drive just left) must never get the first drive's answers.
+#   A drive whose top folder has NO creation time (a FAT or exFAT memory card: the Mac says 0) cannot be told
+#   from the next card of the same size in the same reader, since the Mac hands that one the same device number:
+#   its answers are kept only for a couple of seconds, enough for one command's burst of asks and far less than
+#   the time it takes to swap a card.
+#   An ask that failed quickly (a busy drive) is remembered for a few seconds, so it is asked again. An ask that
+#   ran into diskutil's own time limit is remembered for the full minute: a drive the tool hangs on must not
+#   stall a page on every request.
+_KEEP_ANSWER = 60.0
+_KEEP_FAILED = 5.0
+_KEEP_NO_BIRTH = 2.0
 _REMOVABLE = {}
+_DISKUTIL = {"timed_out": False}     # did the last ask of diskutil run into its time limit?
+
+
+def _drive_key(vol):
+    path = str(vol.get("path") or "")
+    try:
+        st = os.stat(path)
+        return (path, st.st_dev, vol.get("total"), getattr(st, "st_birthtime", None))
+    except OSError:
+        return (path, None, vol.get("total"), None)
+
+
+def _remembered(cache, key):
+    """(True, the answer) when one is remembered and still fresh; (False, None) otherwise."""
+    hit = cache.get(key)
+    if hit is None:
+        return False, None
+    when, got, kind = hit
+    keep = {"answer": _KEEP_ANSWER, "failed": _KEEP_FAILED, "no-birth": _KEEP_NO_BIRTH}.get(kind, _KEEP_FAILED)
+    if time.monotonic() - when > keep:
+        cache.pop(key, None)
+        return False, None
+    return True, got
+
+
+def _remember(cache, key, got, answered):
+    """Remember what diskutil said about a drive (see the note above _KEEP_ANSWER for how long). `answered`:
+    did it answer at all. Call it right after the ask: it reads whether that ask ran into the time limit."""
+    if len(cache) > 200:
+        cache.clear()
+    if not answered:
+        kind = "answer" if _DISKUTIL["timed_out"] else "failed"     # a hang is not asked again for a minute
+    elif not (len(key) > 3 and key[3]):
+        kind = "no-birth"                # no creation time: the next card in the reader would look the same
+    else:
+        kind = "answer"
+    cache[key] = (time.monotonic(), got, kind)
+
+
+def _diskutil(path):
+    """What the Mac says about the drive mounted at `path` (a dict), or None when it did not answer.
+    _DISKUTIL["timed_out"] says afterwards whether it ran into its time limit (see _remember)."""
+    _DISKUTIL["timed_out"] = False
+    try:
+        import plistlib
+        r = subprocess.run(["diskutil", "info", "-plist", str(path)], capture_output=True, timeout=_DISKUTIL_LIMIT)  # pc-ok: only a Mac asks
+        if r.returncode == 0:
+            d = plistlib.loads(r.stdout)
+            return d if isinstance(d, dict) else None
+    except subprocess.TimeoutExpired:
+        _DISKUTIL["timed_out"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+_DISKUTIL_LIMIT = 10     # seconds one ask of diskutil may take
 
 
 def removable(vol):
@@ -690,25 +782,20 @@ def removable(vol):
     for most readers on a cable). Either one: True. Anything else: None, since a Mac cannot tell a reader it does
     not name from a drive (its "RemovableMedia" is no help: Dustin's RAID says True to it, seen Nov 19). So on a
     Mac a blank card in a reader that does not call itself one is still taken for a drive: a named gap.
-    Remembered for as long as this program runs. unproven on a real card reader."""
+    Remembered per drive (_drive_key) for a minute. unproven on a real card reader."""
     if vol.get("removable") is not None or not MAC or _pretend_volumes() is not None:
         return vol.get("removable")
-    path = str(vol.get("path") or "")
-    if path in _REMOVABLE:
-        return _REMOVABLE[path]
+    key = _drive_key(vol)
+    known, got = _remembered(_REMOVABLE, key)
+    if known:
+        return got
     got = None
-    try:
-        import plistlib
-        import subprocess
-        r = subprocess.run(["diskutil", "info", "-plist", path], capture_output=True, timeout=10)  # pc-ok: the Mac branch
-        if r.returncode == 0:
-            d = plistlib.loads(r.stdout)
-            named = " ".join(str(d.get(k) or "") for k in ("MediaName", "IORegistryEntryName")).lower()
-            if str(d.get("BusProtocol") or "") == "Secure Digital" or "card reader" in named or "cardreader" in named:
-                got = True
-    except Exception:  # noqa: BLE001
-        got = None
-    _REMOVABLE[path] = got
+    d = _diskutil(vol.get("path") or "")
+    if d is not None:
+        named = " ".join(str(d.get(k) or "") for k in ("MediaName", "IORegistryEntryName")).lower()
+        if str(d.get("BusProtocol") or "") == "Secure Digital" or "card reader" in named or "cardreader" in named:
+            got = True
+    _remember(_REMOVABLE, key, got, d is not None)
     return got
 
 
@@ -1462,26 +1549,19 @@ _DRIVE_IDS = {}
 
 def _drive_id(vol):
     """A drive's own number: what volumes() says (a PC, a pretend drive), else a Mac's volume UUID. None when the
-    computer cannot say. Remembered per drive (its place and its size) for as long as this program runs."""
+    computer cannot say. Remembered per drive (_drive_key: its place, its device number, its size) for a minute;
+    an ask that failed is asked again a few seconds later."""
     if vol.get("id"):
         return str(vol["id"])
     if not MAC or _pretend_volumes() is not None:
         return None
-    key = (str(vol.get("path")), vol.get("total"))
-    if key in _DRIVE_IDS:
-        return _DRIVE_IDS[key]
-    got = None
-    try:
-        import plistlib
-        import subprocess
-        r = subprocess.run(["diskutil", "info", "-plist", str(vol["path"])], capture_output=True, timeout=10)  # pc-ok: the Mac branch
-        if r.returncode == 0:
-            got = plistlib.loads(r.stdout).get("VolumeUUID") or None
-    except Exception:  # noqa: BLE001
-        got = None
-    if len(_DRIVE_IDS) > 200:
-        _DRIVE_IDS.clear()
-    _DRIVE_IDS[key] = got
+    key = _drive_key(vol)
+    known, got = _remembered(_DRIVE_IDS, key)
+    if known:
+        return got
+    d = _diskutil(vol["path"])
+    got = (d.get("VolumeUUID") or None) if d is not None else None
+    _remember(_DRIVE_IDS, key, got, d is not None)
     return got
 
 
@@ -1509,9 +1589,11 @@ def drive_of(path):
     return {"name": best["name"], "shown": best["shown"], "id": _drive_id(best), "rel": rel}
 
 
-def drive_there(drive):
+def drive_there(drive, strict=False):
     """Where that drive is plugged in right now (the folder its files start at), or None. By its own number when
-    both sides have one (so a second drive with the same name is not taken for it), else by its name."""
+    both sides have one (so a second drive with the same name is not taken for it), else by its name.
+    strict=True: a note that carries a number is only ever matched by that number, so a drive whose own number
+    can't be read today is never taken for it by its name alone (where.today, studio_file.drive_today)."""
     if not isinstance(drive, dict):
         return None
     name = str(drive.get("name") or "")
@@ -1521,12 +1603,382 @@ def drive_there(drive):
         if drive.get("id"):
             vid = _drive_id(v)
             if vid:
-                if vid == drive["id"]:
+                if str(vid) == str(drive["id"]):
                     return str(v["path"])
+                continue
+            if strict:
                 continue
         if name and v["name"] == name:
             return str(v["path"])
     return None
+
+
+# ---------------------------------------------------------------- more about a drive (drive safety, Dec 23)
+#
+# All of these never raise. "Pretend" means the tests' drives (STUDIO_DRIVES_FOR_TESTS).
+
+def _under_spelled(path, root, loose=False):
+    """_under for a path that may be SPELLED another way than the drive spells itself (the chat retypes names):
+    an accent typed as one letter where the drive has letter + accent, or the other way round, always counts;
+    with loose=True other capitals count too, but only when the folder so spelled really IS the drive's top
+    folder (os.path.samefile: a drive that tells capitals apart keeps its two names apart). The part of the path
+    after the drive is handed back as the path spells it. A Mac only; a PC's _under already ignores capitals,
+    and its drives are letters."""
+    got = _under(path, root)
+    if got is not None or WINDOWS:
+        return got
+    p, r = os.path.abspath(str(path)), os.path.abspath(str(root)).rstrip("/")
+    pp, rp = p.split("/"), r.split("/")
+    if len(pp) < len(rp):
+        return None
+    a, b = [name_key(x) for x in pp[:len(rp)]], [name_key(x) for x in rp]
+    if a != b:
+        if not loose or [x.casefold() for x in a] != [x.casefold() for x in b]:
+            return None
+        try:
+            if not os.path.samefile("/".join(pp[:len(rp)]) or "/", r or "/"):
+                return None
+        except OSError:
+            return None
+    return "/".join(pp[len(rp):])
+
+
+def _volume_at(path):
+    """(the row of volumes() a path is on, the path's place on that drive), or (None, None). The longest match
+    wins; a path spelled through a link (a Mac's /tmp) is tried as given and then by its real place; a path
+    spelled with its accents the other way matches too, and, only when nothing else does, one spelled in other
+    capitals (see _under_spelled)."""
+    rows = volumes()
+    for loose in (False, True):
+        for spell in (lambda x: os.path.abspath(str(x)), lambda x: os.path.realpath(str(x))):
+            best, rel = None, None
+            for v in rows:
+                got = _under_spelled(spell(path), spell(v["path"]), loose)
+                if got is not None and (best is None or len(str(v["path"])) > len(str(best["path"]))):
+                    best, rel = v, got
+            if best is not None:
+                return best, rel
+        if WINDOWS:
+            break
+    return None, None
+
+
+def _mount_of(path):
+    """The top of the drive a folder is on, as the computer mounts it (the folder itself when it is one), or None."""
+    try:
+        p = os.path.realpath(str(path))
+        while not os.path.exists(p):
+            up = os.path.dirname(p)
+            if up == p:
+                return None
+            p = up
+        while not os.path.ismount(p):
+            up = os.path.dirname(p)
+            if up == p:
+                break
+            p = up
+        return p
+    except OSError:
+        return None
+
+
+def drive_id(path):
+    """The own ID of the drive a folder is on (a Mac: the volume UUID; a PC: the volume's number; pretend: the
+    row's "id"), or None on the computer's own disk or when it can't be told. Asked of the Mac at most once per
+    drive per minute (see _drive_key)."""
+    row, _ = _volume_at(path)
+    if row is None or row.get("system"):
+        return None
+    try:
+        return _drive_id(row)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def copy_times(src, dst):
+    """Give dst the access and modified times of src and NOTHING else: no lock, no hidden mark, no archive mark,
+    no permissions (the copy keeps the ordinary permissions of a new file). True when set; False when the drive
+    refused (never an error: a time that can't be set is not a failed copy). The same on a Mac and a PC.
+    This is what a copy of a photographer's file uses in place of shutil.copystat, which also copied the
+    camera's Protect mark onto the copy (so the copy could never be moved)."""
+    try:
+        st = os.stat(src)
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
+_UF_IMMUTABLE = 0x00000002       # a Mac: Finder's "Locked" (what a FAT card's read-only mark shows up as)
+_FILE_ATTRIBUTE_READONLY = 0x1   # a PC
+
+
+def locked_mark(path):
+    """Does this file carry the camera's Protect mark? A Mac: the "Locked" flag. A PC: the read-only attribute.
+    False when it can't be told. Looks only; changes nothing."""
+    try:
+        st = os.lstat(path)
+        if WINDOWS:  # unproven on a real PC
+            return bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_READONLY)
+        return bool(getattr(st, "st_flags", 0) & _UF_IMMUTABLE)
+    except OSError:
+        return False
+
+
+def clear_lock_mark(path):
+    """Take the Protect mark off ONE OF THE ASSISTANT'S OWN COPIES so it can be moved or renamed. True when it
+    had the mark and it is gone now. Never called on the memory card or on a file the Assistant did not make."""
+    if not locked_mark(path):
+        return False
+    try:
+        if WINDOWS:  # unproven on a real PC: clearing the read-only attribute is chmod with the write bit
+            import stat as _stat
+            os.chmod(path, _stat.S_IREAD | _stat.S_IWRITE)
+        else:
+            os.chflags(path, os.lstat(path).st_flags & ~_UF_IMMUTABLE)
+    except (OSError, AttributeError):
+        return False
+    return not locked_mark(path)
+
+
+def flush_drive(path):
+    """Ask the drive that holds `path` to put everything it has been handed onto the disk itself, and wait for it.
+    `path` is a folder or a file of the Assistant's own on that drive (a backup's records folder). Nothing is
+    written by this. True when a flush was done. It prints nothing: the caller prints one line first, since on a
+    slow drive it can take a while.
+    A Mac: that one volume is synced in full (sync_volume_np: every file's data, then the drive's own cache);
+    if the Mac refuses that, the full flush (F_FULLFSYNC) on `path`; a drive that refuses the full flush gets
+    the ordinary one (os.fsync) instead, never an error.
+    A PC: the ordinary flush, and only when `path` is a file (Windows flushes through a file opened for
+    writing). unproven on a real PC."""
+    p = str(path)
+    if MAC:
+        try:
+            import ctypes
+            import ctypes.util
+            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+            libc.sync_volume_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+            if libc.sync_volume_np(os.fsencode(p), 0x01 | 0x02) == 0:      # SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT
+                return True
+        except Exception:  # noqa: BLE001  (an older macOS without it: the next way)
+            pass
+    try:
+        fd = os.open(p, os.O_RDWR if WINDOWS else os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if MAC:
+            try:
+                import fcntl
+                fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+                return True
+            except (OSError, ImportError, AttributeError):
+                pass
+        try:
+            os.fsync(fd)
+            return True
+        except OSError:
+            return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def read_past_memory(f):
+    """For an open file: ask the computer not to answer reads of it from its own memory, so a read-back really
+    comes from the drive (a Mac: F_NOCACHE). True when set. A PC: False (not built)."""
+    if not MAC:
+        return False
+    try:
+        import fcntl
+        fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)
+        return True
+    except (OSError, ImportError, AttributeError, ValueError):
+        return False
+
+
+FAT_FILE_LIMIT = 4 * 1024 ** 3 - 1     # the biggest single file a FAT32 drive can hold
+_DISK_FACTS = {}
+
+
+def _disk_facts(path):
+    """A Mac: {"format", "device"} for the drive `path` is on, from diskutil, remembered per drive for a minute.
+    {} when the Mac did not answer."""
+    mount = _mount_of(path)
+    if not mount:
+        return {}
+    d = disk(mount)
+    key = _drive_key({"path": mount, "total": d[0] if d else None})
+    known, got = _remembered(_DISK_FACTS, key)
+    if known:
+        return got
+    info = _diskutil(mount)
+    got = {}
+    if info is not None:
+        stores = sorted({re.sub(r"s\d+$", "", str(x.get("APFSPhysicalStore") or ""))
+                         for x in (info.get("APFSPhysicalStores") or []) if isinstance(x, dict)} - {""})
+        got = {"format": str(info.get("FilesystemName") or info.get("FilesystemType") or ""),
+               "device": "+".join(stores) or str(info.get("ParentWholeDisk") or "")}
+    _remember(_DISK_FACTS, key, got, info is not None)
+    return got
+
+
+def _is_fat(fmt):
+    f = str(fmt or "").lower().replace("-", "").replace(" ", "").replace("_", "")
+    return bool(f) and "exfat" not in f and (f.startswith("fat") or "msdos" in f or f.endswith("fat32") or f.endswith("fat16"))
+
+
+def file_limit(path):
+    """The biggest single file the drive at `path` can hold, in bytes, or None when there is no limit worth
+    saying. FAT32 (and older FAT) gives 4 GB less one byte. A Mac asks diskutil once per drive; a PC reads the
+    format volumes() already has; a pretend row uses "format"."""
+    try:
+        row, _ = _volume_at(path)
+        fmt = row.get("format") if row else None
+        if fmt is None and MAC and _pretend_volumes() is None:
+            fmt = _disk_facts(path).get("format")
+        return FAT_FILE_LIMIT if _is_fat(fmt) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def read_only(path):
+    """Is the drive at `path` one the computer can only read (a drive formatted for Windows on a Mac, one that
+    came back read-only after a bad eject)? True, False, or None when it can't be told. Writes nothing. A
+    pretend row uses "read_only". The one place that may ask the Mac this (tools/check_pc.py)."""
+    try:
+        if _pretend_volumes() is not None:
+            row, _ = _volume_at(path)
+            if row is not None and row.get("read_only") is not None:
+                return bool(row["read_only"])
+        if WINDOWS:  # unproven on a real PC
+            import ctypes
+            root = os.path.splitdrive(os.path.abspath(str(path)))[0] + "\\"
+            flags = ctypes.c_ulong(0)
+            k = ctypes.windll.kernel32
+            old = k.SetErrorMode(1)
+            try:
+                ok = k.GetVolumeInformationW(ctypes.c_wchar_p(root), None, 0, None, None, ctypes.byref(flags), None, 0)
+            finally:
+                k.SetErrorMode(old)
+            return bool(flags.value & 0x00080000) if ok else None      # FILE_READ_ONLY_VOLUME
+        st = os.statvfs(str(path))  # pc-ok: a PC returned above
+        return bool(st.f_flag & getattr(os, "ST_RDONLY", 1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def same_device(a, b):
+    """Are two folders on ONE physical device (the same drive, or two partitions of it)? True, False, or None
+    when the computer can't say (a PC: always None for now). A Mac asks diskutil for each volume's whole disk.
+    Pretend rows use "device"."""
+    try:
+        if _pretend_volumes() is not None:
+            ra, rb = _volume_at(a)[0], _volume_at(b)[0]
+            if ra is None or rb is None:
+                return None
+            if ra["path"] == rb["path"]:
+                return True
+            if ra.get("device") is None or rb.get("device") is None:
+                return None
+            return ra["device"] == rb["device"]
+        if not MAC:
+            return None
+        ma, mb = _mount_of(a), _mount_of(b)
+        if not ma or not mb:
+            return None
+        if ma == mb:
+            return True
+        da, db = _disk_facts(ma).get("device"), _disk_facts(mb).get("device")
+        if not da or not db:
+            return None
+        return da == db
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def name_key(name):
+    """One spelling of a name, for comparing a folder listing with a record: accents joined (NFC), so "é" typed as
+    one letter and "é" as the drive spells it (e + an accent, on a Mac OS Extended drive) compare equal. For
+    comparing only; never used to rename."""
+    import unicodedata
+    return unicodedata.normalize("NFC", str(name))
+
+
+def listing(folder):
+    """The exact names in a folder, as the drive lists them (a set), or None when it can't be listed."""
+    try:
+        return set(os.listdir(str(folder)))
+    except OSError:
+        return None
+
+
+def same_entry(a, b, names=None):
+    """Do two spellings name ONE entry in their folder? a and b are two paths (or names) in the same folder.
+    It asks the drive, never the spelling alone: True when only one of the two spellings is listed (a drive
+    that ignores capitals, or one accent spelled two ways), or both resolve to the same listed name; False when
+    both are listed as separate files, when the two names are not spellings of one name at all, or when the
+    folder can't be listed. `names` is a listing(folder) the caller already has: a rename of 4,000 files lists
+    each folder ONCE per run and passes it in, never once per file."""
+    na, nb = os.path.basename(str(a).rstrip("/\\")), os.path.basename(str(b).rstrip("/\\"))
+    if names is None:
+        names = listing(os.path.dirname(str(a).rstrip("/\\")) or ".")
+    if names is None:
+        return False
+
+    def fold(n):
+        return name_key(n).casefold()
+
+    def listed(n):                       # the listed name this spelling is: exactly, or with its accents joined
+        if n in names:
+            return n
+        same = [x for x in names if name_key(x) == name_key(n)]
+        return same[0] if len(same) == 1 else None
+    if fold(na) != fold(nb):
+        return False
+    ea, eb = listed(na), listed(nb)
+    if ea is not None and eb is not None:
+        return ea == eb
+    if ea is not None or eb is not None:
+        return True                      # only one of the two spellings is listed: the other names no other file
+    return len([x for x in names if fold(x) == fold(na)]) == 1
+
+
+def own_disk_full(folder, need=50 * 1024 * 1024):
+    """Plain words when the disk `folder` is on has less than `need` bytes free; None when there is room (or it
+    can't be asked). When `folder` does not exist yet (a first-timer), the nearest folder above it that does is
+    asked. For the tests only: STUDIO_OWN_DISK_FREE_FOR_TESTS=<bytes> is taken as what is free."""
+    pretend = os.environ.get("STUDIO_OWN_DISK_FREE_FOR_TESTS")
+    if pretend:
+        try:
+            free = int(pretend)
+        except ValueError:
+            free = None
+    else:
+        try:
+            p = os.path.abspath(str(folder))
+            while not os.path.isdir(p):
+                up = os.path.dirname(p)
+                if up == p:
+                    break
+                p = up
+            free = free_bytes(p)
+        except OSError:
+            free = None
+    if free is None or free >= need:
+        return None
+    return OWN_DISK_FULL
+
+
+OWN_DISK_FULL = f"Your {COMPUTER}'s own disk is full. Free some space, then try again."      # ours, a draft
+
+# The raw photo kinds the Assistant's lists lacked (drive safety, T3). EVERY list of photo kinds adds this tuple and
+# nothing of its own, so they can never disagree; if a later step chokes on one, it comes out here, in one place.
+MORE_RAW = (".3fr", ".fff", ".iiq", ".x3f", ".erf", ".mef", ".mos", ".mrw", ".kdc", ".dcr", ".srf", ".sr2", ".rwl",
+            ".gpr", ".nrw", ".hif")
+MORE_VIDEO = ()        # no video kind is added in this round
 
 
 # ---------------------------------------------------------------- a file that is only in the cloud

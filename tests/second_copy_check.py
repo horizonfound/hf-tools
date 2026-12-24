@@ -229,6 +229,10 @@ def reset(b):
             pass
     for p in b["records"].glob("second-copy.older-*.json"):
         p.unlink()
+    try:   # T38  # v26 drive safety: the record keeps a version before now, which stands in for a record that is gone
+        (b["records"] / "second-copy.prev.json").unlink()   # T38  # v26 drive safety
+    except OSError:   # T38  # v26 drive safety
+        pass   # T38  # v26 drive safety
 
 
 def pull_card(b):

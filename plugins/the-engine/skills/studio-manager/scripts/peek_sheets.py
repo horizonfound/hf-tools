@@ -40,7 +40,6 @@ import struct
 import os
 from datetime import datetime
 import sys
-import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,9 +49,11 @@ from where import locate  # noqa: E402
 import sheet  # noqa: E402
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
+import record_file  # noqa: E402  (a record is saved whole, and one that can't be read is never taken for empty)
 this_computer.utf8_output()
 
 PHOTO = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".jpg", ".jpeg", ".heic", ".tif", ".tiff"}
+PHOTO |= set(this_computer.MORE_RAW)        # T3: the raw kinds the lists lacked, from the one tuple every list reads
 
 
 def say(msg):
@@ -77,12 +78,19 @@ def thumb_rows(src, size, tmp):
     return sheet.thumb(src, size, tmp)
 
 
-def save_json(path, data, **kw):
-    """Written whole, then given its name, so the report's page server never reads half a list. The scratch
-    name is this process's and this thread's own, so two saves at once (the page and a command) never mix."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, **kw), encoding="utf-8")
-    this_computer.replace(tmp, path)
+def save_json(path, data, indent=1, ensure_ascii=True):
+    """Written whole, then given its name (record_file), so the report's page server never reads half a list and a
+    stop at the wrong instant never leaves an empty one. A file already there that is damaged has its bytes kept
+    beside it (<name>.damaged-...) before the new one takes its place (T19)."""
+    damaged = record_file.look(path, want=(dict, list))[0] == "damaged"
+    record_file.write_whole(path, data, prev=damaged, indent=indent, ensure_ascii=ensure_ascii)
+
+
+def picks_there(pj):
+    """(state, record) for the first-look picks (T19): state "ok", "missing" (no picks yet), "busy" or "damaged".
+    The last two are never "no picks": the caller stops rather than save over the other shoots' picks."""
+    state, had = record_file.look(pj)
+    return state, (had or {})
 
 
 def seconds(iso):
@@ -94,18 +102,23 @@ def seconds(iso):
 
 
 def moments(photos, gap):
-    """One photo per burst: a burst is frames less than `gap` seconds apart; keep the middle frame."""
+    """One photo per burst: a burst is frames less than `gap` seconds apart; keep the middle frame. A burst that
+    also holds one of the newly listed raw kinds (T3), which this computer may not be able to show, keeps the
+    middle one of its other frames, so a raw-and-JPEG pair is still shown by its JPEG."""
+    def middle(b):
+        b = [p for p in b if Path(p.get("file") or "").suffix.lower() not in this_computer.MORE_RAW] or b
+        return b[len(b) // 2]
     out, burst = [], []
     last = None
     for p in photos:
         t = p["_t"]
         if last is not None and t - last > gap and burst:
-            out.append(burst[len(burst) // 2])
+            out.append(middle(burst))
             burst = []
         burst.append(p)
         last = t
     if burst:
-        out.append(burst[len(burst) // 2])
+        out.append(middle(burst))
     return out
 
 
@@ -417,7 +430,9 @@ def closer(night, picks):
         say(f"STOP: {words}")
         return 1
     root, studio = locate(night)
-    sheets = json.loads((studio / "peek-sheets.json").read_text(encoding="utf-8"))["shoots"]
+    sheets = the_pages(studio)
+    if sheets is None:
+        return 1
     out_dir = studio / "peek-sheets"
     tmp = out_dir / ".tmp.bmp"
     cols, per_page, cell, pad, label_h = 2, 4, 700, 10, 28
@@ -487,29 +502,30 @@ def closer(night, picks):
 
 
 def current_path(studio, f):
-    """The photo's path now, if a rename moved it since the pages were made: same shoot number and
-    camera frame name, read from the index (which every rename keeps up to date)."""
+    """The photo's path now, if a rename moved it since the pages were made: followed through the backup's own
+    rename and join logs, and when they don't say, by the same shoot number and camera frame name in the index
+    (which every rename keeps up to date)."""
     try:
         index = json.loads((studio / "index.json").read_text(encoding="utf-8"))["photos"]
     except (OSError, ValueError):
         return f
-    stem = Path(f).stem
-    tail = "_".join(stem.split("_")[-3:]) if stem.count("_") >= 2 else stem  # NNNN_<camera frame>
-    for p in index:
-        if p["file"] == f:
-            return f
-    for p in index:
-        if Path(p["file"]).stem.endswith(tail):
-            return p["file"]
-    # (v35) File names Rename gives a photo a name with no camera name inside (Smith_0001.CR2): followed through the
-    # backup's own rename and join logs, which hold every move from one name to the next
+    if any(p["file"] == f for p in index):
+        return f
+    # Followed through the logs, which hold every move from one name to the next. First, not last (N8, v26 drive
+    # safety): photos keep the camera's names now, so after a shoot's folder was renamed, looking for the name alone
+    # could answer with another shoot's photo of the same name.
     try:
         import rename_shoot
         now = rename_shoot.now_named(studio, f)
         if any(p["file"] == now for p in index):
             return now
-    except Exception:  # noqa: BLE001  (then the photo is simply looked for where the pages left it)
+    except Exception:  # noqa: BLE001  (then the photo is simply looked for by its name)
         pass
+    stem = Path(f).stem
+    tail = "_".join(stem.split("_")[-3:]) if stem.count("_") >= 2 else stem  # NNNN_<camera frame>
+    hits = [p["file"] for p in index if Path(p["file"]).stem.endswith(tail)]
+    if len({h.split("/")[0] for h in hits}) == 1:       # (in two shoots: it can't be told whose, so it is not guessed)
+        return hits[0]
     return f
 
 
@@ -628,11 +644,25 @@ def checked_lines(lines, text_file, shoots):
     return out
 
 
+def the_pages(studio):
+    """The list of the numbered pages, by shoot; or None, said in plain words, when they are not made yet or their
+    list can't be read (T19: `make` makes them again, and keeps what was in the damaged list)."""
+    state, d = record_file.look(studio / "peek-sheets.json")
+    if state == "ok" and isinstance(d.get("shoots"), dict):
+        return d["shoots"]
+    say(OUR_WORDS["pages_busy"] if state == "busy" else "STOP: the pages are not made yet (peek_sheets.py make)." if state == "missing"
+        else OUR_WORDS["pages_damaged"])
+    return None
+
+
 def pick(night, picks, by, checked=None, checked_file=None):
     root, studio = locate(night)
-    sheets = json.loads((studio / "peek-sheets.json").read_text(encoding="utf-8"))["shoots"]
+    sheets = the_pages(studio)
+    if sheets is None:
+        return 1
     pj = studio / "sneak-peeks.json"
-    existing = json.loads(pj.read_text(encoding="utf-8")).get("picks", []) if pj.exists() else []
+    state, had = picks_there(pj)
+    existing = had.get("picks", [])
     chosen_shoots = set()
     new = []
     for spec in picks:
@@ -648,6 +678,12 @@ def pick(night, picks, by, checked=None, checked_file=None):
                 return 1
             new.append({"file": current_path(studio, m["file"]), "shoot": sid, "n": m["n"]})
         chosen_shoots.add(sid)
+    others = sorted(sid for sid, sh in sheets.items() if sh.get("list") and sid not in chosen_shoots)
+    if state == "busy" or (state == "damaged" and others):
+        # T19: the other shoots' picks are in a file that can't be read, so nothing is saved over it. A pick that
+        # names every shoot leaves nothing of the old file wanted, and may go ahead (its bytes are kept beside it).
+        say(OUR_WORDS["picks_busy"] if state == "busy" else OUR_WORDS["picks_damaged"].format(shoots=", ".join(others)))
+        return 1
     if by != "photographer":
         # The Assistant's own pick: the close look cannot be skipped (Dustin, Nov 12). One checked line per photo
         # saying what was seen of the eyes and the mouth; nothing the face check flagged, unless the line starts
@@ -713,6 +749,16 @@ def pick(night, picks, by, checked=None, checked_file=None):
     return 0
 
 
+# Ours, drafts (v26 drive safety): what the Assistant reads in the chat when the first-look picks can't be read.
+OUR_WORDS = {
+    "pages_busy": "STOP: the list of the numbered pages is in use right now, so nothing was changed. Try again in a moment.",
+    "pages_damaged": ("STOP: the list of the numbered pages can't be read, so nothing was changed. Make the pages again "
+                      "(peek_sheets.py make), then carry on."),
+    "picks_busy": "STOP: the list of first-look photos is in use right now, so nothing was changed. Try again in a moment.",
+    "picks_cant_read": "STOP: the list of first-look photos can't be read, so nothing was changed.",
+    "picks_damaged": ("STOP: the list of first-look photos can't be read, so nothing was changed. Pick for every shoot in "
+                      "one go to start the list again (also {shoots})."),
+}
 AUTO_BY = "the backup, by time"   # picked_by for a pick nobody looked at (night.py --by-time)
 AUTO_SHORTLIST = 18               # how many moments, spread across the shoot, the face check is asked about (a Mac)
 
@@ -752,16 +798,14 @@ def auto(night, only=None):
     nothing. Photos only: a shoot of nothing but video clips gets none. Writes records/sneak-peeks.json in the
     shape pick() writes; nothing beside any photo."""
     root, studio = locate(night)
-    try:
-        sheets = json.loads((studio / "peek-sheets.json").read_text(encoding="utf-8"))["shoots"]
-    except (OSError, ValueError, KeyError):
-        say("STOP: the pages are not made yet (peek_sheets.py make).")
+    sheets = the_pages(studio)
+    if sheets is None:
         return 1
     pj = studio / "sneak-peeks.json"
-    try:
-        had = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
-    except ValueError:
-        had = {}
+    state, had = picks_there(pj)
+    if record_file.cant_read(state):        # T19: there, and it can't be read: never "no picks yet"
+        say(OUR_WORDS["picks_busy"] if state == "busy" else OUR_WORDS["picks_cant_read"])
+        return 1
     existing = had.get("picks", [])
     have = {p.get("shoot") for p in existing}
     new = []
@@ -834,7 +878,9 @@ def main():
         return 0
     if a.cmd == "faces":
         root, studio = locate(a.night)
-        sheets = json.loads((studio / "peek-sheets.json").read_text(encoding="utf-8"))["shoots"]
+        sheets = the_pages(studio)
+        if sheets is None:
+            return 1
         for spec in a.picks:
             sid, _, nums = spec.partition("=")
             by_n = {m["n"]: m for m in sheets.get(sid, {}).get("list", [])}

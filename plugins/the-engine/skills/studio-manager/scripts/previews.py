@@ -19,6 +19,7 @@ import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
 this_computer.utf8_output()
 
 RAW = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".jpg", ".jpeg", ".heic", ".tif", ".tiff"}
+RAW |= set(this_computer.MORE_RAW)      # the one list of kinds being added (drive safety, T3)
 
 
 def media_files(session_dir):

@@ -1533,8 +1533,8 @@ def check_server(work, port, photos):
             half = sheet_file.read_bytes()
             code, h, data = ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")
             said = json.loads(data)
-            case("the list can't be read: the state says so, in a line that never sends them to the chat", code == 404 and said.get("ok") is False
-                 and said.get("words") == "I couldn't get this shoot's photos ready. Try again in a moment.", (code, said))
+            case("the list can't be read: the state says so, and that the Assistant is the one to tell", code == 404 and said.get("ok") is False
+                 and said.get("words") == "I can't read this shoot's photo list, so I haven't changed anything. Tell the Assistant and it'll sort it out.", (code, said))    # v26 drive safety: waiting never mends a damaged list (T46)
             code, j = post(dict(good, base=5, nums=[a, b], marks=["", ""]))
             case("the list can't be read: a save is not taken", code == 404 and j.get("ok") is False, (code, j))
             code, out = run(env, "arrange.py", "apply", "Fake beach", "--piece", "reel", "--dry")
@@ -2089,7 +2089,8 @@ def check_carousel(work, port):
         code, j = post(dict(base, base=2, nums=[pick[0]], done=True))
         case("carousel save refuses: the final button with one photo (400)", code == 400 and now()["rev"] == 2, (code, j))
         older_before = sorted(os.listdir(hid / "slides-older"))        # the first build's own record of placing its slides
-        case("a save without the final button starts no job and moves no slide", not job_file.exists() and folder_print(car) == car_before and len(older_before) == 1 and tree_print(kit).keys() == before.keys())
+        prev_rec = {".kit/arrange.prev.json"}       # N29, v26 drive safety: every save of the order keeps the version before beside it
+        case("a save without the final button starts no job and moves no slide", not job_file.exists() and folder_print(car) == car_before and len(older_before) == 1 and tree_print(kit).keys() - prev_rec == before.keys() - prev_rec)   # N29, v26 drive safety
         code, out = run(env, "home.py", "pending")
         case("and nothing is waiting for Claude", "ARRANGED" not in out, out[-120:])
 
@@ -2115,11 +2116,12 @@ def check_carousel(work, port):
         mj = json.loads((od / "moved.json").read_text()) if (od / "moved.json").is_file() else {}
         case("with a record of what moved, written down and marked done", mj.get("state") == "done" and sorted(mj.get("aside", [])) == aside and mj.get("place") == made_new and mj.get("wanted") == wanted and mj.get("picks") == new_order and mj.get("sums") == {n: car_before[n] for n in aside}, {k: v for k, v in mj.items() if k != "sums"})
         new_paths = sorted(set(after) - set(before))
+        kept_prev = sorted(prev_rec - set(before))  # N29, v26 drive safety: the saved order's version before, when this is its first save since `before`
         expect_new = sorted(["Carousel/" + n for n in made_new] + [f".kit/slides-older/{od.name}/{n}" for n in aside]
-                            + [f".kit/slides-older/{od.name}/moved.json", ".kit/arrange-job.json", ".kit/arrange-job.lock"])
+                            + [f".kit/slides-older/{od.name}/moved.json", ".kit/arrange-job.json", ".kit/arrange-job.lock"] + kept_prev)   # N29, v26 drive safety
         case("the files that are new: the new slides, the earlier ones at their new address, and three small records", new_paths == expect_new, [x for x in new_paths if x not in expect_new] + [x for x in expect_new if x not in new_paths])
         case("the files no longer where they were: only the earlier slides (moved, not deleted)", sorted(set(before) - set(after)) == sorted("Carousel/" + n for n in aside), sorted(set(before) - set(after)))
-        case("the count of files in the kit went up by exactly the new slides and those three records", len(after) == len(before) + len(made_new) + 3, (len(before), len(after), len(made_new)))
+        case("the count of files in the kit went up by exactly the new slides and those three records", len(after) == len(before) + len(made_new) + 3 + len(kept_prev), (len(before), len(after), len(made_new)))   # N29, v26 drive safety
         pics_before = Counter(v for k, v in before.items() if k.lower().endswith((".jpg", ".heic", ".png", ".tif")))
         pics_after = Counter(v for k, v in after.items() if k.lower().endswith((".jpg", ".heic", ".png", ".tif")))
         case("every picture that was in the kit is still in it, the same bytes, as many copies", not (pics_before - pics_after), len(pics_before - pics_after))

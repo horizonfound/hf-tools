@@ -105,6 +105,7 @@ sys.path.insert(0, str(HERE))
 import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import fresh  # noqa: E402  (read at startup: which code this process loaded; see fresh.py)
+import record_file  # noqa: E402  (a record saved whole with its version before kept; "can't read it" is never "nothing there")
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 this_computer.utf8_output()
 REEL_SCRIPTS = HERE.parent.parent / "assistant-make-a-reel" / "scripts"   # capcut.py, for "Open in CapCut"
@@ -164,21 +165,78 @@ def say(msg):
 
 # ---------- the file ----------
 
-def load():
-    if PFILE.exists():
-        try:
-            p = json.loads(PFILE.read_text(encoding="utf-8"))
-            p.setdefault("pieces", [])
-            p.setdefault("interval", None)
-            p.setdefault("reminded", {})
-            return p
-        except ValueError:
-            sys.exit(f"STOP: {PFILE} could not be read. Nothing changed.")
-    return {"pieces": [], "interval": None, "reminded": {}}
-
-
 class QueueBusy(OSError):
-    """(v38 fix) another program of the Assistant's kept posting.json for longer than QUEUE_LOCK_WAIT."""
+    """(v38 fix) another program of the Assistant's kept posting.json for longer than QUEUE_LOCK_WAIT, or the file
+    would not open just now."""
+
+
+# Ours, drafts (the review of Dec 24): said only when posting.json can't be read. Never a path in the first two.
+OUR_RECORD_WORDS = {
+    "unread": "The posting queue can't be read right now, so nothing in it was changed. Everything else works as usual.",
+    "prev": ("The newest save of the posting queue couldn't be read, so the one just before it is being used. "
+             "Check the last thing you changed there."),
+    "way_on": ("  The file is damaged and there is no earlier save beside it. With their yes, `posting_queue.py set-aside` "
+               "keeps the damaged file aside and starts a new posting queue. Their post kits and everything they made stay as they are."),
+    "aside": "Kept the damaged posting queue aside as {name}. A new one starts with the next post that is added.",
+    "aside_not": "The posting queue isn't damaged, so nothing was set aside.",
+}
+_READ = {"bad": None}              # the version of posting.json (time, size) that already read as damaged: not waited for again
+
+
+def _read_queue():
+    """(the record or None, how): "ok", "none" (no queue yet), "prev" (damaged, or missing, beside a good version
+    before, which is handed back), "busy" (there, and it would not open), "damaged" (no version before to use).
+    A file caught half written by an older copy of the Assistant is looked at again for a moment, once."""
+    try:
+        st = PFILE.stat()
+        version = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        version = None
+    state_, p = record_file.look(PFILE, dict, 0.0 if version is not None and version == _READ["bad"] else 0.6)
+    _READ["bad"] = version if record_file.cant_read(state_) else None
+    if state_ in ("ok", "busy"):
+        return p, state_
+    before, was = record_file.look(record_file.prev_path(PFILE), dict, 0.0)
+    if before == "ok":
+        return was, "prev"
+    return None, "none" if state_ == "missing" else "damaged"
+
+
+def queue_trouble():
+    """The plain line when the posting queue can't be read (or its version before is standing in), else "". A look."""
+    how = _read_queue()[1]
+    return OUR_RECORD_WORDS["prev"] if how == "prev" else OUR_RECORD_WORDS["unread"] if how in ("busy", "damaged") else ""
+
+
+def load():
+    """The posting queue. Damaged with a good version before (posting.prev.json): that one; the next save puts it
+    right and keeps the damaged file's bytes beside it. Damaged with none: STOP, as ever. Would not open: QueueBusy."""
+    p, how = _read_queue()
+    if how == "busy":
+        raise QueueBusy("posting.json would not open")
+    if how == "damaged":
+        sys.exit(f"STOP: {PFILE} could not be read. Nothing changed.")
+    if p is None:
+        return {"pieces": [], "interval": None, "reminded": {}}
+    p.setdefault("pieces", [])
+    p.setdefault("interval", None)
+    p.setdefault("reminded", {})
+    return p
+
+
+def set_aside():
+    """`posting_queue.py set-aside`, on their yes only: a damaged posting.json with no version before is given a
+    ".damaged-" name beside itself (never deleted), so a new queue can start."""
+    with queue_lock():
+        if _read_queue()[1] != "damaged":
+            say(OUR_RECORD_WORDS["aside_not"])
+            return 0
+        got = record_file.set_aside(PFILE)
+    if got is None:
+        say("STOP: " + OUR_RECORD_WORDS["unread"])
+        return 1
+    say(OUR_RECORD_WORDS["aside"].format(name=got.name))
+    return 0
 
 
 @contextlib.contextmanager
@@ -241,7 +299,8 @@ def write_whole(path, text):
 
 
 def save(p):
-    write_whole(PFILE, json.dumps(p, indent=1, ensure_ascii=False))
+    HOME.mkdir(parents=True, exist_ok=True)
+    record_file.write_whole(PFILE, p, prev=True, indent=1, ensure_ascii=False)     # the same bytes as ever; the version before kept as posting.prev.json
     # In the page server, any saved change may have moved a post's day or taken it out of line, so the
     # posting-day reminders are brought into step afterwards, in the background (remind_soon: never inside
     # this save, never while the queue's lock is wanted for the calendar). A command does it its own way
@@ -424,6 +483,16 @@ def kit_reels(kit_dir, rec=None):
     except (Exception, SystemExit):  # noqa: BLE001
         return []
     return got if isinstance(got, list) and len(got) > 1 else []
+
+
+def _reels_readable(kit_dir):
+    """v26 drive safety (D14): False only when the shoot's reel record is there and can't be read (reel_page.readable).
+    Anything else, a reel page that can't be asked included, is True: as before."""
+    try:
+        import reel_page
+        return reel_page.readable(Path(kit_dir)) is not False
+    except (Exception, SystemExit):  # noqa: BLE001
+        return True
 
 
 def kit_sid(p, kit_dir):
@@ -735,7 +804,12 @@ def add_for_kit(p, kit_dir, reel=None):
 
     out = []
     several = kit_reels(kit_dir, rec)
-    if several:
+    if not _reels_readable(kit_dir):
+        # v26 drive safety (D14): this shoot's reel record is there and can't be read right now. That is "can't
+        # tell", never "no reels": its reel pieces stay exactly as they are (before: a shoot with several reels was
+        # read as a one-reel shoot, and a reel that was made could be put back to "not started").
+        out.extend(y for y in p["pieces"] if y.get("kind") == "reel" and same_kit(y, kit_dir))
+    elif several:
         have = kit_reel_pieces(p, kit_dir)
         first = next((r for r in several if r["id"] == REEL_FIRST_ID), several[0])
         base_id = have[REEL_FIRST_ID]["id"] if REEL_FIRST_ID in have else f"{sid}-reel"
@@ -2887,8 +2961,12 @@ class Handler(SimpleHTTPRequestHandler):
         """The home page's "Open my Studio folder": The Studio folder itself (Drop a shoot here and Content),
         or, with drop, the Drop a shoot here folder inside it (the button in the Make posts steps)."""
         import finder
+        import home_base
         import posts
         h = posts.home()
+        cant = None if h else home_base.settings_unreadable()        # (never "no folder yet" when that isn't known: T16)
+        if cant:
+            return self.answer({"ok": False, "words": cant})
         if not h or not h.is_dir():
             return self.answer({"ok": False, "words": f"There's no {posts.HOME_NAME} folder yet. Ask the Assistant to set one up, or plug in the drive it lives on."})
         if drop:
@@ -2931,7 +3009,7 @@ class Handler(SimpleHTTPRequestHandler):
             # the backup's records wherever they are now (before or after it settled), as the queue's own
             # Open photo folder finds a shoot's folder; a shoot on more than one card opens the shoot's one page
             import home_base
-            studio = home_base.records_of(s["studio"])
+            studio = home_base.records_of_row(s)
             if studio is None or not studio.is_dir():
                 drive = this_computer.drive_words(s["studio"]) or "the drive"   # "Big Kahuna"; on a PC "the drive that was E:"
                 return self.answer({"ok": False, "words": f"Plug in {drive} to see this report."})
@@ -2950,8 +3028,12 @@ class Handler(SimpleHTTPRequestHandler):
         (this_computer.pick_folder: the Mac's choose folder, as before; on a PC Windows' own folder window), then
         posts.py bring copies only the finished photos into the drop box. The originals are never moved.
         A PC is never told to drag the folder in: there, as on a Mac, a folder dragged within one drive is moved."""
+        import home_base
         import posts
         h = posts.home()
+        cant = None if h else home_base.settings_unreadable()        # (never "no folder yet" when that isn't known: T16)
+        if cant:
+            return self.answer({"ok": False, "words": cant})
         if not h or not h.is_dir():
             return self.answer({"ok": False, "words": f"There's no {posts.HOME_NAME} folder yet. Ask the Assistant to set one up."})
         if not (this_computer.MAC or this_computer.WINDOWS):
@@ -2966,7 +3048,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.answer({"ok": False, "words": "No folder chosen." if why == "cancelled" else no_window})
         got = posts.bring(h, folder)
         if not got:
-            return self.answer({"ok": False, "words": "Something stopped the copy. Tell the Assistant and it'll sort it out."})
+            import studio_file          # (the computer's own disk full is said as that: drive safety, T22)
+            return self.answer({"ok": False, "words": studio_file.own_disk_full() or "Something stopped the copy. Tell the Assistant and it'll sort it out."})
         copied, skipped, dest = got
         left = ", ".join(posts.plural(n, k) for k, n in sorted(skipped.items()))
         label = Path(folder).name
@@ -3178,7 +3261,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if body is None or kit_mod.PAGE_MARK not in body:
                     # no saved copy, or one from before her three cards: an old page would look current and isn't
                     say(f"kit page: couldn't build {name!r} ({e.__class__.__name__}: {str(e)[:160]}); no saved copy of today's page, so saying so")
-                    body, code = kit_mod.unreachable_html(kit_mod.OUR_KIT_WORDS["cant_build"]), HTTPStatus.INTERNAL_SERVER_ERROR
+                    body, code = kit_mod.unreachable_html(arrange.trouble_words(e, kit_mod.OUR_KIT_WORDS["cant_build"])), HTTPStatus.INTERNAL_SERVER_ERROR
                 else:
                     say(f"kit page: couldn't build {name!r} ({e.__class__.__name__}: {str(e)[:160]}); sending the saved copy")
         data = body.encode("utf-8")
@@ -3427,7 +3510,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (StopIteration, ValueError, TypeError) as e:
             self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
             return
-        except (OSError, arrange.Busy) as e:       # ours (v39 fix): Busy, the calendar's lock was held too long
+        except (OSError, arrange.Busy, SystemExit) as e:       # ours (v39 fix): Busy, the calendar's lock was held too long; SystemExit: a damaged queue (load)
             # the queue couldn't be saved (on a PC, another program held it longer than a few seconds; a full disk):
             # an answer all the same, never a dropped connection. The page says to tell your assistant.
             say(f"posting: couldn't save the posting queue ({e.__class__.__name__}: {str(e)[:160]})")
@@ -3566,6 +3649,7 @@ def main():
     sub.add_parser("list"); sub.add_parser("tank"); sub.add_parser("page")
     r = sub.add_parser("reminders"); r.add_argument("--mark", action="store_true")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8790)
+    sub.add_parser("set-aside", help="on their yes only: keep a damaged posting queue aside and start a new one")
     sub.add_parser("remind-sync")      # the helper calendar_in_step starts: one reminders round, to its end
     fd = sub.add_parser("feed"); fd.add_argument("--handle"); fd.add_argument("--import", dest="import_file"); fd.add_argument("--clear", action="store_true")
     gs = sub.add_parser("grab-script"); gs.add_argument("--port", type=int)
@@ -3578,14 +3662,24 @@ def main():
             say(res["note"])
         return 1 if res.get("problem") else 0
     if a.cmd == "serve":
-        load()                                 # as before: a queue that can't be read stops the server before it starts
+        # A queue that can't be read never stops the server: every page of the Assistant's is on it, and the pages
+        # that show the queue say so themselves. (Before Dec 24 it did, and no page would open again.)
         serve(a.port); return 0
+    if a.cmd == "set-aside":
+        return set_aside()
     if a.cmd not in ("feed", "grab-script"):
         # ours (v38 fix): one writer of posting.json at a time, across programs too (queue_lock). The reminders and the
         # calendar's posts are brought into step once the lock is let go (calendar_in_step takes it again itself).
         after = []
         try:
             with queue_lock():
+                p, how = _read_queue()
+                if how == "damaged":
+                    say(f"STOP: {PFILE} could not be read. Nothing changed.")
+                    say(OUR_RECORD_WORDS["way_on"])
+                    return 1
+                if how == "prev":
+                    say(f"({OUR_RECORD_WORDS['prev']})")
                 rc = _command(a, load(), after)
         except QueueBusy:
             say("STOP: the posting queue is busy with something else right now. Nothing changed. Try again in a moment.")  # ours (v38 fix)
@@ -3593,7 +3687,11 @@ def main():
         for fn in after:
             fn()
         return rc
-    p = load()
+    try:
+        p = load()
+    except QueueBusy:
+        say("STOP: the posting queue is busy with something else right now. Nothing changed. Try again in a moment.")
+        return 1
 
     if a.cmd == "feed":
         f = load_feed()

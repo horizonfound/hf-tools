@@ -1901,6 +1901,12 @@ def calendar_state(first=None, weeks=None, month=None):
     fd = _feed_full()
     loose = [x for x in loose_pieces() if x["id"] not in linked_any and x["id"] not in linked]
     away = away_words(out_of_reach) if out_of_reach and shoots_away() else None     # ours (v39 fix): said, never "nothing on your calendar yet"
+    try:                          # a posting queue that can't be read is said in the same place, never "nothing yet" (Dec 24)
+        trouble = _pq.queue_trouble() if _pq is not None else __import__("posting_queue").queue_trouble()
+    except (Exception, SystemExit):  # noqa: BLE001
+        trouble = ""
+    if trouble:
+        away = f"{away} {trouble}" if away else trouble
     return {"today": iso, "away": away, "first": first.isoformat(), "days": weeks * 7, "month": view_month,
             "holidays": holiday_map(first, last), "posts": posts, "nudge": nudge, "colors": COLORS,
             "waiting": waiting, "handle": handle, "feed": feed, "making": making_lines,
@@ -4253,7 +4259,7 @@ def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None):
         return
     try:
         with arrange.locked(reel_page.lock_path(kit)):
-            rec = reel_page.load(kit)
+            rec = reel_page.load_strict(kit)      # v26 drive safety (D14): never an empty record saved over the reels
             # round 29: the draft's reel is set even when another reel is the one open on the page (this used to stop
             # there, leaving the draft on "I'll drag them in myself" and hiding "Do you like the photos I picked?").
             # The record is changed with that reel turned to the top, and saved after it is turned back.
@@ -4295,7 +4301,7 @@ def fill_notes(kit, vid, idea):
     keys = ["photo_ask"] + (["ask"] if idea.get("kind") in ("bts", "broll") or needs_video(idea) else [])
     try:
         with arrange.locked(reel_page.lock_path(kit)):
-            rec = reel_page.load(kit)
+            rec = reel_page.load_strict(kit)      # v26 drive safety (D14): never an empty record saved over the reels
             if reels.current(rec, reel_page.REEL_FIRST) != vid:
                 return False
             saved = rec.setdefault("saved", {})
@@ -5125,7 +5131,7 @@ def cmd_look(kit, notes=False):
         say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
         import kit_points
         if clips and kit_points.is_pointing(kit):
-            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False)
+            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False, strict=False)      # only a look (N23)
             if not g["ok"]:
                 say(f"  RIGHT NOW: {g['words']} (The clips are still this shoot's, and everything else here works without them; only a"
                     " new look at the videos themselves, steady.py, waits. Say that line to them if an idea needs one.)")

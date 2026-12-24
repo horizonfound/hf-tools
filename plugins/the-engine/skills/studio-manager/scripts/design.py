@@ -3222,9 +3222,9 @@ def handle_get(handler, path, query):
                 handler.send_error(404)
             elif path.endswith(".html"):
                 import design_page
-                _send_page(handler, design_page.plain_page(CANT_FIND))
+                _send_page(handler, design_page.plain_page(arrange.trouble_words(e, CANT_FIND)))
             else:
-                arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else CANT_REACH}, 500)
+                arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else arrange.trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -3696,7 +3696,7 @@ def handle_post(handler, path, query):
             return
         arrange.log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
-            arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else CANT_REACH}, 500)
+            arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else arrange.trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -3799,7 +3799,8 @@ def cmd_note(kit, did=None, kind=STORIES):
     set; a shoot with no carousel design yet gets its first, one photo a slide)."""
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: " + _cant_number(kit))
+            if not kit_mod.list_unread(kit):        # (T46: a list that can't be read: kit.sheet has just said so, and the way on)
+                say("STOP: " + _cant_number(kit))
             return 1
     deep = too_deep(kit, kind)
     if deep:
@@ -4106,7 +4107,8 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: " + _cant_number(kit))
+            if not kit_mod.list_unread(kit):        # (T46: a list that can't be read: kit.sheet has just said so, and the way on)
+                say("STOP: " + _cant_number(kit))
             return 1
     got = arrange.make_previews(kit)
     # The four below are arrange.cmd_open's own, word for word, and only ever come from a PC (no Pillow yet, a kit
@@ -4331,6 +4333,8 @@ def main():
     except arrange.Busy:
         say("STOP: this shoot's designs are being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
+    except kit_mod.RecordUnread:
+        raise                                   # its own plain line and the way on (kit._plain_stop)
     except OSError as e:
         say(f"STOP: {kit_mod._plain_os(e)}. Nothing was lost. Run this again once that is put right.")
         return 1

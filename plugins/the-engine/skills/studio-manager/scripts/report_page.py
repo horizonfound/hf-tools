@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 MEDIA = {".cr2", ".cr3", ".arw", ".nef", ".dng", ".raf", ".orf", ".rw2", ".jpg", ".jpeg", ".heic", ".png", ".tif", ".tiff",
-         ".mov", ".mp4", ".mxf", ".avi"}
+         ".mov", ".mp4", ".mxf", ".avi"}      # (and this_computer.MORE_RAW, added below once that is imported: T3)
 
 CSS = """
 :root{color-scheme:light}
@@ -124,7 +124,9 @@ import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import clips  # noqa: E402  (which files are video, and how to say a count)
+import record_file  # noqa: E402  (a record read whole, or its version before; never a Python error over a damaged one)
 this_computer.utf8_output()
+MEDIA |= set(getattr(this_computer, "MORE_RAW", ()))      # T3 (v26 drive safety): the one list of raw kinds every part reads
 
 PALETTE = ["#F07F5A", "#5EB5A9", "#F2CF72", "#9C8BD6", "#2F6F6B", "#CDE9D6"]
 ROTS = [-3, 2, -1.5, 2.5, -2, 1.5]
@@ -255,11 +257,13 @@ def fall_pictures(studio, most=FALL_MOST):
 
     def take(folder, name):
         name = str(name)
+        if name.count("/") == 1 and folder == "sneak-peeks":        # (N8: one kept in its shoot's own folder)
+            folder, name = folder + "/" + name.split("/")[0], name.split("/")[1]
         if "/" in name or "\\" in name or not name.lower().endswith((".jpg", ".jpeg")) or (folder, name) in seen:
             return
         if (studio / folder / name).is_file():
             seen.add((folder, name))
-            out.append(folder + "/" + up.quote(name))
+            out.append(up.quote(folder) + "/" + up.quote(name))
 
     try:
         groups = json.loads((studio / "groups.json").read_text(encoding="utf-8")).get("groups", [])
@@ -274,7 +278,7 @@ def fall_pictures(studio, most=FALL_MOST):
             take("groups", f.name)
     try:
         for pv, _ in sneak_peeks(studio)[0]:
-            take("sneak-peeks", pv.name)
+            take("sneak-peeks", pv.relative_to(studio / "sneak-peeks").as_posix())
     except (KeyError, TypeError, AttributeError):
         pass
     if not out and (studio / "previews").is_dir():
@@ -371,6 +375,44 @@ NEXT_CARD_BOX = True    # the "Got another card from this shoot?" box under the 
 NEXT_CARD_AT = "/backups#backup"   # where Back up the next card / Back up a new shoot go: Your backups, with the Back
                                    # up a card box already open (backup_popup.py opens it on that hash, on either page);
                                    # when the backup is done that page's Done bar leads back to the report
+# D6, D13, N1, T2, T29, D16, T30 (v26 drive safety): what a backup could not read, left out or set aside, said on the
+# report, each line only when the backup's own list has something to say. Ours, drafts; the same words as the
+# backup's own text report (backup.OUR_WORDS), which says these too.
+OUR_V35.update({
+    "short_card_h": "Keep the card: not everything on it could be read",
+    "short_folder_h": "Not everything in the folder could be read",
+    "short_away_h": "Not everything in the folder is on this computer",
+    "short_p": "{ok} file{s} that could be read {is_} copied, and every one was {checked}.",
+    "short_checked_card": "checked against the card, byte for byte",
+    "short_pill_card": "Keep the card for now",
+    "short_pill_folder": "Not everything was copied",
+    "unlisted_card": "I couldn't read the folder {folder} on the card, so nothing in it was copied.",
+    "unlisted_folder": "I couldn't read the folder {folder} inside it, so nothing in it was copied.",
+    "unlisted_top": "the top folder",
+    "not_here": ("{n} photo{s} in this folder {is_} only in iCloud, not on this computer, so {they} could not be copied: "
+                 "{names}. Let {them} download first (open the folder in iCloud Drive and wait until the cloud mark is "
+                 "gone), then back the folder up again."),
+    "gone_card": "{n} file{s} that would not copy {is_} no longer on the card: {names}.",
+    "gone_folder": "{n} file{s} that would not copy {is_} no longer in the folder you backed up: {names}.",
+    "left_out_h": "Everything else in the folder, {n} file{s}, safely backed up and ",
+    "left_out_v": "verified.",
+    "left_out": ("{n} folder{s} inside it {was} left out: {names}. Hidden folders, and links to folders kept somewhere "
+                 "else, are not followed. If there are photos in {them} you want backed up, back {them} up on {own} own."),
+    "locked": ("{n} file{s} {was} protected in your camera. The mark stays on the card; the cop{ies} on your drive {is_} not "
+               "locked, so you can rename and edit {them}."),
+    "aside": "{n} earlier cop{ies} that did not match {was} kept aside with the backup's records. Nothing was deleted.",
+    "moved_aside": ("{n} file{s} already on your drive {was} different from the card's, so {it} {was} moved out of the way, as "
+                    "you asked, and the card's own used: {names}. Nothing was deleted: what was there is kept with the backup's records."),
+})
+OUR_V35.update({        # T24 (v26 drive safety): copies found changed when the shoots were put away
+    "hurt_h": "Something needs you before this is ",
+    "hurt_v": "safe.",
+    "hurt_p": "Nothing on the memory card has been changed. Keep it until this is sorted out.",
+    "hurt_p_folder": "Nothing in the folder you backed up has been changed. Keep it until this is sorted out.",
+    "hurt_box": "What needs a look",
+    "unshown": ("{n} file{s} of a kind the Assistant can't show ({kinds}) {was} copied and checked, and kept with the "
+                "backup's records instead of in your shoot's folder. Nothing was deleted."),     # T3
+})
 OLD_OPTIONS = False     # True puts "Anything you'd like to change?" back on the report, with all its panels (taken off
                         # in v35: one line and Make a second copy are what is left; the routes behind the others still answer)
 
@@ -389,6 +431,8 @@ OUR_WORDS = {
     "sc_cant": "I couldn't start the copy just now. Tell the Assistant and it'll sort it out.",
     "sc_not_live": "Ask the Assistant to show the report, and this button will work.",
     "sc_looking": "Looking for your drives...",
+    # D5 (v26 drive safety), a draft: a drive the computer itself says is in a card reader
+    "sc_reader": "{drive} is in a card reader. Use it for your second copy only if it is a drive you never format.",
     # the other options (stage "backup-options", Nov 19). Button labels echo their question.
     "opt_cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
     "opt_looking": "One moment...",
@@ -505,7 +549,7 @@ V35_CSS = """
 .two-drv{display:flex;gap:12px;align-items:center;background:#fff;border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;cursor:pointer;text-align:left;font:inherit;color:var(--ink);width:100%}
 .two-drv[aria-pressed=true]{border-color:var(--ink)}
 .two-drv i{width:46px;height:32px;background:#222;border-radius:6px;flex:none}
-.two-drv b{display:block;font:600 16px/1.25 var(--sans)}.two-drv small{color:var(--ink-2);font-size:13.5px}
+.two-drv b{display:block;font:600 16px/1.25 var(--sans)}.two-drv small{color:var(--ink-2);font-size:13.5px}.two-drv small.two-ask{display:block;margin-top:4px;color:var(--ink)}
 .two-go{display:flex;gap:10px;margin-top:16px;align-items:center;flex-wrap:wrap}
 .two-bar{height:6px;background:var(--line);border-radius:6px;margin-top:16px;overflow:hidden}.two-bar i{display:block;height:100%;width:0;background:var(--coral);transition:width .25s}
 .where-card .path{word-break:normal;overflow-wrap:anywhere}
@@ -593,7 +637,8 @@ TWO_SCRIPT = r"""<script>
       b.type='button'; b.className='two-drv'; b.dataset.i=String(d.i); i.setAttribute('aria-hidden','true');
       n.textContent=d.name; f.textContent=W.free.replace('{free}',String(d.free||'').replace(/ free$/,'')); t.appendChild(n); t.appendChild(f); b.appendChild(i); b.appendChild(t);
       var on=!!pick&&pick.i===d.i&&pick.name===d.name; b.setAttribute('aria-pressed',on?'true':'false');
-      b.addEventListener('click',function(){ if(!(pick&&pick.i===d.i&&pick.name===d.name)){ pick={i:d.i,name:d.name}; fpath=[]; flist=null; loadF(); } draw(); });
+      if(d.confirm){ var w=document.createElement('small'); w.className='two-ask'; w.textContent=String(d.line||''); t.appendChild(w); }   // a drive in a card reader: the press on it is their yes
+      b.addEventListener('click',function(){ if(!(pick&&pick.i===d.i&&pick.name===d.name)){ pick={i:d.i,name:d.name,asked:!!d.confirm}; fpath=[]; flist=null; loadF(); } draw(); });
       list.appendChild(b);
     });
     go.disabled=!pick||copying;
@@ -634,7 +679,7 @@ TWO_SCRIPT = r"""<script>
       var now=j.drives||[], key=JSON.stringify(now); if(key===last&&list.childNodes.length===now.length) return;
       last=key; drives=now;
       if(pick&&!drives.some(function(d){ return d.i===pick.i&&d.name===pick.name; })) pick=null;
-      if(!pick&&drives.length===1){ pick={i:drives[0].i,name:drives[0].name}; fpath=[]; flist=null; loadF(); }
+      if(!pick&&drives.length===1&&!drives[0].confirm){ pick={i:drives[0].i,name:drives[0].name}; fpath=[]; flist=null; loadF(); }
       draw();
     }).catch(function(){});
   }
@@ -653,6 +698,7 @@ TWO_SCRIPT = r"""<script>
       bar.hidden=true; row.hidden=true; msg.textContent='';
       if(!pop.hidden){ done.hidden=false; done.textContent=st.made||st.line||''; setTimeout(close,1400); }
     } else if(st.state==='stopped'){
+      if(st.lost){ made.hidden=true; open.hidden=false; if(q) q.hidden=false; }      // a copy that was made and is not whole any more (D2, D22)
       keep.hidden=true; open.disabled=false; tell(st.line); bar.hidden=true; row.hidden=false; msg.textContent=st.line||''; go.disabled=!pick;
     } else { keep.hidden=true; }
     // a copy waiting for its drive to take the new names: looked at again, so the line goes once it has caught up
@@ -674,7 +720,7 @@ TWO_SCRIPT = r"""<script>
   go.addEventListener('click',function(){
     if(!pick) return; var d=pick;
     go.disabled=true; msg.textContent='';
-    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({drive:d.i,name:d.name,path:fpath,always:false})})
+    fetch('second-copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d.asked?{drive:d.i,name:d.name,path:fpath,always:false,asked:true}:{drive:d.i,name:d.name,path:fpath,always:false})})
       .then(function(r){ return r.json(); }).then(function(j){
         if(j.ok){ copying=true; row.hidden=true; bar.hidden=false; msg.textContent=j.words||''; open.disabled=true; tell(j.words); timer=setTimeout(ask,800); }
         else { msg.textContent=j.words||W.sc_cant; go.disabled=false; last=''; look(); }
@@ -715,11 +761,11 @@ def next_card_box(manifest=None, studio=None):
     try:
         import second_copy
         if manifest is not None and not second_copy.whole(manifest):
-            had = second_copy.has_second(manifest)
+            had, st = second_now(manifest, studio)
             step2 = (f"<div class='nx2-step' id='opt-second'><span class='nx2-n'>2</span><div class='nx2-t'><b id='sc-q'>{e(V41['step2_q'])}</b>"
                      f"<span>{e(V41['step2_small'])}</span>"
                      f"<span class='ok' id='sc-made'{'' if had else ' hidden'}>{e(two_copies_words(manifest, had) if had else '')}</span>"
-                     "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>"
+                     f"<span class='opt-say' id='sc-say' role='status' aria-live='polite'>{e(second_trouble(st))}</span></div>"
                      f"<button type='button' class='rp-pill' id='sc-open'{' hidden' if had else ''}>{e(V41['step2_btn'])}</button></div>")
     except Exception:  # noqa: BLE001  (the steps never break the report)
         step2 = ""
@@ -740,6 +786,60 @@ def new_shoot_line():
             "<p class='nx-say' id='nx-say2' role='status' aria-live='polite'></p></section>")
 
 
+def reader_line(row):
+    """The one line beside a drive in a card reader (D5): second_copy's own when it gives one."""
+    return str(row.get("line") or OUR_WORDS["sc_reader"].format(drive=row.get("name") or ""))
+
+
+def second_now(manifest, studio):
+    """(the folder of a second copy that is made, or None; second_copy.status's answer) for the report. What is said
+    about the copy is what status says (D2, D22, v26 drive safety): a copy that was made and is not whole any more
+    is not "made" here either. The full look at this one backup's files; {} when it can't be asked."""
+    import second_copy
+    had = second_copy.has_second(manifest)
+    try:
+        st = second_copy.status(studio) or {}
+    except Exception:  # noqa: BLE001  (the report is still written)
+        st = {}
+    if had and (st.get("lost") or st.get("state") == "stopped"):
+        had = None
+    return had, st
+
+
+def settled_notes(studio):
+    """settle.settled_notes (T24), or nothing to say when it can't be asked."""
+    try:
+        import settle
+        return settle.settled_notes(studio)
+    except (Exception, SystemExit):  # noqa: BLE001  (never let this break the report)
+        return {}
+
+
+def damage_line(studio):
+    """The line about copies on the drive that no longer match what came off the card, or are not there any more, found by one
+    of the Assistant's own steps (settle.keep_card, the one place that answers it); "" on an ordinary backup. While it
+    stands nothing is called verified or safe to format."""
+    return str(settled_notes(studio).get("keep") or "")
+
+
+def changed_notes(studio):
+    """The quiet lines of a settle that was cut off and finished later: files deleted, moved or edited since (T24)."""
+    notes = settled_notes(studio)
+    words = [str(w).strip() for w in notes.get("words") or []]
+    if notes.get("keep"):
+        words = words[:-1]
+    out = []
+    for w in words:
+        w = w[1:-1] if w.startswith("(") and w.endswith(")") else w
+        out.append(w[:1].upper() + w[1:])
+    return out
+
+
+def second_trouble(st):
+    """The line about a copy that was made and is not whole any more, or ""."""
+    return str(st.get("line") or "") if st.get("lost") else ""
+
+
 def two_copies_words(manifest, second):
     """ "\u2713 Two copies: G PAPA and Big Kahuna": the photo drive and the second drive, each by its name."""
     import second_copy
@@ -756,11 +856,8 @@ def second_line(manifest, studio, in_steps=False):
         return "", ""
     e = html.escape
     W = OUR_WORDS
-    had = second_copy.has_second(manifest)
-    try:    # a copy that still has the folders and names from before a rename (its drive was out), said under the line
-        st = second_copy.status(studio)
-    except Exception:  # noqa: BLE001  (the report is still written)
-        st = {}
+    # (st: also a copy that still has the folders and names from before a rename, its drive was out: said under the line)
+    had, st = second_now(manifest, studio)
     behind = str(st.get("behind") or "")
     # a second copy made before Nov 23 is laid out as the card was, not as their shoots: said plainly, once, here
     old = second_copy.OUR_WORDS["card_layout"] if had and manifest.get("second_layout") != second_copy.LAYOUT_MAIN else ""
@@ -774,7 +871,7 @@ def second_line(manifest, studio, in_steps=False):
            f"<span id='sc-q'{' hidden' if had else ''}>{e(V35['two_q'])}</span>",
            f"<button type='button' class='rp-pill' id='sc-open'{' hidden' if had else ''}>{e(V35['two_btn'])}</button>",
            f"<span class='ok' id='sc-made'{'' if had else ' hidden'}>{e(two_copies_words(manifest, had) if had else '')}</span>",
-           "<span class='opt-say' id='sc-say' role='status' aria-live='polite'></span></div>"]
+           f"<span class='opt-say' id='sc-say' role='status' aria-live='polite'>{e(second_trouble(st))}</span></div>"]
     out = ["<section class='wrap' id='opts'>", *line,
            "<div class='two-notes'>",
            f"<p id='sc-keep' hidden>{e(second_copy.OUR_WORDS['keep_card'])}</p>",
@@ -997,12 +1094,8 @@ def options_section(manifest, studio):
         return "", ""
     e = html.escape
     W = OUR_WORDS
-    had = second_copy.has_second(manifest)
+    had, st = second_now(manifest, studio)
     made = W["sc_made"].format(drive=second_copy.drive_name(had)) if had else ""
-    try:    # a copy that still has the folders and names from before a rename (its drive was out), said under the line
-        st = second_copy.status(studio)
-    except Exception:  # noqa: BLE001  (the report is still written)
-        st = {}
     behind = str(st.get("behind") or "")
     # a second copy made before Nov 23 is laid out as the card was, not as their shoots: said plainly, once, here
     old = second_copy.OUR_WORDS["card_layout"] if had and manifest.get("second_layout") != second_copy.LAYOUT_MAIN else ""
@@ -1167,7 +1260,7 @@ def sneak_peeks(studio):
         pass
     out = []
     for pk in d.get("picks", []):
-        pv = folder / (Path(pk["file"]).stem + ".jpg")
+        pv = first_look.peek_picture(studio, pk.get("shoot"), pk["file"])       # N8 (v26 drive safety)
         if pv.exists():
             out.append((pv, names.get(pk.get("shoot", ""), "")))
     return out, d.get("picked_by", "")
@@ -1318,7 +1411,17 @@ def build(manifest, studio, card=None):
     finished = manifest.get("finished")
     work = manifest.get("work_seconds")
     took = seconds_text(work) if work else duration(manifest.get("started"), finished)
-    all_good = not problems and ok_dest == total and (ok_second == total if second else True)
+    # D10 (v26 drive safety): only a backup that says it FINISHED, with files in its list. A copy that was cut off lists
+    # just what it had reached, every one of them checked, so "all of them are checked" was true of a card with
+    # most of its photos never copied, and this page called that card safe to format.
+    all_good = bool(finished) and total > 0 and not problems and ok_dest == total and (ok_second == total if second else True)
+    # D6, D13 (v26 drive safety): part of the card (or the folder) could not be read at all. What was read is checked,
+    # but nothing here says "All N files" or "safe to format"
+    unlisted, not_here = as_list(manifest.get("unlisted")), as_list(manifest.get("not_here"))
+    short = bool(unlisted or not_here)
+    hurt = damage_line(studio)
+    safe = all_good and not short and not hurt
+    left_out = as_list(manifest.get("left_out"))       # N1
     a_folder = manifest.get("source_kind") == "folder"   # Back up a folder instead: no memory card in any line
     pics, pick_note = teasers(studio)
     peeks, _ = sneak_peeks(studio)
@@ -1346,6 +1449,12 @@ def build(manifest, studio, card=None):
         out.append("<span class='pill bad'><span class='dot'>!</span>Not finished</span>")
         out.append("<div class='problems'><span class='eyebrow'>Needs you first</span><h2>What stopped it</h2><ul>"
                    + "".join(f"<li>{e(p)}</li>" for p in problems) + "</ul></div>")
+    elif hurt:
+        O = OUR_V35
+        out.append(f"<h1 class='h1 bad'>{e(O['hurt_h'])}<span class='swap'>{e(O['hurt_v'])}</span></h1>")
+        out.append(f"<p class='lede'>{e(O['hurt_p_folder'] if a_folder else O['hurt_p'])}</p>")
+        out.append(f"<span class='pill bad'><span class='dot'>!</span>{e(OUR_WORDS['f_pill_wait']) if a_folder else 'Keep the card for now'}</span>")
+        out.append(f"<div class='problems'><span class='eyebrow'>Needs you first</span><h2>{e(O['hurt_box'])}</h2><ul><li>{e(hurt)}</li></ul></div>")
     elif all_good and manifest.get("sample"):
         # a sample for a test (Dustin, Nov 11): never a word that could be read as "the card is safe"
         smp = manifest["sample"]
@@ -1353,9 +1462,25 @@ def build(manifest, studio, card=None):
         out.append(f"<p class='lede'>This was a test run on part of the card. The other {max(0, smp.get('of', 0) - total):,} files were not copied, "
                    "so the card is not backed up and is not safe to format. Nothing on the memory card has been changed.</p>")
         out.append("<span class='pill wait'><span class='dot'>…</span>Keep the card: this was a sample</span>")
+    elif all_good and short:
+        O = OUR_V35
+        head = O["short_card_h"] if not a_folder else O["short_folder_h"] if unlisted else O["short_away_h"]
+        out.append(f"<h1 class='h1 bad'>{e(head)}</h1>")
+        out.append("<p class='lede'>" + e(O["short_p"].format(ok=f"{total:,}", s="" if total == 1 else "s", is_="is" if total == 1 else "are",
+                   checked=OUR_WORDS["f_checked"] if a_folder else O["short_checked_card"])) + "</p>")
+        out.append(f"<span class='pill wait'><span class='dot'>…</span>{e(O['short_pill_folder'] if a_folder else O['short_pill_card'])}</span>")
     elif all_good:
         where = "your drive and your second copy" if second else "your drive"
-        out.append(f"<h1 class='h1'>All {total:,} files, safely backed up and <span class='swap'>verified.</span></h1>")
+        try:        # D2: never "and your second copy" over a line that says it is gone
+            if second and second_trouble(second_now(manifest, studio)[1]):
+                where = "your drive"
+        except Exception:  # noqa: BLE001
+            pass
+        if left_out and a_folder:       # N1: "All N files" of a folder that had more in it is not true; what was copied is
+            h, v = OUR_V35["left_out_h"], OUR_V35["left_out_v"]
+            out.append(f"<h1 class='h1'>{e(h.format(n=f'{total:,}', s='' if total == 1 else 's'))}<span class='swap'>{e(v)}</span></h1>")
+        else:
+            out.append(f"<h1 class='h1'>All {total:,} files, safely backed up and <span class='swap'>verified.</span></h1>")
         out.append(f"<p class='lede'>Every {'video clip' if n_clips and media == n_clips else 'photo and video clip' if n_clips else 'photo'} was copied to {where} and {e(OUR_WORDS['f_checked']) if a_folder else 'checked against the card, byte for byte'}.<br>"   # the card sentence on its own line (v35, item 2)
                    + (e(OUR_WORDS["f_as_it_was"]) if a_folder else "Your memory card is exactly as it was: nothing on it was changed, renamed or deleted.") + "</p>")
         out.append("<span class='pill'><span class='dot'>&#10003;</span>"
@@ -1371,6 +1496,8 @@ def build(manifest, studio, card=None):
         out.append(f"<h1 class='h1'>Not finished <span class='swap'>yet.</span></h1>")
         out.append(f"<p class='lede'>{ok_dest:,} of {total:,} files are copied and checked so far. Run it again to continue.</p>")
         out.append(f"<span class='pill wait'><span class='dot'>…</span>{e(OUR_WORDS['f_pill_wait']) if a_folder else 'Keep the card for now'}</span>")
+    for line in untold(manifest):       # what was not copied, right at the top
+        out.append(f"<p class='lede untold'>{e(line)}</p>")
     out.append("</section>")
 
     # the numbers
@@ -1382,12 +1509,12 @@ def build(manifest, studio, card=None):
                "</div></div>")
     # the backup played back (Nicole, v28): only when everything is safe and there are pictures; the numbers above
     # are the real ones whether or not it plays
-    fall = fall_script(manifest, studio, all_good, card)
+    fall = fall_script(manifest, studio, safe, card)
     if fall:
         out.append(fall)
     # another card, right under the numbers (v35, item 4): a memory card's backup that finished clean, never a
     # sample, never one card inside a shoot's page
-    next_box = NEXT_CARD_BOX and all_good and not manifest.get("sample") and not card and not a_folder and bool(files)
+    next_box = NEXT_CARD_BOX and safe and not manifest.get("sample") and not card and not a_folder and bool(files)
     if next_box:
         out.append(next_card_box(manifest, studio))
 
@@ -1403,8 +1530,8 @@ def build(manifest, studio, card=None):
             out.append(f"<div class='ph' style='--rot:{ROTS[i % len(ROTS)]}deg'><img src='previews/{e(p.name)}' alt=''></div>")
         chips = [("f-sun", "-6deg", "top:1.2rem;left:-.4rem", media_words),
                  ("f-ocean", "5deg", "top:.6rem;right:-.2rem", "a few from the shoot"),
-                 ("f-lime", "-4deg", "bottom:.8rem;right:12%", (OUR_WORDS["f_chip"] if all_good else OUR_WORDS["f_chip_wait"]) if a_folder
-                  else "safe to format" if all_good and not manifest.get("sample") else "keep the card")]
+                 ("f-lime", "-4deg", "bottom:.8rem;right:12%", (OUR_WORDS["f_chip"] if safe else OUR_WORDS["f_chip_wait"]) if a_folder
+                  else "safe to format" if safe and not manifest.get("sample") else "keep the card")]
         for cls, rot, pos, text in chips:
             out.append(f"<span class='chip {cls}' style='--rot:{rot};{pos}'>{e(text)}</span>")
         out.append("</div>")
@@ -1456,7 +1583,15 @@ def build(manifest, studio, card=None):
         # are; anything else not a photo or a clip (a PDF, a Photoshop file in a folder) named plainly as before
         kinds = sorted({Path(a).suffix.lower().lstrip('.') for a in aside})
         cam = [a for a in aside if Path(a).suffix.lower().lstrip('.') in CAMERA_FILES] if manifest.get("source_kind") != "folder" else []
-        rest = [a for a in aside if a not in cam]
+        try:        # T3: a photo or a clip of a kind the Assistant can't show is not "not a photo"
+            import sort
+            unshown = [a for a in sort.unknown_kinds(aside) if a not in cam]
+        except (Exception, SystemExit):  # noqa: BLE001
+            unshown = []
+        rest = [a for a in aside if a not in cam and a not in unshown]
+        if unshown:
+            n, ks = len(unshown), sorted({Path(a).suffix.lower() for a in unshown})
+            out.append("<p>" + e(OUR_V35["unshown"].format(n=f"{n:,}", s="" if n == 1 else "s", kinds=", ".join(ks), was="was" if n == 1 else "were")) + "</p>")
         if cam:
             n, ks = len(cam), sorted({Path(a).suffix.lower().lstrip('.') for a in cam})
             out.append("<p class='ctg'>" + e(V41["ctg"].format(n="one" if n == 1 else f"{n:,}", s="" if n == 1 else "s",
@@ -1473,6 +1608,8 @@ def build(manifest, studio, card=None):
     turned = clips.turned_words(studio)   # sideways clips turned upright in the backup copy (Dustin, Nov 11)
     if turned:
         out.append(f"<p>{e(turned)}</p>")
+    for line in kept_notes(manifest) + changed_notes(studio):
+        out.append(f"<p class='kept'>{e(line)}</p>")
     out.append("</div>")
 
     def photos_folder(root):
@@ -1511,8 +1648,13 @@ def build(manifest, studio, card=None):
                    "<span class='arr'>&#8599;</span></a>")
     if second:
         tail = "" if ok_second == total else f" ({ok_second:,} of {total:,} checked)"
-        out.append(f"<p class='also'>Second copy{e(tail)}: {e(path_words(second))}</p>")
-    if not all_good:
+        try:
+            lost = second_trouble(second_now(manifest, studio)[1])
+        except Exception:  # noqa: BLE001  (never let this line break the report)
+            lost = ""
+        out.append(f"<p class='also'>{e(lost)}</p>" if lost else        # D2: never "Second copy: ..." of one known to be gone
+                   f"<p class='also'>Second copy{e(tail)}: {e(path_words(second))}</p>")
+    if not safe:
         out.append(f"<p class='also'>{e(OUR_WORDS['f_keep'])}</p>" if a_folder else
                    "<p class='also'>Nothing on the memory card was changed. Keep it until this report says every file is checked.</p>")
     # one quiet line, once, when this backup's photos are on the computer's own disk (the Oct 30 teachable moment,
@@ -1546,6 +1688,64 @@ def build(manifest, studio, card=None):
     return "\n".join(out)
 
 
+def as_list(x):
+    """A list in the manifest, by name, whatever shape it has: names, a dict of them, or rows with a "file"."""
+    if isinstance(x, dict):
+        return [str(k) for k in x]
+    if not isinstance(x, (list, tuple)):
+        return []
+    return [str((r.get("file") or r.get("name") or r.get("path") or "") if isinstance(r, dict) else r) for r in x]
+
+
+def few(names, most=5):
+    """The first few of them, said as a list that ends the sentence."""
+    return ", ".join(names[:most]) + (f" and {len(names) - most:,} more" if len(names) > most else "")
+
+
+def _n(names):
+    n = len(names)
+    one = n == 1
+    return {"n": f"{n:,}", "s": "" if one else "s", "is_": "is" if one else "are", "was": "was" if one else "were", "they": "it" if one else "they",
+            "it": "it" if one else "they", "them": "it" if one else "them", "own": "its" if one else "their", "ies": "y" if one else "ies",
+            "names": few(names)}
+
+
+def untold(manifest):
+    """The lines for the top of the report about what was not copied (D6, D13, T29, N1). [] on an ordinary backup."""
+    O, out = OUR_V35, []
+    folder = manifest.get("source_kind") == "folder"
+    for u in as_list(manifest.get("unlisted")):
+        out.append(O["unlisted_folder" if folder else "unlisted_card"].format(folder=O["unlisted_top"] if u in (".", "?", "") else u))
+    away = as_list(manifest.get("not_here"))
+    if away:
+        out.append(O["not_here"].format(**_n(away)))
+    gone = as_list(manifest.get("no_longer_on_card"))
+    if gone:
+        out.append(O["gone_folder" if folder else "gone_card"].format(**_n(gone)))
+    left = as_list(manifest.get("left_out"))
+    if left:
+        out.append(O["left_out"].format(**_n(left)))
+    return out
+
+
+def kept_notes(manifest):
+    """The quiet lines for "What's on it" (T2, D16, T30). [] on an ordinary backup."""
+    O, out = OUR_V35, []
+    files = manifest.get("files") or {}
+    locked = [k for k, v in files.items() if isinstance(v, dict) and v.get("locked") is True]
+    if locked:
+        out.append(O["locked"].format(**_n(locked)))
+    rows = [r for r in (manifest.get("recopied") or []) if isinstance(r, dict) and r.get("set_aside")]
+    aside = as_list(manifest.get("set_aside")) + [f"{r.get('file')} {r.get('copy')}" for r in rows]
+    aside += [k for k, v in (manifest.get("no_longer_on_card") or {}).items() if isinstance(v, dict) and v.get("set_aside")] if isinstance(manifest.get("no_longer_on_card"), dict) else []
+    if aside:
+        out.append(O["aside"].format(**_n(aside)))
+    moved = list(dict.fromkeys(as_list(manifest.get("moved_aside"))))
+    if moved:
+        out.append(O["moved_aside"].format(**_n(moved)))
+    return out
+
+
 def put_whole(page, text):
     """A report page put in place whole: written beside itself under a scratch name of our own, then given its
     name in one step. Written straight over itself (as it was until Nov 23) there was an instant in which the
@@ -1574,6 +1774,25 @@ def put_whole(page, text):
         page.write_text(text, encoding="utf-8")
 
 
+TEXT_CHANGED = "**This has changed since this report was written.** "      # ours, a draft
+
+
+def text_report_follows(studio):
+    """The backup's first report, in plain text (morning-report.md, written once, when the copy ended), may say the card is
+    safe to format. While something found since says to keep the card (damage_line), that line stands at its top; when it no
+    longer holds, the line goes again. Nothing is written on an ordinary day, and it never stops the page."""
+    path = Path(studio) / "morning-report.md"
+    try:
+        line = damage_line(studio)
+        text = path.read_text(encoding="utf-8")
+        rest = text.split("\n\n", 1)[-1] if text.startswith(TEXT_CHANGED) else text
+        now = f"{TEXT_CHANGED}{line}\n\n{rest}" if line else rest
+        if now != text:
+            record_file.write_text_whole(path, now)
+    except (OSError, ValueError):
+        pass
+
+
 def write_page(session_dir):
     """The report, report.html in the records. A backup that is one card of a shoot (shoot_report.py: shoot.json in
     the records) also gets report-card.html, the same report as a card, and the shoot's own page is rebuilt for
@@ -1581,9 +1800,14 @@ def write_page(session_dir):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from where import locate
     _, studio = locate(session_dir)
-    manifest = json.loads((studio / "manifest.json").read_text(encoding="utf-8"))
+    # T19 (v26 drive safety): damaged, the version saved just before it; neither can be read: Unreadable (an OSError with
+    # plain words), and the report that is there stays as it is
+    manifest = record_file.read(studio / "manifest.json")[0]
+    if manifest is None:
+        raise FileNotFoundError(str(studio / "manifest.json"))
     page = studio / "report.html"
     put_whole(page, build(manifest, studio))
+    text_report_follows(studio)
     import shoot_report
     card = shoot_report.card_of(studio)
     if card:
@@ -1595,4 +1819,7 @@ def write_page(session_dir):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: report_page.py <session folder>")
-    print(write_page(sys.argv[1]))
+    try:
+        print(write_page(sys.argv[1]))
+    except record_file.Unreadable as err:
+        sys.exit("STOP: " + err.words)

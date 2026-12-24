@@ -45,6 +45,7 @@ project to CapCut's list of projects, after keeping a copy of that list.
 Exit codes: 0 made · 2 stop (no CapCut found, a photo or the song missing).
 """
 import argparse
+import contextlib
 import copy
 import errno
 import json
@@ -55,11 +56,13 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "studio-manager" / "scripts"))
+import record_file  # noqa: E402  (v26 drive safety: a record that can't be read is never an empty one)
 import pictures  # noqa: E402  (small pictures and a photo's size, on a Mac or a PC)
 import sound  # noqa: E402  (a song's length, on a Mac or a PC)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -1393,7 +1396,21 @@ def write(plan, store, ignore_open=False, builder=None):
     Afterwards: write.listed (in CapCut's list now), write.left_to_capcut (a Mac's open CapCut adds it),
     write.waiting (noted in root_meta_info.studio-waiting.json, to be added the next time CapCut is closed:
     on a PC whenever CapCut was open, since a PC's CapCut hasn't been seen adding folders by itself, and on
-    either computer when the list couldn't be saved), write.note (plain words to pass on, or None)."""
+    either computer when the list couldn't be saved), write.note (plain words to pass on, or None).
+    While it works, the reel is on the Assistant's own note of reels being made (MAKING, N41), so a make that is cut
+    off after its project got its name is listed by the next reel or by `capcut.py open`."""
+    made = {}
+    try:
+        got = _write(plan, store, ignore_open, builder, made)
+    except BaseException:
+        if not made.get("named"):
+            _made(made)                    # nothing was made: nothing to come back to
+        raise                              # (made, and something went wrong with the list after: the note stays)
+    _made(made)
+    return got
+
+
+def _write(plan, store, ignore_open, builder, making):
     is_open = False if ignore_open else bool(capcut_open())
     if not store.is_dir():
         say(f"STOP: I can't find CapCut's projects folder ({store}). Is CapCut installed, and has it been opened once?")
@@ -1453,6 +1470,12 @@ def write(plan, store, ignore_open=False, builder=None):
         meta.update({"draft_fold_path": native(dest), "draft_root_path": native(store),
                      "tm_draft_create": t, "tm_draft_modified": t})
         json.dumps([draft, meta], allow_nan=False)     # a number CapCut could not read (Infinity, NaN) stops it here
+        entry = dict(ROOT_ENTRY_KEYS)
+        entry.update({"draft_cover": native(dest / "draft_cover.jpg"), "draft_fold_path": native(dest), "draft_id": draft["id"],
+                      "draft_json_file": native(dest / draft_file_name()), "draft_name": fold,
+                      "draft_root_path": native(store), "tm_draft_create": t, "tm_draft_modified": t,
+                      "tm_duration": draft["duration"]})
+        _making(store, entry, making)                  # (N41) before the first of the project's own files is written
         write_json(part / draft_file_name(), draft)
         write_json(part / "draft_meta_info.json", meta)
     except Exception:
@@ -1461,8 +1484,7 @@ def write(plan, store, ignore_open=False, builder=None):
     (part / "draft_settings").write_text(
         f"[General]\ndraft_create_time={t // US}\ndraft_last_edit_time={t // US}\nreal_edit_keys=0\nreal_edit_seconds=0\n",
         encoding="utf-8")
-    cover = dest / "draft_cover.jpg"           # where it will be; it is made in the hidden folder
-    made_cover = part / "draft_cover.jpg"
+    made_cover = part / "draft_cover.jpg"      # made in the hidden folder; `entry` names where it ends up
     if first and pictures.use_sips():
         subprocess.run(["sips", "-Z", "720", "-s", "format", "jpeg", first, "--out", str(made_cover)], capture_output=True)  # pc-ok: Mac branch
     elif first and pictures.make_jpeg(first, made_cover, 720):
@@ -1475,6 +1497,7 @@ def write(plan, store, ignore_open=False, builder=None):
         if os.path.lexists(dest):
             raise FileExistsError(str(dest))
         os.rename(part, dest)
+        making["named"] = True
     except OSError:
         # (another make took the name in the same moment, most likely.) The hidden making folder holds only files
         # this run wrote: it is cleared, so nothing half-made is left in CapCut's projects folder. No place is named.
@@ -1482,11 +1505,6 @@ def write(plan, store, ignore_open=False, builder=None):
         say("STOP: I couldn't give the CapCut project its name. Nothing was added to CapCut. Try again.")
         sys.exit(2)
 
-    entry = dict(ROOT_ENTRY_KEYS)
-    entry.update({"draft_cover": native(cover), "draft_fold_path": native(dest), "draft_id": draft["id"],
-                  "draft_json_file": native(dest / draft_file_name()), "draft_name": fold,
-                  "draft_root_path": native(store), "tm_draft_create": t, "tm_draft_modified": t,
-                  "tm_duration": draft["duration"]})
     if is_open:
         if this_computer.WINDOWS:
             # unproven on a real PC (row I7): only CapCut on a Mac has been seen adding a new project folder to
@@ -1522,33 +1540,186 @@ def _is_number(t):
     return isinstance(t, (int, float)) and not isinstance(t, bool)
 
 
-def _waiting(store):
-    try:
-        got = _read_json(store / WAITING)
-        # A draft id is always text (uid()) and a time always a number (write()): an entry with anything else in
-        # a hand-damaged list is left out, never a crash, and never copied into CapCut's own list, which then
-        # only ever gets what this script wrote.
-        return [x for x in got if isinstance(x, dict) and x.get("draft_id") and isinstance(x["draft_id"], str)
-                and ("tm_draft_create" not in x or _is_number(x["tm_draft_create"]))] \
-            if isinstance(got, list) else []
-    except (OSError, ValueError):
-        return []
+# (v26 drive safety, N40) The waiting list is read and saved as every record is: damaged, it falls back to the copy
+# before; in use or not ours to read, a new reel is noted in a second file beside it (WAITING_TOO), and what the first
+# one holds is neither lost nor written over. Only a list that was read is ever emptied.
+WAITING_TOO = "root_meta_info.studio-waiting-too.json"
+
+
+def _good(got):
+    """The entries of a waiting list that make sense. A draft id is always text (uid()) and a time always a number
+    (write()): an entry with anything else in a hand-damaged list is left out, never a crash, and never copied into
+    CapCut's own list, which then only ever gets what this script wrote."""
+    return [x for x in got if isinstance(x, dict) and x.get("draft_id") and isinstance(x["draft_id"], str)
+            and ("tm_draft_create" not in x or _is_number(x["tm_draft_create"]))]
+
+
+def _waiting_files(store):
+    """[(file, its entries)] for each waiting list that is there and could be read (or its copy before)."""
+    out = []
+    for name in (WAITING, WAITING_TOO):
+        try:
+            got, how = record_file.read(store / name, want=list, missing=[], wait=0.3)
+        except OSError:
+            continue                                  # there, and it can't be read: never "nothing waiting"; see _wait
+        if how != "missing":
+            out.append((store / name, _good(got)))
+    return out
+
+
+def _waiting(store, files=None):
+    out, seen = [], set()
+    for _f, got in _waiting_files(store) if files is None else files:
+        for x in got:
+            if x["draft_id"] not in seen:
+                seen.add(x["draft_id"])
+                out.append(x)
+    return out
 
 
 def waiting(store=None):
     """The reels still waiting to be added to CapCut's list of projects (made while CapCut was open on a PC, or
     while the list couldn't be saved): a list of CapCut's own list entries, [] when none. For other scripts
     (the posting page's "Open in CapCut"); never raises for a damaged or missing list."""
-    return _waiting(Path(store) if store else default_store())
+    return _still(Path(store) if store else default_store())
+
+
+def _save_list(path, got):
+    record_file.write_whole(path, got, prev=True, indent=None, ensure_ascii=False)     # the bytes write_json gives
 
 
 def _wait(store, entry):
     """Note a reel that isn't in CapCut's list yet, to add it next time. True when noted."""
+    with _turn(store):
+        for name in (WAITING, WAITING_TOO):
+            f = store / name
+            try:
+                try:
+                    got, _how = record_file.read(f, want=list, missing=[])
+                except record_file.Busy:
+                    continue                          # it won't open: the second file takes the new reel
+                except record_file.Unreadable:
+                    got = []                          # damaged, no copy before: its bytes are kept aside by the save
+                _save_list(f, [x for x in _good(got) if x.get("draft_id") != entry["draft_id"]] + [entry])
+                return True
+            except OSError:
+                continue
+    return False
+
+
+# (v26 drive safety, N41) A reel being made is noted in the Assistant's own folder, never in CapCut's: written before
+# the project's files, taken off when the make ends. One still there belongs to a make that was cut off. When its
+# project got its name, it goes into CapCut's list with the next reel (or `capcut.py open`); else there is nothing to
+# list. CapCut's own folder is not tidied.
+MAKING = "capcut-making.json"
+MAKING_OLD = 3600.0                      # a program number can be given to another program: past this a note is a cut-off one
+
+
+def _home(store):
+    """The Assistant's own folder, for the note and the turn, or None: not there, or a projects folder that isn't
+    this computer's CapCut (a --store given by hand) with no STUDIO_HOME to say whose notes they are."""
+    h = os.environ.get("STUDIO_HOME")
+    if not h:
+        try:
+            if Path(store).resolve() != Path(default_store()).resolve():
+                return None
+        except OSError:
+            return None
+    h = Path(h) if h else Path.home() / ".studio"
+    return h if h.is_dir() else None
+
+
+@contextlib.contextmanager
+def _turn(store):
+    """One program at a time reads and saves the waiting list and CapCut's list. Not had within ten seconds, or no
+    locks here: the work goes on as before. Held already by this thread: carries on."""
+    home = _home(store)
+    if home is None or getattr(_TURN, "held", False):
+        yield
+        return
+    with record_file.held(home / "capcut-list.lock"):
+        _TURN.held = True
+        try:
+            yield
+        finally:
+            _TURN.held = False
+
+
+_TURN = threading.local()
+
+
+def _making(store, entry, making):
+    """Note that this reel is being made. `making` is told which note it is; a note that can't be kept never stops a make."""
+    home = _home(store)
+    if home is None:
+        return
+    note = {"store": native(store), "pid": os.getpid(), "t": time.time(), "entry": entry}
+
+    def add(d):
+        d["making"] = [x for x in _notes(d) if x["entry"]["draft_id"] != entry["draft_id"]] + [note]
     try:
-        write_json(store / WAITING, [x for x in _waiting(store) if x.get("draft_id") != entry["draft_id"]] + [entry])
-        return True
+        record_file.update(home / MAKING, add, wait=3.0, ensure_ascii=False)
+        making.update(home=home, ids=[entry["draft_id"]])
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _made(making):
+    """Take a make's note (or the notes just listed) off again. Never raises."""
+    if not making.get("ids"):
+        return
+    ids = set(making["ids"])
+
+    def off(d):
+        left = [x for x in _notes(d) if x["entry"]["draft_id"] not in ids]
+        if len(left) == len(d.get("making") or []):
+            return record_file.SAME
+        d["making"] = left
+    try:
+        record_file.update(making["home"] / MAKING, off, wait=3.0, ensure_ascii=False)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _notes(d):
+    got = d.get("making") if isinstance(d, dict) else None
+    return [x for x in got if isinstance(x, dict) and isinstance(x.get("entry"), dict) and _good([x["entry"]])] if isinstance(got, list) else []
+
+
+def _cut_off(store):
+    """(entries of reels whose make was cut off after the project got its name, the ids of every note that is over).
+    A project counts only when the folder's own project file carries the very id that was noted. Only reads."""
+    home = _home(store)
+    if home is None:
+        return [], []
+    try:
+        d, _how = record_file.read(home / MAKING, missing={}, wait=0.3)
     except OSError:
-        return False
+        return [], []
+    late, over = [], []
+    for x in _notes(d):
+        t = x.get("t") if _is_number(x.get("t")) else 0
+        if x.get("store") != native(store) or (time.time() - t < MAKING_OLD and this_computer.still_running(x.get("pid")) is not False):
+            continue
+        e = x["entry"]
+        over.append(e["draft_id"])
+        try:
+            there = _read_json(Path(str(e.get("draft_json_file") or ""))).get("id") == e["draft_id"]
+        except (OSError, ValueError, AttributeError):
+            there = False
+        if there:
+            late.append(e)
+    return late, over
+
+
+def _still(store):
+    """What still has to go into CapCut's list. A Mac's open CapCut adds a project folder by itself, so there a
+    cut-off make is not told as waiting; it is only added when CapCut is closed."""
+    got = _waiting(store)
+    if this_computer.WINDOWS:
+        have = {x["draft_id"] for x in got}
+        got = got + [x for x in _cut_off(store)[0] if x["draft_id"] not in have]
+    return got
 
 
 def _made_when(w):
@@ -1563,6 +1734,11 @@ def add_to_list(store, entries):
     after keeping a copy of the list as it was. CapCut must be closed. (True, None) when the list was saved;
     (False, None) when it couldn't be saved; (False, plain words) when the list was left alone on purpose.
     A waiting reel whose folder is gone, or that CapCut already lists, is not added again."""
+    with _turn(store):
+        return _add_to_list(store, entries)
+
+
+def _add_to_list(store, entries):
     root = store / "root_meta_info.json"
     if root.is_file():
         try:
@@ -1582,10 +1758,14 @@ def add_to_list(store, entries):
             return False, None                       # no copy kept, so the list isn't touched
     else:
         r = {"all_draft_store": [], "draft_ids": 0, "root_path": native(store)}
-    waiting = _waiting(store)
+    files = _waiting_files(store)
+    waiting = _waiting(store, files)
     listed = r.setdefault("all_draft_store", [])
     have = {x.get("draft_id") for x in listed if isinstance(x, dict)}
     mine = {e["draft_id"] for e in entries}
+    cut, over = _cut_off(store)                       # (N41) makes that were cut off after their project got its name
+    folds = {x.get("draft_fold_path") for x in listed if isinstance(x, dict)}      # CapCut may have listed one by itself
+    waiting += [w for w in cut if w["draft_id"] not in {x["draft_id"] for x in waiting} and w.get("draft_fold_path") not in folds]
     late = [w for w in waiting if w["draft_id"] not in mine and w["draft_id"] not in have
             and Path(str(w.get("draft_json_file", ""))).is_file()]
     for e in sorted(late, key=_made_when) + list(entries):   # oldest first, so the newest ends on top
@@ -1596,11 +1776,13 @@ def add_to_list(store, entries):
         write_json(root, r)
     except OSError:
         return False, None
-    if waiting:
-        try:
-            write_json(store / WAITING, [])           # all of them are in CapCut's list now (or gone)
-        except OSError:
-            pass
+    for f, got in files:
+        if got:
+            try:
+                _save_list(f, [])                     # all of them are in CapCut's list now (or gone)
+            except OSError:
+                pass
+    _made({"home": _home(store), "ids": [x for x in over if x not in mine]})
     return True, None
 
 
@@ -1628,17 +1810,18 @@ def open_capcut(store=None, closed=False):
     store = Path(store) if store else default_store()
     added = ""
     open_capcut.added, open_capcut.unsure, open_capcut.running = None, False, False
-    if _waiting(store):
+    told = bool(_still(store))
+    if told or _cut_off(store)[0]:
         running = False if closed else capcut_open()
-        open_capcut.running = running is True
+        open_capcut.running = told and running is True
         if running is False:
             ok, why = add_to_list(store, [])
             open_capcut.added = ok
             added = (" The reel that was waiting is in its list now." if ok else
                      " " + (why or "I still couldn't add the waiting reel to CapCut's list of projects."))
         elif running is None:
-            open_capcut.unsure = True
-    open_capcut.waiting = _waiting(store)
+            open_capcut.unsure = told
+    open_capcut.waiting = _still(store)
     ok, why = launch()
     return (True, OPENED + added) if ok else (False, f"STOP: {why}.")
 

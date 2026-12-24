@@ -11,7 +11,8 @@ pictures.py (Pillow); the layout and the PNG are the same.
 Rule 6 in practice: 4,000 photos become one image for the model to read.
 Every contact sheet the Assistant draws (this one, the sneak-peek pages, the reel's
 sheet, the drop box's sheet) gets its small copies from thumb() below.
-Exit codes: 0 done, 1 this computer cannot make the small copies yet (it says why).
+Exit codes: 0 done, 1 this computer cannot make the small copies yet (it says why), 2 the backup's list of groups
+can't be read (nothing changed).
 """
 import argparse
 import json
@@ -21,7 +22,12 @@ import zlib
 from pathlib import Path
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
+import record_file  # noqa: E402  ("can't read it" is never "nothing there", and never a Python error)
 this_computer.utf8_output()
+
+# ours, a draft (B4, v26 drive safety)
+CANT_READ = ("This backup's own records can't be read right now, so I can't draw its sheet of shoots. "
+             "Nothing was changed. Tell the Assistant.")
 
 # a tiny 5x7 font, just digits, for the row numbers
 DIGITS = {
@@ -138,7 +144,13 @@ def main():
         print(f"STOP: {words}", flush=True)
         return 1
     studio = Path(a.session) / "_studio"
-    groups = json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]
+    try:    # (v26 drive safety: plain words and exit 2 in place of a Python error)
+        groups = (record_file.read(studio / "groups.json", prev=False)[0] or {}).get("groups")
+    except record_file.Unreadable:
+        groups = None
+    if not isinstance(groups, list):
+        print("STOP: " + CANT_READ, flush=True)
+        return 2
     tmp = studio / "groups" / ".sheet-tmp.bmp"
 
     cell_w, cell_h, label_w, gap = a.thumb, int(a.thumb * 0.68), 70, 6

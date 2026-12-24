@@ -84,8 +84,12 @@ def other_backups(studio):
         when = str(s.get("when") or "")
         if when < since:
             continue
+        # T6 (v26 drive safety): the folder is looked for on its own drive, whatever name that drive has today
+        place = cards.folder_today(s) if hasattr(cards, "folder_today") else s["folder"]
+        if not place:
+            continue        # another drive is at that path today, and this backup's own is not plugged in
         try:
-            _, rec = locate(s["folder"])
+            _, rec = locate(place)
         except SystemExit:
             continue        # its drive is not plugged in, or it is gone
         rec = Path(rec)
@@ -209,12 +213,17 @@ def set_naming(studio, ask):
         except Exception:  # noqa: BLE001
             pass
     sf = studio_file.load()
+    if studio_file.cant_read():         # T20 (v26 drive safety): never saved over
+        return {"ok": False, "words": studio_file.CANT_READ}
     now = sf.setdefault("naming", {})
     way = studio_file.OFFERED[n - 1]
     if not (now.get("folder_pattern") == way["folder_pattern"] and now.get("date_format") == way["date_format"]):
         now.update(way)
         now.pop("example", None)
-        studio_file.save(sf)
+        try:
+            studio_file.save(sf)
+        except OSError as e:            # T20: refused; the settings are as they were
+            return {"ok": False, "words": getattr(e, "words", None) or W["nm_cant"]}
     shown = next((w["example"] for w in naming(studio)["ways"] if w["n"] == n), way["label"])
     todo = shoots_of(studio) if apply else []
     return {"ok": True, "example": shown, "rename": [list(x) for x in todo],
@@ -252,7 +261,12 @@ def set_next_drive(studio, ask):
     if not (0 <= i < len(rows)) or rows[i]["name"] != name:
         return {"ok": False, "again": True, "words": W["nd_changed"]}
     row = rows[i]
-    got = studio_file.use_next(computer=True) if row["path"] is None else studio_file.use_next(drive=row["path"])
+    if studio_file.cant_read():         # T20 (v26 drive safety)
+        return {"ok": False, "words": studio_file.CANT_READ}
+    try:
+        got = studio_file.use_next(computer=True) if row["path"] is None else studio_file.use_next(drive=row["path"])
+    except OSError as e:
+        return {"ok": False, "words": getattr(e, "words", None) or W["opt_cant"]}
     drive = row["name"] if row["path"] else f"this {this_computer.COMPUTER}"
     if row["path"] and str(got.get("where") or "").startswith("in "):
         drive += f", {got['where']}"      # where on the drive is said too, when it is a folder ("LaCie, in Photo Shoots")

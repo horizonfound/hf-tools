@@ -48,6 +48,7 @@ ALLOWED = {
     "sound.py": "its own scratch WAV part, under a hidden name, before it is given a name",
     "transcribe.py": "its own alive mark, touched while a job runs",
     "arrange.py": "version 14: the library's own 1600 copy made when a photo is opened big (.kit/opened), noted as opened (its time only), never a photo and never a file with a second name",
+    "this_computer.py": "copy_times: one of the Assistant's own copies is given the access and modified times of its original, and nothing else (in place of shutil.copystat)",  # v26 drive safety
 }
 
 
@@ -169,6 +170,14 @@ def check_audit():
     around = clips[max(0, i - 2500):i]
     case("clips.py's in-place write is the clip turn on a backup's verified copy (its log and the card's hash are kept), never a post kit's file",
          i > 0 and "clip-rotations" in clips and ("backup" in around.lower() or "records" in around.lower()), around[-300:])
+    # v26 drive safety: this_computer.copy_times is the one time change there, and nothing there writes a file in place
+    tc = (SCRIPTS / "this_computer.py").read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in tc.splitlines())
+    at = code.find("os.utime(")
+    start, end = code.rfind("\ndef ", 0, max(at, 0)), code.find("\ndef ", max(at, 0))
+    case("this_computer.py's one time change is inside copy_times (the times of a copy, from its original), and it opens no file for writing in place",
+         at > 0 and code.count("os.utime(") == 1 and code[start:end].lstrip().startswith("def copy_times(src, dst)")
+         and '"r+b"' not in code and '"r+"' not in code and ".truncate(" not in code, found.get("this_computer.py"))
     arr = (SCRIPTS / "arrange.py").read_text(encoding="utf-8")
     m = arr.find("os.utime(f, (now, now))")
     body = arr[arr.rfind("def taking_up_opened", 0, max(m, 0)):m] if m > 0 else ""

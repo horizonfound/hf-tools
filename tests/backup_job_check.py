@@ -932,7 +932,8 @@ def alone_checks(work):
             "sys.path.insert(0, %r)\n"
             "import backup_job as b\n"
             "d = pathlib.Path(%r)\n"
-            "b.facts_of = lambda p: (d, 'x', 1, None, None)\n"
+            "b.facts_of = lambda p, road=None: (d, 'x', 1, None, None)\n"   # D18  # v26 drive safety: facts_of is told a list to note how the records were found
+            "b.this_jobs = lambda *a: True\n"   # D18  # v26 drive safety: this stand-in backup is the job's own (the proof itself is held in drive_safety_job_check.py); what is tested here is the list read again
             "t = threading.Timer(0.4, lambda: (d / 'manifest.json').write_text(json.dumps({'finished': 1, 'files': {'a': {'dest': {'ok': True}}}})))\n"
             "t.start()\n"
             "print(b.left_alone({'state': 'running', 'private': {'session': 'x'}})[0]['state'])\n") % (os.path.dirname(os.path.abspath(this_computer.__file__)), str(d))

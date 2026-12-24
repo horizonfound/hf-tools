@@ -33,6 +33,9 @@ RECORDS, all in <kit>/.kit/ (nothing is ever written anywhere else but the Assis
     kit-points-finds.json  {"runs": [...]}: every Find my photos and every rename followed, written BEFORE the
                            record changes (last 20)
     kit-points-warm.json   {"state", "done", "of", "videos_done", "videos_of", "waiting": [ids]}: the small copies
+    kit-points-fell-back.json   (v26 drive safety, N24; only ever there after a record was read from its version
+                           before and that version lacked a video the last save had) {"when", "videos": [{"id",
+                           "name"}], "page_first", "chat", "done"}: what to say once, and whether it was said
     sheet.json             for a pointing kit written ONLY by relist(): {"points": true, "folder", "photos":
                            [{"n", "file": "<kit>/Photos/<name>" (a place that is never there, so a reader that has
                            not been taught finds no file and stops), "w", "h", "way", "kp": "<id>"}], ...}
@@ -54,6 +57,8 @@ WHAT A READER (a page, a maker) ASKS. `kit` is the post kit's folder (a Path) ev
          my photos big: some are gone, or another file sits where one was), "find_small": bool (show it as a small link: a drive is away), "accept": bool (show Use
          the new versions), "warm": {"state", "done", "of", "videos_done", "videos_of", "words"} | None,
          "photos": n, "videos": n}
+        and, only in the faulty case (N24, v26 drive safety), "note": the line fell_back_line() gives, which the
+        strip shows after the words
         Kept for STATUS_FOR seconds. No path and no file name. This is the "pts" every page's state answer carries.
     banner_tag(kit) -> the strip for under a page's top bar ("" for a kit that does not point): one self-contained
         piece of markup (its own style and script) that shows status()'s line with its button beside it and asks
@@ -103,6 +108,10 @@ POST /box-open {"what": "find" | "accept", "kit": <kit folder>} -> {"ok", "words
     python3 kit_points.py where "<kit>" <n>     where photo n is right now (the chat's side: it names the place)
     python3 kit_points.py find "<kit>" "<folder>"    Find my photos, from the chat
     python3 kit_points.py accept "<kit>"        Use the new versions
+    python3 kit_points.py back "<kit>"          (v26 drive safety, T11) put back the last press of Find my photos or Use the
+                                                new versions, when the files it took are different photos
+    python3 kit_points.py repair "<kit>"        (v26 drive safety, T43) a record that can't be read any more: put back
+                                                from its earlier copy, or rebuilt from the numbered list, by proof only
     python3 kit_points.py warm "<kit>" [--background]    the small copies that are still to make
 
 Python 3.9, standard library only. Nothing here is Mac-only.
@@ -112,6 +121,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -123,6 +133,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import posts  # noqa: E402
+import record_file  # noqa: E402  (v26 drive safety: the box's log and the kit's own notes are read with it)
 import this_computer  # noqa: E402
 import vault_points  # noqa: E402  (read only: head_hash, new_id, what_of, place_now, _free_vname, forget_drives)
 
@@ -136,14 +147,21 @@ _fold = vault_points._fold
 
 POINTS = "kit-points.json"
 PREV = "kit-points.prev.json"
+COPIES_ASIDE = "previews-set-aside"  # T11 (v26 drive safety): small copies of files a press took and `back` gave up again
 LOCK = "kit-points.lock"
 FINDS = "kit-points-finds.json"
+FELL = "kit-points-fell-back.json"  # N24 (v26 drive safety): the note of what an earlier copy did not hold
+FELL_SHOWN = 600.0                  # N24, ours, theirs to change: seconds a page keeps saying that note, from the first time it did
+HEAD_FOR = 5.0                      # N23: seconds a "still the file that was added" read of a first megabyte is kept (one read a make)
+BOX_LOG = ("box-adds.json", "box-adds.prev.json")   # new_kit_box's own log and its version before (a test holds the names equal)
+BOX_RUN_MARK = "box-run"            # new_kit_box.RUN_MARK: <kit>/.kit/box-run names the run that made the kit
 WARM = "kit-points-warm.json"
 WARM_LOCK = "kit-points-warm.lock"
 UNUSABLE = "not-usable"             # in the kit's hidden folder, never made: where a row that can't be used points
 STATES = ("here", "away", "cloud", "changed", "gone")
 ROLES = ("footage", "talking")
 WAS_KEEP = 12
+FACTS = ("size", "mtime", "head", "w", "h", "way", "vkey", "cloud")    # T11: what Use the new versions changes of a point
 FINDS_KEEP = 20
 STATUS_FOR = 3.0                    # seconds status() is kept
 CLOUD_AGAIN = 120.0                 # seconds before the computer is asked a second time to fetch a cloud-only file
@@ -189,8 +207,16 @@ WORDS = {
     "find_no_folder": "The Assistant can't see that folder. Nothing was changed.",
     "found": "Found {found} in {folder}.",
     "found_rest": " {rest} there, so {they} as {they2}.",
+    # v26 drive safety (T11), ours and drafts: a file taken by its name alone is never called found
+    "found_by_name": ("{n} in {folder} {has} the same name as {what} in this post kit but {isnt} you added. The Assistant has taken {them} "
+                      "as saved again: press Use the new versions to use {them}. If {theyre}, tell the Assistant and it will put this back."),
+    # D1 (v26 drive safety), ours and a draft: said only when something was not found
+    "find_shut": (" {n} in there couldn't be opened, so the Assistant couldn't look inside: {names}. Check that {it} can be opened, "
+                  "then press Find my photos again."),
+    "back_find": "Put back the last Find my photos: {n} {are} looked for where {they} {were} before it.",
+    "back_accept": "Put back the last Use the new versions: {n} {are} held as saved again, until you say which is right.",
+    "back_none": "There is no press to put back in this post kit. Nothing was changed.",
     "found_none": "None of them are in that folder. Nothing was changed.",
-    "found_resaved": " {n} {were} saved again since you added {them}: press Use the new versions to use {them} as {they} {are} now.",   # ours (kit points), a draft
     "found_all_already": "Everything is already found. Nothing was changed.",
     "found_cloud": "{n} {are} in the cloud, not on this computer yet, so there is nothing to find. Nothing was changed.",
     "accepted": "Using the new {versions} of {n}.",
@@ -211,6 +237,17 @@ WORDS = {
     "didnt": "That didn't work. Try again in a moment.",
     "open_kit": " The reels, carousels and stories you make are kept here. Your photos and videos stay where they are.",
     "open_photos": "This post kit uses your photos where they are, so it has no Photos folder of its own.",
+    # v26 drive safety, every one ours and a draft
+    "fell_back": "This post kit's list was repaired from an earlier copy. {n} you added last {isnt} in it: add {it} again.",   # N24
+    "repair_fine": "This post kit's record reads as it should. Nothing was changed.",                                       # T43
+    "repair_no_list": ("This post kit's numbered list can't be read either, so its record can't be put back from it. "
+                       "Nothing was changed."),
+    "repair_prev": "Put this post kit's record back from its earlier copy.",
+    "repair_list": "Rebuilt this post kit's record from its numbered list.",
+    "repair_back": " {n} {are} back, used where {they} {are}: nothing was copied or moved.",
+    "repair_rest": (" {n} could not be put back: {they} {arent} where {they} {were} when you added {them}, or {their} drive isn't "
+                    "plugged in. Press + Add photos and videos and pick {them} again: {they} {go} back under {their} own {numbers}."),
+    "repair_videos": " {n} {isnt} in it: add {it} again.",
 }
 
 
@@ -240,7 +277,7 @@ def is_pointing(kit, rec=None):
         try:
             rec = json.loads((Path(kit) / ".kit" / "kit.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
-            rec = None
+            rec = posts.kit_rec(kit)[0]             # gone: the version before, as kit.load_rec reads it; {} when there is none
         except (OSError, ValueError):
             rec = None
             try:
@@ -300,6 +337,8 @@ def _state(kit):
     f = Path(kit) / ".kit" / POINTS
     try:
         st = f.stat()
+    except FileNotFoundError:
+        return _from_before(f)          # T43 (v26 drive safety): not there: a good version before carries on
     except OSError:
         return {"next": 1, "points": {}}
     key = (st.st_mtime_ns, st.st_size)
@@ -308,19 +347,28 @@ def _state(kit):
         return hit[1]
     try:
         d = _record(f.read_bytes())
+    except FileNotFoundError:
+        return _from_before(f)          # T43
     except OSError:
         return {"next": 1, "points": {}}
     if d is None:
-        try:
-            d = _record(f.with_name(PREV).read_bytes())
-        except OSError:
-            d = None
-        return _clean(d) if d is not None else {"next": 1, "points": {}}
+        return _from_before(f)
     got = _clean(d)
     if len(_CACHE) > 50:
         _CACHE.clear()
     _CACHE[str(f)] = (key, got)
     return got
+
+
+def _from_before(f):
+    """The version before, for a READER whose record is damaged or (T43, v26 drive safety) not there: {"next",
+    "points", "fell_back": True}, or empty when that can't be read either. Never kept in memory: the next look
+    reads the drive again."""
+    try:
+        d = _record(f.with_name(PREV).read_bytes())
+    except OSError:
+        d = None
+    return dict(_clean(d), fell_back=True) if d is not None else {"next": 1, "points": {}}
 
 
 def load(kit):
@@ -358,22 +406,25 @@ def why_unreadable(kit):
     try:
         raw = (hid / POINTS).read_bytes()
     except FileNotFoundError:
-        return WORDS["record_missing"] if _should_be_there(kit) else None
+        raw = None                      # T43 (v26 drive safety): not there: a good version before carries on, as for a damaged one
     except OSError:
         return WORDS["record"]
-    d = _record(raw)
+    d = _record(raw) if raw is not None else None
     if d is not None:
         lost = _lost(listed, d["points"])
         return _lost_words(lost) if lost else None
     try:
         before = (hid / PREV).read_bytes()
     except FileNotFoundError:
+        if raw is None:
+            return WORDS["record_missing"] if _should_be_there(kit) else None
         return WORDS["record_damaged"]
     except OSError:
         return WORDS["record"]
     d = _record(before)
-    if d is None or _sheet(kit)[1] == "bad":
-        return WORDS["record_damaged"]
+    how = _sheet(kit)[1]
+    if d is None or how == "bad" or (raw is None and how != "ok"):      # (T43: not there AND no list to hold it to: as before)
+        return WORDS["record_missing"] if raw is None else WORDS["record_damaged"]
     lost = _lost(listed, d["points"])
     return _lost_words(lost) if lost else None
 
@@ -422,6 +473,14 @@ def _aside(hid, raw):
         pass
 
 
+def _kept_aside(hid, raw):
+    """T43 (v26 drive safety): are these very bytes kept under a kit-points.damaged-... name?"""
+    try:
+        return any(n.startswith("kit-points.damaged-") and n.endswith(".json") and (hid / n).read_bytes() == raw for n in os.listdir(hid))
+    except OSError:
+        return False
+
+
 def _for_write(kit, heal=False):
     """The record for whoever is about to WRITE it, under the lock. There and not readable this moment: Trouble,
     nothing is written. Damaged: the version before is used, and the damaged file is kept beside it under a
@@ -429,36 +488,72 @@ def _for_write(kit, heal=False):
     (never "empty": every number would be given again). And a photo the list names that this record does not hold
     (the version before didn't have it yet): Trouble, before anything is saved, for its number would be given to
     another photo. `heal` (point(), the one writer that can put it back): no stop for that; "lost" says which, and
-    the next number is above every number on the list."""
+    the next number is above every number on the list.
+    v26 drive safety. T43: a record that is NOT THERE while a good version before is, is written from the version
+    before, as a damaged one is (only while the numbered list reads: it is what says which photos the version before
+    lacks, so no number is ever given twice; with the list gone too, writers stop, as before). T44: "disk" is what
+    the record's file held when it was read (_mark), so _save can see that it still holds that just before it
+    writes; and a kit whose hidden folder is not there at this moment (its drive dropped out) is never "a new kit
+    with no record yet". N24: what the version before does not hold of the last save is noted (_fell_note)."""
     hid = Path(kit) / ".kit"
     f = hid / POINTS
     try:
         raw = f.read_bytes()
     except FileNotFoundError:
-        if _should_be_there(kit):                           # guard: a missing record is never an empty one
-            raise Trouble(WORDS["record_missing"])
-        return {"next": 1, "points": {}, "lost": {}}
+        raw = None
     except OSError:
         raise Trouble(WORDS["record"])                      # guard: can't read it is never "it is empty"
-    d = _record(raw)
+    d = _record(raw) if raw is not None else None
     if d is None:
         try:
             before_raw = (hid / PREV).read_bytes()
         except FileNotFoundError:
-            raise Trouble(WORDS["record_damaged"])
+            if raw is not None:
+                raise Trouble(WORDS["record_damaged"])
+            if _should_be_there(kit):                       # guard: a missing record is never an empty one
+                raise Trouble(WORDS["record_missing"])
+            try:
+                there = hid.is_dir()
+            except OSError:
+                there = False
+            if not there:                                   # guard (T44): the kit itself can't be seen right now: never "empty"
+                raise Trouble(WORDS["record"])
+            return {"next": 1, "points": {}, "lost": {}, "disk": "none", "new": True}
         except OSError:
             raise Trouble(WORDS["record"])
         d = _record(before_raw)
-        if d is None or _sheet(kit)[1] == "bad":            # (and with the list unreadable too, nobody can say what the version before lacks)
-            raise Trouble(WORDS["record_damaged"])
-        _aside(hid, raw)
+        how = _sheet(kit)[1]
+        if d is None or how == "bad":                       # (and with the list unreadable too, nobody can say what the version before lacks)
+            raise Trouble(WORDS["record_missing"] if raw is None else WORDS["record_damaged"])
+        if raw is None and how != "ok":                     # guard (T43): the record gone and the list gone too: writers stop, as before
+            raise Trouble(WORDS["record_missing"])
+        if raw is not None:
+            _aside(hid, raw)
+        try:
+            _fell_note(kit, _clean(d)["points"])            # N24: said once, on the kit's pages and in the chat
+        except (Exception, SystemExit):  # noqa: BLE001  (a courtesy note never stops a writer)
+            pass
     got = _clean(d)
     listed = _listed_ids(kit)
     lost = _lost(listed, got["points"])
     if lost and not heal:
         raise Trouble(_lost_words(lost))                    # guard: never written from a record that lost a listed photo
     return {"next": max([got["next"]] + [n + 1 for n in listed.values()]), "lost": lost,
-            "points": {k: dict(v) for k, v in got["points"].items()}}
+            "points": {k: dict(v) for k, v in got["points"].items()}, "disk": _mark(raw)}
+
+
+def _mark(raw):
+    """T44 (v26 drive safety): what a record's file holds, to compare two reads of it: "none" when it is not there."""
+    return "none" if raw is None else hashlib.sha1(raw).hexdigest()
+
+
+def _mark_now(f):
+    try:
+        return _mark(f.read_bytes())
+    except FileNotFoundError:
+        return "none"
+    except OSError:
+        return "cant"
 
 
 def _write_whole(path, obj):
@@ -498,12 +593,34 @@ def _keep_prev(f, prev):
 
 
 def _save(kit, st):
+    """Save the record (the caller holds the kit's points lock).
+    T44 (v26 drive safety): the record is read again just before it is written. It must still hold what this writer
+    read when it started ("disk", from _for_write): a kit whose drive dropped out for an instant as the writer began
+    read as "no record yet", and a save over the record that is back would start its numbers again at 1. Then
+    nothing is written, and the plain line says so. A kit that had no record at the start ("new") must still have
+    none, and must not be one that should have (the list names pointed photos, a version before is kept)."""
     f = Path(kit) / ".kit" / POINTS
     d = {"v": 1, "next": st["next"], "points": {k: {a: b for a, b in p.items() if a != "id"} for k, p in sorted(st["points"].items())}}
-    try:
-        good = _record(f.read_bytes()) is not None
-    except OSError:
-        good = False
+    now_raw, cant = None, True
+    for i in range(8):                                      # (a PC may refuse a file for an instant while its virus checker has it)
+        try:
+            now_raw, cant = f.read_bytes(), False
+        except FileNotFoundError:
+            now_raw, cant = None, False
+        except OSError:
+            time.sleep(0.05 * (i + 1))
+            continue
+        break
+    was = st.get("disk")
+    if was is not None:                                     # (a state that did not come from _for_write: as before)
+        if cant or _mark(now_raw) != was:
+            raise Trouble(WORDS["record"])                  # guard (T44): not the record this writer read: nothing is written
+        if st.get("new") and _should_be_there(kit):
+            raise Trouble(WORDS["record_missing"])          # guard (T44): a missing record is never an empty one
+        ns = [p.get("n") for p in st["points"].values() if p.get("what") == "photo"]
+        if len(set(ns)) != len(ns):
+            raise Trouble(WORDS["record"])                  # guard (T44): two photos never share a number
+    good = now_raw is not None and _record(now_raw) is not None
     if good:                                                # a damaged record never takes the place of the version before
         _keep_prev(f, PREV)
     _write_whole(f, d)
@@ -512,6 +629,9 @@ def _save(kit, st):
             _write_whole(f.with_name(PREV), d)
     except OSError:
         pass
+    if was is not None:
+        st["disk"] = _mark_now(f)                           # (a writer that saves twice in one hold: _finish_logged, then its own)
+        st.pop("new", None)
     _CACHE.pop(str(f), None)
     _STATUS.pop(str(Path(kit)), None)
 
@@ -554,7 +674,36 @@ def _same_head(p, st, pt):
     return _SAME[key]
 
 
-def _where_now(pt):
+_HEAD_AT = {}                       # N23: (place, size, time in ns, head) -> when its first megabyte was last READ and was the recorded one
+_HEAD_OFF = {}                      # N23: the same key -> True: a strict look found ANOTHER file there under the recorded size and time
+
+
+def _head_still(p, pt, key):
+    """N23 (v26 drive safety): the look made at the moment a full-size file is about to be used. Is the file's first
+    megabyte still the recorded one? Read from the drive, never from what _same_head remembers for the life of the
+    process; at most once every HEAD_FOR seconds for one file, so one make reads each file once. True, False, or
+    None when the file can't be read at this moment (its drive just went)."""
+    at = _HEAD_AT.get(key)
+    if at is not None and 0 <= time.monotonic() - at < HEAD_FOR:
+        return True
+    try:
+        same = head_hash(p) == pt["head"]
+    except OSError:
+        return None
+    if len(_HEAD_AT) > 5000:
+        _HEAD_AT.clear()
+    if len(_HEAD_OFF) > 5000:
+        _HEAD_OFF.clear()
+    if same:
+        _HEAD_AT[key] = time.monotonic()
+        _HEAD_OFF.pop(key, None)
+    else:
+        _HEAD_AT.pop(key, None)
+        _HEAD_OFF[key] = True
+    return same
+
+
+def _where_now(pt, strict=False):
     p, away = place_now(pt)
     if p is None:
         return {"state": "away", "path": None, "drive": away}
@@ -574,16 +723,30 @@ def _where_now(pt):
         return {"state": "here", "path": p, "drive": ""}
     if int(st.st_mtime) != pt.get("mtime") and not _same_head(p, st, pt):
         return {"state": "changed", "path": None, "drive": ""}     # guard: a re-export is never used silently
+    if isinstance(pt.get("head"), str) and pt["head"]:
+        # N23 (v26 drive safety): the size and the whole-second time can both be the recorded ones over other bytes (a
+        # tool that saves in place and keeps the time; another drive of the same name with no number of its own). A
+        # look only looks (no read here, as before); the look before a full-size file is USED reads the first megabyte
+        key = (str(p), st.st_size, st.st_mtime_ns, pt["head"])
+        if strict:
+            same = _head_still(p, pt, key)
+            if same is None:
+                return {"state": "gone", "path": None, "drive": ""}
+            if not same:
+                return {"state": "changed", "path": None, "drive": ""}     # guard (N23): never used silently
+        elif key in _HEAD_OFF:
+            return {"state": "changed", "path": None, "drive": ""}         # (what a strict look in this process found: no read)
     return {"state": "here", "path": p, "drive": ""}
 
 
 _ASKED = {}                         # a drive's (id, name) -> when where() last asked again whether it is plugged in
 
 
-def where(kit, pt):
+def where(kit, pt, strict=False):
     """{"state": one of STATES, "path": the file to read or None, "drive": the drive's name when it is away}.
-    Reads the file's first megabyte only when its time moved and its size did not."""
-    w = _where_now(pt)
+    Reads the file's first megabyte only when its time moved and its size did not; or, with `strict` (N23, v26 drive
+    safety: the look check() and file_of() make before a full-size file is used), every time."""
+    w = _where_now(pt, strict)
     if w["state"] == "gone" and isinstance(pt.get("drive"), dict):
         # "which drives are plugged in" is remembered for a moment: a drive pulled a second ago is asked about
         # again before its file is called gone
@@ -592,7 +755,7 @@ def where(kit, pt):
         hit = vault_points._ROOTS.get(key)
         if not hit or not 0 <= time.monotonic() - _ASKED.get(key, -9.0) < ASK_DRIVES_EVERY:
             vault_points._ROOTS.pop(key, None)
-            w = _where_now(pt)
+            w = _where_now(pt, strict)
             _ASKED[key] = time.monotonic()
     return w
 
@@ -755,8 +918,11 @@ def _kept_big(kit, pt, size):
         return False
 
 
-def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
-    """THE GATE before anything that needs full-size files (see the top). Only checks; copies nothing."""
+def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True, strict=True):
+    """THE GATE before anything that needs full-size files (see the top). Only checks; copies nothing.
+    N23 (v26 drive safety): `strict` (the default: this is the moment before a full-size file is used) also reads
+    each wanted file's first megabyte and compares it with the recorded one; a file that is another file under the
+    recorded size and time is "changed", as any photo saved again is. status(), which only looks, passes False."""
     kit = Path(kit)
     ok = {"ok": True, "state": "ok", "drive": "", "stuck": [], "words": "", "find": False, "accept": False}
     if not is_pointing(kit):
@@ -781,7 +947,7 @@ def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
         if pt is None:
             stuck.append({"n": n, "what": "photo", "state": "gone", "drive": ""})
             continue
-        w = where(kit, pt)
+        w = where(kit, pt, strict)
         if w["state"] == "here":
             continue
         size = sizes.get(n) if isinstance(sizes, dict) else sizes
@@ -795,7 +961,7 @@ def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
         if pt is None:
             stuck.append({"vname": key, "what": "video", "state": "gone", "drive": ""})
             continue
-        w = where(kit, pt)
+        w = where(kit, pt, strict)
         if w["state"] == "here":
             continue
         if w["state"] == "cloud":
@@ -803,6 +969,8 @@ def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
         stuck.append({"vname": pt.get("vname") or pt["name"], "what": "video", "state": w["state"], "drive": w["drive"]})
     if not stuck:
         return ok
+    if strict and any(x["state"] == "changed" for x in stuck):
+        _STATUS.pop(str(kit), None)                         # N23: the strip's next look says it too, with Use the new versions
     states = {x["state"] for x in stuck}
     drives = sorted({x["drive"] for x in stuck if x["state"] == "away" and x["drive"]})
     return {"ok": False, "state": states.pop() if len(states) == 1 else "mixed", "drive": drives[0] if len(drives) == 1 else "",
@@ -810,9 +978,9 @@ def check(kit, numbers=None, vnames=None, sizes=None, ask_cloud=True):
             "find": any(x["state"] in ("gone", "changed") for x in stuck), "accept": any(x["state"] == "changed" for x in stuck)}
 
 
-def file_of(kit, n=None, vname=None, vkey=None, kp=None):
+def file_of(kit, n=None, vname=None, vkey=None, kp=None, strict=True):
     """The real file for one item, or a plain state: {"state", "path", "drive", "words"}. "here" is the only
-    state with a path. "none": no such item in this kit."""
+    state with a path. "none": no such item in this kit. `strict` (N23): as check()."""
     pts = load(kit)
     pt = None
     if kp is not None:
@@ -826,7 +994,7 @@ def file_of(kit, n=None, vname=None, vkey=None, kp=None):
         pt = next((p for p in pts.values() if p["what"] == "video" and _fold(p.get("vname") or p["name"]) == want), None)
     if pt is None:
         return {"state": "none", "path": None, "drive": "", "words": why_unreadable(kit) or WORDS["no_item"]}
-    w = where(kit, pt)
+    w = where(kit, pt, strict)
     words = "" if w["state"] == "here" else _words(kit, [{"what": pt["what"], "state": w["state"], "drive": w["drive"]}], 0, 0,
                                                     True, [(pt, w.get("at"))])
     return {"state": w["state"], "path": w["path"], "drive": w["drive"], "words": words}
@@ -942,10 +1110,21 @@ def _take_role(pt, role):
     return True
 
 
-def _moved_to(pt, p, st):
-    """The record's line follows the file to where it is now; where it was goes onto "was"."""
+def _was(pt, press=None):
+    """The point's earlier places with the one it has now added. `press` (T11, v26 drive safety: Find my photos or Use
+    the new versions, never a move of the Assistant's own): the line is marked with it, and so can be put back (back)."""
     was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
-    was.append({"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()})
+    one = {"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()}
+    if press:
+        one["press"] = dict(press)
+        if pt.get("cloud") is True:
+            one["cloud"] = True
+    return was + [one]
+
+
+def _moved_to(pt, p, st, press=None):
+    """The record's line follows the file to where it is now; where it was goes onto "was"."""
+    was = _was(pt, press)
     pt.update(place=str(p), drive=this_computer.drive_of(p), mtime=int(st.st_mtime), was=was[-WAS_KEEP:])
     pt.pop("cloud", None)
 
@@ -1065,11 +1244,14 @@ def point(kit, paths, role="footage", run="", progress=None):
         if short:                                       # photos the list names are still missing: only they can come back first
             fresh = [x for x in fresh if x["id"] in back]
         # numbers: once, here, in name order; `next` only ever rises
+        used = {x["n"] for x in pts.values() if x["what"] == "photo"} | set(lost.values())
         for pt in sorted((x for x in fresh if x["what"] == "photo"), key=lambda x: (_fold(x["name"]), x["place"])):
             if pt["id"] in back:
                 pt["n"] = lost[pt["id"]]                # guard: a photo the record had lost gets the number the list has for it
                 res["numbers"].append(pt["n"])
                 continue
+            while st["next"] in used:                   # guard (T44, v26 drive safety): never a number the list or the record already used
+                st["next"] += 1
             pt["n"] = st["next"]
             st["next"] += 1
             res["numbers"].append(pt["n"])
@@ -1418,7 +1600,7 @@ def status(kit):
         out = {"points": True, "state": "unreadable", "drive": "", "words": why, "find": False, "find_small": False, "accept": False,
                "warm": None, "photos": len(_listed_ids(kit)), "videos": 0}
     else:
-        c = check(kit, ask_cloud=False)
+        c = check(kit, ask_cloud=False, strict=False)       # (N23: a page that only looks reads no first megabyte)
         ph, vi = count(kit)
         out = {"points": True, "state": c["state"], "drive": c["drive"], "words": c["words"], "find": c["find"],
                "find_small": (not c["find"]) and any(x["state"] == "away" for x in c["stuck"]), "accept": c["accept"],
@@ -1427,10 +1609,339 @@ def status(kit):
             out["warm"] = _warm_for_status(kit, c["state"], c["drive"])
         except (Exception, SystemExit):  # noqa: BLE001
             out["warm"] = None
+    try:
+        note = fell_back_line(kit, "page")                  # N24 (v26 drive safety): only ever there in the faulty case
+    except (Exception, SystemExit):  # noqa: BLE001
+        note = ""
+    if note:
+        out["note"] = note
     if len(_STATUS) > 200:
         _STATUS.clear()
     _STATUS[str(kit)] = (time.time(), out)
     return out
+
+
+# ---------------------------------------------------------------- v26 drive safety: what the box's log says was added (read only)
+
+def _logged(kit):
+    """T43, N24. What new_kit_box's own log says was pointed at for this post kit, oldest first: [{"id", "src",
+    "run"}]. READ ONLY; [] when there is no log or it can't be read right now. Only the runs of this kit's folder, and
+    only from the run that made the kit on (its own mark), so another kit that once had the folder's name is never
+    mixed in."""
+    kit = Path(kit)
+    runs = None
+    for name in BOX_LOG:
+        state, d = record_file.look(kit.parent.parent / ".studio" / name, wait=0.3)
+        if state == "ok" and isinstance(d.get("runs"), list):
+            runs = d["runs"]
+            break
+    mine = [r for r in runs or [] if isinstance(r, dict) and r.get("kit") == kit.name and isinstance(r.get("points"), list)]
+    try:
+        made_by = (kit / ".kit" / BOX_RUN_MARK).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        made_by = ""
+    ids = [r.get("id") for r in mine]
+    if made_by and made_by in ids:
+        mine = mine[ids.index(made_by):]
+    out = []
+    for r in mine:
+        for x in r["points"]:
+            if isinstance(x, dict) and x.get("done") and isinstance(x.get("id"), str) and x["id"] and isinstance(x.get("src"), str) and x["src"]:
+                out.append({"id": x["id"], "src": x["src"], "run": str(r.get("id") or "")})
+    return out
+
+
+def _logged_videos_not_in(kit, pts):
+    """{id: [the places the log has for it, the newest first]} for every video the box's log says was added to this
+    kit that these points do not hold."""
+    out = {}
+    for x in _logged(kit):
+        if x["id"] not in pts and what_of(Path(x["src"]).name) == "video":
+            out.setdefault(x["id"], []).insert(0, x["src"])
+    return out
+
+
+# ---------------------------------------------------------------- N24: a record put back from its earlier copy says what it lacks, once
+
+def _fell_read(kit):
+    d = _read_json(Path(kit) / ".kit" / FELL)
+    if not d:
+        return {}
+    d["videos"] = [v for v in d.get("videos") or [] if isinstance(v, dict) and isinstance(v.get("id"), str) and isinstance(v.get("name"), str)]
+    return d
+
+
+def _fell_write(kit, note):
+    try:
+        _write_whole(Path(kit) / ".kit" / FELL, note)       # a courtesy note of the Assistant's own, best effort
+    except OSError:
+        pass
+
+
+_FELL_SEEN = {}                     # kit -> (what the record's files and the log looked like, the note): one look at the log per state
+
+
+def _fell_note(kit, pts):
+    """N24 (v26 drive safety). The kit's record was just read from its version before (the record itself is damaged
+    or not there). What the last save held that the version before does not is written down ONCE, in the kit's own
+    hidden folder (kit-points-fell-back.json): the videos the box's log says were added that these points do not
+    hold. (A photo that is missing is said louder already, by why_unreadable's "lost track" line, and stops every
+    writer.) A note that is still open is left as it is. Nothing missing: no note. Returns the note, or {}."""
+    kit = Path(kit)
+    note = _fell_read(kit)
+    if note and not note.get("done"):
+        return note
+    key = []
+    for p in [kit / ".kit" / POINTS, kit / ".kit" / PREV] + [kit.parent.parent / ".studio" / n for n in BOX_LOG]:
+        try:
+            fs = p.stat()
+            key.append((fs.st_mtime_ns, fs.st_size))
+        except OSError:
+            key.append(None)
+    hit = _FELL_SEEN.get(str(kit))
+    if hit and hit[0] == key:
+        return hit[1]
+    vids = _logged_videos_not_in(kit, pts)
+    note = {}
+    if vids:
+        note = {"v": 1, "when": now_iso(), "videos": [{"id": k, "name": Path(v[0]).name} for k, v in sorted(vids.items())],
+                "page_first": None, "chat": None, "done": False}
+        _fell_write(kit, note)
+    if len(_FELL_SEEN) > 200:
+        _FELL_SEEN.clear()
+    _FELL_SEEN[str(kit)] = (key, note)
+    return note
+
+
+def fell_back_line(kit, by="page"):
+    """N24 (v26 drive safety). The line to say when this post kit's record was put back from its earlier copy and a
+    video added in the last save is not in it; "" when there is nothing to say (every ordinary day: one look for a
+    note that is not there). Said ONCE: in the chat (by="chat") the first time a command sees it; on the kit's pages
+    (by="page") from the first look that shows it, for FELL_SHOWN seconds. It stops by itself once the videos are in
+    the kit again. Never a path."""
+    kit = Path(kit)
+    st = _state(kit)
+    note = _fell_note(kit, st["points"]) if st.get("fell_back") else _fell_read(kit)
+    if not note or note.get("done"):
+        return ""
+    still = [v for v in note["videos"] if v["id"] not in st["points"]]
+    now, say_it, upd = time.time(), bool(still), {}
+    if not still:
+        upd["done"] = True                                  # they are back in: nothing more to say
+    elif by == "chat":
+        if note.get("chat"):
+            say_it = False
+        else:
+            upd["chat"] = now_iso()
+    else:
+        first = note.get("page_first")
+        if not isinstance(first, (int, float)) or isinstance(first, bool):
+            upd["page_first"] = now
+        elif not 0 <= now - first <= FELL_SHOWN:
+            say_it = False
+    if upd:
+        note = dict(note, **upd)
+        _fell_write(kit, note)
+        _FELL_SEEN.pop(str(kit), None)
+    if not say_it:
+        return ""
+    n = len(still)
+    return WORDS["fell_back"].format(n=f"{n:,} video{_s(n)}", isnt="isn't" if n == 1 else "aren't", it="it" if n == 1 else "them")
+
+
+# ---------------------------------------------------------------- T43: a record that can't be read any more is rebuilt, by proof only
+
+def _proved(kit, place, name, kp, own=()):
+    """T43. (the file, its stat, its first megabyte's hash) when the file at `place` is PROVABLY the item `kp`: an
+    item's id is made from its name as it was listed, its size and its first megabyte (its time, when it was only an
+    iCloud placeholder), so a file that gives the same id again is the file that was added. Else None. Never a link,
+    never a file in the Assistant's own folders; a cloud placeholder is never opened."""
+    try:
+        p = Path(os.path.abspath(str(place)))
+        if p.is_symlink() or not p.is_file() or this_computer.cloud_only(p):
+            return None
+        if any(_inside(p, o) for o in own) or _inside(p, kit):
+            return None
+        fs = p.stat()
+        head = head_hash(p)
+    except OSError:
+        return None
+    if kp not in (new_id(name, fs.st_size, head, int(fs.st_mtime)), new_id(name, fs.st_size, None, int(fs.st_mtime))):
+        return None                                         # guard: only the very file, never one that merely has its name
+    return p, fs, head
+
+
+def _talking_kept(hid):
+    """T43. What the kit still knows of its talking videos, only read: (the keys of the videos whose facts the talking page
+    kept, {name in the kit, folded: name} of the videos its talking reels are made from). The box's log never says which
+    page a video was for, and a video chosen on the talking reel page is not in that log at all."""
+    _how, facts = record_file.look(hid / "talking" / "facts.json", wait=0.3)
+    _how, rec = record_file.look(hid / "talking.json", wait=0.3)
+    rec = rec if isinstance(rec, dict) else {}
+    reels = [rec] + [v.get("data") for v in (rec.get("versions") if isinstance(rec.get("versions"), list) else []) if isinstance(v, dict)]
+    names = [x["video"] for x in reels if isinstance(x, dict) and isinstance(x.get("video"), str) and x["video"]]
+    return set(facts) if isinstance(facts, dict) else set(), {_fold(n): n for n in names}
+
+
+def repair(kit):
+    """T43 (v26 drive safety). `kit_points.py repair "<kit>"`: the way out when a pointing kit's record can't be used.
+
+    - The record reads and holds every photo the list names: nothing to do, nothing is written.
+    - The record is damaged or not there and its earlier copy reads: the record is written again from the earlier copy.
+    - BOTH are damaged or gone: the record is REBUILT FROM THE KIT'S NUMBERED LIST (.kit/sheet.json), which has every
+      photo's number, name, size as a picture and id. Every number is kept; `next` starts above the highest.
+    A pointing kit's list does not say where a photo is, so each place comes from what was written down when it was
+    added or followed (new_kit_box's log, and the kit's own log of finds), and is taken ONLY when the file there
+    gives the item's own id again (its name as listed, its size, its first megabyte: _proved). Nothing is guessed:
+    a photo that can't be proven where the logs say it was (moved since, saved again since, its drive unplugged) is
+    left out and NAMED; the page then says to pick it again with + Add photos and videos, and it goes back under its
+    own number (point()'s own road), or `repair` again once its drive is in. A video is put back the same way, when
+    the kit's own kept facts hold its key too (those say which page it was for as well: Footage, the talking reel, or
+    both); one that can't be is named, to add again.
+    The files that could not be read are KEPT under kit-points.damaged-<date>-<pid>.json, never deleted. Only the
+    kit's own record is written, once. Safe to run twice. Their photos and videos are only read.
+
+    Returns {"ok" (everything is back), "state": "fine" | "prev" | "rebuilt", "photos", "videos" (put back),
+             "unplaced": [{"n", "name"}], "videos_again": [names], "talking_again": [those of them that are for the
+             talking reel page], "words"}. Raises Trouble in plain words when the
+    record can't be read at this moment (that is never "damaged"), or the list can't be read either."""
+    kit = Path(kit)
+    none = {"ok": False, "state": "fine", "photos": 0, "videos": 0, "unplaced": [], "videos_again": [], "talking_again": []}
+    if not is_pointing(kit):
+        return dict(none, words=WORDS["not_pointing"])
+    hid = kit / ".kit"
+    own = _assistant_places()
+    forget_drives()
+    with _Held(kit):
+        raws = {}
+        for name in (POINTS, PREV):
+            try:
+                raws[name] = (hid / name).read_bytes()
+            except FileNotFoundError:
+                raws[name] = None
+            except OSError:
+                raise Trouble(WORDS["record"])              # guard: can't read it right now is never "damaged"
+        main_ok = raws[POINTS] is not None and _record(raws[POINTS]) is not None
+        prev_ok = raws[PREV] is not None and _record(raws[PREV]) is not None
+        sheet, how = _sheet(kit)
+        if not main_ok and (how == "bad" or (how == "none" and (raws[POINTS] is not None or raws[PREV] is not None))):
+            raise Trouble(WORDS["repair_no_list"])          # guard: with no list to hold it to, nothing is rebuilt and nothing is guessed
+        if main_ok or prev_ok:
+            st = _for_write(kit, heal=True)
+            state = "fine" if main_ok else "prev"
+        else:
+            listed = _listed_ids(kit)
+            if how != "ok":
+                if _logged(kit):                                                # it did have photos: never called fine
+                    raise Trouble(WORDS["repair_no_list"])
+                return dict(none, ok=True, words=WORDS["repair_fine"])          # a kit with no record yet and no list: nothing to rebuild
+            for name in (POINTS, PREV):
+                if raws[name] is not None:
+                    _aside(hid, raws[name])                 # kept, never deleted
+                    if not _kept_aside(hid, raws[name]):    # guard: could not be kept: nothing is written over it
+                        raise Trouble(WORDS["didnt"])
+            st = {"next": max([1] + [n + 1 for n in listed.values()]), "points": {}, "lost": dict(listed), "disk": _mark(raws[POINTS])}
+            state = "rebuilt"
+        rows = {x["kp"]: x for x in (sheet or {}).get("photos", [])
+                if isinstance(x, dict) and isinstance(x.get("kp"), str) and type(x.get("n")) is int}
+        places = {}                                         # id -> the places written down for it, the newest first
+        for x in _logged(kit):
+            places.setdefault(x["id"], []).insert(0, (x["src"], x["run"]))
+        try:
+            for run in reversed(_finds(kit)["runs"]):
+                for step in run["plan"]:
+                    if isinstance(step, dict) and isinstance(step.get("id"), str) and isinstance(step.get("to"), str):
+                        places.setdefault(step["id"], []).insert(0, (step["to"], ""))
+        except OSError:
+            pass
+        when = now_iso()
+        back, unplaced = [], []
+        held = {p["n"] for p in st["points"].values() if p["what"] == "photo"}
+        for kp, n in sorted(st["lost"].items(), key=lambda kv: kv[1]):
+            row = rows.get(kp) or {}
+            name = Path(str(row.get("file") or "")).name
+            hit = None
+            for place, run in (places.get(kp, []) if name and n not in held else []):
+                got = _proved(kit, place, name, kp, own)
+                if got is not None:
+                    hit = (run, got)
+                    break
+            if hit is None:
+                unplaced.append({"n": n, "name": name or f"photo {n}"})     # named, never guessed
+                continue
+            run, (p, fs, head) = hit
+            st["points"][kp] = {"id": kp, "what": "photo", "name": name, "place": str(p), "drive": this_computer.drive_of(p),
+                                "size": fs.st_size, "mtime": int(fs.st_mtime), "head": head, "added": when, "run": run, "was": [],
+                                "n": n, "w": int(row.get("w") or 0), "h": int(row.get("h") or 0), "way": row.get("way") or "tall",
+                                "repaired": when}
+            held.add(n)
+            back.append(kp)
+        v_back, v_again, t_again = [], [], []
+        if state != "fine" or _fell_read(kit).get("videos"):
+            _how, facts = record_file.look(hid / "footage" / "facts.json", wait=0.3)
+            facts = facts if isinstance(facts, dict) else {}
+            talk_keys, talk_names = _talking_kept(hid)
+            vnames = {_fold(p.get("vname") or p["name"]) for p in st["points"].values() if p["what"] == "video"}
+            for vid, srcs in sorted(_logged_videos_not_in(kit, st["points"]).items()):
+                hit = None
+                for src in srcs:
+                    got = _proved(kit, src, Path(src).name, vid, own)
+                    vname = _free_vname(Path(src).name, vnames) if got is not None else None
+                    vkey = _vkey(vname, got[1].st_size, int(got[1].st_mtime)) if vname is not None else ""
+                    roles = [role for role, keys in (("footage", facts), ("talking", talk_keys)) if vkey in keys]
+                    if roles:
+                        hit = (vname, got, roles)           # guard: its own key is in the kit's kept facts: this kit had this very video
+                        break
+                if hit is None:
+                    v_again.append(Path(srcs[0]).name)
+                    if _fold(Path(srcs[0]).name) in talk_names:
+                        t_again.append(Path(srcs[0]).name)
+                    continue
+                vname, (p, fs, head), roles = hit
+                vnames.add(_fold(vname))
+                st["points"][vid] = {"id": vid, "what": "video", "name": p.name, "place": str(p), "drive": this_computer.drive_of(p),
+                                     "size": fs.st_size, "mtime": int(fs.st_mtime), "head": head, "added": when, "run": "", "was": [],
+                                     "role": roles[0], "vname": vname, "vkey": _vkey(vname, fs.st_size, int(fs.st_mtime)),
+                                     "repaired": when}
+                if roles[1:]:
+                    st["points"][vid]["also"] = roles[1:]
+                v_back.append(vid)
+            for key, name in sorted(talk_names.items()):    # a talking reel's video that nothing above put back or named
+                if key not in vnames and name not in v_again:
+                    v_again.append(name)
+                    t_again.append(name)
+        res = dict(none, state=state, photos=len(back), videos=len(v_back), unplaced=unplaced, videos_again=sorted(set(v_again)),
+                   talking_again=sorted(set(t_again)))
+        res["ok"] = not unplaced and not res["videos_again"]
+        if state == "fine" and not back and not v_back:
+            words = WORDS["repair_fine"]                    # nothing is written
+        else:
+            _save(kit, st)                                  # one save
+            try:
+                before = (hid / PREV).read_bytes()
+                if _record(before) is None:                 # the version before could not be read either: the record just
+                    _aside(hid, before)                     # written is kept as it (its damaged bytes are kept aside)
+                    _keep_prev(hid / POINTS, PREV)
+            except OSError:
+                pass
+            words = WORDS["repair_list"] if state == "rebuilt" else WORDS["repair_prev"] if state == "prev" else ""
+            if back or v_back:
+                one = len(back) + len(v_back) == 1
+                words += WORDS["repair_back"].format(n=_cap(_counted(len(back), len(v_back))), are="is" if one else "are",
+                                                     they="it" if one else "they")
+        if unplaced:
+            one = len(unplaced) == 1
+            words += WORDS["repair_rest"].format(n=f"{len(unplaced):,} photo{_s(len(unplaced))}", they="it" if one else "they",
+                                                 arent="isn't" if one else "aren't", were="was" if one else "were",
+                                                 them="it" if one else "them", their="its" if one else "their",
+                                                 go="goes" if one else "go", numbers="number" if one else "numbers")
+        if res["videos_again"]:
+            k = len(res["videos_again"])
+            words += WORDS["repair_videos"].format(n=f"{k:,} video{_s(k)}", isnt="isn't" if k == 1 else "aren't", it="it" if k == 1 else "them")
+        res["words"] = words.strip()
+    if back or v_back:
+        _warm_note(kit, add_ids=back + v_back)              # their small copies are looked at again by the next look
+    return res
 
 
 # ---------------------------------------------------------------- Find my photos, and a rename followed
@@ -1468,7 +1979,13 @@ def _fits(pt, to, need_head):
         return None
 
 
-def _apply(st, plan, need_head):
+def _press_of(run):
+    """T11: the mark a press leaves on every line it changes, from its own logged run (a run cut off and finished later
+    leaves the same one). None for a rename, and for a run logged by an older version."""
+    return {"id": str(run.get("id")), "by": "find", "at": run["at"]} if run.get("by") == "find" and isinstance(run.get("at"), (int, float)) else None
+
+
+def _apply(st, plan, need_head, press=None):
     """Move each planned point to its new place, when it is still at the old one and the file at the new one fits.
     ours (kit points): a point whose file was saved again before it moved (changed) moves too, still marked as saved
     again, so Use the new versions takes it there: by the Assistant's own rename (need_head False) when nothing is
@@ -1480,15 +1997,15 @@ def _apply(st, plan, need_head):
             continue
         fs = _fits(pt, step.get("to"), need_head)
         if fs is None:
-            if (step.get("changed") or not need_head) and _moved_keeping(pt, step):
+            if (step.get("changed") or not need_head) and _moved_keeping(pt, step, press):
                 n += 1
             continue
-        _moved_to(pt, Path(str(step["to"])), fs)
+        _moved_to(pt, Path(str(step["to"])), fs, press)
         n += 1
     return n
 
 
-def _moved_keeping(pt, step):
+def _moved_keeping(pt, step, press=None):
     """ours (kit points): the point follows its file to `to` but keeps the size, time and first megabyte it was added
     with, so it reads as saved again there (where(): "changed") and is never used silently; Use the new versions takes
     it. Only when nothing is at `from` any more (the file went to `to`), `to` has the point's own name, and it is a real
@@ -1503,8 +2020,7 @@ def _moved_keeping(pt, step):
             return False                                    # guard: only a file of its own name, never another photo
     except OSError:
         return False
-    was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
-    was.append({"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()})
+    was = _was(pt, press)
     pt.update(place=str(to), drive=this_computer.drive_of(to), was=was[-WAS_KEEP:])
     pt.pop("cloud", None)
     return True
@@ -1533,7 +2049,7 @@ def _finish_logged(kit, st):
     for run in log["runs"]:
         if run.get("done"):
             continue
-        n += _apply(st, run["plan"], run.get("by") == "find")
+        n += _apply(st, run["plan"], run.get("by") == "find", _press_of(run))
         if any(_still_to_see(st, step) for step in run["plan"]):
             continue                    # its drive isn't plugged in right now: the plan stays written down for the next writer
         run["done"] = True
@@ -1577,7 +2093,8 @@ def find(kit, folder):
         return dict(none, words=WORDS["find_inside"])
     forget_drives()
     index, byname = {}, {}
-    for rel in posts.walk(src):
+    shut = []                                                   # D1 (v26 drive safety): folders in there that couldn't be opened
+    for rel in posts.walk(src, shut):
         if what_of(rel) is None:
             continue
         p = src / rel
@@ -1592,7 +2109,7 @@ def find(kit, folder):
         st = _for_write(kit)
         _finish_logged(kit, st)
         plan, already, missing, taken, clouds, others = [], 0, [], set(), 0, 0
-        found_p = found_v = lost_p = lost_v = resaved = 0
+        found_p = found_v = lost_p = lost_v = resaved = named_p = named_v = 0
         for pt in sorted(st["points"].values(), key=lambda p: (p["what"], p.get("n") or 0, p["name"])):
             w = where(kit, pt)
             if w["state"] == "here":
@@ -1617,8 +2134,8 @@ def find(kit, folder):
                 if len(same) == 1:
                     taken.add(str(same[0]))
                     plan.append({"id": pt["id"], "from": pt["place"], "to": str(same[0]), "changed": True})
-                    found_p += pt["what"] == "photo"
-                    found_v += pt["what"] == "video"
+                    named_p += pt["what"] == "photo"        # T11 (v26 drive safety): taken by its name alone: never counted as found
+                    named_v += pt["what"] == "video"
                     resaved += 1
                     continue
             if hit is None:
@@ -1636,26 +2153,34 @@ def find(kit, folder):
             res["ok"] = not (missing or others or clouds)
             res["words"] = (WORDS["found_none"] if missing or others else WORDS["found_cloud"].format(
                 n=f"{clouds:,} of them", are="is" if clouds == 1 else "are") if clouds else WORDS["found_all_already"])
+            res["words"] += _shut_words(shut, src) if missing else ""
             return res
         log = _finds(kit)
         run = {"id": hashlib.sha1(f"{time.time()}|{os.getpid()}".encode()).hexdigest()[:10], "when": now_iso(), "by": "find",
-               "folder_name": src.name, "plan": plan, "done": False, "found": len(plan), "not_found": len(missing)}
+               "folder_name": src.name, "plan": plan, "done": False, "found": len(plan), "not_found": len(missing), "at": time.time()}
         log["runs"].append(run)
         _log_find(kit, log)                                 # the plan first, before the record changes
         _stop_for_tests("find")
-        _apply(st, plan, True)
+        _apply(st, plan, True, _press_of(run))
         _save(kit, st)                                      # one save
         run["done"] = True
         _log_find(kit, log)
-        words = WORDS["found"].format(found=_found_words(found_p, found_p + lost_p, found_v, found_v + lost_v), folder=src.name)
-        if resaved:                                         # ours (kit points)
+        words = WORDS["found"].format(found=_found_words(found_p, found_p + named_p + lost_p, found_v, found_v + named_v + lost_v),
+                                      folder=src.name) if found_p or found_v else ""
+        if resaved:                                         # T11 (v26 drive safety): the true words
             one = resaved == 1
-            words += WORDS["found_resaved"].format(n="1 of them" if one else f"{resaved:,} of them", were="was" if one else "were",
-                                                   them="it" if one else "them", they="it" if one else "they", are="is" if one else "are")
+            what = ("a photo or video" if one else "photos and videos") if named_p and named_v else \
+                   ("a photo" if one else "photos") if named_p else ("a video" if one else "videos")
+            words = (words + " " + WORDS["found_by_name"].format(
+                n=f"{resaved:,} file{_s(resaved)}", folder="it" if words else src.name, has="has" if one else "have", what=what,
+                isnt="isn't the file" if one else "aren't the files", them="it" if one else "them",
+                theyre=f"it's a different {'photo' if named_p else 'video'}" if one else
+                f"they're different {what if not (named_p and named_v) else 'files'}")).strip()
         if missing:
             one = len(missing) == 1
             words += WORDS["found_rest"].format(rest=_counted(lost_p, lost_v) + (" wasn't" if one else " weren't"),
                                                 they="it stays" if one else "they stay", they2="it was" if one else "they were")
+            words += _shut_words(shut, src)
         res["words"] = words
     try:
         warm(kit, ids=[s["id"] for s in plan])
@@ -1664,6 +2189,16 @@ def find(kit, folder):
     except (Exception, SystemExit):  # noqa: BLE001  (the small copies are made by the next look)
         pass
     return res
+
+
+def _shut_words(shut, src):
+    """D1 (v26 drive safety): the folders under the one they picked that couldn't be opened, so "wasn't there" is never said
+    of a place nobody could look in. "" on every ordinary day. Names only, never a path."""
+    if not shut:
+        return ""
+    one, names = len(shut) == 1, [Path(r).name or src.name for r in shut]
+    return WORDS["find_shut"].format(n="A folder" if one else f"{len(shut)} folders", it="it" if one else "they",
+                                     names=", ".join(names[:3]) + ("…" if len(names) > 3 else ""))
 
 
 def _found_words(fp, of_p, fv, of_v):
@@ -1696,21 +2231,29 @@ def _stop_for_tests(where_):
         os._exit(9)
 
 
-def accept_changed(kit):
+def accept_changed(kit, strict=False):
     """Use the new versions: every item that was saved again under its name where it was (changed) is recorded as
     it is now (its size, time and first megabyte; a photo's size as a picture). Same id, same number, same name in
     the kit; a video gets a new key (its length and stills are another film's). New small copies are made; the
-    earlier ones stay where they are."""
+    earlier ones stay where they are.
+    `strict` (N23, v26 drive safety; the chat's `accept`, a process of its own): each file's first megabyte is read,
+    so one that is another file under the recorded size and time is taken too. A page's press reads them only when the
+    look finds nothing saved again: the look that refused the make is usually this same page server's, which remembers
+    what it found (_HEAD_OFF), but a server that has started over since does not, and the button must never do nothing."""
     kit = Path(kit)
     if not is_pointing(kit):
         return {"ok": False, "n": 0, "words": WORDS["not_pointing"]}
     forget_drives()
     ids, p_n, v_n = [], 0, 0
+    at = time.time()                                        # T11 (v26 drive safety): this press's own mark
+    press = {"id": hashlib.sha1(f"{at}|{os.getpid()}|accept".encode()).hexdigest()[:10], "by": "accept", "at": at}
     with _Held(kit):
         st = _for_write(kit)
         _finish_logged(kit, st)
+        if not strict and not any(where(kit, pt)["state"] == "changed" for pt in st["points"].values()):
+            strict = True                                   # N23: the gate held a file this look can't tell from the one added
         for pt in st["points"].values():
-            w = where(kit, pt)
+            w = where(kit, pt, strict)
             if w["state"] != "changed":
                 continue
             p, _away = place_now(pt)
@@ -1723,6 +2266,9 @@ def accept_changed(kit):
                 continue
             vers = [x for x in (pt.get("versions") or []) if isinstance(x, dict)]
             vers.append({"size": pt["size"], "mtime": pt.get("mtime"), "head": pt.get("head"), "until": now_iso()})
+            was = _was(pt, press)                           # T11: the whole of what it replaces, so the press can be put back
+            was[-1].update({k: pt.get(k) for k in FACTS if k in pt})
+            pt["was"] = was[-WAS_KEEP:]
             pt.update(size=fs.st_size, mtime=int(fs.st_mtime), head=head, versions=vers[-WAS_KEEP:])
             if pt["what"] == "photo":
                 pt["w"], pt["h"], pt["way"] = _measure(p)
@@ -1747,6 +2293,101 @@ def accept_changed(kit):
     return {"ok": True, "n": len(ids), "words": WORDS["accepted"].format(versions="version" if len(ids) == 1 else "versions", n=_counted(p_n, v_n))}
 
 
+def _copies_aside(kit, pt, then):
+    """T11 (v26 drive safety). `back` is about to make this photo what it was (`then`) before Use the new versions. The
+    small copies made of the file that press took are set aside in the kit's hidden folder (never deleted): when the
+    photos can't be reached the pages show the NEWEST copy there is, so they would go on showing the other file's.
+    A copy's name carries its photo's size and time, and only copies of what is being given up are moved. Best effort."""
+    import arrange
+    mine = re.compile(r"%04d-([0-9]+)-[0-9a-f]{6}-([0-9]+)-([0-9]+)\.jpg" % pt["n"])
+    of = lambda facts: (facts.get("size"), int(facts.get("mtime") or 0))
+    d = arrange.previews_dir(kit)
+    try:
+        have = [(n, m.group(1), (int(m.group(2)), int(m.group(3)) // 10 ** 9), m.group(3)) for n in os.listdir(d) for m in [mine.fullmatch(n)] if m]
+    except OSError:
+        return
+    drop = [n for n, _edge, what, _ns in have if what == of(pt)]
+    if of(pt) == of(then):
+        # another file under the very same size and second (N23): told apart by the finer time of the one that is there
+        # now, and only where a copy with another time (the earlier photo's) stays
+        try:
+            p, _away = place_now(pt)
+            ns = str(p.stat().st_mtime_ns) if p is not None else ""
+        except OSError:
+            ns = ""
+        drop = [n for n, edge, what, t in have if what == of(pt) and t == ns and any(e == edge and w == what and x != ns for _n, e, w, x in have)]
+    for n in drop:
+        try:
+            aside = d.with_name(COPIES_ASIDE)
+            aside.mkdir(exist_ok=True)
+            to, i = aside / n, 1
+            while not this_computer.rename_new(d / n, to):
+                i += 1
+                to = aside / f"{n[:-4]} ({i}).jpg"
+        except OSError:
+            pass
+
+
+def back(kit):
+    """T11 (v26 drive safety), `kit_points.py back "<kit>"`: put back the last press of Find my photos or Use the new
+    versions, for when the files it took are not theirs to use here. Only the kit's record is written (the version
+    before kept): each line that press changed is what it was before it, from what the press left in "was". No file is
+    opened, moved or changed; no number moves. The small copies made of the files that press took are set aside in the
+    kit's hidden folder, so no page shows them for this kit's photos (_copies_aside). Run again, the press before that one is put back; with none left,
+    nothing is written. (A press of an older version left no mark, and is never guessed at.)"""
+    kit = Path(kit)
+    none = {"ok": True, "n": 0, "by": "", "words": WORDS["back_none"]}
+    if not is_pointing(kit):
+        return dict(none, ok=False, words=WORDS["not_pointing"])
+    forget_drives()
+    with _Held(kit):
+        st = _for_write(kit)
+        _finish_logged(kit, st)
+
+        def marks(pt):
+            return [x["press"] for x in pt.get("was") or [] if isinstance(x, dict) and isinstance(x.get("press"), dict)
+                    and isinstance(x["press"].get("at"), (int, float)) and x["press"].get("by") in ("find", "accept")]
+        every = [m for pt in st["points"].values() for m in marks(pt)]
+        if not every:
+            return none
+        last = max(every, key=lambda m: m["at"])
+        ids, p_n, v_n = [], 0, 0
+        for pt in st["points"].values():
+            i = next((i for i, x in enumerate(pt.get("was") or []) if isinstance(x, dict) and isinstance(x.get("press"), dict)
+                      and x["press"].get("id") == last.get("id")), None)
+            if i is None:
+                continue
+            w = pt["was"][i]
+            if last["by"] == "find":
+                pt.update(place=w["place"], drive=w.get("drive"), mtime=w.get("mtime"))
+                if w.get("cloud") is True:
+                    pt["cloud"] = True
+            else:                                           # where it is stays (it may have been followed since): what it is goes back
+                if pt["what"] == "photo":
+                    _copies_aside(kit, pt, w)               # before the save: a stop in between only means they are made again
+                for k in FACTS:
+                    if k in w:
+                        pt[k] = w[k]
+                    elif k != "mtime":
+                        pt.pop(k, None)
+                pt["versions"] = [x for x in pt.get("versions") or [] if isinstance(x, dict)][:-1]
+                if not pt["versions"]:
+                    pt.pop("versions")
+            pt["was"] = pt["was"][:i] + pt["was"][i + 1:]
+            ids.append(pt["id"])
+            p_n += pt["what"] == "photo"
+            v_n += pt["what"] == "video"
+        _save(kit, st)                                      # one save
+    one = len(ids) == 1
+    try:
+        relist(kit)                                         # a photo's size as a picture may be the earlier one's again; no number moves
+    except (Trouble, Exception, SystemExit):  # noqa: BLE001
+        pass
+    return {"ok": True, "n": len(ids), "by": last["by"],
+            "words": WORDS["back_" + last["by"]].format(n=_counted(p_n, v_n), are="is" if one else "are", they="it" if one else "they",
+                                                        were="was" if one else "were")}
+
+
 def _pointing_kits():
     """Every post kit in Your Content that points: [Path]."""
     try:
@@ -1769,8 +2410,25 @@ def _pointing_kits():
 
 
 def _under(place, folder):
-    """The part of a place after a folder (forward slashes), "" when they are the same place, None when outside."""
-    return this_computer._under(place, folder)
+    """The part of a place after a folder (forward slashes), "" when they are the same place, None when outside.
+    N25 (v26 drive safety): an accented name can be spelled two ways (one letter, or letter + accent), and the kit's record
+    and the backup's may not spell a folder the same way: the folders are compared in one spelling. The part after is
+    handed back as the place spells it."""
+    got = this_computer._under(place, folder)
+    if got is not None:
+        return got
+    key = this_computer.name_key
+    p, f = os.path.abspath(str(place)), os.path.abspath(str(folder)).rstrip("/\\")
+    if key(p) == p and key(f) == f:
+        return None                                         # both in the one spelling already: outside
+    if this_computer.WINDOWS:
+        p = p.replace("\\", "/")
+        f = f.replace("\\", "/")
+    pp, fp = p.split("/"), f.split("/")
+    a, b = [key(x) for x in pp[:len(fp)]], [key(x) for x in fp]
+    if this_computer.WINDOWS:                               # (a PC ignores capitals, as this_computer._under does there)
+        a, b = [x.lower() for x in a], [x.lower() for x in b]
+    return "/".join(pp[len(fp):]) if a == b else None
 
 
 def follow(moves, by="rename"):
@@ -1881,6 +2539,7 @@ BANNER_JS = r"""
     now = s;
     if (!pressed && last && last !== (s.state || '') + '|' + (s.drive || '')) clear();
     var words = s.words || '', quiet = false;
+    if (s.note) words = words ? words + ' ' + s.note : s.note;
     if (s.warm && s.warm.words) {
       if (!words) { words = s.warm.words; quiet = true; }
       else if (s.warm.state === 'waiting') words += ' ' + s.warm.words;
@@ -2008,6 +2667,10 @@ def main():
     fd = sub.add_parser("find", help="Find my photos: point at the files in this folder that match by name, size and first megabyte")
     fd.add_argument("kit")
     fd.add_argument("folder")
+    sub.add_parser("repair", help="put back a record that can't be read: from its earlier copy, or rebuilt from the numbered list"
+                   ).add_argument("kit")
+    sub.add_parser("back", help="put back the last press of Find my photos or Use the new versions (only the kit's record; no file is touched)"
+                   ).add_argument("kit")
     wm = sub.add_parser("warm", help="make the small copies that are still to make")
     wm.add_argument("kit")
     wm.add_argument("--background", action="store_true")
@@ -2031,9 +2694,24 @@ def main():
                 say("Not there: " + ", ".join(res["names_missing"]) + ("…" if res["not_found"] > 5 else ""))
             return 0 if res["ok"] else 1
         if a.cmd == "accept":
-            res = accept_changed(kit)
+            res = accept_changed(kit, strict=True)
             say(res["words"])
             return 0
+        if a.cmd == "back":                                 # T11 (v26 drive safety)
+            res = back(kit)
+            say(res["words"])
+            return 0 if res["ok"] else 1
+        if a.cmd == "repair":                               # T43 (v26 drive safety)
+            res = repair(kit)
+            say(res["words"])
+            if res["unplaced"]:
+                say("Not put back: " + ", ".join(f"photo {x['n']} ({x['name']})" for x in res["unplaced"][:10])
+                    + ("…" if len(res["unplaced"]) > 10 else ""))
+            if res["videos_again"]:
+                say("Videos to add again: " + ", ".join(res["videos_again"][:10]) + ("…" if len(res["videos_again"]) > 10 else ""))
+            if res["talking_again"]:
+                say("Choose on the talking reel page, not in the box: " + ", ".join(res["talking_again"][:10]))
+            return 0 if res["ok"] else 1
         if a.cmd == "where":
             pt = _by_number(kit).get(a.n)
             if pt is None:
@@ -2045,12 +2723,20 @@ def main():
             return 0
         ph, vi = count(kit)
         why = why_unreadable(kit)
+        try:
+            note = fell_back_line(kit, "chat")              # N24 (v26 drive safety): said once
+        except (Exception, SystemExit):  # noqa: BLE001
+            note = ""
         if why:
             say("STOP: " + why)
+            if note:
+                say(note)
             return 1
-        c = check(kit)
+        c = check(kit, strict=a.cmd == "check")             # (N23: `status` only looks; `check` is the gate, and reads)
         say(f"{shoot_name(kit)}: {ph} photo{_s(ph)} and {vi} video{_s(vi)}, used where they are (nothing is copied).")
         say("Every one can be used right now." if c["ok"] else c["words"])
+        if note:
+            say(note)
         return 0 if c["ok"] or a.cmd == "status" else 1
     except Trouble as t:
         say("STOP: " + str(t))

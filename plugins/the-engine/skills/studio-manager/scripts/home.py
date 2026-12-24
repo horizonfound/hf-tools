@@ -59,7 +59,6 @@ import home_base  # noqa: E402  (the home base's words, look and two screens)
 import backup_popup  # noqa: E402  (Back up a card, the box on this page that starts the backup itself)
 import about_you  # noqa: E402  (round 33: the get-to-know-you pop-up and card)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
-from where import same_place  # noqa: E402  (two recorded paths, the same folder? case-blind on a PC)
 this_computer.utf8_output()
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -183,6 +182,8 @@ HELLO_WORDS = {
     "first": "They have never been here. Introduce yourself with the first-time script in the skill. No rundown of the day.",
     "new": "They've said hello before but haven't done anything yet. One warm line and the one first step. No introduction again, no rundown.",
     "getting-started": "They've done one side but not the other. Never what is due or late (Nicole, Nov 22): a card that is in, if there is one, then one line inviting them to what they haven't tried.",
+    # their settings are there and can't be read (drive safety, T16): never the first-time introduction
+    "settings-unreadable": "Their settings can't be read right now, and nothing was changed. They are NOT new: no introduction and no first step. Say so in one plain line, then run studio_file.py found and read back what it shows; adopt it only on their yes.",
     "regular": "They know their way around. A warm line and a card that is in, if there is one; never what is due, late or waiting to post (Nicole, Nov 22). Then what they can say next.",
 }
 
@@ -206,10 +207,19 @@ def hello(mark=False):
         stage = "regular"
     else:
         stage = "getting-started"
+    if home_base.settings_unreadable():
+        stage = "settings-unreadable"
     out = {"stage": stage, "what_to_say": HELLO_WORDS[stage], "hellos_before": h.get("count", 0),
            "name": brand.own_name(), "card_in": bool(g["card"]),
            "not_tried": [k for k in ("backup", "posts") if not did[k]],
            "done": {c: {"times": d["count"], "last_note": d.get("note")} for c, d in done.items()}}
+    try:
+        import posting_queue
+        trouble = posting_queue.queue_trouble()
+    except (Exception, SystemExit):  # noqa: BLE001
+        trouble = ""
+    if trouble:                              # only when it can't be read: say it in one plain line after the hello
+        out["posting_queue"] = trouble
     if mark:
         with _JOURNEY_LOCK:
             j = load_journey()               # read again: a click may have been saved while the day was gathered
@@ -230,7 +240,8 @@ def card_in():
     if pretend:
         name, _, n = pretend.partition(":")
         return {"name": name, "files": int(n)} if n.isdigit() else None
-    for c in this_computer.cards():   # /Volumes on a Mac, drive letters on a PC
+    import studio_file
+    for c in studio_file.cards_in():   # /Volumes on a Mac, drive letters on a PC; never a drive they said is their own (T5)
         n = 0
         for root, _, files in os.walk(Path(c["path"]) / "DCIM"):
             n += len([f for f in files if not f.startswith(".")])
@@ -296,7 +307,7 @@ def gather():
         backed = [s for s in q["shoots"] if s.get("studio")]
         if backed:
             last = max(backed, key=lambda s: s.get("added", ""))
-            same = [s for s in backed if same_place(s.get("studio"), last["studio"])]
+            same = [s for s in backed if edit_queue.same_backup(s.get("studio"), last["studio"])]     # (N43: however its place was typed)
             g["last_backup"] = {"when": (last.get("added") or "")[:10], "shoots": len(same), "photos": sum(s.get("count") or 0 for s in same),
                                 "clips": sum(s.get("clips") or 0 for s in same)}
     except (Exception, SystemExit):     # an unreadable queue.json ends edit_queue.load with SystemExit: the page still comes
@@ -308,7 +319,7 @@ def gather():
             g["tank"] = posting_queue.tank_words(p)
         for r in posting_queue.reminders(p):
             g["notes"].append(("post", r if isinstance(r, str) else r.get("words", "")))
-    except Exception:
+    except (Exception, SystemExit):     # a damaged posting.json ends posting_queue.load with SystemExit: the hello and the page still come
         pass
     try:
         import posts
@@ -799,6 +810,7 @@ def facts(force_year=False, start=False):
          "year": None, "recap": None, "recap_hidden": False, "year_bar": None,
          "hello": None, "hello_photos": [], "tiles": [], "grid": []}
     pics = _Photos()
+    f["settings"] = home_base.settings_unreadable()      # the plain line, when their settings can't be read (T16)
     try:
         f["card"] = card_in()
     except Exception:  # noqa: BLE001
@@ -810,14 +822,16 @@ def facts(force_year=False, start=False):
         backed = [s for s in q["shoots"] if isinstance(s, dict) and s.get("studio")]
         if backed:
             last = max(backed, key=lambda s: s.get("added") or "")
-            same = [s for s in backed if same_place(s.get("studio"), last["studio"])]
+            same = [s for s in backed if edit_queue.same_backup(s.get("studio"), last["studio"])]     # (N43: however its place was typed)
             b = {"when": (last.get("added") or "")[:10], "photos": sum(s.get("count") or 0 for s in same if isinstance(s.get("count"), int)),
                  "clips": sum(s.get("clips") or 0 for s in same if isinstance(s.get("clips"), int)), "state": "unknown"}
             try:
-                rec = home_base.records_of(last["studio"])
+                rec = home_base.records_today(last["studio"], home_base.note_of(last))
                 st = home_base.backup_status(rec) if rec else {"known": False}
                 if st.get("known"):
                     b["state"] = "sample" if st.get("sample") else "safe" if st.get("safe") is True else "look"
+                    if st.get("words") and b["state"] == "look":
+                        b["words"] = st["words"]            # v26 drive safety (D6, D13, T24): what is wrong, said here too
             except Exception:  # noqa: BLE001
                 pass
             f["backup"] = b
@@ -1714,7 +1728,7 @@ def now_boxes(f):
         except Exception:  # noqa: BLE001
             count = f"{b['photos']:,} photos"
         small, dot = {"safe": (W("n1_last_small").format(count=count), "green"), "sample": (W("n1_last_sample"), "yellow"),
-                      "look": (W("n1_last_look"), "red")}.get(b["state"], (W("n1_last_plain").format(count=count), ""))
+                      "look": (b.get("words") or W("n1_last_look"), "red")}.get(b["state"], (W("n1_last_plain").format(count=count), ""))
         boxes.append(_now(dot, W("n1_last").format(day=short_day(b["when"])).strip(), small, late=b["state"] == "look"))
     else:
         boxes.append(_now("", W("n1_none"), W("n1_none_small")))
@@ -1966,6 +1980,7 @@ def page_html(query="", start=False):
             # Dec 3, round 3: a tiny ? to the right of Open my Assistant folder opens How it works (hover: its label)
             f"<button type='button' class='hq top' id='howQ' aria-label='{e(W('how_q'), quote=True)}' aria-haspopup='dialog'>?<span class='tip2' aria-hidden='true'>{e(W('how_q'))}</span></button></span></div>"
             f"<p class='offline' id='offline' hidden>{e(W('offline'))}</p>"
+            + (f"<p class='offline' id='cantRead' role='status'>{e(f['settings'])}</p>" if f.get("settings") else "") +
             f"{hello}{big}{low}"
             f"{backup_popup.panel_html()}{pcal}{about_you.home_card()}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}{how_box(f)}{about_you.home_popup()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"
