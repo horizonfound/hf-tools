@@ -1207,7 +1207,12 @@ class Shoot:
                 say("  " + RECORD_TROUBLE[0].upper() + RECORD_TROUBLE[1:] + ".")
                 self.problems += len(todo)
                 return []
-            rec, rows, stamp = reel_page.sync(kit)
+            try:
+                rec, rows, stamp = reel_page.sync(kit)
+            except reel_page.RecordUnreadable:             # D14: it stopped reading since the look just above
+                say("  " + RECORD_TROUBLE[0].upper() + RECORD_TROUBLE[1:] + ".")
+                self.problems += len(todo)
+                return []
             if not rows:
                 say("  This shoot's numbered list of photos can't be read right now, so its reels were not brought.")
                 self.problems += len(todo)

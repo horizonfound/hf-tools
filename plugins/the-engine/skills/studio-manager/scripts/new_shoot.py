@@ -587,7 +587,7 @@ def _running(d):
         return True
     try:
         with open(LOCK, "ab") as f:
-            if this_computer.try_lock(f):
+            if this_computer.try_lock(f, shared=True):      # shared: two pages asking at once never take each other for the job
                 this_computer.unlock(f)
                 return False
     except OSError:
@@ -599,11 +599,14 @@ def job():
     """What the page follows: {state: none | working | done | stopped, words, done, of, kit, go}. A job whose process
     is gone while its record still says working is "stopped" (picking the same folder again finishes it)."""
     d = _json(JOB)
+    dead = d.get("state") == "working" and not _running(d)
+    if dead:
+        d = _json(JOB) or d             # T51: it may have ended between the two looks; its own last line is what counts
     state = d.get("state") if d.get("state") in ("working", "done", "stopped", "taken") else "none"
     out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0}
     if state == "taken":                # the name to start the name box from; never the folder that is waiting
         out["name"] = str(d.get("name") or "")
-    if state == "working" and not _running(d):
+    if state == "working" and dead:
         out.update(state="stopped", words=WORDS["stopped"])
     if state == "done" and isinstance(d.get("kit"), str):
         out["kit"] = d["kit"]

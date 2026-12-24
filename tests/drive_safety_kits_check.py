@@ -2272,6 +2272,275 @@ out(r)
           (base / "stopped").exists() and code2 == 0 and mine == ["Carousel/Slide 01 (P01) yours.jpg"], str(mine) + text2)
 
 
+# ---------------------------------------------------------------- joined: the other areas' real code on the other side
+# (Dec 23, once every area was in one copy.) No stand-in for another area here: each check runs both areas' own code.
+
+def _sort_world(work, name, **kw):
+    """The sort area's own pretend computer (drive_safety_sort_check.World): a copied backup, sorted by the real sort.py and
+    still in its day folder, on a drive that has an ID. (the world, our env for it.)"""
+    import drive_safety_sort_check as sorts
+    w = sorts.World(Path(work).resolve(), name, SCRIPTS)
+    rows = json.loads(w.listing.read_text(encoding="utf-8"))
+    rows[0]["id"] = "DISK-1"
+    w.listing.write_text(json.dumps(rows), encoding="utf-8")
+    w.sorted_backup(**kw)
+    return w, w.env()
+
+
+def shut_queue(home):
+    """queue.json will not open, for the length of a with-block (what another program holding it does on a PC)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def go():
+        os.chmod(home / "queue.json", 0)
+        try:
+            yield
+        finally:
+            os.chmod(home / "queue.json", 0o644)
+    return go()
+
+
+CANT_SHUT = WINDOWS or (hasattr(os, "geteuid") and os.geteuid() == 0)
+
+
+def j_settle(work):
+    print("\nJoined: sort.py, settle.py, cards.py and the editing queue (T49, T6)")
+    w, env = _sort_world(work, "j-settle", shoots=(("Beach", 3), ("Garcia", 2)))
+    h = content_home(w.base, env)
+    code, text = run("edit_queue.py", "register", "--night", w.session, env=env)
+    run("edit_queue.py", "add", "--night", w.session, "--shoot", "s1", "--due", "2026-12-30", env=env)
+    beach = next(x for x in queue_rows(w.home) if x["shoot"] == "s1")
+    code, text = run("kit.py", "start", "--night", w.session, "--shoot", "s1", env=env)
+    kits = [d for d in (h / "Your Content").iterdir() if (d / ".kit" / "kit.json").is_file()]
+    check("a backup sorted for real and left in its day folder: its shoots are listed and a post kit is made from it", code == 0 and len(kits) == 1
+          and str(w.session) in beach["studio"], text)
+    old_row = py("import cards\nout({'folder': sys.argv[1], 'when': 'x', 'drive': cards._note(sys.argv[1])})", env, w.session)[2]
+    if CANT_SHUT:
+        skip("settle.py while the queue will not open", "a file can't be shut to its own reader here")
+        code, text = run("settle.py", w.session, env=env)
+    else:
+        with shut_queue(w.home):
+            code, text = run("settle.py", w.session, env=env)
+        log = json.loads(rb(w.records / "settle-log.json") or b"{}")
+        check("settle.py while the list will not open: the settle is done (exit 0) and the telling is owed, with no Python error",
+              code == 0 and (log.get("queue_follow") or {}).get("state") == "retry" and "busy right now" in log["queue_follow"]["detail"] and "Traceback" not in text, text + str(log.get("queue_follow")))
+        check("...the row still says the day folder until then", all(str(w.session) in x["studio"] for x in queue_rows(w.home)), queue_rows(w.home))
+        code, text = run("settle.py", w.records, env=env)
+        check("...and the next look at that backup tells it", code == 0 and "queue_follow" not in json.loads(rb(w.records / "settle-log.json")), text)
+    rows = queue_rows(w.home)
+    check("the rows follow the real settle: its records, folders that are there, the due date kept, none twice",
+          len(rows) == 2 and all(x["studio"] == str(w.records) and Path(x["folder"]).is_dir() for x in rows)
+          and [x["due"] for x in rows if x["shoot"] == "s1"] == ["2026-12-30"], rows)
+    r = json.loads(rb(kits[0] / ".kit" / "kit.json"))
+    check("the post kit follows too: its backup, and its photos where they went", r["night"] == str(w.records) and Path(r["photos_dir"]).is_dir() and Path(r["photos_dir"]) == w.drive / Path(beach["folder"]).name, r)
+    w2, env2 = _sort_world(work, "j-settle-plain", shoots=(("Beach", 3),))
+    run("edit_queue.py", "register", "--night", w2.session, env=env2)
+    code, text = run("settle.py", w2.session, env=env2)
+    check("an ordinary settle: the row follows and nothing is said or noted", code == 0 and queue_rows(w2.home)[0]["studio"] == str(w2.records)
+          and "queue_follow" not in json.loads(rb(w2.records / "settle-log.json")) and "editing queue" not in text, text)
+    # the drive under another name today, and the card list still naming the day folder (T6): found by the drive, never listed twice
+    again = w.drive.with_name("G PAPA 1")
+    os.rename(w.drive, again)
+    d = json.loads(w.listing.read_text(encoding="utf-8"))
+    d[0].update(path=str(again), name="G PAPA 1", shown="G PAPA 1")
+    w.listing.write_text(json.dumps(d), encoding="utf-8")
+    (w.home / "cards.json").write_text(json.dumps({"cards": {"K": {"fingerprint": {}, "sessions": [old_row]}}}), encoding="utf-8")
+    code, text, got = py("import edit_queue\nout(edit_queue.nights_known())", env)
+    check("the card list's own look finds that backup's place on the renamed drive (cards.folder_today)", got is not None and str(again / w.session.name) in got, text)
+    code, text = run("edit_queue.py", "scan", env=env)
+    rows = queue_rows(w.home)
+    check("...and a scan from it adds nothing twice", code == 0 and len(rows) == 2 and all(x["studio"] == str(again / ".studio" / w.session.name) for x in rows), text + str(rows))
+    code, text, got = py("""
+import home_base, edit_queue
+s = next(x for x in edit_queue.load()["shoots"] if x["shoot"] == "s1")
+b = home_base.backups()
+out([[x["found"] for g in b for k in g["backups"] for x in k["shoots"]], str(home_base.records_today(s["studio"], home_base.note_of(s)))])
+""", env)
+    check("Your backups reads the same rows and finds the same folders (home_base with the row's drive note)", got is not None and got[0] == [True, True]
+          and got[1] == str(again / ".studio" / w.session.name), text)
+
+
+def j_rename(work):
+    print("\nJoined: rename_shoot.py and join_shoots.py with the editing queue (N42, N16)")
+    if CANT_SHUT:
+        skip("a rename the queue could not be told of", "a file can't be shut to its own reader here")
+        return
+    w, env = _sort_world(work, "j-rename", shoots=(("Beach", 3), ("Garcia", 2), ("Lopez", 2)))
+    code, text = run("settle.py", w.session, env=env)
+    run("edit_queue.py", "register", "--night", w.records, env=env)
+    code, text = run("rename_shoot.py", w.records, "--shoot", "s1", "--name", "Hannah", env=env)
+    row = next(x for x in queue_rows(w.home) if x["shoot"] == "s1")
+    check("a rename goes through edit_queue.update: the name and the folder follow", code == 0 and row["name"] == "Hannah" and Path(row["folder"]).is_dir(), text + str(row))
+    with shut_queue(w.home):
+        code, text = run("rename_shoot.py", w.records, "--shoot", "s1", "--name", "Hannah Lee", env=env, timeout=240)
+        code2, text2 = run("join_shoots.py", w.records, "--shoots", "s2", "s3", "--name", "Minis", env=env, timeout=240)
+
+    def told():
+        return [e.get("queue_told") for f, k in (("rename-log.json", "renames"), ("join-log.json", "joins")) for e in json.loads(rb(w.records / f))[k]]
+    check("while the list will not open: both are done, and both logs say it was not told", code == 0 and code2 == 0 and told().count(False) == 2, text + text2 + str(told()))
+    # a rename at work now holds the lock: register brings the list up to date and leaves that log alone
+    code, text, got = py("""
+import join_shoots, edit_queue
+log = Path(sys.argv[1]) / "rename-log.json"
+was = log.read_bytes()
+os.environ.pop("STUDIO_SHOOT_LOCK_HELD", None)
+with join_shoots.held(0) as mine:
+    import subprocess
+    r = subprocess.run([sys.executable, sys.argv[2], "register", "--night", sys.argv[1]], capture_output=True)
+    out([mine, r.returncode, log.read_bytes() == was])
+""", env, w.records, SCRIPTS / "edit_queue.py")
+    q = json.loads(rb(w.home / "queue.json"))
+    check("the backup's next register tells the list: both names, both folders, the shoot joined away out of the list and kept",
+          got is not None and got[1] == 0 and sorted(x["name"] for x in q["shoots"]) == ["Hannah Lee", "Minis"] and all(Path(x["folder"]).is_dir() for x in q["shoots"])
+          and [x["shoot"] for x in q.get("joined") or []] == ["s3"], text + str(q))
+    check("...and with a rename at work at that moment, that log is not written", got is not None and got[0] is True and got[2] is True and told().count(False) == 2, got)
+    was = rb(w.home / "queue.json")
+    code, text = run("edit_queue.py", "register", "--night", w.records, env=env)
+    check("the one after it says so in the logs (rename_shoot.queue_told_later), and the list stays as it is", code == 0 and told().count(False) == 0 and rb(w.home / "queue.json") == was, text + str(told()))
+    logs = rb(w.records / "rename-log.json"), rb(w.records / "join-log.json")
+    run("edit_queue.py", "register", "--night", w.records, env=env)
+    check("run again: neither the list nor a log is written", (rb(w.records / "rename-log.json"), rb(w.records / "join-log.json")) == logs and rb(w.home / "queue.json") == was)
+
+
+def j_night(work):
+    print("\nJoined: the backup's last step (night.put_on_your_backups) and the editing queue's register (T23, N42)")
+    base, home, env = world(work, "j-night")
+    rec = pretend_backup(base)
+    run("edit_queue.py", "add-manual", "--name", "Already here", env=env)
+    code, text, got = py("import night, edit_queue\nout([night.QUEUE_BUSY, edit_queue.BUSY_EXIT])", env)
+    check("both sides mean the same by \"busy\"", got == [3, 3], text)
+    ask = "import night\nrec = Path(sys.argv[1])\nout([night.put_on_your_backups(rec), (rec / night.OWED).exists(), night.shoots_missing(rec)])"
+    if CANT_SHUT:
+        skip("a list that will not open at that moment", "a file can't be shut to its own reader here")
+    else:
+        with shut_queue(home):
+            code, text, got = py(ask, env, rec)
+        check("the list will not open at that moment: owed, not failed (before the join: a Python error, and the backup called failed)",
+              got == [True, True, True] and "Traceback" not in text, text)
+        check("...nothing was added and nothing lost", names_in(home) == ["Already here"])
+        code, text, got = py("import night\nrec = Path(sys.argv[1])\nnight.catch_up(rec, False)\nout([(rec / night.OWED).exists(), night.shoots_missing(rec)])", env, rec)
+        check("the next look at that backup does it (night.catch_up)", got == [False, False] and sorted(names_in(home)) == ["Already here", "Jones", "Smith"], text)
+    code, text, got = py(ask, env, rec)
+    check("on an ordinary day: done, nothing owed", got == [True, False, False] and sorted(names_in(home)) == ["Already here", "Jones", "Smith"], text)
+
+
+def j_media(work):
+    print("\nJoined: reel.py's sheet and the reel page's record with kit.py (T46, D14)")
+    base, home, env = world(work, "j-media")
+    h = content_home(base, env)
+    kit = hand_kit(h, n=6)
+    sj = kit / ".kit" / "sheet.json"
+    list0 = rb(sj)
+    # the list stops reading after kit.py's own look: reel.py refuses it, and kit.py answers as it does itself
+    code, text, got = py("""
+import kit, subprocess
+k = Path(sys.argv[1])
+real = subprocess.run
+def late(args, *a, **kw):
+    if "sheet" in args:
+        (k / ".kit" / "sheet.json").write_bytes(b"{")
+    return real(args, *a, **kw)
+subprocess.run = late
+out(kit.sheet(k, quick=True))
+""", env, kit)
+    check("reel.py refuses a list that can't be read, and kit.sheet answers 2 with nothing renumbered", got == 2 and "Nothing was renumbered." in text and rb(sj) == b"{", text)
+    rec0 = rb(kit / ".kit" / "kit.json")
+    code, text = run("kit.py", "picks", kit.name, "--singles", "1,2", env=env)
+    check("a pick from that list is refused in the same words, exit 2, and the kit's record is as it was", code == 2 and "can't be read right now" in text
+          and "Traceback" not in text and rb(kit / ".kit" / "kit.json") == rec0, text)
+    sj.write_bytes(list0)
+    run("reel_page.py", "reels", kit.name, "--new", env=env)
+    code, text = run("kit.py", "picks", kit.name, "--reel", "3,1,2", "--for-reel", "Reel 2", env=env)
+    rp, prev = kit / ".kit" / "reel-page.json", kit / ".kit" / "reel-page.prev.json"
+    good = rb(rp)
+    check("a pick for a later reel is saved in the reel page's record", code == 0 and b'"claude"' in good, text)
+    rp.write_bytes(good[:40])
+    prev.unlink(missing_ok=True)
+    code, text = run("kit.py", "picks", kit.name, "--reel", "4,5", "--for-reel", "Reel 2", env=env)
+    check("a record that is damaged with no earlier save: the pick stops in plain words and the file is as it was (before: a blank record over every reel)",
+          code == 1 and text.startswith("STOP: ") and "set-aside" in text and rb(rp) == good[:40] and "Traceback" not in text, text)
+    rp.write_bytes(good)
+    code, text, got = py("""
+import kit, reel_page
+k = Path(sys.argv[1])
+rp = k / ".kit" / "reel-page.json"
+real = reel_page.set_assistant_pick
+def late(*a):
+    rp.write_bytes(b"")
+    (k / ".kit" / "reel-page.prev.json").unlink(missing_ok=True)
+    return real(*a)
+reel_page.set_assistant_pick = late
+sys.argv = ["kit.py", "picks", k.name, "--reel", "4,5", "--for-reel", "Reel 2"]
+try:
+    code = kit.main()
+except SystemExit as e:
+    code = e.code
+out([code, rp.read_bytes().decode()])
+""", env, kit)
+    check("one that goes bad between the look and the save: exit 2, a plain STOP, nothing written over it", got == [2, ""] and "The reel's pick was not changed." in text and "Traceback" not in text, text)
+
+
+def j_copies(work):
+    print("\nJoined: posts.copy_checked under the library, the box and one video; the backup's scratch names; the job's two looks (T2, N5, T51)")
+    base, home, env = world(work, "j-copies")
+    h = content_home(base, env)
+    src = base / "Exports"
+    long = "L" * 239 + ".jpg"                   # 243 letters: the drive takes it, and ".studio-partial" after it does not fit
+    photo(src / long, n=1)
+    photo(src / "b.jpg", n=2)
+    code, text = run("posts.py", "bring", src, env=env)
+    got = sorted(p.name for p in (h / "Drop a shoot here").rglob("*.jpg"))
+    check("bring: a photo with a very long name comes in (before: it stopped the whole folder)", code == 0 and got == sorted([long, "b.jpg"]), text)
+    check("...with nothing half-made left", not [p for p in h.rglob("*") if p.name.endswith(".studio-partial")])
+    code, text = run("new_shoot.py", "make", src, env=env)
+    check("+ A new shoot: the same", code == 0 and long in [p.name for p in (h / "Your Content").rglob("*.jpg")], text)
+    code, text, got = py("""
+import posts, backup
+real = posts.this_computer.rename_new
+a, b = Path(sys.argv[1]), Path(sys.argv[2])
+assert posts.part_name(b.with_name("b.jpg")).name == "b.jpg.studio-partial"
+assert posts.part_name(b) == backup.short_scratch(b)
+b.parent.mkdir()
+b.write_bytes(b"bad")
+out([posts.set_bad_copy_aside(b), [len(n) for n in os.listdir(b.parent)], [n.endswith(posts.MISMATCH) for n in os.listdir(b.parent)]])
+""", env, src / long, base / "bad" / long)
+    check("a bad copy with a very long name is still set aside, never left among the photos", got == [True, [255], [True]], text)
+    code, text, got = py("""
+import new_shoot
+rec = {"state": "working", "words": "x", "done": 1, "of": 2, "pid": 1, "lock": True}
+new_shoot.HOME.mkdir(parents=True, exist_ok=True)
+new_shoot.JOB.write_text(json.dumps(rec))
+def ended(d):
+    new_shoot.JOB.write_text(json.dumps(dict(rec, state="done", kit="Beach")))      # its last line lands between the two looks
+    return False
+new_shoot._running = ended
+got = new_shoot.job()
+out([got["state"], got.get("kit")])
+""", env)
+    check("a new shoot that ends between the two looks reads as done, never \"the copy stopped\"", got == ["done", "Beach"], text)
+    if not hasattr(os, "chflags"):
+        skip("a locked photo through the library, the box and one video", "this computer has no such lock")
+        return
+    shoot = base / "Locked"
+    for i in range(1, 4):
+        photo(shoot / f"IMG_{i}.jpg", n=20 + i)
+    os.chflags(shoot / "IMG_2.jpg", 0x2)
+    try:
+        run("vault.py", "ensure", env=env)
+        code, text = run("vault.py", "add", shoot, "--copy", env=env)
+        code2, text2, got = py("""
+import vault, this_computer as t
+v = vault.find()
+out({p.name: t.locked_mark(p) for p in (v / "Photos").iterdir()})
+""", env)
+        check("vault.py add --copy with a photo locked in the camera: all three in, none locked, nothing half-made", code == 0 and got == {f"IMG_{i}.jpg": False for i in (1, 2, 3)}, text + str(got))
+    finally:
+        for p in list(shoot.iterdir()) + list(h.rglob("*")):
+            if p.is_file():
+                os.chflags(p, 0)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [n42_queue_one_at_a_time, n33_kit_record_writers, n29_records_never_read_as_empty, d24_leftover_partial,
@@ -2284,7 +2553,8 @@ def main():
               t16_no_second_assistant_folder, t20_settings_that_cant_be_read, t22_own_disk_full, t49_follow_settle,
               t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard,
               r_settle_same_day_name, r_sort_and_look_at_once, r_cut_off_new_shoot, r_shut_folder, r_canva_cut_off,
-              r_record_before_done, r_bring_other_photos, r_small_ones]
+              r_record_before_done, r_bring_other_photos, r_small_ones,
+              j_settle, j_rename, j_night, j_media, j_copies]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
         for g in groups:
