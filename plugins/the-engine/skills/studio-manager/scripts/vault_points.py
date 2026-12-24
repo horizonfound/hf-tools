@@ -143,6 +143,9 @@ OUR_WORDS = {
     "damaged_points": ("Your library's record of the files it points to is damaged, and there is no earlier copy of it to fall "
                        "back on, so nothing was changed: none of those photos was dropped from your library. The damaged "
                        "file is left where it is. Tell the Assistant."),
+    # the record is gone and nothing earlier is beside it, while the library's list still names what it pointed at (Dec 24)
+    "lost_points": ("Your library's record of the files it points to is missing, and there is no earlier copy of it, so nothing "
+                    "was changed: your photos are where they were, and the library still lists them. Tell the Assistant."),
 }
 
 
@@ -220,6 +223,9 @@ def load(vault_kit):
     f = Path(vault_kit) / ".kit" / POINTS
     try:
         st = f.stat()
+    except FileNotFoundError:
+        # gone, and the Assistant never takes it away: the version before, when there is one ("lost" is not "empty")
+        return _clean(_read_json(f.with_name(PREV)))
     except OSError:
         return {}
     key = (st.st_mtime_ns, st.st_size)
@@ -242,24 +248,34 @@ def load(vault_kit):
 def why_unreadable(vault_kit):
     """The plain words when the record is there and a list made now would drop every pointed photo, else None:
     it can't be read right now (a drive hiccup, a refusal), or it is damaged and there is no version before to
-    fall back on ("can't read it" is never "it is empty"). No record at all is fine: nothing is pointed at. A
-    damaged one with a version before reads as that version (load, _for_write)."""
+    fall back on ("can't read it" is never "it is empty"). No record at all is fine when nothing says there was
+    one: no version before, and no pointed photo on the library's own numbered list (else it is LOST). A damaged or
+    missing one with a version before reads as that version (load, _for_write)."""
     hid = Path(vault_kit) / ".kit"
+    lost = False
     try:
         raw = (hid / POINTS).read_bytes()
     except FileNotFoundError:
-        return None
+        lost, raw = True, b""
     except OSError:
         return OUR_WORDS["cant_read_points"]
-    if _record(raw) is not None:
+    if not lost and _record(raw) is not None:
         return None
     try:
         before = (hid / PREV).read_bytes()
     except FileNotFoundError:
+        if lost:
+            return OUR_WORDS["lost_points"] if _listed(hid) else None
         return OUR_WORDS["damaged_points"]
     except OSError:
         return OUR_WORDS["cant_read_points"]
     return None if _record(before) is not None else OUR_WORDS["damaged_points"]
+
+
+def _listed(hid):
+    """Does the library's own numbered list still name a photo it points at?"""
+    rows = _read_json(Path(hid) / "sheet.json").get("photos")
+    return any(isinstance(x, dict) and isinstance(x.get("pt"), str) and x["pt"] for x in rows) if isinstance(rows, list) else False
 
 
 def readable(vault_kit):
@@ -296,7 +312,10 @@ def _for_write(vault_kit):
     try:
         raw = f.read_bytes()
     except FileNotFoundError:
-        return {}
+        why = why_unreadable(vault_kit)         # gone with no version before, and the list still names what it held
+        if why:
+            raise V.Trouble(why)
+        return {k: dict(v) for k, v in _clean(_read_json(hid / PREV)).items()}      # {} when there never was one
     except OSError:
         raise V.Trouble(OUR_WORDS["cant_read_points"])
     d = _record(raw)

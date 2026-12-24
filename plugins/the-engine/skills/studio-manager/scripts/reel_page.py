@@ -6746,9 +6746,10 @@ def handle_get(handler, path, query):
             code, out = song_wave(kit, sid)
             return arrange._send_json(handler, out, code)
         return handler.send_error(404)
-    except RecordUnreadable as e:
-        # (v26 drive safety, D14) the reel record can't be read: the plain line, never an empty shoot
-        arrange.log(f"GET {path}: the reel record can't be read ({'damaged, no earlier copy' if e.damaged else 'would not open'})")
+    except (RecordUnreadable, kit_mod.RecordUnread) as e:
+        # (v26 drive safety, D14) the reel record can't be read: the plain line, never an empty shoot. (Dec 24: and the
+        # same for the post kit's own record.)
+        arrange.log(f"GET {path}: the {'reel' if isinstance(e, RecordUnreadable) else 'post kit'} record can't be read ({'damaged, no earlier copy' if e.damaged else 'would not open'})")
         try:
             if path in ("/reel-font", "/reel-video", "/reel-strip", "/reel-moment-still", "/reel-song", "/reel-vault-still"):
                 handler.send_error(404)

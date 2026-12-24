@@ -47,6 +47,9 @@ OUR_WORDS = {
     "not_saved": "I couldn't save that just now, so your settings are as they were. Try again in a moment.",
     # something else the computer refused while a command ran (not a save): it claims nothing about the settings
     "trouble": "Something on this computer got in the way just now. Tell the Assistant.",
+    # the Assistant folder on file isn't there, and one is on a plugged-in drive (said to the Assistant, in the chat)
+    "home_lost": ("The Assistant folder on file is {was}, and it isn't there. If they say this one is it (a drive that was "
+                  "renamed), on their yes:  posts.py setup --home \"{home}\"   Nothing is moved or copied."),
     # a drive left off a list, or refused, because it has a camera folder at its top (T5): the reason, and the way out
     "card_like": "{name} has a camera folder ({folder}) at its top, so I'm treating it as a memory card. "
                  "If it is your photo drive, say so.",
@@ -893,6 +896,7 @@ def learn_drive_facts(key="session"):
     """Add the drive's facts to a Studio File that has a path and no ID yet (every one saved before Dec 23, on a
     Mac). Only when called, by a backup that has just passed its checks; never on a plain read. True when the
     Studio File was saved with them. A PC is untouched."""
+    learn_home_facts()           # and which drive the Assistant folder is on, once (both computers)
     if this_computer.WINDOWS:
         return False
     sf = load()
@@ -985,6 +989,107 @@ def _drive_today(d, key):
     return out
 
 
+# ---------------------------------------------------------------- the Assistant folder's own drive (the review of Dec 24)
+#
+# The Assistant folder's place (posts.home) is only a path, like the photo drive's. Beside it goes a note of which drive
+# that is (posts.drive: where.drive_note's), so when the drive comes back under another name or letter every post kit
+# comes back with it, as the backups do (follow_drive).
+
+_HOME_LOOKED = {}                   # (the path, its drive's ID) -> when no drive with that ID was found (this run)
+HOME_LOOK_AGAIN = 2.0               # seconds before the drives are asked again; a page asks for the folder many times
+
+
+def _home_note(sf):
+    """Which drive the Assistant folder is on: the note beside its path, else (a Studio File from before there was
+    one) what the photo drive's own facts say, when the folder is on that same drive. None when it can't be told."""
+    p = sf.get("posts") if isinstance(sf.get("posts"), dict) else {}
+    note = p.get("drive")
+    if isinstance(note, dict) and note.get("id"):
+        return note
+    d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+    at, home = d.get("session"), p.get("home")
+    if not (d.get("session_id") and isinstance(at, str) and at and isinstance(home, str) and home):
+        return None
+    if this_computer.WINDOWS:   # unproven on a real PC
+        root = Path(at).anchor
+    else:
+        rel = [x for x in str(d.get("session_rel") or "").split("/") if x]
+        parts = Path(at).parts
+        if rel and list(parts[-len(rel):]) != rel:
+            return None
+        root = str(Path(*parts[:len(parts) - len(rel)]))
+    under = this_computer._under(home, root) if root and root != "/" else None
+    if under is None:
+        return None
+    name = d.get("session_label") or ""
+    return {"name": name, "shown": name, "id": str(d["session_id"]), "rel": under}
+
+
+def home_today(sf):
+    """Where the Assistant folder on file is today (a Path), or None when none is on file. The path on file whenever
+    a folder is there: nothing else is asked. When none is, and the drive it is on is plugged in under another name
+    or letter, the same folder there. Truly away: the path on file, as ever. Only looks."""
+    p = (sf.get("posts") or {}).get("home") if isinstance(sf.get("posts") or {}, dict) else None
+    if not p:
+        return None
+    h = Path(p)
+    try:
+        if h.is_dir():
+            return h
+        note = _home_note(sf)
+        if not note:
+            return h
+        key = (str(p), str(note["id"]))
+        last = _HOME_LOOKED.get(key)
+        if last is not None and time.monotonic() - last < HOME_LOOK_AGAIN:
+            return h
+        import where
+        now = where.today(p, note)
+        if now is not None and now.is_dir():
+            return now
+        _HOME_LOOKED[key] = time.monotonic()
+    except Exception:  # noqa: BLE001  (a drive that will not answer: the path on file, as before)
+        pass
+    return h
+
+
+def keep_home_facts(sf):
+    """Bring the Assistant folder's place in the settings up to date, before they are saved for a reason of their
+    own: its path as it is today, and the note of its drive. True when something changed. Saves nothing."""
+    p = sf.get("posts")
+    if not isinstance(p, dict) or not p.get("home"):
+        return False
+    note, today = _home_note(sf), home_today(sf)
+    changed = False
+    if note and p.get("drive") != note:
+        p["drive"], changed = dict(note), True
+    if str(today) != str(p["home"]):
+        p["home"], changed = str(today), True
+    if not (note and not changed):
+        try:
+            if today.is_dir():
+                import where
+                now = where.drive_note(today)
+                if now and now.get("id") and now != p.get("drive"):
+                    p["drive"], changed = now, True
+        except OSError:
+            pass
+    return changed
+
+
+def learn_home_facts():
+    """Save what keep_home_facts found, when it found something: called by a step that writes anyway, never by a plain
+    look. Never raises; settings that can't be read or saved right now stay as they are."""
+    try:
+        sf = load()
+        if sf and not cant_read() and keep_home_facts(sf):
+            save(sf)
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
 def follow_drive(key="session"):
     """When the saved drive is plugged in under another name or letter today ("elsewhere"), save the path it has
     today (through set_drive, with a note) and hand that path back; else None. Nothing is moved on any drive."""
@@ -996,6 +1101,7 @@ def follow_drive(key="session"):
     if today["state"] != "elsewhere" or not today.get("path"):
         return None
     name = today.get("name") or "Your drive"
+    keep_home_facts(sf)          # the Assistant folder on that drive comes along
     if not set_drive(d, key, today["path"]):
         return None
     sf["drives"] = d
@@ -1230,6 +1336,7 @@ def use_next(drive=None, computer=False):
     if computer:
         place.mkdir(parents=True, exist_ok=True)
     why = []
+    keep_home_facts(sf)          # which drive the Assistant folder is on, while the old photo drive's facts still say
     if not set_drive(d, "session", place, why):
         return {"state": "stop", "why": why[0] if why else "That drive is not plugged in right now."}
     sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
@@ -1295,6 +1402,7 @@ def set_backup_place(place, source=None, need=None, computer=False, picked=False
                 save(sf)
         return {"state": "same", "place": exact}
     why = []
+    keep_home_facts(sf)          # which drive the Assistant folder is on, while the old photo drive's facts still say
     if not set_drive(d, "session", folder, why):
         return {"state": "stop", "why": why[0] if why else "That folder is not there right now."}
     if not named:                            # only when no naming is on file (as the first backup's own choice)
@@ -1606,6 +1714,7 @@ def adopt(place=None, home=None):
             except OSError:
                 pass
             sf["posts"] = {"home": str(h), "made": datetime.now().isoformat(timespec="seconds")}
+            keep_home_facts(sf)
             sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
                                                f"Your Assistant folder is the one already in {place_words(h.parent)}."})
             changed = True
@@ -1828,8 +1937,9 @@ def main():
         sf = peek()
         found = find_existing()
         on_file_home = (sf.get("posts") or {}).get("home")
+        lost_home = bool(on_file_home) and not _there(home_today(sf))      # on file, and not there: said, never adopted
         on_file_drive = (sf.get("drives") or {}).get("session")
-        new = [f for f in found if (f["home"] and not on_file_home) or (f["backups"] and not on_file_drive)]
+        new = [f for f in found if (f["home"] and (lost_home or not on_file_home)) or (f["backups"] and not on_file_drive)]
         if state() == "unreadable":
             print("SETTINGS: there, and can't be read. `adopt` on their yes sets that file aside (never deleted) and starts the settings from what is found here.")
         if not new:
@@ -1838,6 +1948,10 @@ def main():
         for f in new:
             print(f"FOUND: {f['drive']} | {f['words']}")
             line = "  On their yes:  studio_file.py adopt"
+            if f["home"] and lost_home:
+                print("  " + OUR_WORDS["home_lost"].format(was=on_file_home, home=f["home"]))
+                if not (f["backups"] and not on_file_drive):
+                    continue
             if f["home"] and not on_file_home:
                 print(f"  Assistant folder: {f['home']}")
                 line += f' --home "{f["home"]}"'
@@ -1898,6 +2012,8 @@ def main():
         sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note": a.note})
     if a.name is not None:
         sf["name"] = " ".join(a.name.split())[:40]
+    if a.drive:
+        keep_home_facts(sf)      # which drive the Assistant folder is on, while the old photo drive's facts still say
     # drive_root: on a PC a bare "E:" means the top of drive E (Python alone would read it as wherever it last
     # was on E). On a Mac it is the path as given, exactly as before.
     for key, named in (("session", a.drive), ("second", a.second)):

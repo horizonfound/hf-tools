@@ -118,9 +118,83 @@ def rec_path(kit):
     return kit / ".kit" / "kit.json"
 
 
+# Ours, drafts (the review of Dec 24): a post kit's own record (kit.json) that is there and can't be read.
+REC_WORDS = {
+    "busy": "The record of \"{kit}\" couldn't be opened just now, so I stopped there. Your photos were not touched. Try again in a moment.",
+    "damaged": ("The record of \"{kit}\" is damaged, so I stopped there. Your photos and everything made from them were "
+                "not touched. Tell the Assistant, and it'll put it right."),
+    "way_on": ("  With their yes: `kit.py mend \"{kit}\"` keeps the damaged record aside and writes a fresh one from what "
+               "is beside it (its photos, its numbers, its reels and its designs stay as they are)."),
+    "mended_prev": "Put back the record of \"{kit}\" from the save just before. The damaged one is kept beside it.",
+    "mended": ("Wrote a fresh record for \"{kit}\". The damaged one is kept beside it. Its photos, their numbers, its reels and "
+               "its designs are as they were. The fresh one doesn't know a name they gave the post kit, the photos that were "
+               "picked for it, or which saved slides and stories its page shows: they can rename it and save the slides again."),
+    "reads": "The record of \"{kit}\" reads fine. Nothing was changed.",
+}
+
+
+class RecordUnread(record_file.Unreadable, ValueError):
+    """A post kit's record is there and can't be read, and no version before can stand in. `words`: the plain line.
+    (A ValueError too, as a damaged one always was, so whoever caught that still does.)"""
+
+    def __init__(self, kit, damaged):
+        super().__init__(rec_path(Path(kit)))
+        self.kit, self.damaged = Path(kit), damaged
+        self.words = REC_WORDS["damaged" if damaged else "busy"].format(kit=self.kit.name)
+
+    def __str__(self):
+        return self.words
+
+
+_REC_BAD = {}                       # a record's path -> the version of it (time, size) that already read as bad: not waited for again
+
+
+def _look_rec(kit):
+    """(the record or None, how): "ok", "none" (no record), "prev" (damaged, or missing, beside a good version
+    before), "busy", "damaged"."""
+    p = rec_path(Path(kit))
+    try:
+        st = p.stat()
+        version = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        version = None
+    known = version is not None and _REC_BAD.get(str(p)) == version
+    state, rec = record_file.look(p, dict, 0.0 if known else 0.6)
+    if state == "ok":
+        _REC_BAD.pop(str(p), None)
+        return rec, "ok"
+    if record_file.cant_read(state):
+        if len(_REC_BAD) > 200:
+            _REC_BAD.clear()
+        _REC_BAD[str(p)] = version
+        if state == "busy":
+            return None, "busy"
+    before, was = record_file.look(record_file.prev_path(p), dict, 0.0)
+    if before == "ok":
+        return was, "prev"
+    return None, "none" if state == "missing" else "damaged"
+
+
 def load_rec(kit):
-    p = rec_path(kit)
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    """The post kit's record; {} when it has none. A damaged one is read from the version before (kit.prev.json) when
+    there is a good one; else, and when it won't open just now, RecordUnread, never {}."""
+    rec, how = _look_rec(kit)
+    if how in ("busy", "damaged"):
+        raise RecordUnread(kit, how == "damaged")
+    return rec if rec is not None else {}
+
+
+def _plain_stop(kind, e, tb, _was=sys.excepthook):
+    """Any command that meets a post kit's record it can't read ends in the plain line and the way on, never in a
+    Python error. (Only what nothing caught gets here.)"""
+    if not isinstance(e, RecordUnread):
+        return _was(kind, e, tb)
+    say("STOP: " + e.words)
+    if e.damaged:
+        say(REC_WORDS["way_on"].format(kit=e.kit.name))
+
+
+sys.excepthook = _plain_stop
 
 
 def hidden(kit):
@@ -166,16 +240,9 @@ def tidy_own_files(kit):
 
 
 def save_rec(kit, rec):
-    d = hidden(kit)
-    tmp = d / f"kit.json.{os.getpid()}.tmp"     # a name of this process's own, so two commands never share a half-written file
-    try:
-        tmp.write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
-        this_computer.replace(tmp, d / "kit.json")
-    except BaseException:
-        # A save that fails (a full drive; on a PC, kit.json held open by another program) leaves the record as it
-        # was, and its scratch copy is dropped: the next try is another process, which would never reuse its name.
-        _drop_scratch(tmp)
-        raise
+    """Whole or not at all, and the version before kept beside it as kit.prev.json (record_file.write_whole). The bytes
+    of kit.json are what they always were. A save that fails leaves the record as it was, and no scratch copy."""
+    record_file.write_whole(hidden(kit) / "kit.json", rec, prev=True, indent=1, ensure_ascii=False)
 
 
 def _drop_scratch(tmp):
@@ -1203,6 +1270,57 @@ def update_rec(kit, change):
         change(rec)
         save_rec(kit, rec)
         return rec
+
+
+def mend(kit):
+    """A post kit's record that is DAMAGED (not merely in use): the damaged bytes are kept beside it under a ".damaged-"
+    name and the version before is put back or, with none, a fresh small record is written from what is beside it.
+    "ok" (it reads: nothing done), "prev", "fresh"; RecordUnread when it won't open just now. Writes nothing else."""
+    kit = Path(kit)
+    with _held(kit / ".kit" / "kit.lock", REC_LOCK_WAIT):
+        rec, how = _look_rec(kit)
+        if how in ("ok", "none"):
+            return "ok"
+        if how == "busy":
+            raise RecordUnread(kit, False)
+        if how == "damaged":
+            rec = _fresh_rec(kit)
+        save_rec(kit, rec)
+        return "prev" if how == "prev" else "fresh"
+
+
+def _fresh_rec(kit):
+    """The record a post kit would be given today, from what sits beside the damaged one."""
+    hid, folder = kit / ".kit", kit.name
+    rec = {"name": folder, "date": None, "folder": folder, "source": "mended", "photos": [],
+           "made": datetime.now().isoformat(timespec="seconds")}
+    for pattern, order in ((r"^(\d{4})-(\d\d)-(\d\d)[ _-]+(.+)$", (1, 2, 3, 4)), (r"^(.+)[ _-]+(\d\d)-(\d\d)-(\d\d)$", (4, 2, 3, 1))):
+        m = re.match(pattern, folder)
+        if m:                                       # the two ways the Assistant offers: the day, and the name without it
+            y, mo, d, name = (m.group(i) for i in order)
+            try:
+                rec["date"] = date(int(y) + (2000 if len(y) == 2 else 0), int(mo), int(d)).isoformat()
+                rec["name"] = name
+            except ValueError:
+                pass
+            break
+    if (hid / "vault.json").is_file():
+        return {"name": "My vault", "vault": True, "folder": folder, "source": "vault", "made": rec["made"]}
+    if (hid / "single-post").is_file():
+        rec["single"] = True
+        if (hid / "single-posts.json").is_file():
+            rec["singles"] = True
+    if (hid / "kit-points.json").exists():
+        rec["points"] = True
+    state, lst = record_file.look(hid / "sheet.json", dict, 0.0)
+    if state == "ok" and not rec.get("points"):
+        rows = [x for x in lst.get("photos") or [] if isinstance(x, dict) and isinstance(x.get("file"), str)]
+        rec["photos"] = [Path(x["file"]).name for x in rows]
+        rec["numbered"] = len(rows)
+        at = lst.get("folder")
+        if isinstance(at, str) and at and not (kit / "Photos").is_dir():
+            rec["photos_dir"] = at                  # a post kit whose photos stayed where they were exported
+    return rec
 
 
 NAME_KEYS = ("shown_name", "shown_names_before")    # set_shown_name's own keys: no other writer ever decides them
@@ -3961,6 +4079,7 @@ def main():
     sub.add_parser("show").add_argument("words")
     rn = sub.add_parser("rename", help="change the name the Assistant shows for a post kit (its folders are never renamed)")
     rn.add_argument("words"); rn.add_argument("--to", required=True)
+    sub.add_parser("mend", help="on their yes only: a post kit whose own record is damaged gets a readable one again").add_argument("words")
     v = sub.add_parser("voice"); v.add_argument("--sample-file"); v.add_argument("--never-file"); v.add_argument("--audience", choices=["clients", "photographers", "both"])
     a = ap.parse_args()
 
@@ -4009,6 +4128,10 @@ def main():
         say(f"{len(rec.get('photos', []))} photos" + (f" at {rec['photos_dir']}" if rec.get("photos_dir") else "") + ". Next: kit.py sheet (it numbers the photos for the pages), then show the post kit. Nothing is picked or made until they ask.")
         return 0
     kit = find_kit(a.words)
+    if a.cmd == "mend":
+        got = mend(kit)
+        say(REC_WORDS[{"ok": "reads", "prev": "mended_prev", "fresh": "mended"}[got]].format(kit=kit.name))
+        return 0
     if a.cmd == "told":
         said = a.text
         if a.text_file:

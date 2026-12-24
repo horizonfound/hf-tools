@@ -213,6 +213,13 @@ def hello(mark=False):
            "name": brand.own_name(), "card_in": bool(g["card"]),
            "not_tried": [k for k in ("backup", "posts") if not did[k]],
            "done": {c: {"times": d["count"], "last_note": d.get("note")} for c, d in done.items()}}
+    try:
+        import posting_queue
+        trouble = posting_queue.queue_trouble()
+    except (Exception, SystemExit):  # noqa: BLE001
+        trouble = ""
+    if trouble:                              # only when it can't be read: say it in one plain line after the hello
+        out["posting_queue"] = trouble
     if mark:
         with _JOURNEY_LOCK:
             j = load_journey()               # read again: a click may have been saved while the day was gathered
@@ -312,7 +319,7 @@ def gather():
             g["tank"] = posting_queue.tank_words(p)
         for r in posting_queue.reminders(p):
             g["notes"].append(("post", r if isinstance(r, str) else r.get("words", "")))
-    except Exception:
+    except (Exception, SystemExit):     # a damaged posting.json ends posting_queue.load with SystemExit: the hello and the page still come
         pass
     try:
         import posts

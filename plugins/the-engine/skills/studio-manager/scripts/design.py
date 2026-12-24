@@ -3224,7 +3224,7 @@ def handle_get(handler, path, query):
                 import design_page
                 _send_page(handler, design_page.plain_page(CANT_FIND))
             else:
-                arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else CANT_REACH}, 500)
+                arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else arrange.trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -3696,7 +3696,7 @@ def handle_post(handler, path, query):
             return
         arrange.log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
-            arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else CANT_REACH}, 500)
+            arrange._send_json(handler, {"ok": False, "words": TRY_AGAIN if isinstance(e, arrange.Busy) else arrange.trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 

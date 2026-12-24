@@ -485,6 +485,7 @@ def data():
         return {"ok": True, "none": True, "away": away, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
                 "reading": {"done": 0, "total": 0, "running": False, "can": False}}
     import vault_page
+    vault.mended(v)                         # its own small record, when it is damaged or gone (Dec 24); nothing on an ordinary day
     vault_page._bring_up_to_date(v)
     start_reading(v)
     cat = vault.catalog(v)

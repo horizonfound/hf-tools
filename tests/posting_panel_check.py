@@ -520,7 +520,7 @@ def main():
         s.save("carousel", own=OWN)
         s.stop()
         group("the names of a kit's pieces", check_ids, s, pq)
-        for f in (s.studio / "posting.json",):
+        for f in (s.studio / "posting.json", s.studio / "posting.prev.json",):
             if f.exists():
                 f.unlink()
         s.start()

@@ -158,6 +158,19 @@ def _why_no_content():
         return None
 
 
+def _away_words():
+    """The Assistant folder is on file and isn't there right now (its drive is out), or its settings or Your Content
+    can't be had: the plain line, else ""."""
+    try:
+        h = posts.home()
+        if h is not None and not h.is_dir():
+            import new_shoot
+            return new_shoot.WORDS["unplugged"]
+        return _why_no_content() or ""
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
 def _kit_dirs(c):
     """Every real folder in Your Content that holds a kit record, by name. Never a link."""
     out = []
@@ -184,7 +197,8 @@ def is_vault(kit_or_rec):
         return kit_or_rec.get(MARK) is True
     if kit_or_rec is None:
         return False
-    return _json(Path(kit_or_rec) / ".kit" / "kit.json").get(MARK) is True
+    rec, how = posts.kit_rec(kit_or_rec)
+    return rec.get(MARK) is True or (how in ("unread", "none") and _vault_unread(kit_or_rec))
 
 
 CANT_READ_VAULT = ("I can't read your vault's own record right now, so nothing was made, copied or changed. "
@@ -195,16 +209,15 @@ CANT_READ_LIST = ("I can't read your vault's list of photo numbers right now, so
 
 def _vault_unread(d):
     """A folder that is the vault by everything but its record: kit.json is there and can't be read (or isn't a
-    record), and the vault's own vault.json or its marked list sits beside it. A plain post kit never has those."""
+    record), and the vault's own vault.json or its marked list sits beside it. A plain post kit never has those.
+    kit.json GONE counts too, when vault.json has numbers in it (Dec 24); with none, that is a vault whose making was
+    cut off before its record, and it is not the vault."""
     d = Path(d)
-    try:
-        rec = json.loads((d / ".kit" / "kit.json").read_text(encoding="utf-8"))
-        if isinstance(rec, dict):
-            return False
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        pass
+    rec, how = posts.kit_rec(d)
+    if how in ("ok", "prev"):
+        return False                            # its record reads: that says what it is
+    if how == "none":
+        return bool(_json(d / ".kit" / "vault.json").get("numbers"))
     try:
         if (d / ".kit" / "vault.json").is_file():
             return True
@@ -215,14 +228,51 @@ def _vault_unread(d):
 
 def find():
     """The vault's folder, or None. Found by the mark in its record; if two folders ever carry it, the first by
-    name is the vault."""
+    name is the vault. With none, a folder that is the vault by everything but its record (_vault_unread) is still the
+    vault: "can't read it" is never "there is no library"."""
     c = content()
     if c is None:
         return None
     for d in _kit_dirs(c):
-        if is_vault(d):
+        if posts.kit_rec(d)[0].get(MARK) is True:
             return d
+    try:
+        names = sorted(os.listdir(c))
+    except OSError:
+        return None
+    for name in names:
+        d = c / name
+        try:
+            if not name.startswith(".") and not d.is_symlink() and (d / ".kit" / "vault.json").is_file() and is_vault(d):
+                return d
+        except OSError:
+            continue
     return None
+
+
+def mended(v):
+    """Does the vault's own record read? One that is damaged or gone for good is written again first (its version
+    before, else the small record the vault was made with: it holds nothing else); the damaged bytes are kept beside
+    it. One that merely won't open just now is left alone: False. Its list, its numbers and its photos are records of
+    their own, which this never touches. (As single_posts._mended does for the Single posts kit.)"""
+    kit_mod = _kit()
+    v = Path(v)
+    if posts.kit_rec(v)[1] == "ok":
+        return True
+    try:
+        with kit_mod._held(v / ".kit" / "kit.lock", 10.0) as got:
+            rec, how = kit_mod._look_rec(v) if got is not False else (None, "busy")
+            if how == "ok":
+                return True
+            if how == "busy":
+                return False
+            if not is_vault(rec or {}):
+                rec = {"name": NAME, MARK: True, "folder": v.name, "source": "vault",
+                       "made": datetime.now().isoformat(timespec="seconds")}
+            kit_mod.save_rec(v, rec)
+            return True
+    except OSError:
+        return False
 
 
 def who(name):
@@ -262,6 +312,9 @@ def ensure():
             raise Trouble("The vault is being made right now. Try again in a moment.")
         v = find()
         if v is not None:
+            if not mended(v):
+                # the vault is there and its record can't be read this moment: never a second vault beside it
+                raise Trouble(CANT_READ_VAULT)
             return v, False
         for d in _kit_dirs(c):
             if _vault_unread(d):
@@ -290,10 +343,10 @@ def members(vault_kit=None):
         return []
     out = []
     for d in _kit_dirs(c):
-        rec = _json(d / ".kit" / "kit.json")
-        if rec.get(MARK) is True:
+        rec, how = posts.kit_rec(d)
+        if rec.get(MARK) is True or (how == "unread" and _vault_unread(d)):
             continue                            # one level only: the vault is never in the vault
-        if rec.get("single") is True:
+        if rec.get("single") is True or (how == "unread" and (d / ".kit" / "single-post").exists()):
             continue                            # a single post (v33, one_video.py) is not a shoot: never in the vault
         sheet = d / ".kit" / "sheet.json"
         rows = _rows(sheet)
@@ -937,7 +990,10 @@ def relist(vault_kit, quick=False):
 
             def note(r):
                 r["numbered"] = count
-            kit_mod.update_rec(vault_kit, note)     # the vault's own record, never another kit's
+            try:
+                kit_mod.update_rec(vault_kit, note)     # the vault's own record, never another kit's
+            except kit_mod.RecordUnread:
+                pass                                    # only a count: the next list that changes writes it
         if not quick and photos:
             try:
                 res["sheets"] = [str(p) for p in _draw_sheets(vault_kit, photos)]
@@ -2011,6 +2067,20 @@ def _photo_key_of(vault_kit, n):
     return next((k for k, num in _state(vault_kit)["numbers"].items() if num == n), None)
 
 
+def _list_reads(vault_kit):
+    """Before a question about one photo or what was taken out: the vault's numbers must read. Damaged or gone, they
+    are put back first (relist, from the list beside them); not to be read right now: Trouble in its own words, never
+    "that isn't in your vault"."""
+    f = Path(vault_kit) / ".kit" / "vault.json"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("numbers"), dict):
+            return
+    except (OSError, ValueError):
+        pass
+    relist(vault_kit, quick=True)
+
+
 def in_or_out(vault_kit, what, ident, on):
     """Remove from my vault (on False) and Put it back (on True): the page's press and `vault.py out` / `back` are
     this one function. `what` "photo": ident is its vault number. `what` "clip": ident is "<shoot's folder>:<id>".
@@ -2018,6 +2088,7 @@ def in_or_out(vault_kit, what, ident, on):
     video, no shoot's post kit. A photo's number stays its own and is unused until it is put back. Twice changes
     nothing. Returns {"changed", "words", "own"}; raises Trouble (plain words) for something that is not in the
     vault."""
+    _list_reads(vault_kit)
     cur = out(vault_kit)
     if what == "photo":
         if type(ident) is not int or not 1 <= ident <= 999999:
@@ -2090,6 +2161,7 @@ def _say_out(v, a, on):
         if on:
             say("STOP: say which one: --photo <its vault number> or --clip \"<shoot's folder>:<id>\" (`vault.py out` with nothing after it lists what was taken out).")
             return 2
+        _list_reads(v)
         lst = out_list(v)
         say(f"Taken out of the vault: {len(lst):,}." + ("" if lst else " Nothing has been taken out."))
         for x in lst:
@@ -2331,6 +2403,9 @@ def main():
                 return 4
             return 0 if res["ok"] else 1
         v = find()
+        if v is None and content() is None and _away_words():
+            say("STOP: " + _away_words())
+            return 2
         if v is None:
             say("NO VAULT: there is no vault yet. `vault.py ensure` makes it (an empty folder and its list; no photo is copied).")
             return 3 if a.cmd != "members" else 0

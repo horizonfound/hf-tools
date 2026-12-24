@@ -1901,6 +1901,12 @@ def calendar_state(first=None, weeks=None, month=None):
     fd = _feed_full()
     loose = [x for x in loose_pieces() if x["id"] not in linked_any and x["id"] not in linked]
     away = away_words(out_of_reach) if out_of_reach and shoots_away() else None     # ours (v39 fix): said, never "nothing on your calendar yet"
+    try:                          # a posting queue that can't be read is said in the same place, never "nothing yet" (Dec 24)
+        trouble = _pq.queue_trouble() if _pq is not None else __import__("posting_queue").queue_trouble()
+    except (Exception, SystemExit):  # noqa: BLE001
+        trouble = ""
+    if trouble:
+        away = f"{away} {trouble}" if away else trouble
     return {"today": iso, "away": away, "first": first.isoformat(), "days": weeks * 7, "month": view_month,
             "holidays": holiday_map(first, last), "posts": posts, "nudge": nudge, "colors": COLORS,
             "waiting": waiting, "handle": handle, "feed": feed, "making": making_lines,
