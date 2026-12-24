@@ -38,7 +38,6 @@ import errno
 import json
 import os
 import re
-import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -184,9 +183,10 @@ def plan(root, files):
 # backup whose photos share camera names (the camera started its numbers again) used to share one picture, and
 # the report showed one shoot's photo under the other. Where two shoots share a photo name, each shoot's picture
 # of that name now goes in a folder of the shoot's own (sneak-peeks/<shoot id>/<name>.jpg). Every other picture is
-# exactly where it always was (sneak-peeks/<name>.jpg). preview_path() is the one way to find a picture. The old
-# place is still filled for a shared name too (with the first shoot's picture, as it always was), so a script that
-# does not ask preview_path() shows exactly what it showed before, never nothing.
+# exactly where it always was (sneak-peeks/<name>.jpg). preview_path() is the one way to find a picture, and every
+# script that shows or moves one asks it (rename_shoot.peek_picture, client_note.peek_picture). Nothing of a shared
+# name is put in the old place: after File names Rename moved the first shoot's own picture along, a copy left there
+# under the camera's name was taken for the other shoot's picture of that name.
 SHOOT_FOLDER_OK = re.compile(r"^[A-Za-z0-9_-]{1,40}$")   # a shoot id that is safe as a folder name ("s1", "s2")
 PREVIEWS = "sneak-peeks"
 
@@ -276,18 +276,6 @@ def make_previews(root, files, studio, size=2000, shoots=None):
             in_shoots.setdefault(_name_key(f), set()).add(str(sid))
     names, made = [], 0
 
-    def and_the_old_place(picture):
-        old = out / picture.name
-        if picture == old or old.exists():
-            return
-        part = old.with_name(f".{old.name}.{os.getpid()}.part")
-        try:
-            shutil.copyfile(picture, part)
-            this_computer.rename_new(str(part), str(old))
-        except OSError:
-            pass                            # preview_path() finds the shoot's own either way
-        part.unlink(missing_ok=True)
-
     for f, sid in zip(files, shoots):
         photo = Path(f) if os.path.isabs(f) else root / f
         dst = out / (photo.stem + ".jpg")
@@ -297,12 +285,10 @@ def make_previews(root, files, studio, size=2000, shoots=None):
             dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
             names.append(dst.name)
-            and_the_old_place(dst)
             continue
         if pictures.make_jpeg(photo, dst, size, 82):
             names.append(dst.name)
             made += 1
-            and_the_old_place(dst)
         else:
             why = pictures.why_not(photo)
             say(f"Could not make a preview of {photo.name} (the photo is fine; the report just won't show it)." + (f" {why}" if why else ""))
