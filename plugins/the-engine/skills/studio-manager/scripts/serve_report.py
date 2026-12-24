@@ -14,6 +14,7 @@ Its log is ~/.studio/logs/report <backup> <tag>.log (log_name), never inside the
 """
 import argparse
 import hashlib
+import html
 import json
 import re
 import subprocess
@@ -215,6 +216,20 @@ def rebuild_report(session):
 _HURT_BUILT = {}        # a backup's records -> the settle's log its report was last built again for
 
 
+def built_unread(studio):
+    """Does the report on disk (or the shoot's page over it, for one of several cards) say that one of the backup's own notes
+    could not be read (settle.keep_card, "unread")?"""
+    import settle
+    for name in ("report.html", "report-card.html", "shoot-report.html"):
+        try:
+            text = (Path(studio) / name).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if any(html.escape(settle.OUR_WORDS[k]) in text for k in ("unread", "unread_folder")):
+            return True
+    return False
+
+
 def say_what_was_found(studio):
     """T24 (v26 drive safety). When copies on the drive were found changed or missing after the report was written (while the
     shoots were put away, by a rename or a join from the chat, by a look at the card put in again), the report on disk
@@ -222,6 +237,11 @@ def say_what_was_found(studio):
     is newer than it. Nothing on any other backup (a few small looks)."""
     try:
         studio = Path(studio)
+        if built_unread(studio):        # written while a record could not be read: again as soon as that can be told
+            import settle
+            if not settle.keep_card(studio)["unread"]:
+                rebuild_report(studio)
+            return
         newest = []
         for name in ("settle-log.json", "settled.json", "rename-log.json", "join-log.json", "clip-rotations.json", "damage-found.json"):
             try:

@@ -297,6 +297,16 @@ def gone_from(studio):
         return False
 
 
+def cant_read_now(studio):
+    """Is the line damaged_in gives only that one of the backup's own notes can't be read this instant (settle.keep_card,
+    "unread")? That passes: it is shown, and never saved as how the backup ended."""
+    try:
+        import settle
+        return bool(settle.keep_card(studio).get("unread"))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
+
+
 def settle_said(tail):
     """Which of settle.py's own stops is among the last lines of a run, as the page may say it; None when none is."""
     try:
@@ -544,9 +554,13 @@ def left_alone(rec):
     if whole and not this_jobs(p, studio, road):
         whole = False       # D18: a finished backup was found, but nothing proves it is this job's
     kept = damaged_in(studio) if whole else ""         # (whole when it was copied; not to be called Done now)
+    if kept:            # as the job itself leaves it: the report can be opened, and when files are gone Try again copies afresh
+        rec.update(records=str(studio), backup=bname)
+        if gone_from(studio):
+            rec["gone"] = True
     if not whole or kept:
         rec.update({"state": "problem", "line": (kept and no_path(kept, p)) or OUR_WORDS["died"], "finished": now()})
-        return rec, True
+        return rec, not (kept and cant_read_now(studio))
     second_ok = None
     if p.get("second"):
         try:

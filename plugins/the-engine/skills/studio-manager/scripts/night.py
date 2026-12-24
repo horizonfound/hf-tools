@@ -508,6 +508,8 @@ def held_backup(root, studio, card=None):
         return "gone", (len(kept["missing"]), got[1])
     if changed is None and join_in_hand(studio):
         return "join", None      # it can't tell, and this is why: a rename or a join began while this was looking (T34)
+    if kept.get("unread"):
+        return "cant-tell", None     # one of the records that would say "keep the card" can't be read right now
     return "safe", None
 
 
@@ -527,10 +529,17 @@ def say_keep(studio):
         say(line)
 
 
+UNREAD_WAIT = 8.0       # seconds: a PC's virus checker can hold a record that was only just written
+
+
 def not_safe_after_all(studio):
     """The last word of a backup that got to its end while photos of it are damaged, or not on the drive any more: said in
     plain words, with the report, and 1 (a problem), never "Done". Nothing on an ordinary backup."""
-    line = keep_card(studio).get("line")
+    kept, until = keep_card(studio), time.monotonic() + UNREAD_WAIT
+    while kept.get("unread") and time.monotonic() < until:
+        time.sleep(0.5)
+        kept = keep_card(studio)
+    line = kept.get("line")
     if line:
         say("\n" + line)
         say(f"Report: {Path(studio) / 'report.html'}")
