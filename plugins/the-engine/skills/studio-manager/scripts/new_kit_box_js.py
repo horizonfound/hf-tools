@@ -690,7 +690,9 @@ function follow(words){
       if (ia.stage === 'ask' || ia.stage === 'copied') iaDraw();
       iaFollow();
       return; }
-    if (j && j.state === 'done') { $('nkbMkSay').textContent = j.words; $('nkbMkBar').style.width = '100%'; mine.following = false;
+    if (j && j.state === 'done') { $('nkbMkSay').textContent = j.words; $('nkbMkBar').style.width = '100%';
+      if (j.stay && !mine.stayed) { mine.stayed = true; setTimeout(tick, 9000); return; }      // v26 drive safety (N22): a file was left out: the line that says so stays in sight before the page goes on
+      mine.following = false;
       if (typeof mine.opts.onDone === 'function') { let stay = true; try { stay = mine.opts.onDone(j); } catch (e) {} if (stay === false) { close(); return; } }
       if (!mine.open) return;                                 // they closed the box and kept working: the page stays where it is
       if (mine.mode === 'add' || (mine.mode === 'vault' && !mine.opts.make)) { if (mine.hist && history.state && history.state.box) { mine.hist = false; try { history.replaceState(null, ''); } catch (e) {} } location.reload(); return; }

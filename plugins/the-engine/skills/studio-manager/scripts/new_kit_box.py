@@ -50,7 +50,8 @@ THE COPY (Make my post kit / Add / Start my ...), the backup's way, as new_shoot
     copied where before the first byte is written AND before a new kit's folder is made, and each copy's hash as it goes;
     what can't be reached is SAID and waited for: a chosen file that is not where it was when its copy comes (a
     drive unplugged) is never passed over: the box says how many are in and which are not, the run stays in the log
-    as "waiting", and the button again, the next run of any tray, or `finish` brings it in once it is back;
+    as "waiting", and the button again, the next box of the same post kit, or `finish` brings it in once it is back,
+    when it is still the file that was chosen (v26 drive safety, N22: its size and first megabyte are in the log);
     room first: the drive must hold it all with ROOM_SPARE left over, or nothing is written;
     safe to run twice: a tray made again goes back to the run it made (what is in is left as it is);
     a run cut off part way is finished by the next run of any tray (finish_unfinished: it still knows where every
@@ -83,6 +84,7 @@ Commands (the page server runs `job`; the others are for a person or the chat):
     new_kit_box.py finish                        finish any run that was cut off
 """
 import argparse
+import contextlib
 import errno
 import hashlib
 import json
@@ -130,6 +132,8 @@ NAME_MOST = new_shoot.NAME_MOST
 FILE_NAME_MOST = 150
 ROOM_SPARE = 1 << 30                    # 1 GB left free on a drive after what is written to it
 THUMB = 320                             # the long edge of a tile's small picture
+JOB_LOCK = "job.lock"                   # T51 (v26 drive safety): <tray>/job.lock, held for as long as that tray's job runs
+HEAD_SECONDS = 2.0                      # N22 (v26 drive safety), ours: the most a choice of files waits while their first megabytes are read
 TRAY_KEEP = 2 * 86400                   # a tray nobody has touched for this long is cleared (our own scratch only)
 SAVE_EVERY = 10
 KIT_NEEDS_PHOTO = True                  # theirs to confirm: a new post kit needs at least one photo (a video alone is a single post)
@@ -273,6 +277,9 @@ OUR_WORDS = {
     "kp_waiting_one": "{n} of {of} are in. 1 couldn't be read where it was when the Assistant went to add it ({names}). If it's on a drive that isn't plugged in, plug it in, then press the button again to finish. Nothing of yours was moved.",
     "kp_waiting_many": "{n} of {of} are in. {k} couldn't be read where they were when the Assistant went to add them ({names}). If they're on a drive that isn't plugged in, plug it in, then press the button again to finish. Nothing of yours was moved.",
     "kp_no_drag": "Dragging in isn't how photos reach a post kit any more. Use Add photos and videos, so the Assistant can use them where they are.",
+    # v26 drive safety (N22), ours and drafts: a file that was waited for, and another file is in its place now
+    "changed_one": "{names} isn't the file you chose any more: another file is in its place now, so it was left out. To use the file that is there now, add it again.",
+    "changed_many": "{k} aren't the files you chose any more: other files are in their places now, so they were left out ({names}). To use the files that are there now, add them again.",
     "one_of": "1 file",
     "many_of": "{n} files",
 }
@@ -388,7 +395,7 @@ def sweep():
         if time.time() - touched < TRAY_KEEP:
             continue
         j = _json(d / "job.json")
-        if j.get("state") == "working" and new_shoot._alive(j.get("pid")) is not False:
+        if j.get("state") == "working" and _job_alive(n, j) is not False:
             continue
         if unfinished is None:
             unfinished = _unfinished_ids()
@@ -506,6 +513,7 @@ def add_paths(tray, paths, base=None):
     h = _assistant_home()
     have = {it.get("src") for it in tray["items"] if it.get("from") == "picked"}
     left, inside, over = [], 0, False
+    until = time.monotonic() + HEAD_SECONDS
     for p in paths:
         try:
             src = Path(p).expanduser().resolve()
@@ -537,7 +545,7 @@ def add_paths(tray, paths, base=None):
             except ValueError:
                 rel = ""
         tray["items"].append({"id": _new_item_id(tray), "name": src.name, "kind": kind, "size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                              "src": str(src), "from": "picked", "rel": rel, "ready": True})
+                              "src": str(src), "from": "picked", "rel": rel, "ready": True, "head": _head_now(src, until)})
     notes = []
     if left:
         shown = ", ".join(left[:3]) + ("…" if len(left) > 3 else "")
@@ -547,6 +555,69 @@ def add_paths(tray, paths, base=None):
     if over:
         notes.append(OUR_WORDS["too_many"].format(most=TRAY_MOST))
     return " ".join(notes)
+
+
+def _head_now(src, until):
+    """N22 (v26 drive safety): the first megabyte's hash of a file as it is chosen, so a file that has to be waited for
+    (its drive unplugged before Make) is known again. None when it can't be read, when it is only in iCloud (it is
+    never fetched for this), or when this choice has taken its HEAD_SECONDS already: then its size and time are what
+    it is known by."""
+    try:
+        if time.monotonic() > until or this_computer.cloud_only(src):
+            return None
+        import vault_points
+        return vault_points.head_hash(src)
+    except OSError:
+        return None
+
+
+def _still_chosen(x):
+    """N22 (v26 drive safety): is the file at a waiting line's place still the one that was chosen? By its size, and by
+    its first megabyte as it was when it was chosen (a drive that keeps times its own way changes no byte); with none
+    noted, by its time to the second. A line written by an older version ("head" not in it) has nothing noted, and
+    neither has a dragged or a library file: True, as before. Raises OSError when it can't be read right now."""
+    if "head" not in x or type(x.get("size")) is not int:
+        return True
+    src = Path(x["src"])
+    st = src.stat()
+    if st.st_size != x["size"]:
+        return False
+    if this_computer.cloud_only(src):
+        return True                     # only in iCloud: never opened just to look
+    if isinstance(x["head"], str):
+        import vault_points
+        return vault_points.head_hash(src) == x["head"]
+    return type(x.get("mtime_ns")) is not int or st.st_mtime_ns // 10 ** 9 == x["mtime_ns"] // 10 ** 9
+
+
+def _leave_changed(x):
+    """N22: a line of a run finished LATER whose place holds another file now: marked, passed over, never brought in.
+    True when it was left out."""
+    try:
+        if _still_chosen(x):
+            x.pop("changed", None)
+            return False
+    except OSError:
+        return False                    # it can't be read right now: it is waited for, as any file out of reach
+    x["changed"], x["skip"], x["done"] = True, True, False
+    return True
+
+
+def _left_line(names):
+    shown = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
+    return OUR_WORDS["changed_one" if len(names) == 1 else "changed_many"].format(names=shown, k=len(names)) if names else ""
+
+
+def _tell_left(h, log, want):
+    """N22: the line for every file left out that has not been said yet, of the runs `want` picks; from now on said."""
+    names = []
+    for r in log["runs"]:
+        if r.get("left_out") and not r.get("left_said") and want(r):
+            names += [str(n) for n in r["left_out"]]
+            r["left_said"] = True
+    if names:
+        write_log(h, log)
+    return _left_line(names)
 
 
 def _already_in(tray, paths):
@@ -758,7 +829,53 @@ def job_path(tid):
     return tray_dir(tid) / "job.json"
 
 
+_JOB_HELD = set()                       # T51: the trays whose job.lock this process holds
+
+
+@contextlib.contextmanager
+def _job_lock(tid):
+    """T51 (v26 drive safety): this tray's own lock, held for as long as its job runs. The computer lets go of it
+    when the job dies, however it dies, so "is it still running?" never rests on a process number, which another
+    program may have after a restart. The tray's lock is kept beside its record, on the computer's own disk."""
+    import kit as kit_mod
+    with kit_mod._held(tray_dir(tid) / JOB_LOCK, 2.0) as got:
+        if got == "held":
+            _JOB_HELD.add(tid)
+        try:
+            yield
+        finally:
+            _JOB_HELD.discard(tid)
+
+
+def _job_alive(tid, d):
+    """Is the job of a record that says "working" still running? True, False, or None when that can't be told.
+    A record with the lock's mark ("lock") is asked by its lock. One without it was written by an older version, or
+    by the page server the moment before the job began: by its process number, as before."""
+    if d.get("lock") is not True:
+        return new_shoot._alive(d.get("pid"))
+    if tid in _JOB_HELD:
+        return True
+    try:
+        with open(tray_dir(tid) / JOB_LOCK, "rb") as f:
+            for i in range(5):
+                got = this_computer.try_lock(f, shared=True)
+                if got:
+                    this_computer.unlock(f)
+                    new_shoot._alive(d.get("pid"))      # (one of ours that has ended is waited for, as before)
+                    return False
+                if got is None:
+                    break                               # no locks here after all
+                time.sleep(0.02)                        # (a PC: another look at the same instant holds it too)
+            else:
+                return True
+    except OSError:
+        pass
+    return new_shoot._alive(d.get("pid"))
+
+
 def job_write(tid, **facts):
+    if tid in _JOB_HELD and facts.get("state") == "working":
+        facts["lock"] = True            # T51
     try:
         _write_whole(job_path(tid), dict(facts, pid=os.getpid(), when=_now()))
     except OSError:
@@ -770,15 +887,20 @@ def job(tid):
     kit, go}. A job whose process is gone while its record says working is "stopped" (pressing the button again
     finishes it). Never a path."""
     d = _json(job_path(tid)) if tray_ok(tid) else {}
+    dead = d.get("state") == "working" and _job_alive(tid, d) is False
+    if dead:
+        d = _json(job_path(tid)) or d       # T51: it may have ended between the two looks: its own last line is what counts
     state = d.get("state") if d.get("state") in ("working", "done", "stopped", "taken") else "none"
     out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0,
            "name": str(d.get("name") or "")}
-    if state == "working" and new_shoot._alive(d.get("pid")) is False:
+    if state == "working" and dead:
         out.update(state="stopped", words=OUR_WORDS["stopped"])
     if isinstance(d.get("kit"), str):
         out["kit"] = d["kit"]
     if state == "done" and isinstance(d.get("go"), str):
         out["go"] = d["go"]
+    if d.get("stay") is True:
+        out["stay"] = True              # N22: its line says something was left out: the box keeps it in sight a while
     if d.get("points") is True:
         out["points"] = True            # ours (kit points): nothing was copied (the page says the pointing road's own line)
     return out
@@ -920,6 +1042,8 @@ def _plan_moves(run, items, kit, dirs):
         seen.add(_fold(cand))
         m = {"item": it["id"], "src": it["src"], "from": it["from"], "into": into, "dst": cand, "kind": it["kind"],
              "size": it.get("size"), "mtime_ns": it.get("mtime_ns")}
+        if "head" in it:
+            m["head"] = it["head"]      # N22 (v26 drive safety)
         if it.get("from") == "library":
             m["lib"] = list(it.get("lib") or [])
             if it.get("clips"):
@@ -1060,10 +1184,12 @@ def _link(src, dst):
     return None
 
 
-def copy_run(h, log, run, progress):
+def copy_run(h, log, run, progress, later=False):
     """Do every copy of a run that is still to do. Each by posts.copy_checked; the same bytes already in the folder
     under ANY name are "already there" (nothing copied twice); a name taken by a different file is left alone and
     the new one comes in under a free name; a copy that does not match is set aside and named.
+    `later` (N22, v26 drive safety): this is the finishing of a run that was logged before, so a file still to copy
+    must be the one that was chosen; another file at its place is left out ("changed").
     Returns (copied now, already there, [names that went wrong], [names whose original could not be reached])."""
     content = h / posts.CONTENT_NAME
     kit = content / run["kit"]
@@ -1092,6 +1218,8 @@ def copy_run(h, log, run, progress):
             m["done"] = False
             continue
         m.pop("gone", None)
+        if later and _leave_changed(m):
+            continue                    # guard (N22): never a file that was not chosen
         try:
             into.mkdir(parents=True, exist_ok=True)
             got = None
@@ -1194,12 +1322,27 @@ def _ensure_kit(content, run):
     return kit
 
 
-def finish_run(h, log, run, progress=None):
+def _left_out_of(run, rows):
+    """N22: what this finishing left out goes in the run ("left_out"), to be said once. The line, or ""."""
+    names = [Path(x["src"]).name for x in rows if x.get("changed") and x.get("skip")]
+    fresh = [n for n in names if n not in (run.get("left_out") or [])]
+    if names:
+        run["left_out"] = names
+        if fresh:
+            run["left_said"] = False
+    else:
+        run.pop("left_out", None)
+        run.pop("left_said", None)
+    return _left_line(names)
+
+
+def finish_run(h, log, run, progress=None, later=False):
     """Copy what is still to copy, then make the kit ready: its record (no longer "making"), its numbered list,
     and, for a single post, the page it was started for. Returns {"go", "copied", "there", "words"}.
     What could not be reached (a drive unplugged, a file moved) is never passed over in silence: what is in is made
     ready, the run stays in the log as "waiting", and Waiting is raised with the line that says how many are in and
-    which are not."""
+    which are not. `later` (N22, v26 drive safety): the run was logged before and is finished now: each file still to
+    come must be the one that was chosen, by what the log noted of it; another file is left out, and said."""
     import kit as kit_mod
     progress = progress or (lambda **k: None)
     content = h / posts.CONTENT_NAME
@@ -1214,21 +1357,25 @@ def finish_run(h, log, run, progress=None):
     if not ok:
         raise Trouble(OUR_WORDS["no_kit"])
     if run.get("road") == "points":
-        return _finish_points(h, log, run, progress, kit)       # ours (kit points): nothing is copied
+        return _finish_points(h, log, run, progress, kit, later)       # ours (kit points): nothing is copied
     pointed = None
     if mode == "vault" and run.get("points"):
         # My vault POINTS (lane V's door, vault.point): nothing copied, nothing moved; safe twice, so a run pressed
         # again or finished after a cut-off points at nothing a second time
         import vault
         progress(state="working", words=OUR_WORDS["pointing"])
+        if later and not run.get("pointed"):
+            for x in run["points"]:
+                _leave_changed(x)       # guard (N22)
         try:
-            pointed = vault.point([x["src"] for x in run["points"]], vault_kit=kit)
+            pointed = vault.point([x["src"] for x in run["points"] if not x.get("skip")], vault_kit=kit)
         except vault.Trouble as t:
             raise Trouble(str(t))
         run["pointed"] = {"added": pointed.get("added", 0), "there": pointed.get("there", 0), "when": _now()}
         write_log(h, log)
     saying = OUR_WORDS["linking"] if all(m.get("from") == "library" for m in run["moves"] if not m.get("skip")) and run["moves"] else OUR_WORDS["working"]
-    copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=saying.format(n=k["done"], of=k["of"]), **k))
+    copied, there, bad, gone = copy_run(h, log, run, lambda **k: progress(state="working", words=saying.format(n=k["done"], of=k["of"]), **k), later)
+    left_line = _left_out_of(run, run["moves"] + list(run.get("points") or []))
     moves = [m for m in run["moves"] if not m.get("skip")]
     n_in = sum(1 for m in moves if m.get("done"))
     progress(state="working", words=OUR_WORDS["numbering"], done=n_in, of=len(moves))
@@ -1296,11 +1443,15 @@ def finish_run(h, log, run, progress=None):
     if bad:
         n = len(bad)
         raise Trouble(OUR_WORDS["mismatch"].format(n=n, they="it's" if n == 1 else "they're", them="it" if n == 1 else "them"))
+    if left_line and not n_in and not gone and not (pointed or {}).get("added") and not (pointed or {}).get("there"):
+        raise Trouble(left_line)        # N22: nothing at all is in, and why
     if gone:
+        if left_line:
+            left_line = " " + left_line
         if not n_in:
-            raise Waiting(OUR_WORDS["src_gone"].format(name=gone[0]))
+            raise Waiting(OUR_WORDS["src_gone"].format(name=gone[0]) + left_line)
         shown = ", ".join(gone[:3]) + ("…" if len(gone) > 3 else "")
-        raise Waiting(OUR_WORDS["waiting_one" if len(gone) == 1 else "waiting_many"].format(n=n_in, of=len(moves), k=len(gone), names=shown))
+        raise Waiting(OUR_WORDS["waiting_one" if len(gone) == 1 else "waiting_many"].format(n=n_in, of=len(moves), k=len(gone), names=shown) + left_line)
     if not numbered:
         raise Trouble(OUR_WORDS["unnumbered"])
     words = (OUR_WORDS["all_there"] if not copied and there else
@@ -1315,7 +1466,7 @@ def _points_todo(run):
     return [x for x in run.get("points") or [] if isinstance(x, dict) and not x.get("skip")]
 
 
-def _finish_points(h, log, run, progress, kit):
+def _finish_points(h, log, run, progress, kit, later=False):
     """ours (kit points): the pointing road of finish_run. A new post kit, or + Add photos on a kit that points:
     what was chosen is POINTED AT where it is (kit_points.point: only the kit's own record is written; the files
     are read, never copied, moved or changed), the kit's numbered list is written from that record, and its small
@@ -1326,6 +1477,11 @@ def _finish_points(h, log, run, progress, kit):
     import kit as kit_mod
     import kit_points
     mode = run.get("mode")
+    if later:
+        for x in _points_todo(run):
+            if not x.get("done"):
+                _leave_changed(x)       # guard (N22, v26 drive safety): never a file that was not chosen
+    left_line = _left_out_of(run, list(run.get("points") or []))
     todo = _points_todo(run)
     of = len(todo)
     progress(state="working", words=OUR_WORDS["kp_working"].format(n=sum(1 for x in todo if x.get("done")), of=of), done=0, of=2 * of)
@@ -1389,11 +1545,15 @@ def _finish_points(h, log, run, progress, kit):
     write_log(h, log)
     if not os.environ.get(kit_points.NO_JOB_FOR_TESTS):
         kit_points.start_warm(kit)      # the videos' stills and small copies, in a job of their own
+    if left_line and not n_in and not gone:
+        raise Trouble(left_line)        # N22: nothing at all is in, and why
     if gone:
+        if left_line:
+            left_line = " " + left_line
         if not n_in:
-            raise Waiting(OUR_WORDS["kp_src_gone"].format(name=gone[0]))
+            raise Waiting(OUR_WORDS["kp_src_gone"].format(name=gone[0]) + left_line)
         shown = ", ".join(gone[:3]) + ("…" if len(gone) > 3 else "")
-        raise Waiting(OUR_WORDS["kp_waiting_one" if len(gone) == 1 else "kp_waiting_many"].format(n=n_in, of=of, k=len(gone), names=shown))
+        raise Waiting(OUR_WORDS["kp_waiting_one" if len(gone) == 1 else "kp_waiting_many"].format(n=n_in, of=of, k=len(gone), names=shown) + left_line)
     words = OUR_WORDS["kp_done"] if mode == "kit" else (OUR_WORDS["kp_none_new"] if not res["added"] else res["words"])
     cut = _cut_short(kit, warmed["waiting"])
     if cut:                             # the drive went before the pictures were made: never called simply ready
@@ -1554,8 +1714,9 @@ def start_run(tray, ask):
     if points:      # in the log with the plan, before anything is written: what the vault will point at (never copied)
         have = {x.get("item") for x in run.get("points") or []}
         run["points"] = list(run.get("points") or []) + [
-            (dict({"item": it["id"], "src": it["src"], "kind": it["kind"]}, size=it.get("size"), mtime_ns=it.get("mtime_ns")) if road == "points"
-             else {"item": it["id"], "src": it["src"], "kind": it["kind"]}) for it in points if it["id"] not in have]
+            dict({"item": it["id"], "src": it["src"], "kind": it["kind"], "size": it.get("size"), "mtime_ns": it.get("mtime_ns")},
+                 **({"head": it["head"]} if "head" in it else {}))      # N22 (v26 drive safety): what each was when it was chosen
+            for it in points if it["id"] not in have]
     dirs = target_dirs(kit, mode, (run.get("ask") or {}).get("kind"))
     _plan_moves(run, items, kit, dirs)
     write_log(h, log)                           # the plan first, before a byte is copied
@@ -1611,11 +1772,26 @@ def _too_old(run):
         return False
 
 
-def finish_unfinished(but=None):
+def _knows_its_files(run):
+    """N22: does this run's log say what its files still to come were when they were chosen (this version's log)?"""
+    return any("head" in x and not x.get("done") and not x.get("skip") for x in run["moves"] + list(run.get("points") or []) if isinstance(x, dict))
+
+
+def _same_kit(run, tray):
+    """N22: do this waiting run and the box being made now belong to the same post kit?"""
+    if tray.get("mode") in ("vault", "single"):
+        return run.get("mode") == tray["mode"]
+    return tray.get("mode") == "add" and run.get("kit") == tray.get("kit")
+
+
+def finish_unfinished(but=None, tray=None):
     """A run that was cut off (the computer went off, the job was killed) is finished by the next: every copy that
     still can be made is made, its kit is made ready and no longer marked as being made. A run whose originals
     can't be reached right now (their drive is unplugged) is NOT given up: what is in is made ready, the run stays
     "waiting", and every later run looks again; only after WAIT_KEEP is it let go ("problems": what is in is in).
+    `tray` (N22, v26 drive safety): the box whose job is asking. A run that is WAITING is then finished only when that
+    box is for the same post kit (the button again and the `finish` command finish it too); one logged by an older
+    version by any box, as before. Whoever finishes it, a file that is not the one that was chosen is left out.
     A run whose job is still alive is left to it. Returns how many runs were finished. Never raises for one run's
     trouble."""
     import kit as kit_mod
@@ -1631,7 +1807,7 @@ def finish_unfinished(but=None):
         if run.get("status") not in UNFINISHED or run["id"] == but:
             continue
         j = _json(job_path(run["id"])) if tray_ok(run["id"]) else {}
-        if j.get("state") == "working" and new_shoot._alive(j.get("pid")) is not False and j.get("pid") != os.getpid():
+        if j.get("state") == "working" and _job_alive(run["id"], j) is not False and j.get("pid") != os.getpid():
             continue
         if run["status"] == "waiting" and not _reachable_now(run):
             if _too_old(run):
@@ -1641,8 +1817,10 @@ def finish_unfinished(but=None):
                 except Trouble:
                     pass
             continue
+        if run["status"] == "waiting" and tray is not None and _knows_its_files(run) and not _same_kit(run, tray):
+            continue                            # N22: another post kit's box never finishes it
         try:
-            out = finish_run(h, log, run)
+            out = finish_run(h, log, run, later=True)
             if tray_ok(run["id"]) and tray_dir(run["id"]).is_dir():
                 job_write(run["id"], state="done", words=out["words"], kit=out["kit"], go=out["go"], name=run.get("name") or "",
                           done=len(run["moves"]), of=len(run["moves"]))
@@ -1676,14 +1854,14 @@ def run_job(tid):
         say("STOP: no such tray.")
         return 2
     name = str((tray.get("ask") or {}).get("name") or "")
-    with kit_mod._held(LOCK, 600.0) as got:
+    with kit_mod._held(LOCK, 600.0) as got, _job_lock(tid):
         if got is False:
             job_write(tid, state="stopped", words=OUR_WORDS["busy"], name=name)
             say("Something else is being copied in right now.")
             return 3
         job_write(tid, state="working", words=OUR_WORDS["starting"], done=0, of=0, name=name)
         try:
-            finish_unfinished(but=tid)
+            finish_unfinished(but=tid, tray=tray)
         except (Exception, SystemExit) as e:  # noqa: BLE001  (an older run's trouble never stops this one)
             say(f"(could not look for runs that were cut off: {e.__class__.__name__})")
         kit_name = [None]
@@ -1705,13 +1883,19 @@ def run_job(tid):
                 progress(state="working", words=OUR_WORDS["kp_working"].format(n=0, of=len(_points_todo(run))), done=0, of=2 * len(_points_todo(run)))
             else:
                 progress(state="working", words=OUR_WORDS["working"].format(n=0, of=len(run["moves"])), done=0, of=len(run["moves"]))
-            out = finish_run(h, log, run, progress)
+            out = finish_run(h, log, run, progress, later=bool(run.get("again")))
+            left_line = _tell_left(h, log, lambda r: r["kit"] == run["kit"])        # N22: said once, by the next box of that post kit
         except NeedsName as t:
             job_write(tid, state="taken", words=str(t), name=name)
             say("NAME TAKEN: " + str(t))
             return 4
         except (Trouble, new_shoot.Trouble) as t:
             job_write(tid, state="stopped", words=str(t), name=name, kit=kit_name[0], **counts())
+            if run is not None and run.get("left_out"):
+                try:
+                    _tell_left(h, log, lambda r: r is run)      # N22: the line just shown says it
+                except (Trouble, OSError):
+                    pass
             say("STOP: " + str(t))
             return 1
         except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -1719,7 +1903,10 @@ def run_job(tid):
             say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
             return 1
         words = OUR_WORDS["opening"] if tray["mode"] in ("kit", "single") else out["words"]
-        if out.get("points"):
+        if left_line:                   # N22: what is in is in, and what was left out is said, in sight for a while
+            job_write(tid, state="done", words=out["words"] + " " + left_line, kit=out["kit"], go=out["go"], name=name, stay=True,
+                      **dict(counts(), **({"points": True} if out.get("points") else {})))
+        elif out.get("points"):
             # ours (kit points): the pointing road's own line (nothing was copied, so "each one checked" is never said)
             job_write(tid, state="done", words=out["words"], kit=out["kit"], go=out["go"], name=name, points=True, **counts())
         else:
@@ -2273,6 +2460,14 @@ def main():
     left = still_waiting()
     if n:
         say(f"Finished {n} run{'s' if n != 1 else ''} that had been cut off.")
+    try:
+        h = _assistant_home()
+        with kit_mod._held(LOCK, 5.0) as got:
+            line = _tell_left(h, read_log(h), lambda r: True) if h is not None and got is not False else ""     # N22
+        if line:
+            say(line)
+    except Trouble:
+        pass
     if left:
         say(f"Still waiting, not given up: {len(left)} ({', '.join(left[:5])}). What they chose can't be reached right now; "
             "when its drive is plugged in, run this again or press the button again.")

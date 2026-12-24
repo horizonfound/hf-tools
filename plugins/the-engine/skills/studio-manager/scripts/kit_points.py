@@ -108,6 +108,8 @@ POST /box-open {"what": "find" | "accept", "kit": <kit folder>} -> {"ok", "words
     python3 kit_points.py where "<kit>" <n>     where photo n is right now (the chat's side: it names the place)
     python3 kit_points.py find "<kit>" "<folder>"    Find my photos, from the chat
     python3 kit_points.py accept "<kit>"        Use the new versions
+    python3 kit_points.py back "<kit>"          (v26 drive safety, T11) put back the last press of Find my photos or Use the
+                                                new versions, when the files it took are different photos
     python3 kit_points.py repair "<kit>"        (v26 drive safety, T43) a record that can't be read any more: put back
                                                 from its earlier copy, or rebuilt from the numbered list, by proof only
     python3 kit_points.py warm "<kit>" [--background]    the small copies that are still to make
@@ -157,6 +159,7 @@ UNUSABLE = "not-usable"             # in the kit's hidden folder, never made: wh
 STATES = ("here", "away", "cloud", "changed", "gone")
 ROLES = ("footage", "talking")
 WAS_KEEP = 12
+FACTS = ("size", "mtime", "head", "w", "h", "way", "vkey", "cloud")    # T11: what Use the new versions changes of a point
 FINDS_KEEP = 20
 STATUS_FOR = 3.0                    # seconds status() is kept
 CLOUD_AGAIN = 120.0                 # seconds before the computer is asked a second time to fetch a cloud-only file
@@ -202,8 +205,13 @@ WORDS = {
     "find_no_folder": "The Assistant can't see that folder. Nothing was changed.",
     "found": "Found {found} in {folder}.",
     "found_rest": " {rest} there, so {they} as {they2}.",
+    # v26 drive safety (T11), ours and drafts: a file taken by its name alone is never called found
+    "found_by_name": ("{n} in {folder} {has} the same name as {what} in this post kit but {isnt} you added. The Assistant has taken {them} "
+                      "as saved again: press Use the new versions to use {them}. If {theyre}, tell the Assistant and it will put this back."),
+    "back_find": "Put back the last Find my photos: {n} {are} looked for where {they} {were} before it.",
+    "back_accept": "Put back the last Use the new versions: {n} {are} held as saved again, until you say which is right.",
+    "back_none": "There is no press to put back in this post kit. Nothing was changed.",
     "found_none": "None of them are in that folder. Nothing was changed.",
-    "found_resaved": " {n} {were} saved again since you added {them}: press Use the new versions to use {them} as {they} {are} now.",   # ours (kit points), a draft
     "found_all_already": "Everything is already found. Nothing was changed.",
     "found_cloud": "{n} {are} in the cloud, not on this computer yet, so there is nothing to find. Nothing was changed.",
     "accepted": "Using the new {versions} of {n}.",
@@ -1097,10 +1105,21 @@ def _take_role(pt, role):
     return True
 
 
-def _moved_to(pt, p, st):
-    """The record's line follows the file to where it is now; where it was goes onto "was"."""
+def _was(pt, press=None):
+    """The point's earlier places with the one it has now added. `press` (T11, v26 drive safety: Find my photos or Use
+    the new versions, never a move of the Assistant's own): the line is marked with it, and so can be put back (back)."""
     was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
-    was.append({"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()})
+    one = {"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()}
+    if press:
+        one["press"] = dict(press)
+        if pt.get("cloud") is True:
+            one["cloud"] = True
+    return was + [one]
+
+
+def _moved_to(pt, p, st, press=None):
+    """The record's line follows the file to where it is now; where it was goes onto "was"."""
+    was = _was(pt, press)
     pt.update(place=str(p), drive=this_computer.drive_of(p), mtime=int(st.st_mtime), was=was[-WAS_KEEP:])
     pt.pop("cloud", None)
 
@@ -1927,7 +1946,13 @@ def _fits(pt, to, need_head):
         return None
 
 
-def _apply(st, plan, need_head):
+def _press_of(run):
+    """T11: the mark a press leaves on every line it changes, from its own logged run (a run cut off and finished later
+    leaves the same one). None for a rename, and for a run logged by an older version."""
+    return {"id": str(run.get("id")), "by": "find", "at": run["at"]} if run.get("by") == "find" and isinstance(run.get("at"), (int, float)) else None
+
+
+def _apply(st, plan, need_head, press=None):
     """Move each planned point to its new place, when it is still at the old one and the file at the new one fits.
     ours (kit points): a point whose file was saved again before it moved (changed) moves too, still marked as saved
     again, so Use the new versions takes it there: by the Assistant's own rename (need_head False) when nothing is
@@ -1939,15 +1964,15 @@ def _apply(st, plan, need_head):
             continue
         fs = _fits(pt, step.get("to"), need_head)
         if fs is None:
-            if (step.get("changed") or not need_head) and _moved_keeping(pt, step):
+            if (step.get("changed") or not need_head) and _moved_keeping(pt, step, press):
                 n += 1
             continue
-        _moved_to(pt, Path(str(step["to"])), fs)
+        _moved_to(pt, Path(str(step["to"])), fs, press)
         n += 1
     return n
 
 
-def _moved_keeping(pt, step):
+def _moved_keeping(pt, step, press=None):
     """ours (kit points): the point follows its file to `to` but keeps the size, time and first megabyte it was added
     with, so it reads as saved again there (where(): "changed") and is never used silently; Use the new versions takes
     it. Only when nothing is at `from` any more (the file went to `to`), `to` has the point's own name, and it is a real
@@ -1962,8 +1987,7 @@ def _moved_keeping(pt, step):
             return False                                    # guard: only a file of its own name, never another photo
     except OSError:
         return False
-    was = [x for x in (pt.get("was") or []) if isinstance(x, dict)]
-    was.append({"place": pt["place"], "drive": pt.get("drive"), "mtime": pt.get("mtime"), "until": now_iso()})
+    was = _was(pt, press)
     pt.update(place=str(to), drive=this_computer.drive_of(to), was=was[-WAS_KEEP:])
     pt.pop("cloud", None)
     return True
@@ -1992,7 +2016,7 @@ def _finish_logged(kit, st):
     for run in log["runs"]:
         if run.get("done"):
             continue
-        n += _apply(st, run["plan"], run.get("by") == "find")
+        n += _apply(st, run["plan"], run.get("by") == "find", _press_of(run))
         if any(_still_to_see(st, step) for step in run["plan"]):
             continue                    # its drive isn't plugged in right now: the plan stays written down for the next writer
         run["done"] = True
@@ -2051,7 +2075,7 @@ def find(kit, folder):
         st = _for_write(kit)
         _finish_logged(kit, st)
         plan, already, missing, taken, clouds, others = [], 0, [], set(), 0, 0
-        found_p = found_v = lost_p = lost_v = resaved = 0
+        found_p = found_v = lost_p = lost_v = resaved = named_p = named_v = 0
         for pt in sorted(st["points"].values(), key=lambda p: (p["what"], p.get("n") or 0, p["name"])):
             w = where(kit, pt)
             if w["state"] == "here":
@@ -2076,8 +2100,8 @@ def find(kit, folder):
                 if len(same) == 1:
                     taken.add(str(same[0]))
                     plan.append({"id": pt["id"], "from": pt["place"], "to": str(same[0]), "changed": True})
-                    found_p += pt["what"] == "photo"
-                    found_v += pt["what"] == "video"
+                    named_p += pt["what"] == "photo"        # T11 (v26 drive safety): taken by its name alone: never counted as found
+                    named_v += pt["what"] == "video"
                     resaved += 1
                     continue
             if hit is None:
@@ -2098,19 +2122,25 @@ def find(kit, folder):
             return res
         log = _finds(kit)
         run = {"id": hashlib.sha1(f"{time.time()}|{os.getpid()}".encode()).hexdigest()[:10], "when": now_iso(), "by": "find",
-               "folder_name": src.name, "plan": plan, "done": False, "found": len(plan), "not_found": len(missing)}
+               "folder_name": src.name, "plan": plan, "done": False, "found": len(plan), "not_found": len(missing), "at": time.time()}
         log["runs"].append(run)
         _log_find(kit, log)                                 # the plan first, before the record changes
         _stop_for_tests("find")
-        _apply(st, plan, True)
+        _apply(st, plan, True, _press_of(run))
         _save(kit, st)                                      # one save
         run["done"] = True
         _log_find(kit, log)
-        words = WORDS["found"].format(found=_found_words(found_p, found_p + lost_p, found_v, found_v + lost_v), folder=src.name)
-        if resaved:                                         # ours (kit points)
+        words = WORDS["found"].format(found=_found_words(found_p, found_p + named_p + lost_p, found_v, found_v + named_v + lost_v),
+                                      folder=src.name) if found_p or found_v else ""
+        if resaved:                                         # T11 (v26 drive safety): the true words
             one = resaved == 1
-            words += WORDS["found_resaved"].format(n="1 of them" if one else f"{resaved:,} of them", were="was" if one else "were",
-                                                   them="it" if one else "them", they="it" if one else "they", are="is" if one else "are")
+            what = ("a photo or video" if one else "photos and videos") if named_p and named_v else \
+                   ("a photo" if one else "photos") if named_p else ("a video" if one else "videos")
+            words = (words + " " + WORDS["found_by_name"].format(
+                n=f"{resaved:,} file{_s(resaved)}", folder="it" if words else src.name, has="has" if one else "have", what=what,
+                isnt="isn't the file" if one else "aren't the files", them="it" if one else "them",
+                theyre=f"it's a different {'photo' if named_p else 'video'}" if one else
+                f"they're different {what if not (named_p and named_v) else 'files'}")).strip()
         if missing:
             one = len(missing) == 1
             words += WORDS["found_rest"].format(rest=_counted(lost_p, lost_v) + (" wasn't" if one else " weren't"),
@@ -2169,6 +2199,8 @@ def accept_changed(kit, strict=False):
         return {"ok": False, "n": 0, "words": WORDS["not_pointing"]}
     forget_drives()
     ids, p_n, v_n = [], 0, 0
+    at = time.time()                                        # T11 (v26 drive safety): this press's own mark
+    press = {"id": hashlib.sha1(f"{at}|{os.getpid()}|accept".encode()).hexdigest()[:10], "by": "accept", "at": at}
     with _Held(kit):
         st = _for_write(kit)
         _finish_logged(kit, st)
@@ -2188,6 +2220,9 @@ def accept_changed(kit, strict=False):
                 continue
             vers = [x for x in (pt.get("versions") or []) if isinstance(x, dict)]
             vers.append({"size": pt["size"], "mtime": pt.get("mtime"), "head": pt.get("head"), "until": now_iso()})
+            was = _was(pt, press)                           # T11: the whole of what it replaces, so the press can be put back
+            was[-1].update({k: pt.get(k) for k in FACTS if k in pt})
+            pt["was"] = was[-WAS_KEEP:]
             pt.update(size=fs.st_size, mtime=int(fs.st_mtime), head=head, versions=vers[-WAS_KEEP:])
             if pt["what"] == "photo":
                 pt["w"], pt["h"], pt["way"] = _measure(p)
@@ -2212,6 +2247,63 @@ def accept_changed(kit, strict=False):
     return {"ok": True, "n": len(ids), "words": WORDS["accepted"].format(versions="version" if len(ids) == 1 else "versions", n=_counted(p_n, v_n))}
 
 
+def back(kit):
+    """T11 (v26 drive safety), `kit_points.py back "<kit>"`: put back the last press of Find my photos or Use the new
+    versions, for when the files it took are not theirs to use here. Only the kit's record is written (the version
+    before kept): each line that press changed is what it was before it, from what the press left in "was". No file is
+    opened, moved or changed; no number moves. Run again, the press before that one is put back; with none left,
+    nothing is written. (A press of an older version left no mark, and is never guessed at.)"""
+    kit = Path(kit)
+    none = {"ok": True, "n": 0, "by": "", "words": WORDS["back_none"]}
+    if not is_pointing(kit):
+        return dict(none, ok=False, words=WORDS["not_pointing"])
+    forget_drives()
+    with _Held(kit):
+        st = _for_write(kit)
+        _finish_logged(kit, st)
+
+        def marks(pt):
+            return [x["press"] for x in pt.get("was") or [] if isinstance(x, dict) and isinstance(x.get("press"), dict)
+                    and isinstance(x["press"].get("at"), (int, float)) and x["press"].get("by") in ("find", "accept")]
+        every = [m for pt in st["points"].values() for m in marks(pt)]
+        if not every:
+            return none
+        last = max(every, key=lambda m: m["at"])
+        ids, p_n, v_n = [], 0, 0
+        for pt in st["points"].values():
+            i = next((i for i, x in enumerate(pt.get("was") or []) if isinstance(x, dict) and isinstance(x.get("press"), dict)
+                      and x["press"].get("id") == last.get("id")), None)
+            if i is None:
+                continue
+            w = pt["was"][i]
+            if last["by"] == "find":
+                pt.update(place=w["place"], drive=w.get("drive"), mtime=w.get("mtime"))
+                if w.get("cloud") is True:
+                    pt["cloud"] = True
+            else:                                           # where it is stays (it may have been followed since): what it is goes back
+                for k in FACTS:
+                    if k in w:
+                        pt[k] = w[k]
+                    elif k != "mtime":
+                        pt.pop(k, None)
+                pt["versions"] = [x for x in pt.get("versions") or [] if isinstance(x, dict)][:-1]
+                if not pt["versions"]:
+                    pt.pop("versions")
+            pt["was"] = pt["was"][:i] + pt["was"][i + 1:]
+            ids.append(pt["id"])
+            p_n += pt["what"] == "photo"
+            v_n += pt["what"] == "video"
+        _save(kit, st)                                      # one save
+    one = len(ids) == 1
+    try:
+        relist(kit)                                         # a photo's size as a picture may be the earlier one's again; no number moves
+    except (Trouble, Exception, SystemExit):  # noqa: BLE001
+        pass
+    return {"ok": True, "n": len(ids), "by": last["by"],
+            "words": WORDS["back_" + last["by"]].format(n=_counted(p_n, v_n), are="is" if one else "are", they="it" if one else "they",
+                                                        were="was" if one else "were")}
+
+
 def _pointing_kits():
     """Every post kit in Your Content that points: [Path]."""
     try:
@@ -2234,8 +2326,25 @@ def _pointing_kits():
 
 
 def _under(place, folder):
-    """The part of a place after a folder (forward slashes), "" when they are the same place, None when outside."""
-    return this_computer._under(place, folder)
+    """The part of a place after a folder (forward slashes), "" when they are the same place, None when outside.
+    N25 (v26 drive safety): an accented name can be spelled two ways (one letter, or letter + accent), and the kit's record
+    and the backup's may not spell a folder the same way: the folders are compared in one spelling. The part after is
+    handed back as the place spells it."""
+    got = this_computer._under(place, folder)
+    if got is not None:
+        return got
+    key = this_computer.name_key
+    p, f = os.path.abspath(str(place)), os.path.abspath(str(folder)).rstrip("/\\")
+    if key(p) == p and key(f) == f:
+        return None                                         # both in the one spelling already: outside
+    if this_computer.WINDOWS:
+        p = p.replace("\\", "/")
+        f = f.replace("\\", "/")
+    pp, fp = p.split("/"), f.split("/")
+    a, b = [key(x) for x in pp[:len(fp)]], [key(x) for x in fp]
+    if this_computer.WINDOWS:                               # (a PC ignores capitals, as this_computer._under does there)
+        a, b = [x.lower() for x in a], [x.lower() for x in b]
+    return "/".join(pp[len(fp):]) if a == b else None
 
 
 def follow(moves, by="rename"):
@@ -2476,6 +2585,8 @@ def main():
     fd.add_argument("folder")
     sub.add_parser("repair", help="put back a record that can't be read: from its earlier copy, or rebuilt from the numbered list"
                    ).add_argument("kit")
+    sub.add_parser("back", help="put back the last press of Find my photos or Use the new versions (only the kit's record; no file is touched)"
+                   ).add_argument("kit")
     wm = sub.add_parser("warm", help="make the small copies that are still to make")
     wm.add_argument("kit")
     wm.add_argument("--background", action="store_true")
@@ -2502,6 +2613,10 @@ def main():
             res = accept_changed(kit, strict=True)
             say(res["words"])
             return 0
+        if a.cmd == "back":                                 # T11 (v26 drive safety)
+            res = back(kit)
+            say(res["words"])
+            return 0 if res["ok"] else 1
         if a.cmd == "repair":                               # T43 (v26 drive safety)
             res = repair(kit)
             say(res["words"])
