@@ -135,6 +135,20 @@ def drive_words(path):
     return None
 
 
+def drive_called(path):
+    """What to call the drive a folder is on while it IS plugged in: its name, "My Passport (E:)" on a PC, where
+    drive_words can only say "the drive that was E:" (the words for one that has gone). None on the computer's own
+    disk. A Mac: exactly drive_words, since a drive's name is in the path there."""
+    if WINDOWS:   # unproven on a real PC
+        try:
+            row, _ = _volume_at(path)
+        except (OSError, ValueError):
+            row = None
+        if row is not None:
+            return None if row.get("system") else (row.get("shown") or row.get("name"))
+    return drive_words(path)
+
+
 def safe_name(name, limit=80, fallback="Untitled"):
     """A folder or file name every Mac, PC and cloud drive accepts: none of  \\ / : * ? " < > |  or control
     characters, no dot or space at the end, not one of the few names Windows keeps for itself (CON, AUX,

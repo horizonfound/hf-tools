@@ -57,6 +57,10 @@ A_NAMING = {"label": "Smith Family_10-18-26", "folder_pattern": "{shoot}_{date}"
 B_NAMING = dict(A_NAMING, label="2026-10-18 Smith Family", folder_pattern="{date} {shoot}", date_format="%Y-%m-%d")
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1500:]}"), flush=True)
     if not ok:
@@ -1451,6 +1455,9 @@ def t15(work):
         code, out = w.settle()
         check("... so the backup is put away (before: 'there is something else in' it, for good)", code == 0 and not w.session.exists(), out)
 
+    if WINDOWS:
+        return skip("T15, a photo with no date, and two names one spelling apart", "a PC's drives keep a name's spelling exactly, so the two spellings "
+                    "are two files there and only a Mac's drive can make this backup")
     w = World(work, "t15-undated").make_backup(shoots=(("Beach", 3),), folder=f"DCIM/{drive_way}")
     index, groups = read(w.studio / "index.json"), read(w.studio / "groups.json")
     lost = f"DCIM/{drive_way}/IMG_0003.JPG"

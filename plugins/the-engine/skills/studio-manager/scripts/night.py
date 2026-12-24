@@ -1533,7 +1533,7 @@ def main():
             from backup import onto_itself
             looks = studio_file.card_like_in_use(a.dest)
             if looks is not None and this_computer.drive_id(looks) and not onto_itself(Path(a.source), Path(a.dest), "the backup"):
-                name = this_computer.drive_words(looks) or Path(looks).name
+                name = this_computer.drive_called(looks) or Path(looks).name
                 say(OUR_WORDS["drive_question"])
                 for ln in ("ASK is-this-the-drive",
                            f"Why: {studio_file.card_line(looks)}",

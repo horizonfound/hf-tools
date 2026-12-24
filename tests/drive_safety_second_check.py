@@ -65,6 +65,9 @@ sys.path.insert(0, str(HERE))
 import second_copy_check as sc  # noqa: E402
 import second_copy_fixes_check as fx  # noqa: E402
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 t = sc.t
 check = sc.check
 MIRROR, SESSION, GB = sc.MIRROR, sc.SESSION, sc.GB
@@ -301,7 +304,7 @@ def pieces():
         second_copy.save_record(st, rec)
         body = (st / "second-copy.json").read_bytes()
         check("T38 ordinary: the record's bytes are what they always were (json, indent 1), and the first save keeps no version before",
-              body == json.dumps(rec, indent=1).encode("utf-8") and not (st / PREV).exists(), str(sorted(x.name for x in st.iterdir())))
+              body == json.dumps(rec, indent=1).replace("\n", os.linesep).encode("utf-8") and not (st / PREV).exists(), str(sorted(x.name for x in st.iterdir())))
         rec["folders"].append("B")
         second_copy.save_record(st, rec)
         check("T38 every later save keeps the version before beside it",

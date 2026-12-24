@@ -72,6 +72,10 @@ GB = 1024 ** 3
 ALREADY = "This card is already safe"
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1200:]}"), flush=True)
     if not ok:
@@ -518,7 +522,7 @@ def d16(work):
     check("a copy they saved again since the cut-off (same size, a later time) is NOT moved and NOT written over: "
           "'already exists ... and is different', as before",
           code == 1 and t.sha(victim) == theirs and not (w.day / "_studio" / "set-aside").exists()
-          and f"{done[0]} already exists at the destination and is different. Not overwritten; check it by hand." in out,
+          and f"{Path(done[0])} already exists at the destination and is different. Not overwritten; check it by hand." in out,
           f"exit {code}\n{out[-500:]}")
     man2 = read(w.day / "_studio" / "manifest.json")
     marks = {k: (e.get("dest") or {}).get("reread") for k, e in man2["files"].items()}
@@ -1410,7 +1414,7 @@ def saved_again(path, more=b" edited"):
 def t30(work):
     print("\nT30  a changed copy on the drive has a way out, after their yes")
     name = "DCIM/100CANON/IMG_4472.JPG"
-    STOP = f"{name} already exists at the destination and is different. Not overwritten; check it by hand."
+    STOP = f"{Path(name)} already exists at the destination and is different. Not overwritten; check it by hand."
 
     def changed(tag):
         w = World(work, tag)
@@ -2423,7 +2427,7 @@ from pathlib import Path
 import backup
 src, dest, other = (Path(x) for x in sys.argv[1:4])
 def real(p):              # the second file of the folder, which this drive can't hold beside the first
-    return other if Path(p) == src / "img_1.jpg" or str(p) == str(src / "img_1.jpg") else p
+    return other if str(p) == str(src / "img_1.jpg") else p      # (by its text: to a PC the two paths are one)
 sha, cp, can = backup.sha256_of, backup.copy_with_hash, backup.can_read
 backup.sha256_of = lambda p, *a, **k: sha(real(p), *a, **k)
 backup.copy_with_hash = lambda s, d, *a, **k: cp(real(s), d, *a, **k)
@@ -2689,8 +2693,8 @@ import night
 from pathlib import Path
 real = night.run
 def run(script, *args):
-    if script == "sort.py":
-        f = sorted(Path(args[0]).rglob("IMG_*.JPG"))[0]
+    if script == "sort.py":          # a photo, never one of the Assistant's small pictures of it (a PC finds IMG_*.jpg too)
+        f = sorted(p for p in Path(args[0]).rglob("IMG_*.JPG") if "_studio" not in p.parts)[0]
         st, data = f.stat(), f.read_bytes()
         f.write_bytes(bytes(x ^ 0x55 for x in data[:64]) + data[64:])
         os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))

@@ -40,6 +40,10 @@ def out(x):
 """
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1500:]}"), flush=True)
     if not ok:
@@ -1543,7 +1547,7 @@ def n43_one_backup_two_spellings(work):
     typed = Path(str(rec).replace("/drive/", "/DRIVE/"))
     run("edit_queue.py", "register", "--night", typed, env=env)
     check("typed that way the first time: the list keeps the drive's own spelling, so a rename finds it",
-          [x["studio"] for x in rows()] == [str(rec)] * 2 and all("/drive/" in x["folder"] for x in rows()), rows())
+          [x["studio"] for x in rows()] == [str(rec)] * 2 and all("/drive/" in Path(x["folder"]).as_posix() for x in rows()), rows())
     q = json.loads(rb(home / "queue.json"))                 # an older list that already holds both spellings
     q["shoots"].append(dict(q["shoots"][0], id="twin", studio=str(typed)))
     (home / "queue.json").write_text(json.dumps(q, indent=1), encoding="utf-8")
@@ -1619,7 +1623,7 @@ def exports(base, name="Hannah", n=2):
 
 
 def assistant_folders(base):
-    return sorted(str(p.relative_to(base)) for p in base.rglob("The Assistant") if p.is_dir())
+    return sorted(p.relative_to(base).as_posix() for p in base.rglob("The Assistant") if p.is_dir())
 
 
 def d4_never_on_a_card(work):
@@ -1773,7 +1777,8 @@ out([str(f), e.open_folder(s)[1]])
 """
     code, text, got = py(ask, env)
     check("Open this folder goes to the shoot where it is today (before: \"Plug in ...\")", bool(got) and got[0] == str(again / "Smith_12-01-26"), text)
-    code, text = run("edit_queue.py", "scan", env=env)
+    # (a PC finds the saved drive by its letter, and this pretend one is a folder on C:, so there the scan is told the place)
+    code, text = run("edit_queue.py", "scan", *(["--place", again] if WINDOWS else []), env=env)
     rows = queue_rows(home)
     check("a scan adds nothing twice, and the date stays (before: every shoot a second time)", code == 0 and [x["shoot"] for x in rows if x["due"]] == ["s1"] and len(rows) == 2, text + str(rows))
     check("...and the rows are written as the drive is called today", all(x["studio"] == str(again / ".studio" / "night1") and Path(x["folder"]).is_dir() for x in rows), rows)
@@ -1783,7 +1788,7 @@ out([str(f), e.open_folder(s)[1]])
     os.rename(base / "put by", again)
     q = json.loads(rb(home / "queue.json"))
     for x in q["shoots"]:
-        x["studio"], x["folder"] = x["studio"].replace("/drive 1/", "/drive/"), x["folder"].replace("/drive 1/", "/drive/")
+        x["studio"], x["folder"] = x["studio"].replace(str(again), str(disk)), x["folder"].replace(str(again), str(disk))
     (home / "queue.json").write_text(json.dumps(q), encoding="utf-8")
     plug(base, (disk, "DISK-2"))
     code, text, got = py("""
@@ -1821,6 +1826,7 @@ out([e.open_folder(s), e.make_posts(s)["state"], e.folder_of(s)])
 def t16_no_second_assistant_folder(work):
     print("\nT16. The Assistant's settings are gone and its folder is on a drive: no second one is made")
     base, home, env = world(work, "t16")
+    env = dict(env, PHOTO_WORDS_PRETEND="")      # no search words in the background: a PC can't clear the settings while that job has its log open
     disk = base / "G PAPA"
     disk.mkdir()
     plug(base, (disk, "DISK-1"))

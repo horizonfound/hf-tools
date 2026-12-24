@@ -505,7 +505,8 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    # (Dec 24) 25 was not enough any more: Python 3.14 took 24 and a half minutes on Dec 16, and two runs were cut off
+    timeout-minutes: 45
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false

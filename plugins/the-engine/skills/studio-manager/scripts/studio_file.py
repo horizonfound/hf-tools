@@ -622,7 +622,7 @@ def card_for_place(path):
 
 def card_line(top):
     """Why a drive is treated as a memory card, and the way out, in one plain line (ours, a draft)."""
-    name = this_computer.drive_words(top) or Path(top).name or str(top)
+    name = this_computer.drive_called(top) or Path(top).name or str(top)
     return OUR_WORDS["card_like"].format(name=name, folder=(card_folder_at(top) or "DCIM").split("/")[-1])
 
 
@@ -686,7 +686,8 @@ def _add_mark(d, kind, top, did=None):
     if not did:
         return False
     rows = [r for r in (d.get(kind) or []) if isinstance(r, dict) and str(r.get("id")) != str(did)]
-    rows.append({"id": str(did), "name": this_computer.drive_words(top) or Path(top).name})
+    called = (this_computer._volume_at(top)[0] or {}).get("name") if this_computer.WINDOWS else this_computer.drive_words(top)
+    rows.append({"id": str(did), "name": called or Path(top).name})      # (a PC: the name without its letter, which moves)
     d[kind] = rows
     if kind == "mine":      # a drive that is theirs needs no "we asked" beside it
         left = [r for r in (d.get("asked") or []) if isinstance(r, dict) and str(r.get("id")) != str(did)]
@@ -958,7 +959,7 @@ def _drive_today(d, key):
         letter = _letter(path)
         vols = this_computer.volumes()
         here = next((v for v in vols if _letter(v["path"]) == letter), None) if letter else None
-        if here and here.get("id") == sid:
+        if here and (here.get("id") == sid or not here.get("id")):      # no number to read today: can't tell
             return out
         elsewhere = next((v for v in vols if v.get("id") == sid), None)
         if elsewhere:
@@ -1170,7 +1171,7 @@ def drive_moved(d, key):
         return None
     vols = this_computer.volumes()   # unproven on a real PC
     here = next((v for v in vols if _letter(v["path"]) == letter), None)
-    if here and here.get("id") == saved:
+    if here and (here.get("id") == saved or not here.get("id")):      # no number to read today: can't tell
         return None
     elsewhere = next((v for v in vols if v.get("id") == saved), None)
     if here is None and elsewhere is None:

@@ -41,6 +41,10 @@ def out(x):
 """
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1200:]}"), flush=True)
     if not ok:
@@ -830,7 +834,8 @@ out(res)
     base2, home2, env2 = world(work, "d4-no-id", [{"name": "Plain Drive", "id": None}])
     code, out_ = run("studio_file.py", "set", "--drive", base2 / "drives" / "Plain Drive", env=env2)
     check("a drive with no ID the computer can read is saved as before, with nothing new beside the path",
-          code == 0 and sorted(sf(home2)["drives"]) == ["session"], sf(home2)["drives"] if (home2 / "studio.json").exists() else out_)
+          code == 0 and sorted(sf(home2)["drives"]) == (["session", "session_label"] if WINDOWS else ["session"]),      # (a PC has always kept its name)
+          sf(home2)["drives"] if (home2 / "studio.json").exists() else out_)
 
 
 def blank_card(work):
@@ -1035,6 +1040,46 @@ out({"learned": a, "id": d.get("session_id"), "label": d.get("session_label"), "
 """, env)
     check("learn_drive_facts (called by a backup that has passed its checks) adds the ID once",
           got == {"learned": True, "id": "BK-9", "label": "Big Kahuna", "rel": "", "again": False}, text)
+
+
+def a_pc_and_its_letters(work):
+    print("T6, T8, T5 on a PC (played on any computer): the saved drive by its number, whatever letter it has today, and called by its name")
+    base, home, env = world(work, "pc-letters")
+    code, text, got = py("""
+import studio_file, this_computer
+this_computer.WINDOWS = True
+def vol(letter, name, num, **k):
+    return dict({"path": letter + ":\\\\", "name": name, "shown": name + " (" + letter + ":)", "total": 9, "free": 9, "system": False,
+                 "removable": False, "id": num}, **k)
+now = []
+this_computer.volumes = lambda: now
+if os.name != "nt":                      # a Mac playing a PC: paths are put together and taken apart the PC's way
+    import ntpath
+    from pathlib import PureWindowsPath
+    this_computer.os = type("os", (), dict(vars(os), path=ntpath, sep=chr(92)))
+    ntpath.abspath = ntpath.realpath = ntpath.normpath
+d = {"session": "E:" + chr(92) + "CLIENT WORK", "session_id": "PHOTO", "session_label": "G PAPA"}
+def look(*vols):
+    now[:] = [vol("C", "Windows", "SYS", system=True)] + list(vols)
+    t = studio_file.drive_today(d, "session")
+    return [t["state"], str(t["path"]).replace("/", chr(92)).replace(chr(92) * 2, chr(92)), t["words"] or "", studio_file.drive_moved(d, "session") or ""]
+res = {"same": look(vol("E", "G PAPA", "PHOTO")), "elsewhere": look(vol("E", "EOS_DIGITAL", "CARD"), vol("F", "G PAPA", "PHOTO")),
+       "other": look(vol("E", "LaCie", "OTHER")), "away": look(), "no number": look(vol("E", "G PAPA", None))}
+now[:] = [vol("C", "Windows", "SYS", system=True), vol("E", "My Passport", "MP-1")]
+called = getattr(this_computer, "drive_called", this_computer.drive_words)
+res["called"] = [called(x + ":" + chr(92) + "Shoots") for x in "ECQ"]
+out(res)
+""", env)
+    g = got or {}
+    at_e = "E:\\CLIENT WORK"
+    check("the drive at its own letter: the same; nothing there: away", (g.get("same") or [])[:2] == ["same", at_e] and (g.get("away") or [None])[0] == "away", text)
+    check("the memory card took its letter: found by its number under the letter it has today",
+          (g.get("elsewhere") or [])[:2] == ["elsewhere", "F:\\CLIENT WORK"], text)
+    check("another drive at its letter, the saved one not plugged in: 'other', in plain words",
+          (g.get("other") or [None])[0] == "other" and "G PAPA isn't plugged in" in g["other"][2] and g["other"][2] == g["other"][3], text)
+    check("a number that can't be read today is \"can't tell\": never a stop", (g.get("no number") or []) == ["same", at_e, "", ""], text)
+    check("a drive that IS plugged in is called by its name, never \"the drive that was E:\"; the computer's own disk has none",
+          g.get("called") == ["My Passport (E:)", None, "the drive that was Q:"], text)
 
 
 def found_again(work):
@@ -1957,14 +2002,18 @@ out({"rows": [[r.get("name"), r.get("found"), r.get("plugged")] for r in rows], 
      "queue": len(q["shoots"])})
 """, env)
     g = got or {}
-    check("Your backups finds the shoot there (home_base and backups_page), and drive_today says 'elsewhere'",
-          len(g.get("rows") or []) == 1 and g["rows"][0][1] is True and (g.get("today") or {}).get("state") == "elsewhere", text)
+    check("Your backups finds the shoot there (home_base and backups_page)" + ("" if WINDOWS else ", and drive_today says 'elsewhere'"),
+          len(g.get("rows") or []) == 1 and g["rows"][0][1] is True and (WINDOWS or (g.get("today") or {}).get("state") == "elsewhere"), text)
     n = photos_on(now)
     code, out_ = night(card, env, "--date", "2026-12-20")
     check("the same card another day is not copied a second time", code == 0 and "already safe" in out_ and photos_on(now) == n, out_)
-    code, out_ = night(card2, env, "--name", "two")
-    check("a new card goes to that drive where it is now, and the Studio File follows it", code == 0 and len(photos_on(now)) == 5
-          and sf(home)["drives"]["session"] == str(now) and not big.exists(), out_)
+    if WINDOWS:
+        skip("a new card goes to that drive where it is now", "a PC finds the saved drive by its letter, and every pretend drive here is a folder on C:; "
+             "its own rule is played in a_pc_and_its_letters")
+    else:
+        code, out_ = night(card2, env, "--name", "two")
+        check("a new card goes to that drive where it is now, and the Studio File follows it", code == 0 and len(photos_on(now)) == 5
+              and sf(home)["drives"]["session"] == str(now) and not big.exists(), out_)
 
     # another drive under the same name, at the same path
     aside = base / "on the shelf"
@@ -2192,7 +2241,7 @@ out({{"before": before, "asked": asked, "kept": kept, "during": seen, "after": f
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [record_file_writes, record_file_reads, record_file_update, no_call_on_a_folder_path, computer_small_helpers,
-              own_disk, remembered_answers, studio_file_whole, never_a_card, blank_card, my_drive, the_drive_by_its_id,
+              own_disk, remembered_answers, studio_file_whole, never_a_card, blank_card, my_drive, the_drive_by_its_id, a_pc_and_its_letters,
               found_again, no_test_file, two_backups_one_name, where_today, holds,
               a_save_that_fails_or_stops, a_list_record, studio_file_cut_off, a_card_at_the_saved_path,
               a_drive_spelled_another_way, two_cards_one_reader,

@@ -66,6 +66,10 @@ FAILED = []
 N = [0]
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     N[0] += 1
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1200:]}"), flush=True)
@@ -774,7 +778,7 @@ def t37(work):
     log_path, before = st / "join-log.json", st / "join-log.prev.json"
     check("the log keeps its version before beside it, and the log's own bytes are what they always were",
           before.exists() and isinstance(jread(before), dict)
-          and good == json.dumps(json.loads(good.decode("utf-8")), indent=1, ensure_ascii=False).encode("utf-8"), sorted(x.name for x in st.iterdir() if "join-log" in x.name))
+          and good == json.dumps(json.loads(good.decode("utf-8")), indent=1, ensure_ascii=False).replace("\n", os.linesep).encode("utf-8"), sorted(x.name for x in st.iterdir() if "join-log" in x.name))
     log_path.write_bytes(good[: len(good) // 2])
     bad = log_path.read_bytes()
     staging = drive / "Afternoon_06-04-26 (joining)"
@@ -806,7 +810,7 @@ def t37(work):
     check("ordinary day: a join with a readable log goes through, with no word about notes that can't be read",
           code == 0 and "  Joined." in out and "STOP" not in out and "could not be read" not in out, out[-300:])
     check("ordinary day: the log's bytes are the same JSON, written the same way; nothing set aside as damaged",
-          raw == json.dumps(json.loads(raw.decode("utf-8")), indent=1, ensure_ascii=False).encode("utf-8")
+          raw == json.dumps(json.loads(raw.decode("utf-8")), indent=1, ensure_ascii=False).replace("\n", os.linesep).encode("utf-8")
           and not [x for x in st.iterdir() if ".damaged-" in x.name], sorted(x.name for x in st.iterdir() if "join-log" in x.name))
     code, out = join(w, b, "--finish")
     check("ordinary day: nothing waiting says so, as before", code == 0 and out.strip().endswith("No join is waiting to be finished."), out[-200:])
@@ -1602,10 +1606,11 @@ def t6(work):
     ans = snip(w, ask % "cards.folder_today = lambda s: None", b["records"])
     check("when its own drive is not the one plugged in there, it is not offered", ans == [], ans)
     moved = w["base"] / "drives" / "Big Kahuna 1"
+    real, then = os.path.realpath(w["drive"]), os.path.realpath(b2["records"])       # as the card list spells them (a PC's temp folder has a short name too)
     os.rename(w["drive"], moved)
     recs = str(b["records"]).replace(str(w["drive"]), str(moved))
-    ans = snip(w, ask % ("a, z = sys.argv[2:4]\ncards.folder_today = lambda s: s['folder'].replace(a, z)"), recs, w["drive"], moved)
-    check("plugged in under another name today, it is found there", ans == [os.path.realpath(b2["records"]).replace("/Big Kahuna/", "/Big Kahuna 1/")], ans)
+    ans = snip(w, ask % ("a, z = sys.argv[2:4]\ncards.folder_today = lambda s: s['folder'].replace(a, z)"), recs, real, os.path.realpath(moved))
+    check("plugged in under another name today, it is found there", ans == [then.replace(real, os.path.realpath(moved))], repr(ans))
     os.rename(moved, w["drive"])
 
 
@@ -2172,6 +2177,8 @@ def j_unread(work):
     print("\nJoined, D6 (the copy's real list): a folder of the card that would not list is on the report, and nowhere is the card safe")
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return print("  SKIP: run as an administrator, a folder can't be closed to this test")
+    if os.name == "nt":
+        return print("  SKIP: a PC lists a folder whatever its permissions say, so no folder here can be closed to this test")
     w, b = world(work, "j-unread")
     ans = snip(w, PAGE_FACTS, b["records"])
     check("ordinary day: Name your shoots says every photo is checked and safe, and to format", ans.get("safe") is True
