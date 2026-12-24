@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive safety, the points lane (v26): post kits that POINT at their photos (kit_points.py, new_kit_box.py).
 
-    python3 tests/drive_safety_points_check.py [--work <a folder under /private/tmp to keep>] [--only T43,T44,N24,N23,T51,N22,N25,T11,T2,T22,T16,T19]
+    python3 tests/drive_safety_points_check.py [--work <a folder under /private/tmp to keep>] [--only T43,T44,N24,N23,T51,N22,N25,T11,T2,T22,T16,T19,T48,N26,D1,LIB,SHOOT]
 
 One group per entry of docs/drive-safety-fix-plan-2026-12-23.md, "Lane: points". Each group holds the fault (a
 check that FAILS on the code before the fix) and the ordinary day (what "Stays the same" promises still happens).
@@ -23,6 +23,17 @@ check that FAILS on the code before the fix) and the ordinary day (what "Stays t
   T16  an Assistant folder from before on a plugged-in drive: no second one is made
   T19  the box's own log is damaged: its version before carries on only when the post kits on the drive agree with it;
        else it stops in plain words, and `mend` is the way on
+
+The connections to the other lanes, on the joined code, with nothing standing in for either side:
+
+  T48    (kits) Your Content renamed by hand: `finish`, the box's job, `mend` and a damaged log all stop with the kits
+         lane's own line, and no empty Your Content or second post kit is made in its place
+  N26    (library) the Single posts kit's record can't be read: the box and Your library say single_posts' own line
+  D1     (kits) a folder inside the chosen one that can't be opened, and D13: a photo only in iCloud, are said by the
+         box and by Find my photos; an ordinary folder says nothing new
+  LIB    (library) Your library asks a pointed photo for its first megabyte (N23) before a single post uses it, and a
+         locked library photo comes in through the box's own job (T2)
+  SHOOT  (kits) + A new shoot and the box beside each other: a post kit copied by one takes photos from the other
 
 Everything is pretend and its own: a scratch STUDIO_HOME and Assistant folder under /private/tmp, pretend drives
 (STUDIO_DRIVES_FOR_TESTS), tiny pictures written here, no window, no page server, no Chrome; never the real
@@ -1037,7 +1048,7 @@ def check_t11(w, KP, NB):
         res = KP.accept_changed(kit, strict=True)
         KP.warm(kit)
         other = shown()
-        there = set(os.listdir(arrange.previews_dir(kit)))
+        there = {n for n in os.listdir(arrange.previews_dir(kit)) if not n.startswith(".")}      # (never a copy still being made, under its scratch name)
         c, out = w.cmd("kit_points.py", "back", kit)
         shutil.rmtree(src)                              # the other shoot's pretend photos: out of reach
         back = shown()
@@ -1045,7 +1056,8 @@ def check_t11(w, KP, NB):
         case(f"`back`, the photos out of reach{' (the same size and second)' if same_facts else ''}: the pages show this kit's own small copies again",
              res["n"] == 2 and c == 0 and not set(other.values()) & set(first.values()) and back == first, (res, out, first, other, back))
         case("... the other photos' copies are set aside, not deleted", aside.is_dir() and set(os.listdir(aside)) | set(os.listdir(arrange.previews_dir(kit))) >= there
-             and set(other.values()) <= set(os.listdir(aside)))
+             and set(other.values()) <= set(os.listdir(aside)),
+             (sorted(there), sorted(os.listdir(arrange.previews_dir(kit))), sorted(os.listdir(aside)) if aside.is_dir() else None, other))
         os.rename(real, src)
         w.fresh()
         KP.accept_changed(kit)
@@ -1219,12 +1231,16 @@ def check_t16(w, KP, NB):
         return r.returncode, r.stdout + r.stderr
     settings = json.dumps({"drives": {"session": str(own)}})
     c, out = go([row(big, "B"), row(own, "O")], settings)
-    case("it makes nothing and says the plain line", c == 1 and SF.FOUND_WORDS in out and os.listdir(own) == [] and os.listdir(big / "The Assistant" / "Your Content") == [], (c, out[-300:]))
+    page = lambda: json.loads(max((new_home / "box").glob("*/job.json"), key=lambda f: f.stat().st_mtime_ns).read_text(encoding="utf-8"))
+    chat = lambda out: "STOP: There is already an Assistant folder on BIG" in out and "adopt" in out and "--another" in out
+    case("a page is told the plain line, with no folder in it; the chat gets its own, with the two ways on (new_shoot's own answer)",
+         page()["state"] == "stopped" and page()["words"] == SF.FOUND_WORDS and str(w.work) not in page()["words"] and chat(out), (page(), out[-300:]))
+    case("it makes nothing", c == 1 and os.listdir(own) == [] and os.listdir(big / "The Assistant" / "Your Content") == [], (c, out[-300:]))
     if sys.platform == "darwin":
         pics = w.work / "home" / "Pictures"
         pics.mkdir(exist_ok=True)
         c, out = go([row(big, "B")], None)
-        case("the settings are gone altogether: nothing is made in Pictures either", c == 1 and SF.FOUND_WORDS in out and os.listdir(pics) == [], (c, out[-300:]))
+        case("the settings are gone altogether: nothing is made in Pictures either", c == 1 and chat(out) and page()["words"] == SF.FOUND_WORDS and os.listdir(pics) == [], (c, out[-300:]))
     if getattr(SF, "cant_read", None):
         c, out = go([row(own, "O")], "{ not json")
         case("settings that can't be read are never a first-timer's: it stops, nothing made", c == 1 and SF.CANT_READ in out and os.listdir(own) == [], (c, out[-300:]))
@@ -1293,6 +1309,246 @@ def check_t19(w, KP, NB):
     case("... `mend`, and adding works again under the kit's own numbers", c == 0 and c2 == 0 and [n for n, _x in numbers(kit)] == [1, 2, 3, 4], (out[-200:], out2[-200:]))
 
 
+# ---------------------------------------------------------------- the connections to the other lanes (joined code only)
+
+def check_t48(w, KP, NB):
+    group("T48 (kits): Your Content renamed by hand, with a box run cut off")
+    import posts
+    own = World(w.work / "gone")
+    try:
+        own.kit("First", photos=2, more=0)
+        src = own.work / "pics" / "Half"
+        for i in range(3):
+            jpg(src / f"H_{i}.jpg", f"half-{i}")
+        code, _tray = dead_box(own, "Half", 1, src)
+        jpg(own.work / "pics" / "Next" / "N_1.jpg", "next")
+        log = own.asst / ".studio" / NB.LOG_NAME
+        kits = sorted(os.listdir(own.content))
+        case("the start: two post kits, one cut off part way", code == 9 and len(kits) == 2, (code, kits))
+        mine = own.asst / "My stuff"
+        os.rename(own.content, mine)
+        line, was = posts.content_gone(own.asst), log.read_bytes()
+        case("the kits lane knows the folder is gone", bool(line) and "Your Content" in line, line)
+        for args in (("finish",), ("new", "Next", own.work / "pics" / "Next"), ("single", "photos", own.work / "pics" / "Next" / "N_1.jpg")):
+            c, out = own.cmd("new_kit_box.py", *args)
+            case(f"`{args[0]}` stops with that line; no empty Your Content and no second post kit is made", c == 1 and line in out
+                 and not own.content.exists() and sorted(os.listdir(mine)) == kits, (c, out[-300:], sorted(os.listdir(own.asst))))
+        case("... and the cut-off run stays in the log, as it was, to be finished", log.read_bytes() == was)
+        log.write_bytes(was[: len(was) // 2])
+        for args in (("finish",), ("mend",)):
+            c, out = own.cmd("new_kit_box.py", *args)
+            case(f"a damaged log and no folder to ask: `{args[0]}` stops with the same line, and puts nothing back on a guess",
+                 c == 1 and line in out and log.read_bytes() == was[: len(was) // 2] and not own.content.exists(), (c, out[-300:]))
+        log.write_bytes(was)
+        os.rename(mine, own.content)
+        c, out = own.cmd("new_kit_box.py", "finish")
+        half = next(d for d in own.content.iterdir() if d.name.startswith("Half_"))
+        case("the folder given its name back: the run is finished, all three in the kit it was for", c == 0 and "Finished 1 run" in out
+             and sorted(os.listdir(own.content)) == kits and len(list((half / "Photos").glob("*.jpg"))) == 3, (c, out[-300:], sorted(os.listdir(own.content))))
+    finally:
+        back_to(w)
+
+
+def back_to(w):
+    """A world of its own set the environment: this test's own world again."""
+    for k in ("STUDIO_HOME", "STUDIO_DRIVES_FOR_TESTS", "HOME", "STUDIO_CLOUD_FOR_TESTS"):
+        os.environ[k] = w.env[k]
+
+
+def run_in(w, code, **more):
+    """Real code of the joined plugin in a program of its own: what it printed last, read as JSON."""
+    r = subprocess.run([sys.executable, "-c", "import sys, json, os\nfrom pathlib import Path\nsys.path.insert(0, %r)\n%s" % (str(SCRIPTS), code)],
+                       capture_output=True, text=True, env=dict(w.env, **more), timeout=300)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"error": (r.stdout + r.stderr)[-900:]}
+
+
+def check_n26(w, KP, NB):
+    group("N26 (library): the Single posts kit's record can't be read right now")
+    import single_posts as SP
+    if sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0:
+        print("SKIP  a file nobody can open can't be made here", flush=True)
+        return
+    photo = jpg(w.work / "pics" / "single" / "S_1.jpg", "single-1")
+    c, out = w.cmd("new_kit_box.py", "single", "photos", photo)
+    kit = next((d for d in w.content.iterdir() if d.name.startswith("Single posts")), None)
+    case("ordinary day: a single post is made", c == 0 and kit is not None, (c, out[-300:]))
+    if kit is None:
+        return
+    f = kit / ".kit" / "kit.json"
+    was, photos = f.read_bytes(), sorted(os.listdir(kit / "Photos"))
+    os.chmod(f, 0)
+    try:
+        other = jpg(w.work / "pics" / "single" / "S_2.jpg", "single-2")
+        c, out = w.cmd("new_kit_box.py", "single", "photos", other)
+        last = json.loads(max((w.studio / "box").glob("*/job.json"), key=lambda p: p.stat().st_mtime_ns).read_text(encoding="utf-8"))
+        line = SP.OUR_WORDS["kit_unread"]
+        case("the chat and the page say the library lane's own line, not a general one", c == 1 and line in out and last["words"] == line, (c, out[-300:], last))
+        case("... no second Single posts folder, and nothing copied into the first", sorted(d.name for d in w.content.iterdir() if d.name.startswith("Single")) == [kit.name]
+             and sorted(os.listdir(kit / "Photos")) == photos)
+    finally:
+        os.chmod(f, 0o644)
+    case("... its record untouched", f.read_bytes() == was)
+    c, out = w.cmd("new_kit_box.py", "single", "photos", other)
+    case("readable again: the same press makes it", c == 0 and "Single post:" in out, (c, out[-300:]))
+
+
+def check_d1(w, KP, NB):
+    group("D1, D13 (kits): what a chosen folder holds that can't be reached is said")
+    src = w.work / "pics" / "Mixed"
+    for i in range(2):
+        jpg(src / f"M_{i}.jpg", f"mixed-{i}")
+    jpg(src / "Shut" / "X_1.jpg", "shut")
+    (src / "notes.txt").write_text("x", encoding="utf-8")
+
+    def choose(folder):
+        """The page's own press: a tray, then Choose a folder answered by the pretend window."""
+        t = NB.tray_new("kit")
+        got, real = [], NB._send
+        os.environ["STUDIO_PICK_FOLDER_FOR_TESTS"] = str(folder)
+        NB._send = lambda _h, out, code=200, *a: got.append(out)
+        import arrange
+        guard = arrange.guard
+        arrange.guard = lambda *a, **k: None            # (the guard has checks of its own; no port is opened here)
+        try:
+            NB.handle_post(Page({"tray": t["id"], "what": "folder"}), "/box-choose", {})
+        finally:
+            NB._send, arrange.guard = real, guard
+            os.environ.pop("STUDIO_PICK_FOLDER_FOR_TESTS", None)
+            NB._clear_tray(NB.tray_dir(t["id"]))
+        return got[0]
+    d = choose(src)
+    left = NB.OUR_WORDS["left_folder"].format(n=1, they="it is", names="notes.txt")
+    case("ordinary day: three photos, and the note is what it always was", d["ok"] and len(d["items"]) == 3 and d["note"] == left, (d.get("note"), len(d.get("items") or [])))
+    only = w.work / "pics" / "Cloudy"
+    only.mkdir()
+    (only / ".C_1.jpg.icloud").write_bytes(b"stand-in")
+    (only / ".notes.txt.icloud").write_bytes(b"stand-in")
+    d = choose(only)
+    case("a folder whose only photo is in iCloud: that is said, never 'nothing in there'", d["ok"] is False and "iCloud" in d["words"] and "C_1.jpg" in d["words"]
+         and "notes" not in d["words"] and "/" not in d["words"], d)
+    (src / ".M_9.jpg.icloud").write_bytes(b"stand-in")
+    d = choose(src)
+    case("... and beside photos that are here, it is said first and they come in", d["ok"] and len(d["items"]) == 3 and "M_9.jpg" in d["note"] and d["note"].endswith(left), d.get("note"))
+    if sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0:
+        print("SKIP  a folder nobody can open can't be made here", flush=True)
+        return
+    os.chmod(src / "Shut", 0)
+    try:
+        d = choose(src)
+        case("a folder in there that can't be opened is said by name, with no path", d["ok"] and len(d["items"]) == 2 and "couldn't be opened" in d["note"] and "Shut" in d["note"]
+             and "/" not in d["note"], d.get("note"))
+        c, out = w.cmd("new_kit_box.py", "new", "Half shut", src)
+        case("... in the chat too, and the kit is made of what is there", c == 0 and "couldn't be opened" in out and "Shut" in out, (c, out[-400:]))
+        kit = next(x for x in w.content.iterdir() if x.name.startswith("Half shut_"))
+        away = w.work / "pics" / "Moved"
+        (away / "Locked room").mkdir(parents=True)
+        os.rename(src / "M_0.jpg", away / "M_0.jpg")
+        os.rename(src / "M_1.jpg", away / "Locked room" / "M_1.jpg")
+        os.chmod(away / "Locked room", 0)
+        try:
+            w.fresh()
+            got = KP.find(kit, away)
+            case("Find my photos: one found, and it says it could not look inside that folder", "Locked room" in got["words"] and "couldn't be opened" in got["words"]
+                 and "/" not in got["words"] and KP.status(kit)["state"] != "ok", got)
+        finally:
+            os.chmod(away / "Locked room", 0o755)
+        w.fresh()
+        got = KP.find(kit, away)
+        case("... opened again, the press finds the rest and says nothing of it", "couldn't be opened" not in got["words"] and KP.status(kit)["state"] == "ok", got)
+    finally:
+        os.chmod(src / "Shut", 0o755)
+
+
+LIB = r"""
+import vault, vault_points as VP, kit_points as KP, library_page as L, single_posts as SP, new_kit_box as B, this_computer as TC
+v, _made = vault.ensure(); vault.relist(v, quick=True)
+rows = lambda: {Path(r["file"]).name: r["n"] for r in vault._json(v / ".kit" / "sheet.json")["photos"]}
+def out(x): print(json.dumps(x))
+"""
+
+
+def check_lib(w, KP, NB):
+    group("LIB (library): Your library's photos on their way into a single post")
+    kit, src, _ = w.kit("Shelf", photos=3, more=0)
+    kit2, src2, _ = w.kit("Shelf two", photos=1, more=0)
+    assert kit2 and src2
+    got = run_in(w, LIB + "out(rows())")
+    names = {f"IMG_{i:04d}.jpg" for i in (1, 2, 3)}
+    if not names <= set(got):
+        case("the library lists the pointing kit's photos", False, got)
+        return
+    case("the library lists the pointing kit's photos", True)
+    # N23: other bytes, the same size and time, in a photo the library itself points at
+    lone = jpg(w.work / "pics" / "lone" / "Lone.jpg", "lone-a")
+    r = run_in(w, LIB + f"VP_ = vault.point([Path({str(lone)!r})], v); vault.relist(v, quick=True); out(rows())")
+    if "Lone.jpg" in r:
+        st, raw = lone.stat(), lone.read_bytes()
+        lone.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        os.utime(lone, ns=(st.st_atime_ns, st.st_mtime_ns))
+        got = run_in(w, LIB + f"""
+held = []
+look = L.resolve(["p{r['Lone.jpg']}"])
+use = L.resolve(["p{r['Lone.jpg']}"], held, use=True)
+out({{"look": len(look[0]), "use": len(use[0]), "held": [x["at"]["s"] for x in held]}})""")
+        case("a pointed photo with other bytes under the same size and time: a look reads nothing, the use of it is held as changed",
+             got.get("look") == 1 and got.get("use") == 0 and got.get("held") == ["changed"], got)
+    else:
+        case("a lone photo can be pointed at by the library", False, r)
+    # T2: a locked photo through + New single post, the box's own job (the half posts.py had to land)
+    one = src / "IMG_0001.jpg"
+    lock(one)
+    try:
+        got = run_in(w, LIB + """
+os.environ["STUDIO_NO_LINK_FOR_TESTS"] = "1"
+B._start_job = lambda tid: None                      # (run here, in this program, rather than detached)
+n = rows()
+code, a = L.make("photos", [f"p{n['IMG_0002.jpg']}", f"p{n['IMG_0003.jpg']}"])
+first = B.run_job(a["tray"]) if a.get("ok") else a
+kit = SP.standing_kit()
+import vault as V
+src = next(r for r in V._json(v / ".kit" / "sheet.json")["photos"] if Path(r["file"]).name == "IMG_0001.jpg")
+code, b = L.make("photos", [f"p{src['n']}"])
+second = B.run_job(b["tray"]) if b.get("ok") else b
+j = B.job(b["tray"]) if b.get("ok") else {}
+ph = kit / "Photos"
+out({"first": first, "second": second, "job": j.get("state"), "names": sorted(x.name for x in ph.iterdir()), "locked": [x.name for x in ph.iterdir() if TC.locked_mark(x)]})""")
+        case("a locked photo and two more go into single posts, the copy not locked and no half-copy left", got.get("first") == 0 and got.get("second") == 0 and got.get("job") == "done"
+             and got.get("locked") == [] and not [n for n in got.get("names", []) if "partial" in n], got)
+    finally:
+        lock(one, False)
+
+
+def check_shoot(w, KP, NB):
+    group("SHOOT (kits): + A new shoot and the box beside each other")
+    src = w.work / "pics" / "Copied shoot"
+    for i in range(3):
+        jpg(src / f"K_{i}.jpg", f"copied-{i}")
+    lock(src / "K_0.jpg")
+    try:
+        c, out = w.cmd("new_shoot.py", "make", src)
+        kit = next((d for d in w.content.iterdir() if d.name.startswith("Copied shoot_")), None)
+        case("a post kit copied by + A new shoot, one photo locked in the camera", c == 0 and kit is not None and len(list((kit / "Photos").glob("*.jpg"))) == 3, (c, out[-300:]))
+        if kit is None:
+            return
+        more = [jpg(w.work / "pics" / "later" / f"K_{i}.jpg", f"later-{i}") for i in range(2)]
+        lock(more[0])
+        c, out = w.cmd("new_kit_box.py", "add", kit.name, *more)
+        inside = sorted((kit / "Photos").glob("*.jpg"))
+        import this_computer as TC
+        case("the box adds two more to it, through posts' own copy: five, none written over, no copy locked", c == 0 and len(inside) == 5
+             and len({p.read_bytes() for p in inside}) == 5 and not any(TC.locked_mark(p) for p in inside), (c, out[-300:], [p.name for p in inside]))
+        c, out = w.cmd("new_shoot.py", "make", src)
+        case("... and the same folder picked again goes back to that kit; no second one", c == 0 and kit.name in out
+             and len([d for d in w.content.iterdir() if d.name.startswith("Copied shoot_")]) == 1, (c, out[-300:]))
+    finally:
+        for p in [src / "K_0.jpg", w.work / "pics" / "later" / "K_0.jpg"]:
+            if p.exists():
+                lock(p, False)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work")
@@ -1314,7 +1570,8 @@ def main():
     only = {x.strip().upper() for x in a.only.split(",") if x.strip()}
     for name, fn in (("T43", check_t43), ("T44", check_t44), ("N24", check_n24), ("N23", check_n23),
                      ("T51", check_t51), ("N22", check_n22), ("N25", check_n25), ("T11", check_t11),
-                     ("T2", check_t2), ("T22", check_t22), ("T16", check_t16), ("T19", check_t19)):
+                     ("T2", check_t2), ("T22", check_t22), ("T16", check_t16), ("T19", check_t19),
+                     ("T48", check_t48), ("N26", check_n26), ("D1", check_d1), ("LIB", check_lib), ("SHOOT", check_shoot)):
         if only and name not in only:
             continue
         try:

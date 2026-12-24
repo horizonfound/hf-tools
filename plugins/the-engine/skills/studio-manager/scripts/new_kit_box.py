@@ -291,6 +291,11 @@ OUR_WORDS = {
     "mend_fine": "The notes about what was added read as they should. Nothing was changed.",
     "mend_done": "The notes about what was added are mended. The damaged ones were kept.",
     "mend_kits": "Something was being added to these when the notes were damaged: {names}. If anything is missing from one, add it again: what is in already isn't added twice.",
+    # v26 drive safety (D1, D13), ours and drafts: what a chosen folder holds that did not come in and is no "not a photo"
+    "shut_one": "A folder in there couldn't be opened, so nothing in it was added: {names}. Check that it opens, then choose the folder again.",
+    "shut_many": "{n} folders in there couldn't be opened, so nothing in them was added: {names}. Check that they open, then choose the folder again.",
+    "not_here_one": "1 is only in iCloud, not on this computer, so it wasn't added: {names}. Download it first, then choose the folder again.",
+    "not_here_many": "{n} are only in iCloud, not on this computer, so they weren't added: {names}. Download them first, then choose the folder again.",
     "one_of": "1 file",
     "many_of": "{n} files",
 }
@@ -708,14 +713,28 @@ def _already_in(tray, paths):
     return n
 
 
-def folder_files(folder):
+def folder_files(folder, shut=None):
     """Every finished photo and video under a folder they chose (posts.walk: hidden files, catalogs and libraries
-    skipped), and the names of what is left where it is."""
+    skipped), and the names of what is left where it is. `shut`: a list that is given every folder in there that
+    couldn't be opened (D1, v26 drive safety: folder_notes says them)."""
     folder = Path(folder)
     use, left = [], []
-    for rel in posts.walk(folder):
+    for rel in posts.walk(folder, shut):
         (use if kind_of(rel) else left).append(rel)
     return use, left
+
+
+def folder_notes(folder, shut):
+    """D1, D13 (v26 drive safety). What a chosen folder holds that never reached the box, said, never passed over: the
+    folders in it that couldn't be opened (`shut`, from folder_files), and the photos and videos an older Mac keeps
+    only in iCloud (a hidden stand-in in place of the file: posts.only_in_icloud). "" on every ordinary day. Names
+    only, never a path."""
+    def line(key, rels):
+        names = [Path(r).name or Path(folder).name for r in rels]
+        shown = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
+        return OUR_WORDS[key + ("_one" if len(names) == 1 else "_many")].format(n=len(names), names=shown) if names else ""
+    away = [r for r in posts.only_in_icloud(folder) if kind_of(r)]
+    return " ".join(t for t in (line("shut", shut), line("not_here", away)) if t)
 
 
 def suggest_name(folder_name):
@@ -839,6 +858,9 @@ def _not_in(h, log):
     try:
         names = os.listdir(content)
     except FileNotFoundError:
+        gone = posts.content_gone(h)    # T48: renamed or moved by hand: its post kits can't be asked, which is never "none"
+        if gone:
+            raise Trouble(gone)
         names = []
     for n in names:
         try:
@@ -1567,7 +1589,10 @@ def finish_run(h, log, run, progress=None, patient=False):
         # added from a single post's own page (the standing Single posts kit): the files join THAT single post.
         # Noted before the list is made again, so a page that sees the new list already sees whose they are.
         import single_posts
-        single_posts.added(kit, run, join_reel=False)
+        try:
+            single_posts.added(kit, run, join_reel=False)
+        except single_posts.Trouble as t:       # its record can't be read right now: said, and the run stays to be finished
+            raise Trouble(str(t))
     numbered = _number(kit, mode)
     if mode == "add" and n_in and kit_mod.load_rec(kit).get("singles") is True:
         # and only now, with the list made again, the reel's order: a photo new to the kit has its number at last
@@ -1779,21 +1804,6 @@ def _room(where, need):
         raise Trouble(OUR_WORDS["room"].format(need=_size(need), free=_size(free)))
 
 
-def _no_second_home(h):
-    """T16 (v26 drive safety): the box is about to make an Assistant folder at `h`. When a plugged-in drive already holds
-    an Assistant folder from before, it makes nothing and says so (the chat asks for their yes: studio_file.py found /
-    adopt). When the one that is there is at `h` itself, no second one is made: it is used, as before."""
-    homes = [Path(x["home"]) for x in studio_file.find_existing() if x.get("home")]
-    for x in homes:
-        try:
-            if h.is_dir() and os.path.samefile(x, h):
-                return
-        except OSError:
-            pass
-    if homes:
-        raise Trouble(studio_file.FOUND_WORDS)
-
-
 def start_run(tray, ask):
     """From a tray and what was asked, the run: found again (a tray made twice), or planned and logged before a
     byte is copied. Returns (the Assistant folder, the log, the run). Raises NeedsName before anything is made
@@ -1813,8 +1823,7 @@ def start_run(tray, ask):
         log = read_log(h)
         run = next((r for r in log["runs"] if r["id"] == tray["id"]), None)
     else:
-        log, run = {"runs": []}, None
-        _no_second_home(h)
+        log, run = {"runs": []}, None   # (T16: where_home has already stopped when an Assistant folder from before is on a drive)
     # ours (kit points): a NEW post kit, and + Add photos on a kit that points, POINT at what was chosen where it is
     # (kit_points.py): nothing is copied, so nothing is planned to copy and no room is asked for. A run found again
     # keeps the road it started on; + Add photos on a kit that holds copies still copies (ADD_TO_OLDER_KIT).
@@ -1878,7 +1887,10 @@ def start_run(tray, ask):
             run.update(kit=kit.name, name=str(kit_mod.load_rec(kit).get("name") or kit.name))
         else:
             import single_posts
-            kit = single_posts.standing_kit(kind)
+            try:
+                kit = single_posts.standing_kit(kind)
+            except single_posts.Trouble as t:   # N26 (v26 drive safety): its own plain line, never the box's general one
+                raise Trouble(str(t))
             run.update(kit=kit.name, name=single_posts.WORDS["h1_plain"])
         log["runs"].append(run)
     else:
@@ -1974,7 +1986,9 @@ def finish_unfinished(but=None, tray=None):
     trouble."""
     import kit as kit_mod
     h = _assistant_home()
-    if h is None:
+    if h is None or posts.content_gone(h):
+        # T48 (v26 drive safety): Your Content was renamed or moved by hand. Finishing a run now would make a new, empty one
+        # and a second post kit in it, and nothing would ever say so again: the runs wait, and what follows says it
         return 0
     try:
         log = read_log(h)
@@ -2073,7 +2087,7 @@ def run_job(tid):
                     _tell_left(h, log, lambda r: r is run)      # N22: the line just shown says it
                 except (Trouble, OSError):
                     pass
-            say("STOP: " + str(t))
+            say("STOP: " + getattr(t, "chat", str(t)))      # (T16: the chat's own line has the two ways on; a page never sees it)
             return 1
         except (Exception, SystemExit) as e:  # noqa: BLE001
             job_write(tid, state="stopped", words=OUR_WORDS["stopped"], name=name, kit=kit_name[0], **counts())
@@ -2405,9 +2419,11 @@ def handle_post(handler, path, query):
                         return _send(handler, {"ok": False, "words": new_shoot.WORDS["inside"]})
                     if h is not None and new_shoot._inside(h, folder):
                         return _send(handler, {"ok": False, "words": new_shoot.WORDS["holds"]})
-                    use, left = folder_files(folder)
+                    shut = []
+                    use, left = folder_files(folder, shut)
+                    missed = folder_notes(folder, shut)         # D1, D13 (v26 drive safety)
                     if not use:
-                        return _send(handler, {"ok": False, "words": OUR_WORDS["none_in_folder"]})
+                        return _send(handler, {"ok": False, "words": missed or OUR_WORDS["none_in_folder"]})
                     already = _already_in(tray, [folder / r for r in use])      # ours (v41 fix)
                     note = add_paths(tray, [folder / r for r in use], base=folder)
                     if left:
@@ -2416,6 +2432,7 @@ def handle_post(handler, path, query):
                         shown = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
                         note = (OUR_WORDS["left_folder"].format(n=len(names), they="it is" if len(names) == 1 else "they are", names=shown)
                                 + (" " + note if note else ""))
+                    note = " ".join(t for t in (missed, note) if t)
                     tray["suggest"] = suggest_name(folder.name) or tray.get("suggest") or ""
                 tray_save(tray)
                 return _send(handler, dict(tray_for_page(tray, note), already=already))
@@ -2531,7 +2548,11 @@ def _tray_from_paths(mode, kit_name, paths):
     for p in paths:
         p = Path(p).expanduser()
         if p.is_dir():
-            use, lf = folder_files(p.resolve())
+            shut = []
+            use, lf = folder_files(p.resolve(), shut)
+            missed = folder_notes(p.resolve(), shut)            # D1, D13 (v26 drive safety)
+            if missed:
+                say(missed)
             files += [p.resolve() / r for r in use]
             left += len(lf)
         else:
@@ -2656,6 +2677,9 @@ def main():
         n = finish_unfinished()
     try:
         h = _assistant_home()
+        gone = posts.content_gone(h) if h is not None else None
+        if gone:                        # T48: nothing could be finished, and why
+            raise Trouble(gone)
         if h is not None:
             read_log(h)
     except Trouble as t:                # T19: never "Nothing was cut off." when the log can't tell

@@ -210,6 +210,9 @@ WORDS = {
     # v26 drive safety (T11), ours and drafts: a file taken by its name alone is never called found
     "found_by_name": ("{n} in {folder} {has} the same name as {what} in this post kit but {isnt} you added. The Assistant has taken {them} "
                       "as saved again: press Use the new versions to use {them}. If {theyre}, tell the Assistant and it will put this back."),
+    # D1 (v26 drive safety), ours and a draft: said only when something was not found
+    "find_shut": (" {n} in there couldn't be opened, so the Assistant couldn't look inside: {names}. Check that {it} can be opened, "
+                  "then press Find my photos again."),
     "back_find": "Put back the last Find my photos: {n} {are} looked for where {they} {were} before it.",
     "back_accept": "Put back the last Use the new versions: {n} {are} held as saved again, until you say which is right.",
     "back_none": "There is no press to put back in this post kit. Nothing was changed.",
@@ -2090,7 +2093,8 @@ def find(kit, folder):
         return dict(none, words=WORDS["find_inside"])
     forget_drives()
     index, byname = {}, {}
-    for rel in posts.walk(src):
+    shut = []                                                   # D1 (v26 drive safety): folders in there that couldn't be opened
+    for rel in posts.walk(src, shut):
         if what_of(rel) is None:
             continue
         p = src / rel
@@ -2149,6 +2153,7 @@ def find(kit, folder):
             res["ok"] = not (missing or others or clouds)
             res["words"] = (WORDS["found_none"] if missing or others else WORDS["found_cloud"].format(
                 n=f"{clouds:,} of them", are="is" if clouds == 1 else "are") if clouds else WORDS["found_all_already"])
+            res["words"] += _shut_words(shut, src) if missing else ""
             return res
         log = _finds(kit)
         run = {"id": hashlib.sha1(f"{time.time()}|{os.getpid()}".encode()).hexdigest()[:10], "when": now_iso(), "by": "find",
@@ -2175,6 +2180,7 @@ def find(kit, folder):
             one = len(missing) == 1
             words += WORDS["found_rest"].format(rest=_counted(lost_p, lost_v) + (" wasn't" if one else " weren't"),
                                                 they="it stays" if one else "they stay", they2="it was" if one else "they were")
+            words += _shut_words(shut, src)
         res["words"] = words
     try:
         warm(kit, ids=[s["id"] for s in plan])
@@ -2183,6 +2189,16 @@ def find(kit, folder):
     except (Exception, SystemExit):  # noqa: BLE001  (the small copies are made by the next look)
         pass
     return res
+
+
+def _shut_words(shut, src):
+    """D1 (v26 drive safety): the folders under the one they picked that couldn't be opened, so "wasn't there" is never said
+    of a place nobody could look in. "" on every ordinary day. Names only, never a path."""
+    if not shut:
+        return ""
+    one, names = len(shut) == 1, [Path(r).name or src.name for r in shut]
+    return WORDS["find_shut"].format(n="A folder" if one else f"{len(shut)} folders", it="it" if one else "they",
+                                     names=", ".join(names[:3]) + ("…" if len(names) > 3 else ""))
 
 
 def _found_words(fp, of_p, fv, of_v):
