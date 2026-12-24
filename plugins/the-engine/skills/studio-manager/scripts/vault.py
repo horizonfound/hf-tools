@@ -931,6 +931,14 @@ def relist(vault_kit, quick=False):
                 w, h = (got_size if got_size else (0, 0))
             found.append((k, {"file": pt["place"], "w": w, "h": h, "way": _way(w, h) if w and h else "", "kit": OWN,
                               "src": None, "pt": pt["id"], "sz": pt["size"]}))
+        # A photo it pointed at that the record no longer has (its last save was lost): the row stays as it was, and says
+        # so (vault_points.lost_ids), unless the file at that same place has been added again since.
+        lost = vault_points.lost_ids(vault_kit, prev_rows.values())
+        if lost:
+            places = {pt["place"] for pt in vault_points.photos(vault_kit)}
+            for x in sorted(prev_rows.values(), key=lambda x: x["n"]):
+                if x.get("pt") in lost and x["file"] not in places:
+                    found.append((PT + x["pt"], {k: v for k, v in x.items() if k != "n"}))
 
         photos, here = [], set()
         for k, row in found:
@@ -1769,10 +1777,11 @@ def catalog(kit, photos=True, clips=True, with_out=False):
                                                "date": rec.get("date") if isinstance(rec.get("date"), str) else "",
                                                "rows": _rows(kit / ".kit" / "sheet.json")}]
     seen = {}
-    points = {}
+    points, lost = {}, set()
     if is_v and photos:
         import vault_points
         points = vault_points.load(kit)
+        lost = vault_points.lost_ids(kit, [x for g in groups for x in g["rows"]], points)
     for g in groups:
         own = g["group"] == "added" or not is_v
         home = kit if own else kit.parent / g["kit"]
@@ -1785,7 +1794,9 @@ def catalog(kit, photos=True, clips=True, with_out=False):
             text = " ".join(t for t in (photo_words.text_of(words.get(num)), name) if t)
             one = {"n": x["n"], "kit": g["kit"], "text": text, "words": str((words.get(num) or {}).get("words") or "")}
             pt = points.get(x.get("pt")) if isinstance(x.get("pt"), str) else None
-            if pt is not None:
+            if x.get("pt") in lost:
+                one["pt"], one["at"] = "points", vault_points.lost_at()
+            elif pt is not None:
                 # a photo the vault points at (v35): "pt" says whether a full copy is kept; "at" is there only when
                 # it can't be used right now ({"s": state, "w": the line, "l": the small label}). Never a path.
                 one["pt"] = "kept" if vault_points.copy_of(kit, pt) is not None else "points"
@@ -2249,6 +2260,24 @@ def _say_shut(res):
         say(f"... and {len(shut) - 20} more folders that couldn't be opened.")
 
 
+# ours, a draft
+LOST_WORDS = ("LOST TRACK: {what} on the list ({ns}): the library no longer knows where to find the full files. Nothing was deleted or "
+              "moved. Adding the same folder again brings them back with the same numbers; any video clips added in that same go "
+              "need it too. They came from: {where}")
+
+
+def _say_lost(v):
+    """The chat's line for photos on the list whose place was lost with the record's last save; nothing on an ordinary day."""
+    import vault_points
+    rows = _rows(Path(v) / ".kit" / "sheet.json")
+    lost = vault_points.lost_ids(v, rows)
+    gone = [x for x in rows if x.get("pt") in lost]
+    if gone:
+        folders = sorted({str(Path(x["file"]).parent) for x in gone})
+        say(LOST_WORDS.format(what=_count_words(len(gone), "photo", "photos"), ns=_numbers([x["n"] for x in gone]),
+                                     where=" | ".join(folders[:6]) + (f" | and {len(folders) - 6} more" if len(folders) > 6 else "")))
+
+
 def _say_relist(res):
     say(_count_words(res["photos"], "photo", "photos") + " in the vault.")
     if res.get("recovered"):
@@ -2422,6 +2451,7 @@ def main():
                 kept = sum(1 for p in pts.values() if vault_points.copy_of(v, p) is not None)
                 say(f"It points to {_count_words(len(pts), 'file', 'files')} where {'it is' if len(pts) == 1 else 'they are'}"
                     + (f"; a full copy of {kept} is kept in the vault" if kept else "") + ". `vault.py points` lists them.")
+            _say_lost(v)
             ch = changed(v)
             if ch["changed"]:
                 say("Its list is behind (photos were added or taken away since): `vault.py relist` brings it up to date.")
@@ -2473,6 +2503,7 @@ def main():
                     return 2
                 return 0
             _say_relist(relist(v, quick=not a.sheets))
+            _say_lost(v)
             return 0
     except Trouble as e:
         say(f"STOP: {e}")

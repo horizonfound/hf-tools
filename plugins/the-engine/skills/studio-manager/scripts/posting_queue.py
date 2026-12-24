@@ -3261,7 +3261,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if body is None or kit_mod.PAGE_MARK not in body:
                     # no saved copy, or one from before her three cards: an old page would look current and isn't
                     say(f"kit page: couldn't build {name!r} ({e.__class__.__name__}: {str(e)[:160]}); no saved copy of today's page, so saying so")
-                    body, code = kit_mod.unreachable_html(kit_mod.OUR_KIT_WORDS["cant_build"]), HTTPStatus.INTERNAL_SERVER_ERROR
+                    body, code = kit_mod.unreachable_html(arrange.trouble_words(e, kit_mod.OUR_KIT_WORDS["cant_build"])), HTTPStatus.INTERNAL_SERVER_ERROR
                 else:
                     say(f"kit page: couldn't build {name!r} ({e.__class__.__name__}: {str(e)[:160]}); sending the saved copy")
         data = body.encode("utf-8")

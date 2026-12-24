@@ -804,9 +804,9 @@ def handle_get(handler, path, query):
         try:
             if path.endswith(".html"):
                 import arrange_page
-                arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
+                arrange._send_page(handler, arrange_page.plain_page(arrange.trouble_words(e, CANT_FIND)))
             else:
-                arrange._send_json(handler, {"ok": False, "words": OUR_WORDS["cant_reach"]}, 500)
+                arrange._send_json(handler, {"ok": False, "words": arrange.trouble_words(e, OUR_WORDS["cant_reach"])}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 

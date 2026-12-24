@@ -1686,7 +1686,7 @@ def handle_get(handler, path, query):
                 handler.send_error(404)
             elif path.endswith(".html"):
                 import arrange_page
-                _send_page(handler, arrange_page.plain_page(CANT_FIND))
+                _send_page(handler, arrange_page.plain_page(trouble_words(e, CANT_FIND)))
             else:
                 _send_json(handler, {"ok": False, "words": trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
@@ -2352,6 +2352,8 @@ def main():
     except Busy:
         say("STOP: this shoot's order is being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
+    except kit_mod.RecordUnread:
+        raise                                   # its own plain line and the way on (kit._plain_stop)
     except OSError as e:
         say(f"STOP: {kit_mod._plain_os(e)}. Nothing was lost. Run this again once that is put right.")
         return 1

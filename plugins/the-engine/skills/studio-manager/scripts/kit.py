@@ -124,11 +124,15 @@ REC_WORDS = {
     "damaged": ("The record of \"{kit}\" is damaged, so I stopped there. Your photos and everything made from them were "
                 "not touched. Tell the Assistant, and it'll put it right."),
     "way_on": ("  With their yes: `kit.py mend \"{kit}\"` keeps the damaged record aside and writes a fresh one from what "
-               "is beside it (its photos, its numbers, its reels and its designs stay as they are)."),
+               "is beside it (its photos, its numbers, the reels on its reel page and its designs stay as they are)."),
     "mended_prev": "Put back the record of \"{kit}\" from the save just before. The damaged one is kept beside it.",
-    "mended": ("Wrote a fresh record for \"{kit}\". The damaged one is kept beside it. Its photos, their numbers, its reels and "
-               "its designs are as they were. The fresh one doesn't know a name they gave the post kit, the photos that were "
-               "picked for it, or which saved slides and stories its page shows: they can rename it and save the slides again."),
+    "mended": ("Wrote a fresh record for \"{kit}\". The damaged one is kept beside it. Its photos, their numbers, the reels on its "
+               "reel page and its designs are as they were. The fresh one doesn't know a name they gave the post kit, the photos that were "
+               "picked for it, or which saved slides and stories its page shows: they can rename it and save the slides again. "
+               "A reel made from the chat may show as not made; its CapCut project is untouched."),
+    "way_on_lost": ("  Tell them first what the fresh one won't know: a name they gave the post kit, the photos picked for it, which "
+                    "saved slides and stories its page shows, and a reel made from the chat (its CapCut project is untouched)."),
+    "why": "this post kit's own record can't be read",
     "reads": "The record of \"{kit}\" reads fine. Nothing was changed.",
 }
 
@@ -192,6 +196,7 @@ def _plain_stop(kind, e, tb, _was=sys.excepthook):
     say("STOP: " + e.words)
     if e.damaged:
         say(REC_WORDS["way_on"].format(kit=e.kit.name))
+        say(REC_WORDS["way_on_lost"])
 
 
 sys.excepthook = _plain_stop
@@ -1990,6 +1995,8 @@ SLIDES_WAIT = 120.0          # seconds to wait for another run that is changing 
 
 def _plain_os(e):
     """Trouble with the drive, in a few plain words and never a path."""
+    if isinstance(e, RecordUnread):
+        return REC_WORDS["why"]
     winerror = getattr(e, "winerror", None) if this_computer.WINDOWS else None     # a Mac: always None
     if isinstance(e, this_computer.HeldOpen) or winerror in (32, 33):
         # a PC only (unproven on a real PC): another program has the file open (ERROR_SHARING_VIOLATION 32,
@@ -4158,6 +4165,7 @@ def main():
     if a.cmd == "page":
         say(str(write_page(kit))); return 0
     if a.cmd == "rename":
+        load_rec(kit)                               # can't be read: the plain line and the way on (_plain_stop)
         try:
             r = set_shown_name(kit, a.to)
         except RenameTrouble as e:

@@ -1573,7 +1573,7 @@ arrange.start_previews = lambda kit: False
 library_page.start_reading = lambda v: False
 d = library_page.data()
 out({"none": d.get("none", False), "photos": [p["id"] for p in d["photos"]], "pointed": len([p for p in d["photos"] if p.get("pt")]),
-     "listed": [k["folder"] for k in posts.kits(posts.home())]})
+     "at": {p["id"]: p["at"]["w"] for p in d["photos"] if p.get("at")}, "listed": [k["folder"] for k in posts.kits(posts.home())]})
 """
 
 
@@ -1589,11 +1589,35 @@ def P2(work):
     f.unlink()
     code, text, got = py(ASK_LIBRARY, env)
     left = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else {}
-    check("missing with an earlier copy: the page draws what that copy has (before: emptied)", bool(got) and got["pointed"] >= 3, text)
+    check("missing with an earlier copy: all five are still drawn, and the two it lacks say so", bool(got) and got["photos"] == day["photos"] and got["pointed"] == 5
+          and sorted(got["at"]) == ["p4", "p5"] and all("lost track" in w for w in got["at"].values()), (text, day))
+    code, text = run("vault.py", "show", env=env)
+    code2, text2 = run("vault.py", "relist", env=env)
+    check("...the chat names them and the folder to add again", all("LOST TRACK: 2 photos on the list (4, 5)" in t and str(base / "exports" / "Two") in t for t in (text, text2)), text + text2)
+    code, text, used = py("""
+import library_page, vault, vault_points
+held = []
+items, left = library_page.resolve(["p1", "p4"], held)
+u = vault_points.use(vault.find(), [4])
+out([[i["id"] for i in items], left, [h["at"]["w"] for h in held], u["ok"], u["words"]])
+""", env)
+    check("...one that is asked for is refused in that line, never used or skipped", bool(used) and used[0] == ["p1"] and used[1] == 1 and "lost track" in used[2][0] and used[3] is False and "lost track" in used[4], text)
     check("...and the earlier copy still has its rows", len(left.get("points") or left) >= 1 and prev.read_bytes() == before, str(left)[:300])
     code, text = run("vault.py", "add", base / "exports" / "Two", env=env)
     code2, text2, got = py(ASK_LIBRARY, env)
-    check("...adding the same photos again brings all five back, each with its number", code == 0 and bool(got) and sorted(got["photos"]) == sorted(day["photos"]), text + text2)
+    check("...adding the same photos again brings all five back, each with its number", code == 0 and bool(got) and sorted(got["photos"]) == sorted(day["photos"]) and got["at"] == {}, text + text2)
+    code, text = run("vault.py", "show", env=env)
+    check("...and nothing is said any more", "LOST" not in text and "5 photos" in text, text)
+    # damaged instead of missing: the same
+    raw, had = f.read_bytes(), prev.read_bytes()
+    full = json.loads(raw)
+    prev.write_text(json.dumps({"points": dict(list(full["points"].items())[:3])}), encoding="utf-8")
+    f.write_bytes(raw[:30])
+    code, text, got = py(ASK_LIBRARY, env)
+    check("damaged with an earlier copy that has three: all five stay, two say so", bool(got) and len(got["photos"]) == 5 and len(got["at"]) == 2, text)
+    f.write_bytes(raw)
+    prev.write_bytes(had)
+    py(ASK_LIBRARY, env)
     # no earlier copy at all: nothing is taken for empty, and nothing is written
     f.unlink()
     prev.unlink() if prev.exists() else None
