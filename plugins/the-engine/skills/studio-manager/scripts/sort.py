@@ -365,16 +365,7 @@ def make_plan(session, studio, as_started=None):
     # that stores an accent in pieces (Mac OS Extended) those two differ, and an exact lookup found no fingerprint
     # for a photo that has one: "no verified record", and the backup could never be sorted. A name not found as
     # written is looked up by its one spelling (this_computer.name_key), and only when exactly one entry has it.
-    spelled = {}
-    for k in files:
-        spelled.setdefault(this_computer.name_key(k), []).append(k)
-
-    def listed(rel):
-        """The list of files' own spelling of this place, or None."""
-        if rel in files:
-            return rel
-        same = spelled.get(this_computer.name_key(rel)) or []
-        return same[0] if len(same) == 1 else None
+    listed = clips.spelled_on_list(files)       # the list of files' own spelling of a place, or None
     # their naming, from the Studio File: how folders are named, and whether photos keep the camera's own names
     # (they do, unless the photographer asked for shoot names in the chat)
     naming = studio_file.load().get("naming", {})
@@ -582,9 +573,7 @@ def moves_from_index(session, studio, index):
     new one, and the backup's list of files has its fingerprint. Every file is read in full here. None when even
     one is missing, is still at its old place too, or reads differently: then nothing is guessed."""
     files = load(studio, "manifest.json").get("files", {})
-    spelled = {}
-    for k in files:
-        spelled.setdefault(this_computer.name_key(k), []).append(k)
+    on_list = clips.spelled_on_list(files)
     shoots = {}
     of_group = {g["id"]: g for g in (load(studio, "groups.json").get("groups") or [])}
     for s in load(studio, "shoots.json").get("shoots") or []:
@@ -594,8 +583,7 @@ def moves_from_index(session, studio, index):
     out, sidecars = [], {}
 
     def one(frm, to, s):
-        same = [frm] if frm in files else spelled.get(this_computer.name_key(frm)) or []
-        rec = files[same[0]] if len(same) == 1 else {}
+        rec = files.get(on_list(frm)) or {}
         a, b = session / frm, session / to
         if not rec.get("sha256") or a.exists() or not b.is_file():
             return None

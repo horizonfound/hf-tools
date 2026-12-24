@@ -817,6 +817,7 @@ def stop_part_way(session, studio, log, log_path, entry, words, detail=None):
 def take_down(session, studio, entry):
     """The shoot folders the photos left: the computer's own hidden notes are set aside in the records (never
     deleted), then each folder comes down only if it is truly empty (rmdir refuses anything else)."""
+    import settle       # here, not at the top: settle asks this file about joins
     left = []
     for folder in dict.fromkeys(entry["folders"].values()):
         root = session / folder
@@ -841,7 +842,7 @@ def take_down(session, studio, entry):
                     this_computer.rename(x, dst)
                     entry.setdefault("aside", []).append(x.relative_to(session).as_posix())
             try:
-                this_computer.rmdir(d)
+                settle.rmdir_any_spelling(d)        # (T15) an accented one too, on exFAT
             except this_computer.HeldOpen:
                 raise
             except OSError:

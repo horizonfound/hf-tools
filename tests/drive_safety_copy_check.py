@@ -2766,7 +2766,76 @@ def close1(work):
     check("a folder's backup that left folders out is told apart, so the panel does not say 'All'", was == "[False]" and w.drive_code("left", ask, w.records)[1].strip() == "[True]", was)
 
 
-PARTS = {"close1": close1, "t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
+def close2(work):
+    print("\nCLOSE 2  the settings are gone and the backups are not; a plain folder at the unplugged drive's path")
+
+    def rows(w, **more):
+        base = [{"path": str(w.mac), "name": "Macintosh HD", "total": 500 * GB, "free": 200 * GB, "system": True}]
+        (w.base / "drives.json").write_text(json.dumps(base + [dict({"path": str(w.drive), "name": "DRIVE", "total": 4000 * GB,
+                                            "free": 1200 * GB, "removable": False}, **more)]), encoding="utf-8")
+
+    def lost(w):
+        shutil.rmtree(w.home)
+        w.home.mkdir()
+
+    def usual(w, *more, date="2026-06-12"):
+        return w.run("night.py", "--source", w.card, "--by-time", "--no-second", "--date", date, *more)
+
+    # one folder on the drive holds the backups (the home page's box had them pick it)
+    w = World(work, "c2-lost")
+    code, out = w.night()
+    lost(w)
+    code, out = usual(w, "--check")
+    check("the quiet check says the folder the backups are in, and writes nothing", code == 0 and "in WORK" in out and not (w.home / "studio.json").exists(), f"{code} {out[-400:]}")
+    code, out = usual(w)
+    check("a card already backed up into a folder on that drive is known, not copied again at the drive's top (v_h2)",
+          code == 0 and (ALREADY in out or "finished and settled" in out) and sorted(x.name for x in w.drive.iterdir()) == ["WORK"], f"{code} {sorted(x.name for x in w.drive.iterdir())} {out[-500:]}")
+    other = w.vol / "CARD2"
+    t.make_card(other, (4,))
+    for i, p in enumerate(sorted(other.rglob("*.JPG"))):
+        p.write_bytes(p.read_bytes() + b"another card" + bytes([i]))
+    code, out = w.run("night.py", "--source", other, "--by-time", "--no-second", "--date", "2026-06-13")
+    sf = read(w.home / "studio.json")
+    check("another card goes into that same folder, which is on file from then on", code == 0 and sf["drives"]["session"] == str(w.dest)
+          and sorted(x.name for x in w.drive.iterdir()) == ["WORK"], f"{code} {sf['drives'].get('session')} {out[-400:]}")
+
+    # two places on it: can't be told, so the choice is what it always was
+    w = World(work, "c2-two")
+    w.night()
+    shutil.copytree(w.dest, w.drive / "WORK 2")
+    lost(w)
+    code, out = usual(w, "--check")
+    check("stays the same: with two such folders nothing is guessed, the drive's top is chosen", code == 0 and "right on the drive" in out, f"{code} {out[-400:]}")
+    # a real first backup
+    w = World(work, "c2-first")
+    (w.drive / "Holiday pictures").mkdir()
+    code, out = usual(w)
+    check("stays the same: a real first backup goes right on the drive", code == 0 and "right on the drive" in out
+          and read(w.home / "studio.json")["drives"]["session"] == str(w.drive) and (w.drive / ".studio").is_dir(), f"{code} {out[-400:]}")
+
+    # proof p2, case B
+    w = World(work, "c2-folder")
+    rows(w, id="DRIVE-ID")
+    w.run("studio_file.py", "set", "--drive", w.dest)
+    known = read(w.home / "studio.json")["drives"].get("session_id")
+    if this_computer.WINDOWS or not known:
+        skip("a plain folder at the unplugged drive's path", "a PC tells drives by their letter")
+        return
+    rows(w)
+    code, out = usual(w, "--check")
+    check("stays the same: the drive is there and only its ID can't be read today: the backup goes on", code == 0 and "PREFLIGHT OK" in out, f"{code} {out[-400:]}")
+    rows(w, system=True)            # how a Mac lists a plain folder in the place where drives go: on its own disk
+    before = sorted(str(x) for x in w.drive.rglob("*"))
+    for more in ((), ("--dest", w.dest), ("--check",)):
+        code, out = usual(w, *more)
+        check(f"a plain folder at the unplugged drive's path stops the backup before a byte is written {' '.join(map(str, more[:1]))}", code == 2
+              and "isn't plugged in right now" in out and before == sorted(str(x) for x in w.drive.rglob("*")), f"{code} {out[-500:]}")
+    rows(w, id="DRIVE-ID")
+    code, out = usual(w)
+    check("and with the drive back in, the same command backs the card up", code == 0 and len(photos(w.dest)) == 5, f"{code} {out[-400:]}")
+
+
+PARTS = {"close1": close1, "close2": close2, "t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
          "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
          "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5,
          "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34, "joins": joins, "review": review}

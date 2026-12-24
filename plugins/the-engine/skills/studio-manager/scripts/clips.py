@@ -651,6 +651,27 @@ def rotations_done(records):
     return how == "ok" and d.get("status") == "done"
 
 
+def spelled_on_list(keys):
+    """T15 (v26 drive safety): THE one way to look a name up in a backup's list of files, whoever asks (the index, the
+    clips, the sort, the settle, a rename, a join, a second copy). Returns a function: a name, as a drive or another
+    record spells it, -> the list's own spelling of it, or None. A name that is on the list as written is that
+    name. Else the ONE entry that is the same name with its accents spelled another way: a Mac OS Extended or
+    exFAT drive hands "S\u00e9ance Zo\u00eb" back in pieces, the card had it whole. Two it could be: None, never a guess."""
+    spelled = {}
+
+    def look(name):
+        if name in keys:
+            return name
+        if not name:
+            return None
+        if not spelled:
+            for k in keys:
+                spelled.setdefault(this_computer.name_key(k), []).append(k)
+        same = spelled.get(this_computer.name_key(name)) or []
+        return same[0] if len(same) == 1 else None
+    return look
+
+
 def _turned_by_manifest(records):
     """Which clips the backup's own list of files says are turned (it keeps each turned clip's two fingerprints):
     what the report goes by when the turning log itself can't be read."""
@@ -783,13 +804,15 @@ def _rebuild(records, root, index, files, base):
         is proved before a byte is written as every turn is. The one thing taken from the version
         before the lost log (`base`) is which clips were still waiting to be turned, and each of those is proved
         against the card's fingerprint before a byte is written, as every turn is."""
-    base_turns = {t.get("original"): t for t in (base or {}).get("turns", []) if isinstance(t, dict)}
+    on_list = spelled_on_list(files)
+    base_turns = {on_list(t.get("original")) or t.get("original"): t for t in (base or {}).get("turns", []) if isinstance(t, dict)}
     waiting = (base or {}).get("status") == "turning"
     turns = []
     for r in index.get("photos", []):
         if not is_clip(r):
             continue
         orig, cur = r.get("original") or r["file"], r["file"]
+        orig = on_list(orig) or orig                    # (T15) as the backup's list of files spells it
         rec = files.get(orig) or {}
         was = base_turns.get(orig) or {}
         entry = {"file": cur, "original": orig, "turn": 0, "how": was.get("how") or REBUILT_HOW, "status": "left"}
@@ -872,11 +895,20 @@ def _plan(night, known=None):
         raise record_file.Unreadable(records / ("index.json" if index is None else "manifest.json"), "not there")
     files = manifest.get("files", {})
     log, how = _work_log(records, root, index, files)
-    old = {t["original"]: t for t in log.get("turns", [])}
+    on_list = spelled_on_list(files)
+
+    def card_name(r):
+        """A clip's name on the card, as the backup's list of files spells it (T15): before the sort the index has only
+        the drive's own spelling, and the clip was then "no verified record" and left on its side. It is also what the
+        index says after the sort, so the log's entry is the same clip's before and after."""
+        name = r.get("original") or r["file"]
+        return on_list(name) or name
+    old = {card_name(t): t for t in log.get("turns", [])}
     sheet_turns = {}
     try:
         for m in json.loads((records / "clip-sheets.json").read_text(encoding="utf-8")).get("clips", []):
             sheet_turns[m["file"]] = m
+            sheet_turns.setdefault(card_name(m), m)
     except (OSError, ValueError):
         pass
     group_of = {}
@@ -891,7 +923,7 @@ def _plan(night, known=None):
         # an undo that was cut off: a clip the log still calls "checked" may already hold the card's 36 bytes with
         # the records not yet saying so (version 25 left it that way). It is half way, so it is proved again.
         for r in clip_recs:
-            orig = r.get("original") or r["file"]
+            orig = card_name(r)
             o = old.get(orig) or {}
             if o.get("status") == "checked" and o.get("turn") and _window_is(root, root / r["file"], o, "was"):
                 o["status"] = "written"
@@ -905,7 +937,7 @@ def _plan(night, known=None):
     # the turn each clip gets; a clip nobody could judge takes the turn of the nearest judged clip in its group
     turns_now, groups_order = {}, {}
     for r in clip_recs:
-        orig = r.get("original") or r["file"]
+        orig = card_name(r)
         if kept(orig):
             turns_now[orig] = (old[orig]["turn"], old[orig]["how"])
             continue
@@ -926,7 +958,7 @@ def _plan(night, known=None):
                 turns_now[o] = (turns_now[near][0], "the clip beside it")
     plan = []
     for r in clip_recs:
-        orig = r.get("original") or r["file"]
+        orig = card_name(r)
         if kept(orig):
             plan.append(dict(old[orig], file=r["file"]))   # where the clip is now (the sort and a rename move it)
             continue

@@ -41,6 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from where import RECORDS, locate  # noqa: E402
+import clips  # noqa: E402  (spelled_on_list: the one way a name is looked up in the backup's list of files)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import record_file  # noqa: E402  (a record saved whole, and "can't read it" told from "nothing there")
 this_computer.utf8_output()
@@ -528,7 +529,7 @@ def backup_hashes(records, strict=False):
         return {}
     except (OSError, ValueError):
         return {}
-    spelled = None
+    on_list = clips.spelled_on_list(files)
     out = {}
     for p in photos:
         orig = p.get("original") or p.get("file")
@@ -538,12 +539,7 @@ def backup_hashes(records, strict=False):
         if not rec and orig:
             # T15: the index spells a name as the drive lists it, the list of files as the card did (an accent in
             # pieces on a Mac OS Extended drive). Found by its one spelling, when exactly one entry has it.
-            if spelled is None:
-                spelled = {}
-                for k in files:
-                    spelled.setdefault(this_computer.name_key(k), []).append(k)
-            same = spelled.get(this_computer.name_key(orig)) or []
-            rec = files[same[0]] if len(same) == 1 else {}
+            rec = files.get(on_list(orig)) or {}
         if rec.get("sha256"):
             out[Path(p["file"]).as_posix()] = rec["sha256"]
     return out

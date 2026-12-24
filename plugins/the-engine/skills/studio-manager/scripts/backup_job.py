@@ -1011,8 +1011,6 @@ class Job:
             cmd += ["--again"]
         if self.p.get("as_folder"):
             cmd += ["--as-folder"]
-        if self.p.get("with"):          # the next card of a shoot: linked to the first card's backup, one report
-            cmd += ["--with", self.p["with"]]
         if budget is not None:
             cmd += ["--budget", str(budget)]
         env = dict(os.environ, STUDIO_BACKUP_JOB=str(os.getpid()), PYTHONUNBUFFERED="1", STUDIO_BACKUP_PROGRESS=str(PROGRESS))
