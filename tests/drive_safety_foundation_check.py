@@ -530,8 +530,8 @@ out({"room": [tc.own_disk_full(Path.home()), studio_file.own_disk_full(), tc.own
 import studio_file
 out({"full": studio_file.own_disk_full()})
 """, dict(env, STUDIO_OWN_DISK_FREE_FOR_TESTS=str(10 * 1024 * 1024)))
-    check("under 50 MB free (the tests' switch): 'Your Mac's own disk is full. Free some space and say go.'",
-          bool(got) and isinstance(got.get("full"), str) and got["full"].endswith("own disk is full. Free some space and say go."), text)
+    check("under 50 MB free (the tests' switch): 'Your Mac's own disk is full. Free some space, then try again.'",
+          bool(got) and isinstance(got.get("full"), str) and got["full"].endswith("own disk is full. Free some space, then try again."), text)
 
 
 def remembered_answers(work):
@@ -1058,7 +1058,7 @@ out({"found": studio_file.find_existing(), "names": [list(studio_file.ASSISTANT_
 """, env)
     g = got or {}
     f = (g.get("found") or [{}])[0]
-    check("find_existing looks at the top of each drive and says what is there: the Assistant folder, its post kits, the backups",
+    check("find_existing looks at the top of each drive (and one folder down, see joined_found_again) and says what is there: the Assistant folder, its post kits, the backups",
           len(g.get("found") or []) == 1 and f.get("drive") == "Big Kahuna" and f.get("home") == str(big / "The Assistant")
           and f.get("kits") == 3 and f.get("backups") == 2
           and f.get("words") == "an Assistant folder with 3 post kits and 2 backups on Big Kahuna", text)
@@ -1906,13 +1906,296 @@ out(res)
           and g.get("hung, over a minute later") == "UUID-OF-CARD-A" and g.get("refused") is None and g.get("refused, 6 s later") == "UUID-OF-CARD-A", text)
 
 
+# ================================================================ the joined code: this area's helpers, called by the
+# scripts that use them, end to end on pretend cards and drives (nothing standing in for either side)
+
+def a_card(place, groups=(3,)):
+    sys.path.insert(0, str(ROOT / "tests"))
+    import pc_smoke
+    return pc_smoke.make_card(place, groups=groups)
+
+
+def snap(top):
+    """Every file under a folder with its bytes, so 'nothing changed' is looked at, not taken on trust."""
+    return {p.relative_to(top).as_posix(): p.read_bytes() for p in sorted(Path(top).rglob("*")) if p.is_file()}
+
+
+def photos_on(top):
+    return sorted(p.name for p in Path(top).rglob("*.JPG") if ".studio" not in p.relative_to(top).parts)
+
+
+def night(card, env, *more):
+    return run("night.py", "--source", card, "--by-time", "--no-peeks", *more, env=env, timeout=300)
+
+
+def joined_drive_by_id(work):
+    print("joined (T6, T8): a backup, the drive's own ID, the ledger, the queue, Your backups and the box, on one drive that moves")
+    A, B = {"name": "Big Kahuna", "id": "BK-1"}, {"name": "Big Kahuna", "id": "OTHER-2"}
+    base, home, env = world(work, "j-id", [A])
+    big = base / "drives" / "Big Kahuna"
+    card, card2 = base / "CARD1", base / "CARD2"
+    a_card(card)
+    a_card(card2, (2,))
+    before = snap(card)
+    code, out_ = night(card, env, "--name", "one")
+    d = sf(home).get("drives", {}) if (home / "studio.json").exists() else {}
+    check("night.py's first backup chooses the drive and writes its own ID down (choose_defaults, learn_drive_facts)",
+          code == 0 and len(photos_on(big)) == 3 and d.get("session_id") == "BK-1" and d.get("session") == str(big), out_)
+
+    # a Mac hands the drive back under another name
+    now = base / "drives" / "Big Kahuna 1"
+    os.rename(big, now)
+    plug(base, [dict(A, at="Big Kahuna 1")])
+    code, out_ = run("cards.py", "check", card, env=env)
+    check("the drive back under another name: the card ledger (cards.py, through where.today) still says the card is safe",
+          "already safe" in out_, out_)
+    code, text, got = py("""
+import home_base, backups_page, edit_queue, studio_file
+rows = backups_page.rows(home_base.backups())
+q = edit_queue.load()
+out({"rows": [[r.get("name"), r.get("found"), r.get("plugged")] for r in rows], "today": studio_file.drive_today(studio_file.load().get("drives") or {}, "session"),
+     "queue": len(q["shoots"])})
+""", env)
+    g = got or {}
+    check("Your backups finds the shoot there (home_base and backups_page), and drive_today says 'elsewhere'",
+          len(g.get("rows") or []) == 1 and g["rows"][0][1] is True and (g.get("today") or {}).get("state") == "elsewhere", text)
+    n = photos_on(now)
+    code, out_ = night(card, env, "--date", "2026-12-20")
+    check("the same card another day is not copied a second time", code == 0 and "already safe" in out_ and photos_on(now) == n, out_)
+    code, out_ = night(card2, env, "--name", "two")
+    check("a new card goes to that drive where it is now, and the Studio File follows it", code == 0 and len(photos_on(now)) == 5
+          and sf(home)["drives"]["session"] == str(now) and not big.exists(), out_)
+
+    # another drive under the same name, at the same path
+    aside = base / "on the shelf"
+    os.rename(now, aside)
+    card3 = base / "drives" / "CARD3"
+    a_card(card3, (4,))
+    plug(base, [dict(B, at="Big Kahuna 1"), {"name": "CARD3", "gb": 64, "removable": True, "id": "C3"}])
+    code, out_ = night(card3, env, "--name", "three")
+    check("ANOTHER drive at the saved path stops the backup before a byte is copied, naming the drive",
+          code == 2 and "Big Kahuna" in out_ and list(now.iterdir()) == [], out_)
+    code, text, got = py("""
+import backup_popup
+try:
+    a = backup_popup.start({"source": "card", "card": "CARD3", "dest": {"saved": True}})
+except backup_popup.Refused as e:
+    a = {"refused": str(e)}
+import studio_file
+out({"a": a, "job": (studio_file.HOME / "backup-job.json").exists()})
+""", env)
+    check("and the box with its saved place starts nothing, and says why", bool(got) and "Big Kahuna" in str(got["a"].get("refused")) and not got["job"]
+          and list(now.iterdir()) == [], text)
+
+    # they pick it again: that is their yes
+    code, text, got = py(f"""
+import studio_file
+r = studio_file.use_next(drive={str(now)!r})
+out([r["state"], studio_file.load()["drives"].get("session_id"), studio_file.drive_today(studio_file.load()["drives"], "session")["state"]])
+""", env)
+    check("picking that drive in the report's panel (use_next) saves it with ITS ID, instead of 'already the place'",
+          got == ["saved", "OTHER-2", "same"], text)
+    code, out_ = night(card3, env, "--name", "three")
+    check("and then the same backup goes through", code == 0 and len(photos_on(now)) == 4, out_)
+    code, text, got = py(f"""
+import studio_file
+r = studio_file.use_next(drive={str(now)!r}); f = studio_file.HOME / "studio.json"; a = f.read_bytes()
+r2 = studio_file.use_next(drive={str(now)!r})
+out([r["state"], r2["state"], a == f.read_bytes()])
+""", env)
+    check("picking the drive that is on file, when it is the same one, still changes nothing", got == ["same", "same", True], text)
+    check("the card was never written to", snap(card) == before)
+
+
+def joined_never_a_card(work):
+    print("joined (D5, T5): no backup, second copy or eject takes a memory card for a drive, and a drive marked theirs works everywhere")
+    base, home, env = world(work, "j-card", [{"name": "Big Kahuna", "id": "BK"}, {"name": "CARD_B", "gb": 64, "removable": True, "id": "CB"}])
+    big, cardb = base / "drives" / "Big Kahuna", base / "drives" / "CARD_B"
+    carda = base / "CARD_A"
+    a_card(carda)
+    a_card(cardb, (2,))
+    a0, b0 = snap(carda), snap(cardb)
+    for label, more in (("night.py --dest", ("--dest", cardb)), ("night.py --second", ("--dest", big, "--second", cardb))):
+        code, out_ = night(carda, env, "--name", "x", *more)
+        check(f"{label} onto a second card: refused before anything is copied", code == 2 and "memory card" in out_ and snap(cardb) == b0, out_)
+    code, out_ = run("backup.py", "--source", carda, "--dest", cardb, "--name", "x", env=env)
+    check("backup.py on its own refuses it too", code != 0 and snap(cardb) == b0, out_)
+    code, out_ = night(carda, env, "--dest", big, "--name", "card a")
+    check("the ordinary backup goes through", code == 0 and len(photos_on(big)) == 3, out_)
+    rec = next(p for p in (big / ".studio").iterdir() if (p / "manifest.json").is_file()) if (big / ".studio").is_dir() else big
+    code, out_ = run("second_copy.py", rec, "--to", cardb, "--json", env=env)
+    check("second_copy.py never puts a copy on a memory card", code != 0 and snap(cardb) == b0, out_)
+    code, out_ = run("second_copy.py", rec, "--to", cardb, "--asked", "--json", env=env)
+    check("not with --asked either", code != 0 and snap(cardb) == b0, out_)
+    check("both cards are byte for byte what they were", snap(carda) == a0 and snap(cardb) == b0)
+
+    # their own photo drive, with a card's folder dragged onto it
+    base, home, env = world(work, "j-mine", [{"name": "My Passport", "id": "MP"}])
+    drive = base / "drives" / "My Passport"
+    (drive / "Photo Shoots" / "Smith").mkdir(parents=True)
+    (drive / "DCIM" / "100CANON").mkdir(parents=True)
+    (drive / "DCIM" / "100CANON" / "IMG_1.JPG").write_bytes(b"an old card, dragged here")
+    card = base / "CARD"
+    a_card(card)
+    code, out_ = run("studio_file.py", "defaults", "--drive", drive, env=env)
+    check("`defaults --drive` on it is refused with the way out said beside it", code != 0 and "set --mine" in out_ and str(drive) in out_
+          and not (home / "studio.json").exists(), out_)
+    code, out_ = run("studio_file.py", "set", "--mine", drive, env=env)
+    code2, text, got = py("""
+import backup_popup, eject_card, inspect
+out({"box": [r["name"] for r in backup_popup.drive_rows()], "card": backup_popup.the_card()})
+""", env)
+    check("once they say it is theirs, the box offers it as a drive and never as the card", code == 0 and got == {"box": ["My Passport"], "card": None}, out_ + text)
+    code, out_ = run("eject_card.py", drive, env=env)
+    check("Eject my card refuses it", code != 0 and drive.is_dir(), out_)
+    code, out_ = night(card, env, "--name", "after")
+    check("and a backup goes onto it by itself", code == 0 and len([n for n in photos_on(drive) if n != "IMG_1.JPG"]) == 3, out_)
+
+
+def joined_found_again(work):
+    print("joined (T16): the settings are lost and the Assistant's work is in a folder ON the drive")
+    base, home, env = world(work, "j-found", [{"name": "G PAPA", "id": "GP"}])
+    top = base / "drives" / "G PAPA"
+    place = top / "CLIENT WORK"
+    place.mkdir()
+    card = base / "CARD"
+    a_card(card)
+    code, text, got = py(f"import studio_file\nout(studio_file.set_backup_place({str(place)!r}))", env)
+    code, out_ = night(card, env, "--name", "one")
+    photos = base / "folders" / "Exports" / "Beach"
+    photos.mkdir(parents=True)
+    for p in sorted((card / "DCIM" / "100CANON").glob("*.JPG")):
+        shutil.copy2(p, photos / p.name)
+    code2, out2 = run("new_shoot.py", "make", photos, env=env, timeout=300)
+    check("a backup into a folder on the drive, and a post kit beside it", (got or {}).get("state") == "saved" and code == 0 and code2 == 0
+          and (place / "The Assistant").is_dir(), out_ + out2)
+    shutil.rmtree(home)
+    home.mkdir()
+    was = snap(top)
+    code, text, got = py("import studio_file\nout([studio_file.find_existing(), studio_file.found_words()])", env)
+    rows = (got or [[]])[0]
+    check("find_existing looks one folder down and says which folder", len(rows) == 1 and rows[0]["path"] == str(place)
+          and rows[0]["home"] == str(place / "The Assistant") and rows[0]["kits"] == 1 and rows[0]["backups"] == 1
+          and rows[0]["words"] == "an Assistant folder with 1 post kit and 1 backup in CLIENT WORK on G PAPA", text)
+    for script, more in (("new_shoot.py", ("make", photos)), ("posts.py", ("setup", "--where", top))):
+        code, out_ = run(script, *more, env=env)
+        check(f"{script} {more[0]} makes no second Assistant folder; it says what is there and asks", code != 0 and "CLIENT WORK on G PAPA" in out_ and snap(top) == was, out_)
+    code, out_ = run("new_kit_box.py", "new", "Beach two", photos, env=env)
+    check("nor does the box on the post kits page", code != 0 and "I found an Assistant folder" in out_ and snap(top) == was, out_)
+    code, out_ = run("studio_file.py", "adopt", "--home", place / "The Assistant", "--place", place, env=env)
+    code2, text, got = py("import posts, studio_file\nout([len(posts.kits(posts.home())), studio_file.load()['drives']['session']])", env)
+    check("on their yes both come back", code == 0 and got == [1, str(place)] and snap(top) == was, out_ + text)
+    code, out_ = run("studio_file.py", "found", env=env)
+    check("and `found` has nothing new to say", "NONE:" in out_, out_)
+
+    # what is never looked inside
+    base, home, env = world(work, "j-skip", [{"name": "G PAPA", "id": "GP"}])
+    top = base / "drives" / "G PAPA"
+    for n in (".hidden", "Backups.backupdb", "Pics.photoslibrary", "a/deeper"):
+        (top / n / ".studio" / "one").mkdir(parents=True)
+        (top / n / ".studio" / "one" / "manifest.json").write_text("{}")
+    if not WINDOWS:
+        elsewhere = base / "elsewhere"
+        (elsewhere / ".studio" / "one").mkdir(parents=True)
+        (elsewhere / ".studio" / "one" / "manifest.json").write_text("{}")
+        (top / "link").symlink_to(elsewhere, target_is_directory=True)
+    code, text, got = py("import studio_file, where\nout([studio_file.find_existing(), studio_file.RECORDS_NAME == where.RECORDS])", env)
+    check("a hidden folder, Time Machine, a photo library, a link and anything two folders down are left alone; the records' folder has the name where.py gives it",
+          got == [[], True], text)
+    bare = {k: v for k, v in env.items() if k != "STUDIO_DRIVES_FOR_TESTS"}
+    code, text, got = py("""
+import studio_file, this_computer
+this_computer.volumes = lambda *a, **k: (_ for _ in ()).throw(SystemExit("the real drives were asked"))
+out(studio_file.find_existing())
+""", bare)
+    check("under a test's home with no pretend drives, the real ones are not even asked about", got == [], text)
+
+
+def joined_full_and_damaged(work):
+    print("joined (T22, D4): a full disk of the computer's own, and settings that can't be read, stop every door before a byte")
+    base, home, env = world(work, "j-full", [{"name": "Big Kahuna", "id": "BK"}, {"name": "Second", "id": "S2"}])
+    big, second = base / "drives" / "Big Kahuna", base / "drives" / "Second"
+    card, card2 = base / "CARD", base / "CARD2"
+    a_card(card)
+    a_card(card2, (2,))
+    run("studio_file.py", "defaults", "--drive", big, env=env)
+    code, out_ = night(card, env, "--name", "one")
+    check("the ordinary backup", code == 0, out_)
+    rec = next(p for p in (big / ".studio").iterdir() if (p / "manifest.json").is_file())
+    photos = base / "folders" / "Beach"
+    photos.mkdir()
+    shutil.copy2(next((card / "DCIM" / "100CANON").glob("*.JPG")), photos / "a.JPG")
+    was, was2 = snap(big), snap(second)
+    full = dict(env, STUDIO_OWN_DISK_FREE_FOR_TESTS=str(5 * 1024 * 1024))
+    for script, args in (("night.py", ("--source", card2, "--by-time")), ("second_copy.py", (rec, "--to", second)), ("new_shoot.py", ("make", photos)),
+                         ("rename_shoot.py", (rec, "--shoot", "s1", "--name", "Hannah"))):
+        code, out_ = run(script, *args, env=full)
+        check(f"{script} with the computer's own disk full: the one plain line, and nothing on the drives moves",
+              code != 0 and "own disk is full. Free some space, then try again." in out_ and "Traceback" not in out_
+              and snap(big) == was and snap(second) == was2, out_)
+    # the Studio File damaged, and no version before
+    for p in home.glob("studio*.json"):
+        p.unlink()
+    (home / "studio.json").write_bytes(b'{"drives": {"sess')
+    for script, args in (("night.py", ("--source", card2, "--by-time")), ("new_shoot.py", ("make", photos))):
+        code, out_ = run(script, *args, env=env)
+        check(f"{script} with settings that can't be read: stops, chooses nothing, and leaves the damaged file where it is",
+              code != 0 and "Traceback" not in out_ and snap(big) == was and (home / "studio.json").read_bytes() == b'{"drives": {"sess', out_)
+    # one lost byte in the records of a finished backup: settle/rename say so rather than read it as empty
+    m = rec / "index.json"
+    whole = m.read_bytes()
+    m.write_bytes(whole[: len(whole) // 2])
+    for p in rec.glob("index.prev.json"):
+        p.rename(base / "index.prev.kept")
+    plain = snap(big)
+    code, out_ = run("rename_shoot.py", rec, "--shoot", "s1", "--name", "Hannah", env=env)
+    now = {k: v for k, v in snap(big).items() if k.endswith(".JPG")}
+    check("rename_shoot.py on a record cut in half moves no photo (record_file)", now == {k: v for k, v in plain.items() if k.endswith(".JPG")}, out_)
+
+
+def joined_hold(work):
+    print("joined (N17): the report server's renames hold off an update until the last one is done")
+    base, home, env = world(work, "j-hold", [{"name": "Big Kahuna", "id": "BK"}])
+    big, card = base / "drives" / "Big Kahuna", base / "CARD"
+    a_card(card)
+    run("studio_file.py", "defaults", "--drive", big, env=env)
+    code, out_ = night(card, env, "--name", "one")
+    rec = next(p for p in (big / ".studio").iterdir() if (p / "manifest.json").is_file())
+    code, text, got = py(f"""
+import serve_report, fresh
+r = serve_report.Renames({str(rec)!r}, Path({str(rec)!r}))
+seen = []
+real = serve_report.subprocess.run
+def slow(*a, **k):                       # the real rename runs; what is in hand is noted while it does
+    seen.append(fresh.holding())
+    return real(*a, **k)
+serve_report.subprocess.run = slow
+before = fresh.holding()
+r.ask("s1", "Hannah"); r.ask("s1", "Hannah", kind="files")
+asked = fresh.holding()
+class H: pass
+kept = fresh.restart(H())                # what a page request does when newer code is on disk: refused while work is in hand
+t = time.time()
+while (r.queue or r._busy() or fresh.holding()) and time.time() - t < 90:
+    time.sleep(.05)
+out({{"before": before, "asked": asked, "kept": kept, "during": seen, "after": fresh.holding(), "states": [v["state"] for v in r.state.values()]}})
+""", env)
+    g = got or {}
+    check("nothing in hand before; a rename asked for holds, through each one in line; restart() stays; let go at the end",
+          g.get("before") == [] and g.get("asked") == ["renames"] and g.get("kept") is False and len(g.get("during") or []) >= 2 and all(x == ["renames"] for x in g["during"])
+          and g.get("after") == [] and g.get("states") == ["done", "done"], text)
+    check("and both renames really happened on the drive", any(n.startswith("Hannah") for n in os.listdir(big)) and len(photos_on(big)) == 3
+          and all(n.startswith("Hannah") for n in photos_on(big)), [os.listdir(big), photos_on(big)])
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [record_file_writes, record_file_reads, record_file_update, no_call_on_a_folder_path, computer_small_helpers,
               own_disk, remembered_answers, studio_file_whole, never_a_card, blank_card, my_drive, the_drive_by_its_id,
               found_again, no_test_file, two_backups_one_name, where_today, holds,
               a_save_that_fails_or_stops, a_list_record, studio_file_cut_off, a_card_at_the_saved_path,
-              a_drive_spelled_another_way, two_cards_one_reader]
+              a_drive_spelled_another_way, two_cards_one_reader,
+              joined_drive_by_id, joined_never_a_card, joined_found_again, joined_full_and_damaged, joined_hold]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-foundation-")).resolve()
     try:
         for g in groups:
