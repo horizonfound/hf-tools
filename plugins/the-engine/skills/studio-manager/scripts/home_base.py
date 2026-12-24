@@ -46,6 +46,7 @@ sys.path.insert(0, str(HERE))
 import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import where  # noqa: E402  (a drive that comes back under another name)
 from where import locate, place_key  # noqa: E402
 this_computer.utf8_output()
 
@@ -352,6 +353,52 @@ def records_of(spelled):
     return None
 
 
+def note_of(row):
+    """The note of which drive a list's row is on (where.drive_note: {"name", "shown", "id", "rel"}), under whatever
+    name the row keeps it; None for a row saved before such notes (then nothing about its drive is guessed)."""
+    if not isinstance(row, dict):
+        return None
+    return next((v for v in row.values() if isinstance(v, dict) and "rel" in v and ("id" in v or "name" in v)), None)
+
+
+def records_today(spelled, note=None):
+    """records_of, for a row that carries a drive note (drive safety, T6): the same drive plugged in under another
+    name is followed by its own ID, and another drive that happens to sit at the old path is never taken for it.
+    With no note it is records_of, unchanged. Only looks."""
+    if not note or not spelled:
+        return records_of(spelled)
+    want = note.get("id")
+    try:
+        at = where.today(spelled, note)
+        if at is None:                                  # not there under its own name: a day folder that has settled
+            root = this_computer.drive_there(note, strict=True)     # (records_of finds where it went), or a drive that is away
+            at = Path(root).joinpath(*[x for x in str(note.get("rel") or "").split("/") if x]) if root else None
+        if at is None or at.name != Path(spelled).name:             # a note of some other folder: never followed
+            at = Path(spelled)
+        rec = records_of(str(at))
+        if rec is not None and want:
+            here = this_computer.drive_id(rec)
+            if here and str(here) != str(want):
+                return None
+        return rec
+    except Exception:  # noqa: BLE001  (can't tell: as before)
+        return records_of(spelled)
+
+
+def settings_unreadable():
+    """The plain line to say when the Assistant's settings are there and can't be read (drive safety, T16), else None.
+    None for a first-timer: no settings file at all is not this."""
+    import studio_file
+    try:
+        return studio_file.CANT_READ if not studio_file.load() and studio_file.cant_read() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class SettingsUnreadable(Exception):
+    """The Assistant's settings can't be read, so where Your Content is isn't known: never "no post kits"."""
+
+
 def drive_here(path):
     """(the drive's name, is it plugged in) for a folder that isn't there. A folder on no named drive (the
     computer's own disk) is (None, True): it was moved or renamed, not unplugged."""
@@ -451,15 +498,22 @@ def backups(q=None):
         try:
             if not isinstance(s, dict) or not s.get("studio") or not isinstance(s["studio"], str):
                 continue
-            if s["studio"] not in found_at:                     # each spelling looked up once
-                found_at[s["studio"]] = records_of(s["studio"])
-            rec = found_at[s["studio"]]
+            note = note_of(s)
+            look_at = (s["studio"], str(note.get("id") or note.get("name")) if note else None)
+            if look_at not in found_at:                         # each spelling looked up once
+                rec = records_today(s["studio"], note)
+                # True: another drive sits at this very path today, with a backup of its own there: not this one
+                found_at[look_at] = (rec, rec is None and bool(note) and records_of(s["studio"]) is not None)
+            rec, other_drive = found_at[look_at]
             try:
-                folder = edit_queue.folder_of(s)
+                # (a backup whose drive has another name today: its folder is read from the records found there)
+                folder = None if other_drive else edit_queue.folder_of(dict(s, studio=str(rec)) if note and rec else s)
             except Exception:  # noqa: BLE001
                 folder = None
             found = bool(folder) and folder.is_dir()
             drive, plugged = (None, True) if found else drive_here(folder or s.get("folder") or s["studio"])
+            if other_drive:
+                drive, plugged = str(note.get("shown") or note.get("name") or "") or None, False
             st = s.get("status", "waiting")
             st = st if st in ("waiting", "finished") else "archived"
             due = s.get("due") if (st == "waiting" and isinstance(s.get("due"), str)) else None
@@ -472,7 +526,10 @@ def backups(q=None):
             added = s.get("added") if isinstance(s.get("added"), str) else ""
         except Exception:  # noqa: BLE001
             continue
-        b = by.setdefault(place_key(rec or s["studio"]), {"studio": s["studio"], "rec": rec, "added": "", "shoots": [], "_ids": {}})
+        key = place_key(rec or s["studio"])
+        if other_drive:
+            key = (key, str(note.get("id")))    # never joined to the backup of the drive that is there today
+        b = by.setdefault(key, {"studio": s["studio"], "rec": rec, "added": "", "shoots": [], "_ids": {}, "_away": (key, drive) if other_drive else None})
         b["added"] = max(b["added"], added)
         # the same shoot of the same backup listed twice in the queue (once per spelling) shows once: the one
         # still to edit, else the delivered one, else the first
@@ -489,7 +546,8 @@ def backups(q=None):
     for b in by.values():
         rec = b.pop("rec")
         b.pop("_ids", None)
-        key, card_no = place_key(rec or b["studio"]), 1
+        away = b.pop("_away", None)
+        key, card_no = away[0] if away else place_key(rec or b["studio"]), 1
         if rec:
             b.update(backup_status(rec))
             b["drive"], b["plugged"] = None, True
@@ -507,7 +565,7 @@ def backups(q=None):
                     key = "shoot:" + place_key(first.get("found") or first.get("records") or rec)
         else:
             b.update({"known": False, "safe": None, "second": False, "sample": False})
-            b["drive"], b["plugged"] = drive_here(b["studio"])
+            b["drive"], b["plugged"] = (away[1], False) if away else drive_here(b["studio"])
         b["card_no"] = card_no
         g = groups.setdefault(key, {"added": "", "backups": []})
         g["added"] = max(g["added"], b["added"])
@@ -555,6 +613,8 @@ def kits():
     import posts
     h = posts.home()
     if not h:
+        if settings_unreadable():           # can't tell is never "none" (T16): every caller already allows for an error here
+            raise SettingsUnreadable()
         return []
     arch = archived()
     out = []

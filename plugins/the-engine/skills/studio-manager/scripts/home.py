@@ -183,6 +183,8 @@ HELLO_WORDS = {
     "first": "They have never been here. Introduce yourself with the first-time script in the skill. No rundown of the day.",
     "new": "They've said hello before but haven't done anything yet. One warm line and the one first step. No introduction again, no rundown.",
     "getting-started": "They've done one side but not the other. Never what is due or late (Nicole, Nov 22): a card that is in, if there is one, then one line inviting them to what they haven't tried.",
+    # their settings are there and can't be read (drive safety, T16): never the first-time introduction
+    "settings-unreadable": "Their settings can't be read right now, and nothing was changed. They are NOT new: no introduction and no first step. Say so in one plain line, then run studio_file.py found and read back what it shows; adopt it only on their yes.",
     "regular": "They know their way around. A warm line and a card that is in, if there is one; never what is due, late or waiting to post (Nicole, Nov 22). Then what they can say next.",
 }
 
@@ -206,6 +208,8 @@ def hello(mark=False):
         stage = "regular"
     else:
         stage = "getting-started"
+    if home_base.settings_unreadable():
+        stage = "settings-unreadable"
     out = {"stage": stage, "what_to_say": HELLO_WORDS[stage], "hellos_before": h.get("count", 0),
            "name": brand.own_name(), "card_in": bool(g["card"]),
            "not_tried": [k for k in ("backup", "posts") if not did[k]],
@@ -230,7 +234,8 @@ def card_in():
     if pretend:
         name, _, n = pretend.partition(":")
         return {"name": name, "files": int(n)} if n.isdigit() else None
-    for c in this_computer.cards():   # /Volumes on a Mac, drive letters on a PC
+    import studio_file
+    for c in studio_file.cards_in():   # /Volumes on a Mac, drive letters on a PC; never a drive they said is their own (T5)
         n = 0
         for root, _, files in os.walk(Path(c["path"]) / "DCIM"):
             n += len([f for f in files if not f.startswith(".")])
@@ -799,6 +804,7 @@ def facts(force_year=False, start=False):
          "year": None, "recap": None, "recap_hidden": False, "year_bar": None,
          "hello": None, "hello_photos": [], "tiles": [], "grid": []}
     pics = _Photos()
+    f["settings"] = home_base.settings_unreadable()      # the plain line, when their settings can't be read (T16)
     try:
         f["card"] = card_in()
     except Exception:  # noqa: BLE001
@@ -814,7 +820,7 @@ def facts(force_year=False, start=False):
             b = {"when": (last.get("added") or "")[:10], "photos": sum(s.get("count") or 0 for s in same if isinstance(s.get("count"), int)),
                  "clips": sum(s.get("clips") or 0 for s in same if isinstance(s.get("clips"), int)), "state": "unknown"}
             try:
-                rec = home_base.records_of(last["studio"])
+                rec = home_base.records_today(last["studio"], home_base.note_of(last))
                 st = home_base.backup_status(rec) if rec else {"known": False}
                 if st.get("known"):
                     b["state"] = "sample" if st.get("sample") else "safe" if st.get("safe") is True else "look"
@@ -1966,6 +1972,7 @@ def page_html(query="", start=False):
             # Dec 3, round 3: a tiny ? to the right of Open my Assistant folder opens How it works (hover: its label)
             f"<button type='button' class='hq top' id='howQ' aria-label='{e(W('how_q'), quote=True)}' aria-haspopup='dialog'>?<span class='tip2' aria-hidden='true'>{e(W('how_q'))}</span></button></span></div>"
             f"<p class='offline' id='offline' hidden>{e(W('offline'))}</p>"
+            + (f"<p class='offline' id='cantRead' role='status'>{e(f['settings'])}</p>" if f.get("settings") else "") +
             f"{hello}{big}{low}"
             f"{backup_popup.panel_html()}{pcal}{about_you.home_card()}{recap}{year}<p class='foot'>{foot}</p>{make_box()}{backup_popup.box_html()}{how_box(f)}{about_you.home_popup()}"
             f"</div><script type='application/json' id='facts'>{_json_for_script(data)}</script>"

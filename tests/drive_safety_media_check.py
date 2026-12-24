@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The media lane of the drive-safety fixes (Dec 23, 2026; docs/drive-safety-fix-plan-2026-12-23.md, "Lane: media"),
-batch 1: D14, N35, N36, N37, T14; batch 2: N38, N39, N40, N41, N49. One group per entry, each with the fault it closes and the ordinary day it must
+batch 1: D14, N35, N36, N37, T14; batch 2: N38, N39, N40, N41, N49; batch 3, the halves of other lanes' fixes: T6, T16, T5, N8, T3, T46. One group per entry, each with the fault it closes and the ordinary day it must
 leave alone.
 
     D14   a reel record that can't be read is never "no reels": put back from the earlier copy, or refused in plain words
@@ -14,13 +14,19 @@ leave alone.
     N40   a reel waiting for CapCut's list is never forgotten because the waiting list could not be read
     N41   a CapCut project whose make was cut off after it got its name goes into CapCut's list later, once
     N49   the hello line opens the Assistant only at the start of a conversation
+    T6    a backup whose drive comes back under another name is still found in the list of backups (home_base.py)
+    T16   settings that can't be read are said as that, never taken for a brand-new photographer (home.py, home_base.py)
+    T5    a drive they said is their own is not shown as a memory card that is in (home.py)
+    N8    client_note.py asks sneak_peeks.preview_path where a first-look picture is, when that is there
+    T3    the new raw kinds: a picture when there is one inside, a blank and never an error when there is not
+    T46   reel.py sheet never numbers a shoot's photos again from 1 because the list before can't be read
 
 Everything is pretend: a pretend post kit (tests/fake_kit.py, drawn with the Mac's own sips) copied afresh for each
 group, a scratch STUDIO_HOME, self-made tones for songs. No browser, no page server, no port, nothing on the screen,
 no drive that is really plugged in. "Another drive" is os.link made to refuse, as a drive with no hard links does.
 Every piece of plugin code runs in a small program of its own and answers in JSON.
 
-    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49]
+    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49|t6|t16|t5|n8|t3|t46]
 
 DRIVE_SAFETY_SCRIPTS=<the studio-manager scripts folder of another copy> points the test at that copy (how each
 check was seen to fail on the scripts as they were before the change).
@@ -1103,7 +1109,266 @@ def n49(top, base):
     check("ordinary day: anything else gets nothing", [says(t) for t in ("backup now", "yes", "Card 2 is in", "ready to swap", "go")] == [""] * 5)
 
 
-GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49}
+# ---------------------------------------------------------------- T6: the drive under another name
+
+BACKUP = """
+import home_base
+H = Path(os.environ["STUDIO_HOME"]); D = WORK / "drives"
+def rows(*names):
+    (WORK / "drives.json").write_text(json.dumps([{"path": str(D / folder), "name": name, "total": 10**12, "free": 10**11, "id": i} for folder, name, i in names]))
+def backup(folder, night, shoot, photos=3):
+    top = D / folder; rec = top / ".studio" / night
+    rec.mkdir(parents=True); (top / shoot).mkdir()
+    (rec / "manifest.json").write_text(json.dumps({"finished": "2026-12-01T10:00:00", "problems": [], "files": {"DCIM/a%d.JPG" % n: {"dest": {"ok": True}} for n in range(photos)}}))
+    (rec / "settled.json").write_text(json.dumps({"night": night, "session_was": str(top / night), "when": "2026-12-01T10:05:00"}))
+    (rec / "shoots.json").write_text(json.dumps({"shoots": [{"id": "s1", "name": shoot, "folder": shoot, "groups": ["g01"], "photos": photos}]}))
+    return rec
+def row(i, folder, night, shoot, note, day_folder=False):
+    top = D / folder
+    r = {"id": i, "name": shoot, "shoot": "s1", "status": "waiting", "added": "2026-12-01T10:06:00", "count": 3, "shot": "2026-12-01", "folder": str(top / shoot),
+         "studio": str(top / night / "_studio") if day_folder else str(top / ".studio" / night)}
+    if note: r["drive"] = {"name": note[0], "shown": note[0], "id": note[1], "rel": (night + "/_studio") if day_folder else ".studio/" + night}
+    return r
+def seen(*rs):
+    # (the queue as edit_queue.py keeps it; only read here)
+    q = {"shoots": list(rs)}
+    return [[len(g["backups"]), [[b["known"], b["safe"], b["plugged"], b["drive"], [[s["name"], s["found"], s["plugged"], s["drive"]] for s in b["shoots"]]] for b in g["backups"]]] for g in home_base.backups(q)]
+"""
+
+
+def t6(top, base):
+    print("T6: a backup whose drive comes back under another name")
+    w = World(top, base, "t6")
+    code, text, got = w.py(BACKUP + """
+rows(("Kahuna", "Kahuna", "ID-1"))
+backup("Kahuna", "tuesday card", "Smith")
+noted, plain, day = row("a", "Kahuna", "tuesday card", "Smith", ("Kahuna", "ID-1")), row("a", "Kahuna", "tuesday card", "Smith", None), row("a", "Kahuna", "tuesday card", "Smith", ("Kahuna", "ID-1"), True)
+r = {"home": [seen(plain), seen(noted), seen(day)]}
+os.rename(D / "Kahuna", D / "Kahuna 1"); rows(("Kahuna 1", "Kahuna 1", "ID-1"))
+r["renamed"] = [seen(noted), seen(day)]; r["renamed_plain"] = seen(plain)
+r["odd_note"] = seen(dict(noted, drive={"name": "Kahuna", "id": "ID-1", "rel": "Smith"}))
+rows(); os.rename(D / "Kahuna 1", WORK / "away")
+r["away"] = seen(noted)
+(D / "Kahuna").mkdir(parents=True); backup("Kahuna", "tuesday card", "Lee"); rows(("Kahuna", "Kahuna", "ID-2"))
+other = row("b", "Kahuna", "tuesday card", "Lee", ("Kahuna", "ID-2"))
+r["another"] = seen(noted); r["both"] = seen(noted, other)
+rows(("Kahuna", "Kahuna", None)); r["no_id"] = seen(other)
+out(r)
+""", {"STUDIO_DRIVES_FOR_TESTS": w.work / "drives.json"})
+    if not got:
+        return check("T6: the run", False, text)
+    fine = [[1, [[True, True, True, None, [["Smith", True, True, None]]]]]]
+    check("ordinary day: a backup on its drive reads the same with a drive note, without one, and before it was put away", got["home"] == [fine] * 3, got["home"])
+    check("T6: the same drive under another name: the backup and its shoot are found", got["renamed"] == [fine] * 2, got["renamed"])
+    check("a row saved before drive notes is not guessed at", got["renamed_plain"][0][1][0][0] is False and got["renamed_plain"][0][1][0][4][0][1] is False, got["renamed_plain"])
+    check("T6: a note of some other folder is never followed", got["odd_note"][0][1][0][0] is False, got["odd_note"])
+    check("ordinary day: the drive unplugged is still listed, not found", got["away"][0][1][0][0] is False and got["away"][0][1][0][4][0][:2] == ["Smith", False], got["away"])
+    check("T6: another drive at the old path is never taken for it, and its own drive is named", got["another"] == [[1, [[False, None, False, "Kahuna", [["Smith", False, False, "Kahuna"]]]]]], got["another"])
+    check("T6: the two drives' backups stay two", sorted(b[4][0][0] + str(b[4][0][1]) for g in got["both"] for b in g[1]) == ["LeeTrue", "SmithFalse"] and len(got["both"]) == 2, got["both"])
+    check("a drive whose ID can't be read today is still taken at its path", got["no_id"][0][1][0][4] == [["Lee", True, True, None]], got["no_id"])
+
+
+# ---------------------------------------------------------------- T16: settings that can't be read
+
+def t16(top, base):
+    print("T16: settings that can't be read")
+    w = World(top, base, "t16")
+    ask = """
+import home, home_base, hello_lines, samples, post_kits, create_dialog, studio_file, posting_queue
+def why(f):
+    try: return f()
+    except Exception as e: return e.__class__.__name__
+words = studio_file.CANT_READ
+hl = Path(os.environ["STUDIO_HOME"]) / "home-hello.json"
+before = hl.read_bytes() if hl.exists() else None
+page = home.page_html()
+out({"stage": home.hello()["stage"], "first": bool((hello_lines.pick(write=False) or {}).get("only")), "line": words in page.replace("&#x27;", "'"), "cant": "cantRead" in page,
+     "kits": why(lambda: len(home_base.kits())), "data": [home_base.data().get("problem_kits"), len(home_base.data()["kits"])], "samples": samples.for_home() is None,
+     "post_kits": [post_kits.data().get("problem_kits"), len(post_kits.data()["kits"])], "sample_note": "id='sampleNote'" in page,
+     "hello_kept": before == (hl.read_bytes() if hl.exists() else None)})
+"""
+    code, text, good = w.py(ask)
+    sf, prev = w.work / "studio" / "studio.json", w.work / "studio" / "studio.prev.json"
+    keep = sf.read_bytes()
+    check("ordinary day: the home page has no such line, and the post kits are listed", bool(good) and good["stage"] != "settings-unreadable" and not good["cant"] and good["kits"] == 1 and good["data"] == [None, 1]
+          and good["post_kits"] == [None, 1], good or text)
+    prev.unlink(missing_ok=True)
+    sf.write_bytes(b"")
+    code, text, got = w.py(ask)
+    if not got:
+        return check("T16: the pages still draw", False, text)
+    check("T16: the chat's hello is not the first-time introduction", got["stage"] == "settings-unreadable", got["stage"])
+    check("T16: the page's hello is not the first-time one, and the page says the settings can't be read", not got["first"] and got["line"] and got["cant"], got)
+    check("T16: no sample photos, as a brand-new photographer would see", got["samples"] and not got["sample_note"], got)
+    check("T16: the post kits are \"can't reach\", never \"none yet\"", got["kits"] == "SettingsUnreadable" and got["data"] == ["SettingsUnreadable", 0] and got["post_kits"] == ["SettingsUnreadable", 0], got)
+    check("T16: the hello kept for a visit is not written over meanwhile", got["hello_kept"], got)
+    check("nothing was saved over the settings file", sf.read_bytes() == b"")
+    sf.unlink()
+    (w.work / "studio" / "home-hello.json").unlink(missing_ok=True)
+    code, text, new = w.py(ask)
+    check("ordinary day: with no settings file at all it is still a first-timer's page", bool(new) and new["stage"] in ("first", "new", "getting-started") and not new["cant"] and new["kits"] == 0, new or text)
+    sf.write_bytes(keep)
+    code, text, back = w.py("""
+import types, posting_queue, studio_file
+Path(os.environ["STUDIO_HOME"], "studio.json").write_bytes(b""); studio_file._BAD["version"] = None
+src = Path(posting_queue.__file__).read_text(encoding="utf-8")
+import ast, textwrap
+fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "open_home_folder")
+env = dict(vars(posting_queue)); exec(textwrap.dedent("\\n".join(src.splitlines()[fn.lineno - 1:fn.end_lineno])), env)
+got = []
+env["open_home_folder"](types.SimpleNamespace(answer=got.append))
+out(got[0]["words"] == studio_file.CANT_READ or got[0])
+""")
+    check("T16: Open my Assistant folder says so too, never \"there's no folder yet\"", back is True, back or text)
+
+
+# ---------------------------------------------------------------- T5: a drive that is theirs
+
+def t5(top, base):
+    print("T5: the cards that are in")
+    w = World(top, base, "t5")
+    code, text, got = w.py("""
+import home, studio_file
+V = WORK / "vol"; drive, card = V / "Passport", V / "EOS"
+for d in (drive, card):
+    (d / "DCIM" / "100CANON").mkdir(parents=True)
+(drive / "DCIM" / "100CANON" / "IMG_1.JPG").write_bytes(b"x")
+for n in (1, 2): (card / "DCIM" / "100CANON" / ("IMG_%d.JPG" % n)).write_bytes(b"x")
+def rows(*ds): (WORK / "drives.json").write_text(json.dumps([{"path": str(d), "name": d.name, "total": 10**12, "free": 10**11, "id": "ID-" + d.name} for d in ds]))
+r = {}
+rows(card); r["card"] = home.card_in()
+rows(drive); r["unmarked"] = home.card_in()
+why = []; r["marked"] = [studio_file.mark_mine(str(drive), why), why]
+r["mine"] = home.card_in()
+rows(drive, card); r["both"] = home.card_in()
+out(r)
+""", {"STUDIO_DRIVES_FOR_TESTS": w.work / "drives.json"})
+    if not got:
+        return check("T5: the run", False, text)
+    check("ordinary day: a card is shown, and so is a drive with camera folders nobody has answered for", got["card"] == {"name": "EOS", "files": 2} and got["unmarked"] == {"name": "Passport", "files": 1}, got)
+    check("T5: a drive marked theirs is not a card that is in", got["marked"][0] is True and got["mine"] is None, got)
+    check("T5: with a card in beside it, the card is the one shown", got["both"] == {"name": "EOS", "files": 2}, got["both"])
+
+
+# ---------------------------------------------------------------- N8: the client note's pictures
+
+def n8(top, base):
+    print("N8: a first-look picture for the client note")
+    w = World(top, base, "n8")
+    code, text, got = w.py("""
+import client_note, sneak_peeks
+st = WORK / "card" / "_studio"; st.mkdir(parents=True)
+(st / "manifest.json").write_text(json.dumps({"files": {}}))
+(st / "shoots.json").write_text(json.dumps({"shoots": [{"id": "s1", "name": "Red", "groups": []}, {"id": "s2", "name": "Blue", "groups": []}]}))
+(st / "sneak-peeks.json").write_text(json.dumps({"picks": [{"shoot": "s1", "file": "Red/IMG_1.CR3"}, {"shoot": "s2", "file": "Blue/IMG_1.CR3"}]}))
+def pics(): return [str(Path(client_note.facts(str(WORK / "card"), s)["sneak_peeks"][0]["preview"]).relative_to(st)) for s in ("s1", "s2")]
+own = getattr(sneak_peeks, "preview_path", None)
+r = {}
+if own: del sneak_peeks.preview_path
+r["without"] = pics()
+sneak_peeks.preview_path = lambda studio, shoot, file: Path(studio) / "sneak-peeks" / shoot / (Path(file).stem + ".jpg")
+r["with"] = pics()
+sneak_peeks.preview_path = lambda *a: None
+r["none"] = pics()
+def no(*a): raise ValueError("x")
+sneak_peeks.preview_path = no; r["raises"] = pics()
+out(r)
+""")
+    if not got:
+        return check("N8: the run", False, text)
+    today = ["sneak-peeks/IMG_1.jpg"] * 2
+    check("ordinary day: without preview_path the picture is where it always was", got["without"] == today, got)
+    check("N8: with preview_path each shoot's own picture is found", got["with"] == ["sneak-peeks/s1/IMG_1.jpg", "sneak-peeks/s2/IMG_1.jpg"], got)
+    check("N8: an answer of nothing, or an error, falls back to today's place", got["none"] == today and got["raises"] == today, got)
+
+
+# ---------------------------------------------------------------- T3: the new raw kinds
+
+RAWS = """
+import subprocess, pictures, previews, this_computer
+way = pictures.ready()
+KINDS = list(this_computer.MORE_RAW)
+S = WORK / ("raws" + os.environ.get("ASSISTANT_NO_SIPS", "")); S.mkdir(exist_ok=True)
+jpg = next(p for p in (KIT / "Photos").iterdir() if p.suffix.lower() in (".jpg", ".jpeg")).read_bytes()
+bad = {"empty": b"", "noise": bytes(range(256)) * 40, "tiff-cut": b"II*\\x00\\x08\\x00\\x00\\x00\\xff\\xff" + b"\\x11\\x87" * 30, "jpeg-cut": b"II*\\x00\\x08\\x00\\x00\\x00\\x00\\x00" + jpg[:400]}
+r = {"way": way, "listed": [set(KINDS) <= pictures.RAW, set(KINDS) <= previews.RAW], "made": [], "raised": []}
+for k in KINDS:
+    for name, b in bad.items():
+        f = S / (name + k); f.write_bytes(b)
+        try:
+            a = pictures.make_jpeg(f, S / "out.jpg", 300); c = pictures.thumb_rows(f, 120); d = pictures.size_of(f); e = list(pictures.embedded_jpegs(f)) if hasattr(pictures, "embedded_jpegs") else pictures.embedded_jpeg(f); g = pictures.why_not(f)
+            if a or c: r["made"].append(f.name)
+        except Exception as x:
+            r["raised"].append([f.name, x.__class__.__name__, str(x)[:80]])
+"""
+
+
+def t3(top, base):
+    print("T3: the new raw kinds")
+    w = World(top, base, "t3")
+    for label, env in (("the Mac's way", {}), ("the PC's way", {"ASSISTANT_NO_SIPS": "1"})):
+        code, text, got = w.py(RAWS + """
+if os.environ.get("ASSISTANT_NO_SIPS") and way[0]:
+    f = S / "whole.fff"; f.write_bytes(b"II*\\x00\\x08\\x00\\x00\\x00\\x00\\x00" + b"\\x00" * 500 + jpg)
+    r["inside"] = pictures.make_jpeg(f, S / "whole.jpg", 300)
+    h = S / "photo.hif"; h.write_bytes(jpg); r["hif"] = pictures.make_jpeg(h, S / "hif.jpg", 300)
+sess = WORK / ("sess" + os.environ.get("ASSISTANT_NO_SIPS", "")); (sess / "Shoot").mkdir(parents=True)
+(sess / "Shoot" / "a.JPG").write_bytes(jpg); (sess / "Shoot" / "b.X3F").write_bytes(bad["noise"]); (sess / "Shoot" / "c.gpr").write_bytes(b""); (sess / "Shoot" / "notes.txt").write_text("x")
+p = subprocess.run([sys.executable, previews.__file__, str(sess)], capture_output=True, text=True)
+r["seen"] = [x.name for x in previews.media_files(sess)]
+r["run"] = [p.returncode, sorted(x.name for x in (sess / "_studio" / "previews").glob("*")) if way[0] else None, "Traceback" in p.stderr]
+out(r)
+""", env)
+        if not got:
+            check(f"T3: {label}: the run", False, text); continue
+        check(f"T3: {label}: every new kind is on both lists", got["listed"] == [True, True], got["listed"])
+        check(f"T3: {label}: a file it cannot open is a blank, never an error", not got["raised"] and not got["made"], (got["raised"], got["made"]))
+        check(f"T3: {label}: the previews look at the new kinds, and only at photos", got["seen"] == ["a.JPG", "b.X3F", "c.gpr"], got["seen"])
+        if not got["way"][0]:
+            skip(f"T3: {label}: making a picture", "no Pillow for this Python"); continue
+        check(f"T3: {label}: the previews carry on past them", got["run"] == [0, ["a.jpg"], False], got["run"])
+        if env:
+            check("T3: the PC's way: the picture kept inside a new kind of raw file is found", got["inside"] is True, got["inside"])
+            check("ordinary day: a .hif is still opened as a finished picture, as before", got["hif"] is True, got["hif"])
+
+
+# ---------------------------------------------------------------- T46: the numbered list before
+
+def t46(top, base):
+    print("T46: a numbered list that can't be read")
+    w = World(top, base, "t46")
+    sheet = w.kd / "sheet.json"
+    reel = SCRIPTS.parents[1] / "assistant-make-a-reel" / "scripts" / "reel.py"
+    def again(before=sheet):
+        r = subprocess.run([sys.executable, str(reel), "sheet", "--folder", str(w.kit / "Photos"), "--shoot", "T46", "--no-sheets"] + (["--before", str(before)] if before else []),
+                           env=w.env(), capture_output=True, timeout=240)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    def numbers(f):
+        return {x["n"]: Path(x["file"]).name for x in json.loads(Path(f).read_text(encoding="utf-8"))["photos"]}
+    first = min((w.kit / "Photos").glob("*.*"), key=lambda p: p.name)
+    shutil.copy(first, w.kit / "Photos" / "aaa-later.jpg")                 # a photo added later, first by name
+    was = numbers(sheet)
+    code, text = w.script("kit.py", "sheet", w.kit.name)
+    now = numbers(sheet)
+    check("ordinary day: a list that reads keeps every number, and the new photo takes the next", code == 0 and all(now.get(n) == f for n, f in was.items()) and now.get(max(was) + 1) == "aaa-later.jpg", (text, now))
+    good = sheet.read_bytes()
+    made = [p for p in (w.work / "studio").rglob("photos.json")] + list(w.kd.rglob("photos.json"))
+    for label, b in (("empty", b""), ("cut short", good[:len(good) // 2]), ("not a list of photos", b'{"photos": null}')):
+        sheet.write_bytes(b)
+        kept = {str(p): p.read_bytes() for p in made if p.is_file()}
+        code, text = again()
+        check(f"T46: {label}: refused in plain words, and nothing was written", code == 2 and "can't be read right now. Nothing was renumbered." in text and "Traceback" not in text
+              and sheet.read_bytes() == b and all(Path(p).read_bytes() == x for p, x in kept.items()), (code, text))
+    sheet.write_bytes(b"")
+    code, text = w.script("kit.py", "sheet", w.kit.name)
+    check("T46: the chat's kit.py sheet stops too, and the list on the drive is left as it was", code != 0 and "Traceback" not in text and sheet.read_bytes() == b"", (code, text))
+    sheet.write_bytes(good)
+    code, text = again(before=None)
+    code2, text2 = again(before=w.work / "not-there.json")
+    check("ordinary day: with no list before, it numbers from 1", code == 0 and code2 == 0 and "New since" not in text + text2, (text, text2))
+
+
+GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49, "t6": t6, "t16": t16, "t5": t5, "n8": n8, "t3": t3, "t46": t46}
 
 
 def main():

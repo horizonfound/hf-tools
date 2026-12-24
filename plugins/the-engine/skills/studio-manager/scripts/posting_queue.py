@@ -2902,8 +2902,12 @@ class Handler(SimpleHTTPRequestHandler):
         """The home page's "Open my Studio folder": The Studio folder itself (Drop a shoot here and Content),
         or, with drop, the Drop a shoot here folder inside it (the button in the Make posts steps)."""
         import finder
+        import home_base
         import posts
         h = posts.home()
+        cant = None if h else home_base.settings_unreadable()        # (never "no folder yet" when that isn't known: T16)
+        if cant:
+            return self.answer({"ok": False, "words": cant})
         if not h or not h.is_dir():
             return self.answer({"ok": False, "words": f"There's no {posts.HOME_NAME} folder yet. Ask the Assistant to set one up, or plug in the drive it lives on."})
         if drop:
@@ -2946,7 +2950,7 @@ class Handler(SimpleHTTPRequestHandler):
             # the backup's records wherever they are now (before or after it settled), as the queue's own
             # Open photo folder finds a shoot's folder; a shoot on more than one card opens the shoot's one page
             import home_base
-            studio = home_base.records_of(s["studio"])
+            studio = home_base.records_today(s["studio"], home_base.note_of(s))
             if studio is None or not studio.is_dir():
                 drive = this_computer.drive_words(s["studio"]) or "the drive"   # "Big Kahuna"; on a PC "the drive that was E:"
                 return self.answer({"ok": False, "words": f"Plug in {drive} to see this report."})
@@ -2965,8 +2969,12 @@ class Handler(SimpleHTTPRequestHandler):
         (this_computer.pick_folder: the Mac's choose folder, as before; on a PC Windows' own folder window), then
         posts.py bring copies only the finished photos into the drop box. The originals are never moved.
         A PC is never told to drag the folder in: there, as on a Mac, a folder dragged within one drive is moved."""
+        import home_base
         import posts
         h = posts.home()
+        cant = None if h else home_base.settings_unreadable()        # (never "no folder yet" when that isn't known: T16)
+        if cant:
+            return self.answer({"ok": False, "words": cant})
         if not h or not h.is_dir():
             return self.answer({"ok": False, "words": f"There's no {posts.HOME_NAME} folder yet. Ask the Assistant to set one up."})
         if not (this_computer.MAC or this_computer.WINDOWS):

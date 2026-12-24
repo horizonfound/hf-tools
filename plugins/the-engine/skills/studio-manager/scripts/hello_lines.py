@@ -157,6 +157,12 @@ def gather(now=None):
             f["any_shoot"] = True
     except (Exception, SystemExit):  # noqa: BLE001
         pass
+    try:
+        import home_base
+        if home_base.settings_unreadable():           # can't tell is never "no shoot yet" (drive safety, T16)
+            f["any_shoot"] = f["cant_tell"] = True
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
     if got:
         try:
             import wrapped
@@ -510,7 +516,7 @@ def pick(now=None, rng=None, facts=None, fresh=False, write=True):
             st["kits_seen"] = list(facts.get("kits_seen") or [])
         st["chosen"] = chosen
         st["last_visit"] = _iso(now)
-        if write:
+        if write and not facts.get("cant_tell"):      # (or every post kit would look new once the settings are back)
             save_state(st)
         return out
 
