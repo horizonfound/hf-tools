@@ -298,7 +298,7 @@ def _free_name(c):
 def ensure():
     """The vault's folder, made if there is none: (folder, True when it was made just now). Under one lock, so two
     asks at once make one. Made only here (a command, or a guarded press), never because a page was loaded.
-    Raises Trouble when the Assistant's folder is not set up or not there."""
+    Raises Trouble when the Assistant's folder is not set up or not there, or is another drive's (posts.home_other)."""
     c = content()
     if c is None:
         why = _why_no_content()                 # T20, T48 (v26 drive safety): the true reason, when it is known
@@ -310,6 +310,11 @@ def ensure():
     with kit_mod._held(HOME / "vault.lock", 30.0) as got:
         if got is False:
             raise Trouble("The vault is being made right now. Try again in a moment.")
+        # another drive's folder is there and the one they picked is not plugged in: asked before the library that is there
+        # is handed back too, since whoever asks is about to add to it
+        other = posts.home_other()
+        if other:
+            raise Trouble(other)
         v = find()
         if v is not None:
             if not mended(v):
@@ -320,9 +325,6 @@ def ensure():
             if _vault_unread(d):
                 # the vault is there and its record can't be read this moment: never a second vault beside it
                 raise Trouble(CANT_READ_VAULT)
-        other = posts.home_other()              # another drive's folder is there; the one they picked is not plugged in
-        if other:
-            raise Trouble(other)
         v = c / _free_name(c)
         v.mkdir()
         for sub in FOLDERS:

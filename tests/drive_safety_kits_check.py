@@ -3047,6 +3047,58 @@ out(said)
     code, text = run("posts.py", "bring", base / "Exports" / "Cat", env=env)
     check("...a drive whose ID can't be read never stops anything", code == 0, text)
 
+    # ...and the same with a library and a Single posts kit already in the folder they copied over
+    base, home, env, at, one = picked("p1e-there")
+    code, text, got = py("import single_posts, vault\nout([vault.ensure()[0].name, single_posts.standing_kit().name])", env)
+    check("a library and a Single posts kit made on the drive they picked", got == ["My vault", "Single posts"], (got, text))
+    only_a(base, at, one)
+    was, tree = rb(f := home / "studio.json"), tree_of(at)
+    for label, args in {"vault.py add": ("vault.py", "add", base / "Exports" / "Dog"),
+                        "vault.py add --copy": ("vault.py", "add", base / "Exports" / "Dog", "--copy"),
+                        "vault.py point": ("vault.py", "point", base / "Exports" / "Dog" / "L1.jpg"),
+                        "single post box": ("new_kit_box.py", "single", "photos", base / "Exports" / "Dog" / "L1.jpg")}.items():
+        code, text = run(*args, env=env)
+        check(f"only the photo drive in, {label} with those already there: stops in plain words", code != 0 and line in text and "Traceback" not in text, text)
+    code, text, got = py("""
+import single_ideas, single_posts, vault
+said = []
+for ask in (vault.ensure, single_posts.standing_kit, lambda: single_posts.standing_kit("carousel"), lambda: single_posts.make_empty("photos")):
+    try:
+        ask()
+        said.append("no stop")
+    except (single_posts.Trouble, vault.Trouble) as t:
+        said.append(str(t))
+b, why = single_ideas.save_batch({"asked": "", "ideas": [{"kind": "photos", "title": "Dog", "photos": []}]})
+said.append(why if b is None else "saved")
+out(said)
+""", env)
+    check("...the library, a new single post and saved single post ideas stop on the same line", bool(got) and all(x.startswith(line) for x in got), (got, text))
+    code, text, got = py("""
+import io
+from types import SimpleNamespace
+import arrange, single_ideas, this_computer, vault_page
+sent, asked = [], []
+arrange.guard = lambda *a, **k: None
+vault_page._cross_site = lambda h: False
+vault_page._send = lambda h, d, status=200: sent.append(d)
+this_computer.pick_folder = lambda *a, **k: (asked.append(1), (None, "cancelled"))[1]
+vault_page.handle_post(SimpleNamespace(headers={"Content-Length": "2"}, rfile=io.BytesIO(b"{}")), "/vault-add", {})
+single_ideas._kit_unmade = lambda **k: [{"key": "k:2026-11-01 Lake/i1"}]
+out([sent, asked, single_ideas.set_state("k:2026-11-01 Lake/i1", "archived")])
+""", env)
+    check("...+ Add to my library says so before it asks for a folder, and a post kit idea's Archive says why",
+          bool(got) and got[0][0]["words"].startswith(line) and got[1] == [] and got[2][1]["words"].startswith(line), (got, text))
+    check("...nothing on that drive changed, nor the settings", tree_of(at) == tree and rb(f) == was)
+    code, text, got = py("import library_page, single_posts, vault\nout([vault.find().name, single_posts.standing_kit(make=False).name, bool(library_page.data().get('none')), library_page.ensured() is None])", env)
+    check("...a look still shows the library and the single posts", got == ["My vault", "Single posts", False, True], (got, text))
+    move(base / "B put by", one)
+    plug(base, (at, "A"), (one, "B"))
+    code, text = run("vault.py", "add", base / "Exports" / "Dog", env=env)
+    code2, text2, got = py("import single_posts, vault\nout([str(vault.ensure()[0]), str(single_posts.standing_kit())])", env)
+    check("...the picked drive in again: the add goes to its own library, and not to the other drive's",
+          code == 0 and got == [str(one / "The Assistant" / "Your Content" / n) for n in ("My vault", "Single posts")]
+          and [(d / "The Assistant" / "Your Content" / "My vault" / ".kit" / "vault-points.json").is_file() for d in (one, at)] == [True, False], (text, got, text2))
+
     # their yes to the folder on this drive: either command puts the note on it
     heals = {"posts.py setup --home": ("posts.py", "setup", "--home"), "studio_file.py adopt --home": ("studio_file.py", "adopt", "--home")}
     for i, (label, cmd) in enumerate(heals.items()):

@@ -881,7 +881,9 @@ def set_state(key, to):
         return 404, {"ok": False, "words": W["didnt"]}
     kit = _kit(make=key.startswith("k:"))
     if kit is None:
-        return 404, {"ok": False, "words": W["didnt"]}
+        import posts
+        other = posts.home_other() if key.startswith("k:") else None        # why nothing could be kept, when it is known
+        return (200, {"ok": False, "words": other}) if other else (404, {"ok": False, "words": W["didnt"]})
     with _lock(kit):
         d = load(kit)
         # ours (v40 fix): a press that changes nothing writes nothing (the same state again keeps its first time, and

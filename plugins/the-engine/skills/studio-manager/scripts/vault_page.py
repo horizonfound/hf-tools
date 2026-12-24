@@ -403,6 +403,10 @@ def handle_post(handler, path, query):
             return _send(handler, {"ok": True, "words": words})
 
         if path == "/vault-add":
+            import posts
+            other = posts.home_other()          # said before the folder window opens: the add itself would stop on it (vault.ensure)
+            if other:
+                return _send(handler, {"ok": False, "words": other})
             if vault.add_job(v)["state"] == "working":
                 return _send(handler, {"ok": True, "state": "working", "words": OUR_WORDS["adding"]})
             folder, why = this_computer.pick_folder(OUR_WORDS["pick_prompt"])
