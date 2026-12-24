@@ -286,7 +286,7 @@ def the_routes(work):
         job = d.get("job") or {}
         check("it finishes, two of two (the empty box is left alone)", job.get("state") == "done" and job.get("done") == 2 and job.get("total") == 2, (job, d))
         check("a second press while it works is told to wait, or is taken once the first is done; never two at once",
-              d2.get("words") == "A rename or a join is already at work. Give it a moment." or d2.get("ok") is True, d2)
+              d2.get("words") == "I'm still working on some shoots' files. Give it a moment." or d2.get("ok") is True, d2)      # v26 drive safety (N10)
         if d2.get("ok"):
             d = wait_job(s, q)
             t.run("rename_shoot.py", st, "--shoot", "s2", "--name", "Shoot 2", env=w["env"])
@@ -456,7 +456,7 @@ def cut_off_and_stuck(work):
             check("until the job has done its last thing the page says it is working, never its outcome early", (d.get("job") or {}).get("state") == "working", d.get("job"))
             code, d2 = save(s, name, {"s3": "Katie"})
             check("a Save pressed meanwhile is told to wait, never taken and then lost",
-                  d2.get("ok") is False and d2.get("words") == "A rename or a join is already at work. Give it a moment.", d2)
+                  d2.get("ok") is False and d2.get("words") == "I'm still working on some shoots' files. Give it a moment.", d2)      # v26 drive safety (N10)
             d = wait_job(s, q)
             job = d.get("job") or {}
             check("then the outcome, in plain words", job.get("state") == "problem" and "already exists" in job.get("line", "") and job.get("line", "").endswith("Nothing is lost."), job)

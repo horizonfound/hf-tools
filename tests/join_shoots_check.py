@@ -274,11 +274,12 @@ def refusals(work):
     with open(w["home"] / "shoot-files.lock", "ab") as f:
         got = this_computer.try_lock(f)
         if got:
-            refused("while another rename or join holds the lock", ["--shoots", "s1", "s2"], "A rename or a join is already at work.")
+            refused("while another rename or join holds the lock", ["--shoots", "s1", "s2"], "I'm still working on some shoots' files.",
+                    env={"STUDIO_RENAME_WAIT_FOR_TESTS": "1"})      # v26 drive safety (N10): a join waits its turn too, and the words changed
             before = listing(w["drive"])
             code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--name", "Aurora", env=dict(w["env"], STUDIO_RENAME_WAIT_FOR_TESTS="1"))
             check("a rename asked while it is held waits its turn, then says so and changes nothing",
-                  code == 1 and "A rename or a join is already at work." in out and listing(w["drive"]) == before, out)
+                  code == 1 and "I'm still working on some shoots' files." in out and listing(w["drive"]) == before, out)      # v26 drive safety (N10)
             code, out = t.run("rename_shoot.py", st, "--shoot", "s1", "--name", "Beach", env=dict(w["env"], STUDIO_SHOOT_LOCK_HELD="1"))
             check("the job that holds the lock can still run a rename itself", code == 0 and "Nothing to do" in out, out)
             this_computer.unlock(f)

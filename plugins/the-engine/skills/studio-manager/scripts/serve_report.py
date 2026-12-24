@@ -183,6 +183,30 @@ def rebuild_report(session):
         raise RuntimeError((r.stderr or r.stdout).strip()[-300:])
 
 
+_HURT_BUILT = {}        # a backup's records -> the settle's log its report was last built again for
+
+
+def say_what_was_found(studio):
+    """T24 (v26 drive safety). The report is written before the shoots are put away. When copies on the drive were found
+    changed while that was done, the report on disk still says "safe to format": it is built again before it is
+    handed over, once for each time the settle's log says so. Nothing on any other backup (one small look)."""
+    try:
+        studio = Path(studio)
+        log = studio / "settle-log.json"
+        if not log.exists() or (studio / "settled.json").exists():
+            return
+        now = log.stat().st_mtime_ns
+        page = studio / "report.html"
+        if _HURT_BUILT.get(str(studio)) == now or not page.exists() or page.stat().st_mtime_ns > now:
+            return
+        import report_page
+        if report_page.damage_line(studio):
+            rebuild_report(studio)
+        _HURT_BUILT[str(studio)] = now
+    except Exception as ex:  # noqa: BLE001  (the report is still shown; the reason goes to the log)
+        sys.stderr.write(f"report not built again: {ex.__class__.__name__}: {ex}\n")
+
+
 def log_name(studio):
     """The name of the log for one backup's report server: "report <the backup's name> <a short tag>". Kept in
     ~/.studio/logs (fresh.server_log), not in the backup's records, which the settle step moves: on a PC a log a
@@ -496,7 +520,13 @@ class Handler(SimpleHTTPRequestHandler):
         # the report's own "has it been rebuilt?" check asks for report.html this way, every 4 seconds
         if self.ours():
             self.context()
+            if urlsplit(self.path).path in ("/report.html", "/shoot-report.html"):
+                self.found_first()
             super().do_HEAD()
+
+    def found_first(self):
+        for one in {str((c or {}).get("studio") or "") for c in [self.root, *self.cards.values()]} - {""} if self.shoot else {str(self.studio)}:
+            say_what_was_found(one)
 
     def list_directory(self, path):
         # Never a bare list of the backup's records (Dustin, Nov 5: the pane's play button opened the server's
@@ -511,6 +541,8 @@ class Handler(SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         if fresh.page_path(parts.path) and fresh.stale() and fresh.restart(self):
             return
+        if parts.path in ("/report.html", "/shoot-report.html"):
+            self.found_first()
         if parts.path == look.FONT_ROUTE:
             # the report's font: the plugin's own DM Sans (look.py), never a file from the backup's folder
             return look.serve_font(self, parts.query)

@@ -380,6 +380,9 @@ def facts(rec):
     ok_dest = sum(1 for e in files.values() if e.get("dest", {}).get("ok"))
     ok_second = sum(1 for e in files.values() if e.get("second", {}).get("ok")) if second else None
     problems = m.get("problems") or []
+    hurt = rp.damage_line(rec)          # T24: copies found changed when the shoots were put away
+    if hurt:
+        problems = list(problems) + [hurt]
     work = m.get("work_seconds")
     return {"total": total, "bytes": sum(e.get("size", 0) for e in files.values() if e.get("size", 0) > 0),
             "ok": ok_dest, "problems": problems, "sample": m.get("sample"), "finished": m.get("finished"),

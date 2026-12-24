@@ -403,6 +403,15 @@ OUR_V35.update({
     "moved_aside": ("{n} file{s} already on your drive {was} different from the card's, so {it} {was} moved out of the way, as "
                     "you asked, and the card's own used: {names}. Nothing was deleted: what was there is kept with the backup's records."),
 })
+OUR_V35.update({        # T24 (v26 drive safety): copies found changed when the shoots were put away
+    "hurt_h": "Something needs you before this is ",
+    "hurt_v": "safe.",
+    "hurt_p": "Nothing on the memory card has been changed. Keep it until this is sorted out.",
+    "hurt_p_folder": "Nothing in the folder you backed up has been changed. Keep it until this is sorted out.",
+    "hurt_box": "What needs a look",
+    "unshown": ("{n} file{s} of a kind the Assistant can't show ({kinds}) {was} copied and checked, and kept with the "
+                "backup's records instead of in your shoot's folder. Nothing was deleted."),     # T3
+})
 OLD_OPTIONS = False     # True puts "Anything you'd like to change?" back on the report, with all its panels (taken off
                         # in v35: one line and Make a second copy are what is left; the routes behind the others still answer)
 
@@ -794,6 +803,35 @@ def second_now(manifest, studio):
     if had and (st.get("lost") or st.get("state") == "stopped"):
         had = None
     return had, st
+
+
+def settled_notes(studio):
+    """settle.settled_notes (T24), or nothing to say when it can't be asked."""
+    try:
+        import settle
+        return settle.settled_notes(studio)
+    except (Exception, SystemExit):  # noqa: BLE001  (never let this break the report)
+        return {}
+
+
+def damage_line(studio):
+    """The line about copies on the drive that no longer match what came off the card, found while the shoots were
+    being put away; "" on an ordinary backup. While it stands nothing is called verified or safe to format."""
+    notes = settled_notes(studio)
+    return str((notes.get("words") or [""])[-1]) if notes.get("damaged") else ""
+
+
+def changed_notes(studio):
+    """The quiet lines of a settle that was cut off and finished later: files deleted, moved or edited since (T24)."""
+    notes = settled_notes(studio)
+    words = [str(w).strip() for w in notes.get("words") or []]
+    if notes.get("damaged"):
+        words = words[:-1]
+    out = []
+    for w in words:
+        w = w[1:-1] if w.startswith("(") and w.endswith(")") else w
+        out.append(w[:1].upper() + w[1:])
+    return out
 
 
 def second_trouble(st):
@@ -1380,7 +1418,8 @@ def build(manifest, studio, card=None):
     # but nothing here says "All N files" or "safe to format"
     unlisted, not_here = as_list(manifest.get("unlisted")), as_list(manifest.get("not_here"))
     short = bool(unlisted or not_here)
-    safe = all_good and not short
+    hurt = damage_line(studio)
+    safe = all_good and not short and not hurt
     left_out = as_list(manifest.get("left_out"))       # N1
     a_folder = manifest.get("source_kind") == "folder"   # Back up a folder instead: no memory card in any line
     pics, pick_note = teasers(studio)
@@ -1409,6 +1448,12 @@ def build(manifest, studio, card=None):
         out.append("<span class='pill bad'><span class='dot'>!</span>Not finished</span>")
         out.append("<div class='problems'><span class='eyebrow'>Needs you first</span><h2>What stopped it</h2><ul>"
                    + "".join(f"<li>{e(p)}</li>" for p in problems) + "</ul></div>")
+    elif hurt:
+        O = OUR_V35
+        out.append(f"<h1 class='h1 bad'>{e(O['hurt_h'])}<span class='swap'>{e(O['hurt_v'])}</span></h1>")
+        out.append(f"<p class='lede'>{e(O['hurt_p_folder'] if a_folder else O['hurt_p'])}</p>")
+        out.append(f"<span class='pill bad'><span class='dot'>!</span>{e(OUR_WORDS['f_pill_wait']) if a_folder else 'Keep the card for now'}</span>")
+        out.append(f"<div class='problems'><span class='eyebrow'>Needs you first</span><h2>{e(O['hurt_box'])}</h2><ul><li>{e(hurt)}</li></ul></div>")
     elif all_good and manifest.get("sample"):
         # a sample for a test (Dustin, Nov 11): never a word that could be read as "the card is safe"
         smp = manifest["sample"]
@@ -1425,6 +1470,11 @@ def build(manifest, studio, card=None):
         out.append(f"<span class='pill wait'><span class='dot'>…</span>{e(O['short_pill_folder'] if a_folder else O['short_pill_card'])}</span>")
     elif all_good:
         where = "your drive and your second copy" if second else "your drive"
+        try:        # D2: never "and your second copy" over a line that says it is gone
+            if second and second_trouble(second_now(manifest, studio)[1]):
+                where = "your drive"
+        except Exception:  # noqa: BLE001
+            pass
         if left_out and a_folder:       # N1: "All N files" of a folder that had more in it is not true; what was copied is
             h, v = OUR_V35["left_out_h"], OUR_V35["left_out_v"]
             out.append(f"<h1 class='h1'>{e(h.format(n=f'{total:,}', s='' if total == 1 else 's'))}<span class='swap'>{e(v)}</span></h1>")
@@ -1532,7 +1582,15 @@ def build(manifest, studio, card=None):
         # are; anything else not a photo or a clip (a PDF, a Photoshop file in a folder) named plainly as before
         kinds = sorted({Path(a).suffix.lower().lstrip('.') for a in aside})
         cam = [a for a in aside if Path(a).suffix.lower().lstrip('.') in CAMERA_FILES] if manifest.get("source_kind") != "folder" else []
-        rest = [a for a in aside if a not in cam]
+        try:        # T3: a photo or a clip of a kind the Assistant can't show is not "not a photo"
+            import sort
+            unshown = [a for a in sort.unknown_kinds(aside) if a not in cam]
+        except (Exception, SystemExit):  # noqa: BLE001
+            unshown = []
+        rest = [a for a in aside if a not in cam and a not in unshown]
+        if unshown:
+            n, ks = len(unshown), sorted({Path(a).suffix.lower() for a in unshown})
+            out.append("<p>" + e(OUR_V35["unshown"].format(n=f"{n:,}", s="" if n == 1 else "s", kinds=", ".join(ks), was="was" if n == 1 else "were")) + "</p>")
         if cam:
             n, ks = len(cam), sorted({Path(a).suffix.lower().lstrip('.') for a in cam})
             out.append("<p class='ctg'>" + e(V41["ctg"].format(n="one" if n == 1 else f"{n:,}", s="" if n == 1 else "s",
@@ -1549,7 +1607,7 @@ def build(manifest, studio, card=None):
     turned = clips.turned_words(studio)   # sideways clips turned upright in the backup copy (Dustin, Nov 11)
     if turned:
         out.append(f"<p>{e(turned)}</p>")
-    for line in kept_notes(manifest):
+    for line in kept_notes(manifest) + changed_notes(studio):
         out.append(f"<p class='kept'>{e(line)}</p>")
     out.append("</div>")
 
