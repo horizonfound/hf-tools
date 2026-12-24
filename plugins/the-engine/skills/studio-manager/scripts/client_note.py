@@ -200,6 +200,19 @@ def told(studio):
     return ""
 
 
+def peek_picture(studio, shoot_id, file):
+    """Where a first-look picture is: sneak_peeks.preview_path's answer (two shoots that share a photo name keep
+    theirs apart, drive safety N8), else the one place it always was."""
+    try:
+        import sneak_peeks
+        got = sneak_peeks.preview_path(studio, shoot_id, file)
+        if got:
+            return Path(got)
+    except Exception:  # noqa: BLE001  (a version without it, or it can't say)
+        pass
+    return studio / "sneak-peeks" / (Path(file).stem + ".jpg")
+
+
 def facts(night, shoot_id):
     root, studio = locate(night)
     shoots = json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]
@@ -217,7 +230,7 @@ def facts(night, shoot_id):
             for pk in json.loads(pj.read_text(encoding="utf-8")).get("picks", []):
                 if pk.get("shoot", shoot_id) == shoot_id:
                     peeks.append({"file": Path(pk["file"]).name, "why": pk.get("why", ""),
-                                  "preview": str(studio / "sneak-peeks" / (Path(pk["file"]).stem + ".jpg"))})
+                                  "preview": str(peek_picture(studio, shoot_id, pk["file"]))})
         except ValueError:
             pass
     due = due_for(studio, shoot_id)

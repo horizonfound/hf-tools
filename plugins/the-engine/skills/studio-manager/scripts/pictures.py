@@ -49,7 +49,8 @@ import exif_read
 import this_computer
 
 RAW = {".cr2", ".cr3", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".3fr", ".erf", ".iiq"}
-HEIC = {".heic", ".heif"}
+RAW |= set(this_computer.MORE_RAW)      # the one list of kinds being added (drive safety, T3)
+HEIC = {".heic", ".heif", ".hif"}       # (.hif is a camera's HEIF: a finished picture on MORE_RAW's list, opened as one)
 _limits_set = False
 _heif_ok = False
 _heif_when = 0.0               # when the iPhone add-on was last looked for (a page that is open sees it once it is added)
@@ -133,7 +134,7 @@ def why_not(src):
             return "The add-on that opens iPhone photos (HEIC) won't run on this PC. A JPEG copy of the photo works. Nothing was changed."
         return (f"iPhone photos (HEIC) need one free add-on on this {this_computer.COMPUTER} (pillow-heif). Tell the "
                 "Assistant: set up my PC. Nothing was changed.")
-    if ext in RAW:
+    if ext in RAW and ext not in HEIC:
         gen = _raw_jpegs(src)
         try:
             found = next(gen, None) is not None
@@ -615,7 +616,7 @@ def _open(src, want=0):
     except Exception:  # noqa: BLE001
         return None
     src = Path(src)
-    if src.suffix.lower() not in RAW:
+    if src.suffix.lower() not in RAW or src.suffix.lower() in HEIC:
         return _decode(Image, ImageOps, src, want)
     adobe = None
     gen = _raw_jpegs(src, want)
@@ -791,7 +792,7 @@ def size_of(src):
     if Image is None:
         return None
     try:
-        if src.suffix.lower() in RAW:
+        if src.suffix.lower() in RAW and src.suffix.lower() not in HEIC:
             data = embedded_jpeg(src)
             if not data:
                 return None
@@ -821,7 +822,7 @@ def main():
         return 0 if made else 1
     for a in args:
         p = Path(a)
-        if p.suffix.lower() in RAW:
+        if p.suffix.lower() in RAW and p.suffix.lower() not in HEIC:
             gen = _raw_jpegs(p)
             try:
                 inside = [_jpeg_kind(d, 0) for d in gen]

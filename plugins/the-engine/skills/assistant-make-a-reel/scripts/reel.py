@@ -64,6 +64,7 @@ sys.path.insert(0, str(HERE.parent.parent / "studio-manager" / "scripts"))
 import beats_lite  # noqa: E402
 import capcut  # noqa: E402
 import timing  # noqa: E402  (Nicole's timing: every vibe, photos and clips, one search over the whole reel)
+import record_file  # noqa: E402  (is a record there and unreadable, or not there)
 import pictures  # noqa: E402  (small pictures, on a Mac or a PC)
 import sound  # noqa: E402  (a song's sound and length, on a Mac or a PC)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -288,7 +289,17 @@ def number_photos(photos, before):
     return kept, added, gone
 
 
+BEFORE_UNREADABLE = "STOP: This post kit's photo list can't be read right now. Nothing was renumbered."
+
+
 def cmd_sheet(a):
+    # A list from last time that is there and can't be read is never "no list": numbering from 1 again would make
+    # every pick, reel and design point at other photos (drive safety, T46).
+    if getattr(a, "before", None):
+        state, d = record_file.look(Path(a.before).expanduser())
+        if record_file.cant_read(state) or (state == "ok" and not isinstance(d.get("photos"), list)):
+            say(BEFORE_UNREADABLE)
+            sys.exit(2)
     photos = edited_photos(a.folder)
     wd = workdir(a.shoot, a.folder, a.kit)
     there_before, retired_before = list_before(getattr(a, "before", None))
