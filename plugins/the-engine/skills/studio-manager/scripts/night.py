@@ -13,7 +13,7 @@ Safe to run again at any point; each step is skipped once its result exists.
     python3 night.py --session "<session folder>"          continue a session already started
 
 Exit codes: 0 done · 1 problems (read the report) · 2 stop (missing source
-or drive) · 3 paused (run again) · 4 needs Claude's look (read
+or drive) · 3 paused, or a rename or join was at work (run again) · 4 needs Claude's look (read
 _studio/groups-sheet.png, write _studio/shoots.json, run again) · 5 needs
 one question about the drive (which one, or is this one theirs: ask what
 it prints, save the answer with the command it names, run again) · 7 needs the first-look picks (read the pages it names,
@@ -83,6 +83,8 @@ OUR_WORDS = {
     "list_put_back": ("(This backup's list of files could not be read, so I put back the copy of it saved just before. "
                       "Nothing else was changed.)"),
     "join": SAYS["join"] + ". Nothing was copied. Finish it, then say backup now.",
+    "cant_show": ("6b. No first-look photos for {names}: its photos are a kind this " + this_computer.COMPUTER + " can't show. "
+                  "They are copied, checked and in their folder like any other."),
     "drive_question": "5. ONE QUESTION before this backup: is this drive theirs. Nothing is copied and nothing is saved yet.",
     "not_noted": ("   (I couldn't add this card to the list of cards already backed up just now, so another day I may copy "
                   "it again. The backup itself carries on.)"),
@@ -444,12 +446,10 @@ def photos_gone(root, studio):
 
 def join_in_hand(studio):
     """T34: is a rename or a join of this finished backup under way, or cut off half done? The second copy's own
-    answer (second_copy.join_in_hand). Without it, or when it can't be asked, no: then the photos are looked for
-    as before."""
+    answer (second_copy.join_in_hand). When it can't be asked, no: then the photos are looked for as before."""
     try:
         import second_copy as rules
-        look = getattr(rules, "join_in_hand", None)
-        return bool(look(studio)) if look else False
+        return bool(rules.join_in_hand(studio))
     except Exception:  # noqa: BLE001
         return False
 
@@ -477,15 +477,16 @@ def held_backup(root, studio, card=None):
     if got[0]:
         return "gone", got
     # D8 (the safe half): are the files that ARE there still the files that were copied? The second copy's own
-    # look, when this version has it; without it, exactly as before.
+    # look; None is "can't tell", and then exactly as before: the photos are in place.
     try:
         import second_copy as rules
-        look = getattr(rules, "changed_in_place", None)
-        changed = look(root, studio, card=card) if look else None
+        changed = rules.changed_in_place(root, studio, card=card)
     except Exception:  # noqa: BLE001  (then as before: the photos are in place)
         changed = None
     if isinstance(changed, dict) and changed.get("damaged"):
         return "damaged", int(changed["damaged"])
+    if changed is None and join_in_hand(studio):
+        return "join", None      # it can't tell, and this is why: a rename or a join began while this was looking (T34)
     return "safe", None
 
 
@@ -507,10 +508,23 @@ LOOK_BACK = 20                  # at most this many finished backups, the newest
 def note_card(source, session):
     """Put this card in the card list, and a small note of which card it was in the backup's own records (T21), so
     the backup can be known again if the list is ever lost. A list that can't be saved just now is said and never
-    stops a backup whose photos are already copied and checked."""
-    fp = None
+    stops a backup whose photos are already copied and checked.
+    True when the card is on the list now. A card part of which could not be read is never put there (D6: the
+    fingerprint that comes back says partial), and that is said; and a list that was in use is asked afterwards, since
+    register then hands the fingerprint back all the same."""
+    fp, listed = None, False
     try:
         fp = cards.register(source, session)
+        if (fp or {}).get("partial"):
+            from backup import inventory_full
+            folder = (record_file.look(locate(session)[1] / "manifest.json")[1] or {}).get("source_kind") == "folder"
+            # (asked once more the copy's own way, so nothing is called unreadable that the copy did not find so)
+            say(OUR_WORDS["not_noted"] if inventory_full(source, cloud=folder)["complete"] else
+                OUR_WORDS["unlisted_not_marked" + ("_folder" if folder else "")])
+        else:
+            listed = cards.made_from(cards.kept(fp), locate(session)[1]) is True
+            if not listed:
+                say(OUR_WORDS["not_noted"])
     except (OSError, SystemExit):
         say(OUR_WORDS["not_noted"])
     try:
@@ -523,17 +537,14 @@ def note_card(source, session):
             record_file.write_whole(studio / CARD_KEY, note)
     except (OSError, SystemExit, KeyError, TypeError):
         pass                     # a convenience: without it the backup's own list of files is read instead
+    return listed
 
 
 def card_list_in_doubt():
     """T21: can the card list not be trusted this run (none yet, put back from its version before, unreadable, or
-    empty)? With a good list: False, and nothing more is ever read. cards.state is the card list's own answer;
-    without it, exactly as before."""
-    state = getattr(cards, "state", None)
-    if state is None:
-        return False
+    empty)? With a good list: False, and nothing more is ever read. cards.state is the card list's own answer."""
     try:
-        return state() != "ok" or not (cards.load() or {}).get("cards")
+        return cards.state() != "ok" or not (cards.load() or {}).get("cards")
     except Exception:  # noqa: BLE001
         return True
 
@@ -636,23 +647,34 @@ def partly_read_before(source, dest):
     return None
 
 
-def waiting_for_a_look(studio, source=None, over=False):
+def waiting_for_a_look(studio, source=None, over=False, fingerprint=None):
     """T33: note that this chat backup has stopped for the Assistant's look (exit 4 or 7), so a backup started from
-    the home page does not take it over meanwhile; over=True when it carries on. The note is backup_lock's own;
-    without it, and on any trouble with it, exactly as before."""
-    act = getattr(backup_lock, "clear_waiting" if over else "note_waiting", None)
-    if act is None:
-        return
+    the home page does not take it over meanwhile; over=True when it carries on. The note is backup_lock's own.
+    `fingerprint`: the card's, when this run has it already, so the card is not read again for it. On any trouble with
+    the note, exactly as before it."""
     try:
-        if not over:
-            act(studio, source)
-            return
-        try:
-            act(studio)
-        except TypeError:        # it takes no folder
-            act()
+        if over:
+            backup_lock.clear_waiting(studio, source)
+        else:
+            backup_lock.note_waiting(studio, source, fingerprint)
     except Exception:  # noqa: BLE001
         pass
+
+
+def settle_ended_badly(code, session):
+    """The settle did not finish: leave the way it says. 3 (a rename or a join was at work the whole time it waited, or
+    one of its records was in use): nothing is wrong and nothing moved, so this ends with 3 too, "run it again", and
+    a backup started from the home page does that by itself (T25). Anything else is a problem (1), and the report is
+    written again first (T24): the one on the drive was written before the settle ran and may say the card is safe to
+    format when the settle has just found a photo that is damaged."""
+    if code == 3:
+        sys.exit(3)
+    try:
+        _, studio = locate(session)
+        run("report_page.py", studio)
+    except (OSError, SystemExit):
+        pass                     # (its records can't be found: there is no report to put right)
+    sys.exit(1)
 
 
 def finish_settle(studio):
@@ -661,7 +683,7 @@ def finish_settle(studio):
     whole card was copied again into a new folder and index.py then stopped on a missing index (found Nov 6)."""
     code = run("settle.py", studio)
     if code not in (0, 6):
-        sys.exit(1)
+        settle_ended_badly(code, studio)
     run("first_look.py", studio)
     run("report_page.py", studio)
     if not put_on_your_backups(studio):
@@ -789,21 +811,22 @@ def folder_for(source, dest, date, name, auto, again=False):
     return session, None, cand, "Too many backups share this name today. Give this card a name of its own."
 
 
-def second_copy_after(session, second):
+def second_copy_after(session, second, asked=False):
     """The second copy onto the drive named for this backup (--second), made AFTER the backup itself is whole,
     sorted and settled (Nov 19 review: made inside the copy, any trouble with that optional drive, read-only,
     full, a file in the way, stopped or broke the whole backup, card never called safe; Nicole, Nov 23: it
     "should look just like the main drive", so it waits for the shoot folders to exist). It is the report's own
     Make a second copy (second_copy.py), run here: whatever goes wrong with it, the backup stands, the report
     says there is one copy and why, and its button carries on. Run again it does nothing when the copy is made.
-    Never fatal."""
+    Never fatal. asked (D5): they have said that this drive, which sits in a card reader, is one they never format."""
+    yes = ["--asked"] if asked else []
     try:
-        code = run("second_copy.py", session, "--to", second)
+        code = run("second_copy.py", session, "--to", second, *yes)
         if code == 0:
             return
         words = None
         if code == 2:    # refused before anything was written (no room, a memory card, the same drive...): why
-            r = subprocess.run([sys.executable, str(HERE / "second_copy.py"), str(session), "--to", str(second), "--check", "--json"],
+            r = subprocess.run([sys.executable, str(HERE / "second_copy.py"), str(session), "--to", str(second), "--check", "--json", *yes],
                                capture_output=True, encoding="utf-8", errors="replace", timeout=600)
             try:
                 words = json.loads((r.stdout or "").strip().splitlines()[-1]).get("words")
@@ -1018,6 +1041,8 @@ def main():
     ap.add_argument("--dest", help="the session drive or folder")
     ap.add_argument("--name")
     ap.add_argument("--second", default=None)
+    ap.add_argument("--second-asked", action="store_true", help="ONLY after their yes: the --second drive sits in a card reader and they have "
+                    "said it is a drive they never format (D5)")
     ap.add_argument("--date", default=datetime.now().strftime("%Y-%m-%d"))
     ap.add_argument("--session", help="an existing session folder, to continue")
     ap.add_argument("--gap", default=None, help="quiet minutes that start a new group (15; with --by-time, 240)")
@@ -1154,6 +1179,7 @@ def main():
                 setattr(a, k, str(this_computer.drive_root(getattr(a, k))))
 
     # the ledger: a card already backed up is not copied again
+    fp = None
     if a.source and not a.session and not a.again:
         fp, held = cards.check(a.source, prefer=a.dest)
         if not held and a.dest and card_list_in_doubt():
@@ -1278,9 +1304,8 @@ def main():
             whole = whole_records(st)
             not_whole = {} if whole else (read_or_stop(st / "manifest.json", missing={}) or {})
             if whole:
-                if not a.check:
-                    note_card(a.source, st)
-                say(f"{SAYS['settled']}: the shoots are in {root}. The card is in the ledger.")
+                listed = True if a.check else note_card(a.source, st)
+                say(f"{SAYS['settled']}: the shoots are in {root}." + (" The card is in the ledger." if listed else ""))
             elif not_whole.get("unlisted"):
                 # D6: not a sample; a folder on the card could not be read that time
                 kind = "_folder" if not_whole.get("source_kind") == "folder" else ""
@@ -1360,6 +1385,15 @@ def main():
             say("PREFLIGHT OK: card readable, drive there with room to spare, Studio File set. You can walk away once it starts.")
             if second_after:
                 say("NOTE: the second copy is made right after the backup itself, and never holds it up. Say nothing more.")
+            if a.second and not a.second_asked:
+                # D5: said now, while they are there; otherwise that copy is refused after the whole backup
+                try:
+                    line = second_copy_rules.in_reader(a.second)
+                except Exception:  # noqa: BLE001  (then second_copy.py says it, as it always does)
+                    line = None
+                if line:
+                    say(f"NOTE: {line} Ask them. If they say yes, run the backup with --second-asked as well; without it the "
+                        "backup is made and the second copy is not.")
             if second_missed:
                 say(f"NOTE: the second drive ({second_missed}) is not plugged in, so this backup makes one copy. "
                     "Say nothing before the copy; the report says so afterwards, with its Make a second copy button.")
@@ -1384,7 +1418,7 @@ def main():
         second_after, a.second = second_after or a.second, None
 
     if not a.check:
-        waiting_for_a_look(studio, over=True)       # T33: it carries on now
+        waiting_for_a_look(studio, a.source, over=True)       # T33: it carries on now
 
     # 1. copy and verify (backup.py also builds the index and the report page)
     manifest = studio / "manifest.json"
@@ -1540,13 +1574,13 @@ def main():
         say('   {"decided_by": "Claude, from the contact sheet", "shoots": [{"id": "s1", "suggested": "<place or subject, no date: the folder naming adds the date>",'
             ' "groups": ["g01", "g02"], "photos": 1234, "recap": "<two or three warm sentences about what is in it>", "why": "<one line>"}, ...]}')
         say("   Then run this command again.")
-        waiting_for_a_look(studio, a.source or m.get("source"))
+        waiting_for_a_look(studio, a.source or m.get("source"), fingerprint=fp)
         sys.exit(4)
     err = check_shoots(studio)
     if err:
         say(f"\n4. shoots.json needs fixing: {err}")
         if not a.by_time:
-            waiting_for_a_look(studio, a.source or m.get("source"))
+            waiting_for_a_look(studio, a.source or m.get("source"), fingerprint=fp)
         sys.exit(4)
     say("4. Shoots decided")
 
@@ -1559,11 +1593,13 @@ def main():
     # "sorted" means the sorter's own log says it finished: a sort cut off after it wrote the index and before
     # its log said so (a kill, the power) is run again, and finishes from its log (Nov 23 review: it was called
     # already sorted, the settle then refused for good, and the page called the backup Done)
-    # (T19: looked at patiently, so a log being saved at this instant is not taken for no log. A log that is not
-    # there, or can't be read, decides nothing here, as before: the sorter's own rules deal with its own log.)
+    # (T19: looked at patiently, so a log being saved at this instant is not taken for no log. One that is there and
+    # can't be read says nothing about how far the sort got, so the sorter runs: its own rules carry on from the version
+    # before, or from the drive, or stop in plain words. Before, "Already sorted" was said and the settle refused for good.)
     state, sort_log = record_file.look(studio / "sort-log.json")
-    cut_off = state == "ok" and (not sort_log.get("finished") or bool(sort_log.get("problems"))
-                                 or sort_log.get("verified", 0) < len(sort_log.get("moves", [])))
+    lost = record_file.cant_read(state) or state == "missing" and record_file.prev_path(studio / "sort-log.json").exists()
+    cut_off = lost or state == "ok" and (not sort_log.get("finished") or bool(sort_log.get("problems"))
+                                         or sort_log.get("verified", 0) < len(sort_log.get("moves", [])))
     if cut_off or any(not p.get("original") for p in index["photos"] if p.get("taken")):
         say("5. Sorting into folders")
         if run("sort.py", session) != 0:
@@ -1583,15 +1619,19 @@ def main():
     # shows three previews of each shoot, as it always has before the picks. BY_TIME_PICKS puts the script's six back.
     # The chat's own backup still stops for the Assistant's picks, as before.)
     if not a.no_peeks and not (a.by_time and not BY_TIME_PICKS) and not (studio / "sneak-peeks.json").exists():
-        if not (studio / "peek-sheets.json").exists():
+        # (T19: a damaged list of pages is made again, it is only worked out from the photos; its bytes are kept)
+        if record_file.look(studio / "peek-sheets.json")[0] in ("missing", "damaged"):
             say("6b. Thinning each shoot to its moments, for the first look")
             if run("peek_sheets.py", "make", studio) != 0:
                 say("   (could not make the pages; going on without the first-look photos)")
-        sheets = {}
-        if (studio / "peek-sheets.json").exists():
+        sheets, hidden = {}, []
+        if record_file.look(studio / "peek-sheets.json")[0] not in ("missing", "damaged"):     # (busy: the read below waits, or stops)
             sheets = (read_or_stop(studio / "peek-sheets.json", prev=False) or {}).get("shoots") or {}
+            # T3: a shoot of photos this computer can't show (a raw kind it does not know) has no moments either, and is
+            # never called "video clips only"
+            hidden = [sh["name"] for sh in sheets.values() if not sh.get("moments") and sh.get("photos")]
             # sneak peeks are photos only: a shoot of nothing but video clips has none, and is never asked about
-            none = [sh["name"] for sh in sheets.values() if not sh.get("moments")]
+            none = [sh["name"] for sh in sheets.values() if not sh.get("moments") and not sh.get("photos")]
             sheets = {sid: sh for sid, sh in sheets.items() if sh.get("moments")}
             if a.by_time and sheets:
                 # nobody looking: the six are chosen by a script, spread across each shoot's moments (never Claude)
@@ -1599,7 +1639,9 @@ def main():
                 if run("peek_sheets.py", "auto", studio) != 0:
                     say("   (the first-look photos could not be chosen; the report shows three previews per shoot instead)")
                 sheets = {}
-            if none and not sheets:
+            if hidden:
+                say(OUR_WORDS["cant_show"].format(names=", ".join(hidden)))
+            if none and not sheets and not hidden:
                 say("6b. No photos on this card, only video clips, so there are no first-look photos to pick.")
             elif none:
                 say("6b. No first-look photos for " + ", ".join(none) + ": video clips only.")
@@ -1620,7 +1662,7 @@ def main():
             say("   Then pick with one checked line per photo, saying what you saw of the eyes and the mouth (hero first):")
             say(f"      python3 {HERE / 'peek_sheets.py'} pick \"{studio}\" s1=14,3,27,9,41,18 s2=... --checked \"s1 14: eyes open to camera, mouth closed, sharp, nothing cut off\" ...")
             say("   A flagged photo is refused (the hero always); the pick says what to fix. Then run this command again.")
-            waiting_for_a_look(studio, a.source or m.get("source"))
+            waiting_for_a_look(studio, a.source or m.get("source"), fingerprint=fp)
             sys.exit(7)
     if (studio / "sneak-peeks.json").exists():
         say("6b. Making the first-look pictures for the report")
@@ -1634,7 +1676,7 @@ def main():
     say("7. Putting the shoots where they belong")
     code = run("settle.py", session)
     if code not in (0, 6):
-        sys.exit(1)
+        settle_ended_badly(code, session)
     if code == 0:
         root, studio = locate(session)
         session = studio  # every script finds the photos from the records now
@@ -1645,7 +1687,7 @@ def main():
     # waiting for its drive to take a rename catches up, now that a command is looking.
     if second_after and a.source:
         say("7b. The second copy")
-        second_copy_after(session, second_after)
+        second_copy_after(session, second_after, asked=a.second_asked)
     try:
         second_copy_rules.follow_all()
     except Exception:  # noqa: BLE001

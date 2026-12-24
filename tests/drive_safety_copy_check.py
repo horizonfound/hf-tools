@@ -159,9 +159,31 @@ class World:
         """A settled backup's records."""
         return self.dest / ".studio" / "2026-06-05 test card"
 
+    def forget(self, how="none"):
+        """The card list lost, for real, each way cards.state() tells apart. (The list keeps its version before in
+        cards.prev.json, so the card is only forgotten when that is gone, or too old, as well.)"""
+        now, before = self.home / "cards.json", self.home / "cards.prev.json"
+        for p in (now, before):
+            if p.exists():
+                p.unlink()
+        if how in ("unreadable", "prev"):
+            now.write_bytes(b'{"cards": {"cut sho')
+        if how == "prev":
+            before.write_text('{"cards": {}}', encoding="utf-8")
+        if how == "empty":
+            now.write_text('{"cards": {}}', encoding="utf-8")
+        if how == "another":                # a good list that knows another card and not this one: nothing is in doubt, so
+            text = json.dumps({"cards": {"another card": {"fingerprint": {}, "sessions": []}}})      # the backup is met by its folder name
+            now.write_text(text, encoding="utf-8")
+            before.write_text(text, encoding="utf-8")
+
     def ledger(self):
-        p = self.home / "cards.json"
-        return read(p).get("cards", {}) if p.exists() else {}
+        """The cards on the list (a list that is damaged holds none; the made-up other card never counts)."""
+        try:
+            got = read(self.home / "cards.json").get("cards", {})
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in got.items() if k != "another card"}
 
     def top(self):
         return sorted(x.name for x in self.dest.iterdir())
@@ -532,11 +554,6 @@ if canned == "raise":
     def changed_in_place(root, studio, card=None):
         raise OSError("the look failed")
     second_copy.changed_in_place = changed_in_place
-elif canned:
-    def changed_in_place(root, studio, card=None):
-        assert card, "night.py hands the card over, since it is in at that moment"
-        return json.loads(canned)
-    second_copy.changed_in_place = changed_in_place
 if os.environ.get("DS_NOT_IN_PLACE") == "raise":
     def not_in_place(root, studio):
         raise OSError("the look failed")
@@ -606,7 +623,7 @@ def d17(work):
                   code == 2 and out.startswith(CANT + ":") and ALREADY not in out and "Nothing was copied" in out
                   and w.top() == [".studio"], f"exit {code}; top {w.top()}\n{out[:400]}")
         # the same backup found by its name, with the card list gone
-        (w.home / "cards.json").unlink()
+        w.forget()
         code, out = w.night()
         check(f"list of files {how}: found by its folder name instead of the card list (a name given), the same line at "
               "the start of a line, exit 2, nothing copied", code == 2 and out.startswith(CANT + ":") and w.top() == [".studio"], out[:400])
@@ -631,7 +648,7 @@ def d17(work):
         w2 = World(work, "d17-again-auto")
         args = ["--source", w2.card, "--dest", w2.dest, "--by-time", "--no-second"]
         c1, o1 = w2.run("night.py", *args)
-        (w2.home / "cards.json").unlink()                    # found by its folder name, not by the card list
+        w2.forget("another")                    # found by its folder name, not by the card list
         c2, o2 = w2.run("night.py", *args)
         then = len(photos(w2.dest))
         c3, o3 = w2.run("night.py", *args, "--again")
@@ -644,7 +661,7 @@ def d17(work):
     # ---- the list damaged, the version before good, no card list: never called a sample
     w, ok = settled(work, "d17-prev")
     if ok:
-        (w.home / "cards.json").unlink()
+        w.forget()
         (w.records / "manifest.json").write_bytes(b"")
         code, out = w.night()
         check("a put-away backup whose list is damaged beside a good version before is 'can't tell', never 'a sample of the card'",
@@ -665,38 +682,57 @@ def d17(work):
               code == 2 and out.startswith(CANT + ":"), out[:300])
 
 
+def damage(path):
+    """A copy that lost its end on the drive while nobody saved it: shorter, with the time it always had."""
+    was = path.stat()
+    path.write_bytes(path.read_bytes()[:-7])
+    os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))
+
+
+def edit_in_place(path):
+    """A photo they opened and saved since the backup: other bytes, another size, a time after the backup."""
+    path.write_bytes(path.read_bytes() + b" edited")
+    later = datetime.now().timestamp() + 3600
+    os.utime(path, (later, later))
+
+
 def d8(work):
-    print("\nD8   an already backed-up card whose copies are damaged is never called safe (the safe half)")
+    print("\nD8   an already backed-up card whose copies are damaged is never called safe (night.py with second_copy's own look)")
     BUT = "This card was backed up, but"
+    w, ok = settled(work, "d8-edited")
+    if ok:
+        for p in photos(w.dest)[:2]:
+            edit_in_place(p)
+        code, out = w.night(name=None)
+        check("ordinary day: photos they edited and saved in place since the backup still read 'This card is already safe', word for word",
+              code == 0 and out.splitlines()[0].startswith(f"{ALREADY}: 6 files backed up to {w.dest} on ") and out.splitlines()[0].endswith(". Nothing to do.")
+              and BUT not in out, out[:300])
     w, ok = settled(work, "d8")
     if not ok:
         return
     args = ["--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second"]
     ledger = json.dumps(w.ledger(), sort_keys=True)
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, env={"DS_CHANGED": json.dumps({"saved_again": 0, "damaged": 2})})
-    check("two copies damaged (not the size they were copied at, nobody saved them): never 'already safe'; the line "
-          "STARTS with \"This card was backed up, but\", exit 0",
+    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, env={"DS_CHANGED": "raise"})
+    check("the look itself failing changes nothing: the photos were found in place, so as before", code == 0 and out.startswith(ALREADY + ":"), out[:300])
+    mine = photos(w.dest)
+    damage(mine[0])
+    code, out = w.night(name=None)
+    check("one damaged copy: never 'already safe'; the line is said of one", code == 0 and ALREADY not in out and out.startswith(
+          BUT + " 1 of its photos on your drive is damaged: it is not the size it was copied at, and nobody saved it."), out[:300])
+    damage(mine[1])
+    code, out = w.night(name=None)
+    check("two copies damaged (not the size they were copied at, nobody saved them): the line STARTS with \"This card was backed up, but\", exit 0",
           code == 0 and ALREADY not in out and out.startswith(BUT + " 2 of its photos on your drive are damaged: they are not "
                                                              "the size they were copied at, and nobody saved them. Say 'copy it again' for a fresh copy."), out[:400])
     check("nothing is copied unasked and nothing is put in the card list", w.top() == [".studio", "Shoot 1"] and json.dumps(w.ledger(), sort_keys=True) == ledger, w.top())
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, env={"DS_CHANGED": json.dumps({"saved_again": 0, "damaged": 1})})
-    check("one damaged copy: the same line, said of one", code == 0 and out.startswith(BUT + " 1 of its photos on your drive is damaged: it is not the size it was copied at, and nobody saved it."), out[:300])
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, env={"DS_CHANGED": json.dumps({"saved_again": 2, "damaged": 0})})
-    check("ordinary day: photos they edited and saved in place since the backup still read 'This card is already safe', word for word",
-          code == 0 and out.splitlines()[0].startswith(f"{ALREADY}: 6 files backed up to {w.dest} on ") and out.splitlines()[0].endswith(". Nothing to do.")
-          and BUT not in out, out[:300])
-    code, out = w.night(name=None)
-    check("ordinary day: on a version whose second-copy rules have no such look yet, exactly as before (already safe)",
-          code == 0 and out.startswith(ALREADY + ":"), out[:300])
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, env={"DS_CHANGED": "raise"})
-    check("the look itself failing changes nothing: the photos were found in place, so as before", code == 0 and out.startswith(ALREADY + ":"), out[:300])
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, "--name", "test card", "--again",
-                             env={"DS_CHANGED": json.dumps({"saved_again": 0, "damaged": 2})})
+    code, out = w.drive_code("d8", "import eject_card\nprint('BACKED UP', eject_card.backed_up(sys.argv[1]))", w.card)
+    check("Eject my card asks the same question and gets the same answer: not known to be safe", "BACKED UP False" in out, out[-300:])
+    code, out = w.night("--again")
     check("'copy it again' with the damaged backup's own name given: a stop that says to give the copy its own name, not the same line round again",
           code == 2 and 'Give this copy its own name, like "test card 2"' in out and w.top() == [".studio", "Shoot 1"], out[:400])
     # the other door: the same backup found by its folder name
-    (w.home / "cards.json").unlink()
-    code, out = w.drive_code("d8", NIGHT_DRIVER, *args, "--name", "test card", env={"DS_CHANGED": json.dumps({"saved_again": 0, "damaged": 2})})
+    w.forget("another")
+    code, out = w.night()
     check("found by its folder name instead of the card list: the same line, and the card is NOT put in the card list",
           code == 0 and out.startswith(BUT + " 2 of its photos") and not w.ledger(), out[:300])
 
@@ -1165,18 +1201,36 @@ def t15(work):
     check("every photo in it has its fingerprint in the index, and the index keeps the name as the drive lists it",
           code == 0 and len(odd) == 4 and all(p.get("sha256") == t.sha(w.day / p["file"]) for p in odd), [p.get("sha256") for p in ix["photos"]])
     code, out = w.night("--as-folder", source=src)
-    if code == 1 and "has no verified record in the backup manifest" in out:
-        skip("the whole road: sorted, put away, the same folder again", "the sorter's half of T15 is not in this copy yet")
-        return
     check("sorted and put away", code == 0 and len(photos(w.dest)) == 4, f"exit {code}\n{out[-400:]}")
     code, out = w.night("--as-folder", source=src)
-    if code != 0 or "already" not in out and "settled" not in out:
-        skip("the same folder again reads as already backed up", "the look at its photos (second_copy.not_in_place) compares spellings letter for letter in this copy")
-    else:
-        check("the same folder again is not copied a second time", len(photos(w.dest)) == 4, out[-300:])
+    if code == 2 and "4 of its 4 files are no longer where" in out and "name_key(k)" not in (SCRIPTS / "second_copy.py").read_text(encoding="utf-8"):
+        skip("the same folder again reads as already backed up", "second_copy.drive_places looks the card's paths up letter for letter; "
+             "the second lane is building that half now (nothing is copied and nothing is called safe meanwhile)")
+        return
+    check("the same folder again reads as already backed up, and is not copied a second time",
+          code == 0 and (ALREADY.replace("card", "folder") in out or ALREADY in out or "finished and settled" in out) and len(photos(w.dest)) == 4,
+          f"exit {code}; {len(photos(w.dest))}\n{out[-500:]}")
 
 
 # ================================================================== T23
+
+BUSY_LIST = r'''
+import edit_queue, night, record_file
+real = night.run
+def run(script, *a):
+    """The real register, while something else holds the list; its wait is cut from a minute to a second."""
+    if script != "edit_queue.py":
+        return real(script, *a)
+    with record_file.held(edit_queue.QLOCK) as got:
+        assert got == "held", got
+        code = ("import sys, edit_queue\nedit_queue.REGISTER_WAIT = 1.0\nsys.argv = ['edit_queue.py'] + sys.argv[1:]\nsys.exit(edit_queue.main())")
+        import subprocess
+        return subprocess.run([sys.executable, "-c", code, *map(str, a)], cwd=str(night.HERE)).returncode
+night.run = run
+sys.argv = ["night.py"] + sys.argv[1:]
+night.main()
+'''
+
 
 def on_the_list(w):
     p = w.home / "queue.json"
@@ -1213,7 +1267,7 @@ def t23(work):
     if not ok:
         return
     (w.home / "queue.json").unlink()
-    (w.home / "cards.json").unlink()
+    w.forget("another")
     code, out = w.night()
     check("a finished backup found by its records, its shoots never listed: they are added", code == 0 and "finished and settled" in out
           and on_the_list(w) == ["s1"], out[-400:])
@@ -1235,12 +1289,10 @@ def t23(work):
         check("a run that only had the putting-away left to finish checks the step as well", code == 1 and "\nDone. Report" not in out
               and "couldn't put its shoots on Your backups" in out, f"exit {code}\n{out[-500:]}")
 
-    # busy, not failed (what edit_queue.py answers when its turn never came)
+    # busy, not failed: the list's own lock held by another program the whole time (edit_queue.py's real answer, exit 3)
     w = World(work, "t23-busy")
-    code, out = w.drive_code("busy", "import night\nreal = night.run\n"
-        "def run(script, *a):\n    return night.QUEUE_BUSY if script == 'edit_queue.py' else real(script, *a)\n"
-        "night.run = run\nsys.argv = ['night.py'] + sys.argv[1:]\nnight.main()\n",
-        "--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second", "--name", "test card")
+    code, out = w.drive_code("busy", BUSY_LIST, "--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second",
+                             "--name", "test card")
     check("a list that is only in use does not fail the backup: Done, with the step noted as owed",
           code == 0 and "\nDone. Report" in out and read(w.records / "register-owed.json").get("register_owed") is True, f"exit {code}\n{out[-500:]}")
     code, out = w.night()
@@ -1730,28 +1782,7 @@ def n5(work):
 # ================================================================== the parts of other areas' fixes that live here
 
 # night.py's own main(), with the names other areas are adding played by stand-ins (each only when asked for).
-HALVES_DRIVER = r'''
-import json
-import backup_lock, cards, second_copy
-state = os.environ.get("DS_CARDS_STATE")
-if state:
-    cards.state = lambda: state
-if os.environ.get("DS_REGISTER") == "busy":
-    def register(root, session):
-        raise OSError("in use")
-    cards.register = register
-if os.environ.get("DS_JOIN"):
-    second_copy.join_in_hand = lambda studio: True
-notes = os.environ.get("DS_WAITING")
-if notes:
-    def put(*row):
-        with open(notes, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
-    backup_lock.note_waiting = lambda studio, source: put("note", str(studio), str(source))
-    if os.environ.get("DS_CLEAR") == "plain":
-        backup_lock.clear_waiting = lambda: put("clear")
-    else:
-        backup_lock.clear_waiting = lambda studio: put("clear", str(studio))
+LOOK_DRIVER = r'''
 import night
 real_look = night.on_the_drive
 def look(*a):
@@ -1860,7 +1891,7 @@ def d19(work):
           code == 2 and "You already have a folder called 2026-06-05 test card" in out and sorted(x.name for x in w.day.iterdir()) == ["manifest.json"], f"exit {code}\n{out[-300:]}")
     w, ok = cut("d19-own")
     if ok:
-        (w.home / "cards.json").unlink()
+        w.forget()
         code, out = w.night("--check")
         check("this very card again, with the card list gone (--check): it will be picked up, nothing written",
               code == 0 and "Picking up where the backup left off" in out and not (w.records / "settled.json").exists(), out[-400:])
@@ -2018,16 +2049,16 @@ def t4(work):
 def t21(work):
     print("\nT21  (this area's half) a card the Assistant has forgotten is found on the drive, only when its list can't be trusted")
     LOOK = "LOOKED ON THE DRIVE"
-    def go(w, *extra, date="2026-06-12", source=None, **env):
-        return w.drive_code("t21", HALVES_DRIVER, "--source", source or w.card, "--dest", w.dest, "--date", date, "--by-time", "--no-second", *extra, env=env)
+    def go(w, *extra, date="2026-06-12", source=None):
+        return w.drive_code("t21", LOOK_DRIVER, "--source", source or w.card, "--dest", w.dest, "--date", date, "--by-time", "--no-second", *extra)
     w, ok = settled(work, "t21")
     if not ok:
         return
     key, held = w.records / "card-key.json", list(w.ledger())
     check("every backup notes which card it was made from", key.exists() and read(key).get("key") == held[0] and read(key).get("count") == 6, key.exists())
-    code, out = go(w, DS_CARDS_STATE="ok")
+    code, out = go(w)
     check("ordinary day: with a good card list nothing more is read", code == 0 and out.startswith(ALREADY + ":") and LOOK not in out, out[:300])
-    code, out = go(w, "--name", "another", source=make_other(w), DS_CARDS_STATE="ok")
+    code, out = go(w, "--name", "another", source=make_other(w))
     check("ordinary day: nor for a card it has never seen", code == 0 and LOOK not in out and len(photos(w.dest)) == 8, out[-300:])
 
     for how in ("none", "unreadable", "prev", "empty"):
@@ -2035,13 +2066,13 @@ def t21(work):
             w, ok = settled(work, f"t21-{how}-{old}")
             if not ok:
                 continue
-            (w.home / "cards.json").unlink()
+            w.forget(how)
             if old:
                 (w.records / "card-key.json").unlink()                # a backup made before this version
-            st = "ok" if how == "empty" else how
-            code, out = go(w, "--check", DS_CARDS_STATE=st)
-            same = code == 0 and LOOK in out and f"{ALREADY}: 6 files backed up to {w.dest} on " in out and not w.ledger()
-            code, out = go(w, DS_CARDS_STATE=st)
+            _, said = w.drive_code("state", "import cards\nprint('STATE', cards.state())")
+            code, out = go(w, "--check")
+            same = f"STATE {'ok' if how == 'empty' else how}" in said and code == 0 and LOOK in out and f"{ALREADY}: 6 files backed up to {w.dest} on " in out and not w.ledger()
+            code, out = go(w)
             check(f"card list {how}{', an older backup with no note' if old else ''}: 'already safe' from the drive, nothing copied, "
                   "and the card is known again (--check only looks)",
                   same and code == 0 and ALREADY in out and w.top() == [".studio", "Shoot 1"] and len(w.ledger()) == 1, f"exit {code}; {w.top()}\n{out[:400]}")
@@ -2049,35 +2080,52 @@ def t21(work):
     # everything that must NOT match
     def lost(name):
         w, _ = settled(work, name)
-        (w.home / "cards.json").unlink()
+        w.forget()
         return w
     w = lost("t21-new-photo")
     extra = w.card / "DCIM" / "100CANON" / "IMG_8888.JPG"
     extra.write_bytes(next(w.card.rglob("IMG_*.JPG")).read_bytes() + b"new")
-    code, out = go(w, DS_CARDS_STATE="none")
+    code, out = go(w)
     check("the same card with a photo taken since is never called safe: it is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 11, (code, len(photos(w.dest)), out[-300:]))
     w = lost("t21-same-size")
     f = next(iter(sorted(w.card.rglob("IMG_*.JPG"), key=lambda p: (p.stat().st_size, p.name))))
     same_bytes_new_content(f)
-    code, out = go(w, DS_CARDS_STATE="none")
+    code, out = go(w)
     check("a card with the same names and sizes but another photo in one of them is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 10, (code, len(photos(w.dest)), out[-300:]))
     w = lost("t21-gone")
     photos(w.dest)[0].unlink()
-    code, out = go(w, DS_CARDS_STATE="none")
+    code, out = go(w)
     check("a backup with a photo gone from its folder is not a match: the card is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 9, (code, len(photos(w.dest)), out[-300:]))
     w = lost("t21-half")
     m = read(w.records / "manifest.json")
     (w.records / "manifest.json").write_text(json.dumps(dict(m, unlisted=["DCIM/101CANON"])), encoding="utf-8")
-    code, out = go(w, DS_CARDS_STATE="none")
-    check("nor is one that could not read all of its card", code == 0 and ALREADY not in out and len(photos(w.dest)) == 10, (code, out[-300:]))
-    w = lost("t21-no-state")
     code, out = go(w)
-    check("on a version whose card list can't say how it was read, exactly as before: no look", code == 0 and LOOK not in out, out[-300:])
+    check("nor is one that could not read all of its card", code == 0 and ALREADY not in out and len(photos(w.dest)) == 10, (code, out[-300:]))
+    w, ok = settled(work, "t21-prev-good")
+    if ok:
+        (w.home / "cards.json").write_bytes(b"")
+        prev = w.home / "cards.prev.json"
+        code, out = go(w)
+        check("a card list cut short beside a good version before: 'already safe' either way, nothing copied",
+              code == 0 and ALREADY in out and w.top() == [".studio", "Shoot 1"], (prev.exists(), out[:300]))
 
+    # the list can't be opened at all (what register does for real: it hands the fingerprint back and saves nothing)
     w = World(work, "t21-busy")
-    code, out = go(w, DS_REGISTER="busy", DS_CARDS_STATE="ok")
-    check("a card list that can't be saved at that moment never stops a backup whose photos are copied (before, a Python error)",
-          code == 0 and "couldn't add this card to the list" in out and "Traceback" not in out and len(photos(w.dest)) == 5, f"exit {code}\n{out[-400:]}")
+    if can_lock_a_file(work):
+        lock = w.home / "cards.json"
+        lock.write_text('{"cards": {}}', encoding="utf-8")
+        os.chmod(lock, 0)
+        try:
+            code, out = go(w)
+        finally:
+            os.chmod(lock, 0o644)
+        check("a card list that can't be saved at that moment never stops a backup whose photos are copied, and it is said",
+              code == 0 and "couldn't add this card to the list" in out and "Traceback" not in out and len(photos(w.dest)) == 5 and not w.ledger(),
+              f"exit {code}; {w.ledger()}\n{out[-600:]}")
+        code, out = go(w)
+        check("and the next look finds it on the drive and puts the card on the list", code == 0 and ALREADY in out and len(w.ledger()) == 1, out[:300])
+    else:
+        skip("a card list that can't be opened", "this computer can't keep a file from being opened")
 
 
 def make_other(w):
@@ -2087,61 +2135,248 @@ def make_other(w):
 
 
 def t33(work):
-    print("\nT33  (this area's half) a backup waiting for the Assistant's look says so")
-    for clear in ("folder", "plain"):
-        w = World(work, "t33-" + clear)
-        log = w.base / "waiting.txt"
-        def go(*extra):
-            log.write_text("", encoding="utf-8")
-            code, out = w.drive_code("t33", HALVES_DRIVER, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
-                                     *extra, env={"DS_WAITING": str(log), "DS_CLEAR": clear})
-            return code, out, [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
-        records = w.day / "_studio"
-        gone = ["clear", str(records)] if clear == "folder" else ["clear"]
-        code, out, notes = go("--check")
-        check("--check notes nothing", code == 0 and notes == [], (code, notes))
-        code, out, notes = go()
-        check("exit 4 (the look): noted, with its folder and its card", code == 4 and notes == [gone, ["note", str(records), str(w.card)]], (code, notes, out[-200:]))
-        groups = [g["id"] for g in read(records / "groups.json")["groups"]]
-        (records / "shoots.json").write_text(json.dumps({"shoots": []}), encoding="utf-8")
-        code, out, notes = go()
-        check("a look that needs fixing is still waiting", code == 4 and [n[0] for n in notes] == ["clear", "note"], (code, notes))
-        (records / "shoots.json").write_text(json.dumps({"shoots": [{"id": "s1", "suggested": "Beach", "groups": groups, "photos": 5, "recap": "", "why": ""}]}), encoding="utf-8")
-        code, out, notes = go()
-        check("exit 7 (the picks): cleared as it carried on, noted again", code == 7 and notes == [gone, ["note", str(records), str(w.card)]], (code, notes, out[-200:]))
-        code, out, notes = go("--no-peeks")
-        check("when it is finished nothing is left waiting", code == 0 and [n[0] for n in notes] == ["clear"], (code, notes, out[-300:]))
+    print("\nT33  a backup waiting for the Assistant's look says so (night.py, backup_lock's note and backup_job's own answer)")
+    w = World(work, "t33")
+    file = w.home / "backup-waiting.json"
+    def notes():
+        code, out = w.drive_code("notes", "import json, backup_lock\nprint('NOTES ' + json.dumps([[n['studio'], n['source'], (n.get('card') or {}).get('key')] for n in backup_lock.waiting()]))")
+        return json.loads(out.split("NOTES ", 1)[1].splitlines()[0]) if "NOTES " in out else out
+    def go(*extra):
+        code, out = w.run("night.py", "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05", *extra)
+        return code, out, notes()
+    def page(source=None):
+        return w.run("backup_job.py", "start", "--source", source or w.card, "--dest", w.dest)
+    records = str(w.day / "_studio")
+    code, out, got = go("--check")
+    check("--check notes nothing", code == 0 and got == [], (code, got))
+    code, out, got = go()
+    check("exit 4 (the look): noted, with its folder, its card and the card's own key", code == 4 and len(got) == 1 and got[0][:2] == [records, str(w.card)]
+          and got[0][2] == list(w.ledger())[0], (code, got, out[-200:]))
+    before = everything(w.dest)
+    code, out = page()
+    check("Start on the home page for this card is refused in plain words, and nothing of the waiting backup is touched",
+          code == 2 and json.loads(out.strip().splitlines()[-1])["ok"] is False and "waiting" in out.lower() and everything(w.dest) == before
+          and not (w.home / "backup-job.json").exists(), f"exit {code}\n{out[-400:]}")
+    groups = [g["id"] for g in read(w.day / "_studio" / "groups.json")["groups"]]
+    (w.day / "_studio" / "shoots.json").write_text(json.dumps({"shoots": []}), encoding="utf-8")
+    code, out, got = go()
+    check("a look that needs fixing is still waiting", code == 4 and len(got) == 1, (code, got))
+    (w.day / "_studio" / "shoots.json").write_text(json.dumps({"shoots": [{"id": "s1", "suggested": "Beach", "groups": groups, "photos": 5, "recap": "", "why": ""}]}), encoding="utf-8")
+    code, out, got = go()
+    check("exit 7 (the picks): cleared as it carried on, noted again, once", code == 7 and len(got) == 1 and got[0][0] == records, (code, got, out[-200:]))
+    code, out, got = go("--no-peeks")
+    check("when it is finished nothing is left waiting", code == 0 and got == [], (code, got, out[-300:]))
     w = World(work, "t33-page")
-    log = w.base / "waiting.txt"
-    log.write_text("", encoding="utf-8")
-    code, out = w.drive_code("t33", HALVES_DRIVER, "--source", w.card, "--dest", w.dest, "--by-time", env={"DS_WAITING": str(log)})
-    check("a backup nobody has to look at never notes itself as waiting", code == 0 and '"note"' not in log.read_text(encoding="utf-8"), out[-300:])
-    w = World(work, "t33-none")
-    code, out = w.run("night.py", "--source", w.card, "--dest", w.dest, "--name", "test card")
-    check("ordinary day: without that note, the same stop as before", code == 4 and "NEEDS A LOOK" in out and "Traceback" not in out, out[-300:])
+    code, out = w.drive_code("t33", "import night\nreal = night.waiting_for_a_look\ndef look(*a, **k):\n    print('WAITING', bool(k.get('over')))\n    return real(*a, **k)\n"
+                             "night.waiting_for_a_look = look\nsys.argv = ['night.py'] + sys.argv[1:]\nnight.main()", "--source", w.card, "--dest", w.dest, "--by-time")
+    check("a backup nobody has to look at never notes itself as waiting", code == 0 and "WAITING False" not in out and not (w.home / "backup-waiting.json").exists(), out[-300:])
 
 
 def t34(work):
-    print("\nT34  (this area's half) a rename or join that is half done is never taken for photos gone")
+    print("\nT34  a rename or join that is half done is never taken for photos gone (a real join and a real rename, cut off)")
     JOIN = "A rename or join of this backup has to finish first. Nothing was copied. Finish it, then say backup now."
-    w, ok = settled(work, "t34")
-    if not ok:
-        return
-    shutil.move(str(photos(w.dest)[0]), str(w.base / "between-two-places.JPG"))
-    args = ["--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second"]
-    before = everything(w.dest)
-    for flag in (["--check"], []):
-        code, out = w.drive_code("t34", HALVES_DRIVER, *args, *flag, env={"DS_JOIN": "1"})
-        check(f"found by the card list{' (--check)' if flag else ''}: the line at the start of a line, exit 2, nothing copied",
-              code == 2 and out.startswith(JOIN) and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
-    (w.home / "cards.json").unlink()
-    code, out = w.drive_code("t34", HALVES_DRIVER, *args, "--name", "test card", env={"DS_JOIN": "1"})
-    check("found by its folder name: the same", code == 2 and out.startswith(JOIN) and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
-    code, out = w.drive_code("t34", HALVES_DRIVER, *args, env={"DS_JOIN": "1", "DS_CARDS_STATE": "none"})
-    check("found on the drive with the card list lost: the same", code == 2 and JOIN in out and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
-    code, out = w.night(name=None)
-    check("ordinary day: with no join in hand, a photo that is really gone means the card is copied again, as before",
-          code == 0 and len(photos(w.dest)) == 9, f"exit {code}; {len(photos(w.dest))}\n{out[-300:]}")
+    for kind in ("join", "rename"):
+        w = World(work, "t34-" + kind, (3, 3))
+        code, out = w.night("--gap", "15")
+        if code or len(read(w.records / "shoots.json")["shoots"]) != 2:
+            check(f"the set-up ({kind}): two shoots", False, out[-500:])
+            continue
+        if kind == "join":
+            code, out = w.run("join_shoots.py", w.records, "--all", "--name", "Beach", env={"STUDIO_JOIN_CUT_FOR_TESTS": "moves:2"})
+            cut = code == 70
+        else:
+            code, out = w.run("rename_shoot.py", w.records, "--shoot", "s1", "--name", "Beach",
+                              env={"STUDIO_RENAME_CUT_FOR_TESTS": f"after-first-move|{w.base / 'cut'}"})
+            cut = code == 9
+        half = everything(w.dest)
+        check(f"the set-up: a real {kind} cut off in the middle", cut, f"exit {code}\n{out[-400:]}")
+        for flag in (["--check"], []):
+            code, out = w.night(*flag, name=None)
+            check(f"{kind}, found by the card list{' (--check)' if flag else ''}: the line at the start of a line, exit 2, nothing copied",
+                  code == 2 and out.startswith(JOIN) and everything(w.dest) == half, f"exit {code}\n{out[:300]}")
+        code, out = w.drive_code("words", "import backup_job, night\nprint('SAME', backup_job.SAYS['join'] == night.SAYS['join'])")
+        check(f"{kind}: the page reads that same line", "SAME True" in out, out[-200:])
+        w.forget("another")
+        code, out = w.night()
+        check(f"{kind}, found by its folder name: the same", code == 2 and out.startswith(JOIN) and everything(w.dest) == half, f"exit {code}\n{out[:300]}")
+        w.forget()
+        code, out = w.night(name=None, date="2026-06-12")
+        check(f"{kind}, found on the drive with the card list lost: the same", code == 2 and JOIN in out and everything(w.dest) == half, f"exit {code}\n{out[:300]}")
+        code, out = w.run("join_shoots.py", w.records, "--finish")
+        code2, out2 = w.night()
+        check(f"{kind} finished, as the line asks: the card is already safe, all six photos there once, nothing copied",
+              code == 0 and code2 == 0 and ("settled" in out2 or ALREADY in out2) and len(photos(w.dest)) == 6, f"exits {code} {code2}\n{out[-300:]}\n{out2[:300]}")
+    w, ok = settled(work, "t34-gone")
+    if ok:
+        shutil.move(str(photos(w.dest)[0]), str(w.base / "gone.JPG"))
+        code, out = w.night(name=None)
+        check("ordinary day: with no join in hand, a photo that is really gone means the card is copied again, as before",
+              code == 0 and len(photos(w.dest)) == 9, f"exit {code}; {len(photos(w.dest))}\n{out[-300:]}")
+    w, ok = settled(work, "t34-late")
+    if ok:
+        code, out = w.drive_code("late", "import night, second_copy\nasked = []\n"
+            "def join(studio):\n    asked.append(1)\n    return len(asked) > 1\n"
+            "second_copy.join_in_hand = join\nsecond_copy.changed_in_place = lambda *a, **k: None\n"
+            "print('HELD', night.held_backup(sys.argv[1], sys.argv[2], card=sys.argv[3]))", w.dest, w.records, w.card)
+        check("a join that begins while the copies are being looked at is 'has to finish first', never 'already safe'", "HELD ('join', None)" in out, out[-300:])
+
+
+# ================================================================== every connection, both sides real
+
+def joins(work):
+    print("\nJOINS  this area and the ones it works with, on joined code with nothing standing in")
+    w = World(work, "j-says")
+    code, out = w.drive_code("says", "import json, night, backup_job\nprint(json.dumps([sorted(night.SAYS.values()), sorted(backup_job.SAYS.values())]))")
+    a, b = json.loads(out.strip().splitlines()[-1])
+    check("the home page looks for exactly the lines night.py prints", a == b, (a, b))
+
+    # ---- settle: 3 is "not now", from night.py and from the page's job
+    HOLD = ("import subprocess, join_shoots\nwith join_shoots.held(wait=5) as got:\n    assert got\n"
+            "    r = subprocess.run([sys.executable, sys.argv[1], *sys.argv[2:]], capture_output=True, encoding='utf-8')\n"
+            "print(r.stdout + r.stderr)\nprint('ENDED', r.returncode)")
+    w = World(work, "j-settle-busy")
+    args = [SCRIPTS / "night.py", "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05", "--by-time", "--no-second"]
+    code, out = w.drive_code("hold", HOLD, *args, env={"STUDIO_RENAME_WAIT_FOR_TESTS": "1"})
+    check("a rename at work the whole time the settle waited: night.py ends with 3 (run it again), never 'a problem'", "ENDED 3" in out and "\nDone" not in out, out[-500:])
+    code, out = w.night()
+    check("and run again it finishes: put away, on the card list, five photos once", code == 0 and (w.records / "settled.json").exists()
+          and len(photos(w.dest)) == 5 and len(w.ledger()) == 1, f"exit {code}\n{out[-400:]}")
+    w = World(work, "j-page-busy")
+    code, out = w.drive_code("page", PAGE_BUSY, w.card, w.dest, env={"STUDIO_RENAME_WAIT_FOR_TESTS": "1"}, timeout=300)
+    check("a backup started from the page meets the same and finishes by itself: Done, one backup, five photos once",
+          "STATE done" in out and "MET 3" in out and len(photos(w.dest)) == 5 and len(list((w.dest / ".studio").glob("20*"))) == 1, out[-900:])
+
+    # ---- settle finds a damaged photo: the report on the drive stops saying safe to format
+    w, ok = cut_settle(work, "j-settle-damaged")
+    if ok:
+        damage(photos(w.dest)[0])
+        stale = (w.records / "report.html").read_bytes()
+        code, out = w.night()
+        page = (w.records / "report.html").read_text(encoding="utf-8")
+        check("a photo cut short on the drive while the putting-away was cut off: the backup ends with 1, never Done, nothing settled",
+              code == 1 and "\nDone. Report" not in out and not (w.records / "settled.json").exists()
+              and read(w.records / "settle-log.json").get("damaged"), f"exit {code}\n{out[-700:]}")
+        check("and the report is written again after the settle has spoken", out.rstrip().endswith("report.html")
+              and out.index("may be damaged") < out.rindex("report.html"), out[-400:])
+        if "settled_notes" not in (SCRIPTS / "report_page.py").read_text(encoding="utf-8"):
+            skip("the report never says the card is safe to format", "report_page.py does not read settle.settled_notes() in this copy; the rename lane is building it now")
+        else:
+            check("the report never says the card is safe to format", b"The card is safe to format" in stale and "The card is safe to format" not in page, page[:200])
+
+    # ---- the sorter's log damaged after the sort, before the putting-away
+    for how in ("damaged, a good one before", "damaged, none before", "gone, a good one before"):
+        w = World(work, "j-sortlog-" + str(len(how)))
+        code, out = w.drive_code("stop", STOP_BEFORE_SETTLE, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
+                                 "--by-time", "--no-second")
+        rec = w.day / "_studio"
+        if code != 72:
+            check(f"the set-up ({how}): stopped after the sort", False, f"exit {code}\n{out[-400:]}")
+            continue
+        log, before = rec / "sort-log.json", rec / "sort-log.prev.json"
+        good = log.read_bytes()
+        if "good one" in how:
+            before.write_bytes(good)
+        elif before.exists():
+            before.unlink()
+        if how.startswith("gone"):
+            log.unlink()
+        else:
+            log.write_bytes(good[: len(good) // 2])
+        code, out = w.night()
+        check(f"the sorter's log {how}: the sorter puts it right and the backup finishes (before, it could never be put away)",
+              code == 0 and (w.records / "settled.json").exists() and len(photos(w.dest)) == 5 and "\nDone. Report" in out, f"exit {code}\n{out[-600:]}")
+
+    # ---- the first-look pages
+    w = World(work, "j-peeks", (5, 4))
+    go = lambda *x: w.run("night.py", "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05", *x)
+    go()
+    rec = w.day / "_studio"
+    gs = [g["id"] for g in read(rec / "groups.json")["groups"]]
+    (rec / "shoots.json").write_text(json.dumps({"shoots": [{"id": f"s{i}", "suggested": n, "groups": [g], "photos": 5, "recap": "", "why": ""}
+                                                              for i, (n, g) in enumerate(zip(("Beach", "Park"), gs), 1)]}), encoding="utf-8")
+    code, out = go()
+    pages = rec / "peek-sheets.json"
+    good = read(pages)
+    pages.write_bytes(b'{"shoots": {"s1"')
+    code2, out2 = go()
+    check("a damaged list of first-look pages is made again, never a stop (its bytes are kept)", code == 7 and code2 == 7 and read(pages) == good
+          and len(list(rec.glob("peek-sheets.damaged-*"))) == 1, f"exits {code} {code2}; {[x.name for x in rec.glob('peek*')]}\n{out2[-400:]}")
+    for s in ("s1", "s2"):
+        good["shoots"][s].update(moments=0, list=[], pages=[])
+    good["shoots"]["s2"]["photos"] = 0
+    pages.write_text(json.dumps(good), encoding="utf-8")
+    code, out = go()
+    check("a shoot of photos this computer can't show is named as that; only a shoot with no photos is 'video clips only'; the backup finishes",
+          code == 0 and "No first-look photos for Beach: its photos are a kind this" in out and "No first-look photos for Park: video clips only." in out, f"exit {code}\n{out[-700:]}")
+
+    # ---- a card that could not be read whole is never said to be on the list
+    w = World(work, "j-partial")
+    code, out = w.night()
+    w.forget()
+    if can_lock_a_folder(work):
+        second_folder(w.card)
+        shut = w.card / "DCIM" / "101CANON"
+        os.chmod(shut, 0)
+        try:
+            code, out = w.drive_code("note", "import night\nprint('LISTED', night.note_card(sys.argv[1], sys.argv[2]))", w.card, w.records)
+        finally:
+            os.chmod(shut, 0o755)
+        check("night.note_card: a card with a folder that can't be read is not on the list, and that is said", "LISTED False" in out
+              and "NOT marked as backed up" in out, out[-400:])
+        check("and it truly is not", not w.ledger(), w.ledger())
+    code, out = w.drive_code("note", "import night\nprint('LISTED', night.note_card(sys.argv[1], sys.argv[2]))", w.card, w.records)
+    check("ordinary day: a card read whole is on the list, and nothing is said", out.strip() == "LISTED True" and len(w.ledger()) == 1, out[-300:])
+
+    # ---- D5: a second drive in a card reader
+    w = World(work, "j-reader")
+    second = w.vol / "SPARE"
+    second.mkdir()
+    rows(w, drive={"path": str(w.drive), "name": "DRIVE"}, spare={"path": str(second), "name": "SPARE", "removable": True, "reader": True})
+    a = ["--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05", "--by-time", "--second", second]
+    code, out = w.drive_code("reader", "import second_copy\nprint('LINE', second_copy.in_reader(sys.argv[1]))", second)
+    if "LINE None" in out:
+        skip("a second drive in a card reader", "the pretend drive row is not read as a card reader")
+    else:
+        code, out = w.run("night.py", *a, "--check")
+        check("--check says it while they are there: ask, and only then --second-asked", code == 0 and "--second-asked" in out, out[-400:])
+        code, out = w.run("night.py", *a)
+        check("without their yes the backup is made and the second copy is not", code == 0 and "\nDone. Report" in out and not photos(second), f"exit {code}\n{out[-500:]}")
+        code, out = w.run("night.py", *a, "--second-asked", "--again", "--name", "test card 2")
+        check("with it, second_copy.py is told and makes the copy", code == 0 and len(photos(second)) == 5, f"exit {code}; {len(photos(second))}\n{out[-500:]}")
+
+
+PAGE_BUSY = r'''
+import json, subprocess, time
+import backup_job, join_shoots
+log = lambda: "".join(p.read_text(encoding="utf-8", errors="replace") for p in (backup_job.HOME / "logs").glob("*") if p.is_file()) if (backup_job.HOME / "logs").exists() else ""
+got = None
+with join_shoots.held(wait=5) as mine:              # a rename at work, until the job has met it once
+    assert mine
+    got = backup_job.start(sys.argv[1], sys.argv[2])
+    print("START", got)
+    end = time.time() + 120
+    while time.time() < end and "night.py ended with 3" not in log():
+        time.sleep(0.1)
+print("MET 3" if "night.py ended with 3" in log() else "NEVER MET")
+end = time.time() + 150
+while time.time() < end and backup_job.status().get("state") == "running":
+    time.sleep(0.2)
+rec = backup_job.status()
+print("STATE", rec.get("state"), rec.get("line"))
+'''
+
+
+STOP_BEFORE_SETTLE = r'''
+import night
+real = night.run
+def run(script, *a):
+    if script == "settle.py":
+        os._exit(72)
+    return real(script, *a)
+night.run = run
+sys.argv = ["night.py"] + sys.argv[1:]
+night.main()
+'''
 
 
 # ================================================================== the review of this area (Dec 23)
@@ -2445,7 +2680,7 @@ def review(work):
 PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
          "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
          "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5,
-         "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34, "review": review}
+         "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34, "joins": joins, "review": review}
 
 
 def main():
