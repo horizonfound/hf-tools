@@ -2201,6 +2201,11 @@ def main():
                 say(f"Left out: {n} {label}{'' if n == 1 else 's'}.")
             for name in res["unread"]:
                 say(f"Could not be read, left out: {name}")
+            away = list(res.get("not_here") or [])          # D13 (v26 drive safety): never passed over in silence
+            for name in away[:20]:
+                say(f"Only in iCloud, not on this computer, not added: {name}")
+            if len(away) > 20:
+                say(f"... and {len(away) - 20} more that are only in iCloud.")
             if res["added"]:
                 say("Nothing was copied or moved: the vault points at each file where it is, and keeps a small preview of its own. "
                     "A full copy is made only when one is used in a reel, a carousel or stories, or with `vault.py keep`.")

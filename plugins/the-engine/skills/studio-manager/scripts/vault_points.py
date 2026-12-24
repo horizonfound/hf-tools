@@ -14,7 +14,11 @@ Adding a photo or a video to the vault writes ONE line in the vault's own record
         "copying_sha": the hash the copy must have                (so a file of their own under that name is told apart),
         "copied": the name of the full copy in the vault's own Photos (or Footage) folder, "sha256": its hash,
         "shared": true when that copy is a photo of the vault's own that already held the same bytes (it keeps its own number),
-        "vname": a video's name on the vault's reel page}}}
+        "vname": a video's name on the vault's reel page,
+        "other": {"size", "mtime_ns", "head"}: the file that was found at that place when it was about to be used and
+                 was NOT the one that was added, though its size and its time to the second said it was (N23); while
+                 that file is there the item reads "changed" with nothing read, and adding it again points at it as
+                 it is now}}}
     vault-points.prev.json           the version before, kept at every write
 
 A pointed photo is a row of the vault's numbered list like any other (vault.py relist), with "pt": its id; its
@@ -29,12 +33,18 @@ Photos the vault COPIED in earlier versions are not touched by any of this: they
 
 A pointed file is never used silently when it is not the file that was added: where() says which of
     "copied"   a full copy is kept in the vault
-    "here"     it is where it was, the same size and time
+    "here"     it is where it was, the same size and time (or only its time moved and its first megabyte is the
+               one written down: a drive that keeps times its own way shifts every time and changes no byte)
     "away"     its drive is not plugged in         (hers: "This one's on Big Kahuna. Plug it in to use it.")
     "cloud"    only a placeholder is on this computer (iCloud); the computer is asked to fetch it
     "changed"  a file is there under that name, but it is not the one that was added
     "gone"     nothing is there under that name
-and `use` checks the first megabyte again before a byte is copied.
+and `use` checks the first megabyte again before a byte is copied; `for_use` is that same check for a door that
+uses the file where it is (a library photo linked into a single post: library_page.resolve).
+
+A hidden ".<name>.icloud" file (the stand-in an older Mac keeps in place of a photo that is only in iCloud) is a
+photo that is NOT ON THIS COMPUTER: it is never pointed at, and never counted as nothing: point() names it in
+"not_here" and its words say so.
 
     vault.point(paths)               (this file's point(); what the + New post kit box calls with a list of files)
     python3 vault.py add "<folder>"  points at every finished photo and video in a folder
@@ -47,6 +57,7 @@ NOT read, by design: the Photos app's library and a phone.
 import hashlib
 import json
 import os
+import stat
 import sys
 import time
 import unicodedata
@@ -99,6 +110,11 @@ OUR_WORDS = {
     "kept_already": "A copy is already kept in your library.",
     "keep_say": "A full copy in your library, so you still have it if the original goes.",
     "keep_cant": "A copy couldn't be made just now: {why}. Nothing was changed.",
+    # T2 (v26 drive safety): the original is locked on the computer, and so its copy could not be finished
+    "keep_locked": ("This one is locked on your {computer}, so a copy of it couldn't be made. "
+                    "Unlock it (in {files}, Get Info, untick Locked) and try again. Nothing was changed."),
+    "keep_locked_pc": ("This one is marked read-only on your {computer}, so a copy of it couldn't be made. "
+                       "Untick Read-only (in {files}, Properties) and try again. Nothing was changed."),
     "mismatch": "The copy didn't match the original, so it isn't being used. The original wasn't touched. Tell the Assistant.",
     "no_name": "There are too many files with that name in your library already. Tell the Assistant.",
     "busy": "Your library is being changed right now. Try again in a moment.",
@@ -110,6 +126,11 @@ OUR_WORDS = {
     "left": " {n} file{s} left out: not finished photos or videos.",
     "unread": " {n} file{s} could not be read and {were} left out.",
     "cloud_note": " {n} {are} in iCloud: {they} down when you use {them}.",
+    # D13 (v26 drive safety): an older Mac's hidden stand-in for a photo that is only in iCloud. Said, never skipped in silence
+    "not_here": (" {n} more {are} only in iCloud, not on this {computer} yet, so {they} added. "
+                 "Open that folder in {files}, download {them}, then add {them} again."),
+    "not_here_only": ("Nothing was added: {what} there {are} only in iCloud, not on this {computer} yet. "
+                      "Open that folder in {files}, download {them}, then add {them} again."),
     "none": "No finished photos or videos there. Nothing was added.",
     "working": "Adding {n} of {of}…",
     "starting": "Looking at what is in there…",
@@ -153,6 +174,19 @@ def head_hash(path):
 def what_of(name):
     ext = Path(str(name)).suffix.lower()
     return "photo" if ext in PHOTO else "video" if ext in VIDEO else None
+
+
+def stub_for(name):
+    """D13 (v26 drive safety). The name of the photo or video a hidden iCloud stand-in stands for (".IMG_9005.JPG.icloud"
+    is "IMG_9005.JPG"), when it is a kind the library takes; else None. By the name alone: nothing is opened."""
+    n = str(name)
+    if len(n) <= 8 or not n.startswith(".") or not n.lower().endswith(".icloud"):
+        return None
+    real = n[1:-7]
+    kind = what_of(real)
+    if real.startswith(".") or kind is None or (kind == "video" and not POINT_VIDEOS):
+        return None
+    return real
 
 
 def new_id(name, size, head, mtime):
@@ -292,6 +326,10 @@ def _save(vault_kit, pts):
     V = _vault()
     hid = Path(vault_kit) / ".kit"
     f = hid / POINTS
+    if _TIMES:
+        _times_now(pts)                         # T50: a photo whose time moved and whose bytes did not
+    if _COPY_TIMES:
+        _copy_times_now(vault_kit, pts)
     try:
         was = f.read_bytes()
         if isinstance(json.loads(was.decode("utf-8")), dict):
@@ -364,7 +402,9 @@ def copy_of(vault_kit, pt, verify=False):
     """The full copy kept in the vault, when the record says there is one and it is there AND it is still the copy
     that was made: the same size as the original it copied (a copy is the original byte for byte) and, when the
     record kept them, the size and time the copy had when it was made. `verify` reads the file and compares its
-    hash with the one recorded (a press: `use` asks for it; a page's listing never reads bytes). A file under that
+    hash with the one recorded (a press: `use` asks for it; a page's listing reads none on an ordinary day). A file under that
+    name whose time alone moved (T50: the Assistant folder on a FAT32 drive when the clocks change) is asked for its
+    first megabyte, as an original is, or for the whole of it with `verify`. A file under that
     name that is not the copy any more (saved over, replaced) is nobody's copy: None, and nothing is touched; the
     pointed photo is then read from its original where it is, or said to be away. An older record (no copied_size)
     is held to the original's size alone."""
@@ -381,14 +421,20 @@ def copy_of(vault_kit, pt, verify=False):
     want_size = pt.get("copied_size") if isinstance(pt.get("copied_size"), int) else pt.get("size")
     if isinstance(want_size, int) and st.st_size != want_size:
         return None
-    if isinstance(pt.get("copied_mtime"), int) and int(st.st_mtime) != pt["copied_mtime"]:
-        return None
-    if verify and isinstance(pt.get("sha256"), str) and pt["sha256"]:
+    hashed = verify and isinstance(pt.get("sha256"), str) and bool(pt["sha256"])
+    moved = isinstance(pt.get("copied_mtime"), int) and int(st.st_mtime) != pt["copied_mtime"]
+    if moved and not hashed and not _head_is(p, st, pt.get("head")):
+        return None                             # T50: only its time moved when its first megabyte is still the one written down
+    if hashed:
         try:
             if _vault()._sha(p) != pt["sha256"]:
                 return None
         except OSError:
             return None
+    if moved and isinstance(pt.get("id"), str):
+        if len(_COPY_TIMES) > SAME_MOST:
+            _COPY_TIMES.clear()
+        _COPY_TIMES[pt["id"]] = (str(p), st.st_size, st.st_mtime_ns, pt["copied_mtime"])
     return p
 
 
@@ -416,7 +462,8 @@ def place_now(pt):
 
 def where(vault_kit, pt):
     """{"state": one of STATES, "path": the file to read (the copy, or the original where it is) or None,
-    "drive": the drive's name when it is away}. Never reads the file's bytes."""
+    "drive": the drive's name when it is away}. Reads the file's first megabyte only when its time moved and its
+    size did not (T50, _same_head); otherwise never a byte."""
     c = copy_of(vault_kit, pt)
     if c is not None:
         return {"state": "copied", "path": c, "drive": ""}
@@ -427,6 +474,84 @@ def where(vault_kit, pt):
         _ROOTS.pop((pt["drive"].get("id"), pt["drive"].get("name")), None)
         w = _where_now(pt)
     return w
+
+
+# T50 (v26 drive safety). A drive that keeps times its own way (FAT32 stores the clock's time with no zone, so
+# every file's time moves an hour when the clocks change) shifts a file's time and changes no byte. A file of the
+# recorded size whose time is not the recorded one is asked one more thing before it is called changed: is its
+# first megabyte the one written down when it was added? The second check post kits that point already have
+# (kit_points._same_head). A point with no first megabyte written down (it was only in iCloud when it was added)
+# can't be asked, and reads "changed" as before.
+_SAME = {}                          # (place, size, time in ns, first megabyte) -> is its first megabyte still that one
+_TIMES = {}                         # a pointed PHOTO's id -> that key: only its time moved; the record's time follows at the next save
+_COPY_TIMES = {}                    # a pointed item's id -> (its kept copy's place, size, time in ns, the time on record): the same for the copy
+SAME_MOST = 50000                   # a big library whose every time moved at once: remembered, so a page's next listing reads nothing again
+
+
+def _head_is(p, st, head):
+    """Is `head` this file's first megabyte? One megabyte read, once per file and time in this run. Can't be read,
+    or nothing to compare with: no."""
+    if not isinstance(head, str) or not head:
+        return False
+    key = (str(p), st.st_size, st.st_mtime_ns, head)
+    if key not in _SAME:
+        if len(_SAME) > SAME_MOST:
+            _SAME.clear()
+        try:
+            _SAME[key] = head_hash(p) == head
+        except OSError:
+            return False
+    return _SAME[key]
+
+
+def _same_head(p, st, pt):
+    """A file of the recorded size whose time is not the recorded one: is it still the file that was added (its
+    first megabyte is the recorded one)?"""
+    if not _head_is(p, st, pt.get("head")):
+        return False
+    if pt.get("what") == "photo" and isinstance(pt.get("id"), str):
+        if len(_TIMES) > SAME_MOST:
+            _TIMES.clear()
+        _TIMES[pt["id"]] = (str(p), st.st_size, st.st_mtime_ns, pt["head"])
+    return True
+
+
+def _times_now(pts):
+    """Just before a save: a pointed PHOTO whose time moved and whose bytes did not (_same_head said so in this
+    run) gets the time it has today written down, so the megabyte is not read again next time. Only when the file
+    is still at that place with that size and that time at this moment, and the line still holds that first
+    megabyte; anything else is left exactly as it is. A VIDEO's recorded time is never brought up to date: its key
+    on the reel page is made from it (video_key), and a reel's clips name their video by that key."""
+    for i, (place, size, ns, head) in list(_TIMES.items()):
+        pt = pts.get(i)
+        if pt is None or pt.get("what") != "photo" or pt.get("head") != head or pt.get("size") != size:
+            continue
+        try:
+            p, _away = place_now(pt)
+            if p is None or str(p) != place:
+                continue
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_size == size and st.st_mtime_ns == ns:
+            pt["mtime"] = int(st.st_mtime)
+        _TIMES.pop(i, None)
+
+
+def _copy_times_now(vault_kit, pts):
+    """The same for a kept copy's own time (no key is made from it, so a video's follows too)."""
+    for i, (place, size, ns, was) in list(_COPY_TIMES.items()):
+        pt = pts.get(i)
+        if pt is None or not pt.get("copied") or pt.get("copied_mtime") != was:
+            continue
+        p = copy_dir(vault_kit, pt) / pt["copied"]
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if str(p) == place and st.st_size == size and st.st_mtime_ns == ns:
+            pt["copied_mtime"] = int(st.st_mtime)
+        _COPY_TIMES.pop(i, None)
 
 
 def _where_now(pt):
@@ -441,9 +566,69 @@ def _where_now(pt):
             return {"state": "gone", "path": None, "drive": ""}
     except OSError:
         return {"state": "gone", "path": None, "drive": ""}
-    if st.st_size != pt["size"] or int(st.st_mtime) != pt.get("mtime"):
+    if st.st_size != pt["size"]:
         return {"state": "changed", "path": None, "drive": ""}
+    if int(st.st_mtime) != pt.get("mtime") and not _same_head(p, st, pt):
+        return {"state": "changed", "path": None, "drive": ""}     # guard: a file saved again is never used silently
+    if _is_other(pt, st):
+        return {"state": "changed", "path": None, "drive": ""}     # N23: seen to be another file when it was about to be used
     return {"state": "here", "path": p, "drive": ""}
+
+
+def _is_other(pt, st):
+    """N23. Is the file with these facts the one a door already found to be ANOTHER file than the one added (its
+    first megabyte was not the recorded one, though its size and its time to the second were)? From the record's
+    own note; nothing is read."""
+    o = pt.get("other")
+    return isinstance(o, dict) and o.get("size") == st.st_size and o.get("mtime_ns") == st.st_mtime_ns
+
+
+def _other_seen(path, head):
+    """What to write down about the file at `path` whose first megabyte is `head` and not the recorded one."""
+    st = Path(path).stat()
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "head": head}
+
+
+def _note_other(vault_kit, pid, seen):
+    """N23. Write that note into the record (under the lock, whole, the version before kept), so that from now on
+    every page says "changed" for it without reading a byte, and adding it to the library again points at it as it
+    is now: the way out the line gives. A record that is busy or can't be read: the note is missed, nothing else;
+    the door that asked has refused the file either way."""
+    try:
+        with _Held(vault_kit, wait=0.5):        # a moment only: a press with several of these never waits on a long add
+            pts = _for_write(vault_kit)
+            pt = pts.get(pid)
+            if pt is None or pt.get("copied") or pt.get("other") == seen:
+                return
+            pt["other"] = seen
+            _save(vault_kit, pts)
+    except (Exception, SystemExit):  # noqa: BLE001  (vault.Trouble, a drive that refuses)
+        pass
+
+
+def for_use(vault_kit, pt):
+    """N23 (v26 drive safety). where(), asked at the moment the full-size file is about to be USED where it is (a
+    library photo linked or copied into a single post). A file that reads "here" by its size and its whole-second
+    time is also asked for its first megabyte: one saved again at the same size within the same second is another
+    file, and reads "changed" like any saved-again photo; that is written into the record ("other"), so the pages
+    say so from then on and adding it again mends it. One megabyte read, every time (a press is never answered
+    from memory). A point with no first megabyte written down (it was only in iCloud when it was added) can't be
+    asked, and a file that can't be read at this instant is left to the reader that opens it: both as where() says.
+    A page that only looks calls where(), which reads nothing on an ordinary day."""
+    w = where(vault_kit, pt)
+    head = pt.get("head")
+    if w["state"] != "here" or not isinstance(head, str) or not head:
+        return w
+    try:
+        now = head_hash(w["path"])
+        if now == head:
+            return w
+        seen = _other_seen(w["path"], now)
+    except OSError:
+        return w
+    if isinstance(pt.get("id"), str):
+        _note_other(vault_kit, pt["id"], seen)                  # written down: the pages say so too, and add-again mends it
+    return {"state": "changed", "path": None, "drive": ""}     # guard: a file saved again is never used silently
 
 
 def file_of(vault_kit, pt):
@@ -647,6 +832,8 @@ def point(paths, vault_kit=None, progress=None, left=None):
     the vault's own record is written, whole).
 
     Returns {"ok", "added", "there", "photos", "videos", "cloud", "left": {kind: n}, "unread": [names],
+             "not_here": [the names of photos and videos that are only in iCloud: a hidden ".<name>.icloud" stand-in
+                          is all this computer has of them (D13); never pointed at, never counted as nothing],
              "ids": [the ids of everything named that is now in the vault], "words"}.
     Raises vault.Trouble (plain words) when the vault's record can't be read right now."""
     V = _vault()
@@ -655,7 +842,8 @@ def point(paths, vault_kit=None, progress=None, left=None):
     vault_kit = Path(vault_kit)
     if not V.is_vault(vault_kit):
         raise V.Trouble("That folder isn't the vault. Nothing was changed.")
-    res = {"ok": False, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": dict(left or {}), "unread": [], "ids": []}
+    res = {"ok": False, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": dict(left or {}), "unread": [], "ids": [],
+           "not_here": []}
     paths = [Path(str(p)).expanduser() for p in paths]
     content = vault_kit.parent
     try:
@@ -683,6 +871,21 @@ def point(paths, vault_kit=None, progress=None, left=None):
         for i, p in enumerate(paths, 1):
             what = what_of(p.name)
             try:
+                real = stub_for(p.name)
+                if real is not None and not p.is_symlink() and p.is_file():
+                    # D13 (v26 drive safety): an older Mac's hidden stand-in for a photo or video that is only in
+                    # iCloud. With the file itself beside it, the stand-in is a leftover and counts as it always
+                    # did. A file the library already points at there is in already (it reads "in iCloud" on its
+                    # tile). Anything else is a photo that is not on this computer: named, never pointed at.
+                    at = Path(os.path.abspath(str(p.with_name(real))))
+                    if not os.path.lexists(str(at)):
+                        old = next((x for k, x in by_place.items() if this_computer.same_place(k, str(at))), None)
+                        if old is not None:
+                            res["there"] += 1
+                            res["ids"].append(old["id"])
+                        else:
+                            res["not_here"].append(_nfc(real))
+                        continue
                 if p.name.startswith(".") or what is None or (what == "video" and not POINT_VIDEOS):
                     res["left"]["other file"] = res["left"].get("other file", 0) + 1
                     continue
@@ -703,14 +906,27 @@ def point(paths, vault_kit=None, progress=None, left=None):
                     continue
                 size, mtime = st.st_size, int(st.st_mtime)
                 old = next((x for k, x in by_place.items() if this_computer.same_place(k, str(p))), None)
-                if old is not None and old["size"] == size and old.get("mtime") == mtime:
+                if old is not None and old["size"] == size and old.get("mtime") == mtime and not _is_other(old, st):
                     res["there"] += 1
                     res["ids"].append(old["id"])
                     continue
                 head = None if cloud else head_hash(p)
                 if old is not None and not old.get("copied") and not old.get("copying"):
+                    if head and old.get("head") == head and old["size"] == size:
+                        # T50 (v26 drive safety): the same place, the same size, the same first megabyte: the file
+                        # that was added, and only its time moved. In the library already; nothing is "added". A
+                        # photo's recorded time follows; a video's stays (its key is made from it: video_key)
+                        if what == "photo":
+                            old["mtime"] = mtime
+                            fresh += 1
+                        if old.pop("other", None) is not None:
+                            fresh += 1              # N23: the file that was added is back at its place
+                        res["there"] += 1
+                        res["ids"].append(old["id"])
+                        continue
                     # the same place, a file that changed since: adding it again points at it as it is now
                     old.update(size=size, mtime=mtime, head=head, added=old.get("added") or now_iso(), again=now_iso())
+                    old.pop("other", None)          # N23: pointed at as it is now
                     res["added"] += 1
                     res[what + "s"] += 1
                     res["cloud"] += 1 if cloud else 0
@@ -815,6 +1031,17 @@ def point_words(res):
     if res["unread"]:
         n = len(res["unread"])
         tail += w["unread"].format(n=n, s=_s(n), were="was" if n == 1 else "were")
+    names = list(res.get("not_here") or [])
+    away, one = len(names), len(names) == 1
+    facts = {"n": away, "are": "is" if one else "are", "them": "it" if one else "them",
+             "computer": this_computer.COMPUTER, "files": this_computer.FILES_APP}
+    if not res["added"] and not res["there"] and away:
+        # D13: never "No finished photos or videos there": there are, in iCloud
+        aph = sum(1 for x in names if what_of(x) == "photo")
+        what = " and ".join(t for t in (f"{aph:,} photo{_s(aph)}" if aph else "", f"{away - aph:,} video{_s(away - aph)}" if away - aph else "") if t)
+        return w["not_here_only"].format(what="the " + what, **facts) + tail
+    if away:                                        # D13: said after everything else, and never left out
+        tail += w["not_here"].format(they="it wasn't" if one else "they weren't", **facts)
     if not res["added"]:
         if res["there"]:
             return w["already_all"].format(those="That one is" if res["there"] == 1 else "Those are") + tail
@@ -834,6 +1061,20 @@ def point_words(res):
     return out + tail
 
 
+def _stubs(top):
+    """D13 (v26 drive safety). The hidden iCloud stand-ins under a folder for photos and videos the library takes,
+    by name only (the same folders posts.walk goes into: no hidden ones, no libraries). On an ordinary day: none."""
+    out = []
+    try:
+        for root, dirs, files in os.walk(str(top)):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and Path(d).suffix.lower() not in posts.LIBRARY_SUFFIX)
+            # (with the file itself beside it a stand-in is a leftover: passed over, as every hidden file is)
+            out += [Path(root) / f for f in sorted(files) if stub_for(f) is not None and stub_for(f) not in files]
+    except OSError:
+        pass
+    return out
+
+
 def point_folder(vault_kit, folder, progress=None):
     """+ Add a shoot: point at every finished photo (and video) in a folder. The same refusals as before (the
     vault's own folders, a post kit's own photos, anything else of the Assistant's). Returns point()'s answer,
@@ -848,7 +1089,7 @@ def point_folder(vault_kit, folder, progress=None):
     why = V.add_refusal(vault_kit, src)
     if why:
         return {"ok": False, "refused": why, "added": 0, "there": 0, "photos": 0, "videos": 0, "cloud": 0, "left": {}, "unread": [],
-                "ids": [], "words": V.ADD_WORDS[why]}
+                "not_here": [], "ids": [], "words": V.ADD_WORDS[why]}
     paths, left = [], {}
     for rel in posts.walk(src):
         if what_of(rel) is None or (what_of(rel) == "video" and not POINT_VIDEOS):
@@ -857,12 +1098,61 @@ def point_folder(vault_kit, folder, progress=None):
             left[lab] = left.get(lab, 0) + 1
             continue
         paths.append(src / rel)
+    paths += _stubs(src)                            # D13: posts.walk passes over hidden files; an iCloud stand-in is not nothing
     res = point(paths, vault_kit, progress, left=left)
     res["refused"] = None
     return res
 
 
 # ---------- the full copy: when it is used, or Keep a copy ----------
+
+class Locked(OSError):
+    """T2: a checked copy stopped because the original is locked on the computer; its half-copy was taken away."""
+
+
+def drop_locked_half_copy(part, src):
+    """T2 (v26 drive safety). A file that is LOCKED on the computer (the camera's Protect mark, or Locked in Finder)
+    was copied with its lock, so the finished half-copy (posts.copy_checked's "<name>.studio-partial") could be
+    neither given its real name nor taken away again: it stayed in the folder, locked, and stopped every later try,
+    also once the original was unlocked. This takes that one half-copy away, whichever run left it (this one, one
+    that was cut off, an earlier version): the lock mark off OUR OWN copy, then our own copy removed. Only when it
+    is provably a copy of this very file: it has the half-copy's name, it is a plain file with no second name, it
+    carries the lock mark, and it is the original byte for byte (both are read in full: only ever done when such a
+    file is there). The original is only read. True when it was taken away; False when nothing was removed."""
+    try:
+        part = Path(part)
+        if not part.name.endswith(".studio-partial"):
+            return False
+        st = os.lstat(part)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size != os.stat(src).st_size:
+            return False
+        if not this_computer.locked_mark(part):
+            return False
+        sha = _vault()._sha
+        if sha(part) != sha(Path(src)):
+            return False                        # guard: not this file's copy: left where it is
+        if not this_computer.clear_lock_mark(part):
+            return False
+        os.unlink(part)                         # our own half-made copy: the same bytes are in the original
+        return True
+    except (OSError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def _copy_checked(src, dst, aside):
+    """posts.copy_checked, and T2: a locked half-copy of this file left by an earlier try is taken away first, and
+    when the copy stops and has left its own, that one is taken away and the stop is passed on as Locked. Every
+    other answer and every other stop: as it came."""
+    part = Path(dst).with_name(Path(dst).name + ".studio-partial")
+    if os.path.lexists(str(part)):
+        drop_locked_half_copy(part, src)
+    try:
+        return posts.copy_checked(src, dst, aside=aside)
+    except OSError as ex:
+        if drop_locked_half_copy(part, src):
+            raise Locked(ex.errno, ex.strerror or "locked") from ex
+        raise
+
 
 def _stuck(vault_kit, pt, n, state, words):
     return {"id": pt["id"], "n": n, "what": pt["what"], "state": state, "words": words}
@@ -873,8 +1163,8 @@ def use(vault_kit, numbers=(), ids=()):
     a reel, a carousel or stories: each gets its full copy in the vault's own Photos (or Footage) folder now, if
     it has none. A checked copy (posts.copy_checked), never over a file, the name written down BEFORE the first
     byte; an item already copied is left alone, so twice copies nothing and a run cut off is finished by the next.
-    The original is only read, and only when it is still the file that was added (its size, its time and its
-    first megabyte): anything else is said, never used.
+    The original is only read, and only when it is still the file that was added (its size and its first megabyte;
+    its time too, unless only the time moved: T50): anything else is said, never used.
 
     A file of the vault's own that already holds the very same bytes (they dragged the same photo into the vault's
     Photos folder too) IS the copy: nothing is written over or beside it, the record says `shared`, and that photo
@@ -934,6 +1224,13 @@ def use(vault_kit, numbers=(), ids=()):
             try:
                 head = head_hash(src)
                 if pt.get("head") and head != pt["head"]:
+                    seen = _other_seen(src, head)               # N23: written down, so add-again mends it and the pages say so
+                    if pt.get("other") != seen:
+                        pt["other"] = seen
+                        try:
+                            _save(vault_kit, pts)
+                        except OSError:
+                            pass                                # a full drive: only the note is missed; the file is refused either way
                     res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "changed", OUR_WORDS["changed"]))
                     continue
                 folder = copy_dir(vault_kit, pt)
@@ -951,7 +1248,7 @@ def use(vault_kit, numbers=(), ids=()):
                 if state == "new":
                     pt["copying"], pt["copying_sha"] = name, want_sha
                     _save(vault_kit, pts)       # written down first: not a byte is copied before the name is on disk
-                    got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
+                    got = _copy_checked(src, folder / name, hid / V.ADD_ASIDE)
                     tries = 0
                     while got is None and (folder / name).exists() and tries < 5:
                         # the name holds another picture (taken meanwhile, or by a run cut off): the next free name
@@ -965,7 +1262,7 @@ def use(vault_kit, numbers=(), ids=()):
                             break
                         pt["copying"], pt["copying_sha"] = name, want_sha
                         _save(vault_kit, pts)
-                        got = posts.copy_checked(src, folder / name, aside=hid / V.ADD_ASIDE)
+                        got = _copy_checked(src, folder / name, hid / V.ADD_ASIDE)
                     if stop_at == "after-copy":
                         os._exit(9)             # the test's cut: the copy is made, the record does not say so yet
                     if got is None:
@@ -989,7 +1286,12 @@ def use(vault_kit, numbers=(), ids=()):
                 res["shared" if shared else "copied"].append(i)
             except OSError as ex:
                 _save(vault_kit, pts)
-                res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "trouble", OUR_WORDS["keep_cant"].format(why=posts.could_not(ex))))
+                if isinstance(ex, Locked):      # T2: said for what it is, with its way out; no half-copy is left
+                    words = OUR_WORDS["keep_locked_pc" if this_computer.WINDOWS else "keep_locked"].format(
+                        computer=this_computer.COMPUTER, files=this_computer.FILES_APP)
+                else:
+                    words = OUR_WORDS["keep_cant"].format(why=posts.could_not(ex))
+                res["stuck"].append(_stuck(vault_kit, pt, n_of.get(i), "trouble", words))
     res["ok"] = not res["stuck"]
     res["words"] = res["stuck"][0]["words"] if res["stuck"] else ""
     return res
