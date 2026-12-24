@@ -14,7 +14,8 @@ Undo, and the places later parts add themselves:
     D.multi, D.selectMore(id)       several things at once (hers, v27): their ids, and a Shift- or Cmd-click's toggle;
                                     D.select(id, {multi: ids}) and D.setState(..., {multi: ids}) set them, a plain
                                     D.select lets them go, and one that leaves the layout drops out by itself
-    D.undo(), D.canUndo()
+    D.undo(), D.canUndo()           D.takeBack(): the last change taken back as if it was never made (its selection
+                                    back too, nothing left for Redo): the first click of a slow double-click
     D.redo(), D.canRedo()           Redo (Nicole's v26): what Undo took back, put back; a new change empties it
     D.render()                      draws everything again from D.st; D.on('render', fn) adds a drawing step
     D.on(name, fn)                  'adopt' (a state arrived), 'design' (a design was opened), 'photos' (the
@@ -269,11 +270,14 @@ DESIGN_CORE_JS = r"""
     if (did && o.save !== false) queue();
     return did;
   };
-  D.undo = function(){
+  D.undo = function(){ return stepBack(false); };
+  D.takeBack = function(){ return stepBack(true); };
+  function stepBack(gone){
     if (!D.st || D.blocked) return false;
     var h = hist.pop();
     if (!h) return false;
-    fut.push({st: JSON.stringify(D.st), sel: D.sel});
+    if (gone) D.sel = null;           // nothing was selected before it: nothing is now
+    else fut.push({st: JSON.stringify(D.st), sel: D.sel});
     D.st = JSON.parse(h.st);
     D.adjust = false;
     D.sel = h.sel != null && M.find(D.st, h.sel) ? h.sel : (D.sel != null && M.find(D.st, D.sel) ? D.sel : null);
@@ -282,7 +286,7 @@ DESIGN_CORE_JS = r"""
     D.render();
     queue();
     return true;
-  };
+  }
   D.canUndo = function(){ return hist.size() > 0; };
   // Redo: the layout the last Undo stepped back from. It is one more Undo step, and it is saved like any change.
   D.redo = function(){

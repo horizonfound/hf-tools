@@ -1020,17 +1020,35 @@ DESIGN_EDIT_JS = r"""
   var CLICK_WAIT = 230, clickT = null;
   // Two photos clicked quickly one after the other both go in (v42; before, the second click cancelled the first).
   var clickN = null;
+  // ours (v26): a double-click whose second press comes after that wait (a slow hand, a busy computer; the computer
+  // itself still calls it a double-click up to about half a second) found the photo already put in on a slide nobody asked
+  // for, or taken out, and Put it in the selected frame then went to that new slide. did = what the last click's wait
+  // did, once it is over; before = the same for the click just before the last one. A double-click takes back only what
+  // its own first click did, and only while nothing else has changed since.
+  var did = null, before = null;
+  function tapNow(n){
+    var was = D.st, left = stage.scrollLeft;
+    tapPhoto(n);
+    did = D.st !== was ? {n: n, st: D.st, left: left} : null;
+  }
+  function takeBackFirst(n){
+    var b = before;
+    if (b && b.n === n && D.st === b.st && D.takeBack()) stage.scrollLeft = b.left;
+  }
   function clickLater(n){
+    before = did; did = null;
     if (clickT && clickN != null && clickN !== n) { clearTimeout(clickT); clickT = null; tapPhoto(clickN); }
     clickN = n;
     clearTimeout(clickT);
-    clickT = setTimeout(function(){ clickT = null; tapPhoto(n); }, CLICK_WAIT);
+    clickT = setTimeout(function(){ clickT = null; tapNow(n); }, CLICK_WAIT);
   }
   function seeBig(n){ clearTimeout(clickT); clickT = null; if (D.big) D.big.open(n); }
   thumbs.addEventListener('dblclick', function(e){
     var t = e.target.closest ? e.target.closest('.th') : null;
     if (!t) return;
     e.preventDefault();
+    clearTimeout(clickT); clickT = null;
+    if (!e.target.closest('.see')) takeBackFirst(Number(t.dataset.n));
     seeBig(Number(t.dataset.n));
   });
   thumbs.addEventListener('click', function(e){
