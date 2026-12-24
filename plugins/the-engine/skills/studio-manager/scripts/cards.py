@@ -52,9 +52,16 @@ def volume_uuid(path):
         return this_computer.volume_id(path)  # None anywhere but a PC
 
 
-def files_on(root):
+def files_on(root, unlisted=None):
+    """Every file on the card, [(its path as the card names it, its size)], in order. unlisted (D6, v26 drive
+    safety): a list that is told what could not be looked at: a folder that would not list, or a file that is
+    there and would not say its size. The dot folders and the folders skipped on purpose never count."""
     files = []
-    for dirpath, dirnames, filenames in os.walk(root):
+
+    def could_not(e):
+        if unlisted is not None:
+            unlisted.append(str(getattr(e, "filename", None) or root))
+    for dirpath, dirnames, filenames in os.walk(root, onerror=could_not):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for fn in filenames:
             if fn.startswith("."):
@@ -63,14 +70,23 @@ def files_on(root):
             try:
                 files.append((p.relative_to(root).as_posix(), p.stat().st_size))
             except OSError:
-                pass
+                try:
+                    if os.path.islink(p) and os.lstat(p):
+                        continue        # a link that leads nowhere (only ever in a folder of theirs): no file, as before
+                except OSError:
+                    pass
+                could_not(OSError(0, "", str(p)))
     files.sort()
     return files
 
 
 def fingerprint(root):
+    """What the card itself tells us, or None for an empty one. When part of it could not be listed the answer
+    carries partial: True (D6, v26 drive safety): it stands for what could be seen and nothing more, so it is
+    never put in the card list (register), never found in it (check), and never lets a card be ejected as safe."""
     root = Path(root)
-    files = files_on(root)
+    unlisted = []
+    files = files_on(root, unlisted)
     if not files:
         return None
     sample = [files[0], files[len(files) // 2], files[-1]] + files[1:4]
@@ -96,7 +112,7 @@ def fingerprint(root):
     if len(_NAMES) > 3:
         _NAMES.clear()
     _NAMES[listing] = [rel for rel, _ in files]
-    return {
+    out = {
         "uuid": volume_uuid(root),
         "name": root.name,
         "count": len(files),
@@ -106,6 +122,9 @@ def fingerprint(root):
         "sample": h.hexdigest()[:24],
         "listing": listing,
     }
+    if unlisted:
+        out["partial"] = True
+    return out
 
 
 _NAMES = {}     # a fresh fingerprint's listing -> the names it was made from (this process only: same_card's names check)
@@ -300,22 +319,73 @@ def save(ledger):
     _update(lambda _was: ledger)
 
 
+# ---- a backup's place, known by its drive's own ID (T6, v26 drive safety) ----
+# A row's "folder" is a path, and a drive can come back under another name ("Untitled 1"). So each row also keeps
+# "drive": which drive that folder is on (where.drive_note: its own ID, its name, the folder's place on it). A row
+# with no note reads as it always did; it gets one the next time a card is put in the list while its folder is there.
+
+def _note(folder):
+    """The note to keep for a folder, or None (the computer's own disk, or a drive whose own ID can't be read)."""
+    from where import drive_note
+    got = drive_note(folder)
+    return got if isinstance(got, dict) and got.get("id") else None
+
+
+def folder_today(s):
+    """Where a row's folder is today, as a path to hand to where.locate: the path on file, or the same place on
+    its own drive when that drive is plugged in under another name; None when the drive at that path today is
+    known to be another one and its own is not plugged in. (where.today asks whether the folder itself is there;
+    a backup's day folder is gone once it is put away and its records are still found by that name, so here only
+    the DRIVE is looked up.) Never raises."""
+    folder, note = s.get("folder"), s.get("drive")
+    if not folder or not isinstance(note, dict) or not note.get("id"):
+        return folder
+    try:
+        here = this_computer.drive_id(folder)
+        if here and str(here) == str(note["id"]):
+            return folder
+        root = this_computer.drive_there(note, strict=True)
+        if root:
+            return str(Path(root).joinpath(*[x for x in str(note.get("rel") or "").split("/") if x]))
+        return None if here else folder
+    except Exception:  # noqa: BLE001  (can't be told: the path on file, as before)
+        return folder
+
+
+def _sessions(ledger):
+    """Every row of the list that has the shape of one."""
+    for entry in ledger["cards"].values():
+        for s in (entry.get("sessions") or []) if isinstance(entry, dict) else []:
+            if isinstance(s, dict) and isinstance(s.get("folder"), str):
+                yield s
+
+
+def _known_as(folder):
+    """The paths on file (as text) that mean this very folder today: a row kept while its drive had another name."""
+    return {s["folder"] for s in _sessions(_read()[0]) if s.get("drive") and same_place(folder_today(s) or "", str(folder))}
+
+
 def repoint(was, now):
     """A backup's records moved (the settle put them away): every row of the list that points at `was` now
     points at `now`. Read, change and save in one step under the list's lock, the version before kept. Needs no
     card in the reader. Never raises; returns how many rows moved (0 when none did, or when the list could not
     be read or saved: it is then left exactly as it was)."""
     moved = [0]
+    also, note = set(), None
 
     def change(ledger):
         moved[0] = 0
-        for entry in ledger["cards"].values():
-            for s in (entry.get("sessions") or []) if isinstance(entry, dict) else []:
-                if isinstance(s, dict) and same_place(s.get("folder") or "", str(was)) and s.get("folder") != str(now):
-                    s["folder"] = str(now)
-                    moved[0] += 1
+        for s in _sessions(ledger):
+            if (same_place(s["folder"], str(was)) or s["folder"] in also) and s["folder"] != str(now):
+                s["folder"] = str(now)
+                if note:
+                    s["drive"] = note
+                else:
+                    s.pop("drive", None)        # the old note names the old place: none is better than a wrong one
+                moved[0] += 1
         return None if moved[0] else record_file.SAME
     try:
+        also, note = _known_as(was), _note(now)      # (asked before the lock: the computer may take a moment)
         _update(change, afresh=False)
     except Exception:  # noqa: BLE001  (the list is a convenience; the photos are already where they belong)
         return 0
@@ -326,10 +396,14 @@ def check(root, prefer=None):
     """The session that already holds this card's photos and is still on disk, or None. With `prefer` (the
     folder backups are going in today), a backup of this card in THAT place comes first; else the newest.
     When the list can't be read the answer is (fingerprint, None) and state() says "unreadable": not known,
-    never "known" (T21). A row counts only when it is this very card (same_card: D9)."""
+    never "known" (T21). A row counts only when it is this very card (same_card: D9). A card that can't be
+    listed whole right now is not known either (D6: fingerprint's partial). A backup whose drive is plugged in
+    under another name is found there (T6: folder_today)."""
     fp = fingerprint(root)
     if not fp:
         return None, None
+    if fp.get("partial"):
+        return fp, None
     ledger, how = _read()
     if how == "unreadable":
         return fp, None
@@ -339,8 +413,11 @@ def check(root, prefer=None):
     from where import locate
     live = []
     for s in entry.get("sessions", []):
+        at = folder_today(s)
+        if at is None:
+            continue        # another drive is at that path today, and this backup's own is not plugged in
         try:
-            root, studio = locate(s["folder"])  # still on disk, before or after the night settled
+            root, studio = locate(at)  # still on disk, before or after the night settled
         except SystemExit:
             continue
         # D9: this row's own listing (rows saved by version 25 or earlier have none: then the names on the card
@@ -380,7 +457,7 @@ def made_from(stored, studio):
         want = _resolved(studio)
         for s in entry.get("sessions") or []:
             try:
-                _, there = locate(s["folder"])
+                _, there = locate(folder_today(s))
             except (SystemExit, KeyError, TypeError):
                 continue
             if _resolved(there) != want and not same_place(_resolved(there), want):
@@ -394,18 +471,36 @@ def made_from(stored, studio):
 
 
 def register(root, session):
+    """Put this card in the list, with the backup that holds it. Returns the card's fingerprint. A card that
+    could not be listed whole is NOT put in the list (D6: the fingerprint it hands back says partial)."""
     fp = fingerprint(root)
     if not fp:
         sys.exit("STOP: nothing on that card to fingerprint.")
+    if fp.get("partial"):
+        return fp
     folder = str(Path(session).resolve())
+    # T6: which drive each backup is on, asked before the lock is taken (the computer may take a moment)
+    note, also, others = _note(folder), _known_as(folder), {}
+    for s in _sessions(_read()[0]):
+        if not s.get("drive") and s["folder"] not in others and os.path.isdir(s["folder"]):
+            others[s["folder"]] = _note(s["folder"])
 
     def change(ledger):
+        for s in _sessions(ledger):
+            if s["folder"] in also and not same_place(s["folder"], folder):
+                s["folder"], s["drive"] = folder, note      # the same backup, its drive under another name today
+                if not note:
+                    s.pop("drive")
+            elif not s.get("drive") and others.get(s["folder"]):
+                s["drive"] = others[s["folder"]]
         entry = ledger["cards"].setdefault(key(fp), {"fingerprint": fp, "sessions": []})
         entry["fingerprint"] = fp
         if not any(same_place(s["folder"], folder) for s in entry["sessions"]):
             # D9: the listing goes in the row itself, beside the key: two cards may share a key
-            entry["sessions"].append({"folder": folder, "when": datetime.now().isoformat(timespec="seconds"),
-                                      "listing": fp.get("listing")})
+            row = {"folder": folder, "when": datetime.now().isoformat(timespec="seconds"), "listing": fp.get("listing")}
+            if note:
+                row["drive"] = note
+            entry["sessions"].append(row)
     try:
         _update(change)      # read, change, save in one step under the list's lock; the version before is kept
     except record_file.Unreadable:
@@ -492,6 +587,8 @@ def main():
             print("new")
     else:
         fp = register(a.card, a.session)
+        if fp.get("partial"):
+            sys.exit("STOP: part of that card can't be read, so it is not put in the card list.")
         print(f"registered: {fp['count']} files, {fp['bytes'] / 1e9:.1f} GB -> {a.session}")
 
 

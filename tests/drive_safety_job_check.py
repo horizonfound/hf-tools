@@ -14,13 +14,23 @@ One group per entry, each with the fault it closes and the ordinary day it must 
   t33   a card whose chat backup waits for the Assistant's look is not taken over by a start from a page
   n2    Done says which card, when more than one is in or it can't be told
   n7    See the report is offered only when there is a report
-  page  (--chrome only) n2 and n7 on the two pages themselves, in a hidden Chrome
+  The halves of other lanes' entries that live in this lane's files:
+  d6    a card with a folder that would not list: not in the card list, not ejected as safe, never "safe to format"
+  says  D8, D17, T34: night.py's own lines about how a backup came out, on the home card, never as a Done
+  t5    a drive they said is theirs is not a memory card in the box, and is not ejected as one
+  t6    a backup is found on its own drive when the drive comes back under another name
+  t8    Start on the saved drive: another drive in its place is not filled; the same drive under a new name is
+  t20   settings that can't be read: the box says so and nothing is started or saved
+  t22   the computer's own disk is full: said before anything is started
+  d2    Your backups: "Two copies" is not said over a copy that is gone from its drive
+  t3    the live picture takes every raw kind there is
+  page  (--chrome only) n2, n7, d6 and t20 on the pages themselves, in a hidden Chrome
 
 Everything is pretend: a scratch STUDIO_HOME per group, pretend drives and cards (temp folders handed over
 through STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at). No browser, page
 server or port without --chrome; never a window. Nothing on the real ~/.studio, no real card or drive.
 
-    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9,t4,t33,n2,n7]
+    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9,t4,t33,n2,n7,d6,says,t5,t6,t8,t20,t22,d2,t3]
     lockf -k <the shared chrome lock> python3 tests/guard.py 3000 python3 tests/drive_safety_job_check.py --chrome [--port 9711]
 
 DRIVE_SAFETY_SCRIPTS=<folder> points the test at another copy of the scripts (how each check was seen to fail
@@ -872,6 +882,308 @@ def n7_checks(work):
           and any(x.startswith("Its records (for the report):") for x in r.get("said") or []), str(r))
 
 
+# ---------------------------------------------------------------- halves of other lanes' entries
+
+UNLISTED = "Keep the card: not everything on it could be read."
+# A folder that will not list, the same on every computer: the listing itself answers with an error.
+NO_LIST = ("def shut(name):\n    real = os.scandir\n    def scandir(p='.'):\n        if str(p).rstrip('/\\\\').endswith(name):\n"
+           "            raise OSError(5, 'Input/output error', str(p))\n        return real(p)\n    os.scandir = scandir\n    return real\n")
+
+
+def scripts_with_night(base, body):
+    """A copy of the scripts under test with a pretend night.py in it (the real one beside it as night_real.py)."""
+    d = base / "skills" / "studio-manager" / "scripts"
+    shutil.copytree(str(SCRIPTS), str(d), ignore=shutil.ignore_patterns("__pycache__"))
+    os.rename(d / "night.py", d / "night_real.py")
+    (d / "night.py").write_text("import json, subprocess, sys\nfrom pathlib import Path\nHERE = Path(__file__).resolve().parent\n"
+                              "if __name__ != '__main__':      # imported by the job for a word or two: the real one\n"
+                              "    import night_real\n    sys.modules[__name__] = night_real\nelse:\n"
+                              + "".join("    " + x + "\n" for x in body.splitlines()), encoding="utf-8")
+    return d
+
+
+def run_in(d, script, *args, env=None):
+    r = subprocess.run([sys.executable, str(d / script), *map(str, args)], capture_output=True, encoding="utf-8", errors="replace",
+                       env=t.child_env(env), timeout=600)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def set_rows(base, **by_name):
+    """Give drives of the pretend list their own ID, path or name: set_rows(base, **{"G PAPA": {"id": "A"}})."""
+    f = base / "drives.json"
+    rows = json.loads(f.read_text(encoding="utf-8"))
+    for row in rows:
+        row.update(by_name.get(row["name"], {}))
+    f.write_text(json.dumps(rows), encoding="utf-8")
+
+
+def d6_checks(work):
+    print("D6. A card with a folder that would not list is never \"already safe\", ejected as safe, or \"safe to format\"")
+    base, home, env = world(work, "d6")
+    card = base / "card" / "EOS_DIGITAL"
+    B.card_at(card, [(D4.replace(hour=9), 3)], first_number=1001)
+    B.card_at(card, [(D4.replace(hour=11), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
+    sess = base / "sess" / "monday"
+    (sess / "_studio").mkdir(parents=True)
+    r = py(env, NO_LIST + f"import cards\nc = {str(card)!r}\nwhole = cards.fingerprint(c)\nreal = shut('101CANON')\npart = cards.fingerprint(c)\n"
+           f"got = cards.register(c, {str(sess)!r})\nn = len(cards.load()['cards'])\nos.scandir = real\ncards.register(c, {str(sess)!r})\n"
+           "out({'whole': 'partial' in whole, 'part': part.get('partial'), 'got': bool(got), 'n': n, 'after': len(cards.load()['cards'])})")
+    check("a card that lists whole carries no mark at all, one with a shut folder says partial", r.get("whole") is False and r.get("part") is True, str(r))
+    check("... it is not put in the card list (the backup is not stopped by that); listing whole again, it is", r.get("got") is True and r.get("n") == 0 and r.get("after") == 1, str(r))
+    m = {"files": {"DCIM/100CANON/IMG_1001.JPG": {"dest": {"ok": True}}}, "problems": []}
+    (sess / "_studio" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    ask = f"import eject_card\nout({{'ok': eject_card.backed_up({str(card)!r})}})"
+    check("Eject my card, the ordinary day: backed up", py(env, ask).get("ok") is True)
+    check("... with a folder that won't list: not backed up", py(env, NO_LIST + "shut('101CANON')\n" + ask).get("ok") is False)
+    (sess / "_studio" / "manifest.json").write_text(json.dumps(dict(m, unlisted=["DCIM/101CANON"])), encoding="utf-8")
+    check("... and when the backup itself says a folder would not list: not backed up", py(env, ask).get("ok") is False)
+
+    base, home, env, slot, dest, st = done_backup(work, "d6-done")
+    v = view(env)
+    check("(the ordinary Done)", v.get("head") == DONE_HEAD and v.get("safe_format") is True, str(v))
+    rec = json.loads((home / "backup-job.json").read_text(encoding="utf-8"))
+    man = Path(rec["records"]) / "manifest.json"
+    was = man.read_bytes()
+    man.write_text(json.dumps(dict(json.loads(was.decode("utf-8")), unlisted=[])), encoding="utf-8")
+    check("... an empty list of unlisted folders changes nothing", view(env) == v, str(view(env)))
+    man.write_text(json.dumps(dict(json.loads(was.decode("utf-8")), unlisted=["DCIM/101CANON"])), encoding="utf-8")
+    u = view(env)
+    check("a finished backup with an unlisted folder: \"Keep the card\", See the report, never safe to format, never every photo checked",
+          u.get("head") == "Done." and u.get("sub") == UNLISTED and not u.get("safe_format") and not u.get("checked") and (u.get("link") or {}).get("words") == "See the report", str(u))
+    box = py(env, "import backup_popup as p\nout({'b': p.card_box(p.job_view())})")
+    check("... the card drawn by the server says it too", UNLISTED in str(box.get("b")) and "afe to format" not in str(box.get("b")), str(box))
+    rows = py(env, "import backups_page as b\nd = b.data()\nout([{k: r.get(k) for k in ('checked', 'unlisted')} for r in d['rows']])")
+    check("Your backups: the row says keep the card, not \"Every photo checked\"", isinstance(rows, list) and rows and all(x["checked"] is None and x["unlisted"] == UNLISTED for x in rows), str(rows))
+    man.write_bytes(was)
+    rows = py(env, "import backups_page as b\nd = b.data()\nout([{'c': r.get('checked'), 'k': sorted(r)} for r in d['rows']])")
+    check("... an ordinary row is what it was, with no new field", isinstance(rows, list) and rows and all(x["c"] is True and "unlisted" not in x["k"] and "second_gone" not in x["k"] for x in rows), str(rows))
+
+    # the job itself, told by night.py's line
+    base, home, env = world(work, "d6-job")
+    d = scripts_with_night(base, "r = subprocess.run([sys.executable, str(HERE / 'night_real.py'), *sys.argv[1:]])\n"
+                                 "print('Keep the card: not everything on it could be read (1 folder).')\nsys.exit(r.returncode)\n")
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 3)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    run_in(d, "backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+    st = wait(env)
+    v = view(env)
+    check("night.py ends with that line: the job is finished and the card says keep the card", st.get("state") == "done" and v.get("sub") == UNLISTED and not v.get("safe_format"), f"{st} {v}")
+    check("... and the chat is told the same", UNLISTED in run("backup_job.py", "status", "--words", env=env)[1])
+
+
+def says_checks(work):
+    print("D8, D17, T34. What night.py says about a backup is what the home card says, never a Done")
+    base, home, env = world(work, "says")
+    same = py(env, "import backup_job, night\nout({'mine': backup_job.SAYS, 'its': getattr(night, 'SAYS', None)})")
+    check("the six lines start here as they do in night.py (when night.py has them)",
+          len(same.get("mine") or {}) == 6 and (same.get("its") is None or sorted(same["mine"].values()) == sorted(same["its"].values())), str(same))
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 3)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    said = base / "say.json"
+    d = scripts_with_night(base, f"line, code = json.loads(Path({str(said)!r}).read_text(encoding='utf-8'))\nprint(line, flush=True)\nsys.exit(code)\n")
+    for what, line, code, again in (
+            ("damaged copies (D8, exit 0)", "This card was backed up, but 3 of its copies are damaged now. Keep the card, and ask the Assistant.", 0, False),
+            ("can't tell (D17, exit 2)", "I can't tell whether this card is already backed up. Plug the photo drive in and try again.", 2, True),
+            ("a join has to finish (T34, exit 2)", "STOP: A rename or join of this backup has to finish first. Ask the Assistant to finish it.", 2, True)):
+        said.write_text(json.dumps([line, code]), encoding="utf-8")
+        run_in(d, "backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+        st = wait(env)
+        v = view(env)
+        words = line.replace("STOP: ", "")
+        check(f"{what}: the home card says that very line", st.get("state") == "problem" and v.get("head") == words, f"{st} {v}")
+        check("... never Done, never every photo checked, never safe to format", "Done" not in str(v.get("head")) and not v.get("checked") and not v.get("safe_format"), str(v))
+        check("... " + ("with Try again" if again else "and no Try again, which would only say it again"), bool(v.get("again")) is again, str(v))
+
+
+def t5_checks(work):
+    print("T5. A drive they said is theirs is not a memory card")
+    base, home, env = world(work, "t5")
+    slot = add_card_slot(base, "SHOOTS")
+    B.card_at(slot, [(D4.replace(hour=9), 2)], first_number=1001)
+    set_rows(base, SHOOTS={"id": "MINE-1"})
+    ask = (f"import backup_popup as p, eject_card\nos.path.ismount = lambda x: str(x) == {str(slot)!r}\n"
+           f"out({{'cards': [c['name'] for c in p.cards_now()], 'card': eject_card.is_card({str(slot)!r})}})")
+    check("a drive with camera folders, nothing said about it: a card, as before", py(env, ask) == {"cards": ["SHOOTS"], "card": True}, str(py(env, ask)))
+    r = py(env, f"import studio_file\nout({{'ok': studio_file.mark_mine({str(slot)!r})}})")
+    got = py(env, ask)
+    check("marked as theirs: not in the box's cards, and never ejected as a card", r.get("ok") is True and got == {"cards": [], "card": False}, f"{r} {got}")
+    set_rows(base, SHOOTS={"id": "ANOTHER"})
+    check("... another card in that very slot is still a card", py(env, ask) == {"cards": ["SHOOTS"], "card": True})
+
+
+def t6_checks(work):
+    print("T6. A backup is found on its own drive when the drive comes back under another name")
+    base, home, env = world(work, "t6")
+    set_rows(base, **{"G PAPA": {"id": "PHOTO"}, "LaCie": {"id": "OTHER"}})
+    drive, moved = base / "drives" / "G PAPA", base / "drives" / "G PAPA 1"
+    dest = drive / "CLIENT WORK"
+    dest.mkdir()
+    card = base / "card" / "EOS_DIGITAL"
+    B.card_at(card, [(D4.replace(hour=9), 3)], first_number=1001)
+    code, out = night(env, card, dest, "monday card", "2026-12-21")
+    led = home / "cards.json"
+    held = [s for e in json.loads(led.read_text(encoding="utf-8"))["cards"].values() for s in e["sessions"]]
+    check("a backup's row notes its drive's own ID", code == 0 and len(held) == 1 and (held[0].get("drive") or {}).get("id") == "PHOTO", str(held))
+    known = f"import cards\nfp, h = cards.check({str(card)!r})\nout({{'held': bool(h)}})"
+    check("(at the same name: known)", py(env, known).get("held") is True)
+    os.rename(drive, moved)
+    set_rows(base, **{"G PAPA": {"path": str(moved), "name": "G PAPA 1", "shown": "G PAPA 1"}})
+    before = led.read_bytes()
+    check("the drive under another name: the card is still known (before: \"new\", copied again)", py(env, known).get("held") is True)
+    check("... looking changed nothing in the list", led.read_bytes() == before)
+    drive.mkdir()
+    (base / "drives.json").write_text(json.dumps(json.loads((base / "drives.json").read_text(encoding="utf-8")) + [
+        {"path": str(drive), "name": "G PAPA", "shown": "G PAPA", "total": 4 * GB, "free": 2 * GB, "system": False, "removable": False, "id": "STRANGER"}]), encoding="utf-8")
+    check("... also with a stranger's drive at the old path", py(env, known).get("held") is True)
+    shutil.copytree(str(moved), str(drive), dirs_exist_ok=True)
+    set_rows(base, **{"G PAPA 1": {"id": None, "path": str(base / "nowhere")}})
+    check("its own drive away and another drive at the old path: not known by that path's word", py(env, known).get("held") is False)
+    # a list from before: no note, reads as it did, and gets its note the next time a card is put in the list
+    base, home, env = world(work, "t6-old")
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    led = home / "cards.json"
+    night(env, card, dest, "monday card", "2026-12-21")
+    d = json.loads(led.read_text(encoding="utf-8"))
+    check("a drive with no ID of its own: no new field in the row, the list as it always was", all("drive" not in s for e in d["cards"].values() for s in e["sessions"]), str(d)[:300])
+    set_rows(base, **{"G PAPA": {"id": "PHOTO"}})
+    was = led.read_bytes()
+    check("... that older row is known as before, and a look writes nothing", py(env, known).get("held") is True and led.read_bytes() == was)
+    card_b = base / "cardB" / "EOS_DIGITAL"
+    B.card_at(card_b, [(D4.replace(day=5, hour=9), 3)], first_number=2001)
+    night(env, card_b, dest, "tuesday card", "2026-12-22")
+    rows = [s for e in json.loads(led.read_text(encoding="utf-8"))["cards"].values() for s in e["sessions"]]
+    check("... and gets its note when the next card is put in the list", len(rows) == 2 and all((s.get("drive") or {}).get("id") == "PHOTO" for s in rows), str(rows))
+    # Your backups finds a queue row's records the same way
+    r = py(env, "import backups_page as b, home_base, where\nseen = []\nhome_base.records_of = lambda s: seen.append(s) or Path(s)\n"
+                f"p = {str(dest)!r}\nn = where.drive_note(p)\nb._records_of({{'studio': p}})\nb._records_of({{'studio': p, 'drive': n}})\n"
+                "gone = p.replace('G PAPA', 'G PAPA 9')\nb._records_of({'studio': gone, 'drive': n})\nb._records_of({'studio': gone})\n"
+                "out({'same': [x == p for x in seen[:3]], 'plain': seen[3] == gone})")
+    check("Your backups: a row with a note is looked for on its own drive, one without reads as it did", r.get("same") == [True, True, True] and r.get("plain") is True, str(r))
+
+
+ASK = ("import backup_popup as p, studio_file\ndef go(body):\n    try:\n        x = p.start(body)\n    except p.Refused as r:\n        x = {'ok': False, 'words': r.words}\n"
+       "    return {'ok': x.get('ok'), 'words': x.get('words')}\n"
+       "class M:\n    OUR_WORDS = {}\n    calls = []\n    def start(self, source, dest, **k):\n        self.calls.append(str(dest))\n        return {'ok': True}\n"
+       "m = M()\np.job_module = lambda: m\n")
+
+
+def t8_checks(work):
+    print("T8. Start on the saved drive, not picked again this time")
+    base, home, env = world(work, "t8")
+    set_rows(base, **{"G PAPA": {"id": "PHOTO"}, "LaCie": {"id": "OTHER"}})
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 2)], first_number=1001)
+    drive = base / "drives" / "G PAPA"
+    dest = drive / "CLIENT WORK"
+    dest.mkdir()
+    r = py(env, f"import studio_file\nout({{'r': bool(studio_file.set_backup_place({str(dest)!r}))}})")
+    saved = "b = {'source': 'card', 'card': 'EOS_DIGITAL', 'dest': {'saved': True}}\n"
+    r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls})")
+    check("the ordinary day: Start goes to the saved folder", r.get("r", {}).get("ok") is True and r.get("calls") == [str(dest)], str(r))
+    sj = home / "studio.json"
+    # the very same drive, under another name
+    moved = base / "drives" / "G PAPA 1"
+    os.rename(drive, moved)
+    set_rows(base, **{"G PAPA": {"path": str(moved), "name": "G PAPA 1", "shown": "G PAPA 1"}})
+    was = sj.read_bytes()
+    r = py(env, "import backup_popup as p\ns = p.state()\nout({'here': (s.get('saved') or {}).get('here'), 'first': s.get('first')})")
+    check("the saved drive under another name: the box finds it, and looking saves nothing", r == {"here": True, "first": False} and sj.read_bytes() == was, str(r))
+    r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls, 'file': studio_file.load()['drives']['session']})")
+    check("... Start goes to that drive, and the Studio File follows it", r.get("r", {}).get("ok") is True and r.get("calls") == [str(moved / "CLIENT WORK")] and r.get("file") == r["calls"][0], str(r))
+    # another drive in its place, the saved one not plugged in
+    set_rows(base, **{"G PAPA 1": {"id": "STRANGER"}})
+    was = sj.read_bytes()
+    r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls, 'words': studio_file.drive_today(studio_file.load()['drives'], 'session')['words']})")
+    check("another drive at the saved path: nothing is started, and the drive's own words are said (before: it was filled)",
+          r.get("r", {}).get("ok") is False and r.get("calls") == [] and r.get("words") and r["r"]["words"] == r["words"] and sj.read_bytes() == was, str(r))
+    r = py(env, ASK + "d = next(i for i, x in enumerate(p.drive_rows()) if x['name'] == 'G PAPA 1')\n"
+           "b = {'source': 'card', 'card': 'EOS_DIGITAL', 'dest': {'d': d, 'name': p.drive_rows()[d]['name'], 'path': ['CLIENT WORK']}}\n"
+           "x = go(b)\nout({'r': x, 'calls': m.calls, 'id': studio_file.load()['drives'].get('session_id')})")
+    check("... picking that drive in the box is their yes: it starts, and that drive is on file from now on",
+          r.get("r", {}).get("ok") is True and r.get("calls") == [str(moved / "CLIENT WORK")] and r.get("id") == "STRANGER", str(r))
+    set_rows(base, **{"G PAPA 1": {"id": None}})
+    r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls})")
+    check("an ID that can't be read today never stops a backup", r.get("r", {}).get("ok") is True and len(r.get("calls") or []) == 1, str(r))
+
+
+def t20_checks(work):
+    print("T20. Settings that can't be read: said, and nothing is started or saved over them")
+    base, home, env = world(work, "t20")
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 2)], first_number=1001)
+    (base / "drives" / "G PAPA" / "CLIENT WORK").mkdir()
+    r = py(env, "import backup_popup as p\ns = p.state()\nout({'first': s.get('first'), 'cant': s.get('cant_read')})")
+    check("no settings yet is a first-timer, as before", r == {"first": True, "cant": None}, str(r))
+    f = home / "studio.json"
+    f.write_bytes(b'{"drives": {"session": "/somewh')
+    was = f.read_bytes()
+    r = py(env, "import backup_popup as p, studio_file, backup_job\ns = p.state()\nout({'first': s.get('first'), 'cant': s.get('cant_read'), 'words': studio_file.CANT_READ, 'named': backup_job.ensure_naming()})")
+    check("a damaged Studio File with no version before: the box says so, and is not shown as a first time", r.get("first") is False and r.get("cant") and r["cant"] == r["words"], str(r))
+    check("... the job leaves the naming alone", not r.get("named") and f.read_bytes() == was, str(r))
+    r = py(env, ASK + "d = next(i for i, x in enumerate(p.drive_rows()) if x['name'] == 'G PAPA')\n"
+           "x = go({'source': 'card', 'card': 'EOS_DIGITAL', 'dest': {'d': d, 'name': p.drive_rows()[d]['name'], 'path': ['CLIENT WORK']}})\nout({'r': x, 'calls': m.calls, 'words': studio_file.CANT_READ})")
+    check("... Start starts nothing and says the same; the file is byte for byte what it was", r.get("r") == {"ok": False, "words": r.get("words")} and r.get("calls") == [] and f.read_bytes() == was, str(r))
+
+
+def t22_checks(work):
+    print("T22. The computer's own disk is full: said before anything starts")
+    base, home, env = world(work, "t22")
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 2)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    full = "import studio_file\nstudio_file.own_disk_full = lambda: 'NO ROOM.'\n"
+    r = py(env, full + f"import backup_job\nout(backup_job.start({str(slot)!r}, {str(dest)!r}))")
+    check("the job says so and starts nothing", r.get("ok") is False and r.get("why") == "NO ROOM." and not (home / "backup-job.json").exists() and not list(dest.iterdir()), str(r))
+    r = py(env, ASK + full + "d = next(i for i, x in enumerate(p.drive_rows()) if x['name'] == 'G PAPA')\n"
+           "x = go({'source': 'card', 'card': 'EOS_DIGITAL', 'dest': {'d': d, 'name': p.drive_rows()[d]['name'], 'path': ['CLIENT WORK']}})\nout({'r': x, 'calls': m.calls})")
+    check("the box says so, before where backups go is saved", r.get("r") == {"ok": False, "words": "NO ROOM."} and r.get("calls") == [] and not (home / "studio.json").exists(), str(r))
+
+
+def d2_checks(work):
+    print("D2. Your backups: Two copies, unless the copy is gone from its drive")
+    base, home, env = world(work, "d2")
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 3)], first_number=1001)
+    run("backup_job.py", "start", "--source", slot, "--dest", dest, "--second", base / "drives" / "LaCie", env=env)
+    st = wait(env)
+    look = ("import backups_page as b, second_copy\nasked = []\n{patch}"
+            "d = b.data()\nout({{'rows': [{{k: r.get(k) for k in ('copies', 'second_gone', 'checked')}} for r in d['rows']], 'asked': asked}})")
+    r = py(env, look.format(patch=""))
+    check("a backup with a second copy: two copies, as before", st.get("state") == "done" and r.get("rows") == [{"copies": 2, "second_gone": None, "checked": True}], f"{st} {r}")
+    pretend = ("def status(studio, quick=False):\n    asked.append(quick)\n    return {'state': %r, 'line': %r}\nsecond_copy.status = status\n")
+    r = py(env, look.format(patch=pretend % ("missing", "The second copy isn't on LaCie any more.")))
+    check("the second lane's quick look says it is gone: its line, in place of Two copies; only the quick look is asked",
+          [x.get("second_gone") for x in r.get("rows") or []] == ["The second copy isn't on LaCie any more."] and r.get("asked") == [True], str(r))
+    r = py(env, look.format(patch=pretend % ("done", "Second copy on LaCie")))
+    check("... it is there (or its drive is not plugged in): as before", [x.get("second_gone") for x in r.get("rows") or []] == [None], str(r))
+    r = py(env, look.format(patch="def status(studio, quick=False):\n    raise OSError('quiet')\nsecond_copy.status = status\n"))
+    check("... it can't be told: as before", [x.get("second_gone") for x in r.get("rows") or []] == [None], str(r))
+
+
+def t3_checks(work):
+    print("T3. The live picture takes every raw kind there is")
+    base, home, env = world(work, "t3")
+    s = base / "day" / "DCIM"
+    s.mkdir(parents=True)
+    for n in ("A.CR3", "A.3FR", "A.IIQ", "A.GPR", "A.TXT"):
+        (s / n).write_bytes(b"x")
+    r = py(env, "import backup_popup as p, pictures\npictures.embedded_jpeg = lambda f, edge: b'JPEG ' + Path(f).suffix.encode()\n"
+           f"p._job_session = lambda rec: Path({str(base / 'day')!r})\ngot = {{}}\n"
+           "for n in ('A.CR3', 'A.3FR', 'A.IIQ', 'A.GPR', 'A.TXT'):\n"
+           "    p.job_record = lambda: {'state': 'running', 'step': 'copying', 'private': {'last': 'DCIM/' + n}}\n"
+           "    b = p.live_preview()\n    got[n] = b.decode() if b else None\nout(got)")
+    check("a Hasselblad, Phase One and GoPro raw show as they copy, a Canon one as before, and anything else shows nothing",
+          r == {"A.CR3": "JPEG .CR3", "A.3FR": "JPEG .3FR", "A.IIQ": "JPEG .IIQ", "A.GPR": "JPEG .GPR", "A.TXT": None}, str(r))
+
+
 # ---------------------------------------------------------------- the pages themselves (--chrome)
 
 def page_checks(work, port):
@@ -931,6 +1243,23 @@ def page_checks(work, port):
             c.wait_for(f"{bar} && !{bar}.hidden", 30)
             btns = c.js(f"[...{bar}.querySelectorAll('.acts button')].map(b => b.textContent)")
             check("a stop with no report: Try again and Close, no See the report", btns == ["Try again", "Close"], str(btns))
+            # D6 and D2 on the list, T20 in the box
+            real = next(p.parent for p in (dest / ".studio").glob("*/manifest.json"))
+            m = json.loads((real / "manifest.json").read_text(encoding="utf-8"))
+            (real / "manifest.json").write_text(json.dumps(dict(m, unlisted=["DCIM/101CANON"])), encoding="utf-8")
+            (home / "studio.json").write_bytes(b'{"drives": {"sess')
+            for f in home.glob("studio.prev*"):
+                f.unlink()
+            c.open(url + "/backups")
+            c.wait_for("!!document.querySelector('.chk')", 30)
+            chk = c.js("[...document.querySelectorAll('.chk')].map(x => x.innerText).join('|')")
+            check("Your backups: a card that could not be read whole says so in its row", UNLISTED in chk and "Every photo checked" not in chk, chk)
+            c.open(url + "/home")
+            c.wait_for("!!document.getElementById('s1')", 30)
+            c.js("document.getElementById('s1').click()")
+            c.wait_for("!!document.getElementById('bkMsg') && !document.getElementById('bkMsg').hidden", 20)
+            check("the box, with settings that can't be read: it says so", "can't read" in c.js("document.getElementById('bkMsg').textContent").replace("\u2019", "'").lower(),
+                  c.js("document.getElementById('bkMsg').textContent"))
     finally:
         server.terminate()
         server.wait(timeout=20)
@@ -950,11 +1279,12 @@ def main():
         os.environ.pop(k, None)
     os.environ["STUDIO_NO_WINDOWS_FOR_TESTS"] = "1"
     os.environ["STUDIO_IDEAS_POPUP_FOR_TESTS"] = "off"
-    work = Path(tempfile.mkdtemp(prefix="drive-safety-job-"))
+    work = Path(tempfile.mkdtemp(prefix="drive-safety-job-")).resolve()     # (a drive is told by its path: spelled one way)
     os.environ["STUDIO_HOME"] = str(work / "never-used-home")     # nothing here may ever look at the real ~/.studio
     try:
         for name, fn in (("t21", t21_checks), ("d9", d9_checks), ("d18", d18_checks), ("t9", t9_checks), ("t4", t4_checks), ("t33", t33_checks),
-                         ("n2", n2_checks), ("n7", n7_checks), ("page", lambda w: page_checks(w, a.port))):
+                         ("n2", n2_checks), ("n7", n7_checks), ("d6", d6_checks), ("says", says_checks), ("t5", t5_checks), ("t6", t6_checks),
+                         ("t8", t8_checks), ("t20", t20_checks), ("t22", t22_checks), ("d2", d2_checks), ("t3", t3_checks), ("page", lambda w: page_checks(w, a.port))):
             if name == "page" and not a.chrome:
                 continue
             if only and name not in only:

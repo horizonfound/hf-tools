@@ -184,6 +184,7 @@ OUR_WORDS = {
     "done_plain": "Done.",
     "done_look": "Something needs a look: see the report",          # hers, from the backups list
     "done_sample": "Keep the card: this was a sample",              # the report's own words for a sample backup
+    # (a card or folder that could not be read whole, D6: backup_job.OUR_WORDS "unlisted" and "unlisted_folder")
     # the backup finished, and its records can't be read right now (the drive unplugged): not a problem, said as it is
     "done_away": "{drive} isn't plugged in right now. Plug it in to see this backup.",
     "done_away_plain": "I can't see this backup right now. If it is on a drive, plug the drive in.",
@@ -353,9 +354,11 @@ def _log(msg):
 # ---------------------------------------------------------------- the card, the drives, where backups go
 
 def cards_now():
-    """Every memory card that is in right now (this_computer.cards()), in the computer's own order."""
+    """Every memory card that is in right now, in the computer's own order: this_computer.cards() without a drive
+    they have said is theirs (studio_file.cards_in; T5, v26 drive safety)."""
     try:
-        return list(this_computer.cards())
+        import studio_file
+        return list(studio_file.cards_in())
     except (Exception, SystemExit):  # noqa: BLE001
         return []
 
@@ -411,10 +414,14 @@ def saved_place():
     """Where backups go now, as the box shows it: {"drive", "folders": [names], "here", "computer"} or None when
     nothing is on file. Names only. A drive that is not plugged in is named, with here False."""
     import studio_file
-    session = (studio_file.load().get("drives") or {}).get("session")
+    drives = studio_file.load().get("drives") or {}
+    session = drives.get("session")
     if not session or not isinstance(session, str):
         return None
-    p = Path(session)
+    # T8 (v26 drive safety): the saved drive under another name today is still the saved drive. Shown where it is;
+    # the Studio File follows it when Start is pressed (_dest), never on a look.
+    today = studio_file.drive_today(drives, "session")
+    p = Path(today["path"] if today["state"] == "elsewhere" and today.get("path") else session)
     try:
         here = p.is_dir()
     except OSError:
@@ -470,7 +477,7 @@ def recent_backups():
         shoots = [s for b in g["backups"] for s in b["shoots"]]
         out.append({"added": str(g.get("added") or "")[:10], "shoots": len(shoots),
                     "photos": sum(s.get("count") or 0 for s in shoots), "clips": sum(s.get("clips") or 0 for s in shoots),
-                    "checked": all(b.get("safe") is True for b in g["backups"])})
+                    "checked": all(b.get("safe") is True and not b.get("unlisted") for b in g["backups"])})
     return out
 
 
@@ -806,13 +813,15 @@ def jobs_card(rec, card):
             import cards
             fp = cards.fingerprint(card["path"])
             other = (not cards.same_card(mine, fp, studio=_records(rec), root=card["path"])) if fp else True
+            if other and fp and fp.get("partial"):
+                other = None        # D6: part of this card won't list just now, so a difference proves nothing
         except (Exception, SystemExit):  # noqa: BLE001
             return "unknown"
         # (one answer kept for each card that is in now; before N2 there was only ever the one)
         in_now = {str(c.get("path")) for c in cards_now()}
         for old in [x for x in list(_CARD_KEYS) if x[0] == card["path"] or x[0] not in in_now]:
             _CARD_KEYS.pop(old, None)
-        _CARD_KEYS[k] = "other" if other else "same"
+        _CARD_KEYS[k] = "unknown" if other is None else "other" if other else "same"
     return _CARD_KEYS[k]
 
 
@@ -947,7 +956,7 @@ def live_preview():
             real, top = src.resolve(), session.resolve()
             if top not in real.parents:
                 return _LIVE["body"]
-            if ext in pictures.RAW:
+            if ext in pictures.RAW or ext in this_computer.MORE_RAW:       # (T3, v26 drive safety: the one list of kinds)
                 body = pictures.embedded_jpeg(src, LIVE_EDGE)
             elif ext in (".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff") and time.time() - _LIVE["made"] >= LIVE_SLOW:
                 _LIVE["made"] = time.time()
@@ -1059,7 +1068,7 @@ def job_view(rec=None):
         since = _hours_since(rec.get("finished"))
         v["show"] = since is not None and since <= DONE_SHOWS_HOURS
         v["step"] = "done"
-        checked = sample = False
+        checked = sample = unlisted = False
         records = _records(rec)
         if records is not None:
             try:
@@ -1068,6 +1077,15 @@ def job_view(rec=None):
                 checked, sample = st.get("safe") is True, bool(st.get("sample"))
             except (Exception, SystemExit):  # noqa: BLE001
                 pass
+            # D6 (v26 drive safety): part of the card would not list, so nothing in it was copied: never "Every
+            # photo checked" and never "safe to format"
+            try:
+                import backup_job
+                unlisted = rec.get("unlisted") is True or backup_job.unlisted_in(records)
+            except (Exception, SystemExit):  # noqa: BLE001
+                unlisted = rec.get("unlisted") is True
+            if unlisted:
+                checked, v["unlisted"] = False, True
         v["checked"], v["sample"] = checked, sample
         # The card that is in now is not the card this backup was made from (card 1 out, card 2 in: cameras give
         # every card the same name). Nothing here may read as "the card in the slot is safe to format": the box
@@ -1119,6 +1137,9 @@ def job_view(rec=None):
             # the backup's records can't be read just now (the drive is unplugged, most likely): that is not
             # "something needs a look". Said as what it is, with nothing claimed and nothing to open.
             v.update(head=W("done_plain"), sub=W("done_away").format(drive=drive) if drive else W("done_away_plain"), link=None, backed="")
+        elif unlisted:
+            v.update(head=W("done_plain"), sub=backup_job.OUR_WORDS["unlisted_folder" if from_folder else "unlisted"],
+                     link={"kind": "report", "words": W("see_report")}, backed="")
         elif sample:
             v.update(head=W("done_plain"), sub=W("done_sample"), link={"kind": "report", "words": W("see_report")}, backed="")
         else:
@@ -1134,6 +1155,8 @@ def job_view(rec=None):
              link={"kind": "report", "words": W("see_report")} if has_report(_records(rec)) else None)
     if rec.get("nothing") is True:          # an empty card or folder: nothing was copied, nothing to try again
         v.update(sub="", sub_open="", link=None)
+    elif rec.get("damaged") is True:        # D8: its line says what to do; Try again would only say the same again
+        v.update(sub="", sub_open="")
     elif _again_ask(rec) is not None:       # the page's own job: Try again starts the same backup again
         v.update(again=W("try_again"), sub=W("problem_again"), sub_open=W("problem_again"))
     return v
@@ -1174,7 +1197,7 @@ def cards_so_far(records):
 def _again_ask(rec):
     """What Try again would start, from the job's own record (never from a page): (source, dest, second, shoot
     name), or None when the record does not say (then the card keeps its "press Start the backup again" line)."""
-    p = rec.get("private") if rec.get("state") == "problem" and not rec.get("nothing") else None
+    p = rec.get("private") if rec.get("state") == "problem" and not rec.get("nothing") and not rec.get("damaged") else None
     if not isinstance(p, dict) or not isinstance(p.get("source"), str) or not isinstance(p.get("dest"), str) or not p["source"] or not p["dest"]:
         return None
     second = p.get("second") if isinstance(p.get("second"), str) and p.get("second") else None
@@ -1194,6 +1217,10 @@ def again():
     if ask is None or mod is None or not hasattr(mod, "start"):
         return {"ok": False, "words": W("again_gone"), "job": job_view()}
     source, dest, second, name = ask
+    try:        # T8: the drive that backup was going onto is another one today
+        _same_drive(dest)
+    except Refused as r:
+        return {"ok": False, "words": r.words, "job": job_view()}
     # T9 (v26 drive safety): another card is in the reader than the one whose backup stopped (cameras give every
     # card the same name). Nothing is started: before, that card was quietly backed up as a new backup, and the
     # stopped one was never finished. The job's own line says the two ways on.
@@ -1253,14 +1280,22 @@ def card_box(view=None):
     return f"<div class='bk'><b class='{cls}'>{e(v['head'])}</b><small>{e(v.get('sub') or '')}{lk}</small>{note}</div>"
 
 
+def cant_read_settings():
+    """T20 (v26 drive safety): the plain line when the Studio File is there and can't be read, else ""."""
+    import studio_file
+    studio_file.load()
+    return studio_file.CANT_READ if studio_file.state() == "unreadable" else ""
+
+
 def state():
     card = the_card()
     saved = saved_place()
     rows = drive_rows()
-    return {"ok": True, "card": {"name": card["name"], "files": card["files"]} if card else None,
+    cant = cant_read_settings() if saved is None else ""
+    return dict({"cant_read": cant} if cant else {}, **{"ok": True, "card": {"name": card["name"], "files": card["files"]} if card else None,
             "drives": [{"d": i, "name": str(r["name"]), "free": free_words(int(r.get("free_gb") or 0))} for i, r in enumerate(rows)],
-            "saved": saved, "first": saved is None, "naming": naming_now(), "recent": recent_backups(), "job": job_view(),
-            "next_card": next_card_name()}
+            "saved": saved, "first": saved is None and not cant, "naming": naming_now(), "recent": recent_backups(), "job": job_view(),
+            "next_card": next_card_name()})
 
 
 # ---------------------------------------------------------------- Start the backup
@@ -1269,12 +1304,36 @@ _PICKING = threading.Lock()     # one folder window at a time from this server
 _STARTING = threading.Lock()    # one Start at a time: two presses never save two places or start two jobs
 
 
+def _same_drive(dest):
+    """T8 (v26 drive safety), for a place that is used without being picked now: when it is the saved place (or in
+    it) and another drive sits there today, refuse in the drive's own words. The saved drive under another name
+    is refused too, with the way on: the box finds it. "Can't tell" is never a stop (studio_file.drive_today)."""
+    import studio_file
+    d = studio_file.load().get("drives") or {}
+    if not isinstance(d.get("session"), str) or not (_inside(dest, d["session"]) or _inside(d["session"], dest)):
+        return
+    today = studio_file.drive_today(d, "session")
+    if today["state"] == "other":
+        raise Refused(today.get("words") or W("dest_gone"), 409)
+    if today["state"] == "elsewhere":
+        raise Refused(W("again_gone"), 409)
+
+
 def _dest(body, card_path):
     """The exact folder the backup goes in, from what the page sent: (path, computer). Raises Refused."""
     import studio_file
     dest = body.get("dest")
     if dest == {"saved": True}:
-        session = (studio_file.load().get("drives") or {}).get("session")
+        drives = studio_file.load().get("drives") or {}
+        session = drives.get("session")
+        # T8 (v26 drive safety): they did not pick the drive this time, so it must be the very drive on file. The
+        # same drive under another name today is followed; another drive at that path is not theirs to fill: its
+        # own words are said, and nothing is started ("can't tell" is never a stop: studio_file.drive_today).
+        today = studio_file.drive_today(drives, "session")
+        if today["state"] == "other":
+            raise Refused(today.get("words") or W("dest_gone"), 409)
+        if today["state"] == "elsewhere" and today.get("path") and Path(today["path"]).is_dir():
+            session = studio_file.follow_drive("session") or today["path"]
         if not session or not Path(session).is_dir():
             raise Refused(W("dest_gone"), 409)
         return Path(session), False
@@ -1310,6 +1369,13 @@ def start(body):
     mod = job_module()
     if mod is None or not hasattr(mod, "start"):
         return {"ok": False, "words": W("not_ready")}
+    # T22, T20 (v26 drive safety): asked before anything is picked, saved or started
+    full = studio_file.own_disk_full()
+    if full:
+        return {"ok": False, "words": full}
+    studio_file.load()
+    if studio_file.cant_read():
+        raise Refused(studio_file.CANT_READ, 409)
     # Card 2 is in (same shoot): the backup it goes with is the one the last job made, read from the job's own
     # record NOW (starting replaces that record). The page says only "the last one"; it never names a backup.
     with_ = None
@@ -1367,7 +1433,12 @@ def start(body):
         # v41 (Nicole, Dec 14): a folder on the second drive, picked like the first; the top of the drive otherwise
         second_path = str(_limited(lambda: walk(srow["path"], second.get("path") or []), LIST_SECONDS + 2))
     need = studio_file.room_needed(source)
-    got = studio_file.set_backup_place(place, source=source, need=need, computer=computer)
+    # picked (T8): the drive and folder were chosen in this opening of the box: that is their yes to this drive
+    try:
+        got = studio_file.set_backup_place(place, source=source, need=need, computer=computer, picked=body.get("dest") != {"saved": True})
+    except OSError as e:
+        _log(f"where backups go could not be saved ({e.__class__.__name__})")
+        raise Refused(getattr(e, "words", None) or W("cant_start"), 409)
     if got["state"] == "stop":
         raise Refused(got["why"], 409)
     note_start(body["source"] == "folder")
@@ -1565,7 +1636,10 @@ def handle_post(handler, path, query):
                 import studio_file
                 if set(body) != {"offered"} or type(body["offered"]) is not int or not 1 <= body["offered"] <= len(studio_file.OFFERED):
                     raise Refused(arrange.NOT_UNDERSTOOD, 400)
-                studio_file.set_offered(body["offered"])
+                try:
+                    studio_file.set_offered(body["offered"])
+                except OSError as e:        # T20: settings that can't be read or saved: nothing was changed
+                    return _send(handler, {"ok": False, "words": getattr(e, "words", None) or W("didnt_work")}, 409)
                 return _send(handler, {"ok": True, "naming": naming_now()})
             if path == "/backup-pick":
                 if body != {}:
@@ -2104,7 +2178,7 @@ const BK = (function(){
     if (mine !== opened || box.hidden) return false; if (!d || !d.ok) { if (!S) { $('bkS').textContent = ''; $('bkS').append(el('p', '', BW.didnt_work)); } return false; }
     const first = !S, was = S ? JSON.stringify([S.card, S.drives, S.saved]) : ''; const keepNaming = S && S.naming; S = d; if (keepNaming && SHOWNS) S.naming = keepNaming;
     if (d.job && d.job.ok) job = d.job;
-    if (first) { DEST = (S.saved && S.saved.here) ? {kind: 'saved'} : null;
+    if (first) { DEST = (S.saved && S.saved.here) ? {kind: 'saved'} : null; if (S.cant_read) MSG = S.cant_read;
       // opened from the Your backups page's Change (the drive and folder list, like the first time) or its
       // "Back up a folder instead" (the box, with that link in front of them)
       if (MODE === 'change' && !running()) { change(); return true; }
@@ -2145,7 +2219,7 @@ const BK = (function(){
   async function tick(){
     let v = null; try { v = await (await fetch('/backup-job', {cache: 'no-store'})).json(); } catch (e) {}
     if (v && v.ok) { const was = job; job = v;
-      if (was && was.state === 'running' && v.state === 'done' && v.show) { if (v.checked) notifyDone(v); else toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, v.backed || ''); }
+      if (was && was.state === 'running' && v.state === 'done' && v.show) { if (v.checked) notifyDone(v); else if (v.unlisted) toast(v.head, v.sub); else toast(v.from_folder ? BW.toast_done_folder_b : BW.toast_done_b, v.backed || ''); }
       paintPanel();
       if (v.show) paintCard(); else if (window.BK_PAINT) window.BK_PAINT(v); else if (n1.dataset.bk && box.hidden && !window.MK_HOLD && !window.AY_HOLD) { location.reload(); return; }
       if (!box.hidden && S) { const moved = !was || was.state !== v.state || was.step !== v.step || was.show !== v.show;

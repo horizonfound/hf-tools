@@ -48,24 +48,32 @@ def words(text):
 
 
 def is_card(path):
-    """A drive of its own with a DCIM folder at the top (what a camera makes). Never a folder on another drive."""
+    """A drive of its own with a DCIM folder at the top (what a camera makes). Never a folder on another drive,
+    and never a drive they have said is theirs (T5, v26 drive safety: drives.mine in the Studio File)."""
     path = Path(path)
     try:
-        return os.path.ismount(str(path)) and (path / "DCIM").is_dir()
+        if not (os.path.ismount(str(path)) and (path / "DCIM").is_dir()):
+            return False
     except OSError:
         return False
+    try:
+        import studio_file
+        return not studio_file.mine(path)
+    except Exception:  # noqa: BLE001  (settings that can't be read: a card, as before)
+        return True
 
 
 def backed_up(path):
     """True when the card ledger holds a finished backup of this very card (same files, same sizes): every file
-    copied and checked, and no problems on record."""
+    copied and checked, and no problems on record. Never for a card that can't be listed whole right now, or one
+    whose backup could not read a folder on it (D6, v26 drive safety)."""
     try:
-        _, held = cards.check(path)
-        if not held:
+        fp, held = cards.check(path)
+        if not held or (fp or {}).get("partial"):
             return False
         m = json.loads((Path(held["studio"]) / "manifest.json").read_text(encoding="utf-8"))
         files = m.get("files", {})
-        return bool(files) and not m.get("problems") and all(v.get("dest", {}).get("ok") for v in files.values())
+        return bool(files) and not m.get("problems") and not m.get("unlisted") and all(v.get("dest", {}).get("ok") for v in files.values())
     except (Exception, SystemExit):  # noqa: BLE001  (anything unreadable means "not known to be safe")
         return False
 

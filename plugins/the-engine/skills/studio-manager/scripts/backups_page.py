@@ -302,9 +302,10 @@ function countCell(s){
   return c ? one(c, W.clip, W.clips) : one(p, W.photo, W.photos);
 }
 function checkCell(s){
-  const day = shortDay(s.added), copies = s.copies === 2 ? W.two_copies : s.copies === 1 ? W.one_copy : '';
+  const day = shortDay(s.added), copies = s.second_gone ? s.second_gone : s.copies === 2 ? W.two_copies : s.copies === 1 ? W.one_copy : '';
   if (s.checked === true) { const t = (s.clips && !s.count) ? W.checked_clips : s.clips ? W.checked_both : W.checked;
     return `<div class="chk">${esc(t)}<small>${esc([day, copies].filter(Boolean).join(' · '))}</small></div>`; }
+  if (s.unlisted) return `<div class="chk no">${esc(s.unlisted)}<small>${esc(day)}</small></div>`;       // D6, v26 drive safety
   if (s.sample) return `<div class="chk plain">${esc(W.sample)}<small>${esc(day)}</small></div>`;
   if (s.checked === false) return `<div class="chk no">${esc(W.needs_look)}<small>${esc(day)}</small></div>`;
   return `<div class="chk plain"><small>${esc(day)}</small></div>`;
@@ -511,6 +512,10 @@ def rows(groups):
                     if at > 0:
                         spans.add(by_time[0])
             safe = b.get("safe")
+            # D6 (v26 drive safety): part of the card would not list: never "Every photo checked" (look_again)
+            unlisted = b.get("unlisted") if isinstance(b.get("unlisted"), str) else ""
+            if unlisted:
+                safe = None
             checked = True if safe is True else False if (safe is False and b.get("known")) else None
             copies = None
             if b.get("known") and safe is True:
@@ -525,11 +530,62 @@ def rows(groups):
                     "added": str(b.get("added") or "")[:10], "checked": checked, "sample": bool(b.get("sample")),
                     "copies": copies, "cards": n_cards if i in spans else 0,
                     "card_no": int(b.get("card_no") or 1) if (i in spans and SAY_WHICH_CARD) else 0,
+                    # (only when there is something to say: the ordinary row is what it was)
+                    **({"unlisted": unlisted} if unlisted else {}),
+                    **({"second_gone": b["second_gone"]} if copies == 2 and b.get("second_gone") else {}),
                     # a rename needs the folder there and the backup's own records readable
                     "can_rename": bool(s.get("plugged")) and bool(s.get("found")) and bool(b.get("known"))})
     # (a stable sort: shoots backed up and shot on the same day stay as the backups list has them, card 1 before card 2)
     out.sort(key=lambda r: (r["added"], r["shot"] or ""), reverse=True)
     return out
+
+
+def _note_of(s):
+    """The note a queue row keeps of which drive its backup is on (where.drive_note), or None: T6. (The queue is
+    the kits lane's: "drive" is the name the card list uses; "drive_note" is read too.)"""
+    return next((s[k] for k in ("drive", "drive_note") if isinstance(s.get(k), dict) and s[k].get("id")), None)
+
+
+def _quick_look(studio):
+    """D2 (v26 drive safety). The second copy's line when its drive is plugged in and none of the copy is there any
+    more; "" otherwise (it is there, its drive is not plugged in, or it can't be told: "Two copies", as before).
+    Only the QUICK look is ever asked (the copy's own top folders): never a backup's whole list of files."""
+    try:
+        import inspect
+        import second_copy
+        if "quick" not in inspect.signature(second_copy.status).parameters:
+            return ""
+        got = second_copy.status(studio, quick=True)
+        if got.get("state") in ("done", "copying", "stopped"):
+            return ""
+        return " ".join(str(got.get("line") or "").split())[:200]
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
+def look_again(groups):
+    """What home_base.backups() does not say about a backup whose records it could read, put on it for rows(): "unlisted", our
+    line, when part of the card would not list (D6: its photos were never copied), and "second_gone", the second
+    copy's own line, when the copy is no longer on its drive (D2). Anything that can't be told is left as it is."""
+    import backup_job
+    import edit_queue
+    import home_base
+    at = {str(s["id"]): s for s in edit_queue.load().get("shoots") or [] if isinstance(s, dict) and s.get("id")}
+    for g in groups:
+        for b in g.get("backups") or []:
+            if not b.get("known"):
+                continue
+            row = next((at[x["id"]] for x in b.get("shoots") or [] if x.get("id") in at), None)
+            studio = _records_of(row) if row else None
+            if studio is None:
+                continue
+            if backup_job.unlisted_in(studio):
+                b["unlisted"] = backup_job.OUR_WORDS["unlisted_folder" if b.get("folder") else "unlisted"]
+            if b.get("second") and b.get("safe") is True:
+                gone = _quick_look(studio)
+                if gone:
+                    b["second_gone"] = gone
+    return groups
 
 
 def where_now():
@@ -550,7 +606,12 @@ def data():
     import home_base
     out = {"ok": True, "rows": [], "where": where_now(), "stamp": ""}
     try:
-        out["rows"] = rows(home_base.backups())
+        groups = home_base.backups()
+        try:
+            look_again(groups)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (an extra look: the list itself is still drawn)
+            _log(f"the extra look at the backups failed ({e.__class__.__name__})")
+        out["rows"] = rows(groups)
     except (Exception, SystemExit) as e:  # noqa: BLE001  (an unreadable queue.json ends edit_queue.load with SystemExit)
         out["problem"] = e.__class__.__name__
     try:
@@ -572,8 +633,21 @@ def _shoot(sid):
 
 
 def _records_of(s):
+    """The records of the backup a queue row is about, where they are today: T6 (v26 drive safety), a row that notes
+    its drive is found on that drive under whatever name it has now, and never on another drive at the old path."""
     import home_base
-    return home_base.records_of(s.get("studio")) if isinstance(s.get("studio"), str) else None
+    import where
+    if not isinstance(s.get("studio"), str):
+        return None
+    note = _note_of(s)
+    if note:
+        there = where.today(s["studio"], note)
+        if there is not None:
+            return home_base.records_of(str(there))
+        here = this_computer.drive_id(s["studio"])
+        if here and str(here) != str(note["id"]):
+            return None
+    return home_base.records_of(s["studio"])
 
 
 _RENAMING = threading.Lock()
