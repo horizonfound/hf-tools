@@ -26,7 +26,7 @@ group, a scratch STUDIO_HOME, self-made tones for songs. No browser, no page ser
 no drive that is really plugged in. "Another drive" is os.link made to refuse, as a drive with no hard links does.
 Every piece of plugin code runs in a small program of its own and answers in JSON.
 
-    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49|t6|t16|t5|n8|t3|t46]
+    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49|t6|t16|t5|n8|t3|t46|review]
 
 DRIVE_SAFETY_SCRIPTS=<the studio-manager scripts folder of another copy> points the test at that copy (how each
 check was seen to fail on the scripts as they were before the change).
@@ -604,39 +604,31 @@ c2 = down / "more"; c2.mkdir(); b2 = c2 / "IMG_0002.MOV"; b2.write_bytes(os.uran
 res["taken"] = choose(b2) + [(talk / "IMG_0002 (2).MOV").is_file() and sha(talk / "IMG_0002 (2).MOV") == sha(b2)]
 # 3. the copy comes out wrong at the right length (the drive stores other bytes): a stand-in for both ways of copying
 c = down / "IMG_0003.MOV"; c.write_bytes(os.urandom(300_000))
-real_copy2, real_place = shutil.copy2, posts.into_place
-def bad_copy2(src, dst, *x, **k):
-    real_copy2(src, dst, *x, **k)
+real_stat = shutil.copystat                      # what every way of copying calls once the bytes are written
+def bad_stat(src, dst, *x, **k):
+    real_stat(src, dst, *x, **k)
     with open(dst, "r+b") as f:
         f.seek(100_000); f.write(b"\\0" * 4096)
-    return dst
-def bad_place(part, dst):
-    with open(part, "r+b") as f:
-        f.seek(100_000); f.write(b"\\0" * 4096)
-    return real_place(part, dst)
-shutil.copy2, posts.into_place = bad_copy2, bad_place
+shutil.copystat = bad_stat
 res["wrong"] = choose(c) + [(talk / "IMG_0003.MOV").exists(), listing(talk), listing(KD / "copies-set-aside") if (KD / "copies-set-aside").is_dir() else []]
-shutil.copy2, posts.into_place = real_copy2, real_place
+shutil.copystat = real_stat
 # 4. the copy can't be finished (a full drive): nothing hidden is left behind
 d = down / "IMG_0004.MOV"; d.write_bytes(os.urandom(300_000))
-def full_copy2(src, dst, *x, **k):
-    with open(dst, "wb") as f:
-        f.write(b"x" * 1000)
+def full_stat(src, dst, *x, **k):
     raise OSError(errno.ENOSPC, "No space left on device")
-def full_place(part, dst):
-    raise OSError(errno.ENOSPC, "No space left on device")
-shutil.copy2, posts.into_place = full_copy2, full_place
-res["full"] = choose(d) + [listing(talk)]
-shutil.copy2, posts.into_place = real_copy2, real_place
+shutil.copystat = full_stat
+res["full"] = choose(d) + [listing(talk), sorted(n for n in listing(KD) if n == "bring-in")]
+shutil.copystat = real_stat
 # 5. half-copies an older version left: only one more than a day old, with one name, is taken away, and only when a copy is made
 old = talk / ".Old take.MOV.part"; old.write_bytes(b"x" * 5000); t = time.time() - 3 * 86400; os.utime(old, (t, t))
-cut = talk / "Cut off.MOV.studio-partial"; cut.write_bytes(b"x" * 5000); os.utime(cut, (t, t))
-cut2 = talk / "Cut off today.MOV.studio-partial"; cut2.write_bytes(b"x" * 5000)
+(KD / "bring-in").mkdir(exist_ok=True)
+(KD / "bring-in" / ("ab" * 12 + ".part")).write_bytes(b"x" * 5000)      # what a stopped copy of today's leaves
+(KD / "bring-in" / "something else.txt").write_bytes(b"theirs")
 new = talk / ".Fresh take.MOV.part"; new.write_bytes(b"x" * 5000)
 twin = talk / ".Twin.MOV.part"; twin.write_bytes(b"x" * 5000); real_link(twin, WORK / "twin-second-name"); os.utime(twin, (t, t))
 theirs = talk / ".notes.part"; theirs.write_bytes(b"theirs"); os.utime(theirs, (t, t))
 e = down / "IMG_0005.MOV"; e.write_bytes(os.urandom(50_000))
-res["clear"] = choose(e) + [listing(talk)]
+res["clear"] = choose(e) + [listing(talk), listing(KD / "bring-in")]
 # 5b. a locked original (the camera's Protect mark, Finder's Locked): whatever the answer, no locked half-file stays
 import stat, this_computer
 lk = down / "IMG_0009.MOV"; lk.write_bytes(os.urandom(40_000)); os.chflags(lk, stat.UF_IMMUTABLE)
@@ -682,19 +674,14 @@ mine = KIT / "Music" / "Slow morning.wav"
 res["copy"] = [code, ans.get("words"), mine.is_file() and sha(mine) == sha(b / "Music" / "Slow morning.wav"),
                mine.is_file() and not os.path.samefile(mine, b / "Music" / "Slow morning.wav"),
                mine.is_file() and int(mine.stat().st_mtime) == int((b / "Music" / "Slow morning.wav").stat().st_mtime)]
-real_copy2, real_place = shutil.copy2, posts.into_place
-def bad_copy2(src, dst, *x, **k):
-    real_copy2(src, dst, *x, **k)
+real_stat = shutil.copystat
+def bad_stat(src, dst, *x, **k):
+    real_stat(src, dst, *x, **k)
     with open(dst, "r+b") as f:
         f.seek(5000); f.write(b"\\0" * 512)
-    return dst
-def bad_place(part, dst):
-    with open(part, "r+b") as f:
-        f.seek(5000); f.write(b"\\0" * 512)
-    return real_place(part, dst)
-shutil.copy2, posts.into_place = bad_copy2, bad_place
+shutil.copystat = bad_stat
 code, ans = reel_page.bring_song({"kit": KIT.name, "song": by["Blue hour"]["id"]})
-shutil.copy2, posts.into_place = real_copy2, real_place
+shutil.copystat = real_stat
 os.link = real_link
 res["wrong"] = [code, ans.get("ok"), ans.get("words"), (KIT / "Music" / "Blue hour.wav").exists()]
 res["music"] = sorted(os.listdir(KIT / "Music"))
@@ -723,12 +710,12 @@ def t14(top, base):
           len(wr[6]) == 1 and wr[6][0].startswith("IMG_0003.MOV"), wr[6])
     fu = got["full"]
     check("T14: a copy that can't be finished (a full drive) says so and leaves no hidden half-file behind",
-          fu[1] is False and isinstance(fu[3], str) and not any("IMG_0004" in n for n in fu[4]), fu)
+          fu[1] is False and isinstance(fu[3], str) and not any("IMG_0004" in n for n in fu[4]) and fu[5] == [], fu)
     cl = got["clear"]
     check("T14: a half-copy an older version left more than a day ago is taken away the next time a video is copied there",
           cl[1] is True and ".Old take.MOV.part" not in cl[4], cl)
-    check("T14: so is the checked copy's own half-file when a stop part way left one more than a day ago, and not one from today",
-          "Cut off.MOV.studio-partial" not in cl[4] and "Cut off today.MOV.studio-partial" in cl[4], cl[4])
+    check("T14: so is what a stopped copy left in the post's own hidden folder, and nothing there that isn't ours",
+          cl[5] == ["something else.txt"], cl[5])
     check("T14: one written in the last day, one with a second name, and a file that isn't ours are all left alone",
           {".Fresh take.MOV.part", ".Twin.MOV.part", ".notes.part"} <= set(cl[4]), cl[4])
     lo = got["locked"]
@@ -805,6 +792,8 @@ reset(); got["nosave"] = child("nosave", queue()[2])
 got["nosave_job"] = (reel_page.read_job(KIT) or {}).get("state"); got["noted"] = look()
 # something else under that name: never told as saved, never told as nothing
 reset(); child("killed", queue()[2]); v = KIT / "Reels" / os.listdir(KIT / "Reels")[0]; v.write_bytes(b"something else"); got["not_ours"] = look()
+# they renamed the finished video before the page looked again
+reset(); child("killed", queue()[2]); v = KIT / "Reels" / os.listdir(KIT / "Reels")[0]; v.rename(v.with_name("Our film.mp4")); got["renamed"] = look()
 # stopped before the name was given: nothing is there, and the page says so
 reset(); child("before", queue()[2]); got["before"] = look()
 out(got)
@@ -864,6 +853,9 @@ def n38(top, base):
     no = got["not_ours"]
     check("N38: another file under that name is never told as saved, and never as 'Nothing was saved'",
           no["state"] == "problem" and "can't tell" in (no["problem"] or "") and "Nothing was saved" not in (no["problem"] or "") and no["made"] == [], no)
+    rn = got["renamed"]
+    check("N38: a finished video they renamed before the page looked is never told as 'Nothing was saved'",
+          rn["state"] == "problem" and "can't tell" in (rn["problem"] or "") and rn["reels"] == ["Our film.mp4"], rn)
     check("N38: stopped before the name was given: nothing is in the folder, and the page says nothing was saved, as before",
           got["before"]["state"] == "problem" and "Nothing was saved" in (got["before"]["problem"] or "") and got["before"]["reels"] == [], got["before"])
 
@@ -1368,7 +1360,205 @@ def t46(top, base):
     check("ordinary day: with no list before, it numbers from 1", code == 0 and code2 == 0 and "New since" not in text + text2, (text, text2))
 
 
-GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49, "t6": t6, "t16": t16, "t5": t5, "n8": n8, "t3": t3, "t46": t46}
+# ---------------------------------------------------------------- the review's findings (v26 drive safety)
+
+REVIEW_COPY = """
+import builtins, reel_page, talking_page, talking_rec as TR
+talk = KIT / "Talking"; talk.mkdir(exist_ok=True); down = WORK / "Down"; down.mkdir()
+real_link, real_open = os.link, builtins.open
+def no_link(s, d, *a, **k):                       # another drive for what comes in; ordinary links inside the post kit
+    if str(s).startswith(str(down)): raise OSError(errno.EXDEV, "Cross-device link")
+    return real_link(s, d, *a, **k)
+os.link = no_link
+def choose(f):
+    os.environ["STUDIO_PICK_FILES_FOR_TESTS"] = json.dumps([str(f)])
+    code, a = talking_page.choose_video({"kit": KIT.name}); return [code, a.get("ok"), a.get("name"), a.get("words")]
+res = {}
+# stopped in the instant between the two names, renamed by hand, then another video of the same camera name
+a = down / "IMG_0001.MOV"; a.write_bytes(b"A" * 300000)
+pid = os.fork()
+if pid == 0:
+    os.environ["STUDIO_LINK_STOP_FOR_TESTS"] = "IMG_0001.MOV|" + str(WORK / "mark"); choose(a); os._exit(0)
+os.waitpid(pid, 0)
+res["stopped"] = (WORK / "mark").exists()
+os.rename(talk / "IMG_0001.MOV", talk / "Our story.MOV")
+h = sha(talk / "Our story.MOV")
+(down / "100B").mkdir(); b = down / "100B" / "IMG_0001.MOV"; b.write_bytes(b"B" * 200000)
+res["twin"] = choose(b) + [sha(talk / "Our story.MOV") == h, sorted(os.listdir(talk))]
+# the copy can't be read back
+c = down / "IMG_0002.MOV"; c.write_bytes(os.urandom(300000)); reads = []
+def counted(p, mode="r", *x, **k):
+    if isinstance(p, (str, Path)) and "r" in mode and "b" in mode:
+        reads.append(str(p))
+        if BAD and (str(p).startswith(str(talk)) or "bring-in" in str(p)): raise OSError(errno.EIO, "Input/output error")
+    return real_open(p, mode, *x, **k)
+builtins.open = counted
+BAD = True
+res["readback"] = choose(c) + [sorted(os.listdir(talk)), sorted(TR._plain_videos(KIT, "Talking")), (KD / "bring-in").exists()]
+BAD = False; reads.clear()
+res["again"] = choose(c) + [reads.count(str(c))]
+builtins.open = real_open
+# the original changes while it is copied
+d = down / "IMG_0003.MOV"; d.write_bytes(os.urandom(300000))
+def moving(p, mode="r", *x, **k):
+    if str(p) == str(d) and "b" in mode:
+        t = time.time() + 60; os.utime(d, (t, t))
+    return real_open(p, mode, *x, **k)
+builtins.open = moving
+res["moving"] = choose(d) + [(talk / "IMG_0003.MOV").exists()]
+builtins.open = real_open
+out(res)
+"""
+
+REVIEW_SONG = """
+import reel_page
+k = KIT.parent / "2026-11-02 Other shoot"; (k / ".kit").mkdir(parents=True); (k / "Music").mkdir()
+rec = json.loads((KD / "kit.json").read_text(encoding="utf-8")); rec["name"] = rec["folder"] = k.name
+(k / ".kit" / "kit.json").write_text(json.dumps(rec), encoding="utf-8")
+tone(k / "Music" / "Golden.wav", 440, 20)
+reel_page.save_trim(k, reel_page.list_songs(k)[0]["id"], 2, 14)
+o = reel_page.other_songs(KIT)
+(KD / "song-trims.json").write_text("{}", encoding="utf-8"); os.chmod(KD / "song-trims.json", 0)
+try:
+    code, a = reel_page.bring_song({"kit": KIT.name, "song": o[0]["id"]}); got = [code, a.get("ok"), a.get("words")]
+except Exception as e:
+    got = ["raised", False, getattr(e, "words", str(e))]
+os.chmod(KD / "song-trims.json", 0o644)
+out({"got": got, "music": sorted(os.listdir(KIT / "Music"))})
+"""
+
+REVIEW_REEL = """
+import shutil, subprocess, reel_page, reels
+SC = Path(sys.path[0])
+def cmd(n, *a):
+    r = subprocess.run([sys.executable, str(SC / n), *a], capture_output=True, text=True); return [r.returncode, r.stdout + r.stderr]
+page_save(reel_page, reel_page.state(KIT), [1, 2, 3], 0)
+cmd("kit.py", "picks", KIT.name, "--reel", "1,2,3")
+reel_page.version_from_page({"kit": KIT.name, "op": "new", "kind": "photos"})
+cmd("kit.py", "picks", KIT.name, "--reel", "4,5,6")
+st = reel_page.state(KIT); page_save(reel_page, st, [4, 5], st["rev"])
+(KIT / "Footage").mkdir(exist_ok=True); shutil.copy(os.environ["T_CLIP"], KIT / "Footage" / "clip.mov")
+f = WORK / "m.json"; f.write_text(json.dumps({"moments": [{"video": "clip.mov", "start": 1, "end": 5, "label": "Laughing"}]}), encoding="utf-8")
+good, prev = (KD / "reel-page.json").read_bytes(), (KD / "reel-page.prev.json").read_bytes()
+def kit_pick(): return json.loads((KD / "kit.json").read_text(encoding="utf-8"))["picks"].get("reel")
+def clips():
+    rec = reel_page.load(KIT)
+    return {v: [m.get("label") for m in reel_page.moments_of(d)] for v, d in reels.each(rec, reel_page.REEL_LIVE, reel_page.REEL_FIRST)}
+res = {"open": reels.current(reel_page.load(KIT), reel_page.REEL_FIRST), "before": kit_pick()}
+(KD / "reel-page.json").write_bytes(b"")
+res["moments"] = cmd("footage.py", "moments", KIT.name, "--file", str(f)) + [clips()]
+(KD / "reel-page.json").write_bytes(b""); (KD / "reel-page.prev.json").write_bytes(prev)
+res["picks"] = cmd("kit.py", "picks", KIT.name, "--reel", "7,8") + [kit_pick()]
+# damaged, and no earlier save
+(KD / "reel-page.json").write_bytes(b"{ cut"); (KD / "reel-page.prev.json").unlink()
+res["none_picks"] = cmd("kit.py", "picks", KIT.name, "--reel", "7,8") + [kit_pick()]
+res["style"] = cmd("style_notes.py", "add", KIT.name, "--format", "reel")
+res["timing"] = cmd("../../assistant-make-a-reel/scripts/timing_fix.py", "hear", KIT.name)
+res["untouched"] = (KD / "reel-page.json").read_bytes() == b"{ cut"
+import words_page
+kj = json.loads((KD / "kit.json").read_text(encoding="utf-8")); kj["reel"] = {"project": "Beach reel", "picks": "1,2,3"}
+(KD / "kit.json").write_text(json.dumps(kj), encoding="utf-8")
+code, a = words_page.add_to_queue({"kit": KIT.name, "piece": "reel"}); res["queue"] = [code, a.get("words"), reel_page.OUR_WORDS["record_damaged"]]
+# a drive too full to put the record back, looked at again and again by an open page
+for n in list(os.listdir(KD)):
+    if n.startswith("reel-page.damaged-"): os.unlink(KD / n)
+(KD / "reel-page.json").write_bytes(b'{"v": 1, "sav'); (KD / "reel-page.prev.json").write_bytes(prev)
+import arrange
+real = arrange.write_whole
+def full(p, d, *a, **k):
+    if Path(p).name == "reel-page.json": raise OSError(errno.ENOSPC, "No space left on device")
+    return real(p, d, *a, **k)
+arrange.write_whole = full
+for _i in range(5):
+    reel_page.handle_get(Handler(), "/reel-state", "kit=" + quote(KIT.name))
+arrange.write_whole = real
+res["kept"] = len([n for n in os.listdir(KD) if n.startswith("reel-page.damaged-")])
+out(res)
+"""
+
+REVIEW_MADE = """
+import reel_page
+page_save(reel_page, reel_page.state(KIT), [1, 2, 3], 0)
+HOW = os.environ["T_HOW"]
+def fake(cmd, left, cwd=None):                     # reel.py's own answer for a finished project; nothing real is made
+    p = Path(cmd[cmd.index("--status") + 1]); d = json.loads(p.read_text(encoding="utf-8"))
+    p.write_text(json.dumps({"for": d["for"], "ok": True, "dry": False, "project": "Beach reel", "song": None}), encoding="utf-8")
+    if HOW == "busy": os.chmod(KD / "reel-page.json", 0)
+    if HOW == "damaged":
+        (KD / "reel-page.json").write_bytes(b"")
+        if (KD / "reel-page.prev.json").exists(): (KD / "reel-page.prev.json").unlink()
+    return 0, "", ""
+reel_page._run_bounded = fake
+reel_page.this_computer.popen_detached = lambda *a, **k: None
+st = reel_page.state(KIT)
+code, a = reel_page.start_make({"kit": KIT.name, "stamp": st["stamp"], "picks": [{"n": n, "h": ""} for n in (1, 2, 3)], "vibe": "beat", "song": ""})
+ended = reel_page.cmd_job(KIT, (reel_page.read_job(KIT) or {}).get("id"))
+os.chmod(KD / "reel-page.json", 0o644)
+j = reel_page.job_for_page(KIT) or {}
+out({"start": code, "ended": ended, "state": j.get("state"), "project": j.get("project"), "problem": j.get("problem"), "words": j.get("words"),
+     "made": [m.get("project") for m in reel_page.load(KIT).get("made") or []],
+     "kit": (json.loads((KD / "kit.json").read_text(encoding="utf-8")).get("reel") or {}).get("project")})
+"""
+
+
+def review(top, base):
+    print("\nThe review's findings")
+    w = World(top, base, "review-copy")
+    code, text, got = w.py(REVIEW_COPY)
+    if not got:
+        return check("T14 review: the copy program ran", False, text)
+    tw = got["twin"]
+    check("T14 review: a copy stopped between its two names, then renamed by hand, is never written into by the next video of that name",
+          got["stopped"] is True and tw[1] is True and tw[4] is True and tw[5] == ["IMG_0001.MOV", "Our story.MOV"], (got["stopped"], tw))
+    rb = got["readback"]
+    check("T14 review: a copy that can't be read back is never under the video's name, never listed, and leaves nothing",
+          rb[1] is False and rb[4] == ["IMG_0001.MOV", "Our story.MOV"] and "img_0002.mov" not in rb[5] and rb[6] is False, rb)
+    check("T14 review: choosing it again brings it in under its own name, and reads the original once", got["again"][1:3] == [True, "IMG_0002.MOV"] and got["again"][4] == 1, got["again"])
+    check("T14 review: an original that changes while it is copied is not brought in", got["moving"][1] is False and got["moving"][4] is False, got["moving"])
+
+    nomode = os.name == "nt" or os.geteuid() == 0
+    if nomode:
+        skip("N35 review: a song brought in beside a list that will not open", "needs a file mode this computer or this user doesn't have")
+    else:
+        w = World(top, base, "review-song")
+        code, text, got = w.py(REVIEW_SONG)
+        check("N35 review: a song that came in is said to be in, with its trim named as left behind (never 'Nothing was changed')",
+              bool(got) and got["got"][:2] == [200, True] and "in this reel's music now" in got["got"][2] and "couldn't come along" in got["got"][2]
+              and got["music"] == ["Golden.wav"], got or text)
+
+    w = World(top, base, "review-reel")
+    sys.path.insert(0, str(ROOT / "tests"))
+    import reel_footage_check as rfc
+    code, text, got = w.py(REVIEW_REEL, {"T_CLIP": rfc.make_clips(w.work / "clips")["clip.mov"]})
+    if not got:
+        return check("D14 review: the which-reel program ran", False, text)
+    m = got["moments"]
+    check("D14 review: clips from the chat land in the reel being worked on when the record was damaged, and the command says it was put back",
+          got["open"] == "v2" and m[0] == 0 and m[2] == {"v2": ["Laughing"], "v1": []} and "NOTE:" in m[1], (got["open"], m))
+    check("D14 review: a photo pick from the chat never lands on the first reel in place of the open one",
+          got["picks"][0] == 0 and got["picks"][2] == got["before"] == [1, 2, 3], (got["picks"], got["before"]))
+    n = got["none_picks"]
+    check("D14 review: with no earlier save the pick stops in plain words, nothing changed", n[0] != 0 and "STOP:" in n[1] and "Traceback" not in n[1] and "set-aside" in n[1] and n[2] == [1, 2, 3], n)
+    for what, r in (("Here's what I'd change", got["style"]), ("Fix the timing", got["timing"])):
+        check(f"D14 review: \"{what}\" stops in plain words on a damaged record", r[0] != 0 and "STOP:" in r[1] and "can't be read" in r[1] and "set-aside" in r[1] and "Traceback" not in r[1], r)
+    check("D14 review: and none of them wrote over it", got["untouched"] is True)
+    check("D14 review: Add to my queue says why it can't tell", got["queue"][0] == 409 and got["queue"][1] == got["queue"][2], got["queue"])
+    check("D14 review: a drive too full to put the record back keeps one copy of the damaged file, not one a look", got["kept"] == 1, got["kept"])
+
+    for how in ("fine", "damaged") + (() if nomode else ("busy",)):
+        w = World(top, base, "review-made-" + how)
+        code, text, got = w.py(REVIEW_MADE, {"T_HOW": how})
+        if not got:
+            check(f"D14 review: the make program ran ({how})", False, text)
+        elif how == "fine":
+            check("ordinary day: a made reel is noted once, with no extra line", got["state"] == "done" and got["made"] == ["Beach reel"] and got["kit"] == "Beach reel"
+                  and not any("couldn't note it" in x for x in got["words"]), got)
+        else:
+            check(f"D14 review: a reel that is in CapCut is told as made when its record can't be noted ({how}), and the kit's own record has it",
+                  got["state"] == "done" and got["project"] == "Beach reel" and got["ended"] == 0 and any("couldn't note it" in x for x in got["words"]) and got["kit"] == "Beach reel", got)
+
+
+GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49, "t6": t6, "t16": t16, "t5": t5, "n8": n8, "t3": t3, "t46": t46, "review": review}
 
 
 def main():

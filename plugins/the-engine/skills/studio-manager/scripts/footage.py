@@ -343,6 +343,12 @@ def reel_pick(kit, reel=None):
 def reel_words(kit, reel):
     """A command's --reel: (the reel's id, a line saying which reel this is for when the shoot has several, else
     ""). (None, plain words) when --reel names none. No --reel: the reel being worked on on the reel page."""
+    with arrange.locked(reel_page.lock_path(kit)):       # v26 drive safety (D14, review): raises here when it can't be read (main says why)
+        rec, how = reel_page._strict(kit)
+        if how == "prev":
+            reel_page._put_back(kit, rec)
+            say("NOTE: the newest save of this shoot's reels couldn't be read, so it was put back from the last good "
+                "save (the damaged file is kept beside it). Tell them, and ask them to look that the reel is how they left it.")
     vid, why = reel_page.which_reel(kit, reel)
     if vid is None:
         return None, why

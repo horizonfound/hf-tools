@@ -673,6 +673,13 @@ def add_to_queue(body):
             pq.add_for_kit(p, kit, reel=reel)
             x = pq.kit_piece(p, kit, piece, version=reel)
             if x is None:
+                if piece == "reel":
+                    import reel_page           # v26 drive safety (D14, review): say why, when it is the reel's record
+                    if not reel_page.readable(kit):
+                        try:
+                            reel_page.load_strict(kit)
+                        except reel_page.RecordUnreadable as e:
+                            return _bad(e.words, 409)
                 return _bad(WORDS["cant_add"], 500)
             if x.get("status") not in ("green", "posted"):
                 pq.set_status(p, x, "green", by="words page")

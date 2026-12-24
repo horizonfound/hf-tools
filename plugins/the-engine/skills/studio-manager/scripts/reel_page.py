@@ -153,6 +153,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -1003,6 +1004,7 @@ OUR_WORDS = {
     # (v26 drive safety, T14) the other reel is on another drive, so the song WAS copied (and checked): the line above
     # would be false there. Drafts.
     "song_brought_copy": "{name} is in this reel's music now. Your other reel is on another drive, so I copied it and checked the copy.",
+    "song_brought_bare": "Its trim or its new name from the other reel couldn't come along, so check them in the song list.",
     "song_bring_busy": "A song or video is still being copied into this shoot. Give it a moment, then try again.",
     "song_bring_gone": "That song isn't in your other reel any more. Pick another, or press Add my music.",
     "song_bring_cant": "I couldn't add that song here. Press Add my music and drag it in instead.",
@@ -1092,6 +1094,8 @@ OUR_WORDS = {
     "already_making": "Your reel is already being made. One moment.",
     "interrupted": "Making your reel stopped before it finished. Nothing was made. Press Make my reel again.",
     # a job stopped after CapCut had the project but before this page noted it (v19 review): never "nothing was made"
+    # v26 drive safety (review): the CapCut project is made, and the reel's record could not be read or saved to note it
+    "made_not_noted": "It's in CapCut as {project}, but I couldn't note it on this page. Don't make it again: open CapCut to see it.",
     "interrupted_made": "Making your reel stopped right at the end. It's in CapCut as {project}, but I didn't get to note it here. Open CapCut to see it.",
     # her "at the top of your projects" line is only true when the reel is in CapCut's list (v19 review): on a PC with
     # CapCut open, or when CapCut's list couldn't be saved, it waits until CapCut is closed (capcut.write.waiting)
@@ -1372,6 +1376,20 @@ def _write_bytes_whole(path, data):
         raise
 
 
+def _damaged_kept(p, data):
+    """v26 drive safety (D14, review): are these very bytes kept aside already? (A drive too full to put the record back
+    was asked again every few seconds by an open page, and every try kept one more copy of the same damaged file.)"""
+    for n in _listing(p.parent):
+        if n.startswith("reel-page.damaged-") and n.endswith(".json"):
+            try:
+                f = p.with_name(n)
+                if f.stat().st_size == len(data) and f.read_bytes() == data:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def save(kit, rec):
     """Write the record whole, keeping the version before it whole beside it. The caller holds the lock."""
     rec["v"] = 1
@@ -1394,7 +1412,7 @@ def save(kit, rec):
             # so a second save can't push it out of the version before
             arrange.make_folder(p.parent)
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            for i in range(1, 1000):
+            for i in () if _damaged_kept(p, before) else range(1, 1000):
                 aside = p.with_name("reel-page.damaged-%s%s.json" % (stamp, "" if i == 1 else "-%d" % i))
                 if not aside.exists():
                     _write_bytes_whole(aside, before)
@@ -1722,10 +1740,23 @@ def as_reel(rec, vid):
     return rec
 
 
+def chat_words(kit, e):
+    """v26 drive safety (D14): a RecordUnreadable for the chat: the plain line, and for a damaged record with no
+    earlier save, the command that gets out of it (only on their yes)."""
+    line = e.words
+    if e.damaged:
+        line += (f" (The file is damaged and there is no earlier save beside it. With their yes, "
+                 f"`reel_page.py set-aside \"{kit.name}\"` keeps the damaged file aside and starts this shoot's reel page afresh.)")
+    return line
+
+
 def which_reel(kit, words):
     """For a chat command's --reel: (the reel's id, None), or (None, plain words listing the shoot's reels).
     No words: the reel being worked on."""
-    rec = load(kit)
+    try:                               # v26 drive safety (D14, review): a write follows. From a damaged record read as an empty
+        rec = load_strict(kit)         # one, "the reel being worked on" was the first reel, and the pick or the clips landed there
+    except RecordUnreadable as e:
+        return None, chat_words(kit, e)
     if not words:
         return reels.current(rec, REEL_FIRST), None
     return reels.find(rec, words, REEL_FIRST)
@@ -1733,7 +1764,10 @@ def which_reel(kit, words):
 
 def reel_names(kit):
     """(the shoot's reels as [{id, name}], the id of the one being worked on)."""
-    rec = load(kit)
+    try:
+        rec = load_strict(kit)         # v26 drive safety (D14, review): the earlier copy's reels when the record is damaged
+    except RecordUnreadable:
+        rec = load(kit)                # as before; whatever goes on to save is refused by the save's own strict read
     return reels.listed(rec, REEL_FIRST), reels.current(rec, REEL_FIRST)
 
 
@@ -2787,21 +2821,28 @@ def other_songs_for_page(kit):
 # ---------- v26 drive safety (T14): a song, a recording or a talking video brought in from another drive ----------
 # Before, the copy was shutil.copy2 to a hidden ".<name>.part" and a look at its SIZE: a copy that came out wrong at
 # the right length was taken as good, and a copy that failed (a full drive) left its hidden half-file behind for
-# good, filling the drive with something nobody could see. Now the copy is posts.copy_checked, the one checked copy
-# the rest of the Assistant uses (a hash while writing, the copy read back and compared, never over a file, its own
-# part file taken away on any failure; a copy that landed and read back wrong is kept in the kit's hidden
-# copies-set-aside folder, never under the song's or video's name). A file on the SAME drive is linked, as before.
+# good, filling the drive with something nobody could see. A file on the SAME drive is linked, as before. Across
+# drives the copy is made in the kit's own hidden folder (<kit>/.kit/bring-in), read back there and compared, and
+# only a copy that came good is given its name in Music or Talking, never over a file:
+#   * The original is read once (hashed as it is copied, as the backup does) and the copy once. An original that
+#     changed while it was read is no copy at all.
+#   * Every copy has a scratch name of its own, made up and opened new: nothing left by a stopped copy is ever
+#     written into again. (A stop in the instant a copy gets its name leaves the file under two names; writing to the
+#     old one later would write into their video.)
+#   * Nothing unchecked is ever listed: a copy that read back wrong is kept in the kit's hidden copies-set-aside
+#     folder (as new_kit_box, new_shoot, one_video and the vault keep theirs); any other failure leaves nothing.
 #   * One such copy at a time for each post kit (BRING_LOCK, held for as long as the copy runs, in this process and
 #     across processes): a second press while a long copy runs is told to wait and touches nothing.
-#   * A hidden ".<name>.part" an OLDER version left in that folder (or the checked copy's own
-#     "<name>.studio-partial", when the computer or the page server stopped part way through one) is taken away the
-#     next time something is copied there, only while that lock is held (so no copy of ours is writing it), only a
-#     plain file of exactly that name pattern with one name, and only when it was last written more than a day ago
-#     (so no older page server still running can be writing it either).
+#   * What a stopped copy left in the bring-in folder is taken away by the next one, only while that lock is held.
+#   * A hidden ".<name>.part" an OLDER version left in Music or Talking is taken away the next time something is
+#     copied there, only while that lock is held, only a plain file of exactly that name pattern with one name, and
+#     only when it was last written more than a day ago (so no older page server still running can be writing it).
 BRING_LOCK = "bring-in.lock"
+BRING_WORK = "bring-in"                # in the kit's hidden folder: where a copy is made and checked
+BRING_PART = re.compile(r"[0-9a-f]{24}\.part")
 BRING_ASIDE = "copies-set-aside"       # as new_kit_box, new_shoot, one_video and the vault name theirs
 _BRING_KINDS = "(?:" + "|".join(re.escape(e) for e in SONG_EXTS + VIDEO_EXTS) + ")"
-OLD_PART = re.compile(r"\..+" + _BRING_KINDS + r"\.part|.+" + _BRING_KINDS + r"\.studio-partial", re.IGNORECASE)
+OLD_PART = re.compile(r"\..+" + _BRING_KINDS + r"\.part", re.IGNORECASE)
 OLD_PART_AGE = 86400.0
 _BRINGING = set()
 _BRINGING_LOCK = threading.Lock()
@@ -2866,12 +2907,79 @@ def _clear_old_parts(folder):
             continue
 
 
-def _link_or_copy(src, dest, kit=None):
+def _clear_bring_work(work):
+    """What a copy that was stopped left in the kit's own bring-in folder. The caller holds the turn across programs, so
+    nothing here is being written. Only our own made-up names, only plain files; one that had just got its real
+    name too loses only the made-up one (the file stays under its real name). Never raises."""
+    import stat
+    for n in _listing(work):
+        if not BRING_PART.fullmatch(n):
+            continue
+        try:
+            st = (work / n).lstat()
+            if stat.S_ISREG(st.st_mode):
+                (work / n).unlink()
+        except OSError:
+            continue
+
+
+def _copy_over(src, dest, kit):
+    """A checked copy of src under the name dest (see above). The caller holds the kit's bring-in turn. Raises
+    FileExistsError when something took the name meanwhile, OSError for anything else; then dest was not made."""
+    import posts
+    work = kit / ".kit" / BRING_WORK
+    arrange.make_folder(work)
+    if work.is_symlink():
+        raise OSError("the bring-in folder is a link")
+    part = work / (os.urandom(12).hex() + ".part")
+    done = False
+    try:
+        before = src.stat()
+        h = hashlib.sha256()
+        with open(src, "rb") as f, open(part, "xb") as out:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+                out.write(chunk)
+        after = src.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise OSError("the original changed while it was being copied")
+        shutil.copystat(src, part)
+        this_computer.clear_lock_mark(part)        # a locked original's mark comes along, and our copy couldn't be named
+        back = hashlib.sha256()
+        with open(part, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                back.update(chunk)
+        if back.digest() != h.digest():
+            aside = kit / ".kit" / BRING_ASIDE
+            arrange.make_folder(aside)
+            for i in range(1, 100):                # our own bad copy: kept, never as the song or the video
+                if this_computer.rename_new(part, aside / (dest.name + posts.MISMATCH + ("" if i == 1 else f" {i}"))):
+                    done = True
+                    break
+            raise OSError("the copy didn't match")
+        try:
+            if not this_computer.rename_new(part, dest):
+                raise FileExistsError(dest.name)
+        except FileExistsError:
+            raise
+        except OSError:
+            if not (dest.exists() and part.exists() and os.path.samefile(part, dest)):
+                raise                              # else: it has its name, only the made-up one wouldn't go
+        done = True
+    finally:
+        if not done:
+            try:
+                part.unlink()                      # our own unfinished copy; the original is untouched
+            except OSError:
+                pass
+
+
+def _link_or_copy(src, dest, kit):
     """dest becomes the same file as src (a hard link: no space used), or a checked copy when they are on different
     drives. Never over a file that is there. Returns "link" or "copy". Raises OSError (FileExistsError: the name is
     taken; BringingNow: another copy into this kit is still running; anything else: it could not be made, or the
-    copy did not read back as its original), and then nothing of ours is left under the name or beside it.
-    `kit`: the post kit the file comes into (its bring-in turn, and where a copy that read back wrong is kept)."""
+    copy did not read back as its original), and then nothing of ours is under the name or beside it.
+    `kit`: the post kit the file comes into (its bring-in turn, and where the copy is made and checked)."""
     src, dest = Path(src), Path(dest)
     if os.path.lexists(dest):
         raise FileExistsError(dest.name)
@@ -2880,38 +2988,19 @@ def _link_or_copy(src, dest, kit=None):
         return "link"
     except OSError:
         pass
-    import posts
-    held = _bring_hold(kit) if kit is not None else None
+    held = _bring_hold(kit)
     try:
-        if held is not None:
-            _clear_old_parts(dest.parent)
-        got = None
-        try:
-            got = posts.copy_checked(src, dest, aside=(kit / ".kit" / BRING_ASIDE) if kit is not None else None)
-        finally:
-            if got is None:
-                _drop_own_part(dest)
+        if held[1] is not None:                    # the turn is held across programs too, not only in this one
+            _clear_bring_work(kit / ".kit" / BRING_WORK)
+        _clear_old_parts(dest.parent)
+        _copy_over(src, dest, kit)
     finally:
-        if held is not None:
-            _bring_release(held)
-    if got is None:
-        raise OSError("the copy didn't match")
+        try:
+            os.rmdir(kit / ".kit" / BRING_WORK)    # only when it is empty
+        except OSError:
+            pass
+        _bring_release(held)
     return "copy"
-
-
-def _drop_own_part(dest):
-    """After a copy that did not come good: the checked copy's own half-file for this name, if one is still there
-    (it takes its own away on nearly every failure; this is the rest). A plain file with one name only, so never a
-    second name for a file that has its real name already. Never raises."""
-    import stat
-    part = dest.with_name(dest.name + ".studio-partial")
-    try:
-        st = part.lstat()
-        if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
-            this_computer.clear_lock_mark(part)  # a locked original's mark, copied onto our half-copy, would keep it
-            part.unlink()
-    except OSError:
-        pass
 
 
 def bring_song(body):
@@ -2955,13 +3044,24 @@ def bring_song(body):
         return _bad(OUR_WORDS["song_bring_cant"], 400, songs=songs_for_page(kit))
     new_id = song_id("Music", names[0])
     t = song_trim(o["src_kit"], o["s"]["id"])         # v37: its trim comes with it
-    if o["name"] != src.stem:                          # v37: and its name on the list
-        change_song_list(kit, lambda d: d["names"].__setitem__(new_id, o["name"]))
-    if t:
-        save_trim(kit, new_id, t[0], t[1])
+    bare = False                                       # v26 drive safety (N35): the song IS in, whatever happens here
+    try:
+        if o["name"] != src.stem:                      # v37: and its name on the list
+            change_song_list(kit, lambda d: d["names"].__setitem__(new_id, o["name"]))
+    except (OSError, arrange.Busy):
+        bare = True
+    try:
+        if t:
+            save_trim(kit, new_id, t[0], t[1])
+    except (OSError, arrange.Busy):
+        bare = True
+    if bare:
+        arrange.log(f"reel page: {names[0]} came in, but its trim or its name on the list could not be saved")
     arrange.log(f"reel page: {names[0]} from {o['src_kit'].name} into {kit.name}'s Music ({how})")
     # (T14) "nothing was copied" is said only when nothing was: a song from another drive was copied, and checked
     said = OUR_WORDS["song_brought" if how == "link" else "song_brought_copy"]
+    if bare:
+        said += " " + OUR_WORDS["song_brought_bare"]
     return 200, {"ok": True, "words": said.replace("{name}", o["name"]), "songs": songs_for_page(kit),
                  "others": other_songs_for_page(kit), "id": new_id}
 
@@ -4842,8 +4942,10 @@ def job_for_page(kit):
             made = _made_by(kit, j["id"])
             if made:              # CapCut has it: never say nothing was made (rule 7)
                 problem = OUR_WORDS["interrupted_made"].replace("{project}", made)
-    if state == "problem" and video and _video_there(kit, j.get("placing")):
-        problem = OUR_WORDS["video_unsure"].replace("{file}", j["placing"]["name"])      # (N38) never "nothing was saved" over it
+    note = j.get("placing")
+    if state == "problem" and video and isinstance(note, dict) and isinstance(note.get("name"), str):
+        # (N38) never "nothing was saved" once the video was at its name's door, though they may have renamed or moved it since
+        problem = OUR_WORDS["video_unsure"].replace("{file}", note["name"])
     words = [w for w in (j.get("words") or []) if isinstance(w, str)]
     out = {"id": j["id"], "state": state, "dry": bool(j.get("dry")), "project": j.get("project") if state == "done" else None,
            "words": words if state == "done" else [], "problem": problem if state == "problem" else None,
@@ -5358,17 +5460,23 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
                 "clip_list": clip_list, "song_file": song, "song_name": song_name}
     project = st.get("project")
     if not dry and project:
-        with arrange.locked(lock_path(kit)):
-            rec = load_strict(kit)         # (D14) the made reel is noted in the record as it is, never in an empty one
-            entry = {"project": project, "picks": picks, "vibe": ask["vibe"], "footage": style,
-                     "clips": [c["moment"] for c in clip_list] if clip_list else None,
-                     "song": song_name, "song_id": ask.get("song") or "", "when": time.time(),
-                     # her v27: which mix it was and where the song started, as the watch step played it
-                     "variation": variation, "song_start": (st.get("song") or {}).get("from") if isinstance(st.get("song"), dict) else None}
-            if reels.several(rec):
-                entry["version"] = which        # hers: which reel it was; an entry without one is the first reel's
-            rec.setdefault("made", []).append(entry)
-            save(kit, rec)
+        try:
+            with arrange.locked(lock_path(kit)):
+                rec = load_strict(kit)         # (D14) the made reel is noted in the record as it is, never in an empty one
+                entry = {"project": project, "picks": picks, "vibe": ask["vibe"], "footage": style,
+                         "clips": [c["moment"] for c in clip_list] if clip_list else None,
+                         "song": song_name, "song_id": ask.get("song") or "", "when": time.time(),
+                         # her v27: which mix it was and where the song started, as the watch step played it
+                         "variation": variation, "song_start": (st.get("song") or {}).get("from") if isinstance(st.get("song"), dict) else None}
+                if reels.several(rec):
+                    entry["version"] = which        # hers: which reel it was; an entry without one is the first reel's
+                rec.setdefault("made", []).append(entry)
+                save(kit, rec)
+        except (RecordUnreadable, arrange.Busy, OSError) as e:
+            # v26 drive safety (review): the project IS in CapCut. Said as made, whatever stopped the note (before: "Something
+            # went wrong making the reel", and the next press made a second project)
+            arrange.log(f"reel page: a made reel could not be noted in the reel's record ({e.__class__.__name__})")
+            words = list(words) + [OUR_WORDS["made_not_noted"].replace("{project}", project)]
         try:                     # the kit's own record of its reel, through its command (kit.json is only theirs to write)
             k = subprocess.run([sys.executable, str(HERE / "kit.py"), "reel-made", str(kit), "--project", project, "--picks", picks],
                                capture_output=True, encoding="utf-8", errors="replace", timeout=60)

@@ -51,7 +51,10 @@ def _reel(kit_words, reel):
         vid, why = rp.which_reel(kit, reel)
         if vid is None:
             sys.exit(f"STOP: {why} Nothing was changed.")
-    st = rp.state(kit, vid)
+    try:
+        st = rp.state(kit, vid)
+    except rp.RecordUnreadable as e:                   # v26 drive safety (D14, review)
+        sys.exit("STOP: " + rp.chat_words(kit, e))
     if st is None:
         sys.exit("STOP: couldn't read this shoot's reel. Nothing was changed.")
     saved = st["saved"] or {}
