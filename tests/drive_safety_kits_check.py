@@ -2951,14 +2951,17 @@ def slow(p):
         slow.done = True
         r = subprocess.run([sys.executable, {str(SCRIPTS / "studio_file.py")!r}, "set", "--drive", {str(new)!r}], capture_output=True)
         assert r.returncode == 0, r.stderr
+        slow.picked = json.loads(studio_file.JSON.read_bytes())["drives"]
     return real(p)
-slow.done = False
+slow.done, slow.picked = False, None
 where.drive_note = slow
 studio_file.learn_home_facts()
 d = studio_file.load()["drives"]
-out([slow.done, d["session"], d.get("session_id")])
+out([slow.done, d["session"], d == slow.picked, d.get("session_id")])
 """, env)
-    check("a drive picked while a look is asking about the drives stays picked", got == [True, str(new), "N"], text)
+    # the drives on file are, fact for fact, what the pick itself saved. Which ID that is: a PC knows a drive by its LETTER,
+    # and both pretend drives are folders on C:, so there the pick saves the first one's, "A" (two real drives never share one)
+    check("a drive picked while a look is asking about the drives stays picked", got == [True, str(new), True, "A" if WINDOWS else "N"], text)
     if WINDOWS:
         return skip("...and the next look saves the note, and only that", "settings without a note go by the drive's letter there; no drive letters here")
     run("posts.py", "list", env=env)
