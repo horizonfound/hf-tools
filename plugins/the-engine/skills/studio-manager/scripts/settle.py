@@ -448,6 +448,8 @@ KEEP_SECONDS = 5.0                      # an answer that says "keep the card" is
 NOT_WHERE = "not where it should be after the move: "
 RENAME_FAILED = ("could not verify ", "hash mismatch after the rename: ", "no hash to check against: ")
 JOIN_FAILED = ("not the same file after the join: ", "no hash to check against: ")
+# ... and their lines for a file that was not there at all: (before the place, after it, which of the move's places it is)
+NOT_THERE_NOW = (("after the rename, ", " is not there", "to"), ("after the join, ", " is not there", "to"), ("missing: ", "", "from"))
 _FOUND, _READ, _KEEP = {}, {}, {}
 
 
@@ -492,22 +494,33 @@ def _found_since(studio):
     out = [("missing", rel, None) for rel in (_record(studio / "settled.json") if key[0] else {}).get("gone") or []]
 
     def failed(moves, lines, starts):
-        for q in lines:
-            to = next((str(q)[len(x):] for x in starts if str(q).startswith(x)), None)
-            m = next((m for m in moves or [] if isinstance(m, dict) and m.get("to") == to and not m.get("phantom")), None) if to else None
+        for q in map(str, lines):
+            kind, side, at = "damaged", "to", next((q[len(x):] for x in starts if q.startswith(x)), None)
+            if at is None:
+                kind = "missing"
+                side, at = next(((s, q[len(a):len(q) - len(z)]) for a, z, s in NOT_THERE_NOW if q.startswith(a) and q.endswith(z)), ("to", None))
+            m = next((m for m in moves or [] if isinstance(m, dict) and m.get(side) == at and not m.get("phantom")), None) if at else None
             if m and m.get("original"):             # (one of the backup's own files; their own sidecar is no copy of the card's)
-                out.append(("damaged", to, m["original"]))
+                out.append((kind, at, m["original"]))
+
+    def lost(moves):
+        # D1: on the list when the moves were written down, and not there when a cut-off rename or join was finished: missing, as a
+        # settle has it. (One culled before is on no list of moves. "gone_since": found gone only by a later look: a quiet note.)
+        out.extend(("missing", m["from"], m["original"]) for m in moves or [] if isinstance(m, dict) and m.get("gone")
+                   and not m.get("gone_since") and not m.get("phantom") and m.get("original") and m.get("from"))
 
     for e in (_record(studio / "rename-log.json") if key[1] else {}).get("renames") or []:
         if isinstance(e, dict):
             # ("stood": what a later rename looked at again. One it found damaged and that is gone now still counts.)
             failed(e.get("moves"), list(e.get("problems") or []) + [x.get("problem") for x in e.get("stood") or [] if isinstance(x, dict)
                                                                      and x.get("how") == "no longer there"], RENAME_FAILED)
+            lost(e.get("moves"))
     for e in (_record(studio / "join-log.json") if key[2] else {}).get("joins") or []:
         if isinstance(e, dict):
             failed(e.get("moves"), e.get("problems") or [], JOIN_FAILED)
             # (what a later look cleared: only one that was found damaged and is gone now still counts)
             failed([m for m in e.get("moves") or [] if isinstance(m, dict) and m.get("gone")], e.get("problems_were") or [], JOIN_FAILED)
+            lost(e.get("moves"))
     for t in (_record(studio / "clip-rotations.json") if key[3] else {}).get("turns") or []:
         if isinstance(t, dict) and t.get("original") and (t.get("problem") in clips.NOT_THE_COPY or t.get("why") in clips.NOT_THE_COPY):
             out.append(("damaged", t.get("file") or t["original"], t["original"]))

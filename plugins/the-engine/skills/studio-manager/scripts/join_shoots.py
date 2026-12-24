@@ -1078,9 +1078,12 @@ def look_again(session, studio, log, log_path, entry):
             return False
     for m in entry["moves"]:
         if any(m is g for g in gone):
+            if not m.get("gone"):
+                m["gone_since"] = True          # it was there when the join ended; only this later look misses it (settle.keep_card)
             note_culled(entry, m)
         else:
             m.pop("gone", None)
+            m.pop("gone_since", None)
             m["checked"] = True
             if any(m is x for x in again) and not m.get("saved_again"):
                 m["saved_again"] = now()

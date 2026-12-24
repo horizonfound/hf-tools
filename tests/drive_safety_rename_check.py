@@ -2370,6 +2370,69 @@ def found_damaged(work):
     check("their own edit and a photo they took out themselves, then a rename: not called damaged", d.get("one") == "" and d.get("rows") == [True], f"{code} {d} {out[-300:]}")
 
 
+def found_missing(work):
+    print("\nD1. A photo that is not there any more when a cut-off rename or join is finished: the card is kept, as after a settle")
+    line = "1 file from this backup is no longer on your drive: IMG_4473.JPG. Keep the card as it is."
+    for kind in ("folder", "files", "join"):
+        w, b = world(work, "missing-" + kind)
+        cut = {"STUDIO_RENAME_CUT_FOR_TESTS": f"after-first-move|{w['base'] / 'm'}"}
+        press = lambda **env: (join(w, b, "--all", **env) if kind == "join" else rename(w, b, "--shoot", "s1", "--name" if kind == "folder" else "--files", "Garcia", **env))  # noqa: B023,E731
+        code, _ = press(**({"STUDIO_JOIN_CUT_FOR_TESTS": "moves:2"} if kind == "join" else cut))
+        # (a photo by its name on the card: a files rename may have given it its new name already)
+        at = [m for m in json.loads((b["records"] / ("join-log.json" if kind == "join" else "rename-log.json")).read_text(encoding="utf-8"))["joins" if kind == "join" else "renames"][-1]["moves"]
+              if str(m.get("original")).endswith("IMG_4473.JPG")][0]
+        p = next(p for n in (Path(at["from"]).name, Path(at["to"]).name) for p in w["drive"].rglob(n) if ".studio" not in p.parts)
+        good, st = p.read_bytes(), os.stat(p)
+        p.unlink()
+        done, out = press()
+        check(f"(the {kind} is cut off, a photo goes, and the next run finishes it)", code != 0 and done == 0 and "no longer in its folder" in out, f"{code} {done} {out[-400:]}")
+        d = everywhere(w, b)
+        check("no page, no list and not Eject calls that card safe, and the photo is named", {k: d.get(k) for k in KEPT_EVERYWHERE} == KEPT_EVERYWHERE
+              and str(d.get("one")).startswith(line) and d["one"] == d["job"], str(d))
+        t.run("report_page.py", b["records"], env=w["env"])
+        check("the report keeps the card too", line in page_of(b["records"]) and "safe to format" not in page_of(b["records"]), page_of(b["records"])[:600])
+        press()
+        check("... and still, however often it is run again", everywhere(w, b) == d, str(everywhere(w, b)))
+        now = [m for m in json.loads((b["records"] / "index.json").read_text(encoding="utf-8"))["photos"] if str(m.get("original")).endswith("IMG_4473.JPG")][0]["file"]
+        (w["drive"] / now).write_bytes(good)
+        os.utime(w["drive"] / now, ns=(st.st_atime_ns, st.st_mtime_ns))
+        check("that photo put back: safe everywhere again", everywhere(w, b) == FINE_EVERYWHERE, str(everywhere(w, b)))
+
+    # the check at the end of a rename or a join: its line for a file that was not there is on record against the card too
+    for name, key, q in (("rename-log.json", "renames", "after the rename, {to} is not there"), ("rename-log.json", "renames", "missing: {frm}"),
+                         ("join-log.json", "joins", "after the join, {to} is not there"), ("join-log.json", "joins", "missing: {frm}")):
+        w, b = world(work, "missing-line-" + key + "-" + q[:7].strip(": "))
+        (join(w, b, "--all") if key == "joins" else rename(w, b, "--shoot", "s1", "--name", "Garcia"))
+        f = b["records"] / name
+        log = json.loads(f.read_text(encoding="utf-8"))
+        m = next(m for m in log[key][-1]["moves"] if str(m.get("original")).endswith("IMG_4473.JPG"))
+        next(p for p in w["drive"].rglob(Path(m["to"]).name) if ".studio" not in p.parts).unlink()
+        log[key][-1]["problems"] = [q.format(to=m["to"], frm=m["from"])]
+        f.write_text(json.dumps(log), encoding="utf-8")
+        d = everywhere(w, b)
+        check(f"\"{q}\" on record: the card is kept", str(d.get("one")).startswith(line) and d.get("rows") == [False] and d.get("eject") is False, str(d))
+
+    # ordinary days: a photo culled before a rename or a join that is not cut off, and one culled long after a join that
+    # had ended with a problem, stay a quiet note
+    for kind in ("rename", "join"):
+        w, b = world(work, "missing-culled-" + kind)
+        next(p for p in w["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts).unlink()
+        code, out = join(w, b, "--all") if kind == "join" else rename(w, b, "--shoot", "s1", "--name", "Garcia")
+        d = everywhere(w, b)
+        check(f"a photo culled, then an ordinary {kind}: nothing is said against the card", code == 0 and d == FINE_EVERYWHERE, f"{code} {d}")
+    w, b = world(work, "missing-later")
+    join(w, b, "--all")
+    f = b["records"] / "join-log.json"
+    log = json.loads(f.read_text(encoding="utf-8"))
+    m = next(m for m in log["joins"][-1]["moves"] if str(m.get("original")).endswith("IMG_4472.JPG"))
+    log["joins"][-1]["problems"] = [f"not the same file after the join: {m['to']}"]
+    f.write_text(json.dumps(log), encoding="utf-8")
+    next(p for p in w["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts).unlink()
+    code, out = join(w, b, "--all")
+    d = everywhere(w, b)
+    check("a join's problem looked at again and cleared, another photo culled meanwhile: a quiet note", "checks out now" in out and d.get("one") == "" and d.get("rows") == [True], f"{code} {d} {out[-400:]}")
+
+
 def j_second(work):
     print("\nJoined, D2 (a real second copy): made, wiped, erased, and its drive away")
     w, b = world(work, "j-second")
@@ -2680,7 +2743,7 @@ def j_page(work):
 PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16, n4, n11, n12, n14, n15,
          t19, t20, t6, n17, copylines, t3, second, n8, n42, d5,
          review_d10, review_t18, review_d12_join, review_t35, review_pages, review_t37, review_t36, review_t19, review_n8,
-         j_unread, j_kinds, j_settle, found_damaged, j_second, j_card_list, j_queue, j_reader, j_turn, j_accents,
+         j_unread, j_kinds, j_settle, found_damaged, found_missing, j_second, j_card_list, j_queue, j_reader, j_turn, j_accents,
          j_peeks, j_page]
 
 
