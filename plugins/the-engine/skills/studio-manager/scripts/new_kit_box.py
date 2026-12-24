@@ -1986,7 +1986,7 @@ def finish_unfinished(but=None, tray=None):
     trouble."""
     import kit as kit_mod
     h = _assistant_home()
-    if h is None or posts.content_gone(h):
+    if h is None or posts.content_gone(h) or posts.home_other():
         # T48 (v26 drive safety): Your Content was renamed or moved by hand. Finishing a run now would make a new, empty one
         # and a second post kit in it, and nothing would ever say so again: the runs wait, and what follows says it
         return 0
@@ -2677,7 +2677,7 @@ def main():
         n = finish_unfinished()
     try:
         h = _assistant_home()
-        gone = posts.content_gone(h) if h is not None else None
+        gone = (posts.home_other() or posts.content_gone(h)) if h is not None else None
         if h is None and not n:         # the drive is out, or the settings can't be read: its log can't be looked at (Dec 24)
             import vault
             gone = vault._away_words()

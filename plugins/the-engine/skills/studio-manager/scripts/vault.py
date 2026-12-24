@@ -320,6 +320,9 @@ def ensure():
             if _vault_unread(d):
                 # the vault is there and its record can't be read this moment: never a second vault beside it
                 raise Trouble(CANT_READ_VAULT)
+        other = posts.home_other()              # another drive's folder is there; the one they picked is not plugged in
+        if other:
+            raise Trouble(other)
         v = c / _free_name(c)
         v.mkdir()
         for sub in FOLDERS:

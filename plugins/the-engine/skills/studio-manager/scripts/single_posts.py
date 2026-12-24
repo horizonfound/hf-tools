@@ -377,7 +377,7 @@ def _home_there():
     if h is not None:
         if not h.is_dir():
             raise Trouble(new_shoot.WORDS["unplugged"])
-        gone = posts.content_gone(h)
+        gone = posts.home_other() or posts.content_gone(h)
         if gone:
             raise Trouble(gone)
     return posts.need_home()
@@ -2123,7 +2123,7 @@ def bring_vault_if_needed():
     try:
         import vault
         v = vault.find()
-        if v is None:
+        if v is None or posts.home_other():     # (another drive's folder is only being looked at: nothing is made on it)
             return False
         log = _read_bring_log(v / ".kit" / BRING_LOG)
         if log.get("done"):
