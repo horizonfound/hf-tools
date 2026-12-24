@@ -303,6 +303,7 @@ def check_chrome(work, port):
             # ---- ours: the big view's Put it in the selected frame ----
             D2 = new_design({"slides": 2, "bg": "#ffffff", "blocks": [frame(1, nums[0], 0), frame(2, nums[1], W)]}, "Big view")
             open_page(D2)
+            c.wait_for("Designer.S.photos.every(function(p){ return p.have; })", 30)      # every small copy made (what a press before that does is below)
             c.click(centre(2))
             c.double_click(tile(nums[7]))
             c.wait_for("Designer.big && Designer.big.isOpen()", 3)
@@ -311,6 +312,92 @@ def check_chrome(work, port):
             c.wait_for(f"DesignModel.find(Designer.st, 2).n === {nums[7]}", 3)
             case("ours: ...and does it: the selected frame now holds that photo, and no slide was added",
                  J("DesignModel.find(Designer.st, 2).n") == nums[7] and st()["slides"] == 2 and len(st()["blocks"]) == 2)
+
+            # ---- ours: a double-click made slowly (its second press after her 230 ms wait: a slow hand, or a busy computer) ----
+            # The first click has then already put the photo in; the double-click takes that back before it shows the photo.
+            def second_press():
+                c.mouse_press(count=2)
+                c.mouse_release(count=2)
+                c.wait_for("Designer.big && Designer.big.isOpen()", 3)
+
+            D2b = new_design({"slides": 2, "bg": "#ffffff", "blocks": [frame(1, nums[0], 0), frame(2, nums[1], W)]}, "Slow double-click")
+            open_page(D2b)
+            c.click(centre(2))
+            was = st()
+            c.click(tile(nums[7]))
+            c.wait_for("Designer.st.slides === 3", 3)                 # the first click's wait is over: the photo went in on a slide of its own
+            second_press()
+            case("ours: a slow double-click on a photo shows it big and leaves the design as it was (no slide added by its first click)",
+                 st() == was and J("Designer.sel") == 2 and not J("Designer.canUndo()") and not J("Designer.canRedo()"),
+                 (st(), J("Designer.sel"), J("Designer.canUndo()"), J("Designer.canRedo()")))
+            c.click("#view-use")
+            c.wait_for("Designer.st.blocks.some(function(b){ return b.n === %d; })" % nums[7], 3)
+            case("ours: ...and Put it in the selected frame then fills the frame they had selected",
+                 J("DesignModel.find(Designer.st, 2).n") == nums[7] and st()["slides"] == 2 and len(st()["blocks"]) == 2, st())
+            was = st()
+            c.click(tile(nums[0]))
+            c.wait_for("DesignModel.find(Designer.st, 1).n == null", 3)     # a photo already in the design: a click takes it out
+            second_press()
+            case("ours: a slow double-click on a photo already in the design shows it big and does not take it out", st() == was, st())
+            c.key("Escape")
+            c.wait_for("!Designer.big.isOpen()", 3)
+            c.click(tile(nums[9]))
+            c.wait_for("Designer.st.slides === 3", 3)
+            was = st()
+            time.sleep(0.8)                                            # a click of its own, over and done
+            c.double_click(tile(nums[9]))
+            c.wait_for("Designer.big && Designer.big.isOpen()", 3)
+            case("ours: a photo put in by an earlier click stays in when it is double-clicked later", st() == was, st())
+            c.key("Escape")
+            c.wait_for("!Designer.big.isOpen()", 3)
+            c.click(centre(1))
+            c.key("Escape")                                            # nothing selected
+            was = st()
+            c.click(tile(nums[7]))
+            c.wait_for("DesignModel.find(Designer.st, 2).n == null", 3)
+            second_press()
+            case("ours: the same with nothing selected: nothing is selected afterwards, so the big view says Use this photo",
+                 st() == was and J("Designer.sel") is None and c.text("#view-use") == "Use this photo", (J("Designer.sel"), c.text("#view-use")))
+            c.key("Escape")
+
+            # ---- ours: the button under the big photo does not move when the photo comes (a press just before it was lost) ----
+            D2c = new_design({"slides": 2, "bg": "#ffffff", "blocks": [frame(1, nums[0], 0), frame(2, nums[1], W)]}, "Slow picture")
+            open_page(D2c)
+            c.hold_requests(["*/kit-photo*size=l*"])
+            n_slow = nums[12]                                          # its large copy was not on this page yet
+            c.click(centre(2))
+            c.double_click(tile(n_slow))
+            c.wait_for("Designer.big && Designer.big.isOpen()", 3)
+            early = c.rect("#view-use")
+            came_early = J("document.getElementById('view-img').naturalWidth > 0")
+            c.let_go()
+            c.wait_for("document.getElementById('view-img').naturalWidth > 0", 10)
+            late = c.rect("#view-use")
+            case("ours: the big view's button is in its place before the large picture comes, and does not move when it does",
+                 not came_early and abs(early["y"] - late["y"]) < 1.5 and abs(early["x"] - late["x"]) < 1.5, (came_early, early, late))
+            shape = J("(function(){ var i = document.getElementById('view-img'), r = i.getBoundingClientRect(); return [r.width, r.height, i.naturalWidth, i.naturalHeight, innerWidth, innerHeight]; })()")
+            case("ours: the big photo keeps its shape, no larger than its copy, and at most four fifths of the window tall",
+                 abs(shape[0] / shape[1] - shape[2] / shape[3]) < 0.01 and shape[0] <= shape[2] + 1 and shape[1] <= shape[5] * 0.8 + 1
+                 and (shape[1] >= shape[5] * 0.8 - 2 or shape[0] >= min(shape[2], shape[4] * 0.92, 1400) - 2), shape)
+            c.click("#view-use")
+            c.wait_for(f"DesignModel.find(Designer.st, 2).n === {n_slow}", 3)
+
+            # ---- ours: a double-click on a photo whose small copy is still being made is not lost ----
+            def copy_made(made):
+                c.js("Designer.by[%d].have = %s; Designer.emit('photos')" % (nums[10], "true" if made else "false"))
+
+            copy_made(False)
+            c.double_click(tile(nums[10]))
+            shut = not J("Designer.big.isOpen()")
+            copy_made(True)
+            case("ours: a double-click on a photo that is not ready yet: it opens big as soon as it is",
+                 shut and J("Designer.big.n()") == nums[10], (shut, J("Designer.big.n()")))
+            c.key("Escape")
+            copy_made(False)
+            c.double_click(tile(nums[10]))
+            c.click(centre(1))
+            copy_made(True)
+            case("ours: ...but not when they have pressed something else meanwhile", not J("Designer.big.isOpen()"))
 
             # ---- ours: a click with a stretched photo, and no New slide here on its line ----
             D3 = new_design({"slides": 3, "bg": "#ffffff", "blocks": [frame(1, nums[0], 0, 2 * W), frame(2, nums[1], 2 * W)]}, "Across")
