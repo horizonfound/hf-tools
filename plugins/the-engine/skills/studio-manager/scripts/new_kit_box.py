@@ -82,6 +82,7 @@ Commands (the page server runs `job`; the others are for a person or the chat):
     new_kit_box.py add "<post kit>" <files or folders...>     the chat's way: add photos and videos to a post kit
     new_kit_box.py single <kind> <files...>      the chat's way: a single post (photos | bts | talking | broll | carousel | stories)
     new_kit_box.py finish                        finish any run that was cut off
+    new_kit_box.py mend                          the box's own log is damaged and it said so: carry on (mend_log)
 """
 import argparse
 import contextlib
@@ -104,6 +105,8 @@ sys.path.insert(0, str(HERE))
 import new_shoot  # noqa: E402
 import posts  # noqa: E402
 import addons  # noqa: E402
+import record_file  # noqa: E402  (v26 drive safety: the log is saved whole with it)
+import studio_file  # noqa: E402
 import this_computer  # noqa: E402
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -280,6 +283,12 @@ OUR_WORDS = {
     # v26 drive safety (N22), ours and drafts: a file that was waited for, and another file is in its place now
     "changed_one": "{names} isn't the file you chose any more: another file is in its place now, so it was left out. To use the file that is there now, add it again.",
     "changed_many": "{k} aren't the files you chose any more: other files are in their places now, so they were left out ({names}). To use the files that are there now, add them again.",
+    # v26 drive safety (T19), ours and drafts: the log of what was added is damaged, and the version before it does not
+    # agree with what is on the drive
+    "log_damaged": "The Assistant's own notes about what was added are damaged, so nothing was added. Your photos and post kits are as they were. Tell the Assistant.",
+    "mend_fine": "The notes about what was added read as they should. Nothing was changed.",
+    "mend_done": "The notes about what was added are mended. The damaged ones were kept.",
+    "mend_kits": "Something was being added to these when the notes were damaged: {names}. If anything is missing from one, add it again: what is in already isn't added twice.",
     "one_of": "1 file",
     "many_of": "{n} files",
 }
@@ -427,7 +436,11 @@ def _clear_tray(d):
 
 
 def tray_new(mode, kit=None):
-    """A new, empty tray. `kit` (add): the post kit's folder name, checked by the caller."""
+    """A new, empty tray. `kit` (add): the post kit's folder name, checked by the caller. Trouble when the computer's
+    own disk is full (T22, v26 drive safety): asked before anything is made."""
+    full = studio_file.own_disk_full()
+    if full:
+        raise Trouble(full)
     BOX.mkdir(parents=True, exist_ok=True)
     try:
         sweep()
@@ -757,26 +770,59 @@ def _log_file(p):
     return "ok", d
 
 
+def _not_in(h, log):
+    """T19 (v26 drive safety): the post kits on the drive that show a run this log knows nothing of: {folder: the id of
+    the run that made it, or None when it was only added to}. A kit the box made carries its run's id; a box whose job
+    reached a kit says so in its own record. Only read. Raises OSError when the post kits can't be looked at."""
+    content = h / posts.CONTENT_NAME
+    known = {r.get("id") for r in log["runs"] if isinstance(r, dict)}
+    out = {}
+    try:
+        names = os.listdir(content)
+    except FileNotFoundError:
+        names = []
+    for n in names:
+        try:
+            made_by = (content / n / ".kit" / RUN_MARK).read_text(encoding="utf-8").strip()
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            continue                    # not a post kit the box made
+        if made_by and made_by not in known:
+            out[n] = made_by
+    try:
+        trays = os.listdir(BOX)
+    except OSError:
+        trays = []
+    for t in trays:
+        if TRAY_ID.fullmatch(t) and t not in known:
+            k = _json(job_path(t)).get("kit")
+            if isinstance(k, str) and k in names:
+                out.setdefault(k, None)
+    return out
+
+
+def _before(p):
+    """The log's version before, or an empty log; and whether there was anything of it at all."""
+    state, d = _log_file(p.with_name(LOG_PREV))
+    return (d if state == "ok" else {"runs": []}), state != "none"
+
+
 def read_log(h):
-    """The log of every run. Not there: no runs. There and unreadable right now: the run stops and nothing is
-    written. Damaged: kept aside under a dated name, never over a file, and the version before carries on."""
+    """The log of every run. Not there, and no version before: no runs. There and unreadable right now: the run stops
+    and nothing is written. Damaged (T19, v26 drive safety): this log is written BEFORE files are copied or pointed at,
+    so its version before may lack the very plan that was in hand. It carries on from that version only when no post
+    kit on the drive shows a run it lacks (_not_in), and says so; the damaged one is kept under a dated name. Else it
+    stops in plain words, and `new_kit_box.py mend` is the way on."""
     p = log_path(h)
     try:
         state, d = _log_file(p)
         if state != "ok":
+            d, was_there = _before(p)
+            if state == "damaged" or was_there:
+                if _not_in(h, d):
+                    raise Trouble(OUR_WORDS["log_damaged"])
             if state == "damaged":
-                stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
-                names = _listing(p.parent)
-                cand, i = f"box-adds.damaged-{stamp}.json", 2
-                while _listed(names, cand) is not None:
-                    cand, i = f"box-adds.damaged-{stamp} ({i}).json", i + 1
-                with open(p.parent / cand, "xb") as f:
-                    f.write(p.read_bytes())
-            pstate, d = _log_file(p.with_name(LOG_PREV))
-            if pstate != "ok":
-                d = {"runs": []}
-            if state == "damaged":
-                _write_whole(p, d)
+                record_file.write_whole(p, d, prev=True, ensure_ascii=False)
+                say("(The notes about what was added were damaged. The version before them agrees with the post kits on the drive, so it carries on from there.)")
     except OSError:
         raise Trouble(OUR_WORDS["log_unread"])
     d["runs"] = [r for r in d["runs"] if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("kit"), str)
@@ -790,13 +836,50 @@ def write_log(h, log):
         state, was = _log_file(p)
     except OSError:
         raise Trouble(OUR_WORDS["log_unread"])
-    if state == "ok" and was != log:
-        _write_whole(p.with_name(LOG_PREV), was)
-    _write_whole(p, log)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        record_file.write_whole(p, log, prev=state == "damaged" or (state == "ok" and was != log), ensure_ascii=False)     # T19
+    except record_file.Busy:
+        raise Trouble(OUR_WORDS["log_unread"])
     try:
         posts.hide(h / ".studio")
     except Exception:  # noqa: BLE001
         pass
+
+
+def mend_log(h):
+    """T19 (v26 drive safety): the way on when read_log stopped at a damaged log. The version before (or an empty log)
+    carries on, and every post kit made by a run it lacks gets a line of its own, so the button pressed again in that
+    box carries on with that kit. Nothing of theirs is touched; the damaged log is kept under a dated name. Returns the
+    words. Safe twice. The caller holds LOCK."""
+    import kit as kit_mod
+    p = log_path(h)
+    try:
+        state, _d = _log_file(p)
+        d, was_there = _before(p)
+        lost = {} if state == "ok" or (state == "none" and not was_there) else _not_in(h, d)
+        if state == "ok" or (state == "none" and not lost):
+            return OUR_WORDS["mend_fine"]
+        for folder, made_by in sorted(lost.items()):
+            if made_by is None:
+                continue
+            kit = h / posts.CONTENT_NAME / folder
+            rec = kit_mod.load_rec(kit)
+            run = {"id": made_by, "mode": "kit", "started": str(rec.get("made") or _now()), "status": "problems", "moves": [],
+                   "ask": {"make": None, "kind": None, "piece": None}, "kit": folder, "name": str(rec.get("name") or folder),
+                   "date": str(rec.get("date") or _now()[:10]), "made_kit": True, "mended": _now()}
+            if rec.get("points") is True:
+                run["road"] = "points"
+            d["runs"].append(run)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        record_file.write_whole(p, d, prev=True, ensure_ascii=False)
+        for folder, made_by in lost.items():
+            kit = h / posts.CONTENT_NAME / folder
+            if made_by is not None and kit_mod.load_rec(kit).get("making"):
+                kit_mod.update_rec(kit, lambda rec: rec.pop("making", None))       # its card no longer says it is being made
+    except (OSError, ValueError):
+        raise Trouble(OUR_WORDS["log_unread"])
+    return OUR_WORDS["mend_done"] + (" " + OUR_WORDS["mend_kits"].format(names=", ".join(sorted(lost))) if lost else "")
 
 
 def _unfinished_ids():
@@ -1184,6 +1267,50 @@ def _link(src, dst):
     return None
 
 
+def _drop_locked_part(part):
+    """T2 (v26 drive safety): our own half-made copy that carries the camera's Protect mark is unlocked and removed.
+    Only under the partial name, only a plain file with no second name. True when it is gone."""
+    try:
+        if part.is_symlink() or not part.is_file() or part.stat().st_nlink > 1 or not this_computer.clear_lock_mark(part):
+            return False
+        part.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _copy_in(src, dst, aside):
+    """posts.copy_checked, and a locked original (Protect in the camera, Locked in Finder) never leaves a locked
+    half-copy behind that no later try can get past (T2, v26 drive safety). Where the lock came along onto the copy, it
+    is taken off the COPY, which then gets its name only when it is the original byte for byte, and is read back. The
+    original stays locked and untouched."""
+    part = dst.with_name(dst.name + ".studio-partial")
+    if this_computer.locked_mark(part):
+        _drop_locked_part(part)                             # left by an earlier try
+    try:
+        return posts.copy_checked(src, dst, aside=aside)
+    except OSError:
+        if not this_computer.locked_mark(part):
+            raise
+        try:
+            want = _sha_file(src)
+            if part.is_symlink() or part.stat().st_nlink > 1 or _sha_file(part) != want or not this_computer.clear_lock_mark(part) or not posts.into_place(part, dst):
+                raise
+            if _sha_file(dst) != want:
+                posts.set_bad_copy_aside(dst, aside)
+                return None
+            return want
+        except OSError:
+            if this_computer.locked_mark(part):
+                _drop_locked_part(part)
+            else:
+                try:
+                    part.unlink()                           # our own copy under its partial name
+                except OSError:
+                    pass
+            raise
+
+
 def copy_run(h, log, run, progress, later=False):
     """Do every copy of a run that is still to do. Each by posts.copy_checked; the same bytes already in the folder
     under ANY name are "already there" (nothing copied twice); a name taken by a different file is left alone and
@@ -1240,7 +1367,7 @@ def copy_run(h, log, run, progress, later=False):
                 if got is not None:
                     m["linked"] = True                      # Your library: the same file, a second name, no second copy
                 else:
-                    got = posts.copy_checked(src, into / m["dst"], aside=aside)
+                    got = _copy_in(src, into / m["dst"], aside)
                 if got is not None:
                     have.landed(into, m["dst"], src.stat().st_size)
         except new_shoot.Trouble as t:
@@ -1608,6 +1735,21 @@ def _room(where, need):
         raise Trouble(OUR_WORDS["room"].format(need=_size(need), free=_size(free)))
 
 
+def _no_second_home(h):
+    """T16 (v26 drive safety): the box is about to make an Assistant folder at `h`. When a plugged-in drive already holds
+    an Assistant folder from before, it makes nothing and says so (the chat asks for their yes: studio_file.py found /
+    adopt). When the one that is there is at `h` itself, no second one is made: it is used, as before."""
+    homes = [Path(x["home"]) for x in studio_file.find_existing() if x.get("home")]
+    for x in homes:
+        try:
+            if h.is_dir() and os.path.samefile(x, h):
+                return
+        except OSError:
+            pass
+    if homes:
+        raise Trouble(studio_file.FOUND_WORDS)
+
+
 def start_run(tray, ask):
     """From a tray and what was asked, the run: found again (a tray made twice), or planned and logged before a
     byte is copied. Returns (the Assistant folder, the log, the run). Raises NeedsName before anything is made
@@ -1620,12 +1762,15 @@ def start_run(tray, ask):
         raise Trouble(OUR_WORDS["need_any"])
     if mode == "kit" and KIT_NEEDS_PHOTO and not any(it["kind"] == "photo" for it in items):
         raise Trouble(OUR_WORDS["need_photo"])
+    if studio_file.cant_read():         # T16: settings that can't be read right now are never "no Assistant folder yet"
+        raise Trouble(studio_file.CANT_READ)
     h, there = new_shoot.where_home()
     if there:
         log = read_log(h)
         run = next((r for r in log["runs"] if r["id"] == tray["id"]), None)
     else:
         log, run = {"runs": []}, None
+        _no_second_home(h)
     # ours (kit points): a NEW post kit, and + Add photos on a kit that points, POINT at what was chosen where it is
     # (kit_points.py): nothing is copied, so nothing is planned to copy and no room is asked for. A run found again
     # keeps the road it started on; + Add photos on a kit that holds copies still copies (ADD_TO_OLDER_KIT).
@@ -2166,6 +2311,9 @@ def handle_post(handler, path, query):
                             return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
             elif "kit" in body:
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            full = studio_file.own_disk_full()          # T22 (v26 drive safety): said before a tray is made
+            if full:
+                return _send(handler, {"ok": False, "words": full})
             with _TRAY:
                 tray = tray_new(mode, kit_name)
                 if piece:
@@ -2308,6 +2456,9 @@ def handle_post(handler, path, query):
                 line = "" if body.get("library") is True else needs_line(kind, items)
                 if line:
                     return _send(handler, {"ok": False, "words": line})
+            full = studio_file.own_disk_full()          # T22: the disk may have filled while the box was open
+            if full:
+                return _send(handler, {"ok": False, "words": full})
             with _TRAY:
                 tray = tray_load(tid)
                 if tray is None:
@@ -2326,7 +2477,8 @@ def handle_post(handler, path, query):
         return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         _log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
-        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt"]}, 500)
+        full = studio_file.own_disk_full() if isinstance(e, OSError) else None       # T22
+        return _send(handler, {"ok": False, "words": full or OUR_WORDS["didnt"]}, 500)
 
 
 def script_tag():
@@ -2338,7 +2490,11 @@ def script_tag():
 
 def _tray_from_paths(mode, kit_name, paths):
     """A tray filled from files and folders named in the chat. (tray, or None when nothing usable was named)."""
-    tray = tray_new(mode, kit_name)
+    try:
+        tray = tray_new(mode, kit_name)
+    except Trouble as t:                # T22: the computer's own disk is full
+        say("STOP: " + str(t))
+        return None
     files, left = [], 0
     for p in paths:
         p = Path(p).expanduser()
@@ -2438,6 +2594,7 @@ def main():
     sg.add_argument("kind", choices=SINGLE_KINDS, help="photos: a reel of just photos; bts: behind the scenes; talking: talking to camera; broll; carousel; stories")
     sg.add_argument("paths", nargs="+")
     sub.add_parser("finish", help="finish any run that was cut off")
+    sub.add_parser("mend", help="the notes about what was added (box-adds.json) are damaged: carry on from the version before")
     a = ap.parse_args()
     if a.cmd == "job":
         if not tray_ok(a.tray):
@@ -2456,7 +2613,22 @@ def main():
         if got is False:
             say("STOP: " + OUR_WORDS["busy"])
             return 3
+        if a.cmd == "mend":
+            h = _assistant_home()
+            try:
+                say(mend_log(h) if h is not None else "STOP: " + OUR_WORDS["no_kit"])
+            except Trouble as t:
+                say("STOP: " + str(t))
+                return 1
+            return 0 if h is not None else 1
         n = finish_unfinished()
+    try:
+        h = _assistant_home()
+        if h is not None:
+            read_log(h)
+    except Trouble as t:                # T19: never "Nothing was cut off." when the log can't tell
+        say("STOP: " + str(t))
+        return 1
     left = still_waiting()
     if n:
         say(f"Finished {n} run{'s' if n != 1 else ''} that had been cut off.")

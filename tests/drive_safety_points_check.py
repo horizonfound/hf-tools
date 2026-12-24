@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive safety, the points lane (v26): post kits that POINT at their photos (kit_points.py, new_kit_box.py).
 
-    python3 tests/drive_safety_points_check.py [--work <a folder under /private/tmp to keep>] [--only T43,T44,N24,N23,T51,N22,N25,T11]
+    python3 tests/drive_safety_points_check.py [--work <a folder under /private/tmp to keep>] [--only T43,T44,N24,N23,T51,N22,N25,T11,T2,T22,T16,T19]
 
 One group per entry of docs/drive-safety-fix-plan-2026-12-23.md, "Lane: points". Each group holds the fault (a
 check that FAILS on the code before the fix) and the ordinary day (what "Stays the same" promises still happens).
@@ -18,6 +18,11 @@ check that FAILS on the code before the fix) and the ordinary day (what "Stays t
        (or the button again, or `finish`) finishes a waiting run
   N25  a move the Assistant makes is followed when the accented folder name is spelled the other way
   T11  Find my photos never says "Found" of a file that only shares a name; `back` puts the last press back
+  T2   a locked original (Protect in the camera) comes in like any other and stays locked; no locked half-copy is left
+  T22  the computer's own disk is full: said before a tray is made, by the chat and by the page's Make
+  T16  an Assistant folder from before on a plugged-in drive: no second one is made
+  T19  the box's own log is damaged: its version before carries on only when the post kits on the drive agree with it;
+       else it stops in plain words, and `mend` is the way on
 
 Everything is pretend and its own: a scratch STUDIO_HOME and Assistant folder under /private/tmp, pretend drives
 (STUDIO_DRIVES_FOR_TESTS), tiny pictures written here, no window, no page server, no Chrome; never the real
@@ -932,6 +937,215 @@ def check_t11(w, KP, NB):
     case("... and Use the new versions still takes it", res["n"] == 1 and KP.check(kit)["ok"], res)
 
 
+def lock(p, on=True):
+    """Locked in Finder (a Mac); the read-only mark (a PC). On this test's own pretend files."""
+    if hasattr(os, "chflags"):
+        import stat
+        os.chflags(p, stat.UF_IMMUTABLE if on else 0)
+    else:
+        os.chmod(p, 0o444 if on else 0o666)
+
+
+def check_t2(w, KP, NB):
+    group("T2: a locked original, on the road that copies")
+    import this_computer as TC
+    src = w.work / "pics" / "Locked"
+    photos = [jpg(src / f"L_{i}.jpg", f"lock-{i}") for i in range(3)]
+    os.utime(photos[0], (1700000000, 1700000000))
+    before = [p.read_bytes() for p in photos]
+    lock(photos[0])
+    env = dict(w.env, STUDIO_BOX_COPIES_FOR_TESTS="1")
+    try:
+        r = subprocess.run([sys.executable, str(SCRIPTS / "new_kit_box.py"), "new", "Locked", str(src)], capture_output=True, text=True, env=env, timeout=300)
+        kit = next(d for d in w.content.iterdir() if d.name.startswith("Locked_"))
+        into = kit / "Photos"
+        case("all three come in, the locked one and the ones after it", r.returncode == 0 and sorted(p.name for p in into.iterdir()) == ["L_0.jpg", "L_1.jpg", "L_2.jpg"],
+             (r.returncode, r.stdout[-300:], sorted(os.listdir(into))))
+        case("... each the same bytes, the copy with its time and not locked", [(into / f"L_{i}.jpg").read_bytes() if (into / f"L_{i}.jpg").exists() else None for i in range(3)] == before
+             and not TC.locked_mark(into / "L_0.jpg") and int((into / "L_0.jpg").stat().st_mtime) == 1700000000)
+        case("... the original is still locked, and unchanged", TC.locked_mark(photos[0]) and photos[0].read_bytes() == before[0])
+        # a locked half-copy an earlier version left behind
+        dst = into / "again.jpg"
+        part = into / "again.jpg.studio-partial"
+        part.write_bytes(b"half")
+        lock(part)
+        got = NB._copy_in(photos[1], dst, kit / ".kit" / "copies-set-aside") if hasattr(NB, "_copy_in") else None
+        case("a locked half-copy left by an earlier try is no wall", bool(got) and dst.read_bytes() == before[1] and not os.path.lexists(part))
+        # the copy can't get its name at all: nothing locked is left behind
+        import posts
+        real = posts.into_place
+
+        def no(*_a):
+            raise PermissionError(1, "Operation not permitted")
+        posts.into_place = no
+        try:
+            NB._copy_in(photos[0], into / "never.jpg", None) if hasattr(NB, "_copy_in") else None
+            said = False
+        except OSError:
+            said = True
+        finally:
+            posts.into_place = real
+        case("a copy that can't get its name leaves no half-copy, and the stop is passed on", said and not [n for n in os.listdir(into) if n.startswith("never")], os.listdir(into))
+    finally:
+        for p in list(photos) + [x for x in w.content.rglob("*.studio-partial")]:
+            if p.exists():
+                lock(p, False)
+
+
+class Page:
+    """Just enough of a request for handle_post (no port is opened)."""
+    def __init__(self, body):
+        import io
+        raw_body = json.dumps(body).encode("utf-8")
+        self.headers = {"Content-Length": str(len(raw_body)), "Content-Type": "application/json", "Host": "127.0.0.1"}
+        self.rfile = io.BytesIO(raw_body)
+
+
+def press(NB, path, body):
+    """The page server's answer to a press."""
+    import arrange
+    said = []
+    keep = arrange.guard, NB._cross_site, NB._send
+    arrange.guard, NB._cross_site = (lambda *a, **k: None), (lambda h: False)
+    NB._send = lambda h, obj, code=200: said.append((code, obj))
+    try:
+        NB.handle_post(Page(body), path, "")
+    finally:
+        arrange.guard, NB._cross_site, NB._send = keep
+    return said[0] if said else None
+
+
+def check_t22(w, KP, NB):
+    group("T22: the computer's own disk is full")
+    import this_computer as TC
+    trays = lambda: sorted(os.listdir(w.studio / "box")) if (w.studio / "box").is_dir() else []
+    src = w.work / "pics" / "Full"
+    jpg(src / "F_1.jpg", "full")
+    code, out = press(NB, "/box-open", {"mode": "kit"})
+    case("with room, the box opens as before", code == 200 and out["ok"] is True and out["tray"] in trays(), out)
+    tid = out["tray"]
+    with NB._TRAY:
+        t = NB.tray_load(tid)
+        NB.add_paths(t, [src / "F_1.jpg"])
+        NB.tray_save(t)
+    had, kits = trays(), sorted(os.listdir(w.content))
+    os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000"
+    w.env["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000"
+    started = []
+    real, NB._start_job = NB._start_job, started.append
+    try:
+        code, out = press(NB, "/box-open", {"mode": "kit"})
+        case("full: the box says so and makes no tray", out == {"ok": False, "words": TC.OWN_DISK_FULL} and trays() == had, out)
+        code, out = press(NB, "/box-make", {"tray": tid, "ticked": [i["id"] for i in t["items"]], "name": "Full"})
+        case("... full by the time Make is pressed: said, nothing started", out == {"ok": False, "words": TC.OWN_DISK_FULL} and not started, out)
+        c, o = w.cmd("new_kit_box.py", "new", "Full", src)
+        case("... the chat's way: the same line, nothing made", c == 1 and TC.OWN_DISK_FULL in o and "Traceback" not in o and trays() == had
+             and sorted(os.listdir(w.content)) == kits, (c, o[-300:]))
+    finally:
+        os.environ.pop("STUDIO_OWN_DISK_FREE_FOR_TESTS", None)
+        w.env.pop("STUDIO_OWN_DISK_FREE_FOR_TESTS", None)
+        NB._start_job = real
+
+
+def check_t16(w, KP, NB):
+    group("T16: the settings are gone, and a plugged-in drive holds an Assistant folder from before")
+    import studio_file as SF
+    big, new_home, own = w.work / "BIG", w.work / "lost-home", w.work / "MyDrive"
+    (big / "The Assistant" / "Your Content").mkdir(parents=True)
+    (big / "The Assistant" / ".studio").mkdir()
+    own.mkdir()
+    new_home.mkdir()
+    src = w.work / "pics" / "First"
+    jpg(src / "A_1.jpg", "first")
+    row = lambda p, i: {"path": str(p), "name": p.name, "id": i, "total": 10 ** 12, "free": 10 ** 11}
+    drives = w.work / "t16-drives.json"
+    env = dict(w.env, STUDIO_HOME=str(new_home), STUDIO_DRIVES_FOR_TESTS=str(drives))
+
+    def go(rows, studio):
+        drives.write_text(json.dumps(rows), encoding="utf-8")
+        for n in os.listdir(new_home):
+            if n.startswith("studio"):
+                os.unlink(new_home / n)
+        if studio is not None:
+            (new_home / "studio.json").write_text(studio, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(SCRIPTS / "new_kit_box.py"), "new", "First", str(src)], capture_output=True, text=True, env=env, timeout=300)
+        return r.returncode, r.stdout + r.stderr
+    settings = json.dumps({"drives": {"session": str(own)}})
+    c, out = go([row(big, "B"), row(own, "O")], settings)
+    case("it makes nothing and says the plain line", c == 1 and SF.FOUND_WORDS in out and os.listdir(own) == [] and os.listdir(big / "The Assistant" / "Your Content") == [], (c, out[-300:]))
+    if sys.platform == "darwin":
+        pics = w.work / "home" / "Pictures"
+        pics.mkdir(exist_ok=True)
+        c, out = go([row(big, "B")], None)
+        case("the settings are gone altogether: nothing is made in Pictures either", c == 1 and SF.FOUND_WORDS in out and os.listdir(pics) == [], (c, out[-300:]))
+    if getattr(SF, "cant_read", None):
+        c, out = go([row(own, "O")], "{ not json")
+        case("settings that can't be read are never a first-timer's: it stops, nothing made", c == 1 and SF.CANT_READ in out and os.listdir(own) == [], (c, out[-300:]))
+    c, out = go([row(big, "B")], json.dumps({"drives": {"session": str(big)}}))
+    case("the folder that is there is the very one it would use: used, as before", c == 0 and len(os.listdir(big / "The Assistant" / "Your Content")) == 1
+         and [n for n in os.listdir(big) if "Assistant" in n] == ["The Assistant"], (c, out[-300:]))
+    c, out = go([row(own, "O")], settings)
+    case("a brand-new photographer, nothing on any drive: made as before", c == 0 and len(os.listdir(own / "The Assistant" / "Your Content")) == 1, (c, out[-300:]))
+
+
+def check_t19(w, KP, NB):
+    group("T19: the box's own log is damaged")
+    f = w.asst / ".studio" / NB.LOG_NAME
+    prev = f.with_name(NB.LOG_PREV)
+    aside = lambda: sorted(n for n in os.listdir(f.parent) if n.startswith("box-adds.damaged-"))
+    kit, _src, _a = w.kit("Logged", photos=2, more=1)
+    good, was = f.read_bytes(), prev.read_bytes()
+    case("the log's own bytes are what they always were", good == json.dumps(json.loads(good.decode("utf-8")), indent=1, ensure_ascii=False).encode("utf-8"))
+
+    # agrees: every post kit on the drive is in the version before
+    f.write_bytes(good[:len(good) // 2])
+    c, out = w.cmd("new_kit_box.py", "finish")
+    now = json.loads(f.read_text(encoding="utf-8"))
+    case("damaged, and the version before agrees with the drive: carried on from, and said", c == 0 and "agrees with the post kits" in out
+         and {r["id"] for r in now["runs"]} == {r["id"] for r in json.loads(was.decode("utf-8"))["runs"]}, (c, out[-300:]))
+    case("... the damaged one is kept", len(aside()) == 1 and (f.parent / aside()[0]).read_bytes() == good[:len(good) // 2], aside())
+
+    # does not agree: the write that was lost held the plan of a kit that is half made
+    src = w.work / "pics" / "Halfmade"
+    for i in range(4):
+        jpg(src / f"H_{i}.jpg", f"half-{i}")
+    before = f.read_bytes()
+    code, tray = dead_box(w, "Halfmade", 2, src)
+    half = next(d for d in w.content.iterdir() if d.name.startswith("Halfmade_"))
+    f.write_bytes(b"\0" * 300)
+    prev.write_bytes(before)
+    seen, held = (f.read_bytes(), prev.read_bytes()), tree(w.content)
+    other = w.work / "pics" / "Another"
+    jpg(other / "O_1.jpg", "other")
+    c, out = w.cmd("new_kit_box.py", "new", "Another", other)
+    line = NB.OUR_WORDS.get("log_damaged", "?")
+    case("the version before lacks a kit that is on the drive: it stops in plain words", code == 9 and c == 1 and line in out and "Traceback" not in out, (c, out[-300:]))
+    case("... nothing is written, the kits as they were", (f.read_bytes(), prev.read_bytes()) == seen and tree(w.content) == held)
+    c, out = w.cmd("new_kit_box.py", "finish")
+    case("... and `finish` says so too, never 'Nothing was cut off.'", c == 1 and line in out and "Nothing was cut off" not in out, (c, out[-200:]))
+    c, out = w.cmd("new_kit_box.py", "mend")
+    case("`mend` carries on, and names the kit that was being made", c == 0 and half.name in out and len(aside()) == 2, (c, out[-300:]))
+    case("... that kit's photos are as they were, and its card no longer says it is being made", len(list((half / "Photos").glob("*.jpg"))) == 2
+         and not json.loads((half / ".kit" / "kit.json").read_text(encoding="utf-8")).get("making"))
+    mended = f.read_bytes()
+    c, out = w.cmd("new_kit_box.py", "mend")
+    case("... twice changes nothing", c == 0 and f.read_bytes() == mended and NB.OUR_WORDS.get("mend_fine", "?") in out, out[-200:])
+    c, out = w.cmd("new_kit_box.py", "job", tray.name)
+    case("... the button again in that box finishes the kit: all four in, none twice", c == 0 and sorted(p.name for p in (half / "Photos").glob("*.jpg")) == [f"H_{i}.jpg" for i in range(4)], (c, out[-300:]))
+    c, out = w.cmd("new_kit_box.py", "new", "Another", other)
+    case("... and another post kit is made as before", c == 0, (c, out[-300:]))
+
+    # no version before at all
+    f.write_bytes(b"{")
+    prev.unlink()
+    c, out = w.cmd("new_kit_box.py", "add", kit.name, jpg(other / "O_2.jpg", "other2"))
+    case("damaged with no version before is never taken for an empty log", c == 1 and line in out, (c, out[-200:]))
+    c, out = w.cmd("new_kit_box.py", "mend")
+    c2, out2 = w.cmd("new_kit_box.py", "add", kit.name, other / "O_2.jpg")
+    w.fresh()
+    case("... `mend`, and adding works again under the kit's own numbers", c == 0 and c2 == 0 and [n for n, _x in numbers(kit)] == [1, 2, 3, 4], (out[-200:], out2[-200:]))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work")
@@ -952,7 +1166,8 @@ def main():
     import new_kit_box as NB
     only = {x.strip().upper() for x in a.only.split(",") if x.strip()}
     for name, fn in (("T43", check_t43), ("T44", check_t44), ("N24", check_n24), ("N23", check_n23),
-                     ("T51", check_t51), ("N22", check_n22), ("N25", check_n25), ("T11", check_t11)):
+                     ("T51", check_t51), ("N22", check_n22), ("N25", check_n25), ("T11", check_t11),
+                     ("T2", check_t2), ("T22", check_t22), ("T16", check_t16), ("T19", check_t19)):
         if only and name not in only:
             continue
         try:
