@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The media lane of the drive-safety fixes (Dec 23, 2026; docs/drive-safety-fix-plan-2026-12-23.md, "Lane: media"),
-batch 1: D14, N35, N36, N37, T14; batch 2: N38, N39, N40, N41, N49; batch 3, the halves of other lanes' fixes: T6, T16, T5, N8, T3, T46. One group per entry, each with the fault it closes and the ordinary day it must
+batch 1: D14, N35, N36, N37, T14; batch 2: N38, N39, N40, N41, N49; batch 3, the halves of other lanes' fixes: T6, T16, T5, N8, T3, T46; join: the same calls against the other areas' real code
+(a real pretend backup, sort, settle and queue; the real kit.py, kit_points.py, sneak_peeks.py, settings). One group per entry, each with the fault it closes and the ordinary day it must
 leave alone.
 
     D14   a reel record that can't be read is never "no reels": put back from the earlier copy, or refused in plain words
@@ -26,7 +27,7 @@ group, a scratch STUDIO_HOME, self-made tones for songs. No browser, no page ser
 no drive that is really plugged in. "Another drive" is os.link made to refuse, as a drive with no hard links does.
 Every piece of plugin code runs in a small program of its own and answers in JSON.
 
-    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49|t6|t16|t5|n8|t3|t46|review]
+    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49|t6|t16|t5|n8|t3|t46|review|join]
 
 DRIVE_SAFETY_SCRIPTS=<the studio-manager scripts folder of another copy> points the test at that copy (how each
 check was seen to fail on the scripts as they were before the change).
@@ -604,21 +605,22 @@ c2 = down / "more"; c2.mkdir(); b2 = c2 / "IMG_0002.MOV"; b2.write_bytes(os.uran
 res["taken"] = choose(b2) + [(talk / "IMG_0002 (2).MOV").is_file() and sha(talk / "IMG_0002 (2).MOV") == sha(b2)]
 # 3. the copy comes out wrong at the right length (the drive stores other bytes): a stand-in for both ways of copying
 c = down / "IMG_0003.MOV"; c.write_bytes(os.urandom(300_000))
-real_stat = shutil.copystat                      # what every way of copying calls once the bytes are written
+import this_computer
+real_stat = this_computer.copy_times             # what the copy calls once the bytes are written (T2: times only, no lock)
 def bad_stat(src, dst, *x, **k):
     real_stat(src, dst, *x, **k)
     with open(dst, "r+b") as f:
         f.seek(100_000); f.write(b"\\0" * 4096)
-shutil.copystat = bad_stat
+this_computer.copy_times = bad_stat
 res["wrong"] = choose(c) + [(talk / "IMG_0003.MOV").exists(), listing(talk), listing(KD / "copies-set-aside") if (KD / "copies-set-aside").is_dir() else []]
-shutil.copystat = real_stat
+this_computer.copy_times = real_stat
 # 4. the copy can't be finished (a full drive): nothing hidden is left behind
 d = down / "IMG_0004.MOV"; d.write_bytes(os.urandom(300_000))
 def full_stat(src, dst, *x, **k):
     raise OSError(errno.ENOSPC, "No space left on device")
-shutil.copystat = full_stat
+this_computer.copy_times = full_stat
 res["full"] = choose(d) + [listing(talk), sorted(n for n in listing(KD) if n == "bring-in")]
-shutil.copystat = real_stat
+this_computer.copy_times = real_stat
 # 5. half-copies an older version left: only one more than a day old, with one name, is taken away, and only when a copy is made
 old = talk / ".Old take.MOV.part"; old.write_bytes(b"x" * 5000); t = time.time() - 3 * 86400; os.utime(old, (t, t))
 (KD / "bring-in").mkdir(exist_ok=True)
@@ -674,14 +676,15 @@ mine = KIT / "Music" / "Slow morning.wav"
 res["copy"] = [code, ans.get("words"), mine.is_file() and sha(mine) == sha(b / "Music" / "Slow morning.wav"),
                mine.is_file() and not os.path.samefile(mine, b / "Music" / "Slow morning.wav"),
                mine.is_file() and int(mine.stat().st_mtime) == int((b / "Music" / "Slow morning.wav").stat().st_mtime)]
-real_stat = shutil.copystat
+import this_computer
+real_stat = this_computer.copy_times
 def bad_stat(src, dst, *x, **k):
     real_stat(src, dst, *x, **k)
     with open(dst, "r+b") as f:
         f.seek(5000); f.write(b"\\0" * 512)
-shutil.copystat = bad_stat
+this_computer.copy_times = bad_stat
 code, ans = reel_page.bring_song({"kit": KIT.name, "song": by["Blue hour"]["id"]})
-shutil.copystat = real_stat
+this_computer.copy_times = real_stat
 os.link = real_link
 res["wrong"] = [code, ans.get("ok"), ans.get("words"), (KIT / "Music" / "Blue hour.wav").exists()]
 res["music"] = sorted(os.listdir(KIT / "Music"))
@@ -1558,7 +1561,305 @@ def review(top, base):
                   got["state"] == "done" and got["project"] == "Beach reel" and got["ended"] == 0 and any("couldn't note it" in x for x in got["words"]) and got["kit"] == "Beach reel", got)
 
 
-GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49, "t6": t6, "t16": t16, "t5": t5, "n8": n8, "t3": t3, "t46": t46, "review": review}
+# ---------------------------------------------------------------- the joined build: this area's names against the other areas' real ones
+
+JOIN_ROWS = """
+import edit_queue, home, home_base, posting_queue, client_note
+of_row = getattr(home_base, "records_of_row", None) or (lambda r: home_base.records_today(r["studio"], home_base.note_of(r)))
+def seen():
+    q = edit_queue.load()
+    b = [b for g in home_base.backups(q) for b in g["backups"]]
+    return {"backups": [[x["known"], x["safe"], x["plugged"], sorted([s["name"], s["found"], s["count"]] for s in x["shoots"])] for x in b],
+            "home": (home.facts().get("backup") or {}).get("state"), "row": [of_row(r) is not None for r in q["shoots"] if r.get("studio")]}
+"""
+
+
+def join_backup(top):
+    """The real backup, sort, settle and queue (night.py), then this area's readers of it: the list of backups, the
+    home card, the client note, the pictures. Nothing stands in but the drives."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from datetime import datetime, timedelta
+    import backup_job_check as B
+    work = top / "join"
+    work.mkdir()
+    base, home, env = B.world(work, "computer")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    listing, drives = base / "drives.json", base / "drives"
+    def ids(**by):                 # which pretend drives are plugged in, by name: their own IDs
+        listing.write_text(json.dumps([{"path": str(drives / n.replace("_", " ")), "name": n.replace("_", " "), "shown": n.replace("_", " "), "total": 4 * 10**12,
+                                        "free": 2 * 10**12, "system": False, "removable": False, "id": i} for n, i in by.items()]), encoding="utf-8")
+    ids(G_PAPA="ID-1", LaCie="ID-L")
+    day = datetime(2026, 6, 4, 9)
+    card = base / "card"
+    B.card_at(card, [(day, 5)], first_number=1)
+    B.card_at(card, [(day + timedelta(days=2), 5)], first_number=1, folder="DCIM/101CANON", housekeeping=False)     # the same camera names, another shoot
+    dest = drives / "G PAPA" / "WORK"
+    dest.mkdir()
+    def script(name, *args, more=None):
+        r = subprocess.run([sys.executable, str(SCRIPTS / name), *map(str, args)], capture_output=True, env=dict(os.environ, **env, **(more or {})), timeout=400)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    def ask(code):
+        r = subprocess.run([sys.executable, "-c", PRELUDE.replace('Path(os.environ["T_KIT"])', "Path('/nowhere')").replace('Path(os.environ["T_WORK"])', "Path('/nowhere')") + JOIN_ROWS + code],
+                           capture_output=True, env=dict(os.environ, **env, STUDIO_IDEAS_POPUP_FOR_TESTS="off"), timeout=300)
+        text = (r.stdout + r.stderr).decode("utf-8", "replace")
+        return next((json.loads(x[5:]) for x in text.splitlines() if x.startswith("JSON:")), {"_raw": text[-1500:]})
+    code, text = script("night.py", "--source", card, "--dest", dest, "--by-time", "--no-second", "--name", "thursday card", "--date", "2026-06-06")
+    rec = next(iter(sorted((dest / ".studio").glob("*"))), None) if (dest / ".studio").is_dir() else None
+    if code != 0 or rec is None:
+        return check("join: the real backup ran to its end", False, (code, text))
+    good = ask("out(seen())")
+    fine = [True, True, True]
+    check("ordinary day (real backup, queue and settle): one backup, checked, both shoots found, the home card says safe",
+          good.get("backups") and len(good["backups"]) == 1 and good["backups"][0][:3] == fine and [x[1:] for x in good["backups"][0][3]] == [[True, 5], [True, 5]]
+          and good["home"] == "safe" and good["row"] == [True, True], good)
+    rows = json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"]
+    check("the rows the queue itself wrote carry the drive note this area reads", all((r.get("drive") or {}).get("id") == "ID-1" for r in rows), rows)
+
+    # D6, D13: a manifest that says something was never copied is never "every photo checked"
+    mf = rec / "manifest.json"
+    whole = mf.read_bytes()
+    for key, val in (("unlisted", ["DCIM/102CANON"]), ("not_here", ["IMG_0009.JPG"])):
+        m = json.loads(whole.decode("utf-8"))
+        m[key] = val
+        mf.write_text(json.dumps(m), encoding="utf-8")
+        got = ask("import backup_popup, name_shoots\nr = seen(); r['recent'] = backup_popup.recent_backups(); r['line'] = name_shoots.facts(%r); out(r)" % str(rec))
+        check(f"D6/D13: a backup whose records hold \"{key}\" is never called checked: Your backups, the home card, the box's list",
+              got.get("backups") and got["backups"][0][1] is False and got["home"] == "look" and [x["checked"] for x in got["recent"]] == [False], got)
+        check(f"D6/D13: and the Name your shoots page doesn't say safe either (\"{key}\")", "safe to format" not in json.dumps(got.get("line")).lower(), got.get("line"))
+        m[key] = []
+        mf.write_text(json.dumps(m), encoding="utf-8")
+        check(f"ordinary day: an empty \"{key}\" list changes nothing", ask("out(seen())").get("backups", [[None, None]])[0][1] is True)
+    mf.write_bytes(whole)
+
+    # the note's due date and pictures, from the queue's and the first look's own functions
+    shoots = json.loads((rec / "shoots.json").read_text(encoding="utf-8"))["shoots"]
+    sids = [x["id"] for x in shoots]
+    name0 = next(r["name"] for r in rows if r["shoot"] == sids[0])
+    script("edit_queue.py", "undo", name0)             # out of Uploaded shoots, into the queue
+    code, text = script("edit_queue.py", "due", name0, "2027-01-09")
+    files = {sid: next(str(p.relative_to(dest)) for p in sorted((dest / x["folder"]).glob("*.JPG"))) for sid, x in zip(sids, shoots)}
+    check("two shoots of the pretend card share a camera name", len({Path(f).name for f in files.values()}) == 1, files)
+    (rec / "sneak-peeks.json").write_text(json.dumps({"picks": [{"shoot": k, "file": f} for k, f in files.items()]}), encoding="utf-8")
+    code2, text2 = script("sneak_peeks.py", "--night", rec)
+    got = ask("r = {}\nfor s in %r:\n    f = client_note.facts(%r, s); r[s] = [f.get('due'), f['sneak_peeks'][0]['preview']]\nout(r)" % (sids, str(rec)))
+    pics = [Path(got[k][1]) for k in sids] if all(k in got for k in sids) else []
+    check("N8 (the real sneak_peeks.py): each shoot's note names its own picture, and both are there",
+          len(pics) == 2 and pics[0] != pics[1] and all(p.is_file() for p in pics) and pics[0].read_bytes() != pics[1].read_bytes(), (got, code2, text2))
+    check("N43 (the real queue): the note knows the day the shoot is due, and only that shoot's", [got.get(k, [0])[0] for k in sids] == ["2027-01-09", None], (got, code, text))
+    if (home / "queue.json").is_file():
+        q = json.loads((home / "queue.json").read_text(encoding="utf-8"))
+        keep = (home / "queue.json").read_bytes()
+        for r in q["shoots"]:
+            r["studio"] = r["studio"].replace("/WORK/", "/work/")          # the older list: typed with other capitals
+        (home / "queue.json").write_text(json.dumps(q), encoding="utf-8")
+        if Path(str(rec).replace("/WORK/", "/work/")).is_dir():
+            got = ask("out([client_note.facts(%r, s).get('due') for s in %r])" % (str(rec), sids))
+            check("N43: also when the list has the backup's place in other capitals", got == ["2027-01-09", None], got)
+        (home / "queue.json").write_bytes(keep)
+
+    # T6 with the queue's own rows: the drive under another name, a new drive with everything copied across, another drive
+    os.rename(drives / "G PAPA", drives / "G PAPA 1")
+    ids(G_PAPA_1="ID-1")
+    moved = ask("out(seen())")
+    check("T6 (real rows): the same drive under another name is found", moved.get("backups") == good["backups"] and moved["home"] == "safe", moved)
+    os.rename(drives / "G PAPA 1", drives / "G PAPA")
+    ids(G_PAPA="ID-NEW")
+    clone = ask("out(dict(seen(), queue=[edit_queue.studio_now(r) is not None for r in edit_queue.load()['shoots']]))")
+    check("T6: a new drive under the old name with this very backup on it: its shoots are found, here as in the editing queue",
+          clone.get("queue") == [True, True] and clone["backups"] == [[True, None, True, good["backups"][0][3]]] and clone["row"] == [True, True], clone)
+    check("T6: and it is never called checked, since what was copied across was never read back", clone.get("home") == "unknown", clone)
+    keep_sh = {n: (rec / n).read_bytes() for n in ("shoots.json",)}
+    sh = json.loads(keep_sh["shoots.json"].decode("utf-8"))
+    for x in sh["shoots"]:
+        x["folder"] = "Somebody else"
+    (rec / "shoots.json").write_text(json.dumps(sh), encoding="utf-8")
+    other = ask("out(dict(seen(), queue=[edit_queue.studio_now(r) is not None for r in edit_queue.load()['shoots']]))")
+    check("T6: another drive with another backup at that place is still never taken for it, here as in the queue",
+          other.get("queue") == [False, False] and other["row"] == [False, False] and other["home"] != "safe" and all(b[1] is not True for b in other["backups"]), other)
+    ids(G_PAPA="ID-1")
+
+    # a backup record that can't be read never stops the report
+    for what, b in (("empty", b""), ("half a file", keep_sh["shoots.json"][:40]), ("not the right shape", b"[]")):
+        (rec / "shoots.json").write_bytes(b)
+        got = ask("import report_page\nout([client_note.shoot_names(Path(%r)), report_page.client_notes(Path(%r)) is not None, client_note.due_for(Path(%r), %r)])" % (str(rec), str(rec), str(rec), sids[0]))
+        check(f"the report's note part still draws when the shoots' record is {what}", isinstance(got, list) and got[0] == {}, got)
+    (rec / "shoots.json").write_bytes(keep_sh["shoots.json"])
+
+
+def join_kit(top, base):
+    """The post kit's numbered list and the reel record, against the real kit.py."""
+    w = World(top, base, "join-kit")
+    sheet = w.kd / "sheet.json"
+    good = sheet.read_bytes()
+    ask = """
+import kit, kit_ready, design, reel_page, talking_page
+a = kit_ready.look(KIT)
+st, h = [], Handler()
+reel_page.handle_get(h, "/reel-state", "kit=" + quote(KIT.name))
+out({"unread": kit.list_unread(KIT), "look": a, "route": [h.code, json.loads(h.body()).get("words")], "line": kit_ready.FAILED})
+"""
+    code, text, got = w.py(ask)
+    check("ordinary day: a list that reads is ready", bool(got) and got["look"] == {"state": "ready", "words": ""} and got["unread"] is False and got["route"][0] == 200, got or text)
+    for what, b in (("empty", b""), ("cut short", good[:len(good) // 2]), ("not a list of photos", b'{"photos": null}')):
+        sheet.write_bytes(b)
+        code, text, got = w.py(ask)
+        check(f"T46: a photo list that is {what}: the page says its plain line and nothing is written",
+              bool(got) and got["unread"] is True and got["look"] == {"state": "failed", "words": got["line"]} and got["route"] == [404, got["line"]] and sheet.read_bytes() == b, got or text)
+        for name, args in (("reel_page.py", ["open"]), ("design.py", ["open"]), ("talking_page.py", ["open"]), ("design.py", ["story-note"])):
+            code, text = w.script(name, *args, w.kit.name)
+            check(f"T46: {name} {args[0]} stops with the kit's own words, once ({what})",
+                  code != 0 and text.count("STOP:") == 1 and "Nothing was renumbered" in text and "couldn't number" not in text and "Traceback" not in text and sheet.read_bytes() == b, (code, text))
+    sheet.write_bytes(good)
+    # D14, the last look: kit.py picks for a later reel, when the reel record goes bad between its own look and the save
+    code, text, got = w.py("""
+import reel_page, reels, kit
+reel_page.state(KIT)
+import subprocess
+r = subprocess.run([sys.executable, str(Path(kit.__file__).with_name("reel_page.py")), "reels", KIT.name, "--new"], capture_output=True)
+st = reel_page.load(KIT); ids = [v["id"] for v in reels.listed(st, reel_page.REEL_FIRST)]
+real = reel_page.sync
+def bad(k, *a, **b): raise reel_page.RecordUnreadable(KD / "reel-page.json", damaged=True)
+reel_page.sync = bad
+try: reel_page.set_assistant_pick(KIT, ids[-1], "1,2,3"); ans = "answered"
+except ValueError as e: ans = ["ValueError", str(e)]
+except Exception as e: ans = [e.__class__.__name__, str(e)]
+reel_page.sync = real
+out({"ids": ids, "ans": ans, "said": r.stdout.decode(), "ok": reel_page.set_assistant_pick(KIT, ids[-1], "1,2,3")[0]})
+""")
+    check("D14: a pick for a later reel is refused in the words kit.py picks says, and lands on an ordinary day",
+          bool(got) and len(got["ids"]) == 2 and got["ans"][0] == "ValueError" and "can't be read" in got["ans"][1] and got["ok"] == 3, got or text)
+
+
+def join_small(top, base):
+    """Single post ideas, the older folder button, settings that can't be saved, share folder, a locked original."""
+    w = World(top, base, "join-small")
+    code, text, got = w.py("""
+import json as _j, single_ideas, single_posts
+k = single_posts.standing_kit(make=True)
+rec = k / ".kit" / "kit.json"; keep = rec.read_bytes()
+r = {"made": k.name}
+real = single_posts._mended
+rec.write_bytes(b""); single_posts._mended = lambda kit: False       # (its own way of writing it again is out of reach today)
+r["bad"] = single_ideas.save_batch({"ideas": []})
+r["untouched"] = rec.read_bytes() == b""
+rec.write_bytes(keep); single_posts._mended = real
+r["words"] = single_posts.OUR_WORDS["kit_unread"]
+out(r)
+""")
+    check("single post ideas: when the Single posts kit can't be read, its own words are said, never \"is the photo drive plugged in?\"",
+          bool(got) and got["bad"] == [None, got["words"]] and got["untouched"], got or text)
+
+    code, text, got = w.py("""
+import types, ast, textwrap, posting_queue, studio_file, posts
+src = Path(posting_queue.__file__).read_text(encoding="utf-8")
+fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "pick_folder")
+env = dict(vars(posting_queue)); exec(textwrap.dedent("\\n".join(src.splitlines()[fn.lineno - 1:fn.end_lineno])), env)
+def press():
+    got = []; env["pick_folder"](types.SimpleNamespace(answer=got.append)); return got[0]
+r = {"fine": press()}
+posts.bring = lambda *a, **k: None
+r["stopped"] = press()
+os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000"
+r["full"] = press(); r["line"] = studio_file.own_disk_full()
+out(r)
+""", {"STUDIO_PICK_FOLDER_FOR_TESTS": str(base_photos(w))})
+    check("ordinary day: the folder button copies the finished photos in", bool(got) and got["fine"]["ok"] is True and got["fine"]["words"].startswith("Copied "), got or text)
+    check("T22: when the copy stopped and the computer's own disk is full, that is what it says; any other stop as before",
+          bool(got) and got["full"] == {"ok": False, "words": got["line"]} and got["line"] and got["stopped"]["words"].startswith("Something stopped the copy"), got or text)
+
+    sf = w.work / "studio" / "studio.json"
+    keep = sf.read_bytes()
+    prev = w.work / "studio" / "studio.prev.json"
+    keep_prev = prev.read_bytes() if prev.exists() else None
+    prev.unlink(missing_ok=True)
+    sf.write_bytes(b"{ not settings")
+    reel = SCRIPTS.parents[1] / "assistant-make-a-reel" / "scripts" / "reel.py"
+    for name, args in (("client_note.py", ["setup", "--tone", "warm"]), (str(reel), ["capcut-ok"])):
+        r = subprocess.run([sys.executable, str(SCRIPTS / name), *args], env=w.env(), capture_output=True, timeout=120)
+        text = (r.stdout + r.stderr).decode("utf-8", "replace")
+        check(f"D3: {Path(name).name} {args[0]} with settings that can't be read stops in plain words and saves nothing over them",
+              r.returncode != 0 and "STOP:" in text and "Traceback" not in text and sf.read_bytes() == b"{ not settings", (r.returncode, text))
+    code, text, got = w.py("import wrapped, studio_file\nout([wrapped.share_folder(), studio_file.CANT_READ])")
+    check("T16: Save this one to share says the settings can't be read, never \"set up first\"", bool(got) and got[0] == [None, got[1]], got or text)
+    sf.write_bytes(keep)
+    if keep_prev is not None:
+        prev.write_bytes(keep_prev)
+    r = [w.script("client_note.py", "setup", "--tone", "warm"), subprocess.run([sys.executable, str(reel), "capcut-ok"], env=w.env(), capture_output=True).returncode]
+    d = json.loads(sf.read_text(encoding="utf-8"))
+    check("ordinary day: both are saved in the settings as before", r[0][0] == 0 and r[1] == 0 and d.get("capcut_music_noted") is True and (d.get("note") or {}).get("tone"), (r, d))
+
+    code, text, got = w.py("""
+import stat, reel_page, this_computer
+src = WORK / "away" / "Song.wav"; src.parent.mkdir(); src.write_bytes(os.urandom(200_000)); os.utime(src, (1.6e9, 1.6e9))
+os.chflags(src, stat.UF_IMMUTABLE)
+dest = KIT / "Music" / "Song.wav"; dest.parent.mkdir(exist_ok=True)
+r = {}
+try: reel_page._copy_over(src, dest, KIT); r["ok"] = True
+except Exception as e: r["ok"] = str(e)
+r.update(same=dest.is_file() and sha(dest) == sha(src), locked=this_computer.locked_mark(dest) if dest.is_file() else None, source=this_computer.locked_mark(src),
+         time=dest.is_file() and int(dest.stat().st_mtime) == 1600000000)
+os.chflags(src, 0)
+out(r)
+""") if MAC else (0, "", None)
+    check("T2 (the real copy_times): a locked original comes in as an ordinary copy with its own time, and keeps its lock",
+          bool(got) and got == {"ok": True, "same": True, "locked": False, "source": True, "time": True}, got or text)
+
+
+def base_photos(w):
+    """A folder of finished photos outside the Assistant folder, for the folder button."""
+    f = w.work / "Exports"
+    f.mkdir(exist_ok=True)
+    for p in sorted((w.kit / "Photos").iterdir())[:2]:
+        shutil.copy(p, f / p.name)
+    return f
+
+
+def join_points(top):
+    """A post kit that points at its files (the real kit_points and new_kit_box): a look never reads the files' first
+    megabyte, and whatever is about to use one still does."""
+    tgt = top / "join-points"
+    r = subprocess.run([sys.executable, str(ROOT / "tests" / "fake_kit.py"), str(tgt), "--points", "--photos", "8"], capture_output=True,
+                       env=dict(os.environ, STUDIO_NO_WINDOWS_FOR_TESTS="1", PYTHONDONTWRITEBYTECODE="1"), timeout=300)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    kit = next((x[5:].strip() for x in said.splitlines() if x.startswith("Kit: ")), None)
+    if r.returncode != 0 or not kit:
+        return check("N23: the pretend kit that points was made", False, said)
+    code = PRELUDE + """
+import kit_points, reel_page
+nums = [x["n"] for x in json.loads((KD / "sheet.json").read_text())["photos"]]
+real, asked = kit_points.check, []
+def watch(*a, **k):
+    asked.append(k.get("strict", True)); return real(*a, **k)
+kit_points.check = watch
+r = {"look": reel_page.points_gate(KIT, nums, strict=False), "use": reel_page.points_gate(KIT, nums), "asked": list(asked)}
+# the bytes changed at the same size and time (what only the first megabyte can tell)
+src = next(q for q in WORK.joinpath("Originals").rglob("*") if q.is_file() and q.suffix.lower() in (".jpg", ".jpeg"))
+st = src.stat(); b = bytearray(src.read_bytes()); b[len(b) // 2] ^= 255; src.write_bytes(bytes(b)); os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns))
+kit_points._HEAD_AT.clear()                 # (one make reads each file once; this is a later one)
+r["after"] = [reel_page.points_gate(KIT, nums, strict=False), reel_page.points_gate(KIT, nums)]
+out(r)
+"""
+    env = dict(os.environ, STUDIO_HOME=str(tgt / "studio"), STUDIO_NO_WINDOWS_FOR_TESTS="1", STUDIO_DRIVES_FOR_TESTS="[]", T_KIT=kit, T_WORK=str(tgt),
+               STUDIO_KIT_POINTS_NO_JOB_FOR_TESTS="1", PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=200)
+    text = (r.stdout + r.stderr).decode("utf-8", "replace")
+    got = next((json.loads(x[5:]) for x in text.splitlines() if x.startswith("JSON:")), None)
+    check("ordinary day: every photo of a kit that points passes both a look and a use", bool(got) and got["look"] == "" and got["use"] == "" and got["asked"] == [False, True], got or text)
+    check("N23: a file whose bytes changed at the same size and time is stopped before it is used; a look alone reads no file",
+          bool(got) and got["after"][0] == "" and got["after"][1] != "", got or text)
+    listing = subprocess.run([sys.executable, str(SCRIPTS / "talking_rec.py"), "photos", Path(kit).name], env=env, capture_output=True, timeout=120)
+    check("the chat's list of photos for a talking reel still answers for a kit that points", b"Traceback" not in listing.stdout + listing.stderr, (listing.stdout + listing.stderr).decode("utf-8", "replace"))
+
+
+def join(top, base):
+    print("The joined build: this area's calls against the other areas' real code")
+    join_backup(top)
+    join_kit(top, base)
+    join_small(top, base)
+    join_points(top)
+
+
+GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49, "t6": t6, "t16": t16, "t5": t5, "n8": n8, "t3": t3, "t46": t46, "review": review, "join": join}
 
 
 def main():

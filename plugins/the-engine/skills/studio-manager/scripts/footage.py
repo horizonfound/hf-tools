@@ -467,7 +467,7 @@ def cmd_scan(kit, every=None, reel=None):
     ok_pics, why_pics = pictures.ready()
     look = vm.fresh_folder(looks_dir(kit), "look")
     times_of = photo_times(kit)
-    unseen = reel_page.points_gate(kit, [x["n"] for x in arrange.sheet_rows(kit)]) if reel_page.is_pointing(kit) else ""
+    unseen = reel_page.points_gate(kit, [x["n"] for x in arrange.sheet_rows(kit)], strict=False) if reel_page.is_pointing(kit) else ""
     if unseen:                                  # ours (kit points): the videos are here, some of the photos aren't
         say("NOTE: I can't match every photo to these videos by the clock right now. " + unseen)
     report = {"kit": kit.name, "when": arrange.now_iso(), "notes": ask, "feel": feel, "videos": []}

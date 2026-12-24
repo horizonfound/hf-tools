@@ -3799,7 +3799,8 @@ def cmd_note(kit, did=None, kind=STORIES):
     set; a shoot with no carousel design yet gets its first, one photo a slide)."""
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: " + _cant_number(kit))
+            if not kit_mod.list_unread(kit):        # (T46: a list that can't be read: kit.sheet has just said so, and the way on)
+                say("STOP: " + _cant_number(kit))
             return 1
     deep = too_deep(kit, kind)
     if deep:
@@ -4106,7 +4107,8 @@ def cmd_open(kit, did=None, kind=CAROUSEL):
         return 1
     if not arrange.sheet_rows(kit):
         if kit_mod.sheet(kit) != 0 or not arrange.sheet_rows(kit):
-            say("STOP: " + _cant_number(kit))
+            if not kit_mod.list_unread(kit):        # (T46: a list that can't be read: kit.sheet has just said so, and the way on)
+                say("STOP: " + _cant_number(kit))
             return 1
     got = arrange.make_previews(kit)
     # The four below are arrange.cmd_open's own, word for word, and only ever come from a PC (no Pillow yet, a kit

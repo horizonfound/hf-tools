@@ -1525,6 +1525,8 @@ def cmd_open(kit):
             if reel_page.has_list(kit):             # the vault with no photo yet: its own plain line, not "couldn't number"
                 say("STOP: " + not_ready_words(kit))
                 return 1
+            if TR.kitmod.list_unread(kit):          # (T46: kit.sheet has just said it can't be read, and the way on)
+                return 1
             say("STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
             return 1
     got = arrange.make_previews(kit)

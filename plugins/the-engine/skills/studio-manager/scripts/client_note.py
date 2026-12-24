@@ -35,7 +35,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import brand  # noqa: E402
 import studio_file  # noqa: E402
-from where import locate, same_place  # noqa: E402
+from where import locate  # noqa: E402
+import record_file  # noqa: E402  (a record that can't be read is never "nothing there")
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 this_computer.utf8_output()
 
@@ -125,13 +126,20 @@ def all_notes(studio):
 
 
 def shoot_names(studio):
-    """{shoot id: the name the photographer gave it, or the Studio's}, from the records."""
+    """{shoot id: the name the photographer gave it, or the Studio's}, from the records. A record that can't be read
+    right now gives none of its names (the report, which asks this, is still built)."""
     names = {}
-    if not (studio / "shoots.json").exists():
+    try:
+        shoots = record_file.read(studio / "shoots.json", prev_if_missing=False)[0]
+    except OSError:
         return names
-    given = json.loads((studio / "names.json").read_text(encoding="utf-8")) if (studio / "names.json").exists() else {}
-    for sh in json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]:
-        names[sh["id"]] = given.get(sh["id"]) or sh.get("name") or sh.get("suggested") or sh["id"]
+    try:
+        given = record_file.read(studio / "names.json", prev_if_missing=False)[0] or {}
+    except OSError:
+        given = {}
+    for sh in (shoots or {}).get("shoots") or []:
+        if isinstance(sh, dict) and sh.get("id"):
+            names[sh["id"]] = given.get(sh["id"]) or sh.get("name") or sh.get("suggested") or sh["id"]
     return names
 
 
@@ -161,15 +169,15 @@ def time_of_day(start, end):
 
 
 def due_for(studio, shoot_id):
-    """The due date from the editing queue, if the shoot is in it."""
+    """The due date from the editing queue, if the shoot is in it (the queue's own rule for which row is this shoot's:
+    its place, however it was typed, or the same drive under the name it had then)."""
     try:
         q = json.loads((studio_file.HOME / "queue.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        import edit_queue
+        mine = edit_queue.rows_of({"shoots": [s for s in q.get("shoots", []) if isinstance(s, dict)]}, studio, shoot_id, edit_queue.note_for(studio))
+    except (OSError, ValueError, AttributeError, TypeError):
         return None
-    for s in q.get("shoots", []):
-        if same_place(s.get("studio"), studio) and s.get("shoot") == shoot_id:
-            return s.get("due")
-    return None
+    return mine[0].get("due") if mine else None
 
 
 def due_words(iso):
@@ -215,7 +223,7 @@ def peek_picture(studio, shoot_id, file):
 
 def facts(night, shoot_id):
     root, studio = locate(night)
-    shoots = json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]
+    shoots = (record_file.read(studio / "shoots.json", prev_if_missing=False)[0] or {}).get("shoots") or []
     s = next((x for x in shoots if x["id"] == shoot_id), None)
     if not s:
         return None
@@ -363,4 +371,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (studio_file.Unreadable, studio_file.NotSaved, record_file.Unreadable) as ex:     # said, never a Python error; nothing was saved
+        say("STOP: " + (getattr(ex, "words", "") or studio_file.OUR_WORDS["not_saved"]))
+        sys.exit(2)

@@ -3356,7 +3356,7 @@ def cmd_photos(kit, reel=None):
         say("\n" + NO_PHOTOS_HERE)
     else:
         if pointing(kit):                          # ours (kit points): no Photos folder; what can't be reached now is said
-            g = kit_points.check(kit, vnames=[])
+            g = kit_points.check(kit, vnames=[], strict=False)      # only a look: no first megabyte is read (N23)
             say("\nTheir photos are used where they are: this post kit has no Photos folder, so look at the sheet, never for a folder."
                 + ("" if g["ok"] else f" Right now: {g['words']} (Placing photos still works; making the reel needs them.)"))
         else:

@@ -450,7 +450,13 @@ def _check_design(kind, parts, ids, nums):
 
 
 def save_batch(batch):
-    kit = _kit(make=True)
+    import single_posts
+    try:
+        kit = single_posts.standing_kit(make=True)
+    except single_posts.Trouble as t:       # its own words (its record can't be read, a full drive), never "is the drive plugged in?"
+        return None, str(t)
+    except (Exception, SystemExit):  # noqa: BLE001
+        kit = None
     if kit is None:
         return None, "The Single posts kit couldn't be made (is the photo drive plugged in?)."
     with _lock(kit):

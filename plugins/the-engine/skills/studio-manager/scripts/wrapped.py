@@ -615,7 +615,8 @@ def share_folder():
     except (Exception, SystemExit):  # noqa: BLE001
         h = None
     if not h:
-        return None, W("not_set_up")
+        import home_base                # settings that can't be read are never "not set up yet" (drive safety, T16)
+        return None, home_base.settings_unreadable() or W("not_set_up")
     try:
         if not Path(h).is_dir():
             return None, W("no_folder")

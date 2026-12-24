@@ -385,6 +385,24 @@ def records_today(spelled, note=None):
         return records_of(spelled)
 
 
+def records_of_row(row):
+    """The records of the backup one row of the editing queue is about, where they are today, or None: records_today
+    by the row's own drive note. And (T6) when the drive at the recorded place has another ID but holds this very
+    backup at this very place (a new drive under the old name with everything copied across), that is it: the
+    queue's own rule (edit_queue.studio_now), so Your backups and the queue always answer alike. It finds the shoot;
+    it is never why a backup is called checked: what was copied across to that drive was never read back by us."""
+    note = note_of(row)
+    rec = records_today(row["studio"], note)
+    if rec is None and note:
+        try:
+            import edit_queue
+            now = edit_queue.studio_now(row)
+            rec = records_of(str(now)) if now else None
+        except (Exception, SystemExit):  # noqa: BLE001  (can't tell: as records_today says)
+            rec = None
+    return rec
+
+
 def settings_unreadable():
     """The plain line to say when the Assistant's settings are there and can't be read (drive safety, T16), else None.
     None for a first-timer: no settings file at all is not this."""
@@ -426,7 +444,9 @@ def backup_status(studio):
     """How a backup stands, from its own manifest: {"known", "safe", "second", "sample", "folder"} (folder: a
     folder was backed up, not a memory card, so nothing is called safe to format).
     safe: True only when it finished with no problems, every file's copy checked (the second copy too, when there
-    is one), and it was not a sample; False when it has not finished or something went wrong; None for a sample
+    is one), and it was not a sample; False when it has not finished or something went wrong, and when the backup
+    itself says part of the card would not list or a photo of the folder was only in iCloud ("unlisted", "not_here";
+    drive safety, D6 and D13): those were never copied, so it is never "every photo checked"; None for a sample
     that is otherwise fine (a sample is never called safe to format), and when the manifest can't be read."""
     f = Path(studio) / "manifest.json"
     try:
@@ -443,6 +463,7 @@ def backup_status(studio):
         files = m.get("files") or {}
         second = bool(m.get("second"))
         good = (bool(m.get("finished")) and not m.get("problems") and bool(files)
+                and not m.get("unlisted") and not m.get("not_here")
                 and all((v.get("dest") or {}).get("ok") for v in files.values())
                 and (not second or all((v.get("second") or {}).get("ok") for v in files.values())))
         sample = bool(m.get("sample"))
@@ -505,6 +526,9 @@ def backups(q=None):
                 # True: another drive sits at this very path today, with a backup of its own there: not this one
                 found_at[look_at] = (rec, rec is None and bool(note) and records_of(s["studio"]) is not None)
             rec, other_drive = found_at[look_at]
+            carried = records_of_row(s) if other_drive else None        # ... unless that backup there is this very one
+            if carried:
+                rec, other_drive = carried, False
             try:
                 # (a backup whose drive has another name today: its folder is read from the records found there)
                 folder = None if other_drive else edit_queue.folder_of(dict(s, studio=str(rec)) if note and rec else s)
@@ -529,7 +553,7 @@ def backups(q=None):
         key = place_key(rec or s["studio"])
         if other_drive:
             key = (key, str(note.get("id")))    # never joined to the backup of the drive that is there today
-        b = by.setdefault(key, {"studio": s["studio"], "rec": rec, "added": "", "shoots": [], "_ids": {}, "_away": (key, drive) if other_drive else None})
+        b = by.setdefault(key, {"studio": s["studio"], "rec": rec, "added": "", "shoots": [], "_ids": {}, "_away": (key, drive) if other_drive else None, "_carried": bool(carried)})
         b["added"] = max(b["added"], added)
         # the same shoot of the same backup listed twice in the queue (once per spelling) shows once: the one
         # still to edit, else the delivered one, else the first
@@ -547,9 +571,12 @@ def backups(q=None):
         rec = b.pop("rec")
         b.pop("_ids", None)
         away = b.pop("_away", None)
+        carried = b.pop("_carried", False)
         key, card_no = away[0] if away else place_key(rec or b["studio"]), 1
         if rec:
             b.update(backup_status(rec))
+            if carried and b["safe"]:
+                b["safe"] = None                    # copied across to another drive by hand: we never checked that copy
             b["drive"], b["plugged"] = None, True
             try:
                 link = shoot_report.read(rec, heal=False)
