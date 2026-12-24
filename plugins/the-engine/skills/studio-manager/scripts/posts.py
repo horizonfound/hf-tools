@@ -345,7 +345,7 @@ def setup(where=None, home_path=None, another=False):
     hide(h / ".studio")
     sf = studio_file.load()
     sf["posts"] = {"home": str(h), "made": datetime.now().isoformat(timespec="seconds")}
-    studio_file.keep_home_facts(sf)              # which drive that is, so it is found again under another name
+    studio_file.keep_home_facts(sf, chosen=True)  # which drive that is, so it is found again under another name
     studio_file.save(sf)
     return h
 

@@ -933,10 +933,13 @@ def relist(vault_kit, quick=False):
                               "src": None, "pt": pt["id"], "sz": pt["size"]}))
         # A photo it pointed at that the record no longer has (its last save was lost): the row stays as it was, and says
         # so (vault_points.lost_ids), unless the file at that same place has been added again since.
-        lost = vault_points.lost_ids(vault_kit, prev_rows.values())
+        # (One that was taken out while it was lost kept its whole row under "retired", its place too: put back, it is
+        # listed again and says so again.)
+        kept_rows = [x for x in prev_retired.values() if isinstance(x.get("pt"), str) and x.get("lost") is True]
+        lost = vault_points.lost_ids(vault_kit, list(prev_rows.values()) + kept_rows)
         if lost:
             places = {pt["place"] for pt in vault_points.photos(vault_kit)}
-            for x in sorted(prev_rows.values(), key=lambda x: x["n"]):
+            for x in sorted(list(prev_rows.values()) + [{k: v for k, v in x.items() if k != "lost"} for x in kept_rows], key=lambda x: x["n"]):
                 if x.get("pt") in lost and x["file"] not in places:
                     found.append((PT + x["pt"], {k: v for k, v in x.items() if k != "n"}))
 
@@ -964,6 +967,8 @@ def relist(vault_kit, quick=False):
                         "kit": member, "src": int(src) if isinstance(src, str) and src.isdigit() else None}
             if k.startswith(PT):
                 gone_row["pt"] = k[len(PT):]    # so its number can be put back from the list alone
+                if k in out_photos and (old.get("lost") is True or (gone_row["pt"] in lost and n in prev_rows)):
+                    gone_row = dict(old, lost=True)     # taken out while its place was lost: all that is still known of it
             retired.append(gone_row)
         new_list = {MARK: True, "folder": str(vault_kit / "Photos"), "photos": photos, "retired": retired}
         added = sorted(now_ns - set(prev_rows) - set(prev_retired))
@@ -2123,6 +2128,10 @@ def in_or_out(vault_kit, what, ident, on):
         if not is_out:
             return {"changed": False, "words": OUT_WORDS["already_in"], "own": own}
         set_out(vault_kit, kind, key, on=False)
+        if key.startswith(PT):
+            import vault_points
+            if vault_points.lost_ids(vault_kit, [{"pt": key[len(PT):]}]):       # back on the list, and the record doesn't know its file
+                return {"changed": True, "words": vault_points.OUR_WORDS["lost_one"], "own": own}
         return {"changed": True, "words": OUT_WORDS["back"], "own": own}
     if is_out:
         return {"changed": False, "words": OUT_WORDS["already_out"], "own": own}

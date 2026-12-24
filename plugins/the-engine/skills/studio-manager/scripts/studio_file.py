@@ -897,7 +897,7 @@ def learn_drive_facts(key="session"):
     """Add the drive's facts to a Studio File that has a path and no ID yet (every one saved before Dec 23, on a
     Mac). Only when called, by a backup that has just passed its checks; never on a plain read. True when the
     Studio File was saved with them. A PC is untouched."""
-    learn_home_facts()           # and which drive the Assistant folder is on, once (both computers)
+    learn_home_facts(look=False)     # and which drive the Assistant folder is on, once (both computers)
     if this_computer.WINDOWS:
         return False
     sf = load()
@@ -1091,12 +1091,16 @@ def _another_drive_there(h, note):
     return False
 
 
-def keep_home_facts(sf):
+def keep_home_facts(sf, chosen=False, look=False):
     """Bring the Assistant folder's place in the settings up to date, before they are saved for a reason of their
-    own: its path as it is today, and the note of its drive, which is made anew whenever the folder is at that path on
-    a drive with another ID (a new drive that took the old one's place). While another drive's folder is at the path on
-    file (home_today's first case) both are left as they are: which of the two is theirs is the photo drive's to say,
-    each time. True when something changed. Saves nothing."""
+    own: its path as it is today, and the note of its drive. While another drive's folder is at the path on file
+    (home_today's first case) both are left as they are: which of the two is theirs is the photo drive's to say, each
+    time.
+    A note once made moves to a drive with ANOTHER ID only when that drive is the photo drive on file (they picked it:
+    a new drive that took the old one's place), or chosen=True (the folder on file was picked this moment: posts.py
+    setup, "this is my Assistant folder"). Never because another drive of the same name happens to be at that path (it
+    did, and the post kits then stayed on that one with the photo drive back in), and never at all with look=True.
+    True when something changed. Saves nothing."""
     p = sf.get("posts")
     if not isinstance(p, dict) or not p.get("home"):
         return False
@@ -1112,6 +1116,10 @@ def keep_home_facts(sf):
         if today.is_dir():
             import where
             now = where.drive_note(today)
+            d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+            if (not chosen and note and now and str(now.get("id")) != str(note["id"])
+                    and (look or str(d.get("session_id") or "") != str(now.get("id")))):
+                return changed                      # another drive is at that path, and nobody picked it
             if now and now.get("id") and now != p.get("drive") and (changed or not note or str(now["id"]) != str(note["id"])):
                 p["drive"], changed = now, True
     except OSError:
@@ -1119,13 +1127,30 @@ def keep_home_facts(sf):
     return changed
 
 
-def learn_home_facts():
-    """Save what keep_home_facts found, when it found something: called by a step that writes anyway, never by a plain
-    look. Never raises; settings that can't be read or saved right now stay as they are."""
+def learn_home_facts(look=True):
+    """Save what keep_home_facts found, when it found something. Never raises; settings that can't be read or saved
+    right now stay as they are.
+    look=True (the chat's commands, posts.need_home: most of them only show something): the first note, and the path
+    the drive has today; a note there is never moved to another drive. look=False (a backup that has passed its
+    checks): it may move to the photo drive on file, when the drive it names is not plugged in anywhere.
+    Asking about the drives can take seconds (one asleep), so the settings are read again just before the save, and only
+    the Assistant folder's own two facts are put in them: nothing at all when that folder or a drive was changed
+    meanwhile (a drive they picked in those seconds was put back to the one before)."""
     try:
         sf = load()
-        if sf and not cant_read() and keep_home_facts(sf):
-            save(sf)
+        if not sf or cant_read():
+            return False
+        about = lambda s: json.dumps([s.get("posts"), s.get("drives")], sort_keys=True, default=str)  # noqa: E731
+        before = about(sf)
+        note = _home_note(sf)
+        if not look and note and this_computer.drive_there(note, strict=True):
+            look = True
+        if keep_home_facts(sf, look=look):
+            now = load()
+            if not now or cant_read() or about(now) != before:
+                return False
+            now["posts"] = sf["posts"]
+            save(now)
             return True
     except Exception:  # noqa: BLE001
         pass
@@ -1761,7 +1786,7 @@ def adopt(place=None, home=None):
             except OSError:
                 pass
             sf["posts"] = {"home": str(h), "made": datetime.now().isoformat(timespec="seconds")}
-            keep_home_facts(sf)
+            keep_home_facts(sf, chosen=True)
             sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
                                                f"Your Assistant folder is the one already in {place_words(h.parent)}."})
             changed = True

@@ -177,6 +177,24 @@ def rb(p):
         return b""
 
 
+def saved(obj):
+    """The bytes a record of the Assistant's is saved as: its JSON, with this computer's own line ends (a PC's are CRLF)."""
+    return json.dumps(obj, indent=1, ensure_ascii=False).replace("\n", os.linesep).encode("utf-8")
+
+
+def move(a, b):
+    """A pretend drive's folder renamed (the drive pulled, or back under another name). On a PC a small job just started
+    on it (a post kit's copies, its search words) can still have a file there open for a moment: that is waited for."""
+    end = time.monotonic() + 60
+    while True:
+        try:
+            return os.rename(a, b)
+        except PermissionError:
+            if not WINDOWS or time.monotonic() > end:
+                raise
+            time.sleep(0.25)
+
+
 def names_in(home):
     return [s["name"] for s in json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"]]
 
@@ -2611,10 +2629,13 @@ def p1_assistant_folder_follows_its_drive(work):
     check("an ordinary day: the path on file, and nothing is written", got == [str(h), ["2026-11-01 Fake beach"]] and rb(home / "studio.json") == before, text)
     # one made before this version: no note beside the place, only the photo drive's own ID in the settings
     sf = json.loads(before)
-    sf["posts"].pop("drive", None)
+    if WINDOWS:     # there the place on the drive is read off the drive's LETTER, and a pretend drive is a folder without one
+        skip("settings from before, found by the photo drive's letter: the note stays in for the rest", "no drive letters here")
+    else:
+        sf["posts"].pop("drive", None)
     (home / "studio.json").write_text(json.dumps(sf), encoding="utf-8")
     again = base / "drive 1"
-    os.rename(disk, again)
+    move(disk, again)
     plug(base, (again, "DISK-1"))
     now = again / "The Assistant"
     raw = rb(home / "studio.json")
@@ -2632,7 +2653,7 @@ def p1_assistant_folder_follows_its_drive(work):
     check("a change to the settings writes the place as it is called today", on_file() == str(now), on_file())
     # truly away, and another drive altogether under the name on file
     plug(base)
-    os.rename(again, base / "put by")
+    move(again, base / "put by")
     code, text, got = py("import posts\nout(str(posts.home()))", env)
     check("truly away: still the path on file", got == str(now), text)
     (again / "The Assistant").mkdir(parents=True)
@@ -2661,7 +2682,7 @@ def p1a_a_replaced_drive(work):
             run("studio_file.py", "set", "--drive", at, env=env)
             hand_kit(content_home(at, env))
             old = base / "Old Photos"
-            os.rename(at, old)
+            move(at, old)
             shutil.copytree(old, at)
             plug(base, (at, "B"), *([(old, "A")] if both else []))
             got = pick(at, env)
@@ -2669,14 +2690,14 @@ def p1a_a_replaced_drive(work):
             check(f"{label}, {'both drives in' if both else 'the new one in'}: the new drive is the photo drive and the Assistant folder's",
                   got[0] == 0 and sf["drives"]["session_id"] == "B" and sf["posts"]["home"] == str(at / "The Assistant") and sf["posts"]["drive"]["id"] == "B", (got, sf))
             hand_kit(at / "The Assistant", folder="2026-12-01 New only")
-            os.rename(at, base / "put by")
+            move(at, base / "put by")
             plug(base, (old, "A"))
             photo(base / "Exports" / "Dog" / "D1.jpg", n=4)
             was = rb(home / "studio.json")
             code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
             check("...only the old one in: a plain stop, nothing written on it or in the settings", code != 0 and "Check that its drive is plugged in" in text
                   and sorted(os.listdir(old / "The Assistant" / "Your Content")) == ["2026-11-01 Fake beach"] and rb(home / "studio.json") == was, text)
-            os.rename(base / "put by", at)
+            move(base / "put by", at)
             plug(base, (at, "B"), (old, "A"))
             code, text, got = py(ask, env)
             check("...both back: the new one's post kits", got and got[0] == str(at / "The Assistant") and "2026-12-01 New only" in got[1], text)
@@ -2687,7 +2708,7 @@ def p1a_a_replaced_drive(work):
     plug(base, (at, "A"))
     run("studio_file.py", "set", "--drive", at, env=env)
     hand_kit(content_home(at, env))
-    os.rename(at, old)
+    move(at, old)
     at.mkdir()
     plug(base, (at, "B"))
     run("studio_file.py", "set", "--drive", at, env=env)
@@ -2697,7 +2718,7 @@ def p1a_a_replaced_drive(work):
     shutil.copytree(old / "The Assistant", at / "The Assistant")
     code, text, got = py(ask, env)
     check("...copied over: the new one's", got and got[0] == str(at / "The Assistant"), text)
-    os.rename(at, base / "put by")
+    move(at, base / "put by")
     plug(base, (old, "A"))
     code, text, got = py(ask, env)
     check("...and with only the old one in, it is not followed back", got == [str(at / "The Assistant"), None], text)
@@ -2708,7 +2729,7 @@ def p1a_a_replaced_drive(work):
     plug(base, (at, "A"))
     run("studio_file.py", "set", "--drive", at, env=env)
     hand_kit(content_home(at, env))
-    os.rename(at, now)
+    move(at, now)
     hand_kit(at / "The Assistant", folder="2020-01-01 Other drive")
     plug(base, (at, "B"), (now, "A"))
     was = rb(home / "studio.json")
@@ -2722,9 +2743,143 @@ def p1a_a_replaced_drive(work):
     code, text, got = py(ask, env)
     check("...also once a backup has followed the drive", got and got[0] == str(now / "The Assistant"), text)
     plug(base, (at, "B"))
-    os.rename(now, base / "away")
+    move(now, base / "away")
     code, text, got = py(ask, env)
     check("...with the photo drive out: the folder at the path on file, as ever", got and got[0] == str(at / "The Assistant"), text)
+
+
+def p1c_a_look_never_moves_the_note(work):
+    print("\nP1c. The other drive with the same name is in by itself and only looked at: the photo drive stays the post kits' drive")
+    ask = "import posts\nh = posts.home()\nout([str(h), [k['folder'] for k in posts.kits(h)] if h.is_dir() else None])"
+    looks = {"kit.py show": ("kit.py", "show", "2020-01-01 B shoot"), "posts.py list": ("posts.py", "list")}
+    for i, (label, look) in enumerate(looks.items()):
+        for older in (False,) if WINDOWS else (False, True):    # and with settings from before there was a note (a PC reads those by the drive's letter: none here)
+            base, home, env = world(work, f"p1c{i}{int(older)}")
+            at, one = base / "My Passport", base / "My Passport 1"
+            at.mkdir()
+            plug(base, (at, "A"))
+            run("studio_file.py", "set", "--drive", at, env=env)
+            hand_kit(content_home(at, env), folder="2026-11-01 A shoot")
+            f = home / "studio.json"
+            if older:
+                sf = json.loads(rb(f))
+                sf["posts"].pop("drive", None)
+                f.write_text(json.dumps(sf), encoding="utf-8")
+            move(at, base / "shelf")
+            hand_kit(at / "The Assistant", folder="2020-01-01 B shoot")
+            plug(base, (at, "B"))
+            code, text = run(*look, env=env)
+            sf = json.loads(rb(f))
+            tag = label + (", settings from before" if older else "")
+            check(f"{tag}: the other drive's post kits are shown, as ever, and the note stays the photo drive's",
+                  code == 0 and "B shoot" in text and sf["posts"]["drive"]["id"] == "A" == sf["drives"]["session_id"], (sf["posts"], text))
+            move(base / "shelf", one)
+            plug(base, (at, "B"), (one, "A"))
+            code, text, got = py(ask, env)
+            check("...both in: the photo drive's post kits", got == [str(one / "The Assistant"), ["2026-11-01 A shoot"]], text)
+            photo(base / "Exports" / "Lake" / "L1.jpg", n=3)
+            code, text = run("new_shoot.py", "make", base / "Exports" / "Lake", env=env)
+            check("...a new shoot lands on the photo drive, not the other", code == 0 and len(os.listdir(one / "The Assistant" / "Your Content")) == 2
+                  and os.listdir(at / "The Assistant" / "Your Content") == ["2020-01-01 B shoot"], text)
+            move(at, base / "shelf")
+            plug(base, (one, "A"))
+            code, text, got = py(ask, env)
+            check("...the other one out: the photo drive is found under its new name", got and got[0] == str(one / "The Assistant") and "2026-11-01 A shoot" in (got[1] or []), text)
+    # saying "that folder is mine" (posts.py setup --home) while only the other drive is in is a choice, not a look
+    base, home, env = world(work, "p1c-chosen")
+    at = base / "My Passport"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    content_home(at, env)
+    move(at, base / "shelf")
+    hand_kit(at / "The Assistant", folder="2020-01-01 B shoot")
+    plug(base, (at, "B"))
+    code, text = run("posts.py", "setup", "--home", at / "The Assistant", env=env)
+    check("posts.py setup --home on the other drive: the note is that drive's, as before", code == 0 and json.loads(rb(home / "studio.json"))["posts"]["drive"]["id"] == "B", text)
+
+
+def p1d_who_may_move_the_note(work):
+    print("\nP1d. The Assistant folder's drive isn't the photo drive; a backup; and a drive picked while the drives are being asked")
+    # the post kits on A, the photos on C; another "My Passport" with an Assistant folder of its own is in by itself
+    base, home, env = world(work, "p1d")
+    at, one, c = base / "My Passport", base / "My Passport 1", base / "Photo drive"
+    at.mkdir()
+    c.mkdir()
+    plug(base, (at, "A"), (c, "C"))
+    run("studio_file.py", "set", "--drive", c, env=env)
+    hand_kit(content_home(at, env), folder="2026-11-01 A shoot")
+    f = home / "studio.json"
+    move(at, base / "shelf")
+    hand_kit(at / "The Assistant", folder="2020-01-01 B shoot")
+    plug(base, (at, "B"), (c, "C"))
+    was = rb(f)
+    code, text = run("posts.py", "list", env=env)
+    check("a look with only the other one in: shown, and nothing written", code == 0 and "B shoot" in text and rb(f) == was, text)
+    code, text, got = py("import studio_file\nstudio_file.learn_drive_facts()\nout(studio_file.load()['posts']['drive']['id'])", env)
+    check("...nor by a backup: nobody picked that drive", got == "A", text)
+    move(at, base / "put by")
+    move(base / "shelf", one)
+    plug(base, (one, "A"), (c, "C"))
+    code, text = run("posts.py", "list", env=env)
+    check("...theirs back under another name: found", code == 0 and "A shoot" in text and json.loads(rb(f))["posts"]["home"] == str(one / "The Assistant"), text)
+
+    # a new drive picked while it was empty, the Assistant folder copied over since: a backup moves the note, a look doesn't
+    base, home, env = world(work, "p1d-new")
+    at, old = base / "Photos", base / "Old Photos"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    hand_kit(content_home(at, env))
+    move(at, old)
+    at.mkdir()
+    plug(base, (at, "B"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    shutil.copytree(old / "The Assistant", at / "The Assistant")
+    f = home / "studio.json"
+    note = lambda: json.loads(rb(f))["posts"]["drive"]["id"]  # noqa: E731
+    learn = "import studio_file\nout(studio_file.learn_drive_facts())"
+    run("posts.py", "list", env=env)
+    check("the new photo drive has the folder too, and it is only looked at: the note is as it was", note() == "A", note())
+    plug(base, (at, "B"), (old, "A"))
+    py(learn, env)
+    check("...a backup with the old one still plugged in: as it was", note() == "A", note())
+    plug(base, (at, "B"))
+    py(learn, env)
+    check("...a backup with only the photo drive in: the note is that drive's now", note() == "B", note())
+
+    # the drives take a while to answer, and in those moments they pick another drive on a page
+    base, home, env = world(work, "p1d-pick")
+    at, new = base / "Photos", base / "New"
+    at.mkdir()
+    new.mkdir()
+    plug(base, (at, "A"), (new, "N"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    hand_kit(content_home(at, env))
+    f = home / "studio.json"
+    sf = json.loads(rb(f))
+    sf["posts"].pop("drive", None)              # the first look after the update: there is a note to save
+    f.write_text(json.dumps(sf), encoding="utf-8")
+    code, text, got = py(f"""
+import subprocess, studio_file, where
+real = where.drive_note
+def slow(p):
+    if not slow.done:
+        slow.done = True
+        r = subprocess.run([sys.executable, {str(SCRIPTS / "studio_file.py")!r}, "set", "--drive", {str(new)!r}], capture_output=True)
+        assert r.returncode == 0, r.stderr
+    return real(p)
+slow.done = False
+where.drive_note = slow
+studio_file.learn_home_facts()
+d = studio_file.load()["drives"]
+out([slow.done, d["session"], d.get("session_id")])
+""", env)
+    check("a drive picked while a look is asking about the drives stays picked", got == [True, str(new), "N"], text)
+    if WINDOWS:
+        return skip("...and the next look saves the note, and only that", "settings without a note go by the drive's letter there; no drive letters here")
+    run("posts.py", "list", env=env)
+    check("...and the next look saves the note, and only that", json.loads(rb(f))["posts"].get("drive", {}).get("id") == "A" and json.loads(rb(f))["drives"]["session"] == str(new), rb(f))
 
 
 def p3_kit_record_unreadable(work):
@@ -2771,11 +2926,36 @@ def p3_kit_record_unreadable(work):
 import kit
 kit.update_rec(Path({str(kit)!r}), lambda r: r.__setitem__("numbered", 8))
 """, env)
-    check("an ordinary save: the same bytes as ever, and the version before beside it", rb(f) == json.dumps(dict(json.loads(good), numbered=8), indent=1, ensure_ascii=False).encode("utf-8")
+    check("an ordinary save: the same bytes as ever, and the version before beside it", rb(f) == saved(dict(json.loads(good), numbered=8))
           and rb(kit / ".kit" / "kit.prev.json") == good)
     f.write_bytes(b'{"name": "Fa')
     code, text = run("kit.py", "show", kit.name, env=env)
     check("damaged with a version before: it opens from that one", code == 0 and "Fake" in text, text)
+    # gone altogether: mend says what is true, and writes one
+    f.unlink()
+    code, text = run("kit.py", "mend", kit.name, env=env)
+    check("gone beside a version before: put back, and no word of a damaged one", code == 0 and "was missing. Put it back" in text and "damaged" not in text and json.loads(rb(f) or b"{}").get("name") == "Fake beach", text)
+    f.unlink()
+    (kit / ".kit" / "kit.prev.json").unlink()
+    code, text = run("kit.py", "mend", kit.name, env=env)
+    check("gone with none before: a fresh one is written, and that is what is said (before: it \"reads fine\")", code == 0 and "was missing, so a fresh one was written" in text
+          and "reads fine" not in text and "doesn't know the day" not in text and json.loads(rb(f) or b"{}").get("date") == "2026-11-01", text)
+    (h / "Your Content" / "Just a folder" / ".kit").mkdir(parents=True)
+    code, text = run("kit.py", "mend", "Just a folder", env=env)
+    check("a folder with nothing of a post kit in it: said, and nothing is written", "Nothing was changed." in text and "reads fine" not in text and not list((h / "Your Content" / "Just a folder" / ".kit").glob("*.json")), text)
+    # a folder named their own way: the day comes from the photos, else it is said that it isn't known
+    own = hand_kit(h, folder="Smith Family - 11.01.26", name="Smith Family")
+    g = own / ".kit" / "kit.json"
+    g.write_bytes(rb(g)[:50])
+    code, text = run("kit.py", "mend", own.name, env=env)
+    check("a folder named their own way: the shoot's day is read from its photos (before: listed as today's)", code == 0 and json.loads(rb(g)).get("date") == "2026-11-01" and "doesn't know the day" not in text, text + str(rb(g)))
+    for p in (own / "Photos").iterdir():
+        p.unlink()
+    for p in (own / ".kit").glob("kit.prev*"):
+        p.unlink()
+    g.write_bytes(rb(g)[:50])
+    code, text = run("kit.py", "mend", own.name, env=env)
+    check("...and with no photo to read it from, mend says so", code == 0 and json.loads(rb(g)).get("date") is None and "doesn't know the day of the shoot either" in text, text)
 
 
 def p4_posting_queue_damaged(work):
@@ -2791,7 +2971,7 @@ def p4_posting_queue_damaged(work):
     run("posting_queue.py", "interval", "3 a week", env=env)
     q2 = rb(f)
     check("a save keeps the version before, and writes what it always wrote", q1 != q2 and rb(home / "posting.prev.json") == q1
-          and q2 == json.dumps(json.loads(q2), indent=1, ensure_ascii=False).encode("utf-8"))
+          and q2 == saved(json.loads(q2)))
     f.write_bytes(q2[:40])
     code, text = run("posting_queue.py", "list", env=env)
     check("damaged: the version before is used, and that is said", code == 0 and "Not started" in text and "just before it is being used" in text and rb(f) == q2[:40], text)
@@ -2850,7 +3030,7 @@ def main():
               t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard,
               r_settle_same_day_name, r_sort_and_look_at_once, r_cut_off_new_shoot, r_shut_folder, r_canva_cut_off,
               r_record_before_done, r_bring_other_photos, r_small_ones,
-              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
+              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p1c_a_look_never_moves_the_note, p1d_who_may_move_the_note, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
               j_settle, j_rename, j_night, j_media, j_copies]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
