@@ -587,10 +587,12 @@ def _ask_quick(studio):
         return ""
 
 
-def look_again(groups):
+def look_again(groups, second=True):
     """What home_base.backups() does not say about a backup whose records it could read, put on it for rows(): "unlisted", our
     line, when part of the card would not list (D6: its photos were never copied), and "second_gone", the second
-    copy's own line, when the copy is no longer on its drive (D2). Anything that can't be told is left as it is."""
+    copy's own line, when the copy is no longer on its drive (D2; second=False leaves that look out). A backup
+    whose photos on the drive may be damaged since (T24: backup_job.damaged_in) needs a look, never "checked".
+    Anything that can't be told is left as it is."""
     import backup_job
     import edit_queue
     import home_base
@@ -605,7 +607,9 @@ def look_again(groups):
                 continue
             if backup_job.unlisted_in(studio):
                 b["unlisted"] = backup_job.OUR_WORDS["unlisted_folder" if b.get("folder") else "unlisted"]
-            if b.get("second") and b.get("safe") is True:
+            if b.get("safe") is True and backup_job.damaged_in(studio):
+                b["safe"] = False
+            if second and b.get("second") and b.get("safe") is True:
                 gone = _quick_look(studio)
                 if gone:
                     b["second_gone"] = gone
@@ -664,6 +668,8 @@ def _records_of(s):
     if not isinstance(s.get("studio"), str):
         return None
     note = _note_of(s)
+    if hasattr(home_base, "records_today") and hasattr(home_base, "note_of"):       # the one reading of a row's drive, shared
+        return home_base.records_today(s["studio"], home_base.note_of(s) or note)
     if note:
         there = where.today(s["studio"], note)
         if there is not None:
@@ -700,6 +706,10 @@ def rename(body):
     if studio is None:
         import home_base
         drive, plugged = home_base.drive_here(s.get("folder") or s["studio"])
+        note = _note_of(s)
+        here = this_computer.drive_id(s["studio"]) if note else None
+        if note and here and str(here) != str(note["id"]):      # T6: another drive sits at that path today: theirs is away
+            drive, plugged = str(note.get("shown") or note.get("name") or drive or ""), False
         return {"ok": False, "words": home_base.W("b_unplugged").format(drive=drive or home_base.W("another_drive")) if not plugged
                 else home_base.W("b_moved")}, 409
     listed = {str(x.get("id")): x for x in (name_shoots._json(studio / "shoots.json", {}) or {}).get("shoots") or []
@@ -713,7 +723,8 @@ def rename(body):
     with _RENAMING:
         state = name_shoots.half_done(studio)
         if state == "stuck":
-            return {"ok": False, "words": name_shoots.OUR_WORDS["needs_look"]}, 200
+            say = getattr(name_shoots, "stuck_line", None)      # which log can't be read, in its own plain words
+            return {"ok": False, "words": say(studio) if say else name_shoots.OUR_WORDS["needs_look"]}, 200
         if state == "half":
             # a join or a rename of this backup was cut off: that is finished first, whatever was asked here
             name_shoots.start(studio, {}, finish=True)

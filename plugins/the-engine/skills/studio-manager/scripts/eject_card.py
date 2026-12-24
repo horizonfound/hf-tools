@@ -76,6 +76,9 @@ def backed_up(path):
         files = m.get("files", {})
         if not (bool(files) and not m.get("problems") and not m.get("unlisted") and all(v.get("dest", {}).get("ok") for v in files.values())):
             return False
+        import backup_job
+        if backup_job.damaged_in(held["studio"]):       # T24: found by the last step, which did not put the backup away
+            return False
         import night
         look = getattr(night, "held_backup", None)
         return not (look and look(held["root"], held["studio"], card=path)[0] == "damaged")
