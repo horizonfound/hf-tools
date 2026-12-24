@@ -1231,12 +1231,360 @@ def t48_your_content_renamed(work):
     check("the old name \"Content\" is still renamed in place", code == 0 and "Hannah" in text and "Your Content" in os.listdir(h) and "Content" not in os.listdir(h), text)
 
 
+# ---------------------------------------------------------------- N28: the drive writes down what it was handed
+
+FLUSHES = """
+import this_computer
+flushed = []
+this_computer.flush_drive = lambda p: flushed.append([str(p), WHEN()]) or True
+"""
+
+
+def n28_flushed_before_done(work):
+    print("\nN28. Copies into a post kit: the drive is asked to write everything down before they are called done")
+    base, home, env = world(work, "n28")
+    h = content_home(base, env)
+    exp = base / "Exports" / "Lake"
+    for i in range(1, 4):
+        photo(exp / f"L{i}.jpg", n=i)
+    code, text, got = py("""
+import posts, contextlib, io
+h, exp = Path(sys.argv[1]), Path(sys.argv[2])
+WHEN = lambda: sorted(p.name for p in (h / posts.DROP_NAME).rglob("*.jpg"))
+""" + FLUSHES + """
+with contextlib.redirect_stdout(io.StringIO()):
+    r = posts.bring(h, exp)
+out({"n": r[0], "flushed": flushed, "h": str(h)})
+""", env, h, exp)
+    check("posts.bring: one flush, after the last copy (before: none)", bool(got) and got["n"] == 3 and got["flushed"] == [[got["h"], ["L1.jpg", "L2.jpg", "L3.jpg"]]], text)
+    run("posts.py", "look", env=env)
+    code, text, got = py("""
+import posts, contextlib, io
+h = Path(sys.argv[1])
+def WHEN():
+    run = json.loads(posts.log_path(h).read_text(encoding="utf-8"))["runs"][-1]
+    return [run["status"], len(list((h / posts.CONTENT_NAME).rglob("L*.jpg")))]
+""" + FLUSHES + """
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    r = posts.do_sort(h, "one", [], "Lake", "leave", False)
+out({"code": r, "flushed": flushed, "said": said.getvalue()})
+""", env, h)
+    check("posts.do_sort: one flush, with every copy made and before the log says done", bool(got) and got["code"] == 0 and [f[1] for f in got["flushed"]] == [["copying", 3]]
+          and "Every copy was checked against the original." in got["said"], text)
+    exp2 = base / "Exports" / "Hill"
+    photo(exp2 / "H1.jpg", n=8)
+    code, text, got = py("""
+import new_shoot, contextlib, io
+h, exp = Path(sys.argv[1]), Path(sys.argv[2])
+WHEN = lambda: json.loads(new_shoot.log_path(h).read_text(encoding="utf-8"))["runs"][-1]["status"]
+""" + FLUSHES + """
+with contextlib.redirect_stdout(io.StringIO()):
+    kit = new_shoot.make(exp)
+out({"kit": kit.name, "flushed": flushed, "after": WHEN()})
+""", env, h, exp2)
+    check("new_shoot.make: one flush before the log says done", bool(got) and [f[1] for f in got["flushed"]] == ["copying"] and got["after"] == "done", text)
+
+
+# ---------------------------------------------------------------- N30: a file of theirs, set aside with ours
+
+CANVA = """
+import this_computer, canva_kit, arrange
+class R:
+    returncode, stdout, stderr = 0, "200", ""
+def fake_curl(cmd, cwd=None, **k):
+    i = cmd.index("-o")
+    (Path(cwd) / cmd[i + 1]).write_bytes(b"\\xff\\xd8 canva " + sys.argv[2].encode() + cmd[i + 2].encode())
+    return R()
+this_computer.run_curl = fake_curl
+canva_kit.curl = lambda: "curl"
+kit = arrange.kit_by_name(sys.argv[1])
+into, start, n = sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+sys.exit(canva_kit.fetch(kit, into, [f"https://export.invalid/{i}.jpg" for i in range(n)], "Slide {n}" if into == "Carousel" else "Story {n}", start))
+"""
+
+
+def tree_of(top):
+    top = Path(top)
+    return {p.relative_to(top).as_posix(): p.read_bytes() for p in sorted(top.rglob("*")) if p.is_file()}
+
+
+def n30_theirs_set_aside(work):
+    print("\nN30. A slide they changed, or a file of their own, set aside with the Assistant's earlier slides: said, listed, brought back")
+    base, home, env = world(work, "n30")
+    h = content_home(base, env)
+    kit = hand_kit(h)
+    car = kit / "Carousel"
+    rec = lambda: json.loads((kit / ".kit" / "kit.json").read_text(encoding="utf-8"))  # noqa: E731
+
+    def order(nums):
+        run("kit.py", "picks", "Fake beach", "--carousel", nums, env=env)
+        return run("kit.py", "build", "Fake beach", env=env)
+    order("1,2,3")
+    code, text = order("2,1,3")
+    ordinary = [ln for ln in text.splitlines() if ln.strip()]
+    check("the ordinary day: a new order says what it always said, and the record has no new line",
+          code == 0 and ordinary == ["Carousel: 3 made. (2 earlier slides set aside in the kit's hidden folder, not deleted.)"] and "set_aside_theirs" not in rec(), text)
+    slide = car / "Slide 01 (P02).jpg"
+    theirs = slide.read_bytes() + b" THEIR RETOUCH"
+    slide.write_bytes(theirs)
+    code, text = order("3,1,2")
+    row = (rec().get("set_aside_theirs") or [{}])[0]
+    check("a retouched slide set aside is said by name, with the way back (before: nothing said so)",
+          code == 0 and "1 of the files set aside was not the Assistant's own work" in text and '--bring-back "Slide 01 (P02).jpg"' in text, text)
+    kept = kit / ".kit" / str(row.get("kept"))
+    check("...it is on the kit's record, and the file is where it always went, byte for byte",
+          row.get("name") == "Slide 01 (P02).jpg" and str(row.get("kept")).startswith("slides-older/") and rb(kept) == theirs, row)
+    before = tree_of(kit)
+    code, text = run("kit.py", "set-aside", "Fake beach", env=env)
+    check("set-aside lists that one, counts ours apart, and changes nothing",
+          code == 0 and '"Slide 01 (P02).jpg", from Carousel' in text and "of the Assistant's own earlier files" in text and tree_of(kit) == before, text)
+    code, text = run("kit.py", "set-aside", "Fake beach", "--bring-back", "Slide 01 (P02).jpg", env=env)
+    back = car / "Slide 01 (P02) yours.jpg"
+    check("--bring-back puts it in the Carousel folder under a free name; nothing else there changed",
+          code == 0 and rb(back) == theirs and {k: v for k, v in tree_of(car).items() if k != back.name} == {k[9:]: v for k, v in before.items() if k.startswith("Carousel/")}, text)
+    after = tree_of(kit)
+    code, text = run("kit.py", "set-aside", "Fake beach", "--bring-back", "Slide 01 (P02).jpg", env=env)
+    check("run again: it is back already, nothing changes", code == 0 and "is back already" in text and tree_of(kit) == after, text)
+    code, text = order("1,2,3")
+    check("a new order leaves the one brought back where it is, and says nothing of it", code == 0 and rb(back) == theirs and "not the Assistant's own work" not in text, text)
+    code, text = run("kit.py", "set-aside", "Fake beach", "--bring-back", "No such.jpg", env=env)
+    check("a name that isn't there: said, exit 2", code == 2 and "Nothing was changed" in text, text)
+
+    # cut off between the move and the record: the next run knows it by its bytes
+    slide = car / "Slide 02 (P02).jpg"
+    slide.write_bytes(slide.read_bytes() + b" AGAIN")
+    want = slide.read_bytes()
+    order("2,3,1")
+    code, text = run("kit.py", "set-aside", "Fake beach", "--bring-back", "Slide 02 (P02).jpg", env=dict(env, ARRANGE_TEST_STOP="after-bring-back"))
+    code2, text2 = run("kit.py", "set-aside", "Fake beach", "--bring-back", "Slide 02 (P02).jpg", env=env)
+    mine = [k for k, v in tree_of(car).items() if v == want]
+    check("cut off before it was written down: the next run says it is back, and there is one of it",
+          code == 9 and code2 == 0 and "is back already" in text2 and mine == ["Slide 02 (P02) yours.jpg"], text + text2)
+
+    # the page's own button (arrange.py): a line on the page, and the chat's own command says it too
+    slide = car / "Slide 01 (P02).jpg"
+    slide.write_bytes(slide.read_bytes() + b" ONCE MORE")
+    code, text, got = py("""
+import arrange, kit as kit_mod
+k = arrange.kit_by_name("2026-11-01 Fake beach")
+res = kit_mod.rebuild_carousel(k, [4, 5])
+out({"line": arrange._job_line(res, 2), "again": arrange._job_line(kit_mod.rebuild_carousel(k, [5, 4]), 2)})
+""", env)
+    check("the page's line says a file of theirs was set aside; an ordinary one is word for word as ever", bool(got)
+          and got["line"] == ["done", "Done. 2 slides are in your Carousel folder. One file you had changed or added yourself was set aside, not deleted. Tell the Assistant if you want it back."]
+          and got["again"] == ["done", "Done. 2 slides are in your Carousel folder."], text)
+
+    # a slide from before fingerprints were kept is never called theirs
+    base, home, env = world(work, "n30-old")
+    h = content_home(base, env)
+    kit = hand_kit(h)
+    car = kit / "Carousel"
+    order("1,2")
+    shutil.rmtree(kit / ".kit" / "slides-older")
+    code, text = order("2,1")
+    code2, text2 = run("kit.py", "set-aside", "Fake beach", env=env)
+    check("slides with no fingerprint on file: not called theirs; the list says it can't tell",
+          code == 0 and "not the Assistant's own work" not in text and "I can't tell whether they changed them" in text2, text + text2)
+
+    # Canva
+    base, home, env = world(work, "n30-canva")
+    h = content_home(base, env)
+    kit = hand_kit(h)
+    car = kit / "Carousel"
+    name = kit.name
+    py(CANVA, env, name, "one", "Carousel", 1, 3)
+    code, text, _ = py(CANVA, env, name, "two", "Carousel", 1, 3)
+    check("the ordinary day: a fresh Canva export says what it always said", code == 0 and [x for x in text.splitlines() if x.strip()] == [
+        "3 files from Canva in Carousel: Slide 01 (Canva).jpg, Slide 02 (Canva).jpg, Slide 03 (Canva).jpg",
+        "The earlier Canva files from Carousel were set aside (not deleted) in the kit's hidden folder."] and "set_aside_theirs" not in rec(), text)
+    (car / "Slide 02 (Canva) copy.jpg").write_bytes(b"their copy")
+    (car / "Slide 03 (Canva).jpg").write_bytes(b"their retouch")
+    code, text, _ = py(CANVA, env, name, "three", "Carousel", 1, 3)
+    names = [x["name"] for x in rec().get("set_aside_theirs") or []]
+    check("their own copy and a slide they saved over are both said and on the record; ours are not",
+          code == 0 and names == ["Slide 02 (Canva) copy.jpg", "Slide 03 (Canva).jpg"] and "2 of the files set aside were" in text, text + str(names))
+    for n in names:
+        run("kit.py", "set-aside", "Fake beach", "--bring-back", n, env=env)
+    code, text, _ = py(CANVA, env, name, "four", "Carousel", 1, 3)
+    check("both come back under names the next export leaves alone", rb(car / "Slide 02 copy yours.jpg") == b"their copy" and rb(car / "Slide 03 yours.jpg") == b"their retouch"
+          and "not the Assistant's own work" not in text, text + str(sorted(os.listdir(car))))
+    r = rec()
+    r["canva"].pop("sums", None)                 # a kit whose Canva slides came before fingerprints were kept
+    (kit / ".kit" / "kit.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+    code, text, _ = py(CANVA, env, name, "five", "Carousel", 1, 3)
+    check("an older kit's Canva slides are not called theirs", code == 0 and "not the Assistant's own work" not in text, text)
+    py(CANVA, env, name, "s1", "Stories", 1, 1)
+    py(CANVA, env, name, "s2", "Stories", 2, 1)
+    (kit / "Stories" / "Story 02 (Canva).jpg").write_bytes(b"their story")
+    code, text, _ = py(CANVA, env, name, "s3", "Stories", 2, 1)
+    check("one story fetched again: only that one, and it is theirs", "1 of the files set aside was" in text and rec()["set_aside_theirs"][-1]["from"] == "Stories", text)
+    run("kit.py", "set-aside", "Fake beach", "--bring-back", "Story 02 (Canva).jpg", env=env)
+    check("...and it comes back into Stories", rb(kit / "Stories" / "Story 02 yours.jpg") == b"their story", sorted(os.listdir(kit / "Stories")))
+
+
+# ---------------------------------------------------------------- N32: a bring that was killed
+
+KILL_BRING = """
+import posts
+real, n = posts.copy_checked, [0]
+def cut(src, dst, aside=None):
+    n[0] += 1
+    if n[0] == int(sys.argv[3]):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.with_name(dst.name + ".studio-partial").write_bytes(b"half a photo")
+        os._exit(9)
+    return real(src, dst, aside)
+posts.copy_checked = cut
+posts.bring(Path(sys.argv[1]), sys.argv[2])
+"""
+
+
+def n32_killed_bring_carries_on(work):
+    print("\nN32. A folder being copied into the drop box, killed part way: the next try carries on in the same folder")
+    base, home, env = world(work, "n32")
+    h = content_home(base, env)
+    drop, listing = h / "Drop a shoot here", h / ".studio" / "drop" / "bring-stopped.json"
+    exp = base / "Exports" / "Beach finals"
+    for i in range(1, 7):
+        photo(exp / f"B{i}.jpg", n=i, when=f"2026:11:03 08:0{i}:00")
+    was = shas(exp)
+    code, text, _ = py(KILL_BRING, env, h, exp, 4)
+    check("(the bring was killed in the middle of its fourth copy)", code == 9 and len(list((drop / "Beach finals").iterdir())) == 4, text)
+    code, text = run("posts.py", "bring", exp, env=env)
+    check("the next bring finishes the same folder, nothing twice, no half file left (before: a second folder, 'Beach finals 2')",
+          code == 0 and sorted(os.listdir(drop)) == ["Beach finals"] and shas(drop / "Beach finals") == was, text + str(sorted(os.listdir(drop))))
+    check("...and says what a bring always says", text.startswith('Copied 6 finished photos from "Beach finals" into the drop box, every one checked. Your originals weren\'t moved.'), text)
+    check("...with nothing left on the list of unfinished ones", json.loads(rb(listing) or b'{"brings": 1}')["brings"] == [], rb(listing))
+    code, text = run("posts.py", "bring", exp, env=env)
+    check("a bring that ran through, done again: a second folder, as ever", code == 0 and shas(drop / "Beach finals 2") == was, text)
+    check("the originals were only read", shas(exp) == was)
+
+    # killed, then another program is bringing at this moment: it never copies into that one's folder
+    lake = base / "Exports" / "Lake"
+    for i in range(1, 4):
+        photo(lake / f"L{i}.jpg", n=20 + i)
+    code, text, got = py("""
+import posts, record_file, contextlib, io, threading
+h, exp = Path(sys.argv[1]), sys.argv[2]
+real, inside, go = posts.copy_checked, threading.Event(), threading.Event()
+def slow(src, dst, aside=None):
+    if threading.current_thread().name == "first" and src.name == "L2.jpg":
+        inside.set(); go.wait(30)
+    return real(src, dst, aside)
+posts.copy_checked = slow
+got = {}
+def one(k):
+    got[k] = posts.bring(h, exp)
+with contextlib.redirect_stdout(io.StringIO()):
+    a = threading.Thread(target=one, args=("a",), name="first"); a.start()
+    inside.wait(30)
+    one("b")
+    go.set(); a.join(60)
+out({k: [v[0], v[2].name] for k, v in got.items()})
+""", env, h, lake)
+    check("two brings of one folder at the same moment: each in a folder of its own, both whole", got == {"a": [3, "Lake"], "b": [3, "Lake 2"]}
+          and shas(drop / "Lake") == shas(lake) == shas(drop / "Lake 2"), text)
+
+    # a list that can't be read is never the end of a bring, and is never lost
+    listing.write_bytes(b'{"brings": [{"fro')
+    for p in (listing.with_name("bring-stopped.prev.json"),):
+        if p.exists():
+            p.unlink()
+    hill = base / "Exports" / "Hill"
+    photo(hill / "H1.jpg", n=31)
+    code, text = run("posts.py", "bring", hill, env=env)
+    aside = [p for p in listing.parent.glob("bring-stopped.damaged-*")]
+    check("a damaged list: said, the folder is copied in, the damaged bytes are kept", code == 0 and "can't be read, so this folder starts afresh" in text
+          and shas(drop / "Hill") == shas(hill) and any(rb(p) == b'{"brings": [{"fro' for p in aside), text)
+
+
+# ---------------------------------------------------------------- N43: one backup, its path typed in other capitals
+
+def n43_one_backup_two_spellings(work):
+    print("\nN43. A backup's place typed with other capitals is the same backup")
+    base, home, env = world(work, "n43")
+    rec = pretend_backup(base)
+    typed = Path(str(rec).replace("/drive/", "/DRIVE/")) if not WINDOWS else rec
+    rows = lambda: json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"]  # noqa: E731
+    if not typed.exists():
+        skip("the rest of N43", "this disk tells capitals apart")
+        return
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    first = rb(home / "queue.json")
+    code, text = run("edit_queue.py", "register", "--night", typed, env=env)
+    check("registered again under the other spelling: no second set of rows (before: 4 rows)", code == 0 and [x["shoot"] for x in rows()] == ["s1", "s2"]
+          and rb(home / "queue.json") == first, text)
+    code, text = run("edit_queue.py", "add", "--night", typed, "--shoot", "s1", "--due", "2026-12-30", env=env)
+    check("a due date given under the other spelling goes to the row there is", code == 0 and len(rows()) == 2 and any(x["due"] == "2026-12-30" and x["shoot"] == "s1" for x in rows()), text)
+
+    base, home, env = world(work, "n43-typed-first")
+    rec = pretend_backup(base)
+    typed = Path(str(rec).replace("/drive/", "/DRIVE/"))
+    run("edit_queue.py", "register", "--night", typed, env=env)
+    check("typed that way the first time: the list keeps the drive's own spelling, so a rename finds it",
+          [x["studio"] for x in rows()] == [str(rec)] * 2 and all("/drive/" in x["folder"] for x in rows()), rows())
+    q = json.loads(rb(home / "queue.json"))                 # an older list that already holds both spellings
+    q["shoots"].append(dict(q["shoots"][0], id="twin", studio=str(typed)))
+    (home / "queue.json").write_text(json.dumps(q, indent=1), encoding="utf-8")
+    shoots = json.loads(rb(rec / "shoots.json"))
+    shoots["shoots"][0]["name"] = "Hannah"
+    (rec / "shoots.json").write_text(json.dumps(shoots), encoding="utf-8")
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    check("a list that already holds both: nothing is merged or taken away, and a new name goes to both rows",
+          [(x["id"] == "twin", x["name"]) for x in rows() if x["shoot"] == "s1"] == [(False, "Hannah"), (True, "Hannah")] and len(rows()) == 3, rows())
+    code, text, got = py("""
+import edit_queue as e
+a, b = Path(sys.argv[1]) / "One", Path(sys.argv[1]) / "Two"
+a.mkdir(); b.mkdir()
+out([e.same_backup(a, b), e.same_backup(a, str(a) + "x"), e.same_backup("", a), e.same_backup(None, None), str(e.as_spelled(a)) == str(a), str(e.as_spelled(a / "not there")) == str(a / "not there")])
+""", env, base)
+    check("two folders stay two, and a path spelled right comes back as it was", got == [False, False, False, False, True, True], text)
+
+
+# ---------------------------------------------------------------- N44: a look changes nothing
+
+def n44_look_only_looks(work):
+    print("\nN44. bring_older.py look and bring_older_designs.py look change nothing at all")
+    naming = {"folder_pattern": "{date} {shoot}", "date_format": "%Y-%m-%d", "file_names": "shoot"}
+    for called in ("Your content", "Content"):
+        base, home, env = world(work, "n44-" + called.replace(" ", "-"))
+        h = base / "The Assistant"
+        (home / "studio.json").write_text(json.dumps({"posts": {"home": str(h)}, "drives": {"session": str(base)}, "naming": naming}, indent=1), encoding="utf-8")
+        kit = h / called / "2026-09-23 Hannah"
+        (kit / ".kit").mkdir(parents=True)
+        photo(kit / "Photos" / "A1.jpg", n=1)
+        (kit / ".kit" / "kit.json").write_text('{"name": "Hannah"}', encoding="utf-8")
+        (h / ".studio" / "reel-pages").mkdir(parents=True)
+        (h / ".studio" / "reel-pages" / "2026-09-23 Hannah.json").write_text(json.dumps({"saved": {"picks": []}}), encoding="utf-8")
+        before = (tree_of(base), sorted(os.listdir(h)))
+        for script in ("bring_older.py", "bring_older_designs.py"):
+            code, text = run(script, "look", env=env)
+            now = (tree_of(base), sorted(os.listdir(h)))
+            check(f"{script} look, the folder still called \"{called}\": not one file or name changed" + (" (before: the folder was renamed and the settings rewritten)" if script == "bring_older.py" else ""),
+                  code == 0 and now == before, text + str(now[1]) + str(sorted(set(now[0]) ^ set(before[0])))[:600])
+            if script == "bring_older.py":
+                check("...and it still finds the shoot's post kit there", "Hannah" in text and "no post kit" not in text.lower(), text)
+        code, text, got = py("""
+import posts
+h = posts.home(look=True)
+a = sorted(os.listdir(h))
+posts.home()
+out([a, sorted(os.listdir(h))])
+""", env)
+        check("posts.home(look=True) renames nothing; posts.home() still does, once", bool(got) and got == [[".studio", called], [".studio", "Your Content"]], text)
+        code, text = run("bring_older.py", "bring", env=env)
+        check("bring still works on it as ever", code == 0 and "Your Content" in os.listdir(h), text)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [n42_queue_one_at_a_time, n33_kit_record_writers, n29_records_never_read_as_empty, d24_leftover_partial,
               d23_cut_off_sort, d1_clear_only_when_true,
               t45_names_in_other_capitals, n31_cut_off_sort_keeps_the_record, t10_same_folder_other_photos,
-              t46_photo_numbers_never_start_again, t47_cut_off_make_posts, t48_your_content_renamed]
+              t46_photo_numbers_never_start_again, t47_cut_off_make_posts, t48_your_content_renamed,
+              n28_flushed_before_done, n30_theirs_set_aside, n32_killed_bring_carries_on, n43_one_backup_two_spellings,
+              n44_look_only_looks]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
         for g in groups:

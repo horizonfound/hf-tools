@@ -537,14 +537,60 @@ def night_shoots(night):
     """(root, studio, shoots, names, groups) for a night, before or after it settled."""
     from where import locate
     root, studio = locate(night)
+    root, studio = as_spelled(root), as_spelled(studio)
     shoots = json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]
     names = json.loads((studio / "names.json").read_text(encoding="utf-8")) if (studio / "names.json").exists() else {}
     groups = {g["id"]: g for g in json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]} if (studio / "groups.json").exists() else {}
     return root, studio, shoots, names, groups
 
 
+def as_spelled(path):
+    """A folder that is there, with its capitals as the drive has them (N43): most Mac drives ignore capitals, so
+    "big kahuna" typed in the chat finds "Big Kahuna", and what the list keeps is the drive's own spelling. Any other
+    path, one already spelled right, and the way an accent is written all come back exactly as they were given. A PC:
+    as given (two spellings are already one place there, where.place_key)."""
+    p = Path(path)
+    if this_computer.WINDOWS or not p.is_absolute():
+        return p
+    out = Path(p.anchor)
+    for part in p.parts[1:]:
+        names = this_computer.listing(out)
+        if names is not None and part not in names:
+            key = this_computer.name_key(part)
+            if not any(this_computer.name_key(n) == key for n in names):
+                hits = [n for n in names if this_computer.name_key(n).casefold() == key.casefold()]
+                part = hits[0] if len(hits) == 1 else part
+        out = out / part
+    try:
+        return out if out != p and os.path.samefile(out, p) else p
+    except OSError:
+        return p
+
+
+def same_backup(a, b):
+    """Do two places name the records of ONE backup? The same text (where.same_place), or, when both are there, the
+    same folder on the drive however it was typed (its capitals, on a drive that ignores them). Asked of the drive,
+    never decided by the spelling: on a drive that tells capitals apart, two folders stay two."""
+    if same_place(a, b):
+        return True
+    if not a or not b or this_computer.name_key(a).casefold() != this_computer.name_key(b).casefold():
+        return False                             # no drive is asked (or woken) about places that are plainly different
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def rows_of(q, studio, shoot_id):
+    """Every row of one backed-up shoot, the one whose place is written the same first. One, on any list made since
+    Dec 23; an older list can hold two (the backup's place typed with other capitals), and a change of name goes to both."""
+    mine = [x for x in q["shoots"] if x.get("shoot") == shoot_id]
+    exact = [x for x in mine if same_place(x.get("studio"), studio)]
+    return exact + [x for x in mine if not any(x is y for y in exact) and same_backup(x.get("studio"), studio)]
+
+
 def existing(q, studio, shoot_id):
-    return next((x for x in q["shoots"] if same_place(x.get("studio"), studio) and x.get("shoot") == shoot_id), None)
+    return next(iter(rows_of(q, studio, shoot_id)), None)
 
 
 def counted(s, groups):
@@ -716,11 +762,12 @@ def register_night(q, night, read=None, staged=None):
     root, studio, shoots, names, groups = read or night_shoots(night)
     added = 0
     for s in shoots:
-        x = existing(q, studio, s["id"])
-        if x:
+        rows = rows_of(q, studio, s["id"])
+        for x in rows:
             x["name"] = names.get(s["id"]) or s.get("name") or x["name"]
             n_photos, n_clips = counted(s, groups)
             x["count"], x["clips"] = (n_photos if n_photos is not None else x.get("count")), n_clips
+        if rows:
             continue
         q["shoots"].append(build_entry(q, root, studio, s, names, groups, "archived", staged=staged))
         added += 1
@@ -781,7 +828,7 @@ def kit_made_from(h, studio, shoot_id):
         if not isinstance(rec, dict) or rec.get("shoot_id") != shoot_id or not rec.get("night"):
             continue
         try:
-            if same_place(locate(rec["night"])[1], studio):
+            if same_backup(locate(rec["night"])[1], studio):
                 return d
         except (SystemExit, OSError):
             continue

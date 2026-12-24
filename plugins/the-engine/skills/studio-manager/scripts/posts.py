@@ -90,6 +90,9 @@ OUR_WORDS = {
                   "look before you rely on it, or put those photos back in the drop box, look again, and sort them "
                   "under another name."),
     "unchecked_also": "Also: {problem}",
+    # the list of folders whose copying into the drop box stopped part way (only so the next try carries on there)
+    "brings_unread": ("(The list of copies that stopped part way can't be read, so this folder starts afresh in the drop "
+                      "box. If part of it was copied in before, that part is there too, in another folder.)"),
     "sources_gone": " The photos it was copied from are not all in the drop box any more.",
     # "clear it out whenever you like" is said only when everything in the drop box has a checked copy. When
     # something there has none, the line ends with what that is instead, and never says clear it.
@@ -150,14 +153,37 @@ def rename_exact(h, old, new):
     return new in names()
 
 
-def home():
+_LOOK_ONLY = False
+
+
+def look_only():
+    """From here on this program only looks (`bring_older.py look`, `bring_older_designs.py look`): the Studio File is
+    read with no side effect (studio_file.peek: an older one is never brought up to date by a look), and home() never
+    renames a content folder still called by an earlier name; CONTENT_NAME is then the name that folder has today, so
+    everything else in this program finds it there."""
+    global _LOOK_ONLY
+    _LOOK_ONLY = True
+    studio_file.load = studio_file.peek
+
+
+def home(look=False):
     """The Assistant's folder, from the Studio File. None if never set up. A content folder still carrying an
     earlier name ("Content", "Your content") is renamed to "Your Content" here, once: a rename on the same
-    drive, nothing copied or deleted."""
-    p = studio_file.load().get("posts", {}).get("home")
+    drive, nothing copied or deleted. look=True (or look_only() before): only a look, nothing is renamed or saved."""
+    global CONTENT_NAME
+    look = look or _LOOK_ONLY
+    p = (studio_file.peek() if look else studio_file.load()).get("posts", {}).get("home")
     if not p:
         return None
     h = Path(p)
+    if look:
+        if _LOOK_ONLY:
+            try:
+                there = os.listdir(h)
+                CONTENT_NAME = next((n for n in (CONTENT_NAME, *OLD_CONTENT_NAMES) if n in there and (h / n).is_dir()), CONTENT_NAME)
+            except OSError:
+                pass
+        return h
     try:
         if h.is_dir() and CONTENT_NAME not in os.listdir(h):
             for old in OLD_CONTENT_NAMES:
@@ -932,6 +958,7 @@ def finish_unfinished(h):
         except CopyHeld:
             write_log(h, log)
             raise
+        this_computer.flush_drive(h)             # as do_sort (N28)
         run["problems"] = problems
         if unchecked:
             run["unchecked"] = unchecked
@@ -1050,48 +1077,106 @@ def say_unchecked(finished, but=None):
             say(unchecked_words(run))
 
 
+def brings_path(h):
+    return h / ".studio" / "drop" / "bring-stopped.json"
+
+
 def stopped_brings(h):
-    """Brings that stopped part way because a copy couldn't be made right then (written only when that
-    happens): (the record's path, its list)."""
-    p = h / ".studio" / "drop" / "bring-stopped.json"
+    """The brings that have not ended: "copying" (written down before the first copy, so one whose program was
+    killed is known; taken off again when it ends well) and "stopped" (a copy that couldn't be made right then).
+    A list that is damaged with no good version before is an empty one here, and said; one that something else has
+    open right now raises record_file.Busy."""
     try:
-        return p, json.loads(p.read_text(encoding="utf-8")).get("brings", [])
-    except (OSError, ValueError, AttributeError):
-        return p, []
+        d, _ = record_file.read(brings_path(h), missing={}, prev_if_missing=False)
+    except record_file.Busy:
+        raise
+    except record_file.Unreadable:
+        say(OUR_WORDS["brings_unread"])
+        return []
+    got = d.get("brings")
+    return [b for b in got if isinstance(b, dict)] if isinstance(got, list) else []
+
+
+def note_bring(h, entry, keep=True):
+    """Write one bring down in the list (or take it off, keep=False), whatever else has been written there meanwhile.
+    A list that can't be saved now never stops the copying: that is only how a killed bring is found again."""
+    def change(d):
+        got = d.get("brings")
+        d["brings"] = [b for b in (got if isinstance(got, list) else [])
+                       if not (isinstance(b, dict) and b.get("from") == entry["from"] and b.get("into") == entry["into"])]
+        if keep:
+            d["brings"].append(entry)
+    p = brings_path(h)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            record_file.update(p, change, prev_if_missing=False, indent=1, ensure_ascii=False)
+        except record_file.Busy:
+            raise
+        except record_file.Unreadable:           # damaged, and none before: its bytes are kept beside it, never lost
+            d = {}
+            change(d)
+            record_file.write_whole(p, d, prev=True, indent=1, ensure_ascii=False)
+    except OSError:
+        pass
 
 
 def bring(h, folder):
     """Copy the finished photos (and only those) from a folder they chose into the drop box, under the
     folder's own name, checked file by file. The originals are never moved. Returns (copied, skipped_by_kind, dest).
-    A bring of the same folder that stopped part way (a file held open, a full drive) carries on into the same
-    folder in the drop box: what's already there is compared, never replaced, so nothing is copied twice."""
+    A bring of the same folder that stopped part way (a file held open, a full drive, the program killed, the
+    computer shut down) carries on into the same folder in the drop box: what's already there is compared with its
+    original, never replaced, so nothing is copied twice."""
     src = Path(folder).expanduser()
     if not src.is_dir():
         say(f"STOP: {src} isn't a folder I can see.")
         return None
+    try:
+        (h / ".studio" / "drop").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass                                     # the copy below says what is wrong with the drive
+    # One lock for as long as a bring takes. Whoever holds it is the only one that writes "copying" down, so a
+    # "copying" found by the next holder belongs to a bring that is gone. A second bring at the same moment (the
+    # page and the chat) does not wait: it copies into a folder of its own, as it always has.
+    with record_file.held(h / ".studio" / "drop" / "bring.lock", 0) as mine:
+        return _bring(h, src, mine)
+
+
+def _bring(h, src, mine):
     drop = h / DROP_NAME
     name = src.name or "Photos"
     where_from = str(src.resolve())
-    rec, stopped = stopped_brings(h)
-    again = next((b for b in stopped if b.get("status") == "stopped" and b.get("into")
+    try:
+        stopped = stopped_brings(h)
+    except record_file.Busy as ex:
+        say("STOP: " + ex.words)
+        return None
+
+    def cut_off(b):
+        """A bring that was killed: written down as copying, and nothing is copying now."""
+        if b.get("status") != "copying":
+            return False
+        return mine == "held" or (mine == "none" and type(b.get("pid")) is int and this_computer.still_running(b["pid"]) is False)
+    again = next((b for b in stopped if (b.get("status") == "stopped" or cut_off(b)) and b.get("into")
                   and this_computer.same_place(b.get("from", ""), where_from) and (drop / b["into"]).is_dir()), None)
     if again:
         dest = drop / again["into"]
     else:
         dest = drop / name
         n = 2
-        while dest.exists() and any(dest.iterdir()):
+        # a folder another bring is copying into at this moment is that bring's, also before its first photo is there
+        taken = {b.get("into") for b in stopped if b.get("status") == "copying"} if mine is False else set()
+        while dest.name in taken or (dest.exists() and any(dest.iterdir())):
             dest = drop / f"{name} {n}"
             n += 1
-
-    def note(entry):
-        if entry not in stopped:
-            stopped.append(entry)
-        rec.parent.mkdir(parents=True, exist_ok=True)
-        save_text(rec, json.dumps({"brings": stopped}, indent=1, ensure_ascii=False))
+    entry = again or {"from": where_from, "into": dest.name}
+    had_stopped = entry.get("status") == "stopped" or bool(entry.get("copied"))
 
     files = walk(src)
     total = sum(1 for rel in files if kind(rel) == "photo")
+    if total and mine:
+        entry.update({"status": "copying", "when": datetime.now().isoformat(timespec="seconds"), "of": total, "pid": os.getpid()})
+        note_bring(h, entry)
     copied, skipped = 0, {}
     for rel in files:
         k = kind(rel)
@@ -1102,24 +1187,28 @@ def bring(h, folder):
         try:
             got = copy_checked(src / rel, dest / rel)
         except OSError as ex:
-            entry = again or {"from": where_from, "into": dest.name}
+            entry.pop("pid", None)
             entry.update({"status": "stopped", "when": datetime.now().isoformat(timespec="seconds"),
                           "copied": copied, "of": total})
-            note(entry)
+            note_bring(h, entry)
             say(f"STOP: {rel} could not be copied: {could_not(ex)}. {copied} of {total} photos copied so far, each one "
                 "checked; once that's sorted, running it again copies the rest into the same folder (nothing is copied "
                 "twice). Your originals weren't moved.")
             return None
         if got is None:
-            if again:                            # this folder can't be finished as it is: the next bring starts a fresh one
-                again["status"] = "did not match"
-                note(again)
+            entry.pop("pid", None)
+            entry["status"] = "did not match"    # this folder can't be finished as it is: the next bring starts a fresh one
+            if again or mine:
+                note_bring(h, entry, keep=bool(again))
             say(f"STOP: {rel} did not match the original after copying. Nothing else was changed.")
             return None
         copied += 1
-    if again:
-        again.update({"status": "finished", "finished": datetime.now().isoformat(timespec="seconds"), "copied": copied})
-        note(again)
+    if copied:
+        this_computer.flush_drive(h)             # the drive has written down what it was handed, before "copied" is said (N28)
+    entry.pop("pid", None)
+    entry.update({"status": "finished", "finished": datetime.now().isoformat(timespec="seconds"), "copied": copied})
+    if again or (total and mine):
+        note_bring(h, entry, keep=had_stopped)   # one that never stopped leaves no line behind
     return copied, skipped, dest
 
 
@@ -1287,6 +1376,9 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
         write_log(h, log)        # still "copying", with what's done marked: the next look or sort finishes the rest
         say(held.words())
         return 1
+    # Before "Done" is written down or said, the drive is asked to put everything it was handed onto the disk itself
+    # (N28; the flush the backup makes). A moment on an ordinary drive; a drive that can't is never an error.
+    this_computer.flush_drive(h)
     run["problems"] = problems
     run["status"] = "problems" if problems else "done"
     write_log(h, log)

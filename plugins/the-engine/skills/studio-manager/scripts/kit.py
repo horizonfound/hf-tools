@@ -29,6 +29,8 @@ Claude does the choosing and the writing; this does the files. Nothing posts.
     python3 kit.py sheet "beach"                       numbered contact sheets of the photos (reel.py's)
     python3 kit.py picks "beach" --singles 3,17,22 --stories 5,9,30,41 --carousel 1,4,8,12,15,19,23 --reel 2,6,... [--cover 2]
     python3 kit.py build "beach"                       Singles, Carousel, Stories from the picks (reel via reel.py)
+    python3 kit.py set-aside "beach" [--bring-back "<name>"]   files of theirs (a slide they retouched) that were set aside
+                                                       with the Assistant's earlier slides: list them, or put one back
     python3 kit.py facts "beach"                       the shoot's facts (the day, the picks, what they said), as JSON
     python3 kit.py page "beach"                        rebuild Post kit.html
     python3 kit.py voice --sample-file posted.txt --never-file never.txt --audience both
@@ -1529,8 +1531,10 @@ def _finish_move(kit, stamp):
     _test_stop("after-place")
     wanted = list(j.get("wanted") or [])
     changed = bool(j.get("place") or j.get("aside"))
+    theirs = _theirs_in_move(kit, stamp, dict(j, gone=gone, differs=differs, aside_to=to))
 
     def note(rec):
+        note_theirs(rec, theirs)            # only when a slide they had changed was among the ones set aside
         made = dict(rec.get("made_pieces") or {})
         made["carousel"] = wanted
         rec["made_pieces"] = made
@@ -1554,6 +1558,241 @@ def _finish_move(kit, stamp):
     except OSError:
         pass
     return None
+
+
+# ---------- files of THEIRS that were set aside with the Assistant's own (N30, Dec 23) ----------
+#
+# A new order, or a fresh Canva export, sets the earlier slides aside. What is set aside, and where, is as it always
+# was; but a slide they had retouched, or a copy of their own under a slide's name, went into the hidden folder with
+# the rest and nothing said so. Now it is told (by the fingerprint of what the Assistant itself wrote), said in the
+# chat and on the page, kept on the kit's record, and `kit.py set-aside` lists such files and puts one back.
+
+SET_ASIDE = "set_aside_theirs"      # in kit.json: [{"name", "kept" (under .kit), "from" (the folder), "when", "sha256", "back" (the name it was put back under)}]
+ASIDE_ROOTS = {"slides-older": "Carousel", "canva-older": ""}    # canva-older/<folder> <time>/: the folder is in the name
+ASIDE_WORDS = {     # ours, every one a draft; all but "page" are for the chat
+    "said": ("{n} of the files set aside {was} not the Assistant's own work (a slide they had changed, or a file of theirs): {names}. "
+             "Tell them, and ask whether they want {it} back: kit.py set-aside \"{kit}\" --bring-back \"{first}\"."),
+    "page": {1: " One file you had changed or added yourself was set aside, not deleted. Tell the Assistant if you want it back.",
+             2: " {n} files you had changed or added yourself were set aside, not deleted. Tell the Assistant if you want them back."},
+    "none": "Nothing of theirs is set aside in this post kit.",
+    "head": "Theirs, set aside in \"{kit}\":",
+    "row": "  \"{name}\", from {folder}, {when}{more}",
+    "row_back": "; put back as \"{back}\"",
+    "row_gone": "; no longer in the hidden folder",
+    "unsure": "Set aside too, and I can't tell whether they changed {them} ({they} from before that was kept track of): {names}.",
+    "ours": "{n} of the Assistant's own earlier file{s} {is_} set aside there as well.",
+    "no_such": "STOP: nothing called \"{name}\" is set aside in this post kit. Nothing was changed.",
+    "already": "\"{name}\" is back already: \"{back}\" in {folder}. Nothing was changed.",
+    "moving": "STOP: this post kit's slides are part way through a change. Run kit.py build \"{kit}\" first. Nothing was changed.",
+    "busy": "STOP: this post kit's slides are being changed right now. Nothing was changed. Try again in a moment.",
+    "long": "STOP: the name it would get is too long for this {computer}. Nothing was changed.",
+    "trouble": "STOP: it couldn't be put back ({why}). Nothing was lost.",
+    "back": ("Put back: \"{back}\" in {folder}. It has a name of its own, so a new order or a fresh export leaves it where it is; "
+             "while it is in that folder the post kit shows it with the others."),
+}
+
+
+def aside_words(kit, names, page=False):
+    """What is said when files of theirs were set aside with the rest; "" when none were."""
+    n = len(names)
+    if not n:
+        return ""
+    if page:
+        return ASIDE_WORDS["page"][1 if n == 1 else 2].format(n=n)
+    shown = ", ".join(f'"{x}"' for x in names[:6]) + (f" and {n - 6} more" if n > 6 else "")
+    return ASIDE_WORDS["said"].format(n=n, was="was" if n == 1 else "were", names=shown, it="it" if n == 1 else "any of them", kit=kit.name, first=names[0])
+
+
+def note_theirs(rec, rows):
+    """Put files of theirs on the kit's record (inside update_rec), each once."""
+    if not rows:
+        return
+    have = [x for x in rec.get(SET_ASIDE) or [] if isinstance(x, dict)]
+    rec[SET_ASIDE] = have + [r for r in rows if not any(x.get("kept") == r["kept"] for x in have)]
+
+
+def _theirs_on_record(kit):
+    try:
+        got = load_rec(kit).get(SET_ASIDE)
+    except (OSError, ValueError):
+        return []
+    return [x for x in got if isinstance(x, dict) and isinstance(x.get("kept"), str) and isinstance(x.get("name"), str)] if isinstance(got, list) else []
+
+
+def theirs_last_time(kit):
+    """Files of theirs that the newest change of the plain slides set aside and that are not back yet, by name."""
+    last = max(_listing(kit / ".kit" / "slides-older"), default="")
+    return [x["name"] for x in _theirs_on_record(kit) if last and x["kept"].startswith(f"slides-older/{last}/") and not x.get("back")]
+
+
+def _journals(kit):
+    """[(folder name, its moved.json)] of every change of the plain slides, oldest first."""
+    older = kit / ".kit" / "slides-older"
+    out = []
+    for d in sorted(_listing(older)):
+        try:
+            j = json.loads((older / d / MOVED).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict):
+            out.append((d, j))
+    return out
+
+
+def _slides_made(kit):
+    """{a plain slide's name: the fingerprints of every slide the Assistant ever made under it}, from its own notes."""
+    out = {}
+    for _, j in _journals(kit):
+        for name, sha in (j.get("made_sums") or {}).items():
+            out.setdefault(_nf(name), set()).add(sha)
+    return out
+
+
+def _theirs_in_move(kit, stamp, j):
+    """The slides a move set aside that are not byte for byte what the Assistant made under that name: they changed
+    them. One it has no fingerprint of (made before those were kept) is not called theirs: nobody can tell."""
+    older = kit / ".kit" / "slides-older" / stamp
+    names = [n for n in j.get("aside") or [] if n not in (j.get("gone") or [])]
+    made = _slides_made(kit) if names else {}
+    out = []
+    for name in names:
+        kept = older / (j.get("aside_to") or {}).get(name, name)
+        if _nf(name) not in made or not _has(older, kept.name):
+            continue
+        sha = _sha(kept) if name in (j.get("differs") or []) or not (j.get("sums") or {}).get(name) else j["sums"][name]
+        if sha not in made[_nf(name)]:
+            out.append({"name": name, "kept": f"slides-older/{stamp}/{kept.name}", "from": "Carousel",
+                        "when": datetime.now().isoformat(timespec="seconds"), "sha256": sha})
+    return out
+
+
+def set_aside_rows(kit):
+    """Everything set aside in the kit's hidden folder, newest first: the rows of SET_ASIDE, each with "whose":
+    "theirs", "ours" (byte for byte what the Assistant made) or "unsure" (it kept no fingerprint of it then), and
+    "there": is the file still in the hidden folder. Reads only."""
+    rows = [dict(x, whose="theirs", there=(kit / ".kit" / x["kept"]).is_file()) for x in _theirs_on_record(kit)]
+    seen = {_nf(r["kept"]) for r in rows}
+    made = _slides_made(kit)
+    try:
+        sums = (load_rec(kit).get("canva") or {}).get("sums") or {}
+    except (OSError, ValueError, AttributeError):
+        sums = {}
+    canva = {s for names in sums.values() if isinstance(names, dict) for shas in names.values() for s in (shas if isinstance(shas, list) else [])}
+    for root, folder in ASIDE_ROOTS.items():
+        for d in sorted(_listing(kit / ".kit" / root)):
+            here = kit / ".kit" / root / d
+            try:
+                back = {v: k for k, v in (json.loads((here / MOVED).read_text(encoding="utf-8")).get("aside_to") or {}).items()}
+            except (OSError, ValueError, AttributeError):
+                back = {}
+            for f in sorted(_listing(here)):
+                kept = f"{root}/{d}/{f}"
+                if f == MOVED or f.startswith(".") or _nf(kept) in seen or not (here / f).is_file():
+                    continue
+                name = back.get(f, f)
+                try:
+                    sha = _sha(here / f)
+                except OSError:
+                    continue
+                if folder:
+                    whose = "unsure" if _nf(name) not in made else "ours" if sha in made[_nf(name)] else "theirs"
+                else:
+                    whose = "ours" if sha in canva else "unsure"
+                rows.append({"name": name, "kept": kept, "from": folder or d.split(" ")[0], "sha256": sha, "whose": whose, "there": True,
+                             "when": datetime.fromtimestamp((here).stat().st_mtime).isoformat(timespec="seconds")})
+    return sorted(rows, key=lambda r: str(r.get("when") or ""), reverse=True)
+
+
+def set_aside(kit):
+    """`kit.py set-aside`: the files of theirs that were set aside, and how many others there are. Reads only."""
+    rows = set_aside_rows(kit)
+    theirs = [r for r in rows if r["whose"] == "theirs"]
+    unsure = [r["name"] for r in rows if r["whose"] == "unsure"]
+    ours = sum(1 for r in rows if r["whose"] == "ours")
+    say(ASIDE_WORDS["head"].format(kit=kit.name) if theirs else ASIDE_WORDS["none"])
+    twice = [_nf(r["name"]) for r in theirs]
+    for r in theirs:
+        more = (ASIDE_WORDS["row_back"].format(back=r["back"]) if r.get("back") else "" if r["there"] else ASIDE_WORDS["row_gone"])
+        if twice.count(_nf(r["name"])) > 1:
+            more += f"  (--bring-back \"{r['kept']}\")"
+        say(ASIDE_WORDS["row"].format(name=r["name"], folder=r["from"], when=str(r.get("when") or "")[:16].replace("T", " "), more=more))
+    if unsure:
+        one = len(unsure) == 1
+        say(ASIDE_WORDS["unsure"].format(them="it" if one else "them", they="it is" if one else "they are",
+                                         names=", ".join(f'"{n}"' for n in unsure[:12]) + (f" and {len(unsure) - 12} more" if len(unsure) > 12 else "")))
+    if ours:
+        say(ASIDE_WORDS["ours"].format(n=ours, s="" if ours == 1 else "s", is_="is" if ours == 1 else "are"))
+    return 0
+
+
+def _back_name(folder, name):
+    """A free name in the folder for a file of theirs coming back: one that is not a slide's own ("Slide 02
+    (IMG_4472) yours.jpg", "Slide 02 yours.jpg"), so the next new order or export leaves it alone."""
+    p = Path(name)
+    stem = re.sub(r"\s*\(Canva\)", "", p.stem, flags=re.I).strip() + " yours"
+    taken = {_fold(n) for n in _listing(folder)}
+    out, k = stem + p.suffix, 2
+    while _fold(out) in taken:
+        out, k = f"{stem} {k}{p.suffix}", k + 1
+    return out
+
+
+def bring_back(kit, name):
+    """`kit.py set-aside --bring-back`: one file that was set aside goes back into the folder it came from, under a
+    free name (a move on the same drive, never over a file). `name`: the file's name, the newest of theirs by that
+    name, or the longer form `set-aside` prints when there are two. Running it again finds it back already."""
+    with _held(hidden(kit) / "slides.lock", REC_LOCK_WAIT) as mine:
+        if not mine:
+            say(ASIDE_WORDS["busy"])
+            return 1
+        if _moving(kit):
+            say(ASIDE_WORDS["moving"].format(kit=kit.name))
+            return 1
+        rows = set_aside_rows(kit)
+        hits = ([r for r in rows if _nf(r["kept"]) == _nf(name)]
+                or [r for whose in ("theirs", "unsure", "ours") for r in rows if r["whose"] == whose and _fold(r["name"]) == _fold(name)])
+        if not hits:
+            say(ASIDE_WORDS["no_such"].format(name=name))
+            return 2
+        r = hits[0]
+        folder, src = kit / r["from"], kit / ".kit" / r["kept"]
+        back = None
+        if not r["there"]:
+            # moved back already (by a run cut off before it was written down, too): it is known by its fingerprint
+            back = next((f for f in sorted(_listing(folder)) if f == r.get("back")), None) or next(
+                (f for f in sorted(_listing(folder)) if " yours" in f and (folder / f).is_file() and _sha(folder / f) == r.get("sha256")), None)
+            if back is None:
+                say(ASIDE_WORDS["no_such"].format(name=name))
+                return 2
+        try:
+            if back is None:
+                folder.mkdir(exist_ok=True)
+                back = _back_name(folder, r["name"])
+                if _too_long(shown=[folder / back]):
+                    say(ASIDE_WORDS["long"].format(computer=this_computer.COMPUTER))
+                    return 1
+                if not place(src, folder / back):
+                    say(ASIDE_WORDS["busy"])
+                    return 1
+                _test_stop("after-bring-back")
+                said = ASIDE_WORDS["back"].format(back=back, folder=r["from"])
+            else:
+                said = ASIDE_WORDS["already"].format(name=r["name"], back=back, folder=r["from"])
+
+            def note(rec):
+                note_theirs(rec, [{k: r.get(k) for k in ("name", "kept", "from", "when", "sha256")}])
+                for x in rec[SET_ASIDE]:
+                    if x.get("kept") == r["kept"]:
+                        x["back"] = back
+            if r.get("back") != back:
+                update_rec(kit, note)
+                write_page(kit)
+                _refresh_posting(kit)
+        except OSError as e:
+            say(ASIDE_WORDS["trouble"].format(why=_plain_os(e)))
+            return 1
+    say(said)
+    return 0
 
 
 MAKING_YOUNG = 600.0         # seconds: with no lock to go by, a making folder younger than this may be another run's
@@ -1651,6 +1890,7 @@ def rebuild_carousel(kit, nums=None, say_status=None, take=None):
     with _held(lock_file, SLIDES_WAIT) as mine:
         if not mine:
             return dict(blank, why="busy")
+        known = {x["kept"] for x in _theirs_on_record(kit)}
         try:
             res = _rebuild_carousel(kit, nums, say_status, sure=(mine == "held"))
         except OSError as e:
@@ -1659,6 +1899,9 @@ def rebuild_carousel(kit, nums=None, say_status=None, take=None):
             except OSError:
                 moving = True
             return dict(blank, why="move" if moving else "write", detail=_plain_os(e))
+        theirs = [x["name"] for x in _theirs_on_record(kit) if x["kept"] not in known]
+        if theirs:
+            res["theirs"] = theirs          # files of theirs this run set aside with the rest: whoever called says so
         if take is not None and res["state"] in ("done", "same"):
             take()
         return res
@@ -1972,6 +2215,8 @@ def build(kit):
     for k in ("singles", "carousel", "stories", "covers"):
         if k in lines:
             say(lines[k])
+    if car and car.get("theirs"):
+        say(aside_words(kit, car["theirs"]))
     if picks.get("reel") and is_pointing(kit, rec):
         # ours (kit points): no folder to hand reel.py; the reel is made on the reel page
         say("Reel: the pick is saved; the reel is made on the reel page (parts/reel-page.md, \"The reel's page\").")
@@ -3681,6 +3926,8 @@ def main():
     pk.add_argument("--for-reel", help="with --reel, when the shoot has several reels: the reel this pick is for, by "
                                        "its name (without it: the reel being worked on on the reel page)")
     sub.add_parser("build").add_argument("words")
+    sa = sub.add_parser("set-aside", help="files of theirs that went into the kit's hidden folder with the Assistant's earlier slides: list them, or put one back")
+    sa.add_argument("words"); sa.add_argument("--bring-back", metavar="NAME", help="put this one back in the folder it came from, under a free name")
     rl = sub.add_parser("reel-made"); rl.add_argument("words"); rl.add_argument("--project", required=True)
     rl.add_argument("--picks", help="the order it was made in, as reel.py read it (19,4,10+,14-), when not Claude's pick")
     sub.add_parser("facts").add_argument("words")
@@ -3744,6 +3991,8 @@ def main():
         return cmd_picks(kit, a)
     if a.cmd == "build":
         return build(kit)
+    if a.cmd == "set-aside":
+        return bring_back(kit, a.bring_back) if a.bring_back else set_aside(kit)
     if a.cmd == "reel-made":
         if a.picks and not re.fullmatch(r"\d+[+-]?(,\d+[+-]?)*", a.picks.replace(" ", "")):
             say("STOP: --picks is the photo numbers in order, like 19,4,10+,14-. Nothing was noted."); return 2

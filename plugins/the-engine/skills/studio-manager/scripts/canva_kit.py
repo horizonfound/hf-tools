@@ -215,6 +215,35 @@ def set_aside_older(kit, into, folder, only=None, coming=(), moved=None):
     return dest
 
 
+SUMS_KEPT = 20      # fingerprints kept for one Canva file's name (kit.json canva.sums): one for each fresh export
+
+
+def _sha_or_none(p):
+    try:
+        return kit_mod._sha(p)
+    except OSError:
+        return None
+
+
+def _theirs(kit, into, c, went):
+    """Of the files a fresh export set aside, the ones that are not the Assistant's own downloads (N30): a name it never
+    fetched ("Slide 02 (Canva) copy.jpg"), or one it did whose bytes are not what it wrote (they saved over it). A file
+    fetched before fingerprints were kept is not called theirs: nobody can tell. c: the record's Canva fields, as they
+    were before this export. As rows for the kit's record (kit.note_theirs)."""
+    listed = (c.get("files") or {}).get(into)
+    if not isinstance(listed, list):
+        return []
+    fetched = {_fold(n) for n in listed if isinstance(n, str)}
+    sums = {_fold(n): set(s) for n, s in ((c.get("sums") or {}).get(into) or {}).items() if isinstance(s, list)}
+    out = []
+    for name, kept, sha in went:
+        known = sums.get(_fold(name))
+        if (_fold(name) not in fetched and known is None) or (known and sha and sha not in known):
+            out.append({"name": name, "kept": kept.relative_to(kit / ".kit").as_posix(), "from": into,
+                        "when": datetime.now().isoformat(timespec="seconds"), "sha256": sha})
+    return out
+
+
 def _drop(t):
     """Take away one of this script's own unfinished downloads (never anything else)."""
     try:
@@ -382,10 +411,20 @@ def fetch(kit, into, urls, names, start=1):
         except OSError:
             there = set(got)
 
+    shas = {n: _sha_or_none(folder / n) for n in got}                   # what this run wrote (N30), read outside the lock
+    went = [(p.name, t, _sha_or_none(t)) for p, t in aside]
+    theirs = []
+
     def noted(rec):
         # read, changed and saved as one step under the kit's lock, and only the Canva fields (Dec 23: before,
         # the whole record was saved from a copy read without the lock)
         c = rec.setdefault("canva", {})
+        theirs[:] = _theirs(kit, into, c, went)
+        kit_mod.note_theirs(rec, theirs)
+        wrote = c.setdefault("sums", {}).setdefault(into, {})
+        for name, sha in shas.items():
+            if sha:
+                wrote[name] = ([s for s in wrote.get(name) or [] if s != sha] + [sha])[-SUMS_KEPT:]
         if stopped:
             got_all = sorted(n for n in set(c.get("files", {}).get(into, [])) | set(got) if n in there)
         elif into == "Stories" or start != 1:   # one at a time: keep the others listed
@@ -406,6 +445,8 @@ def fetch(kit, into, urls, names, start=1):
     elif aside:
         say(f"{len(aside)} of the earlier Canva files from {into} {'was' if len(aside) == 1 else 'were'} set aside (not "
             f"deleted) in the kit's hidden folder before it stopped.")
+    if theirs:
+        say(kit_mod.aside_words(kit, [x["name"] for x in theirs]))
     return 1 if stopped else 0
 
 

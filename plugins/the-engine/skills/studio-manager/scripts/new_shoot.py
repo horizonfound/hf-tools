@@ -672,6 +672,7 @@ def make(folder, progress=None, name=None, add=False):
         n = len(bad)
         raise Trouble(WORDS["mismatch"].format(n=n, s=_s(n), they="it's" if n == 1 else "they're"))
     progress(state="working", words=WORDS["numbering"], done=len(moves), of=len(moves))
+    this_computer.flush_drive(kit)                  # the drive has written down what it was handed, before it is called done (N28)
     in_kit = sorted(p.name for p in photos.iterdir() if p.is_file() and not p.name.startswith(".")
                     and not p.name.endswith(".studio-partial") and p.suffix.lower() in posts.PHOTO)
     if (kit / ".kit" / "kit.json").is_file():

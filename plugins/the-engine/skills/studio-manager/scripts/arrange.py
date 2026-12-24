@@ -1991,7 +1991,8 @@ def apply_reel(kit, dry=False):
 def _job_line(res, n):
     """What the page shows under the final button for a result from kit.rebuild_carousel."""
     if res["state"] == "done":
-        return "done", f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
+        return "done", (f"Done. {n} slide{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} in your Carousel folder."
+                        + kit_mod.aside_words(None, res.get("theirs") or [], page=True))      # ours (N30): "" unless a file of theirs went aside
     if res["state"] in ("same", "none"):
         return "same", IN_ORDER
     if res.get("why") in ("vault", "points") and res.get("detail"):
@@ -2217,6 +2218,10 @@ def apply_carousel(kit, dry=False, as_it_is=False):
     else:
         say(f"Carousel: {len(nums)} slides are in the Carousel folder, in this order ({res.get('made', 0)} new; "
             f"{res.get('aside', 0)} earlier one{'s' if res.get('aside', 0) != 1 else ''} set aside in the kit's hidden folder, not deleted).")
+    # said by the run that set them aside, and by this command after the page's own button did (the newest change only)
+    aside = res.get("theirs") or kit_mod.theirs_last_time(kit)
+    if aside:
+        say(kit_mod.aside_words(kit, aside))
     if moved_since and not again:
         say("Page: they have moved photos on the page since they pressed the button, and have not pressed it again. "
             "These slides are the order the button was pressed on; what they moved since is still on the page, not made.")

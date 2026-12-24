@@ -1633,6 +1633,10 @@ def main():
     f.add_argument("kit", help="the post kit's name (its folder in Your Content, or a few words of it)")
     f.add_argument("--dry-run", action="store_true", help="say what would move; change nothing")
     a = ap.parse_args()
+    if a.cmd == "look" or getattr(a, "dry_run", False):
+        # these say "nothing was changed": then the Studio File is not brought up to date by reading it, and a content
+        # folder still called by an earlier name is not renamed by finding it (N44; before Dec 23 both happened)
+        posts.look_only()
     try:
         if a.cmd == "follow-queue":
             return repair_queue(a.kit, dry=a.dry_run)
