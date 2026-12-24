@@ -33,6 +33,7 @@ what it was).
   T21  with the card list lost, the drive's own records are asked before a card is copied again
   T33  a chat backup waiting for the Assistant's look says so
   T34  a rename or join that is half done is never taken for photos gone
+  REVIEW  what the two reviews of this area found (each under the entry it belongs to)
 
 Everything here is pretend: a scratch STUDIO_HOME, pretend drives (temp folders, STUDIO_DRIVES_FOR_TESTS), a pretend
 card (a temp folder with a DCIM). Nothing on the screen, no browser, no real drive, no real card.
@@ -2143,10 +2144,308 @@ def t34(work):
           code == 0 and len(photos(w.dest)) == 9, f"exit {code}; {len(photos(w.dest))}\n{out[-300:]}")
 
 
+# ================================================================== the review of this area (Dec 23)
+
+INSIDE = r'''
+import errno, json
+import backup, this_computer
+what, victim = os.environ["DS_DO"], os.environ.get("DS_VICTIM", "")
+real_sha, real_copy = backup.sha256_of, backup.copy_with_hash
+norm = lambda p: str(p).replace(os.sep, "/")
+if what == "die-in-flush":
+    this_computer.flush_drive = lambda p: os._exit(9)
+if what == "bad-read":                    # the drive will not give one copy back (an error, not other bytes)
+    def sha(p, *a, **k):
+        if norm(p).endswith(victim) and "/DRIVE/" in norm(p):
+            raise OSError(errno.EIO, "Input/output error")
+        return real_sha(p, *a, **k)
+    backup.sha256_of = sha
+if what == "bad-copy":                    # the original reads whole when it is asked, and not when it is copied
+    def cp(src, dst, *a, **k):
+        if norm(src).endswith(victim):
+            raise OSError(errno.EIO, "Input/output error")
+        return real_copy(src, dst, *a, **k)
+    backup.copy_with_hash = cp
+if what == "slow":
+    import time
+    def sha(p, *a, **k):
+        time.sleep(0.4)
+        return real_sha(p, *a, **k)
+    backup.sha256_of = sha
+sys.argv = ["backup.py"] + sys.argv[1:]
+backup.main()
+'''
+
+TWO_NAMES = r'''
+import json
+from pathlib import Path
+import backup
+src, dest, other = (Path(x) for x in sys.argv[1:4])
+def real(p):              # the second file of the folder, which this drive can't hold beside the first
+    return other if Path(p) == src / "img_1.jpg" or str(p) == str(src / "img_1.jpg") else p
+sha, cp, can = backup.sha256_of, backup.copy_with_hash, backup.can_read
+backup.sha256_of = lambda p, *a, **k: sha(real(p), *a, **k)
+backup.copy_with_hash = lambda s, d, *a, **k: cp(real(s), d, *a, **k)
+backup.can_read = lambda p: can(real(p))
+files = [(src / "IMG_1.JPG", (src / "IMG_1.JPG").stat().st_size), (src / "img_1.jpg", other.stat().st_size)]
+m = {"files": {}}
+(dest / "_studio").mkdir(parents=True)
+one = backup.run_copy("dest", files, src, dest, m, False)
+two = backup.run_copy("dest", files, src, dest, m, False, carrying_on=True, set_aside=True)
+print("GOT " + json.dumps([one, two, m]))
+'''
+
+
+def cut_settle(work, name):
+    """A finished backup whose putting-away was cut off after its records had moved."""
+    w, ok = settled(work, name)
+    if ok:
+        (w.records / "settled.json").unlink()
+        log = read(w.records / "settle-log.json")
+        (w.records / "settle-log.json").write_text(json.dumps(dict(log, status="records moving")), encoding="utf-8")
+    return w, ok
+
+
+def review(work):
+    print("\nREVIEW  what the review of this area found")
+    N = "DCIM/100CANON/IMG_4472.JPG"
+
+    def inside(w, do, *extra, victim="", **kw):
+        return w.drive_code("inside", INSIDE, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
+                            *extra, env={"DS_DO": do, "DS_VICTIM": victim}, **kw)
+
+    def bytes_there(w):
+        """Is every photo of the card on the drive, whole, in a folder they can see?"""
+        return {t.sha(p) for p in photos(w.card)} <= {t.sha(p) for p in photos(w.dest)}
+
+    def held(p):
+        return p.read_bytes() if p.is_file() else None
+
+    # ---- D16, D7: cut off after the last file and before the verdict
+    w = World(work, "rv-flush")
+    code, _ = inside(w, "die-in-flush")
+    man = read(w.day / "_studio" / "manifest.json")
+    if code != 9 or "finished" in man or len(man["files"]) != 6:
+        check("the set-up: a backup stopped while the drive was told to write everything down", False, (code, man))
+    same_bytes_new_content(w.day / N)              # what a drive's lost cache leaves: the right size, the wrong bytes
+    code, out = w.night()
+    man = read(w.records / "manifest.json") if w.records.exists() else {}
+    check("a backup stopped between its last file and its verdict is not finished: it is read again, the bad copy is replaced, "
+          "and only then sorted and called safe", code == 0 and bytes_there(w) and man.get("finished")
+          and [r["file"] for r in man.get("recopied") or []] == [N] and (w.records / "morning-report.md").exists() and len(w.ledger()) == 1,
+          f"exit {code}; {list(man)}\n{out[:500]}")
+    w = World(work, "rv-flush-day")               # an older version put such a card on the list; another day, no name
+    inside(w, "die-in-flush")
+    w.run("cards.py", "register", w.card, w.day)
+    code, out = w.run("night.py", "--source", w.card, "--dest", w.dest, "--by-time", "--no-second", "--date", "2026-06-09")
+    check("found by the card list on another day, it is carried on in its own folder, never a second time in a new one",
+          code == 0 and w.top() == [".studio", "Shoot 1"] and [x.name for x in (w.dest / ".studio").iterdir()] == [w.records.name]
+          and len(photos(w.dest)) == 5, f"exit {code}; {w.top()}\n{out[-400:]}")
+    w = World(work, "rv-flush-plain")
+    w.backup()
+    code, out = w.night()
+    check("ordinary day: a copy that got its verdict is not copied or read a second time", code == 0
+          and out.startswith("1. Already copied and verified"), out[:200])
+
+    # ---- D16: a copy is only moved when the card's own file is there to take its place
+    def cut(name):
+        w = World(work, name, groups=(9,))
+        f = w.card / N
+        f.write_bytes(f.read_bytes() + b"0" * 9000)      # not one of the three smallest, which are read to know the card
+        cut_off(w, 6)
+        return w
+
+    def aside(w):
+        return [p for p in w.dest.rglob("*") if "set-aside" in p.parts and p.is_file()]
+
+    if can_lock_a_file(work):
+        w = cut("rv-eio")
+        good = (w.day / N).read_bytes()
+        os.chmod(w.card / N, 0)
+        code, out = inside(w, "bad-read", victim=N)
+        man = read(w.day / "_studio" / "manifest.json")
+        check("a good copy the drive would not read back, its original unreadable too: it stays under its own name, is not counted, "
+              "and nothing is said to have been copied again", code == 1 and held(w.day / N) == good and not aside(w)
+              and "could not be read back just now" in out and "own file again" not in out and not man["files"][N]["dest"]["ok"]
+              and "recopied" not in man, f"exit {code}; {aside(w)}\n{out[-900:]}")
+        os.chmod(w.card / N, 0o644)
+        (w.card / N).unlink()
+        code, out = w.night()
+        check("that file taken off the card: its copy, which reads whole again, is one of the photos and is sorted with them",
+              code == 0 and good in [p.read_bytes() for p in photos(w.dest)] and not aside(w) and len(photos(w.dest)) == 9, f"exit {code}\n{out[-500:]}")
+
+        w = cut("rv-bad-left")
+        same_bytes_new_content(w.day / N)
+        bad = (w.day / N).read_bytes()
+        os.chmod(w.card / N, 0)
+        code, out = w.backup()
+        os.chmod(w.card / N, 0o644)
+        check("a damaged copy whose original can't be read just now is left where it is, and said", code == 1 and held(w.day / N) == bad
+              and not aside(w) and "I left the copy where it is" in out and "own file again" not in out, f"exit {code}\n{out[-700:]}")
+        code, out = w.backup()
+        check("the next run, with the original readable, puts that right: set aside, copied again, said", code == 0 and bytes_there(w)
+              and [p.read_bytes() for p in aside(w)] == [bad] and "own file again: " + N in out, f"exit {code}\n{out[-700:]}")
+    else:
+        skip("REVIEW, D16 with an unreadable original", "a file can't be made unreadable here")
+
+    w = cut("rv-aside")
+    same_bytes_new_content(w.day / N)
+    bad = (w.day / N).read_bytes()
+    said = []
+    for _ in range(2):
+        code, out = inside(w, "bad-copy", victim=N)
+        said.append(code == 1 and "own file again" not in out and "has not been copied in its place yet: " + N in out)
+    check("set aside, and then the original would not copy after all: every report says where that stands, and none says it was copied",
+          said == [True, True] and [p.read_bytes() for p in aside(w)] == [bad], f"{said}\n{out[-700:]}")
+    keep = shutil.copytree(w.base, work / "rv-aside-gone")
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("when it is copied at last, that is said then", code == 0 and bytes_there(w) and "own file again: " + N in out
+          and [r["file"] for r in man.get("recopied") or []] == [N] and "in its place yet" not in out, f"exit {code}\n{out[-600:]}")
+    w.base = Path(keep)
+    w.home, w.mac, w.vol = w.base / "home", w.base / "mac", w.base / "vol"
+    w.drive, w.dest, w.card = w.vol / "DRIVE", w.vol / "DRIVE" / "WORK", w.vol / "CARD"
+    (w.card / N).unlink()
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("and when it leaves the card instead, the report says what was kept, and the records say where", code == 0
+          and "no longer on the card" in out and "kept with the backup's records" in out
+          and (man.get("no_longer_on_card") or {}).get(N, {}).get("set_aside", "").endswith(".studio-mismatch"), f"exit {code}\n{out[-700:]}")
+
+    w = cut("rv-grown")
+    same_bytes_new_content(w.day / N, grow=900)
+    theirs = (w.day / N).read_bytes()
+    code, out = w.backup()
+    check("a copy that has GROWN since, its time kept (some programs do), is theirs: reported, never moved", code == 1
+          and held(w.day / N) == theirs and not aside(w) and "exists at the destination and is different" in out, f"exit {code}\n{out[-500:]}")
+
+    w = World(work, "rv-budget", groups=(12,))
+    cut_off(w, 8)
+    began = datetime.now()
+    code, out = inside(w, "slow", "--budget", "1")
+    n = sum(1 for e in read(w.day / "_studio" / "manifest.json")["files"].values() if (e.get("dest") or {}).get("reread"))
+    check("--budget holds while files are only being read again, and what was read is on record", code == 3 and "PAUSED" in out
+          and 1 <= n <= 5 and (datetime.now() - began).total_seconds() < 60, f"exit {code}; {n} read again\n{out[-300:]}")
+
+    # ---- T30: never this backup's own copy of another file
+    w = World(work, "rv-names", card=False)
+    src = w.mac / "two"
+    src.mkdir()
+    (src / "IMG_1.JPG").write_bytes(b"the first photo")
+    (w.mac / "other.jpg").write_bytes(b"another photo altogether")
+    if (src / "img_1.jpg").exists():
+        code, out = w.drive_code("two", TWO_NAMES, src, w.dest / "b", w.mac / "other.jpg")
+        got = json.loads(out.split("GOT ", 1)[1]) if "GOT " in out else [[], [], {}]
+        check("two files whose names differ only in capitals, on a drive that takes them for one: after their yes, the first one's "
+              "checked copy is still never moved for the second", len(got[1]) == 1 and "is different. Not overwritten" in got[1][0]
+              and (w.dest / "b" / "IMG_1.JPG").read_bytes() == b"the first photo" and not aside(w), out[-600:])
+    else:
+        skip("REVIEW, T30 with two names", "this drive tells capitals apart")
+
+    # ---- T23: the shoots are listed, only the list's page could not be written
+    w = World(work, "rv-page")
+    (w.home / "queue.html").mkdir()
+    code, out = w.night()
+    check("the list was saved and only its page could not be: the shoots are on Your backups, so the backup is done",
+          code == 0 and "\nDone. Report" in out and "couldn't put" not in out and on_the_list(w) == ["s1"]
+          and not (w.records / "register-owed.json").exists(), f"exit {code}\n{out[-500:]}")
+    code, out = w.night()
+    check("and a later look does not say they are missing", code == 0 and "Your backups" not in out, out)
+
+    # ---- D19: --again with a name, only the putting-away left
+    w, ok = cut_settle(work, "rv-again")
+    if ok:
+        code, out = w.night("--again")
+        check("the same command with --again and a name, run again after its putting-away was cut off, finishes it (the home page's job does this)",
+              code == 0 and "\nDone. Report" in out and (w.records / "settled.json").exists() and len(photos(w.dest)) == 5
+              and w.top() == [".studio", "Shoot 1"], f"exit {code}; {w.top()}\n{out[-400:]}")
+        code, out = w.night("--again")
+        check("once it is put away, --again under the same name copies nothing over it and says so as before", len(photos(w.dest)) == 5
+              and "finished and settled" in out, f"exit {code}\n{out[-300:]}")
+
+    # ---- D6, D13: a folder that always holds something that can't be read
+    def exports(name):
+        w = World(work, name, card=False)
+        src = w.mac / "Pictures" / "Exports"
+        t.make_card(src, groups=(4,))
+        shutil.rmtree(src / "MISC")
+        return w, src
+    args = ("--as-folder",)
+    w, src = exports("rv-cloud")
+    stub = src / ".IMG_9005.JPG.icloud"
+    stub.write_bytes(b"bplist00")
+    code, out = w.night(*args, name=None, source=src)
+    check("the way out the report gives is the one that works (a new name, and the whole folder again)",
+          "then back the folder up again under a new name: the whole folder is copied again." in out, out[-600:])
+    before = w.top()
+    code, out = w.night(*args, name=None, source=src, date="2026-06-08")
+    check("a folder with a file only in iCloud, backed up again on another day with nothing changed: not copied a second time, "
+          "and never called safe", code == 0 and out.startswith("This backup is finished and settled") and "only in iCloud" in out
+          and ALREADY not in out and w.top() == before and len(photos(w.dest)) == 4 and not w.ledger(), f"exit {code}; {w.top()}\n{out[:500]}")
+    code, out = w.night("--check", *args, name="a name", source=src, date="2026-06-08")
+    check("the same with a name given, and with --check", code == 0 and out.startswith("This backup is finished and settled")
+          and w.top() == before, out[:300])
+    stub.unlink()
+    (src / "IMG_9005.JPG").write_bytes(t.jpeg_bytes(320, 200, lambda x, y: (9, 90, 200), t.exif_blob(datetime(2026, 6, 4, 9, 9))))
+    day = sorted((w.dest / ".studio").iterdir())[0].name
+    code, out = w.night(*args, name=day[11:], source=src)
+    check("the file has come down and the same name is given: refused in words about a folder, not a memory card", code == 2
+          and "finished backup of this folder" in out and "this card" not in out and "memory card" not in out, out[-500:])
+    code, out = w.night(*args, name="with the last one", source=src)
+    check("under a new name it is copied whole, and then it is on the list", code == 0 and len(w.ledger()) == 1
+          and len(photos(w.dest)) == 9, f"exit {code}; {len(photos(w.dest))}\n{out[-400:]}")
+
+    if can_lock_a_folder(work):
+        w, src = exports("rv-locked")
+        bad = second_folder(src)
+        os.chmod(bad, 0)
+        try:
+            code, out = w.night(*args, name=None, source=src)
+            c2, o2 = w.night(*args, name=None, source=src, date="2026-06-08")
+            n = len(photos(w.dest))
+            c3, o3 = w.night("--again", *args, name=None, source=src, date="2026-06-08")
+        finally:
+            os.chmod(bad, 0o755)
+        said = "\n".join(x for x in (out + "\n" + o2).splitlines() if not x.startswith(("Source", "Report:")) and str(w.base) not in x)
+        check("a folder with one the computer won't list, again on another day: not copied a second time", c2 == 0 and n == 4
+              and o2.startswith("This backup is finished and settled") and ALREADY not in o2, f"exit {c2}; {n}\n{o2[:500]}")
+        check("nothing said of a folder speaks of a memory card", "Not everything in the folder could be read" in said and "Keep the card" not in said
+              and "the card" not in said, [x for x in said.splitlines() if "card" in x])
+        check("--again still copies it afresh", c3 == 0 and len(photos(w.dest)) == 8, f"exit {c3}; {len(photos(w.dest))}\n{o3[-300:]}")
+        w = World(work, "rv-locked-card", groups=(4,))
+        bad = second_folder(w.card)
+        os.chmod(bad, 0)
+        try:
+            w.night(name=None)
+            code, out = w.night(name=None, date="2026-06-08")
+        finally:
+            os.chmod(bad, 0o755)
+        check("a card with such a folder, again on another day: not copied a second time, and still 'Keep the card'", code == 0
+              and len(photos(w.dest)) == 4 and any(x.startswith("Keep the card:") for x in out.splitlines()) and not w.ledger(), out[:500])
+        code, out = w.night(name=None, date="2026-06-09")
+        check("the folder reads again: the card is copied whole", code == 0 and len({p.name for p in photos(w.dest)}) == 8 and len(w.ledger()) == 1, out[-300:])
+
+    # ---- N1: what a backup or cloud program keeps at the top of a drive
+    w, src = exports("rv-bz")
+    for d in (".bzvol", ".dropbox", ".tmp.driveupload"):
+        (src / d).mkdir()
+        (src / d / "info.json").write_bytes(b"x")
+    code, out = w.backup("--as-folder", source=src)
+    check("a drive that Backblaze or Dropbox looks after: their own hidden folders are never named as left out", code == 0
+          and "left out" not in out and "**All 4 files" in out, out[-400:])
+
+    # ---- D6 on a PC (played on this computer)
+    code, out = w.drive_code("junction", "import types\nimport backup, this_computer\nthis_computer.WINDOWS = True\n"
+        "real = os.lstat\nos.lstat = lambda p: types.SimpleNamespace(st_reparse_tag={'j': 0xA0000003, 'c': 0x9000001A}.get(str(p), 0))\n"
+        "got = [backup.old_junction(x) for x in ('j', 'c', 'plain')]\nthis_computer.WINDOWS = False\nprint('GOT', got, backup.old_junction('j'))\n")
+    check("one of Windows' own signposts to a folder kept elsewhere is not a folder that could not be read; a cloud folder still is",
+          "GOT [True, False, False] False" in out, out[-300:])
+
+
 PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
          "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
          "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5,
-         "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34}
+         "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34, "review": review}
 
 
 def main():

@@ -38,6 +38,7 @@ import argparse
 import errno
 import json
 import os
+import re
 import stat
 import subprocess
 import threading
@@ -82,7 +83,6 @@ OUR_WORDS = {
     "list_put_back": ("(This backup's list of files could not be read, so I put back the copy of it saved just before. "
                       "Nothing else was changed.)"),
     "join": SAYS["join"] + ". Nothing was copied. Finish it, then say backup now.",
-    "name_taken": 'A backup called "{name}" is already on the drive. Give this copy its own name, like "{name} 2", and run it again.',
     "drive_question": "5. ONE QUESTION before this backup: is this drive theirs. Nothing is copied and nothing is saved yet.",
     "not_noted": ("   (I couldn't add this card to the list of cards already backed up just now, so another day I may copy "
                   "it again. The backup itself carries on.)"),
@@ -99,6 +99,12 @@ OUR_WORDS = {
     "still_not_listed": ("(Its shoots are not on Your backups yet, and I couldn't add them just now. The photos are fine. "
                          "I'll try again the next time I look at it.)"),
     "unlisted_not_marked": "   (not everything on the card could be read, so the card is NOT marked as backed up)",
+    # the same three about a folder that was backed up instead (no memory card was read, so none is spoken of)
+    "unlisted_folder": ("Not everything in the folder could be read. What could be read is copied and checked; the report "
+                        "names what could not."),
+    "unlisted_not_marked_folder": "   (not everything in the folder could be read, so it is not marked as fully backed up)",
+    "unlisted_that_time": "Not everything on the card could be read that time, so the card is not marked safe.",
+    "unlisted_that_time_folder": "Not everything in the folder could be read that time, so it is not marked as fully backed up.",
 }
 
 
@@ -584,6 +590,52 @@ def on_the_drive(source, dest, fp):
     return other
 
 
+# D6, D13: a backup that holds everything that COULD be read of a card or folder is never "already safe" and never in the
+# card list. It is remembered here, in its own records, so the same thing put in again on another day, just as it was,
+# is not copied whole a second time. The note is only a sign to look: the backup's own list decides.
+PARTLY_READ = "partly-read.json"
+
+
+def note_partly_read(studio, m):
+    try:
+        files = m.get("files") or {}
+        record_file.write_whole(Path(studio) / PARTLY_READ, {"count": len(files), "bytes": sum(e.get("size") or 0 for e in files.values())})
+    except (OSError, AttributeError, TypeError):
+        pass                     # a convenience: without it the folder is copied again, as if new
+
+
+def partly_read_before(source, dest):
+    """The records of a finished, put-away backup of this very card or folder in the place it is going, made when the
+    same things in it could not be read that can't be read today; else None. Looks only, and on an ordinary day (no
+    such backup there) reads nothing at all. Everything has to agree: what can't be read, what is only in iCloud, every
+    file that can be read at its size, three of them byte for byte (backup.not_this_card), and its photos in place."""
+    from backup import inventory_full, not_copied, not_this_card, source_kind
+    try:
+        found = [r for r in (Path(dest).expanduser() / ".studio").iterdir() if (r / PARTLY_READ).exists() and (r / "settled.json").exists()]
+    except OSError:
+        return None
+    looked = {}
+    for r in sorted(found, key=lambda x: x.name, reverse=True)[:LOOK_BACK]:
+        state, m = record_file.look(r / "manifest.json")
+        if state != "ok" or m.get("sample") or m.get("problems") or not m.get("finished") or not (m.get("unlisted") or m.get("not_here")):
+            continue
+        listed = m.get("files") or {}
+        if not listed or not all((e.get("dest") or {}).get("ok") for e in listed.values()):
+            continue
+        cloud = m.get("source_kind") == "folder" or source_kind(Path(source)) != "card"
+        if cloud not in looked:
+            looked[cloud] = inventory_full(source, cloud=cloud)
+        inv = looked[cloud]
+        if inv["unlisted"] != (m.get("unlisted") or []) or inv["not_here"] != sorted(m.get("not_here") or []) or len(inv["files"]) != len(listed):
+            continue
+        if not_copied(m, Path(source), inv["files"]) or not_this_card(m, Path(source), inv["files"], r.name) is not None:
+            continue
+        root, studio = locate(r)
+        if held_backup(root, studio, card=source)[0] in ("safe", "damaged", "join"):
+            return studio
+    return None
+
+
 def waiting_for_a_look(studio, source=None, over=False):
     """T33: note that this chat backup has stopped for the Assistant's look (exit 4 or 7), so a backup started from
     the home page does not take it over meanwhile; over=True when it carries on. The note is backup_lock's own;
@@ -663,6 +715,11 @@ def folder_for(source, dest, date, name, auto, again=False):
     from backup import inventory, not_this_card, not_copied
     files = None
     base = name.strip()
+    if not again:
+        # D6, D13: backed up before (any day, any name) as far as it could be read, and nothing about it has changed
+        had = partly_read_before(source, dest)
+        if had is not None:
+            return Path(dest).expanduser() / had.name, had, base, None
     for n in range(1, 100):
         cand = base if n == 1 else f"{base} {n}"
         session = Path(dest).expanduser() / this_computer.safe_name(f"{date} {cand}", limit=120)
@@ -699,8 +756,10 @@ def folder_for(source, dest, date, name, auto, again=False):
                 why = (f"A finished backup called \"{cand}\" is already on the drive and does not hold everything on this "
                        f"card. Give this card its own name, like \"{cand} 2\", and run it again.")
             if why is None and st is not None and not away:
-                if again:
-                    why = "taken" if auto else OUR_WORDS["name_taken"].format(name=cand)
+                # Only putting it away is left. With a name (the home page's job gives --again and a name by itself,
+                # and runs the same command again after a stop) that is what is done, --again or not.
+                if again and auto:
+                    why = "taken"
             elif why is None and st is not None:
                 joining = join_in_hand(st)
                 if joining and not again:      # T34: its photos are between two places; never counted as gone
@@ -787,8 +846,10 @@ def put_on_your_backups(studio):
     list was only busy and the step is noted as owed. False when it failed, and that has been said: before, the
     backup said Done all the same and its shoots were listed nowhere."""
     code = run("edit_queue.py", "register", "--night", studio)
-    _still_owed(studio, code != 0)
-    if code == 0:
+    # the list is saved first and its page written after: when only the page could not be written, the shoots ARE listed
+    there = code == 0 or (code != QUEUE_BUSY and on_your_backups(studio) is True)
+    _still_owed(studio, not there)
+    if there:
         return True
     if code == QUEUE_BUSY:
         say(OUR_WORDS["listed_later"])
@@ -797,14 +858,9 @@ def put_on_your_backups(studio):
     return False
 
 
-def shoots_missing(studio):
-    """Is that last step still to do for a finished backup? Looks only. The backup's note says so, or a shoot of
-    its own is not on the list at all (a backup from before the note)."""
-    studio = Path(studio)
-    if (studio / OWED).exists():
-        return True
-    if not (studio / "shoots.json").exists():
-        return False          # nothing was ever sorted here, so there is nothing to list
+def on_your_backups(studio):
+    """Is every shoot of this finished backup on the list right now? True, False, or None when that can't be told.
+    Looks only."""
     try:
         import edit_queue
         q = edit_queue.load()
@@ -821,9 +877,20 @@ def shoots_missing(studio):
                 if not os.path.exists(x["studio"]) or os.path.samefile(x["studio"], st):
                     return True
             return False
-        return not all(listed(s["id"]) for s in shoots)
-    except (Exception, SystemExit):  # noqa: BLE001  (can't tell: the step itself finds out, and says so)
+        return all(listed(s["id"]) for s in shoots)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+
+
+def shoots_missing(studio):
+    """Is that last step still to do for a finished backup? Looks only. The backup's note says so, or a shoot of
+    its own is not on the list at all (a backup from before the note)."""
+    studio = Path(studio)
+    if (studio / OWED).exists():
         return True
+    if not (studio / "shoots.json").exists():
+        return False          # nothing was ever sorted here, so there is nothing to list
+    return on_your_backups(studio) is not True      # can't tell: the step itself finds out, and says so
 
 
 def catch_up(studio, check):
@@ -837,6 +904,8 @@ def catch_up(studio, check):
                               **backup_lock.for_a_step()).returncode
     except (OSError, subprocess.SubprocessError):
         code = 1
+    if code not in (0, QUEUE_BUSY) and on_your_backups(studio) is True:
+        code = 0
     _still_owed(studio, code != 0)
     say(OUR_WORDS["listed_now" if code == 0 else "still_not_listed"])
 
@@ -1214,11 +1283,14 @@ def main():
                 say(f"{SAYS['settled']}: the shoots are in {root}. The card is in the ledger.")
             elif not_whole.get("unlisted"):
                 # D6: not a sample; a folder on the card could not be read that time
-                say(f"{SAYS['settled']}: the shoots are in {root}. Not everything on the card could be read that time, so the card is not marked safe.")
-                say(OUR_WORDS["unlisted"])
+                kind = "_folder" if not_whole.get("source_kind") == "folder" else ""
+                say(f"{SAYS['settled']}: the shoots are in {root}. {OUR_WORDS['unlisted_that_time' + kind]}")
+                say(OUR_WORDS["unlisted" + kind])
+                say("(To copy it again anyway, run with --again.)")
             elif not_whole.get("not_here"):
                 # D13: not a sample; some of the folder's files were only in iCloud
                 say(f"{SAYS['settled']}: the shoots are in {root}. Some files in the folder were only in iCloud, so it is not marked as fully backed up.")
+                say("(To copy it again anyway, run with --again.)")
             elif record_file.look(st / "manifest.json")[0] != "ok":
                 # T19: whole_records would not answer from the version saved just before; that is not a sample
                 say(OUR_WORDS["cant_tell"])
@@ -1322,6 +1394,11 @@ def main():
     m = list_or_stop(manifest)
     if m is not None:
         done = not m.get("problems") and all(v.get("dest", {}).get("ok") for v in m.get("files", {}).values()) and bool(m.get("files"))
+        # D16, D7: every file recorded is not yet a verdict. Cut off after the last file and before the end (the drive was
+        # still being told to write everything down), the copy is carried on: read again, flushed, and only then
+        # called safe. (Already being sorted: an older version went on without one, and the photos have moved since.)
+        if done and not m.get("finished") and not (studio / "sort-log.json").exists():
+            done = False
         if done and a.source and Path(a.source).is_dir():
             # Done means every file on the card is copied and checked, not just every file the records reached: a
             # backup cut off part way (paused, or the computer went off mid-copy) has only good records, and was
@@ -1336,6 +1413,12 @@ def main():
     if not done:
         if not (a.source and a.dest and a.name):
             sys.exit(f"STOP: {session} is not fully backed up, and I need --source, --dest and --name to continue it.")
+        if a.session:
+            # carried on in the backup's own folder, whatever day it is and whatever it was called
+            day = re.match(r"(\d{4}-\d\d-\d\d) (.+)$", session.name)
+            if not day or this_computer.safe_name(session.name, limit=120) != session.name:
+                sys.exit(f"STOP: {session} is not fully backed up, and I need --source, --dest and --name to continue it.")
+            a.dest, a.date, a.name = str(session.parent), day.group(1), day.group(2)
         say("1. Copying and verifying")
         args = ["--source", a.source, "--dest", a.dest, "--name", a.name, "--date", a.date]
         if a.second:
@@ -1369,7 +1452,8 @@ def main():
         elif unlisted or m.get("not_here"):
             # D6, D13: what was copied is not all of it, so the card never goes in the card list (and Eject stays
             # refused). The backup itself goes on: the shoots that could be read are sorted and shown.
-            say(OUR_WORDS["unlisted_not_marked"] if unlisted else
+            note_partly_read(studio, m)
+            say(OUR_WORDS["unlisted_not_marked" + ("_folder" if m.get("source_kind") == "folder" else "")] if unlisted else
                 "   (some files in that folder are only in iCloud, so it is not marked as fully backed up)")
         else:
             note_card(a.source, session)  # now the ledger knows this card (it is told only once)
@@ -1569,7 +1653,7 @@ def main():
     # every shoot of the night goes on "your shoots" (the archive below the queue); the queue question comes when they're back
     listed = put_on_your_backups(studio)       # T23: looked at, never taken for granted
     if unlisted:
-        say(OUR_WORDS["unlisted"])     # D6: at the start of a line, for the home page's job; the card is not in the card list
+        say(OUR_WORDS["unlisted_folder" if m.get("source_kind") == "folder" else "unlisted"])     # D6: at the start of a line, for the home page's job; the card is not in the card list
     if a.set_aside_differing and m.get("moved_aside"):
         say(OUR_WORDS["set_aside_at"].format(place=studio / "set-aside"))     # T30: where it is now, after the shoots moved
     if not listed:

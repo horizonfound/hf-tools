@@ -41,8 +41,11 @@ READ_BACK_FROM_DRIVE = False
 # out, and never named to anyone: they are not the photographer's. (Any dot folder whose name starts ".Trash" too.)
 OWN_DOT_DIRS = {".DocumentRevisions-V100", ".PKInstallSandboxManager", ".PKInstallSandboxManager-SystemSoftware",
                 ".MobileBackups", ".vol", ".AppleDouble", ".AppleDB", ".AppleDesktop", ".dropbox.cache",
+                # what a cloud or backup program keeps at the top of a drive (Backblaze, Dropbox, Google Drive, Syncthing, Synology)
+                ".bzvol", ".dropbox", ".tmp.driveupload", ".tmp.drivedownload", ".stfolder", ".SynologyWorkingDirectory",
                 ".studio", ".kit"}
 OWN_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini"}    # files a computer leaves in any folder it shows
+REREAD_SAVE = 5.0     # seconds between saves of the list while files are only being read again (nothing is lost by one missed) (D16)
 KEEP_EVERY = 60.0     # seconds between the patient saves of the list of files that also keep the version before (T19)
 SAME_TIME = 2.0       # seconds: two file times this close are one time (a FAT card keeps times to 2 seconds) (D16)
 
@@ -58,8 +61,14 @@ OUR_WORDS = {
     "carrying_on": ("  (carrying on a copy that was cut off: what was already copied is read once more and compared "
                     "with its record)"),
     "flushing": "Making sure everything is written to {drive}...",
-    "recopied": ("{n} cop{ies} left by the earlier, cut-off run {was} damaged on the drive, and nobody had saved "
-                 "{them}. I set {them} aside (nothing is deleted) and copied the card's own file{s} again: {names}"),
+    "recopied": ("{n} cop{ies} left by the earlier, cut-off run no longer read back as what was copied, though {its} date{s} "
+                 "had not changed. I set {them} aside (nothing is deleted) and copied the card's own file{s} again: {names}"),
+    "bad_left": ("{rel}: the copy on the drive no longer matches what was copied, and the original could not be read "
+                 "whole just now, so I left the copy where it is."),
+    "no_read_back": ("{rel}: the copy on the drive could not be read back just now, so it is not counted as checked. "
+                     "I left it where it is."),
+    "kept_aside": ("What the earlier run left of {n} file{s} no longer read back as what was copied, so it is set aside with "
+                   "this backup's records (nothing is deleted). The original{s} {has} not been copied in {its} place yet: {names}"),
     "unlisted_card": "I couldn't read the folder {folder} on the card, so nothing in it was copied.",
     "unlisted_folder": "I couldn't read the folder {folder} inside it, so nothing in it was copied.",
     "unlisted_head_card": "Keep the card: not everything on it could be read",
@@ -67,7 +76,7 @@ OUR_WORDS = {
     "unlisted_top": "I couldn't read {what} at all (the computer would not list it). Nothing was copied.",
     "not_here": ("{n} file{s} in this folder {is_} only in iCloud, not on this computer, so {they} could not be copied: "
                  "{names}. Let {them} download first (open the folder in iCloud Drive and wait until the cloud mark is "
-                 "gone), then back the folder up again."),
+                 "gone), then back the folder up again under a new name: the whole folder is copied again."),
     "not_here_head": "Not everything in the folder is on this computer",
     "gone_card": "{n} file{s} that would not copy {is_} no longer on the card, so {it} {is_} not part of this backup: {names}",
     "gone_folder": ("{n} file{s} that would not copy {is_} no longer in the folder, so {it} {is_} not part of this backup: "
@@ -232,6 +241,18 @@ def points_nowhere(path):
         return e.errno == errno.ELOOP          # a link that only leads back to itself
 
 
+def old_junction(path):
+    """D6, a PC only: one of the signposts Windows keeps in Documents and other folders for old programs ("My Pictures",
+    "My Music"), which only points at a folder kept elsewhere and always refuses to be listed. Not a folder that could
+    not be read. unproven on a real PC"""
+    if not this_computer.WINDOWS:
+        return False
+    try:
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == 0xA0000003      # IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
 def inventory_full(root, cloud=False):
     """Everything inventory() tells, plus what it could NOT tell (v26 drive safety), as a dict:
       "files"     [(path, size)], every file worth copying, in the order they are copied (as inventory()).
@@ -261,6 +282,8 @@ def inventory_full(root, cloud=False):
             rel = Path(where).relative_to(root).as_posix() if where else "?"
         except (ValueError, TypeError):
             rel = str(where)
+        if where and old_junction(where):
+            return
         if rel not in unlisted:
             unlisted.append(rel)
 
@@ -453,6 +476,42 @@ def set_aside_theirs(dst, dest_root, rel, note):
     return False
 
 
+def reads_the_same(dst, fingerprint, beat=None):
+    """D16: does this copy still read as its record? True, False, or None when the drive would not give it back (asked
+    twice): an error is not a mismatch, and a good copy is never called damaged because of one."""
+    for last in (False, True):
+        try:
+            return sha256_of(dst, beat=beat) == fingerprint
+        except OSError:
+            if last:
+                return None
+            time.sleep(0.2)
+
+
+def original_whole(src, entry, beat=None):
+    """D16: can the original be read to its end right now, and is it the very file that was copied? Asked before a copy
+    on the drive is moved out of the way: it may be the only one there is."""
+    try:
+        return sha256_of(src, beat=beat) == (entry.get("card_sha256") or entry.get("sha256"))
+    except OSError:
+        return False
+
+
+def another_files_copy(manifest, key, label, dst, dest_root):
+    """T30: is what sits at dst this backup's own checked copy of ANOTHER file, whose name differs only in capitals or
+    in how an accent is spelled (two files in the folder, one name to the drive)? Then it is not a stranger's."""
+    fold = this_computer.name_key(key).casefold()
+    for k, e in manifest["files"].items():
+        if k == key or not (e.get(label) or {}).get("ok") or this_computer.name_key(k).casefold() != fold:
+            continue
+        try:
+            if os.path.samefile(Path(dest_root) / k, dst):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def note_protected(src, entry):
     """T2: a photo protected in the camera is locked on the card. The copy is not (a locked copy can't be sorted), so
     the mark is kept on record: "locked": true on its entry. Every other entry is what it always was."""
@@ -484,11 +543,17 @@ def let_go_of_gone(manifest, src, dest, files, complete):
         if key in on_card or rec.get("ok") or (entry.get("second") or {}).get("ok") or os.path.lexists(src / key):
             continue
         dst = dest / key
+        if rec.get("set_aside"):         # D16: an earlier copy of it is kept already; the report says so
+            entry["set_aside"] = rec["set_aside"]
+        if rec.get("doubt") and entry.get("sha256") and reads_the_same(dst, entry["sha256"]):
+            rec.clear()                  # D16: it only would not read back that time. It is the photo, whole, in its place
+            rec.update({"ok": True, "reread": datetime.now().isoformat(timespec="seconds")})
+            continue
         if os.path.lexists(dst):
             aside = set_aside_mismatch(dst, dest, key) if ours_to_redo(rec, dst) else None
             if aside is None:
                 continue
-            entry["set_aside"] = aside
+            entry.setdefault("set_aside", aside)
         scratch = dst.with_name(dst.name + ".studio-partial")      # a copy that broke off half way through the file
         try:
             if not scratch.is_file():
@@ -538,9 +603,12 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
     already have as copied and checked is then READ AGAIN and compared with its recorded fingerprint before it is
     counted (its size alone is no proof: a drive that lost power can leave a file of the right size and the wrong
     bytes), and its record is marked "reread" so the next retry does not read it again. One that no longer reads
-    the same: if its time is still the card file's, nobody saved it, it is the backup's own bad copy: it is set
-    aside (set_aside_mismatch) and the card's file is copied afresh, and manifest["recopied"] names it. If its
-    time differs it is theirs (saved again since): left where it is, "exists and differs", exactly as before.
+    the same: if its time is still the card file's and it has not grown, it is the backup's own bad copy: it is set
+    aside (set_aside_mismatch) and the card's file is copied afresh, and manifest["recopied"] names it once that copy
+    has passed its check. It is only ever moved when the card's file has just been read whole and is the one that was
+    copied; otherwise, and when the drive will not give the copy back, it stays where it is, on record as in doubt
+    ("doubt": not counted, looked at again next time). If its time differs, or it is bigger than the card's file,
+    it is theirs (saved again since): left where it is, "exists and differs", exactly as before.
     A finished backup run a second time (carrying_on False) skips every file on its size, as it always has.
 
     cloud (D13): what is backed up is a folder, not a card. A file the computer says is only in iCloud is read
@@ -552,6 +620,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
     it. One that is only found now is reported, as always: they have not been asked about it yet."""
     problems = []
     t_start = time.time()
+    saved_at = time.monotonic()
     done = 0
     total = len(files)
     t0 = time.time()
@@ -584,29 +653,41 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
         if whole and not (carrying_on and not rec.get("reread") and entry.get("sha256")):
             done += 1
             continue
-        if carrying_on and rec and rec.get("ok") and dst.exists() and entry.get("sha256"):
+        if carrying_on and rec and (rec.get("ok") or rec.get("doubt")) and dst.exists() and entry.get("sha256"):
             # D16: carrying on after a cut-off. Read it once more before it is counted. (One of another size is
             # not read: it can't be the same. It is still asked whose it is, just below.)
-            try:
-                same = whole and sha256_of(dst, beat=beat) == entry["sha256"]
-            except OSError:
-                same = False
+            there = dst.stat().st_size
+            same = reads_the_same(dst, entry["sha256"], beat) if there == size else False
             if same:
+                if rec.get("doubt"):
+                    entry[label] = rec = {"ok": True}
                 rec["reread"] = datetime.now().isoformat(timespec="seconds")
                 done += 1
-                if save:
+                if save and time.monotonic() - saved_at > REREAD_SAVE:
                     save()
+                    saved_at = time.monotonic()
+                if done % 25 == 0 or done == total or size > 200 * 1024 * 1024:
+                    say(f"  {label}: {done}/{total} files, {time.time() - t0:.0f} s")
+                if budget and time.time() - t_start > budget:
+                    problems.append("PAUSED")
+                    break
                 continue
-            aside = set_aside_mismatch(dst, dest_root, rel) if same_time(dst, p) else None
+            ours = same_time(dst, p) and there <= size
+            if (same is None and not ours) or (ours and not original_whole(p, entry, beat)):
+                problems.append(OUR_WORDS["no_read_back" if same is None else "bad_left"].format(rel=rel))
+                entry[label] = {"ok": False, "note": "in doubt: it was not moved", "doubt": True, "left": identity(dst)}
+                continue
+            aside = set_aside_mismatch(dst, dest_root, rel) if ours else None
             if aside is None:
                 # theirs (saved again since the copy), or it could not be moved: never written over, as before
                 problems.append(OUR_WORDS["differs"].format(rel=rel))
                 entry[label] = {"ok": False, "note": DIFFERS}
                 continue
-            manifest.setdefault("recopied", []).append({"file": key, "copy": label, "set_aside": aside,
-                                                        "when": datetime.now().isoformat(timespec="seconds")})
-            entry[label] = rec = {"ok": False, "note": "set aside: it no longer read as its record", "left": None}
-            say(f"  {rel}: the copy from the earlier run was damaged; set aside, copying the card's file again")
+            entry[label] = rec = {"ok": False, "note": "set aside: it no longer read as its record", "left": None, "set_aside": aside}
+            if save:
+                save()
+            say(f"  {rel}: the copy from the earlier run no longer matched; set aside, copying the card's file again")
+        kept = {"set_aside": rec["set_aside"]} if rec and rec.get("set_aside") else {}   # carried until the new copy is checked
         if dst.exists() and not ours_to_redo(rec, dst):
             # something is already there that is not our own failed copy: never overwrite, compare instead,
             # on every run, so it stays at the top of the report until someone has looked at it
@@ -620,7 +701,8 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             except OSError:
                 pass
             told_before = bool(rec) and rec.get("note") == DIFFERS
-            if not (set_aside and told_before and can_read(p) and move_theirs(manifest, key, label, dst, dest_root, rel, save)):
+            if not (set_aside and told_before and can_read(p) and not another_files_copy(manifest, key, label, dst, dest_root)
+                    and move_theirs(manifest, key, label, dst, dest_root, rel, save)):
                 problems.append(OUR_WORDS["differs"].format(rel=rel))
                 entry[label] = {"ok": False, "note": DIFFERS}
                 continue
@@ -637,14 +719,17 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
                     manifest["not_here"].append(key)
                 continue
             problems.append(f"{rel} would not copy ({e.__class__.__name__}: {e}). Stopped this copy.")
-            entry[label] = {"ok": False, "note": str(e), "left": identity(dst)}
+            entry[label] = {"ok": False, "note": str(e), "left": identity(dst), **kept}
             break
         entry["sha256"] = src_hash
         if src_hash != dst_hash:
             problems.append(f"{rel} copied but the check failed (the copy does not match the original). Stopped.")
-            entry[label] = {"ok": False, "note": "hash mismatch", "left": identity(dst)}
+            entry[label] = {"ok": False, "note": "hash mismatch", "left": identity(dst), **kept}
             break
         entry[label] = {"ok": True}
+        if kept:         # D16: said only now that the card's own file is on the drive again, and checked
+            manifest.setdefault("recopied", []).append({"file": key, "copy": label, "set_aside": kept["set_aside"],
+                                                        "when": datetime.now().isoformat(timespec="seconds")})
         note_protected(p, entry)
         done += 1
         progress.copied(size, rel.as_posix(), done)
@@ -752,6 +837,16 @@ def not_this_card(manifest, src, files, name):
             except OSError:
                 off.append(k)
     folder = manifest.get("session") or "that folder"
+    if manifest.get("source_kind") == "folder":      # no memory card was read: the same two answers, about a folder
+        again = f"Give this backup its own name, like \"{name.strip()} 2\", and run it again."
+        if off:
+            return (f"The folder \"{folder}\" on the drive already holds a backup made from a different folder (or from this "
+                    f"one before photos in it were deleted or changed). So photos from two places never get mixed up, I won't "
+                    f"put this one in there. {again}")
+        if manifest.get("finished") and not manifest.get("problems") and any(k not in manifest["files"] for k in on_card):
+            return (f"The folder \"{folder}\" on the drive already holds a finished backup of this folder, without the files "
+                    f"that are in it now. So nothing gets mixed up, I won't add to it. {again} Everything in the folder is copied there.")
+        return None
     again = f"Give this card its own name, like \"{name.strip()} 2\", and run it again."
     if off:
         return (f"The folder \"{folder}\" on the drive already holds a backup made from a different memory card (or from this "
@@ -760,8 +855,10 @@ def not_this_card(manifest, src, files, name):
     # The same card with photos taken since. A backup that was cut off part way just carries on and copies them;
     # one that had finished may already be sorted into shoots, so the new photos get a backup of their own.
     if manifest.get("finished") and not manifest.get("problems") and any(k not in manifest["files"] for k in on_card):
-        return (f"The folder \"{folder}\" on the drive already holds a finished backup of this card, from before its newest "
-                f"photos were taken. So nothing gets mixed up, I won't add to it. {again} Everything on the card is copied there.")
+        when = ("made when not everything on it could be read" if manifest.get("unlisted")
+                else "from before its newest photos were taken")
+        return (f"The folder \"{folder}\" on the drive already holds a finished backup of this card, {when}"
+                f". So nothing gets mixed up, I won't add to it. {again} Everything on the card is copied there.")
     return None
 
 
@@ -1153,7 +1250,15 @@ def main():
         n = len(recopied)
         notes.append(OUR_WORDS["recopied"].format(n=n, ies="y" if n == 1 else "ies", was="was" if n == 1 else "were",
                                                   them="it" if n == 1 else "them", s="" if n == 1 else "s",
+                                                  its="its" if n == 1 else "their",
                                                   names=", ".join(r["file"] for r in recopied[:5]) + (" ..." if n > 5 else "")))
+    waiting = [k for k, e in manifest["files"].items()
+               if any((e.get(x) or {}).get("set_aside") and not (e.get(x) or {}).get("ok") for x in ("dest", "second"))]
+    if waiting:     # D16: on every report until the new copy is made
+        n = len(waiting)
+        notes.append(OUR_WORDS["kept_aside"].format(n=n, s="" if n == 1 else "s", has="has" if n == 1 else "have",
+                                                    its="its" if n == 1 else "their",
+                                                    names=", ".join(waiting[:5]) + (" ..." if n > 5 else "")))
     moved = list(dict.fromkeys(r["file"] for r in manifest.get("moved_aside") or []))
     if moved:       # T30: on every report of this backup, not only the run that did it: it is their file
         n = len(moved)
