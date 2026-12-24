@@ -1086,6 +1086,29 @@ def home_today(sf):
     return h
 
 
+def home_on_other_drive(sf):
+    """Is the folder at the Assistant folder's path on ANOTHER drive than the one they picked it on, with that drive not
+    plugged in? The note of the drive it is really on, else None. A step that writes stops on it (posts.need_home): it
+    used the other drive's folder without a word, and the new post kits were gone from the list when the picked drive was
+    back. Only for a folder picked on another drive than the photo drive (posts.apart), and only when the drive at that
+    path has an ID that can be read and is another one: "can't tell" never stops. Never when that drive is the photo
+    drive picked since (a new one: the folder on it is theirs now, keep_home_facts). Only looks; never raises."""
+    try:
+        p = sf.get("posts")
+        note = p.get("drive") if isinstance(p, dict) and p.get("home") and p.get("apart") else None
+        if not (isinstance(note, dict) and note.get("id")) or not Path(p["home"]).is_dir():
+            return None
+        here = this_computer.drive_id(p["home"])
+        if not here or str(here) == str(note["id"]):
+            return None
+        d = sf.get("drives") if isinstance(sf.get("drives"), dict) else {}
+        if str(here) == str(d.get("session_id") or "") and not _home_apart(sf):
+            return None
+        return None if this_computer.drive_there(note, strict=True) else note
+    except Exception:  # noqa: BLE001  (a drive that will not answer: as before)
+        return None
+
+
 def _another_drive_there(h, note):
     """Is the drive at the Assistant folder's path known to be another one than the note's? Asked only when a second
     drive is plugged in (with one drive in there is nowhere else to look), and at most every HOME_LOOK_AGAIN seconds."""
@@ -1127,6 +1150,9 @@ def keep_home_facts(sf, chosen=False):
             return True
     note, today = _home_note(sf), home_today(sf)
     changed = False
+    if p.get("apart") and note and sid == str(note["id"]):
+        p.pop("apart")                              # the drive they picked is the photo drive now: nothing is apart any more
+        changed = True
     if note and p.get("drive") != note:
         p["drive"], changed = dict(note), True
     try:
@@ -1142,6 +1168,8 @@ def keep_home_facts(sf, chosen=False):
                 return changed                      # another drive is at that path, and nobody picked it
             if now and now.get("id") and now != p.get("drive") and (changed or not note or str(now["id"]) != str(note["id"])):
                 p["drive"], changed = now, True
+                if str(now["id"]) == sid:
+                    p.pop("apart", None)            # the folder is on the photo drive now
     except OSError:
         pass
     return changed
@@ -1749,6 +1777,22 @@ def found_words(found=None):
     return OUR_WORDS["found_named"].format(drive=first["drive"]) if first else None
 
 
+def _adopt_drive_there(sf, h):
+    """Their yes to the folder at the path already on file, when the drive there today is another one than the note's:
+    the note goes to that drive, as `posts.py setup --home` puts it. True when it did. Saves nothing."""
+    p = sf["posts"]
+    note = p.get("drive")
+    here = this_computer.drive_id(h) if isinstance(note, dict) and note.get("id") and h.is_dir() and is_card(h) is None else None
+    if not here or str(here) == str(note["id"]):
+        return False
+    p.pop("drive")
+    p.pop("apart", None)
+    keep_home_facts(sf, chosen=True)
+    sf.setdefault("notes", []).append({"on": date.today().isoformat(), "note":
+                                       f"Your Assistant folder is the one already in {place_words(h.parent)}."})
+    return True
+
+
 def adopt(place=None, home=None):
     """Write what they said yes to after find_existing(): place, where backups go from now on (a drive or a
     folder on one that already holds backups' records); home, an Assistant folder that is already there. Either
@@ -1792,6 +1836,8 @@ def adopt(place=None, home=None):
         if on_file:
             if not _same(on_file, h):
                 stops.append(OUR_WORDS["adopt_home_on_file"])
+            elif _adopt_drive_there(sf, h):          # the same place, on another drive than the note says: theirs is this one
+                changed = True
         elif not (h.is_dir() and h.name in ASSISTANT_NAMES and _assistant_folder(h)[0]) or is_card(h) is not None:
             stops.append(OUR_WORDS["adopt_not_home"])
         else:

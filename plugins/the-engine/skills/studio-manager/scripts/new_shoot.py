@@ -257,6 +257,9 @@ def where_home():
             ok = False
         if not ok:
             raise Trouble(WORDS["unplugged"])
+        other = posts.home_other()                  # another drive's folder is there; the one they picked is not plugged in
+        if other:
+            raise Trouble(other)
         return h, True
     place = home_place()
     if place is None:

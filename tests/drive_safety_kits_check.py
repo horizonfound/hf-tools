@@ -2951,18 +2951,192 @@ def slow(p):
         slow.done = True
         r = subprocess.run([sys.executable, {str(SCRIPTS / "studio_file.py")!r}, "set", "--drive", {str(new)!r}], capture_output=True)
         assert r.returncode == 0, r.stderr
+        slow.picked = json.loads(studio_file.JSON.read_bytes())["drives"]
     return real(p)
-slow.done = False
+slow.done, slow.picked = False, None
 where.drive_note = slow
 studio_file.learn_home_facts()
 d = studio_file.load()["drives"]
-out([slow.done, d["session"], d.get("session_id")])
+out([slow.done, d["session"], d == slow.picked, d.get("session_id")])
 """, env)
-    check("a drive picked while a look is asking about the drives stays picked", got == [True, str(new), "N"], text)
+    # the drives on file are, fact for fact, what the pick itself saved. Which ID that is: a PC knows a drive by its LETTER,
+    # and both pretend drives are folders on C:, so there the pick saves the first one's, "A" (two real drives never share one)
+    check("a drive picked while a look is asking about the drives stays picked", got == [True, str(new), True, "A" if WINDOWS else "N"], text)
     if WINDOWS:
         return skip("...and the next look saves the note, and only that", "settings without a note go by the drive's letter there; no drive letters here")
     run("posts.py", "list", env=env)
     check("...and the next look saves the note, and only that", json.loads(rb(f))["posts"].get("drive", {}).get("id") == "A" and json.loads(rb(f))["drives"]["session"] == str(new), rb(f))
+
+
+def p1e_picked_on_b_worked_on_a(work):
+    print("\nP1e. The Assistant folder was picked on a second drive with the photo drive's name; then a day with only the photo drive in")
+    on = lambda d: sorted(os.listdir(d / "The Assistant" / "Your Content"))  # noqa: E731
+
+    def picked(name, called=("My Passport", "My Passport 1")):
+        """The photo drive is A. The Assistant folder is picked on B, which has A's place that day; A is `one`."""
+        base, home, env = world(work, name)
+        at, one = base / called[0], base / called[1]
+        at.mkdir()
+        plug(base, (at, "A"))
+        run("studio_file.py", "set", "--drive", at, env=env)
+        move(at, one)
+        at.mkdir()
+        plug(base, (at, "B"), (one, "A"))
+        run("posts.py", "setup", "--home", at / "The Assistant", "--another", env=env)
+        hand_kit(at / "The Assistant", folder="2026-11-01 Lake")
+        for n, k in (("Dog", 4), ("Cat", 7)):
+            photo(base / "Exports" / n / "L1.jpg", n=k)
+        return base, home, env, at, one
+
+    def only_a(base, at, one):
+        """They copied the folder to A, and only A is plugged in, under the name on file."""
+        shutil.copytree(at / "The Assistant", one / "The Assistant")
+        move(at, base / "B put by")
+        move(one, at)
+        plug(base, (at, "A"))
+
+    # the photo drive becomes B and later A again: the pick on B, long over, never comes back to life
+    base, home, env, at, one = picked("p1e-back")
+    f = home / "studio.json"
+    run("studio_file.py", "set", "--drive", at, env=env)
+    sf = json.loads(rb(f))
+    check("the drive they picked becomes the photo drive: nothing is kept apart any more",
+          sf["drives"]["session_id"] == "B" == sf["posts"]["drive"]["id"] and "apart" not in sf["posts"], sf["posts"])
+    only_a(base, at, one)
+    run("studio_file.py", "set", "--drive", at, env=env)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+    check("...A is the photo drive again: a new shoot lands on it", code == 0 and len(on(at)) == 2, text)
+    move(base / "B put by", one)
+    plug(base, (at, "A"), (one, "B"))
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Cat", env=env)
+    sf = json.loads(rb(f))
+    check("...and with B in too, still on A: everything is there, and nothing new on B",
+          code == 0 and len(on(at)) == 3 and on(one) == ["2026-11-01 Lake"] and sf["posts"]["drive"]["id"] == "A" and "apart" not in sf["posts"], (text, on(at), on(one)))
+
+    # picked on B, and only A in: a step that would write stops, a look looks
+    base, home, env, at, one = picked("p1e-stop")
+    f = home / "studio.json"
+    only_a(base, at, one)
+    was, tree = rb(f), tree_of(at)
+    line = "Your Assistant folder isn't there right now. It is on a drive called My Passport that isn't plugged in."
+    writers = {"new_shoot.py make": ("new_shoot.py", "make", base / "Exports" / "Dog"),
+               "posts.py bring": ("posts.py", "bring", base / "Exports" / "Dog"),
+               "kit.py start": ("kit.py", "start", "--folder", base / "Exports" / "Dog")}
+    for label, args in writers.items():
+        code, text = run(*args, env=env)
+        check(f"only the photo drive in, {label}: stops in plain words (before: made on it without a word)", code != 0 and line in text and "Traceback" not in text, text)
+    code, text = run("posts.py", "bring", base / "Exports" / "Dog", env=env)
+    check("...the chat gets the way on", f'posts.py setup --home "{at / "The Assistant"}"' in text, text)
+    code, text, got = py("""
+import new_kit_box, new_shoot, single_posts, vault
+said = []
+for ask in (new_shoot.where_home, new_shoot.ensure_home, single_posts._home_there, vault.ensure):
+    try:
+        ask()
+        said.append("no stop")
+    except (new_shoot.Trouble, single_posts.Trouble, vault.Trouble) as t:
+        said.append(str(t))
+out(said)
+""", env)
+    check("...the pages' own ways in (a new post kit, a single post, Your library) stop on the same line", bool(got) and all(x.startswith(line) for x in got), (got, text))
+    check("...nothing was made on that drive, and the settings are as they were", tree_of(at) == tree and rb(f) == was)
+    code, text = run("posts.py", "list", env=env)
+    code2, text2, got = py("import home_base, post_kits, posts\nout([str(posts.home()), [k['folder'] for k in home_base.kits()], [k['folder'] for k in post_kits.data()['kits']]])", env)
+    check("...a look still answers (the list, the home page's and the post kits page's), and writes nothing",
+          code == 0 and "2026-11-01 Lake" in text and got == [str(at / "The Assistant"), ["2026-11-01 Lake"], ["2026-11-01 Lake"]]
+          and tree_of(at) == tree and rb(f) == was, (text, text2))
+    # an ID that can't be read is "can't tell", which never stops
+    plug(base, (at, None))
+    code, text = run("posts.py", "bring", base / "Exports" / "Cat", env=env)
+    check("...a drive whose ID can't be read never stops anything", code == 0, text)
+
+    # ...and the same with a library and a Single posts kit already in the folder they copied over
+    base, home, env, at, one = picked("p1e-there")
+    code, text, got = py("import single_posts, vault\nout([vault.ensure()[0].name, single_posts.standing_kit().name])", env)
+    check("a library and a Single posts kit made on the drive they picked", got == ["My vault", "Single posts"], (got, text))
+    only_a(base, at, one)
+    was, tree = rb(f := home / "studio.json"), tree_of(at)
+    for label, args in {"vault.py add": ("vault.py", "add", base / "Exports" / "Dog"),
+                        "vault.py add --copy": ("vault.py", "add", base / "Exports" / "Dog", "--copy"),
+                        "vault.py point": ("vault.py", "point", base / "Exports" / "Dog" / "L1.jpg"),
+                        "single post box": ("new_kit_box.py", "single", "photos", base / "Exports" / "Dog" / "L1.jpg")}.items():
+        code, text = run(*args, env=env)
+        check(f"only the photo drive in, {label} with those already there: stops in plain words", code != 0 and line in text and "Traceback" not in text, text)
+    code, text, got = py("""
+import single_ideas, single_posts, vault
+said = []
+for ask in (vault.ensure, single_posts.standing_kit, lambda: single_posts.standing_kit("carousel"), lambda: single_posts.make_empty("photos")):
+    try:
+        ask()
+        said.append("no stop")
+    except (single_posts.Trouble, vault.Trouble) as t:
+        said.append(str(t))
+b, why = single_ideas.save_batch({"asked": "", "ideas": [{"kind": "photos", "title": "Dog", "photos": []}]})
+said.append(why if b is None else "saved")
+out(said)
+""", env)
+    check("...the library, a new single post and saved single post ideas stop on the same line", bool(got) and all(x.startswith(line) for x in got), (got, text))
+    code, text, got = py("""
+import io
+from types import SimpleNamespace
+import arrange, single_ideas, this_computer, vault_page
+sent, asked = [], []
+arrange.guard = lambda *a, **k: None
+vault_page._cross_site = lambda h: False
+vault_page._send = lambda h, d, status=200: sent.append(d)
+this_computer.pick_folder = lambda *a, **k: (asked.append(1), (None, "cancelled"))[1]
+vault_page.handle_post(SimpleNamespace(headers={"Content-Length": "2"}, rfile=io.BytesIO(b"{}")), "/vault-add", {})
+single_ideas._kit_unmade = lambda **k: [{"key": "k:2026-11-01 Lake/i1"}]
+out([sent, asked, single_ideas.set_state("k:2026-11-01 Lake/i1", "archived")])
+""", env)
+    check("...+ Add to my library says so before it asks for a folder, and a post kit idea's Archive says why",
+          bool(got) and got[0][0]["words"].startswith(line) and got[1] == [] and got[2][1]["words"].startswith(line), (got, text))
+    check("...nothing on that drive changed, nor the settings", tree_of(at) == tree and rb(f) == was)
+    code, text, got = py("import library_page, single_posts, vault\nout([vault.find().name, single_posts.standing_kit(make=False).name, bool(library_page.data().get('none')), library_page.ensured() is None])", env)
+    check("...a look still shows the library and the single posts", got == ["My vault", "Single posts", False, True], (got, text))
+    move(base / "B put by", one)
+    plug(base, (at, "A"), (one, "B"))
+    code, text = run("vault.py", "add", base / "Exports" / "Dog", env=env)
+    code2, text2, got = py("import single_posts, vault\nout([str(vault.ensure()[0]), str(single_posts.standing_kit())])", env)
+    check("...the picked drive in again: the add goes to its own library, and not to the other drive's",
+          code == 0 and got == [str(one / "The Assistant" / "Your Content" / n) for n in ("My vault", "Single posts")]
+          and [(d / "The Assistant" / "Your Content" / "My vault" / ".kit" / "vault-points.json").is_file() for d in (one, at)] == [True, False], (text, got, text2))
+
+    # their yes to the folder on this drive: either command puts the note on it
+    heals = {"posts.py setup --home": ("posts.py", "setup", "--home"), "studio_file.py adopt --home": ("studio_file.py", "adopt", "--home")}
+    for i, (label, cmd) in enumerate(heals.items()):
+        base, home, env, at, one = picked(f"p1e-heal{i}")
+        only_a(base, at, one)
+        code, text = run(*cmd, at / "The Assistant", env=env)
+        p = json.loads(rb(home / "studio.json"))["posts"]
+        check(f"{label} on this drive's folder: the note is this drive's", code == 0 and p["drive"]["id"] == "A" and "apart" not in p, (p, text))
+        code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+        move(base / "B put by", one)
+        plug(base, (at, "A"), (one, "B"))
+        code2, text2 = run("new_shoot.py", "make", base / "Exports" / "Cat", env=env)
+        check("...new shoots land there, with the other one back in too", code == 0 == code2 and len(on(at)) == 3 and on(one) == ["2026-11-01 Lake"], (text, text2))
+        was = rb(home / "studio.json")
+        code, text = run("studio_file.py", "adopt", "--home", at / "The Assistant", env=env)
+        check("...said again: the same, and nothing written", code == 0 and text.startswith("SAME") and rb(home / "studio.json") == was, text)
+
+    # an ordinary day: the Assistant folder on a second drive with a name of its own
+    base, home, env = world(work, "p1e-ordinary")
+    a, b = base / "Big Kahuna", base / "Travel"
+    a.mkdir()
+    b.mkdir()
+    plug(base, (a, "A"), (b, "B"))
+    run("studio_file.py", "set", "--drive", a, env=env)
+    run("posts.py", "setup", "--home", b / "The Assistant", "--another", env=env)
+    for n, k in (("Dog", 4), ("Cat", 7)):
+        photo(base / "Exports" / n / "L1.jpg", n=k)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+    plug(base, (b, "B"))
+    code2, text2 = run("new_shoot.py", "make", base / "Exports" / "Cat", env=env)
+    check("an ordinary day, two drives with names of their own: no stop, with both in or only the picked one", code == 0 == code2 and len(on(b)) == 2, (text, text2))
+    move(b, base / "put by")
+    plug(base, (a, "A"))
+    code, text = run("posts.py", "bring", base / "Exports" / "Dog", env=env)
+    check("...the picked one out: the line it always was", code == 2 and "should be at" in text and "It is on a drive called" not in text, text)
 
 
 def p3_kit_record_unreadable(work):
@@ -3113,7 +3287,7 @@ def main():
               t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard,
               r_settle_same_day_name, r_sort_and_look_at_once, r_cut_off_new_shoot, r_shut_folder, r_canva_cut_off,
               r_record_before_done, r_bring_other_photos, r_small_ones,
-              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p1c_a_look_never_moves_the_note, p1c2_the_folder_they_picked, p1d_who_may_move_the_note, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
+              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p1c_a_look_never_moves_the_note, p1c2_the_folder_they_picked, p1d_who_may_move_the_note, p1e_picked_on_b_worked_on_a, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
               j_settle, j_rename, j_night, j_media, j_copies]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:

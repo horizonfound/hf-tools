@@ -133,6 +133,13 @@ OUR_WORDS = {
     # the folder on file isn't there, and one is on a drive that is plugged in (the review of Dec 24)
     "home_elsewhere": (" There is {found}. If that is the same drive under another name, ask them, and on their yes: "
                        "posts.py setup --home \"{home}\" (nothing is moved or copied)."),
+    # a folder is at the path on file, on another drive than the one they picked it on, and that one is not plugged in.
+    # {found} is the name of the drive that has the place now; the second line is the chat's way on
+    "home_other": ("Your Assistant folder isn't there right now. It is on a drive called {drive} that isn't plugged in. "
+                   "The folder I can see in its place is on another drive ({found}), so nothing was changed. "
+                   "Plug in the drive your post kits are on, then try again. If you want to use the folder on this drive "
+                   "from now on instead, tell the Assistant."),
+    "home_other_ask": " On their yes to the folder on this drive: posts.py setup --home \"{home}\" (nothing is moved or copied).",
     "library": {".photoslibrary": ("Photos library", "Photos libraries"), ".lrcat": ("Lightroom catalog", "Lightroom catalogs"),
                 ".lrdata": ("Lightroom catalog", "Lightroom catalogs"), ".lrcat-data": ("Lightroom catalog", "Lightroom catalogs"),
                 ".cocatalog": ("Capture One catalog", "Capture One catalogs"), ".cocatalogdb": ("Capture One catalog", "Capture One catalogs")},
@@ -418,6 +425,17 @@ def elsewhere_words():
     return OUR_WORDS["home_elsewhere"].format(found=row["words"], home=row["home"]) if row else ""
 
 
+def home_other():
+    """Is the folder at the Assistant folder's path another drive's, with the drive they picked it on not plugged in
+    (studio_file.home_on_other_drive)? The plain line for a step that would write there, else None. A look."""
+    sf = studio_file.peek()
+    note = studio_file.home_on_other_drive(sf)
+    if not note:
+        return None
+    row, _ = this_computer._volume_at(sf["posts"]["home"])
+    return OUR_WORDS["home_other"].format(drive=note.get("shown") or note.get("name"), found=(row or {}).get("shown") or "another one")
+
+
 def need_home():
     h = home()
     if not h and studio_file.cant_read():
@@ -428,6 +446,10 @@ def need_home():
         sys.exit(2)
     if not h.is_dir():
         say(f"STOP: the {_home_word()} folder should be at {h} but it isn't there. Is the drive plugged in?" + elsewhere_words())
+        sys.exit(2)
+    other = home_other()
+    if other:
+        say("STOP: " + other + OUR_WORDS["home_other_ask"].format(home=h))
         sys.exit(2)
     studio_file.learn_home_facts()               # its drive's note, once; and its path, when the drive has another name today
     gone = content_gone(h)
@@ -1811,7 +1833,7 @@ def run_command(a):
             say(f"{CONTENT_NAME}: {len(ks)} shoot{'s' if len(ks) != 1 else ''}")
         return 0
     if a.cmd == "list":
-        h = need_home()
+        h = home(look=True) if home_other() else need_home()     # a list only looks: another drive's folder is shown, as ever
         ks = kits(h)
         if not ks:
             say("Nothing in Content yet.")
