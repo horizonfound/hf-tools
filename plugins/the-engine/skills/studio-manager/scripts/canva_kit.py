@@ -519,7 +519,10 @@ def templates(carousel, cover, story=None):
         c["story_template"] = story
     if carousel or cover or story:
         sf["canva"] = c
-        studio_file.save(sf)
+        try:
+            studio_file.save(sf)
+        except OSError as e:        # T20: the settings can't be read or saved right now, and stay as they were
+            sys.exit("STOP: " + (getattr(e, "words", None) or studio_file.OUR_WORDS["not_saved"]))
     say(json.dumps({"carousel_template": c.get("carousel_template"), "cover_template": c.get("cover_template"), "story_template": c.get("story_template")}))
 
 

@@ -108,6 +108,19 @@ OUR_WORDS = {
     # a sort that was cut off is finished, and the post kit it was making has a record that can't be read right now
     "kit_unread": ("(The record of the post kit \"{kit}\" can't be read right now, so it was left exactly as it is. Its "
                    "photos are in.)"),
+    # D13: a hidden ".IMG_1.jpg.icloud" stand-in (an older Mac's iCloud) is a photo whose picture is not here
+    "icloud_photo": ("photo that is only in iCloud", "photos that are only in iCloud"),
+    "icloud_left": "iCloud-only photo",          # what a bring left where it was: "2 iCloud-only photos"
+    "icloud_file": ("file that is only in iCloud", "files that are only in iCloud"),
+    "icloud_look": ("{n} {are} only in iCloud, not on this computer, so {they} can't be copied yet. Download {them} in "
+                    "{app} first, then look again."),
+    # why a copy could not be made (could_not): the file could not be fetched, or a file in the way is locked
+    "why_icloud": "it is only in iCloud, and it couldn't be fetched to this computer just now",
+    "why_locked": "a file with that name there is locked, so it can't be changed",
+    # T16: an Assistant folder from before is on a plugged-in drive and none is on file: the chat's question
+    "found_ask": ("There is already {found}. Nothing was made. Ask them: use that one, or make a new one? Use it: "
+                  "studio_file.py adopt --home \"{home}\", then run this again. A new one, only if they say so: "
+                  "posts.py setup --where \"<drive or folder>\" --another"),
     "library": {".photoslibrary": ("Photos library", "Photos libraries"), ".lrcat": ("Lightroom catalog", "Lightroom catalogs"),
                 ".lrdata": ("Lightroom catalog", "Lightroom catalogs"), ".lrcat-data": ("Lightroom catalog", "Lightroom catalogs"),
                 ".cocatalog": ("Capture One catalog", "Capture One catalogs"), ".cocatalogdb": ("Capture One catalog", "Capture One catalogs")},
@@ -271,10 +284,48 @@ def named_place(where):
     return p
 
 
-def setup(where=None, home_path=None):
+def settings_unread():
+    """T20: is the Studio File there and not to be read right now? Then "no Assistant folder on file" means nothing,
+    and nothing may be made in its place."""
+    studio_file.peek()
+    return studio_file.cant_read()
+
+
+def found_before(h):
+    """T16: with no Assistant folder on file, one from before that is on a plugged-in drive, when `h` (where one is
+    about to be made) is not that very folder: its row from studio_file.find_existing, else None. A look."""
+    if (studio_file.peek().get("posts") or {}).get("home"):
+        return None
+    if os.environ.get("STUDIO_HOME") and not os.environ.get("STUDIO_DRIVES_FOR_TESTS"):
+        return None                              # a test that did not say which drives there are: the real ones are never asked
+    try:
+        rows = [f for f in studio_file.find_existing() if f.get("home")]
+    except Exception:  # noqa: BLE001  (a drive that will not answer is no reason to stop a first-timer)
+        return None
+    for f in rows:
+        try:
+            if this_computer.same_place(f["home"], h) or os.path.samefile(f["home"], h):
+                return None                      # the folder on file from now on is that one: no second one is made
+        except OSError:
+            continue
+    return rows[0] if rows else None
+
+
+def found_ask(row):
+    return OUR_WORDS["found_ask"].format(found=row["words"], home=row["home"])
+
+
+def setup(where=None, home_path=None, another=False):
+    if settings_unread():
+        raise SystemExit("STOP: " + studio_file.CANT_READ)
     h = Path(home_path) if home_path else named_place(where) / HOME_NAME
     if not h.parent.is_dir():
         raise SystemExit(f"STOP: {h.parent} isn't a folder I can see. Nothing made.")
+    if studio_file.is_card(h) is not None:       # D4: the top of that drive is a memory card's (a camera folder near by is not)
+        raise SystemExit("STOP: " + studio_file.CARD_WORDS)
+    row = None if another else found_before(h)
+    if row:
+        raise SystemExit("STOP: " + found_ask(row))
     for sub in (h, h / DROP_NAME, h / CONTENT_NAME, h / ".studio"):
         sub.mkdir(parents=True, exist_ok=True)
     hide(h / ".studio")
@@ -342,6 +393,9 @@ def kits_on_record(h):
 
 def need_home():
     h = home()
+    if not h and studio_file.cant_read():
+        say("STOP: " + studio_file.CANT_READ)
+        sys.exit(2)
     if not h:
         say(f"STOP: the {_home_word()} folder isn't set up yet. Run setup first (needs setup).")
         sys.exit(2)
@@ -370,6 +424,27 @@ def walk(top):
             p = Path(root) / f
             out.append(p.relative_to(top).as_posix())
     return out
+
+
+def only_in_icloud(top):
+    """The files under a folder that are only in iCloud, as an older Mac leaves them: a hidden ".IMG_1.jpg.icloud"
+    stand-in and no IMG_1.jpg (D13). Their real names, relative to the folder. A file the Mac of today only marks as
+    kept in iCloud is not one of these: it is there, and reading it fetches it."""
+    out = []
+    for root, dirs, files in os.walk(top):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and Path(d).suffix.lower() not in LIBRARY_SUFFIX)
+        here = set(files)
+        for f in sorted(files):
+            if f.startswith(".") and f.endswith(".icloud") and len(f) > 8 and f[1:-7] not in here:
+                out.append((Path(root) / f[1:-7]).relative_to(top).as_posix())
+    return out
+
+
+def icloud_words(n):
+    """ "3 photos are only in iCloud, ..." for a look; "" for none."""
+    one = n == 1
+    return OUR_WORDS["icloud_look"].format(n=plural(n, "photo"), are="is" if one else "are", they="it" if one else "they",
+                                           them="it" if one else "them", app=this_computer.FILES_APP) if n else ""
 
 
 def kind(rel):
@@ -449,6 +524,10 @@ def look(h, gap_minutes=120, previews_per=4):
     studio = h / ".studio" / "drop"
     studio.mkdir(parents=True, exist_ok=True)
     files = walk(drop)
+    not_here = [f for f in only_in_icloud(drop) if kind(f) == "photo"]
+    if not files and not_here:
+        say(icloud_words(len(not_here)))
+        return None
     if not files:
         say("The drop box is empty. Drag a folder of finished photos into \"Drop a shoot here\" and say the word.")
         return None
@@ -539,6 +618,8 @@ def look(h, gap_minutes=120, previews_per=4):
               "already_copied": len(done_before)}
     if unshown:
         result["not_shown"] = unshown
+    if not_here:
+        result["not_here"] = not_here
     save_text(studio / "look.json", json.dumps(result, indent=1, ensure_ascii=False))
     return result
 
@@ -581,6 +662,8 @@ def summary(r):
         lines.append("Left where they are, not copied: " + ", ".join(side) + f". {brand.name()} only copies finished photos (JPEGs, and phone photos), so nothing big or unfinished comes along.")
     for why, n in sorted((r.get("not_shown") or {}).items()):
         lines.append(f"{plural(n, 'photo')} could not be shown on the contact sheet: {why}")
+    if r.get("not_here"):
+        lines.append(icloud_words(len(r["not_here"])))
     if r["sheet"]:
         lines.append(f"Contact sheet, one row per group: {r['sheet']}")
     lines.append("")
@@ -734,6 +817,12 @@ def into_place(part, dst):
 
 def could_not(ex):
     """Why a copy could not be made right now, in plain words."""
+    src = getattr(ex, "copying", None)           # copy_checked: the original it was reading when this came up
+    if src is not None and this_computer.cloud_only(src):
+        return OUR_WORDS["why_icloud"]
+    for p in (getattr(ex, "filename", None), getattr(ex, "filename2", None)):
+        if p and isinstance(ex, PermissionError) and this_computer.locked_mark(p):
+            return OUR_WORDS["why_locked"]
     if isinstance(ex, PermissionError):
         if this_computer.WINDOWS:
             # Unproven on a real PC: a file another program holds open, or a folder that can't be written to.
@@ -796,6 +885,18 @@ def set_bad_copy_aside(dst, aside=None):
     return False
 
 
+def drop_part(part):
+    """Take away our own half-made copy (its partial name). A copy an earlier version made of a photo locked in the
+    camera is locked too and can't be removed as it is (T2): the lock comes off first, and only when the partial name
+    is that file's only name (with another name it may be a photo of theirs, whose lock is theirs)."""
+    try:
+        os.unlink(part)
+    except PermissionError:
+        if os.path.islink(part) or os.lstat(part).st_nlink != 1 or not this_computer.clear_lock_mark(part):
+            raise
+        os.unlink(part)
+
+
 def copy_checked(src, dst, aside=None):
     """Copy src to dst the way the backup does: hash while writing to a partial file, rename into place,
     read the copy back and compare. Returns the hash, or None if the copy did not match (the partial is removed;
@@ -809,7 +910,11 @@ def copy_checked(src, dst, aside=None):
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)
         return h.hexdigest()
-    want = sha(src)
+    try:
+        want = sha(src)
+    except OSError as ex:
+        ex.copying = str(src)                    # could_not says so when it is only in iCloud and can't be fetched
+        raise
     part = dst.with_name(dst.name + ".studio-partial")
     if dst.exists():
         # A copy that was cut off between getting its real name and losing its partial one (rename_new) is one
@@ -827,33 +932,36 @@ def copy_checked(src, dst, aside=None):
     # was rewritten under their own name. Only the name is removed here: a file with another name keeps every
     # byte under that other name; with no other name it is our own half-made copy of an earlier run.
     if os.path.lexists(part):
-        os.unlink(part)
+        drop_part(part)
     h = hashlib.sha256()
     try:
         with open(src, "rb") as f, open(part, "wb") as out:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)
                 out.write(chunk)
-    except OSError:
+    except OSError as ex:
         try:
-            part.unlink()                        # our own half-made copy (a full drive); the original is untouched
+            drop_part(part)                      # our own half-made copy (a full drive); the original is untouched
         except OSError:
             pass
+        ex.copying = str(src)
         raise
     if h.hexdigest() != want:
-        part.unlink(missing_ok=True)
+        drop_part(part)
         return None
-    shutil.copystat(src, part)
+    # Only the times (T2, T28): never the camera's Protect mark, which made a copy that could not be moved or
+    # removed, and never a mark the drive refuses to set, which stopped a good copy.
+    this_computer.copy_times(src, part)
     try:
         placed = into_place(part, dst)
     except OSError:
         try:
-            part.unlink()                        # our own copy under its partial name; the next run makes it again
+            drop_part(part)                      # our own copy under its partial name; the next run makes it again
         except OSError:
             pass
         raise
     if not placed:                               # something took the name meanwhile: compared, never replaced
-        part.unlink(missing_ok=True)
+        drop_part(part)
         return want if sha(dst) == want else None
     if sha(dst) != want:
         set_bad_copy_aside(dst, aside)           # our own copy, made a moment ago, that did not read back right
@@ -1042,6 +1150,9 @@ def only_in_drop(h, run=None):
             else:
                 key = ("5", ("other file", "other files"))
             counts[key] = counts.get(key, 0) + 1
+    for rel in only_in_icloud(drop):             # none of these has been copied: never "clear it" over them (D13)
+        key = ("6", OUR_WORDS["icloud_photo" if kind(rel) == "photo" else "icloud_file"])
+        counts[key] = counts.get(key, 0) + 1
     things = [f"{n} {one if n == 1 else many}" for (_, (one, many)), n in sorted(counts.items(), key=lambda kv: kv[0][0])]   # sorted() keeps the order they were met in within a kind
     things += [(("an " if one[:1] in "AEIOU" else "a ") + one) if n == 1 else f"{n} {many}" for (one, many), n in libraries.items()]
     return things, sum(counts.values()) + sum(libraries.values())
@@ -1172,6 +1283,10 @@ def _bring(h, src, mine):
     entry = again or {"from": where_from, "into": dest.name}
     had_stopped = entry.get("status") == "stopped" or bool(entry.get("copied"))
 
+    full = studio_file.own_disk_full()           # T22: said before the first copy, instead of dying part way
+    if full:
+        say("STOP: " + full)
+        return None
     files = walk(src)
     total = sum(1 for rel in files if kind(rel) == "photo")
     if total and mine:
@@ -1203,6 +1318,9 @@ def _bring(h, src, mine):
             say(f"STOP: {rel} did not match the original after copying. Nothing else was changed.")
             return None
         copied += 1
+    away = sum(1 for rel in only_in_icloud(src) if kind(rel) == "photo")
+    if away:
+        skipped[OUR_WORDS["icloud_left"]] = away
     if copied:
         this_computer.flush_drive(h)             # the drive has written down what it was handed, before "copied" is said (N28)
     entry.pop("pid", None)
@@ -1314,6 +1432,10 @@ def sorted_words(run, h=None):
 
 
 def do_sort(h, mode, specs, one_name, undated_to, dry_run):
+    full = None if dry_run else studio_file.own_disk_full()      # T22: said before the first copy
+    if full:
+        say("STOP: " + full)
+        return 1
     try:
         finished = finish_unfinished(h)
     except CopyHeld as held:
@@ -1490,6 +1612,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("places")
     st = sub.add_parser("setup"); st.add_argument("--where"); st.add_argument("--home")
+    st.add_argument("--another", action="store_true", help="only when they said so: a new Assistant folder although one from before was found")
     sub.add_parser("show"); sub.add_parser("list")
     lk = sub.add_parser("look"); lk.add_argument("--gap", type=float, default=120); lk.add_argument("--previews", type=int, default=4)
     br = sub.add_parser("bring", help="copy the finished photos from a folder into the drop box (originals untouched)")
@@ -1530,11 +1653,18 @@ def run_command(a):
         if not (a.where or a.home):
             say("STOP: say where (--where <a drive or folder>, or --home <the exact folder>).")
             return 1
-        h = setup(a.where, a.home)
+        try:
+            h = setup(a.where, a.home, another=a.another)
+        except OSError as e:
+            say("STOP: " + (getattr(e, "words", None) or could_not(e)))
+            return 1
         say(f"Made \"{HOME_NAME}\" at {h}, with \"{DROP_NAME}\" and \"{CONTENT_NAME}\" inside. Remembered.")
         return 0
     if a.cmd == "show":
         h = home()
+        if not h and studio_file.cant_read():
+            say("STOP: " + studio_file.CANT_READ)
+            return 2
         if not h:
             say(f"No {HOME_NAME} folder yet (needs setup).")
             return 2

@@ -101,12 +101,24 @@ WORDS = {
     "changed_page": " If this is a different shoot, or new edits of the same one, tell the Assistant.",
     "changed_differ": "{n} photo{s} {are} different now",
     "changed_new": "{n} photo{s} {are} new",
+    # D13: photos of the picked folder that are only in iCloud (an older Mac's hidden stand-ins)
+    "icloud_none": "The photos in that folder are only in iCloud, not on this computer, so nothing was copied. Download them first, then pick the folder again.",
+    "icloud_some": "{n} photo{s} in that folder {are} only in iCloud, not on this computer, so {they} not in the shoot. Once downloaded, pick the same folder again.",
     "log_unread": "The Assistant's list of the shoots it has made can't be read right now, so nothing was copied. Try again in a moment, or tell the Assistant.",
 }
 
 
 class Trouble(Exception):
     """A stop in plain words (the page shows them as they are)."""
+
+
+class FoundBefore(Trouble):
+    """No Assistant folder is on file, and one from before is on a plugged-in drive (T16): no second one is made.
+    str() is the line for a page (it sends them to the chat), `chat` the chat's, with the two ways on."""
+
+    def __init__(self, row):
+        super().__init__(studio_file.FOUND_WORDS)
+        self.chat = posts.found_ask(row)
 
 
 class NeedsName(Trouble):
@@ -231,6 +243,8 @@ def where_home():
     is made or the Studio File changed (review, Nov 21: a brand-new Assistant used to be made first, so a folder
     with no photos left an Assistant folder behind, and picking Pictures was then refused for holding it)."""
     h = posts.home()
+    if h is None and posts.settings_unread():       # T20: never taken for a first-timer
+        raise Trouble(studio_file.CANT_READ)
     if h is not None:
         try:
             ok = h.is_dir()
@@ -242,7 +256,13 @@ def where_home():
     place = home_place()
     if place is None:
         raise Trouble(WORDS["no_place"])
-    return place / posts.HOME_NAME, False
+    h = place / posts.HOME_NAME
+    if studio_file.is_card(place) is not None:      # D4
+        raise Trouble(studio_file.CARD_WORDS)
+    row = posts.found_before(h)
+    if row:
+        raise FoundBefore(row)
+    return h, False
 
 
 def ensure_home():
@@ -253,7 +273,11 @@ def ensure_home():
         if gone:
             raise Trouble(gone)
         return posts.need_home(), False
-    return posts.setup(home_path=str(h)), True
+    try:
+        return posts.setup(home_path=str(h), another=True), True     # where_home has just asked (T16)
+    except (SystemExit, OSError) as e:              # the settings can't be read or saved right now, or no such place
+        words = getattr(e, "words", None) or (str(e.code) if isinstance(e, SystemExit) else posts.could_not(e))
+        raise Trouble(words[6:] if words.startswith("STOP: ") else words) from None
 
 
 def _inside(child, parent):
@@ -475,7 +499,12 @@ def since_then(src, rels, run):
 
 # ---------- the job record the page follows ----------
 
+_HOLDS_LOCK = False                 # this program is the job, and holds LOCK for as long as it runs (run_job)
+
+
 def job_write(**facts):
+    if _HOLDS_LOCK:
+        facts["lock"] = True        # "is it still running?" asks the lock (T51); a record without this goes by its number
     try:
         _write_whole(JOB, dict(facts, pid=os.getpid(), when=datetime.now().isoformat(timespec="seconds")))
     except OSError:
@@ -510,6 +539,25 @@ def _alive(pid):
     return this_computer.still_running(pid)
 
 
+def _running(d):
+    """Is the job of this record still running? One that says it holds the lock is asked for by the lock, which the
+    computer lets go of when a program dies: after a restart its number can belong to some other program, and the
+    job used to read as "Copying..." for ever (T51). A record with no such word (an older version's job, the page's
+    own first line before the job has started) goes by its number, as before. False only when it is surely gone."""
+    if _alive(d.get("pid")) is False:
+        return False
+    if d.get("lock") is not True:
+        return True
+    try:
+        with open(LOCK, "ab") as f:
+            if this_computer.try_lock(f):
+                this_computer.unlock(f)
+                return False
+    except OSError:
+        pass
+    return True
+
+
 def job():
     """What the page follows: {state: none | working | done | stopped, words, done, of, kit, go}. A job whose process
     is gone while its record still says working is "stopped" (picking the same folder again finishes it)."""
@@ -518,7 +566,7 @@ def job():
     out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0}
     if state == "taken":                # the name to start the name box from; never the folder that is waiting
         out["name"] = str(d.get("name") or "")
-    if state == "working" and _alive(d.get("pid")) is False:
+    if state == "working" and not _running(d):
         out.update(state="stopped", words=WORDS["stopped"])
     if state == "done" and isinstance(d.get("kit"), str):
         out["kit"] = d["kit"]
@@ -553,8 +601,13 @@ def make(folder, progress=None, name=None, add=False):
         raise Trouble(WORDS[no])
     src = src.resolve()
     rels = finished_photos(src)
+    away = sum(1 for r in posts.only_in_icloud(src) if posts.kind(r) == "photo")
+    if not rels and away:
+        raise Trouble(WORDS["icloud_none"])
     if not rels:
         raise Trouble(WORDS["none"])
+    if away:
+        say(WORDS["icloud_some"].format(n=away, s=_s(away), are="is" if away == 1 else "are", they="it's" if away == 1 else "they're"))
     done_before, afresh, again = set(), False, []
     if there:
         old = earlier_run(h, src, read_log(h))
@@ -575,6 +628,9 @@ def make(folder, progress=None, name=None, add=False):
             except OSError:
                 pass
     _room(h if there else h.parent, need)
+    full = studio_file.own_disk_full()              # T22: said before the first copy, instead of dying part way
+    if full:
+        raise Trouble(full)
     h, made_home = ensure_home()
     if made_home:
         say(f"Made \"{posts.HOME_NAME}\" at {h} for their posts.")
@@ -698,33 +754,43 @@ def run_job(folder, name=None, add=False):
     """`make --job`: the page server's detached run. One at a time (a lock); every line the page sees in the job.
     A name that is taken leaves the job "taken", with the folder that is waiting kept for the page server (exit 4)."""
     import kit as kit_mod
+    global _HOLDS_LOCK
     HOME.mkdir(parents=True, exist_ok=True)
     with kit_mod._held(LOCK, 2.0) as got:
         if got is False:
             say("Another new shoot is being copied in right now.")
             return 3
-        job_write(state="working", words=WORDS["starting"], done=0, of=0)
+        _HOLDS_LOCK = got == "held"
         try:
-            kit = make(folder, progress=lambda **k: job_write(**k), name=name, add=add)
-        except FolderChanged as t:
-            job_write(state="stopped", words=t.page, done=0, of=0)
-            say("STOP: " + str(t))
-            return 1
-        except NeedsName as t:
-            job_write(state="taken", words=t.page, name=t.suggest, done=0, of=0, **{"from": str(Path(folder).expanduser())})
-            say("NAME TAKEN: " + str(t))
-            return 4
-        except Trouble as t:
-            job_write(state="stopped", words=str(t), done=0, of=0)
-            say("STOP: " + str(t))
-            return 1
-        except (Exception, SystemExit) as e:  # noqa: BLE001
-            job_write(state="stopped", words=WORDS["stopped"], done=0, of=0)
-            say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
-            return 1
-        job_write(state="done", words=WORDS["done"], kit=kit.name)
-        say(f"Done: {kit.name}")
-        return 0
+            return _run_job(folder, name, add)
+        finally:
+            _HOLDS_LOCK = False
+
+
+def _run_job(folder, name, add):
+    """The job itself, with the lock held (run_job)."""
+    job_write(state="working", words=WORDS["starting"], done=0, of=0)
+    try:
+        kit = make(folder, progress=lambda **k: job_write(**k), name=name, add=add)
+    except FolderChanged as t:
+        job_write(state="stopped", words=t.page, done=0, of=0)
+        say("STOP: " + str(t))
+        return 1
+    except NeedsName as t:
+        job_write(state="taken", words=t.page, name=t.suggest, done=0, of=0, **{"from": str(Path(folder).expanduser())})
+        say("NAME TAKEN: " + str(t))
+        return 4
+    except Trouble as t:
+        job_write(state="stopped", words=str(t), done=0, of=0)
+        say("STOP: " + str(t))
+        return 1
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        job_write(state="stopped", words=WORDS["stopped"], done=0, of=0)
+        say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
+        return 1
+    job_write(state="done", words=WORDS["done"], kit=kit.name)
+    say(f"Done: {kit.name}")
+    return 0
 
 
 def main():
@@ -753,7 +819,7 @@ def main():
         try:
             kit = make(a.folder, progress=lambda **k: None, name=a.name, add=a.add)
         except Trouble as t:
-            say("STOP: " + str(t))
+            say("STOP: " + getattr(t, "chat", str(t)))
             return 1
     say(f"Post kit: {kit.name}. Its {a.make} page: {go(kit.name)[a.make]}")
     return 0

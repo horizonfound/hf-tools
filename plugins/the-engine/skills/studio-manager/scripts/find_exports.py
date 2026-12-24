@@ -281,8 +281,14 @@ def main():
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     root, studio = locate(a.night)
+    studio_file.load()
+    if studio_file.cant_read():             # T20: where exports go is in the settings, and nothing is saved over them
+        sys.exit("STOP: " + studio_file.CANT_READ)
     if a.remember:
-        remember(a.remember)
+        try:
+            remember(a.remember)
+        except OSError as e:                # the settings would not open or save at that moment: as they were
+            sys.exit("STOP: " + (getattr(e, "words", None) or studio_file.OUR_WORDS["not_saved"]))
         say(f"Remembered: exports go near {Path(a.remember).parent}.")
         return
     remembered = studio_file.load().get("exports", [])

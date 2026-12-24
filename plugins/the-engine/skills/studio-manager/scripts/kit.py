@@ -3942,7 +3942,11 @@ def main():
     if a.cmd == "voice":
         sample = read_their_file(a.sample_file) if a.sample_file else None
         never = read_their_file(a.never_file) if a.never_file else None
-        vv = set_voice(sample, never, a.audience)
+        try:
+            vv = set_voice(sample, never, a.audience)
+        except OSError as e:        # T20: the settings can't be read or saved right now, and stay as they were
+            say("STOP: " + (getattr(e, "words", None) or studio_file.OUR_WORDS["not_saved"]))
+            return 1
         say(f"Voice: {len(vv.get('samples', []))} captions of theirs, {len(vv.get('never', []))} they'd never write, for {vv.get('audience', 'both')}.")
         return 0
     if a.cmd == "words":
@@ -3950,6 +3954,10 @@ def main():
         say(WORDS_MOVED)
         return 2
     if a.cmd == "start":
+        full = studio_file.own_disk_full()      # T22
+        if full:
+            say("STOP: " + full)
+            return 1
         if a.night:
             if not a.shoot:
                 say("STOP: --night needs --shoot s1.")

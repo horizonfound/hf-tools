@@ -1577,6 +1577,392 @@ out([a, sorted(os.listdir(h))])
         check("bring still works on it as ever", code == 0 and "Your Content" in os.listdir(h), text)
 
 
+# ---------------------------------------------------------------- the halves of other lanes' fixes that live here
+
+def plug(base, *drives):
+    """These folders are the pretend drives that are plugged in now: (folder, its own ID)."""
+    rows = [{"path": str(p), "name": Path(p).name, "id": i, "total": 1 << 40, "free": 1 << 39} for p, i in drives]
+    (base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+
+
+def queue_rows(home):
+    try:
+        return json.loads(rb(home / "queue.json"))["shoots"]
+    except (ValueError, KeyError):
+        return []
+
+
+def exports(base, name="Hannah", n=2):
+    for i in range(1, n + 1):
+        photo(base / "Exports" / name / f"{name[0]}{i}.jpg", n=i)
+    return base / "Exports" / name
+
+
+def assistant_folders(base):
+    return sorted(str(p.relative_to(base)) for p in base.rglob("The Assistant") if p.is_dir())
+
+
+def d4_never_on_a_card(work):
+    print("\nD4. The Assistant folder is never made on a memory card")
+    base, home, env = world(work, "d4")
+    card, disk = base / "EOS_DIGITAL", base / "Big Kahuna"
+    (card / "DCIM" / "100CANON").mkdir(parents=True)
+    (disk / "old card" / "DCIM").mkdir(parents=True)
+    plug(base, (card, "CARD-1"), (disk, "DISK-1"))
+    code, text = run("posts.py", "setup", "--where", card, env=env)
+    check("posts.py setup on a card: refused in plain words, nothing made (before: three folders on the card)",
+          code == 1 and "That is a memory card." in text and os.listdir(card) == ["DCIM"], text + str(os.listdir(card)))
+    code, text = run("posts.py", "setup", "--home", card / "The Assistant", env=env)
+    check("...by its exact place too", code == 1 and os.listdir(card) == ["DCIM"], text)
+    (home / "studio.json").write_text(json.dumps({"drives": {"session": str(card), "session_id": "ANOTHER"}}), encoding="utf-8")
+    code, text = run("new_shoot.py", "make", exports(base), env=env)
+    check("a card sitting where the photo drive was: no Assistant folder on it", code == 1 and "That is a memory card." in text and os.listdir(card) == ["DCIM"], text)
+    (home / "studio.json").unlink()
+    (home / "studio.prev.json").unlink(missing_ok=True)
+    code, text = run("posts.py", "setup", "--where", disk / "old card", env=env)
+    check("a folder on their own drive with a camera folder in it is no card: made as ever", code == 0 and (disk / "old card" / "The Assistant" / "Your Content").is_dir(), text)
+
+
+def d13_only_in_icloud(work):
+    print("\nD13. A photo that is only in iCloud is said, never passed over")
+    base, home, env = world(work, "d13")
+    h = content_home(base, env)
+    drop = h / "Drop a shoot here"
+    (drop / "Lake").mkdir()
+    (drop / "Lake" / ".L9.jpg.icloud").write_bytes(b"bplist00")
+    code, text = run("posts.py", "look", env=env)
+    check("a drop box holding only such a photo is not \"empty\"", code == 2 and "1 photo is only in iCloud, not on this computer" in text and "is empty" not in text, text)
+    photo(drop / "Lake" / "L1.jpg", n=1)
+    code, text = run("posts.py", "look", env=env)
+    check("the look counts it beside the photos that are there", code == 0 and "1 photo is only in iCloud" in text, text)
+    code, text = run("posts.py", "sort", "--one", "Lake", env=env)
+    check("after the sort it is named as still only there, and nothing says clear it (before: \"clear it out whenever you like\")",
+          code == 0 and "1 photo that is only in iCloud" in text and "clear it out" not in text, text)
+    src = exports(base, "Hill")
+    (src / ".H3.jpg.icloud").write_bytes(b"x")
+    (src / ".H4.jpg.icloud").write_bytes(b"x")
+    (src / ".H1.jpg.icloud").write_bytes(b"x")          # its photo is there: nothing is missing
+    code, text = run("posts.py", "bring", src, env=env)
+    check("bringing a folder in says two were left behind", code == 0 and "Copied 2 finished photos" in text and "2 iCloud-only photos" in text, text)
+    code, text = run("new_shoot.py", "make", src, env=env)
+    check("+ A new shoot says so in the chat", code == 0 and "2 photos in that folder are only in iCloud" in text, text)
+    only = base / "Exports" / "Cloudy"
+    only.mkdir()
+    (only / ".C1.jpg.icloud").write_bytes(b"x")
+    code, text = run("new_shoot.py", "make", only, env=env)
+    check("...and a folder of nothing else says why nothing was copied", code == 1 and "only in iCloud, not on this computer" in text, text)
+    # a file the Mac only marks as kept in iCloud is copied like any other; named only when reading it fails
+    flagged = exports(base, "Flag")
+    cloud = base / "cloud.json"
+    cloud.write_text(json.dumps({"cloud": [str(flagged / "F1.jpg")]}), encoding="utf-8")
+    code, text = run("posts.py", "bring", flagged, env=dict(env, STUDIO_CLOUD_FOR_TESTS=str(cloud)))
+    check("a photo only marked as kept in iCloud is read and copied as ever", code == 0 and "Copied 2 finished photos" in text and "iCloud" not in text, text)
+    if not WINDOWS and os.geteuid() != 0:
+        os.chmod(flagged / "F1.jpg", 0)
+        shutil.rmtree(drop / "Flag")
+        code, text = run("posts.py", "bring", flagged, env=dict(env, STUDIO_CLOUD_FOR_TESTS=str(cloud)))
+        check("...and named as only in iCloud when it can't be read", code == 1 and "it is only in iCloud, and it couldn't be fetched" in text, text)
+        code, text = run("posts.py", "bring", flagged, env=env)
+        check("...while any other photo that can't be read keeps its own words", code == 1 and "iCloud" not in text and "wouldn't let me read" in text, text)
+        os.chmod(flagged / "F1.jpg", 0o644)
+
+
+def t2_t28_marks_stay_behind(work):
+    print("\nT2, T28. A photo locked in the camera makes an ordinary copy, and a mark a drive refuses never stops one")
+    base, home, env = world(work, "t2")
+    src = photo(base / "from" / "IMG_1.jpg", n=1)
+    os.utime(src, (1_700_000_000, 1_700_000_000))
+    if not hasattr(os, "chflags"):
+        skip("the locked photo", "this computer has no such lock (its own way is unproven)")
+    else:
+        os.chflags(src, 0x2)
+        try:
+            code, text, got = py("""
+import posts, this_computer as t
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+h = posts.copy_checked(src, dst)
+out([bool(h), t.locked_mark(dst), t.locked_mark(src), int(dst.stat().st_mtime), dst.read_bytes() == src.read_bytes(), sorted(p.name for p in dst.parent.iterdir())])
+""", env, src, base / "to" / "IMG_1.jpg")
+            check("the copy is whole, dated the same and not locked; the original keeps its lock (before: a locked copy, or none)",
+                  got == [True, False, True, 1_700_000_000, True, ["IMG_1.jpg"]], text)
+        finally:
+            os.chflags(src, 0)
+            if (base / "to" / "IMG_1.jpg").exists():
+                os.chflags(base / "to" / "IMG_1.jpg", 0)
+        part = photo(base / "to2" / "IMG_1.jpg.studio-partial", n=5)
+        os.chflags(part, 0x2)
+        code, text, got = py("""
+import posts
+out([bool(posts.copy_checked(Path(sys.argv[1]), Path(sys.argv[2]))), sorted(p.name for p in Path(sys.argv[2]).parent.iterdir())])
+""", env, src, base / "to2" / "IMG_1.jpg")
+        if part.exists():
+            os.chflags(part, 0)
+        check("a locked half-made copy an earlier version left is taken away and the copy made (before: it failed for ever)", got == [True, ["IMG_1.jpg"]], text)
+        theirs = photo(base / "to3" / "kept.jpg", n=6)
+        os.link(theirs, base / "to3" / "IMG_1.jpg.studio-partial")
+        os.chflags(theirs, 0x2)
+        code, text, got = py("""
+import posts, this_computer as t
+kept = Path(sys.argv[2]).with_name("kept.jpg")
+try:
+    posts.copy_checked(Path(sys.argv[1]), Path(sys.argv[2])); said = None
+except OSError as e:
+    said = posts.could_not(e)
+out([said, t.locked_mark(kept)])
+""", env, src, base / "to3" / "IMG_1.jpg")
+        os.chflags(theirs, 0)
+        check("a locked leftover that is also a photo of theirs keeps its lock, and the stop says a file is locked", got == ["a file with that name there is locked, so it can't be changed", True], text)
+    code, text, got = py("""
+import posts, shutil, errno
+def no(*a, **k):
+    raise OSError(errno.EINVAL, "Invalid argument")
+shutil.copystat = no
+if hasattr(os, "chflags"):
+    os.chflags = no
+out(bool(posts.copy_checked(Path(sys.argv[1]), Path(sys.argv[2]))))
+""", env, src, base / "to4" / "IMG_1.jpg")
+    check("a drive that refuses the marks: the copy is made all the same (before: it stopped there)", got is True, text)
+
+
+def t6_drive_under_another_name(work):
+    print("\nT6. The photo drive comes back under another name: the editing queue finds its backups")
+    base, home, env = world(work, "t6")
+    rec = pretend_backup(base)
+    disk = base / "drive"
+    plug(base, (disk, "DISK-1"))
+    run("studio_file.py", "set", "--drive", disk, env=env)
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    run("edit_queue.py", "add", "--night", rec, "--shoot", "s1", "--due", "2026-12-30", env=env)
+    rows = queue_rows(home)
+    check("each row keeps which drive its backup is on", len(rows) == 2 and all((x.get("drive") or {}).get("id") == "DISK-1" and x["drive"]["rel"] == ".studio/night1" for x in rows), rows)
+    again = base / "drive 1"
+    os.rename(disk, again)
+    plug(base, (again, "DISK-1"))
+    ask = """
+import edit_queue as e
+s = next(x for x in e.load()["shoots"] if x["shoot"] == "s1")
+f = e.folder_of(s)
+out([str(f), e.open_folder(s)[1]])
+"""
+    code, text, got = py(ask, env)
+    check("Open this folder goes to the shoot where it is today (before: \"Plug in ...\")", bool(got) and got[0] == str(again / "Smith_12-01-26"), text)
+    code, text = run("edit_queue.py", "scan", env=env)
+    rows = queue_rows(home)
+    check("a scan adds nothing twice, and the date stays (before: every shoot a second time)", code == 0 and [x["shoot"] for x in rows if x["due"]] == ["s1"] and len(rows) == 2, text + str(rows))
+    check("...and the rows are written as the drive is called today", all(x["studio"] == str(again / ".studio" / "night1") and Path(x["folder"]).is_dir() for x in rows), rows)
+    # another drive with the old name: never taken for this one
+    shutil.copytree(again, disk)
+    q = json.loads(rb(home / "queue.json"))
+    for x in q["shoots"]:
+        x["studio"], x["folder"] = x["studio"].replace("/drive 1/", "/drive/"), x["folder"].replace("/drive 1/", "/drive/")
+    (home / "queue.json").write_text(json.dumps(q), encoding="utf-8")
+    plug(base, (disk, "DISK-2"))
+    code, text, got = py("""
+import edit_queue as e
+s = next(x for x in e.load()["shoots"] if x["shoot"] == "s1")
+out([e.open_folder(s), e.make_posts(s)["state"], e.folder_of(s)])
+""", env)
+    check("a different drive under the old name: \"Plug in drive 1\" (what it was last called), and its photos are not opened for these", got == [[False, "Plug in drive 1 to open this one."], "unplugged", None], text)
+    # an older row with no note learns it; a place with no drive keeps the row as ever
+    for x in q["shoots"]:
+        x.pop("drive", None)
+    (home / "queue.json").write_text(json.dumps(q), encoding="utf-8")
+    run("edit_queue.py", "register", "--night", disk / ".studio" / "night1", env=env)
+    check("an older row learns its drive the next time its backup is registered", all(x["drive"]["id"] == "DISK-2" for x in queue_rows(home)) and len(queue_rows(home)) == 2, queue_rows(home))
+    base, home, env = world(work, "t6-own-disk")
+    run("edit_queue.py", "register", "--night", pretend_backup(base), env=env)
+    check("on the computer's own disk a row is what it always was", len(queue_rows(home)) == 2 and all("drive" not in x for x in queue_rows(home)), queue_rows(home))
+
+
+def t16_no_second_assistant_folder(work):
+    print("\nT16. The Assistant's settings are gone and its folder is on a drive: no second one is made")
+    base, home, env = world(work, "t16")
+    disk = base / "G PAPA"
+    disk.mkdir()
+    plug(base, (disk, "DISK-1"))
+    h = content_home(disk, env)
+    hand_kit(h)
+    for f in home.iterdir():
+        f.unlink() if f.is_file() else shutil.rmtree(f)
+    had = assistant_folders(base)
+    src = exports(base)
+    code, text = run("new_shoot.py", "make", src, env=env)
+    check("new_shoot.py make from the chat: stops, says what is there, and gives both ways on (before: a second folder in Pictures)",
+          code == 1 and "an Assistant folder with 1 post kit on G PAPA" in text and f'adopt --home "{h}"' in text and assistant_folders(base) == had, text + str(assistant_folders(base)))
+    code, text = run("new_shoot.py", "make", src, "--job", env=env)
+    job = json.loads(rb(home / "new-shoot-job.json") or b"{}")
+    check("+ A new shoot on the page: its line sends them to the chat, with no path", code == 1 and job.get("state") == "stopped" and "Say hi to the Assistant" in job.get("words", "")
+          and str(base) not in job.get("words", "") and assistant_folders(base) == had, job)
+    code, text = run("posts.py", "setup", "--where", "Pictures", env=env)
+    check("posts.py setup stops the same way", code == 1 and "adopt --home" in text and assistant_folders(base) == had, text)
+    code, text = run("studio_file.py", "adopt", "--home", h, env=env)
+    code, text = run("new_shoot.py", "make", src, env=env)
+    check("on their yes the one there is used", code == 0 and len(list((h / "Your Content").iterdir())) == 2 and assistant_folders(base) == had, text)
+    for f in home.iterdir():
+        f.unlink() if f.is_file() else shutil.rmtree(f)
+    code, text = run("posts.py", "setup", "--home", h, env=env)
+    check("naming that very folder is no second one: used as it is", code == 0 and assistant_folders(base) == had, text)
+    for f in home.iterdir():
+        f.unlink() if f.is_file() else shutil.rmtree(f)
+    code, text = run("posts.py", "setup", "--where", "Pictures", "--another", env=env)
+    check("and a new one is made when they say so", code == 0 and len(assistant_folders(base)) == 2, text)
+    base, home, env = world(work, "t16-first")
+    (base / "Empty").mkdir()
+    plug(base, (base / "Empty", "DISK-9"))
+    code, text = run("new_shoot.py", "make", exports(base), env=env)
+    check("a first-timer with an empty drive plugged in: made as ever, nothing asked", code == 0 and assistant_folders(base) == ["folders/Pictures/The Assistant"], text)
+    # a scan can be pointed at the place that was taken up again
+    base, home, env = world(work, "t16-scan")
+    pretend_backup(base)
+    run("edit_queue.py", "scan", env=env)
+    before = len(queue_rows(home))
+    code, text = run("edit_queue.py", "scan", "--place", base / "drive", env=env)
+    check("edit_queue.py scan --place finds the backups put away there", before == 0 and code == 0 and len(queue_rows(home)) == 2, text)
+
+
+def t20_settings_that_cant_be_read(work):
+    print("\nT20. Settings that can't be read are never taken for a first-timer's")
+    line = "I can't read your settings right now, so I haven't changed anything."
+    base, home, env = world(work, "t20")
+    h = content_home(base, env)
+    hand_kit(h)
+    rec = pretend_backup(base)
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    src = exports(base)
+    (home / "studio.prev.json").unlink(missing_ok=True)
+    (home / "studio.json").write_text('{"posts": {"ho', encoding="utf-8")
+    was = rb(home / "studio.json")
+    said = {}
+    for name, args in (("new_shoot.py", ("make", src)), ("posts.py", ("list",)), ("posts.py ", ("setup", "--where", "Pictures")), ("posts.py  ", ("show",)),
+                       ("find_exports.py", ("--night", rec, "--shoot", "s1", "--remember", src)), ("edit_queue.py", ("scan",)), ("edit_queue.py ", ("posts", "Smith")),
+                       ("kit.py", ("voice", "--audience", "clients")), ("canva_kit.py", ("templates", "--carousel", "X"))):
+        code, text = run(name.strip(), *args, env=env)
+        said[name + args[0]] = code != 0 and line in text and "Traceback" not in text
+    check("every way in stops with the one plain line (before: a second Assistant folder in Pictures)", all(said.values()), said)
+    check("...nothing was made, and the file is exactly as it was", assistant_folders(base) == ["The Assistant"] and rb(home / "studio.json") == was, assistant_folders(base))
+    code, text = run("edit_queue.py", "register", "--night", rec, env=env)
+    check("a backup's last step does not need the settings and still works", code == 0, text)
+
+
+def t22_own_disk_full(work):
+    print("\nT22. The computer's own disk is full: said before the first copy")
+    base, home, env = world(work, "t22")
+    h = content_home(base, env)
+    src = exports(base)
+    photo(h / "Drop a shoot here" / "Lake" / "L1.jpg", n=1)
+    run("posts.py", "look", env=env)
+    full = dict(env, STUDIO_OWN_DISK_FREE_FOR_TESTS="1000")
+    before = sorted(p for p in h.rglob("*") if p.suffix == ".jpg")
+    said = {}
+    for script, args in (("new_shoot.py", ("make", src)), ("posts.py", ("bring", src)), ("posts.py", ("sort", "--one", "Lake")), ("kit.py", ("start", "--folder", src))):
+        code, text = run(script, *args, env=full)
+        said[script + " " + args[0]] = code == 1 and "own disk is full" in text and "Traceback" not in text
+    check("each command that copies stops with the plain line, and nothing is copied (before: it copied on)", all(said.values()) and sorted(p for p in h.rglob("*") if p.suffix == ".jpg") == before, said)
+    code, text = run("posts.py", "sort", "--one", "Lake", env=env)
+    check("with room again the same command works", code == 0, text)
+
+
+def t49_follow_settle(work):
+    print("\nT49. A backup put away after its shoots were queued: the queue and an older-style post kit follow it")
+    base, home, env = world(work, "t49")
+    h = content_home(base, env)
+    rec = pretend_backup(base)
+    place = base / "drive"
+    day = place / "2026-12-01 card two"                  # as it was before it was put away: everything in its day folder
+    day.mkdir()
+    os.rename(rec, day / "_studio")
+    for f in ("Smith_12-01-26", "Jones_12-01-26"):
+        os.rename(place / f, day / f)
+    for i in range(1, 4):
+        photo(day / "Smith_12-01-26" / "Exports" / f"IMG_110{i}.jpg", n=i)
+    run("edit_queue.py", "register", "--night", day / "_studio", env=env)
+    run("edit_queue.py", "add", "--night", day / "_studio", "--shoot", "s1", "--due", "2026-12-30", env=env)
+    kit = hand_kit(h)
+    r = json.loads(rb(kit / ".kit" / "kit.json"))
+    r.update({"night": str(day), "shoot_id": "s1", "photos_dir": str(day / "Smith_12-01-26" / "Exports"), "source": "backup"})
+    (kit / ".kit" / "kit.json").write_text(json.dumps(r), encoding="utf-8")
+    other = hand_kit(h, folder="Another", name="Another")
+    other_was = rb(other / ".kit" / "kit.json")
+    rec.parent.mkdir(exist_ok=True)
+    os.rename(day / "_studio", rec)
+    for f in ("Smith_12-01-26", "Jones_12-01-26"):
+        os.rename(day / f, place / f)
+    day.rmdir()
+    code, text = run("edit_queue.py", "follow-settle", "--from", day, "--to", rec, env=env)
+    rows = queue_rows(home)
+    check("both rows point at the settled records and folders, the due date kept (before: no such command, and a second set of rows)",
+          code == 0 and len(rows) == 2 and all(x["studio"] == str(rec) and Path(x["folder"]).is_dir() for x in rows) and [x["due"] for x in rows if x["shoot"] == "s1"] == ["2026-12-30"], text + str(rows))
+    r = json.loads(rb(kit / ".kit" / "kit.json"))
+    check("the post kit follows: its backup, and its photos where they went", r["night"] == str(rec) and r["photos_dir"] == str(place / "Smith_12-01-26" / "Exports")
+          and r["photos_dir_before"] == [str(day / "Smith_12-01-26" / "Exports")], r)
+    check("another post kit is not touched", rb(other / ".kit" / "kit.json") == other_was)
+    was = rb(home / "queue.json"), rb(kit / ".kit" / "kit.json")
+    code, text = run("edit_queue.py", "follow-settle", "--from", day / "_studio", "--to", rec, env=env)
+    check("run again: nothing changes", code == 0 and "Nothing pointed" in text and (rb(home / "queue.json"), rb(kit / ".kit" / "kit.json")) == was, text)
+    code, text = run("edit_queue.py", "register", "--night", rec, env=env)
+    check("the backup's last step then adds nothing twice", code == 0 and len(queue_rows(home)) == 2, text)
+    code, text = run("edit_queue.py", "follow-settle", "--from", day, "--to", base / "nowhere", env=env)
+    check("no records there: stops, nothing changed", code == 1 and "Nothing changed." in text, text)
+
+
+def t51_a_dead_job_reads_as_dead(work):
+    print("\nT51. A copy cut off by a restart is not \"still copying\" because another program has its number")
+    base, home, env = world(work, "t51")
+    content_home(base, env)
+    src = exports(base)
+    ask = """
+import new_shoot, os
+def rec(**k):
+    new_shoot.JOB.write_text(json.dumps(dict({"state": "working", "words": "Copying", "done": 1, "of": 9, "pid": int(sys.argv[1])}, **k)))
+    return new_shoot.job()["state"]
+a = [rec(lock=True), rec()]
+import kit
+with kit._held(new_shoot.LOCK, 2.0):
+    a.append(rec(lock=True))
+out(a)
+"""
+    code, text, got = py(ask, env, os.getpid())         # a number that belongs to a program that is running: this test
+    check("the lock is free: stopped, whoever has the number now (before: working for ever); an older record goes by its number; the lock held: working",
+          got == ["stopped", "working", "working"], text)
+    code, text, got = py("""
+import new_shoot, posts
+seen = []
+real = posts.copy_checked
+def look(src, dst, aside=None):
+    seen.append([json.loads(new_shoot.JOB.read_text()).get("lock"), new_shoot.job()["state"]])
+    return real(src, dst, aside)
+posts.copy_checked = look
+code = new_shoot.run_job(sys.argv[1])
+out([code, seen, new_shoot.job()["state"]])
+""", env, src)
+    check("a job that is running says it holds the lock and reads as working; when it is done, as done", got == [0, [[True, "working"]] * 2, "done"], text)
+
+
+def n16_rename_the_queue_never_heard(work):
+    print("\nN16. A rename or a join the editing queue was never told of is told at the backup's next register")
+    base, home, env = world(work, "n16")
+    rec = pretend_backup(base)
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    place = base / "drive"
+    os.rename(place / "Smith_12-01-26", place / "Hannah_12-01-26")
+    d = json.loads(rb(rec / "shoots.json"))
+    d["shoots"][0].update(name="Hannah", folder="Hannah_12-01-26", joined=[{"id": "s2", "name": "Jones"}])
+    d["shoots"] = d["shoots"][:1]
+    (rec / "shoots.json").write_text(json.dumps(d), encoding="utf-8")
+    (rec / "rename-log.json").write_text(json.dumps({"renames": [{"shoot": "s1", "queue_told": True}]}), encoding="utf-8")
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    check("a log that says it was told: only the name follows, as ever", [x["folder"] for x in queue_rows(home)] == [str(place / "Smith_12-01-26"), str(place / "Jones_12-01-26")], queue_rows(home))
+    (rec / "rename-log.json").write_text(json.dumps({"renames": [{"shoot": "s1", "queue_told": False}]}), encoding="utf-8")
+    code, text = run("edit_queue.py", "register", "--night", rec, env=env)
+    q = json.loads(rb(home / "queue.json"))
+    check("one that says it was not: the folder follows, and the shoot joined away leaves the lists and is kept (before: the old folder, and a shoot that is no more)",
+          code == 0 and [(x["name"], x["folder"]) for x in q["shoots"]] == [("Hannah", str(place / "Hannah_12-01-26"))]
+          and [(x["shoot"], x["joined_into"]) for x in q.get("joined") or []] == [("s2", "s1")], q)
+    was = rb(home / "queue.json")
+    run("edit_queue.py", "register", "--night", rec, env=env)
+    check("run again: nothing changes", rb(home / "queue.json") == was)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [n42_queue_one_at_a_time, n33_kit_record_writers, n29_records_never_read_as_empty, d24_leftover_partial,
@@ -1584,11 +1970,14 @@ def main():
               t45_names_in_other_capitals, n31_cut_off_sort_keeps_the_record, t10_same_folder_other_photos,
               t46_photo_numbers_never_start_again, t47_cut_off_make_posts, t48_your_content_renamed,
               n28_flushed_before_done, n30_theirs_set_aside, n32_killed_bring_carries_on, n43_one_backup_two_spellings,
-              n44_look_only_looks]
+              n44_look_only_looks,
+              d4_never_on_a_card, d13_only_in_icloud, t2_t28_marks_stay_behind, t6_drive_under_another_name,
+              t16_no_second_assistant_folder, t20_settings_that_cant_be_read, t22_own_disk_full, t49_follow_settle,
+              t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
         for g in groups:
-            if only and only != g.__name__:
+            if only and g.__name__ not in only.split(","):
                 continue
             try:
                 g(work)
