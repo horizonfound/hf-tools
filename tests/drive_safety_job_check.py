@@ -24,13 +24,15 @@ One group per entry, each with the fault it closes and the ordinary day it must 
   t22   the computer's own disk is full: said before anything is started
   d2    Your backups: "Two copies" is not said over a copy that is gone from its drive
   t3    the live picture takes every raw kind there is
+  joined  the other areas' real code on the far side of every call: night.py, backup.py, settle.py, second_copy.py,
+        name_shoots.py, home_base.py, edit_queue.py and sort.py, end to end on pretend cards and drives
   page  (--chrome only) n2, n7, d6 and t20 on the pages themselves, in a hidden Chrome
 
 Everything is pretend: a scratch STUDIO_HOME per group, pretend drives and cards (temp folders handed over
 through STUDIO_DRIVES_FOR_TESTS, so the drives really plugged in are never looked at). No browser, page
 server or port without --chrome; never a window. Nothing on the real ~/.studio, no real card or drive.
 
-    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9,t4,t33,n2,n7,d6,says,t5,t6,t8,t20,t22,d2,t3]
+    python3 tests/drive_safety_job_check.py [--only t21,d9,d18,t9,t4,t33,n2,n7,d6,says,t5,t6,t8,t20,t22,d2,t3,joined]
     lockf -k <the shared chrome lock> python3 tests/guard.py 3000 python3 tests/drive_safety_job_check.py --chrome [--port 9711]
 
 DRIVE_SAFETY_SCRIPTS=<folder> points the test at another copy of the scripts (how each check was seen to fail
@@ -1380,6 +1382,329 @@ def t3_checks(work):
           r == {"A.CR3": "JPEG .CR3", "A.3FR": "JPEG .3FR", "A.IIQ": "JPEG .IIQ", "A.GPR": "JPEG .GPR", "A.TXT": None}, str(r))
 
 
+# ---------------------------------------------------------------- the areas joined: the real code on both sides
+
+# One very long clip: every block backup.py reads back of BIG.MOV takes a second and a half (a program's own start-up file).
+SLOW_READ = """import hashlib, os, sys, time
+if os.path.basename(sys.argv[0] or "") == "backup.py":
+    real = hashlib.sha256
+    class Slow:
+        def __init__(self, *a):
+            f = sys._getframe(1)
+            self.h, self.slow = real(*a), f.f_code.co_name == "sha256_of" and "BIG.MOV" in str(f.f_locals.get("path", ""))
+        def update(self, b):
+            if self.slow:
+                time.sleep(1.5)
+            self.h.update(b)
+        def hexdigest(self): return self.h.hexdigest()
+        def digest(self): return self.h.digest()
+    hashlib.sha256 = Slow
+"""
+
+
+def go_job(env, slot, dest, *more):
+    code, out = run("backup_job.py", "start", "--source", slot, "--dest", dest, *more, env=env)
+    return wait(env) if code == 0 else {"state": "not started", "line": out}
+
+
+def plain_day(work, name, photos=4):
+    base, home, env = world(work, name)
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), photos)], first_number=1001)
+    dest = base / "drives" / "G PAPA" / "CLIENT WORK"
+    dest.mkdir()
+    return base, home, env, slot, dest
+
+
+def on_card(slot):
+    return sorted((str(p.relative_to(slot)), p.stat().st_size, p.stat().st_mtime_ns) for p in Path(slot).rglob("*") if p.is_file())
+
+
+def settled_records(dest):
+    return sorted((x for x in (Path(dest) / ".studio").iterdir() if (x / "manifest.json").is_file()), key=lambda x: x.stat().st_mtime)
+
+
+def j_beat(work):
+    print("T4 joined. The real copy says it is still reading; the page's watchdog waits for it")
+    base, home, env, slot, dest = plain_day(work, "j-beat", 2)
+    with open(slot / "DCIM" / "100CANON" / "BIG.MOV", "wb") as f:
+        f.truncate(9 * 8 * 1024 * 1024)
+    hook = base / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(SLOW_READ, encoding="utf-8")
+    t0 = time.monotonic()
+    st = go_job(dict(env, PYTHONPATH=str(hook), STUDIO_BACKUP_JOB_QUIET_FOR_TESTS="7"), slot, dest)
+    log = (home / "logs" / "backup-job.log").read_text(encoding="utf-8", errors="replace")
+    check("a clip that takes twice the watchdog's limit to read back: the backup finishes "
+          "(before: stopped there, and stopped again at every Try again)", st.get("state") == "done" and time.monotonic() - t0 > 13 and "WATCHDOG" not in log, f"{st} {log[-800:]}")
+
+
+def j_waiting(work):
+    print("T33 joined. The chat's own command leaves the note, and takes it away")
+    base, home, env, slot, dest = plain_day(work, "j-wait", 12)
+    chat = ["--source", slot, "--dest", dest, "--name", "monday card", "--date", "2026-12-21"]
+    code, out = run("night.py", *chat, env=env)
+    note = home / "backup-waiting.json"
+    check("night.py stops for the look and leaves the note itself", code == 4 and note.is_file(), f"{code} {out[-300:]}")
+    code, out = run("backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+    check("... a start from the home page is refused, by that note alone", code == 2 and WAITING in out, f"{code} {out}")
+    st = dest / "2026-12-21 monday card" / "_studio"
+    groups = [g["id"] for g in json.loads((st / "groups.json").read_text(encoding="utf-8"))["groups"]]
+    (st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": [{"id": "s1", "suggested": "Beach", "groups": groups, "photos": 12, "recap": "x", "why": "t"}]}), encoding="utf-8")
+    code, out = run("night.py", *chat, env=env)
+    waits = run("backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+    check("... stopped again for the picks: still waiting, still refused", code == 7 and note.is_file() and waits[0] == 2 and WAITING in waits[1], f"{code} {out[-300:]} {waits}")
+    code, out = run("night.py", *chat, "--no-peeks", env=env)
+    check("... carried on to its end: the note is gone, the page can start that card again", code == 0 and not note.exists()
+          and py(env, f"import backup_job as b\nout(b.waiting_on_assistant({str(slot)!r}))") is False, f"{code} {out[-300:]}")
+
+
+def j_outcomes(work):
+    print("D8, D17, T34 joined. The real night.py's answer about a card that was backed up before")
+    base, home, env, slot, dest = plain_day(work, "j-say")
+    before = on_card(slot)
+    st = go_job(env, slot, dest)
+    check("(the card is backed up)", st.get("state") == "done" and view(env).get("safe_format") is True, str(st))
+    st = go_job(env, slot, dest)
+    v = view(env)
+    check("the ordinary second time: Done, already backed up, as before", st.get("state") == "done" and st.get("already") is True
+          and st.get("line") == "This card was already backed up, so there was nothing to copy." and v.get("head") == DONE_HEAD, f"{st} {v}")
+    rec = settled_records(dest)[-1]
+    man, prev = rec / "manifest.json", rec / "manifest.prev.json"
+    good, good_prev = man.read_bytes(), prev.read_bytes() if prev.exists() else None
+
+    man.write_bytes(b"")
+    if good_prev is not None:
+        prev.write_bytes(b"")
+    st = go_job(env, slot, dest)
+    v = view(env)
+    check("its list of files can't be read: \"I can't tell\", nothing copied, never Done", st.get("state") == "problem"
+          and str(v.get("head")).startswith("I can't tell whether this card is already backed up") and bool(v.get("again")) and len(photos_on(dest)) == 4, f"{st} {v} {photos_on(dest)}")
+    man.write_bytes(good)
+    if good_prev is not None:
+        prev.write_bytes(good_prev)
+
+    sid = json.loads((rec / "shoots.json").read_text(encoding="utf-8"))["shoots"][0]["id"]
+    run("rename_shoot.py", rec, "--shoot", sid, "--name", "Aurora", env=dict(env, STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{base / 'cut'}"))
+    half = py(env, f"import second_copy\nout(second_copy.join_in_hand({str(rec)!r}))")
+    if half is True:
+        st = go_job(env, slot, dest)
+        v = view(env)
+        check("a rename of it was cut off: it has to finish first, nothing copied, never Done", st.get("state") == "problem"
+              and str(v.get("head")).startswith("A rename or join of this backup has to finish first") and len(photos_on(dest)) == 4, f"{st} {v}")
+        run("rename_shoot.py", rec, "--shoot", sid, "--name", "Aurora", env=env)
+        st = go_job(env, slot, dest)
+        check("... the rename finished: Done again", st.get("state") == "done", str(st))
+    else:
+        check("a rename can be cut off part way for the test", False, str(half))
+
+    hurt = sorted(x for x in dest.rglob("*.JPG") if ".studio" not in x.parts)[1]
+    old = hurt.stat()
+    hurt.write_bytes(b"")
+    os.utime(hurt, ns=(old.st_atime_ns, old.st_mtime_ns))
+    st = go_job(env, slot, dest)
+    v = view(env)
+    check("one of its photos on the drive is empty now: the card says so, no Try again, never Done", st.get("state") == "problem" and st.get("damaged") is True
+          and str(v.get("head")).startswith("This card was backed up, but 1") and not v.get("again") and not v.get("safe_format"), f"{st} {v}")
+    check("... and Eject my card does not call it backed up", py(env, f"import eject_card\nout(eject_card.backed_up({str(slot)!r}))") is False)
+    check("(nothing on the card changed in any of it)", on_card(slot) == before)
+
+
+def j_unlisted(work):
+    print("D6 joined. A folder on the card that would not list, through the real copy, the real job, and a second start")
+    if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        skip("a folder that will not list, for real", "this computer lets every folder be listed")
+        return
+    base, home, env, slot, dest = plain_day(work, "j-unlisted")
+    B.card_at(slot, [(D4.replace(hour=11), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
+    shut = slot / "DCIM" / "101CANON"
+    os.chmod(shut, 0)
+    try:
+        st = go_job(env, slot, dest, "--second", base / "drives" / "LaCie")
+        v = view(env)
+        check("finished, \"Keep the card\", the second copy made, never safe to format", st.get("state") == "done" and st.get("unlisted") is True and v.get("sub") == UNLISTED
+              and not v.get("safe_format") and st.get("second_ok") is True, f"{st} {v}")
+        r = py(env, "import backup_popup as p, cards\nout({'recent': [x['checked'] for x in p.recent_backups()], 'cards': len(cards.load()['cards'])})")
+        check("... the box's last backups don't say every one checked, and the card is not on the list of safe cards", r == {"recent": [False], "cards": 0}, str(r))
+        st = go_job(env, slot, dest)
+        said = run("backup_job.py", "status", "--words", env=env)[1]
+        check("... started again with nothing changed: never \"there was nothing to copy\"", st.get("state") == "done" and "nothing to copy" not in str(st.get("line")) + said
+              and UNLISTED in said, f"{st} {said}")
+        if st.get("already"):
+            check("... it says the card was backed up as far as it could be read", "as far as it could be read" in str(st.get("line")), str(st))
+        check("... and Eject my card refuses", py(env, f"import eject_card\nout(eject_card.backed_up({str(slot)!r}))") is False)
+    finally:
+        os.chmod(shut, 0o755)
+    st = go_job(env, slot, dest)
+    v = view(env)
+    check("the folder lists again: its photos are copied, and only then is the card safe to format", st.get("state") == "done" and v.get("safe_format") is True
+          and {f"IMG_{n}.JPG" for n in range(2001, 2004)} <= set(photos_on(dest)), f"{st} {v} {photos_on(dest)}")
+
+
+def j_not_listed(work):
+    print("T23 joined. Whole, but not on Your backups: finished, and said")
+    base, home, env, slot, dest = plain_day(work, "j-list")
+    (home / "queue.json").mkdir()           # the list of shoots can't be read or saved
+    st = go_job(env, slot, dest, "--second", base / "drives" / "LaCie")
+    v = view(env)
+    check("every photo is copied, checked and in its folder: finished, with the line, and the second copy is still made "
+          "(before: \"The backup stopped with a problem\")", st.get("state") == "done" and str(st.get("line")).startswith("The backup itself is whole")
+          and v.get("checked") is True and st.get("second_ok") is True and str(work) not in str(st.get("line")), f"{st} {v}")
+    os.rmdir(home / "queue.json")
+    st = go_job(env, slot, dest)
+    rows = py(env, "import backups_page as b\nout(len(b.data()['rows']))")
+    check("... the same card again, as the line says: its shoot is on Your backups, nothing copied twice", st.get("state") == "done" and rows == 1 and len(photos_on(dest)) == 4, f"{st} {rows}")
+
+
+def j_reader(work):
+    print("D5 joined. A second drive that is in a card reader: asked in the box, before the backup")
+    base, home, env, slot, dest = plain_day(work, "j-reader")
+    lacie = base / "drives" / "LaCie"
+    set_rows(base, LaCie={"removable": True, "id": "SECOND"})
+    rows = py(env, "import backup_popup as p\nout(p.state()['drives'])")
+    by = {r["name"]: r for r in rows} if isinstance(rows, list) else {}
+    check("the drive in a card reader carries the second copy's own line; the ordinary drive is what it was",
+          "is in a card reader" in by.get("LaCie", {}).get("reader", "") and sorted(by.get("G PAPA", {})) == ["d", "free", "name"], str(rows))
+    press = ("import backup_popup as p\nn = {{x['name']: i for i, x in enumerate(p.drive_rows())}}\n"
+             "b = {{'source': 'card', 'card': 'EOS_DIGITAL', 'shoot_name': '', 'dest': {{'d': n['G PAPA'], 'name': 'G PAPA', 'path': ['CLIENT WORK']}}, "
+             "'second': dict({{'d': n['LaCie'], 'name': 'LaCie', 'path': []}}{asked})}}\n"
+             "try:\n    x = p.start(b)\nexcept p.Refused as r:\n    x = {{'ok': False, 'words': r.words}}\nout({{'ok': x.get('ok'), 'words': x.get('words')}})")
+    r = py(env, press.format(asked=""))
+    check("without their yes: said before anything starts, nothing saved, nothing written on it (before: refused only after the backup)",
+          r.get("ok") is False and "card reader" in str(r.get("words")) and not (home / "backup-job.json").exists() and not (home / "studio.json").exists() and not list(lacie.iterdir()), str(r))
+    check("... any other answer than yes is not one", py(env, press.format(asked=", asked=False")).get("ok") is False)
+    r = py(env, press.format(asked=", asked=True"))
+    st = wait(env)
+    check("with their yes: the backup runs and the real second copy is made", r.get("ok") is True and st.get("state") == "done" and st.get("second_ok") is True
+          and [x for x in photos_on(lacie)] == [x for x in photos_on(dest)], f"{r} {st}")
+    rows = py(env, "import backup_popup as p\nout([sorted(x) for x in p.state()['drives']])")
+    check("... and that drive is not asked about again", rows == [["d", "free", "name"]] * 2, str(rows))
+    # Try again keeps the yes
+    f = home / "backup-job.json"
+    j = json.loads(f.read_text(encoding="utf-8"))
+    check("(the yes is on the job's record, for Try again)", j["private"].get("second_asked") is True)
+    r = py(env, "import backup_popup as p\ngot = {}\nclass M:\n    OUR_WORDS = {}\n    def start(self, s, d, **k):\n        got.update(k)\n        return {'ok': True}\np.job_module = lambda: M()\n"
+                "rec = p.job_record()\nrec = dict(rec, state='problem')\np.job_record = lambda: rec\np.again()\nout(got.get('second_asked'))")
+    check("... Try again carries it", r is True, str(r))
+
+
+def j_damaged(work):
+    print("T24 joined. Photos on the drive that went bad before the backup was put away")
+    base, home, env, slot, dest = plain_day(work, "j-damaged")
+    chat = ["--source", slot, "--dest", dest, "--name", "monday card", "--date", "2026-12-21", "--by-time", "--no-second"]
+    code, out = run("night.py", *chat, env=dict(env, STUDIO_HOME=str(home)))
+    rec = settled_records(dest)[-1]
+    ask = f"import eject_card, backup_job, backups_page, backup_popup\nout({{'ok': eject_card.backed_up({str(slot)!r}), 'line': backup_job.damaged_in({str(rec)!r}), 'rows': [x['checked'] for x in backups_page.data()['rows']], 'recent': [x['checked'] for x in backup_popup.recent_backups()]}})"
+    r = py(env, ask)
+    check("the ordinary day: backed up, checked, nothing to say", code == 0 and r == {"ok": True, "line": "", "rows": [True], "recent": [True]}, f"{code} {r}")
+    log = rec / "settle-log.json"
+    was, mark = log.read_text(encoding="utf-8"), (rec / "settled.json").read_text(encoding="utf-8")
+    name = photos_on(dest)[0]
+    log.write_text(json.dumps(dict(json.loads(was), damaged=[name])), encoding="utf-8")
+    check("... a note left from before, the backup put away since: still nothing", py(env, ask) == r)
+    (rec / "settled.json").unlink()
+    r = py(env, ask)
+    check("the last step found damaged photos and did not put the backup away: the card is kept everywhere",
+          r.get("ok") is False and "may be damaged" in str(r.get("line")) and "Keep the card" in r["line"] and r.get("rows") == [False] and r.get("recent") == [False], str(r))
+    (rec / "settled.json").write_text(mark, encoding="utf-8")
+    log.write_text(was, encoding="utf-8")
+
+    # the last step's own stops, word for word, reach the home card
+    r = py(env, "import backup_job as b, settle\nout({k: b.settle_said(['x', '  ' + settle.OUR_WORDS[k], 'STOP']) for k in b.SETTLE_SAYS})")
+    check("each stop of the last step is said in its own words, with Try again in place of say go",
+          len(r) == 7 and all(r.values()) and not any("ay go" in x for x in r.values()) and all(len(x) <= 300 for x in r.values()), str(r))
+    check("... and any other line is none of them", py(env, "import backup_job as b\nout(b.settle_said(['Say go and more', '']))") is None)
+
+
+def j_rename(work):
+    print("Rename on Your backups, joined with the rename's own words, and T6's other drive")
+    base, home, env = world(work, "j-rename")
+    set_rows(base, **{"G PAPA": {"id": "PHOTO"}, "LaCie": {"id": "OTHER"}})
+    slot = add_card_slot(base)
+    B.card_at(slot, [(D4.replace(hour=9), 3)], first_number=1001)
+    drive = base / "drives" / "G PAPA"
+    dest = drive / "CLIENT WORK"
+    dest.mkdir()
+    go_job(env, slot, dest)
+    rec = settled_records(dest)[-1]
+    press = "import backups_page as b, name_shoots, time\ni = b.data()['rows'][0]['id']\na = b.rename({'id': i, 'name': 'Aurora'})[0]\n"
+    log = rec / "rename-log.json"
+    log.write_bytes(b'{"renames": [')
+    r = py(env, press + f"out({{'words': a.get('words'), 'mine': name_shoots.stuck_line({str(rec)!r}), 'needs': name_shoots.OUR_WORDS['needs_look']}})")
+    check("its list of renames can't be read: the rename's own plain words, not \"needs a look\"", r.get("words") and r["words"] == r.get("mine") and r["words"] != r.get("needs") and str(work) not in r["words"], str(r))
+    log.unlink()
+    r = py(env, press + "for _ in range(200):\n    s = b.rename_status(i)\n    if s['state'] != 'working':\n        break\n    time.sleep(0.2)\n"
+                "out({'a': a, 's': s['state'], 'rows': [x['name'] for x in b.data()['rows']]})")
+    check("(the ordinary rename: the folder is renamed)", r.get("s") == "done" and r.get("rows") == ["Aurora"] and any(x.name.startswith("Aurora") for x in dest.iterdir()), str(r))
+    ident = json.loads((home / "queue.json").read_text(encoding="utf-8"))["shoots"][0]["id"]
+    os.rename(drive, base / "away")
+    shutil.copytree(str(base / "away"), str(drive))
+    set_rows(base, **{"G PAPA": {"id": "STRANGER"}})
+    r = py(env, f"import backups_page as b\nout(b.rename({{'id': {ident!r}, 'name': 'Borealis'}})[0])")
+    check("another drive at that path today: nothing on it is renamed, and it says to plug in the photo drive", r.get("ok") is False and "G PAPA" in str(r.get("words"))
+          and not any(x.name.startswith("Borealis") for x in (drive / "CLIENT WORK").iterdir()), str(r))
+
+
+def j_kinds(work):
+    print("T3 joined. A kind the Assistant can't show is not \"not a photo\"")
+    base, home, env, slot, dest = plain_day(work, "j-kinds")
+    (slot / "DCIM" / "100CANON" / "CLIP.MTS").write_bytes(b"a clip of a kind nothing here reads" * 40)
+    st = go_job(env, slot, dest)
+    line = str(st.get("line"))
+    check("a camcorder's .mts on a card: copied, set aside, and called what it is", st.get("state") == "done" and "a kind the Assistant can't show (mts)" in line
+          and "not a photo or a video clip" not in line, str(st))
+
+
+def j_ledger(work):
+    print("T21 joined. The card list after the settle, and after it is lost")
+    base, home, env, slot, dest = plain_day(work, "j-ledger")
+    go_job(env, slot, dest)
+    rec = settled_records(dest)[-1]
+    r = py(env, "import cards\nout({'state': cards.state(), 's': [s['folder'] for e in cards.load()['cards'].values() for s in e['sessions']]})")
+    check("the settle's own repoint: the list names where the records are now", r.get("state") == "ok" and r.get("s") == [str(rec)], str(r))
+    for f in home.glob("cards*.json"):
+        f.write_bytes(b"")
+    st = go_job(env, slot, dest)
+    check("the list emptied: the card is found on the drive all the same, nothing is copied twice", st.get("state") == "done" and st.get("already") is True and len(photos_on(dest)) == 4, f"{st} {photos_on(dest)}")
+
+
+def j_second_limit(work):
+    print("T4. The second copy's watchdog allows for one very long clip")
+    base, home, env = world(work, "j-limit")
+    s = base / "rec"
+    s.mkdir()
+    ask = f"import backup_job as b\nout(b.Job({{'private': {{}}}}).second_limit({str(s)!r}))"
+    got = []
+    for size in (30_000_000, 4_000_000_000, 30_000_000_000):
+        (s / "manifest.json").write_text(json.dumps({"files": {"a": {"size": size}, "b": {"size": 5}}}), encoding="utf-8")
+        got.append(py(env, ask))
+    (s / "manifest.json").write_text("", encoding="utf-8")
+    check("ordinary files: ten minutes, as before; a 30 GB clip: long enough to write it and read it back", got + [py(env, ask)] == [600, 600, 3000, 600], str(got))
+
+
+def j_updated(work):
+    print("N7 joined. The Assistant is updated while its backup runs")
+    base, home, env, slot, dest = plain_day(work, "j-update", 3)
+    d = base / "skills" / "studio-manager" / "scripts"
+    shutil.copytree(str(SCRIPTS), str(d), ignore=shutil.ignore_patterns("__pycache__"))
+    (d / "index.py").write_text("import sys\nsys.exit(2)\n", encoding="utf-8")       # what a script that is gone answers with
+    run_in(d, "backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+    st = wait(env)
+    v = view(env)
+    check("a step that is gone after the copy: \"stopped before it finished\", never \"before it started copying\"", st.get("state") == "problem"
+          and st.get("done") == 4 and "before it finished" in str(st.get("line")) and v.get("again"), f"{st} {v}")
+    st = go_job(env, slot, dest)
+    check("... Try again with the new version finishes it, nothing copied twice", st.get("state") == "done" and len(photos_on(dest)) == 3, f"{st} {photos_on(dest)}")
+
+
+def joined_checks(work):
+    for fn in (j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
+        try:
+            fn(work)
+        except Exception:  # noqa: BLE001
+            check(f"{fn.__name__}: ran to its end", False, traceback.format_exc())
+
+
 # ---------------------------------------------------------------- the pages themselves (--chrome)
 
 def page_checks(work, port):
@@ -1439,6 +1764,30 @@ def page_checks(work, port):
             c.wait_for(f"{bar} && !{bar}.hidden", 30)
             btns = c.js(f"[...{bar}.querySelectorAll('.acts button')].map(b => b.textContent)")
             check("a stop with no report: Try again and Close, no See the report", btns == ["Try again", "Close"], str(btns))
+            # D5 in the box: the line about a drive in a card reader, and the press that is their yes
+            for reader in (False, True):
+                set_rows(base, LaCie={"removable": reader})
+                c.open(url + "/home")
+                c.wait_for("!!document.getElementById('s1')", 30)
+                c.js("document.getElementById('s1').click()")
+                c.wait_for("!!document.querySelector('#bkDrives .dv')", 20)
+                c.js("[...document.querySelectorAll('#bkDrives .dv')].find(x => x.innerText.includes('G PAPA')).click()")
+                c.wait_for("!!document.querySelector('#bkFl .bkfrow')", 20)
+                c.js("[...document.querySelectorAll('#bkFl .bkfrow')].find(x => x.innerText.includes('CLIENT WORK')).click()")
+                c.wait_for("!!document.getElementById('bkHere')", 20)
+                c.js("document.getElementById('bkHere').click()")
+                c.wait_for("!!document.getElementById('bkAdd2')", 20)
+                c.js("document.getElementById('bkAdd2').click()")
+                c.wait_for("!!document.getElementById('bkSecHere')", 20)
+                line = c.js("(document.getElementById('bkSecReader') || {}).textContent || ''")
+                c.js("document.getElementById('bkSecHere').click()")
+                sec = c.js("BK.state().SECOND")
+                if reader:
+                    check("the box: a second drive in a card reader says so above the press that picks it, and that press is the yes",
+                          "LaCie is in a card reader." in line and sec.get("asked") is True, f"{line} {sec}")
+                else:
+                    check("the box: an ordinary second drive, no line and nothing extra sent", line == "" and sorted(sec) == ["d", "name", "path"], f"{line} {sec}")
+            set_rows(base, LaCie={"removable": False})
             # D6 and D2 on the list, T20 in the box
             real = next(p.parent for p in (dest / ".studio").glob("*/manifest.json"))
             m = json.loads((real / "manifest.json").read_text(encoding="utf-8"))
@@ -1480,7 +1829,7 @@ def main():
     try:
         for name, fn in (("t21", t21_checks), ("d9", d9_checks), ("d18", d18_checks), ("t9", t9_checks), ("t9", t9_turned), ("t4", t4_checks), ("t33", t33_checks),
                          ("n2", n2_checks), ("n7", n7_checks), ("d6", d6_checks), ("says", says_checks), ("t5", t5_checks), ("t6", t6_checks),
-                         ("t8", t8_checks), ("t20", t20_checks), ("t22", t22_checks), ("d2", d2_checks), ("t3", t3_checks), ("page", lambda w: page_checks(w, a.port))):
+                         ("t8", t8_checks), ("t20", t20_checks), ("t22", t22_checks), ("d2", d2_checks), ("t3", t3_checks), ("joined", joined_checks), ("page", lambda w: page_checks(w, a.port))):
             if name == "page" and not a.chrome:
                 continue
             if only and name not in only:

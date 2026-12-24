@@ -252,6 +252,8 @@ OUR_WORDS = {
     "no_folder": "No folder chosen.",
     "second_same": "The second copy has to go on a different drive from the first.",
     "second_source": "The second copy can't go on the drive the photos are coming from.",
+    # D5 (v26 drive safety): after the second copy's own line about a drive in a card reader, when it came without their yes
+    "second_reader": "If it is, pick it for your second copy again and press Start the backup.",
     "no_report": "The report isn't ready to open from here. Say \"show me the report\" and the Assistant will.",
     # the last few backups, when "every one checked" would not be true of one
     "recent_plain": "{shoots} · {count}",
@@ -479,6 +481,11 @@ def recent_backups():
         groups = home_base.backups()
     except (Exception, SystemExit):  # noqa: BLE001
         return out
+    try:        # D6, T24 (v26 drive safety): what could not be read, or may be damaged since, is never "every one checked"
+        import backups_page
+        backups_page.look_again(groups[:RECENT], second=False)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        _log(f"the extra look at the last backups failed ({e.__class__.__name__})")
     for g in groups[:RECENT]:
         shoots = [s for b in g["backups"] for s in b["shoots"]]
         out.append({"added": str(g.get("added") or "")[:10], "shoots": len(shoots),
@@ -1110,6 +1117,8 @@ def job_view(rec=None):
                 unlisted = rec.get("unlisted") is True
             if unlisted:
                 checked, v["unlisted"] = False, True
+            elif checked and backup_job.damaged_in(records):        # T24: photos on the drive that may be damaged since
+                checked = False
         v["checked"], v["sample"] = checked, sample
         # The card that is in now is not the card this backup was made from (card 1 out, card 2 in: cameras give
         # every card the same name). Nothing here may read as "the card in the slot is safe to format": the box
@@ -1259,7 +1268,8 @@ def again():
     try:
         with_ = (rec.get("private") or {}).get("with")
         ans = _start_job(mod, source, dest, second, name, (rec.get("private") or {}).get("as_folder") is True,
-                         with_=with_ if isinstance(with_, str) and with_ else None)
+                         with_=with_ if isinstance(with_, str) and with_ else None,
+                         second_asked=(rec.get("private") or {}).get("second_asked") is True)
     except Refused:
         raise
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -1311,13 +1321,30 @@ def cant_read_settings():
     return studio_file.CANT_READ if studio_file.state() == "unreadable" else ""
 
 
+def reader_line(row):
+    """D5 (v26 drive safety): the second copy's own line for a drive that the computer says is in a card reader and that
+    they have not said yes to (second_copy.in_reader), else "". Only a drive marked maybe_card is even asked about."""
+    if not row.get("maybe_card"):
+        return ""
+    try:
+        import second_copy
+        return " ".join(str(second_copy.in_reader(row["path"]) or "").split())
+    except (Exception, SystemExit):  # noqa: BLE001  (can't be told: the second copy asks for itself)
+        return ""
+
+
+def _drive_for_page(i, r):
+    line = reader_line(r)
+    return {"d": i, "name": str(r["name"]), "free": free_words(int(r.get("free_gb") or 0)), **({"reader": line} if line else {})}
+
+
 def state():
     card = the_card()
     saved = saved_place()
     rows = drive_rows()
     cant = cant_read_settings() if saved is None else ""
     return dict({"cant_read": cant} if cant else {}, **{"ok": True, "card": {"name": card["name"], "files": card["files"]} if card else None,
-            "drives": [{"d": i, "name": str(r["name"]), "free": free_words(int(r.get("free_gb") or 0))} for i, r in enumerate(rows)],
+            "drives": [_drive_for_page(i, r) for i, r in enumerate(rows)],
             "saved": saved, "first": saved is None and not cant, "naming": naming_now(), "recent": recent_backups(), "job": job_view(),
             "next_card": next_card_name()})
 
@@ -1389,8 +1416,8 @@ def start(body):
         raise Refused(W("didnt_work"), 400)
     shoot_name = " ".join(shoot_name.split())[:SHOOT_NAME_MAX].strip()
     second = body.get("second")
-    if second is not None and (not isinstance(second, dict) or set(second) - {"path"} != {"d", "name"}
-                               or not isinstance(second.get("path", []), list)):
+    if second is not None and (not isinstance(second, dict) or set(second) - {"path", "asked"} != {"d", "name"}
+                               or not isinstance(second.get("path", []), list) or second.get("asked", True) is not True):
         raise Refused(W("didnt_work"), 400)
     if job_record().get("state") == "running":
         return {"ok": False, "running": True, "words": W("already"), "job": job_view()}
@@ -1448,13 +1475,20 @@ def start(body):
                 "words": mod.OUR_WORDS["waiting_folder" if body["source"] == "folder" else "waiting"]}
     place, computer = _dest(body, source)
     # the second copy: asked each time, never saved (Nicole, Nov 23)
-    second_path = None
+    second_path, second_asked = None, False
     if second is not None:
         srow = drive_row(second["d"], second["name"])
         if place is None or _inside(place, srow["path"]):
             raise Refused(W("second_same"), 400)
         if _inside(source, srow["path"]):
             raise Refused(W("second_source"), 400)
+        # D5 (v26 drive safety): a drive in a card reader may be a card. Their yes is asked for in the box, beside that
+        # drive; without it nothing is started, saved or written (before, the backup ran to its end and the second
+        # copy was refused then). Asked before cannot_use, which tries the drive with a small file.
+        if reader_line(srow):
+            if second.get("asked") is not True:
+                raise Refused(reader_line(srow) + " " + W("second_reader"), 409)
+            second_asked = True
         why = studio_file.cannot_use(srow["path"])
         if why:
             raise Refused(why, 409)
@@ -1471,7 +1505,8 @@ def start(body):
         raise Refused(got["why"], 409)
     note_start(body["source"] == "folder")
     try:
-        ans = _start_job(mod, source, got["place"], second_path, shoot_name or None, body["source"] == "folder", with_=with_)
+        ans = _start_job(mod, source, got["place"], second_path, shoot_name or None, body["source"] == "folder", with_=with_,
+                         second_asked=second_asked)
     except Refused:
         raise
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -1486,14 +1521,16 @@ def start(body):
     return {"ok": True, "from": from_name, "where": where, "second": second["name"] if second else None, "job": job_view()}
 
 
-def _start_job(mod, source, dest, second, shoot_name, as_folder, with_=None):
+def _start_job(mod, source, dest, second, shoot_name, as_folder, with_=None, second_asked=False):
     """Ask the job to start. Picked as a folder ("Back up a folder instead"), the job is told so: a folder with
     a card's DCIM folder inside it (a card dragged to the Desktop) is still a folder, and nothing may say a card
     is safe to format (Nov 23 review). A job module that does not know the word is started as before.
     with_: the records of the backup this card's report is joined to (Card 2 is in). A job that does not know
-    that word is NOT started: starting it on its own would break what the page just said."""
+    that word is NOT started: starting it on its own would break what the page just said.
+    second_asked: their yes to a second drive that is in a card reader (D5); said only when there is one."""
+    yes = {"second_asked": True} if second and second_asked else {}
     if with_:
-        kw = {"second": second, "shoot_name": shoot_name, "with_records": with_}
+        kw = {"second": second, "shoot_name": shoot_name, "with_records": with_, **yes}
         if as_folder:
             kw["as_folder"] = True
         try:
@@ -1502,10 +1539,10 @@ def _start_job(mod, source, dest, second, shoot_name, as_folder, with_=None):
             raise Refused(W("join_not_ready"), 409)
     if as_folder:
         try:
-            return mod.start(source, dest, second=second, shoot_name=shoot_name, as_folder=True)
+            return mod.start(source, dest, second=second, shoot_name=shoot_name, as_folder=True, **yes)
         except TypeError:
             pass
-    return mod.start(source, dest, second=second, shoot_name=shoot_name)
+    return mod.start(source, dest, second=second, shoot_name=shoot_name, **yes)
 
 
 def report_of_job():
@@ -2109,6 +2146,9 @@ const BK = (function(){
   function secPicker(){
     const w = el('div', 'bkpick'); w.id = 'bkSecPick'; const here = SECF.path.length ? SECF.path[SECF.path.length - 1] : '';
     w.append(el('p', 'bklab', fill(BW.sec_folder, {drive: SECF.name})));
+    // D5 (v26 drive safety): a drive in a card reader says so here, before the press that picks it: that press is their yes
+    const rd = ((S.drives || []).find(x => x.d === SECF.d && x.name === SECF.name) || {}).reader || '';
+    if (rd) { const rp = el('p', 'bknote', rd); rp.id = 'bkSecReader'; w.append(rp); }
     const cr = el('div', 'bkcrumbs'), up = i => () => { SECF.path = SECF.path.slice(0, i); SECLIST = null; SECNEW = false; draw(); secLoad(); };
     const c0 = btn('', null); c0.append(pic('bkhd'), SECF.name); c0.onclick = up(0); cr.append(c0);
     SECF.path.forEach((p, i) => { cr.append(el('span', '', '\u203a')); const c = btn('', p); c.onclick = up(i + 1); cr.append(c); }); w.append(cr);
@@ -2130,7 +2170,7 @@ const BK = (function(){
     // come in and pushed "Put it at the top" down from under a press already aimed at it: the press opened a folder.
     if (!SECLIST) return w;
     const fh = el('div', 'bkfhere'), put = btn('bkstart sm', here ? fill(BW.sec_here, {folder: here}) : fill(BW.sec_top, {drive: SECF.name}), 'bkSecHere');
-    put.onclick = () => { SECOND = {d: SECF.d, name: SECF.name, path: SECF.path.slice()}; SECF = null; SECLIST = null; draw(); }; fh.append(put);
+    put.onclick = () => { SECOND = {d: SECF.d, name: SECF.name, path: SECF.path.slice()}; if (rd) SECOND.asked = true; SECF = null; SECLIST = null; draw(); }; fh.append(put);
     if (!SECNEW) { const nb = btn('lk', here ? fill(BW.new_folder_in, {folder: here}) : BW.new_folder); nb.onclick = () => { SECNEW = true; draw(); const n = $('bkSecName'); if (n) n.focus(); }; fh.append(nb); }
     const cx = btn('lk', BW.cancel); cx.onclick = () => { SECF = null; SECLIST = null; SECNEW = false; draw(); }; fh.append(cx);
     w.append(fh); return w;
@@ -2192,6 +2232,7 @@ const BK = (function(){
   async function start(source){
     if (busy || !ready() || (source === 'card' && !S.card)) return; busy = true; MSG = source === 'folder' ? BW.folder_pick : BW.starting; draw();
     const ask = {source, card: S.card ? S.card.name : null, dest: destBody(), second: SECOND ? {d: SECOND.d, name: SECOND.name, path: SECOND.path || []} : null, shoot_name: WHO};
+    if (SECOND && SECOND.asked) ask.second.asked = true;
     if (JOIN) ask.with = {job: true};
     const d = await post('/backup-start', ask);
     busy = false;
