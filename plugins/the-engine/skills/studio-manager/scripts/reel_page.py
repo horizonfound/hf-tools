@@ -153,7 +153,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -1541,7 +1540,10 @@ def set_assistant_pick(kit, vid, text):
     number is not on the numbered list, the reel is not there, or the pick is the first reel's (kit.json's)."""
     nums, marks = kit_mod.parse_reel(text)
     with arrange.locked(lock_path(kit)):
-        rec, rows, stamp = sync(kit)
+        try:
+            rec, rows, stamp = sync(kit)
+        except RecordUnreadable as e:       # (D14) said in the way kit.py picks listens for, never a Python error
+            raise ValueError(e.words)
         if not rows:
             raise ValueError("couldn't read this shoot's numbered list")
         on_sheet = {x["n"] for x in rows}
@@ -2943,8 +2945,7 @@ def _copy_over(src, dest, kit):
         after = src.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise OSError("the original changed while it was being copied")
-        shutil.copystat(src, part)
-        this_computer.clear_lock_mark(part)        # a locked original's mark comes along, and our copy couldn't be named
+        this_computer.copy_times(src, part)        # the original's times and nothing else: no lock, no hidden mark (T2)
         back = hashlib.sha256()
         with open(part, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -3561,13 +3562,14 @@ def _member_videos(kit, home, member):
     return out
 
 
-def points_gate(kit, numbers=(), vnames=()):
+def points_gate(kit, numbers=(), vnames=(), strict=True):
     """Before anything that needs the full-size files: "" when every one of these photos and videos can be used as it is
-    right now, else the plain line naming the drive. Always "" for a kit that holds its own files. Writes nothing."""
+    right now, else the plain line naming the drive. Always "" for a kit that holds its own files. Writes nothing.
+    strict=False for a caller that only looks: no file's first megabyte is read (N23)."""
     if not is_pointing(kit):
         return ""
     import kit_points
-    got = kit_points.check(kit, numbers=sorted(set(numbers)), vnames=sorted(set(vnames)))
+    got = kit_points.check(kit, numbers=sorted(set(numbers)), vnames=sorted(set(vnames)), strict=strict)
     return "" if got["ok"] else got["words"]
 
 
@@ -11225,6 +11227,8 @@ def cmd_open(kit):
     elif not arrange.sheet_rows(kit):
         # (the vault with no photo yet still opens: its list reads and is empty, and B-roll needs clips alone)
         if kit_mod.sheet(kit) != 0 or not has_list(kit):
+            if kit_mod.list_unread(kit):        # (T46: kit.sheet has just said it can't be read, and the way on)
+                return 1
             why = points_gate(kit)              # ours (kit points)
             say(f"STOP: {why}" if why else "STOP: couldn't number this shoot's photos. Are they where the kit says they are?")
             return 1

@@ -59,7 +59,6 @@ import home_base  # noqa: E402  (the home base's words, look and two screens)
 import backup_popup  # noqa: E402  (Back up a card, the box on this page that starts the backup itself)
 import about_you  # noqa: E402  (round 33: the get-to-know-you pop-up and card)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
-from where import same_place  # noqa: E402  (two recorded paths, the same folder? case-blind on a PC)
 this_computer.utf8_output()
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -301,7 +300,7 @@ def gather():
         backed = [s for s in q["shoots"] if s.get("studio")]
         if backed:
             last = max(backed, key=lambda s: s.get("added", ""))
-            same = [s for s in backed if same_place(s.get("studio"), last["studio"])]
+            same = [s for s in backed if edit_queue.same_backup(s.get("studio"), last["studio"])]     # (N43: however its place was typed)
             g["last_backup"] = {"when": (last.get("added") or "")[:10], "shoots": len(same), "photos": sum(s.get("count") or 0 for s in same),
                                 "clips": sum(s.get("clips") or 0 for s in same)}
     except (Exception, SystemExit):     # an unreadable queue.json ends edit_queue.load with SystemExit: the page still comes
@@ -816,7 +815,7 @@ def facts(force_year=False, start=False):
         backed = [s for s in q["shoots"] if isinstance(s, dict) and s.get("studio")]
         if backed:
             last = max(backed, key=lambda s: s.get("added") or "")
-            same = [s for s in backed if same_place(s.get("studio"), last["studio"])]
+            same = [s for s in backed if edit_queue.same_backup(s.get("studio"), last["studio"])]     # (N43: however its place was typed)
             b = {"when": (last.get("added") or "")[:10], "photos": sum(s.get("count") or 0 for s in same if isinstance(s.get("count"), int)),
                  "clips": sum(s.get("clips") or 0 for s in same if isinstance(s.get("clips"), int)), "state": "unknown"}
             try:

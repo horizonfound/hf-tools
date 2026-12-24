@@ -487,7 +487,11 @@ def cmd_capcut_ok(a):
     import studio_file
     sf = studio_file.load()
     sf["capcut_music_noted"] = True
-    studio_file.save(sf)
+    try:
+        studio_file.save(sf)
+    except OSError as e:            # settings that can't be read or saved right now: said, nothing saved over them
+        say("STOP: " + str(getattr(e, "words", None) or studio_file.OUR_WORDS["not_saved"]))
+        sys.exit(2)
     say("Noted: they've seen the CapCut music license note.")
 
 

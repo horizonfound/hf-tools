@@ -5125,7 +5125,7 @@ def cmd_look(kit, notes=False):
         say(f"CLIPS: {len(clips)}" + (": " + ", ".join(clips) if clips else " (none: no behind the scenes reel ideas from clips; a 'You could film this' idea is fine)"))
         import kit_points
         if clips and kit_points.is_pointing(kit):
-            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False)
+            g = kit_points.check(kit, numbers=[], vnames=clips, ask_cloud=False, strict=False)      # only a look (N23)
             if not g["ok"]:
                 say(f"  RIGHT NOW: {g['words']} (The clips are still this shoot's, and everything else here works without them; only a"
                     " new look at the videos themselves, steady.py, waits. Say that line to them if an idea needs one.)")

@@ -2950,7 +2950,7 @@ class Handler(SimpleHTTPRequestHandler):
             # the backup's records wherever they are now (before or after it settled), as the queue's own
             # Open photo folder finds a shoot's folder; a shoot on more than one card opens the shoot's one page
             import home_base
-            studio = home_base.records_today(s["studio"], home_base.note_of(s))
+            studio = home_base.records_of_row(s)
             if studio is None or not studio.is_dir():
                 drive = this_computer.drive_words(s["studio"]) or "the drive"   # "Big Kahuna"; on a PC "the drive that was E:"
                 return self.answer({"ok": False, "words": f"Plug in {drive} to see this report."})
@@ -2989,7 +2989,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.answer({"ok": False, "words": "No folder chosen." if why == "cancelled" else no_window})
         got = posts.bring(h, folder)
         if not got:
-            return self.answer({"ok": False, "words": "Something stopped the copy. Tell the Assistant and it'll sort it out."})
+            import studio_file          # (the computer's own disk full is said as that: drive safety, T22)
+            return self.answer({"ok": False, "words": studio_file.own_disk_full() or "Something stopped the copy. Tell the Assistant and it'll sort it out."})
         copied, skipped, dest = got
         left = ", ".join(posts.plural(n, k) for k, n in sorted(skipped.items()))
         label = Path(folder).name
