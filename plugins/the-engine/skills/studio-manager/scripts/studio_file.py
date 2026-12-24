@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -70,6 +71,7 @@ OUR_WORDS = {
 # its two earlier names). Here as constants so find_existing() needs nothing from posts.py; a test holds them equal.
 ASSISTANT_NAMES = ("The Assistant", "The Studio")
 CONTENT_NAMES = ("Your Content", "Your content", "Content")
+RECORDS_NAME = ".studio"      # the hidden folder beside the shoots that keeps the backups' records (where.RECORDS; the test holds them equal)
 
 
 class Unreadable(record_file.Unreadable):
@@ -532,10 +534,10 @@ def _backups_at(top, most=500):
     files or the put-away mark). A look at names only; nothing is opened."""
     n = 0
     try:
-        for i, r in enumerate(sorted(os.listdir(Path(top) / ".studio"))):
+        for i, r in enumerate(sorted(os.listdir(Path(top) / RECORDS_NAME))):
             if i >= most:
                 break
-            d = Path(top) / ".studio" / r
+            d = Path(top) / RECORDS_NAME / r
             if (d / "settled.json").is_file() or (d / "manifest.json").is_file():
                 n += 1
     except OSError:
@@ -619,6 +621,13 @@ def card_line(top):
     """Why a drive is treated as a memory card, and the way out, in one plain line (ours, a draft)."""
     name = this_computer.drive_words(top) or Path(top).name or str(top)
     return OUR_WORDS["card_like"].format(name=name, folder=(card_folder_at(top) or "DCIM").split("/")[-1])
+
+
+def _card_why(path):
+    """What to say when card_for_place refuses a place: for a drive the Assistant already uses (their own photo drive
+    with a card's folder dragged onto it, T5) the reason and the way out, as set_drive says it; CARD_WORDS for the rest."""
+    looks = card_like_in_use(path)
+    return CARD_WORDS if looks is None else card_line(looks)
 
 
 def cards_in():
@@ -1205,10 +1214,13 @@ def use_next(drive=None, computer=False):
         root = this_computer.drive_root(drive or "")
         if not drive or not root.is_dir():
             return {"state": "stop", "why": "That drive is not plugged in right now."}
-        if now and _inside(now, root):
+        # T8: the path on file is this drive's, but the drive there today is known to be ANOTHER one (a new drive under
+        # the old one's name): picking it here is their yes to it, so it is saved, and the next backup does not stop.
+        replaced = bool(now) and _inside(now, root) and drive_today(d, "session")["state"] == "other"
+        if now and _inside(now, root) and not replaced:
             n, w = _where_words(now, drives())
             return {"state": "same", "place": now, "drive": n, "where": w}
-        place = place_on(root)
+        place = Path(now) if replaced and Path(now).is_dir() else place_on(root)
         name, where = _where_words(place, drives())
         if d.get("second") and second_remembered() and (_inside(d["second"], root) or _inside(place, d["second"])):
             return {"state": "second", "place": str(place), "drive": name, "where": where}
@@ -1249,7 +1261,7 @@ def set_backup_place(place, source=None, need=None, computer=False, picked=False
         if not place or not folder.is_absolute() or not folder.is_dir():
             return {"state": "stop", "why": "That folder is not there right now."}
     if card_for_place(folder if folder.is_dir() else folder.parent) is not None:
-        return {"state": "stop", "why": CARD_WORDS}
+        return {"state": "stop", "why": _card_why(folder if folder.is_dir() else folder.parent)}
     if source:
         if _inside(source, folder) or _inside(folder, source):
             return {"state": "stop", "why": "That is where the photos are coming from. Pick a different place."}
@@ -1389,7 +1401,7 @@ def choose_defaults(drive=None, computer=False, write=True, source=None, need=No
         if not root.is_dir():
             return {"state": "stop", "why": f"{drive} is not a folder I can see."}
         if card_for_place(root) is not None:
-            return {"state": "stop", "why": CARD_WORDS}
+            return {"state": "stop", "why": _card_why(root)}
         if source and (_inside(source, root) or _inside(root, source)):
             return {"state": "stop", "why": "That is where the photos are coming from. Pick a different drive."}
         place = place_on(root)
@@ -1450,42 +1462,88 @@ def _plural(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+FIND_FOLDERS = 400      # how many of a drive's own top folders find_existing() looks inside, at the most
+FIND_SECONDS = 6.0      # and for how long in all, so a slow drive never holds a press up
+
+
+def _folders_at(top, most=None):
+    """The folders right at the top of a drive that could be the place somebody picked for their photos ("CLIENT
+    WORK"): never a hidden one, a link, a package (a photo library) or the Assistant's own folder."""
+    out = []
+    try:
+        with os.scandir(top) as rows:
+            for e in rows:
+                if e.name.startswith((".", "$")) or e.name in ASSISTANT_NAMES or e.name in ("Backups.backupdb", "System Volume Information") \
+                        or e.name.lower().endswith(PACKAGES):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        out.append(e.path)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return [Path(x) for x in sorted(out)[:FIND_FOLDERS if most is None else most]]
+
+
+def _found_at(place, row):
+    """What the Assistant made right in this folder (the top of a drive, or a folder on it): a row of
+    find_existing(), or None. Names only; nothing is opened."""
+    top, names = Path(row["path"]), this_computer.listing(place) or set()
+    home, kits = None, 0
+    for a in ASSISTANT_NAMES:
+        if a not in names or not (place / a).is_dir():
+            continue
+        ours, content = _assistant_folder(place / a)
+        if not ours:
+            continue
+        home = place / a
+        if content:
+            try:
+                kits = sum(1 for k in os.listdir(home / content)[:2000] if (home / content / k / ".kit").is_dir())
+            except OSError:
+                kits = 0
+        break
+    backups = _backups_at(place) if RECORDS_NAME in names else 0
+    if not home and not backups:
+        return None
+    said = []
+    if home:
+        said.append("an Assistant folder" + (f" with {_plural(kits, 'post kit')}" if kits else ""))
+    if backups:
+        said.append(_plural(backups, "backup"))
+    at = f" on {row['name']}" if place == top else f" in {place.name} on {row['name']}"
+    return {"drive": row["name"], "path": str(place), "home": str(home) if home else None, "kits": kits,
+            "backups": backups, "words": " and ".join(said) + at}
+
+
 def find_existing():
     """What the Assistant already made on the drives that are plugged in, for someone whose settings are gone.
-    A LOOK, nothing written, at the top of each drive drives() lists and nowhere deeper (never Time Machine,
-    never a network drive, never a walk). One row per drive that holds something:
-      {"drive": its name, "path": the top of the drive, "home": an Assistant folder there (or None),
-       "kits": post kits in it, "backups": how many backups' records are at the drive's top, "words": in plain
-       words ("an Assistant folder with 14 post kits and 9 backups on Big Kahuna")}.
-    Nothing is adopted unasked: adopt() writes what they say yes to."""
-    out = []
-    for row in drives():
-        top = Path(row["path"])
-        names = this_computer.listing(top) or set()
-        home, kits = None, 0
-        for a in ASSISTANT_NAMES:
-            if a not in names or not (top / a).is_dir():
-                continue
-            ours, content = _assistant_folder(top / a)
-            if not ours:
-                continue
-            home = top / a
-            if content:
-                try:
-                    kits = sum(1 for k in os.listdir(home / content)[:2000] if (home / content / k / ".kit").is_dir())
-                except OSError:
-                    kits = 0
-            break
-        backups = _backups_at(top)
-        if not home and not backups:
-            continue
-        said = []
-        if home:
-            said.append("an Assistant folder" + (f" with {_plural(kits, 'post kit')}" if kits else ""))
-        if backups:
-            said.append(_plural(backups, "backup"))
-        out.append({"drive": row["name"], "path": str(top), "home": str(home) if home else None, "kits": kits,
-                    "backups": backups, "words": " and ".join(said) + f" on {row['name']}"})
+    A LOOK, nothing written, at the top of each drive drives() lists and inside the folders right there, and nowhere
+    deeper (never Time Machine, never a network drive, never a walk): the home page's box lets them pick a folder
+    ("CLIENT WORK" on G PAPA), and the Assistant folder and the backups' records then sit in that folder, not at the
+    drive's top. One row per place that holds something, a drive's top first:
+      {"drive": the drive's name, "path": that place (the top of the drive, or the folder on it), "home": an
+       Assistant folder there (or None), "kits": post kits in it, "backups": how many backups' records are there,
+       "words": in plain words ("an Assistant folder with 14 post kits and 9 backups on Big Kahuna")}.
+    Nothing is adopted unasked: adopt() writes what they say yes to.
+    Under a test's own home (STUDIO_HOME) that did not say which drives there are, it finds nothing: the drives
+    really plugged in are never looked at for a test."""
+    if os.environ.get("STUDIO_HOME") and this_computer._pretend_volumes() is None:
+        return []
+    out, until = [], time.monotonic() + FIND_SECONDS
+    rows = drives()
+    for row in rows:
+        got = _found_at(Path(row["path"]), row)
+        if got:
+            out.append(got)
+    for row in rows:
+        for place in _folders_at(row["path"]):
+            if time.monotonic() > until:
+                break
+            got = _found_at(place, row)
+            if got:
+                out.append(got)
     return out
 
 
@@ -1757,6 +1815,10 @@ def main():
             if got["state"] == "would":
                 print("Nothing written (dry run).")
         elif got["state"] == "stop":
+            top = card_for_place(this_computer.drive_root(a.drive)) if a.drive else None
+            if top is not None and got["why"] in (CARD_WORDS, card_line(top)):      # the reason, and the way out, as `set --drive` says it
+                sys.exit(f"STOP: {got['why']}\n  Nothing was saved. Only if THEY say that drive is their own photo drive:  "
+                         f"studio_file.py set --mine \"{top}\"   and then this command again.")
             sys.exit(f"STOP: {got['why']}")
         else:
             print("\n".join(ask_words(got["state"], got.get("drives", ()), got.get("skipped", ()), got.get("left_off", ()))))

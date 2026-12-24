@@ -1958,7 +1958,7 @@ def own_disk_full(folder, need=50 * 1024 * 1024):
     return OWN_DISK_FULL
 
 
-OWN_DISK_FULL = f"Your {COMPUTER}'s own disk is full. Free some space and say go."      # ours, a draft
+OWN_DISK_FULL = f"Your {COMPUTER}'s own disk is full. Free some space, then try again."      # ours, a draft
 
 # The raw photo kinds the Assistant's lists lacked (drive safety, T3). EVERY list of photo kinds adds this tuple and
 # nothing of its own, so they can never disagree; if a later step chokes on one, it comes out here, in one place.
