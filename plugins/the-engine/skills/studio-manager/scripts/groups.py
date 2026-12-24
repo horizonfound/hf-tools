@@ -21,7 +21,12 @@ from pathlib import Path
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
 import clips  # noqa: E402  (which files are video, how to say a count, a still of a clip)
+import record_file  # noqa: E402  (a record is saved whole or not at all, and "can't read it" is never "nothing there")
 this_computer.utf8_output()
+
+# ours, a draft (v26 drive safety, T19): said in place of a Python error when the backup's index can't be read
+CANT_READ = ("This backup's own records can't be read right now, so I can't find the shoots in it. "
+             "Nothing was changed. Tell the Assistant.")
 
 
 def spread(items, count):
@@ -83,7 +88,13 @@ def main():
     a = ap.parse_args()
     session = Path(a.session)
     studio = session / "_studio"
-    index = json.loads((studio / "index.json").read_text(encoding="utf-8"))
+    try:   # T19: whole or not at all; a plain line and exit 2 in place of a Python error
+        index, _ = record_file.read(studio / "index.json", prev=False)
+    except record_file.Unreadable:
+        index = None
+    if index is None or not isinstance(index.get("photos"), list):
+        print("STOP: " + CANT_READ, flush=True)
+        return 2
     groups, undated = find_groups(index["photos"], a.gap, a.across_midnight)
 
     if a.previews:
@@ -116,10 +127,10 @@ def main():
             if g.get("clip_previews"):
                 clips.borrow_turns(folder, g["clip_previews"])   # a still with nobody in it stands the way its neighbour does
 
-    (studio / "groups.json").write_text(json.dumps({
+    record_file.write_whole(studio / "groups.json", {      # T19: whole or not at all; the same bytes as before
         "session": index.get("session"), "gap_minutes": a.gap, "across_midnight": bool(a.across_midnight),
         "built": datetime.now().isoformat(timespec="seconds"),
-        "groups": groups, "undated": undated}, indent=1), encoding="utf-8")
+        "groups": groups, "undated": undated})
 
     day = None
     for g in groups:
