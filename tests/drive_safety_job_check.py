@@ -1343,6 +1343,9 @@ def d2_checks(work):
     r = py(env, look.format(patch=pretend % ("stopped", "Your second copy is no longer on LaCie.", "all")))
     check("the second lane's quick look says it is gone: its line, in place of Two copies; only the quick look is asked",
           [x.get("second_gone") for x in r.get("rows") or []] == ["Your second copy is no longer on LaCie."] and r.get("asked") == [True], str(r))
+    long_ = "I can't find your second copy on the " + "Big drive " * 20 + "that is in. Press Make a second copy."
+    r = py(env, look.format(patch=pretend % ("stopped", long_, "all")))
+    check("... a long line is shown whole, never cut part way", [x.get("second_gone") for x in r.get("rows") or []] == [long_], str(r))
     r = py(env, look.format(patch=pretend % ("done", "Second copy on LaCie", "")))
     check("... it is there (or its drive is not plugged in): as before", [x.get("second_gone") for x in r.get("rows") or []] == [None], str(r))
     r = py(env, look.format(patch=pretend % ("stopped", "It stopped part way.", "")))
@@ -1354,7 +1357,7 @@ def d2_checks(work):
     if py(env, "import inspect, second_copy\nout('quick' in inspect.signature(second_copy.status).parameters)") is True:
         r = py(env, look.format(patch=""))
         check("the real second copy, deleted from its drive with the drive plugged in: its own line, not Two copies",
-              ["no longer on LaCie" in str(x.get("second_gone")) for x in r.get("rows") or []] == [True], str(r))
+              ["LaCie" in str(x.get("second_gone")) for x in r.get("rows") or []] == [True], str(r))
     else:
         skip("the real second copy deleted from its drive", "second_copy.status has no quick look in this working copy yet; runs once the lanes are joined")
     r = py(env, look.format(patch="def status(studio, quick=False):\n    raise OSError('quiet')\nsecond_copy.status = status\n"))

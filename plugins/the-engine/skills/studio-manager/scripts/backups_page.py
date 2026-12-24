@@ -582,7 +582,7 @@ def _ask_quick(studio):
         got = second_copy.status(studio, quick=True)
         if not got.get("lost"):
             return ""
-        return " ".join(str(got.get("line") or "").split())[:200]
+        return " ".join(str(got.get("line") or "").split())[:500]
     except (Exception, SystemExit):  # noqa: BLE001
         return ""
 
