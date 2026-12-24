@@ -24,6 +24,15 @@ what it was).
   T41  a card is still known as its own after a clip was turned upright in the backup copy
   N1   the folders a folder backup leaves out are named; a link that points nowhere is a note
   N5   a file name of 241 to 255 characters can be copied
+  and this area's halves of other areas' fixes (names they are adding are played by stand-ins):
+  D4   never onto another memory card; one question for a photo drive with a stray camera folder at its top
+  D19  a day name whose records are in .studio is never handed to another card
+  T8, T6  the saved drive is known by its own ID: another at its path stops, the same under another name is followed
+  T20, T22  settings that can't be read, and a full disk of the computer's own, stop before anything is copied
+  T4   reading one very large file back counts as progress
+  T21  with the card list lost, the drive's own records are asked before a card is copied again
+  T33  a chat backup waiting for the Assistant's look says so
+  T34  a rename or join that is half done is never taken for photos gone
 
 Everything here is pretend: a scratch STUDIO_HOME, pretend drives (temp folders, STUDIO_DRIVES_FOR_TESTS), a pretend
 card (a temp folder with a DCIM). Nothing on the screen, no browser, no real drive, no real card.
@@ -42,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1716,9 +1726,427 @@ def n5(work):
           and taken.read_bytes() == b"an earlier one", (code, [p.name for p in kept], out[-300:]))
 
 
+# ================================================================== the parts of other areas' fixes that live here
+
+# night.py's own main(), with the names other areas are adding played by stand-ins (each only when asked for).
+HALVES_DRIVER = r'''
+import json
+import backup_lock, cards, second_copy
+state = os.environ.get("DS_CARDS_STATE")
+if state:
+    cards.state = lambda: state
+if os.environ.get("DS_REGISTER") == "busy":
+    def register(root, session):
+        raise OSError("in use")
+    cards.register = register
+if os.environ.get("DS_JOIN"):
+    second_copy.join_in_hand = lambda studio: True
+notes = os.environ.get("DS_WAITING")
+if notes:
+    def put(*row):
+        with open(notes, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    backup_lock.note_waiting = lambda studio, source: put("note", str(studio), str(source))
+    if os.environ.get("DS_CLEAR") == "plain":
+        backup_lock.clear_waiting = lambda: put("clear")
+    else:
+        backup_lock.clear_waiting = lambda studio: put("clear", str(studio))
+import night
+real_look = night.on_the_drive
+def look(*a):
+    print("LOOKED ON THE DRIVE")
+    return real_look(*a)
+night.on_the_drive = look
+sys.argv = ["night.py"] + sys.argv[1:]
+night.main()
+'''
+
+
+def rows(w, **by_name):
+    """Change this pretend computer's drives: DRIVE and CARD rows as given, on top of the Mac's own disk."""
+    keep = [r for r in read(w.base / "drives.json") if r.get("system")]
+    for r in by_name.values():
+        keep.append(dict({"total": 4000 * GB, "free": 1200 * GB, "removable": False}, **r))
+    (w.base / "drives.json").write_text(json.dumps(keep), encoding="utf-8")
+
+
+def everything(folder):
+    return {p.relative_to(folder).as_posix(): (p.read_bytes() if p.is_file() else None) for p in sorted(Path(folder).rglob("*"))}
+
+
+def d4(work):
+    print("\nD4   (this area's half) a backup never goes onto another memory card")
+    LINE = "That is a memory card. Photos belong on a drive that never gets formatted."
+    w = World(work, "d4")
+    other = w.vol / "OTHER"
+    t.make_card(other, (2,))
+    rows(w, d={"path": str(w.drive), "name": "DRIVE"}, o={"path": str(other), "name": "OTHER", "total": 64 * GB, "free": 40 * GB},
+         c={"path": str(w.card), "name": "CARD", "total": 64 * GB, "free": 10 * GB})
+    before = everything(other)
+    for what, args in (("night.py --check", ("night.py", "--check")), ("night.py", ("night.py",)), ("backup.py", ("backup.py",))):
+        extra = ("--by-time",) if args[0] == "night.py" and len(args) == 1 else ()
+        code, out = w.run(args[0], "--source", w.card, "--dest", other, "--name", "x", "--date", "2026-06-05", *args[1:], *extra)
+        check(f"{what} with another memory card as the place: stops with the box's own line, exit 2, not one file on that card",
+              code == 2 and LINE in out and "Traceback" not in out and everything(other) == before, f"exit {code}\n{out[-400:]}")
+    code, out = w.run("night.py", "--source", w.card, "--dest", w.dest, "--second", other, "--name", "x", "--date", "2026-06-05", "--by-time")
+    check("another memory card as the second place: the same", code == 2 and out.count(LINE) == 1 and everything(other) == before and w.top() == [], out[-400:])
+
+    # a camera folder part way down a drive is not a card
+    (w.drive / "Old card" / "DCIM").mkdir(parents=True)
+    code, out = w.night()
+    check("ordinary day: a drive with a card somebody copied by hand into a folder on it is still a drive", code == 0 and len(photos(w.dest)) == 5, out[-400:])
+
+    # the photo drive itself has a stray camera folder at its top
+    w = World(work, "d4-stray")
+    rows(w, d={"path": str(w.drive), "name": "DRIVE", "id": "DRIVE-1"})
+    w.run("studio_file.py", "set", "--drive", w.dest)
+    (w.drive / "DCIM").mkdir()
+    args = ["night.py", "--source", w.card, "--name", "test card", "--date", "2026-06-05"]
+    shots = everything(w.drive)
+    code, out = w.run(*args, "--check")
+    code2, out2 = w.run(*args)
+    check("a saved photo drive with a camera folder at its top: the chat asks one yes-or-no question (exit 5) and writes nothing",
+          code == code2 == 5 and "ASK is-this-the-drive" in out and "Should your photos go on DRIVE?" in out2
+          and f'studio_file.py set --mine "{w.drive}"' in out and everything(w.drive) == shots, f"{code} {code2}\n{out[-700:]}")
+    c, o = w.run("studio_file.py", "set", "--mine", w.drive)
+    code, out = w.run(*args, "--check")
+    check("after their yes it is not asked again, and the backup may start", c == 0 and code == 0 and "PREFLIGHT OK" in out, f"{o}\n{out[-400:]}")
+    w = World(work, "d4-page")
+    rows(w, d={"path": str(w.drive), "name": "DRIVE", "id": "DRIVE-1"})
+    w.run("studio_file.py", "set", "--drive", w.dest)
+    (w.drive / "DCIM").mkdir()
+    code, out = w.night()
+    check("ordinary day: a backup started from the home page onto that same drive carries on as always", code == 0 and "ASK" not in out and len(photos(w.dest)) == 5, out[-400:])
+    w = World(work, "d4-no-id")
+    w.run("studio_file.py", "set", "--drive", w.dest)
+    (w.drive / "DCIM").mkdir()
+    code, out = w.run("night.py", "--source", w.card, "--name", "test card", "--check")
+    check("a drive with no ID of its own could never remember the yes, so it is not asked (never a dead end)", code == 0 and "ASK" not in out, out[-400:])
+
+
+def d19(work):
+    print("\nD19  (this area's half) a day name whose records are in .studio is never handed to another card")
+    def cut(name):
+        """A backup whose putting-away was cut off after its records had moved: records in .studio, not settled."""
+        w, ok = settled(work, name)
+        rec = w.records
+        (rec / "settled.json").unlink()
+        log = read(rec / "settle-log.json")
+        (rec / "settle-log.json").write_text(json.dumps(dict(log, status="records moving")), encoding="utf-8")
+        return w, ok
+    w, ok = cut("d19-other")
+    if ok:
+        mine = everything(w.records)
+        b = w.vol / "CARD B"
+        second_card(b)
+        code, out = w.night(source=b)
+        check("another card, the same name given: stops and asks for a name of its own, nothing copied",
+              code == 2 and "Give this card its own name" in out and w.top() == [".studio", "Shoot 1"], f"exit {code}; {w.top()}\n{out[-400:]}")
+        args = ["--source", b, "--dest", w.dest, "--by-time", "--no-second", "--date", "2026-06-05"]
+        day = subprocess.run([sys.executable, "-c", "from datetime import datetime; print(datetime.now().strftime('%A').lower() + ' card')"],
+                             capture_output=True, encoding="utf-8").stdout.strip()
+        os.rename(w.records, w.dest / ".studio" / f"2026-06-05 {day}")
+        rec = w.dest / ".studio" / f"2026-06-05 {day}"
+        code, out = w.run("night.py", *args)
+        names = sorted(x.name for x in (w.dest / ".studio").iterdir())
+        check("another card, no name given: it quietly takes the next free name, and the first card's records are as they were",
+              code == 0 and names == [f"2026-06-05 {day}", f"2026-06-05 {day} 2"] and everything(rec) == mine, f"exit {code}; {names}\n{out[-500:]}")
+    w = World(work, "d19-theirs")
+    w.day.mkdir()
+    (w.day / "manifest.json").write_text('{"files": {"a.jpg": {"size": 1}}}', encoding="utf-8")
+    code, out = w.night()
+    check("a folder of their own that holds a manifest.json of some other program is still theirs (T31), never taken for a backup's records",
+          code == 2 and "You already have a folder called 2026-06-05 test card" in out and sorted(x.name for x in w.day.iterdir()) == ["manifest.json"], f"exit {code}\n{out[-300:]}")
+    w, ok = cut("d19-own")
+    if ok:
+        (w.home / "cards.json").unlink()
+        code, out = w.night("--check")
+        check("this very card again, with the card list gone (--check): it will be picked up, nothing written",
+              code == 0 and "Picking up where the backup left off" in out and not (w.records / "settled.json").exists(), out[-400:])
+        code, out = w.night()
+        check("and for real: putting it away is finished, not one photo copied twice, and the card is known again",
+              code == 0 and (w.records / "settled.json").exists() and len(photos(w.dest)) == 5 and w.top() == [".studio", "Shoot 1"] and len(w.ledger()) == 1,
+              f"exit {code}; {w.top()}\n{out[-500:]}")
+
+
+def second_card(card, n=3):
+    """Another card: other names, other bytes."""
+    d = Path(card) / "DCIM" / "100CANON"
+    d.mkdir(parents=True)
+    for i in range(n):
+        base = (30 + i * 40, 90, 200 - i * 30)
+        (d / f"IMG_{9001 + i}.JPG").write_bytes(t.jpeg_bytes(320, 200, lambda x, y, base=base: base, t.exif_blob(datetime(2026, 6, 4, 18, i))))
+
+
+def t8(work):
+    print("\nT8, T6  (this area's half) the saved drive is known by its own ID")
+    def world(name, vid):
+        w = World(work, name)
+        rows(w, d={"path": str(w.drive), "name": "DRIVE", "id": vid})
+        w.run("studio_file.py", "set", "--drive", w.dest)
+        return w
+    def drives_of(w):
+        return read(w.home / "studio.json")["drives"]
+    args = lambda w, *x: ("night.py", "--source", w.card, "--by-time", "--no-second", "--name", "test card", "--date", "2026-06-05", *x)
+    if this_computer.WINDOWS:
+        skip("T8, T6", "a PC keeps its own rule (drive letters), unchanged")
+        return
+    w = world("t8-learn", "PHOTO-1")
+    sf = read(w.home / "studio.json")
+    for k in ("session_id", "session_label", "session_rel"):
+        sf["drives"].pop(k, None)                                  # a Studio File saved by version 25
+    (w.home / "studio.json").write_text(json.dumps(sf), encoding="utf-8")
+    code, out = w.run(*args(w, "--check"))
+    check("--check only looks: nothing is learned", code == 0 and "session_id" not in drives_of(w), out[-300:])
+    code, out = w.run(*args(w))
+    check("a backup that has passed its checks learns which drive it is, once", code == 0 and drives_of(w).get("session_id") == "PHOTO-1"
+          and drives_of(w)["session"] == str(w.dest), (drives_of(w), out[-300:]))
+    w = world("t8-other", "PHOTO-1")
+    rows(w, d={"path": str(w.drive), "name": "DRIVE", "id": "SOMEONE-ELSE"})
+    code, out = w.run(*args(w))
+    check("a different drive at the saved path: stops before a byte is written", code == 2 and "is not the one your photos go on" in out and w.top() == [], f"exit {code}\n{out[-400:]}")
+    w = world("t8-cant-tell", "PHOTO-1")
+    rows(w, d={"path": str(w.drive), "name": "DRIVE"})
+    code, out = w.run(*args(w))
+    check("ordinary day: a drive that will not say which it is today is never a stop", code == 0 and len(photos(w.dest)) == 5, out[-400:])
+
+    w = world("t6", "PHOTO-1")
+    new = w.vol / "DRIVE 1"
+    os.rename(w.drive, new)
+    rows(w, d={"path": str(new), "name": "DRIVE 1", "id": "PHOTO-1"})
+    kept = (w.home / "studio.json").read_bytes()
+    code, out = w.run(*args(w, "--check"))
+    check("the saved drive plugged in under another name (--check): found, and nothing saved", code == 0 and "under another name today" in out
+          and (w.home / "studio.json").read_bytes() == kept, f"exit {code}\n{out[-400:]}")
+    code, out = w.run(*args(w))
+    check("and for real: the photos go to it where it is today, and the Studio File follows", code == 0 and len(photos(new / "WORK")) == 5
+          and drives_of(w)["session"] == str(new / "WORK") and out.count("under another name today") == 1, f"exit {code}\n{out[-400:]}")
+
+
+def t20(work):
+    print("\nT20, T22  (this area's half) settings that can't be read, and a full disk")
+    CANT = "I can't read your settings right now, so I haven't changed anything."
+    w = World(work, "t20")
+    w.run("studio_file.py", "set", "--drive", w.dest)
+    (w.home / "studio.prev.json").unlink() if (w.home / "studio.prev.json").exists() else None
+    (w.home / "studio.json").write_text('{"drives": {"ses', encoding="utf-8")
+    code, out = w.run("night.py", "--source", w.card, "--by-time")
+    check("a Studio File that is there and can't be read: stops with that line, chooses no drive, writes nothing",
+          code == 2 and CANT in out and "First backup" not in out and w.top() == [] and (w.home / "studio.json").read_text() == '{"drives": {"ses', f"exit {code}\n{out[-400:]}")
+    # a drive left off the first backup's question: the way out is said here too
+    w = World(work, "t20-left-off")
+    stray = w.vol / "BIG ONE"
+    (stray / "DCIM").mkdir(parents=True)
+    rows(w, a={"path": str(w.drive), "name": "DRIVE"}, b={"path": str(w.vol / "CARD"), "name": "CARD"},
+         c={"path": str(stray), "name": "BIG ONE", "id": "BIG-1"}, d={"path": str(w.mac / "Pictures"), "name": "THIRD"})
+    code, out = w.run("night.py", "--source", w.card, "--check")
+    check("the first backup's question names a drive left off for its camera folder, with the way out",
+          code == 5 and "NOT OFFERED: BIG ONE" in out and f'set --mine "{stray}"' in out, f"exit {code}\n{out[-700:]}")
+    w = World(work, "t22")
+    for more in (("--check",), ()):
+        code, out = w.night(*more, env={"STUDIO_OWN_DISK_FREE_FOR_TESTS": "1000000"})
+        check(f"the computer's own disk is full{' (--check)' if more else ''}: a plain line before anything is copied, exit 2",
+              code == 2 and "own disk is full" in out and "Traceback" not in out and w.top() == [] and not list(w.home.iterdir()), f"exit {code}\n{out[-300:]}")
+    code, out = w.night(env={"STUDIO_OWN_DISK_FREE_FOR_TESTS": str(60 * 1024 * 1024)})
+    check("ordinary day: with room, nothing is said", code == 0 and "disk is full" not in out, out[-300:])
+
+
+BEAT_DRIVER = r'''
+import json, time
+import backup
+backup.CHUNK = 1024
+backup.Progress.BEAT_EVERY = float(os.environ["DS_BEAT"])
+seen = []
+real = backup.Progress._write
+def write(self, done, final, every):
+    real(self, done, final, every)
+    try:
+        seen.append(json.loads(self.path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, AttributeError):
+        pass
+backup.Progress._write = write
+slow = os.environ.get("DS_SLOW")
+real_sha = backup.sha256_of
+def sha(path, *a, **k):
+    b = k.get("beat")
+    if slow and b is not None and str(path).endswith(slow):
+        def beat():
+            time.sleep(0.05); b()
+        k["beat"] = beat
+    return real_sha(path, *a, **k)
+backup.sha256_of = sha
+sys.argv = ["backup.py"] + sys.argv[1:]
+code = 0
+try:
+    backup.main()
+except SystemExit as e:
+    code = e.code or 0
+with open(os.environ["DS_LOG"], "w", encoding="utf-8") as f:
+    json.dump(seen, f)
+sys.exit(code)
+'''
+
+
+def t4(work):
+    print("\nT4   (this area's half) reading one large file back counts as progress")
+    w = World(work, "t4")
+    big = w.card / "DCIM" / "100CANON" / "MVI_9999.MP4"
+    big.write_bytes(os.urandom(40 * 1024))
+    log, prog = w.base / "seen.json", w.base / "progress.json"
+    args = ["--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05"]
+    env = {"DS_BEAT": "0.2", "DS_LOG": str(log), "DS_SLOW": big.name, "STUDIO_BACKUP_PROGRESS": str(prog)}
+    code, out = w.drive_code("beat", BEAT_DRIVER, *args, env=env)
+    seen = read(log) if log.exists() else []
+    beats = [x.get("beat") or 0 for x in seen]
+    still = [x for x in seen if x["done"] == max((y["done"] for y in seen if y["done"] < 7), default=0)]
+    check("while one file is read back the beat goes up, and none of the numbers the page shows moves",
+          code == 0 and max(beats, default=0) >= 3 and beats == sorted(beats) and len({x.get("beat") for x in still}) >= 3
+          and len({(x["done"], x["total"], x["n"], x["copied"], x["secs"], x["last"]) for x in still}) == 1, (code, beats, out[-300:]))
+    # carried on after a cut-off, the file is read again: that counts too
+    m = read(w.day / "_studio" / "manifest.json")
+    m.pop("finished")
+    (w.day / "_studio" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    code, out = w.drive_code("beat", BEAT_DRIVER, *args, env=env)
+    check("and while a cut-off backup reads it again", code == 0 and max([x.get("beat") or 0 for x in read(log)], default=0) >= 3, out[-300:])
+    w = World(work, "t4-plain")
+    code, out = w.drive_code("beat", BEAT_DRIVER, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
+                             env={"DS_BEAT": "0", "DS_LOG": str(log)})
+    check("ordinary day: a backup from the chat keeps no such file", code == 0 and read(log) == [], out[-300:])
+
+
+def t21(work):
+    print("\nT21  (this area's half) a card the Assistant has forgotten is found on the drive, only when its list can't be trusted")
+    LOOK = "LOOKED ON THE DRIVE"
+    def go(w, *extra, date="2026-06-12", source=None, **env):
+        return w.drive_code("t21", HALVES_DRIVER, "--source", source or w.card, "--dest", w.dest, "--date", date, "--by-time", "--no-second", *extra, env=env)
+    w, ok = settled(work, "t21")
+    if not ok:
+        return
+    key, held = w.records / "card-key.json", list(w.ledger())
+    check("every backup notes which card it was made from", key.exists() and read(key).get("key") == held[0] and read(key).get("count") == 6, key.exists())
+    code, out = go(w, DS_CARDS_STATE="ok")
+    check("ordinary day: with a good card list nothing more is read", code == 0 and out.startswith(ALREADY + ":") and LOOK not in out, out[:300])
+    code, out = go(w, "--name", "another", source=make_other(w), DS_CARDS_STATE="ok")
+    check("ordinary day: nor for a card it has never seen", code == 0 and LOOK not in out and len(photos(w.dest)) == 8, out[-300:])
+
+    for how in ("none", "unreadable", "prev", "empty"):
+        for old in (False, True):
+            w, ok = settled(work, f"t21-{how}-{old}")
+            if not ok:
+                continue
+            (w.home / "cards.json").unlink()
+            if old:
+                (w.records / "card-key.json").unlink()                # a backup made before this version
+            st = "ok" if how == "empty" else how
+            code, out = go(w, "--check", DS_CARDS_STATE=st)
+            same = code == 0 and LOOK in out and f"{ALREADY}: 6 files backed up to {w.dest} on " in out and not w.ledger()
+            code, out = go(w, DS_CARDS_STATE=st)
+            check(f"card list {how}{', an older backup with no note' if old else ''}: 'already safe' from the drive, nothing copied, "
+                  "and the card is known again (--check only looks)",
+                  same and code == 0 and ALREADY in out and w.top() == [".studio", "Shoot 1"] and len(w.ledger()) == 1, f"exit {code}; {w.top()}\n{out[:400]}")
+
+    # everything that must NOT match
+    def lost(name):
+        w, _ = settled(work, name)
+        (w.home / "cards.json").unlink()
+        return w
+    w = lost("t21-new-photo")
+    extra = w.card / "DCIM" / "100CANON" / "IMG_8888.JPG"
+    extra.write_bytes(next(w.card.rglob("IMG_*.JPG")).read_bytes() + b"new")
+    code, out = go(w, DS_CARDS_STATE="none")
+    check("the same card with a photo taken since is never called safe: it is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 11, (code, len(photos(w.dest)), out[-300:]))
+    w = lost("t21-same-size")
+    f = next(iter(sorted(w.card.rglob("IMG_*.JPG"), key=lambda p: (p.stat().st_size, p.name))))
+    same_bytes_new_content(f)
+    code, out = go(w, DS_CARDS_STATE="none")
+    check("a card with the same names and sizes but another photo in one of them is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 10, (code, len(photos(w.dest)), out[-300:]))
+    w = lost("t21-gone")
+    photos(w.dest)[0].unlink()
+    code, out = go(w, DS_CARDS_STATE="none")
+    check("a backup with a photo gone from its folder is not a match: the card is copied", code == 0 and ALREADY not in out and len(photos(w.dest)) == 9, (code, len(photos(w.dest)), out[-300:]))
+    w = lost("t21-half")
+    m = read(w.records / "manifest.json")
+    (w.records / "manifest.json").write_text(json.dumps(dict(m, unlisted=["DCIM/101CANON"])), encoding="utf-8")
+    code, out = go(w, DS_CARDS_STATE="none")
+    check("nor is one that could not read all of its card", code == 0 and ALREADY not in out and len(photos(w.dest)) == 10, (code, out[-300:]))
+    w = lost("t21-no-state")
+    code, out = go(w)
+    check("on a version whose card list can't say how it was read, exactly as before: no look", code == 0 and LOOK not in out, out[-300:])
+
+    w = World(work, "t21-busy")
+    code, out = go(w, DS_REGISTER="busy", DS_CARDS_STATE="ok")
+    check("a card list that can't be saved at that moment never stops a backup whose photos are copied (before, a Python error)",
+          code == 0 and "couldn't add this card to the list" in out and "Traceback" not in out and len(photos(w.dest)) == 5, f"exit {code}\n{out[-400:]}")
+
+
+def make_other(w):
+    b = w.vol / "CARD B"
+    second_card(b)
+    return b
+
+
+def t33(work):
+    print("\nT33  (this area's half) a backup waiting for the Assistant's look says so")
+    for clear in ("folder", "plain"):
+        w = World(work, "t33-" + clear)
+        log = w.base / "waiting.txt"
+        def go(*extra):
+            log.write_text("", encoding="utf-8")
+            code, out = w.drive_code("t33", HALVES_DRIVER, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
+                                     *extra, env={"DS_WAITING": str(log), "DS_CLEAR": clear})
+            return code, out, [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+        records = w.day / "_studio"
+        gone = ["clear", str(records)] if clear == "folder" else ["clear"]
+        code, out, notes = go("--check")
+        check("--check notes nothing", code == 0 and notes == [], (code, notes))
+        code, out, notes = go()
+        check("exit 4 (the look): noted, with its folder and its card", code == 4 and notes == [gone, ["note", str(records), str(w.card)]], (code, notes, out[-200:]))
+        groups = [g["id"] for g in read(records / "groups.json")["groups"]]
+        (records / "shoots.json").write_text(json.dumps({"shoots": []}), encoding="utf-8")
+        code, out, notes = go()
+        check("a look that needs fixing is still waiting", code == 4 and [n[0] for n in notes] == ["clear", "note"], (code, notes))
+        (records / "shoots.json").write_text(json.dumps({"shoots": [{"id": "s1", "suggested": "Beach", "groups": groups, "photos": 5, "recap": "", "why": ""}]}), encoding="utf-8")
+        code, out, notes = go()
+        check("exit 7 (the picks): cleared as it carried on, noted again", code == 7 and notes == [gone, ["note", str(records), str(w.card)]], (code, notes, out[-200:]))
+        code, out, notes = go("--no-peeks")
+        check("when it is finished nothing is left waiting", code == 0 and [n[0] for n in notes] == ["clear"], (code, notes, out[-300:]))
+    w = World(work, "t33-page")
+    log = w.base / "waiting.txt"
+    log.write_text("", encoding="utf-8")
+    code, out = w.drive_code("t33", HALVES_DRIVER, "--source", w.card, "--dest", w.dest, "--by-time", env={"DS_WAITING": str(log)})
+    check("a backup nobody has to look at never notes itself as waiting", code == 0 and '"note"' not in log.read_text(encoding="utf-8"), out[-300:])
+    w = World(work, "t33-none")
+    code, out = w.run("night.py", "--source", w.card, "--dest", w.dest, "--name", "test card")
+    check("ordinary day: without that note, the same stop as before", code == 4 and "NEEDS A LOOK" in out and "Traceback" not in out, out[-300:])
+
+
+def t34(work):
+    print("\nT34  (this area's half) a rename or join that is half done is never taken for photos gone")
+    JOIN = "A rename or join of this backup has to finish first. Nothing was copied. Finish it, then say backup now."
+    w, ok = settled(work, "t34")
+    if not ok:
+        return
+    shutil.move(str(photos(w.dest)[0]), str(w.base / "between-two-places.JPG"))
+    args = ["--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--by-time", "--no-second"]
+    before = everything(w.dest)
+    for flag in (["--check"], []):
+        code, out = w.drive_code("t34", HALVES_DRIVER, *args, *flag, env={"DS_JOIN": "1"})
+        check(f"found by the card list{' (--check)' if flag else ''}: the line at the start of a line, exit 2, nothing copied",
+              code == 2 and out.startswith(JOIN) and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
+    (w.home / "cards.json").unlink()
+    code, out = w.drive_code("t34", HALVES_DRIVER, *args, "--name", "test card", env={"DS_JOIN": "1"})
+    check("found by its folder name: the same", code == 2 and out.startswith(JOIN) and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
+    code, out = w.drive_code("t34", HALVES_DRIVER, *args, env={"DS_JOIN": "1", "DS_CARDS_STATE": "none"})
+    check("found on the drive with the card list lost: the same", code == 2 and JOIN in out and everything(w.dest) == before, f"exit {code}\n{out[:300]}")
+    code, out = w.night(name=None)
+    check("ordinary day: with no join in hand, a photo that is really gone means the card is copied again, as before",
+          code == 0 and len(photos(w.dest)) == 9, f"exit {code}; {len(photos(w.dest))}\n{out[-300:]}")
+
+
 PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
          "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
-         "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5}
+         "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5,
+         "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34}
 
 
 def main():

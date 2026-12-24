@@ -15,8 +15,8 @@ Safe to run again at any point; each step is skipped once its result exists.
 Exit codes: 0 done · 1 problems (read the report) · 2 stop (missing source
 or drive) · 3 paused (run again) · 4 needs Claude's look (read
 _studio/groups-sheet.png, write _studio/shoots.json, run again) · 5 needs
-setup (no Studio File yet: ask their drive and naming, save with
-studio_file.py, run again) · 7 needs the first-look picks (read the pages it names,
+one question about the drive (which one, or is this one theirs: ask what
+it prints, save the answer with the command it names, run again) · 7 needs the first-look picks (read the pages it names,
 peek_sheets.py pick ..., run again).
 
 One backup at a time on this computer: a second start, from the chat or from a page, says "A backup is
@@ -53,7 +53,7 @@ import backup_lock  # noqa: E402  (one backup at a time on this computer, from t
 import cards  # noqa: E402
 import clips  # noqa: E402  (which files are video, and how to say a count)
 import studio_file  # noqa: E402
-from where import locate  # noqa: E402
+from where import locate, same_place  # noqa: E402
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import record_file  # noqa: E402  (a record is saved whole or not at all, and "can't read it" is never "nothing there")
 this_computer.utf8_output()
@@ -81,6 +81,11 @@ OUR_WORDS = {
                   "anything. Nothing on the card or the drive was changed. Tell the Assistant."),
     "list_put_back": ("(This backup's list of files could not be read, so I put back the copy of it saved just before. "
                       "Nothing else was changed.)"),
+    "join": SAYS["join"] + ". Nothing was copied. Finish it, then say backup now.",
+    "name_taken": 'A backup called "{name}" is already on the drive. Give this copy its own name, like "{name} 2", and run it again.',
+    "drive_question": "5. ONE QUESTION before this backup: is this drive theirs. Nothing is copied and nothing is saved yet.",
+    "not_noted": ("   (I couldn't add this card to the list of cards already backed up just now, so another day I may copy "
+                  "it again. The backup itself carries on.)"),
     "their_folder": 'You already have a folder called {folder} with files in it. Give this backup another name.',
     "their_folder_auto": '(You already have a folder called "{folder}" with files in it, so this backup is called "{name}".)',
     "set_aside_at": "What was moved out of the way is kept here: {place}",
@@ -293,12 +298,14 @@ def preflight(source, dest, second, as_folder=False):
     # Never onto the card itself (on a PC the card can get the letter the photo drive had yesterday). Asked
     # before the test file below is written, so not even that ever lands on the card.
     from backup import onto_itself
-    onto_card = onto_itself(source, dest, "the backup")
+    # D4: nor onto any other memory card (the top of the drive looks like one), asked just as early.
+    from backup import on_a_card
+    onto_card = onto_itself(source, dest, "the backup") or on_a_card(dest)
     if onto_card:
         problems.append(onto_card)
     if second is not None:
-        why = onto_itself(source, second, "the second copy")
-        if why:
+        why = onto_itself(source, second, "the second copy") or on_a_card(second)
+        if why and why not in problems:
             problems.append(why)
     if not dest.is_dir():
         problems.append(f"The drive is not plugged in or the folder is not there: {dest}")
@@ -429,14 +436,29 @@ def photos_gone(root, studio):
     return gone, total
 
 
+def join_in_hand(studio):
+    """T34: is a rename or a join of this finished backup under way, or cut off half done? The second copy's own
+    answer (second_copy.join_in_hand). Without it, or when it can't be asked, no: then the photos are looked for
+    as before."""
+    try:
+        import second_copy as rules
+        look = getattr(rules, "join_in_hand", None)
+        return bool(look(studio)) if look else False
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def held_backup(root, studio, card=None):
-    """What can be said today of a finished backup that the records say holds this card (D17, D8):
+    """What can be said today of a finished backup that the records say holds this card (D17, D8, T34):
+      ("join", None)         a rename or join of it is half done: its photos are between two places
       ("safe", None)         every file on its list is where the backup put it (a photo they saved again counts)
       ("gone", (n, total))   n of its files are no longer where the backup put them
       ("damaged", n)         all there, but n are damaged: not the size they were copied at, and nobody saved them
       ("cant-tell", None)    its list of files is unreadable or empty, or the look itself failed
     The list of files is read here first (patient; the version saved just before it when the file is damaged), so
     an unreadable list is "can't tell" whatever the look below would have made of it."""
+    if join_in_hand(studio):
+        return "join", None
     try:
         manifest, _ = record_file.read(Path(studio) / "manifest.json")
     except record_file.Unreadable:
@@ -469,6 +491,131 @@ def damaged_words(n):
 def gone_words(gone, total, root):
     return (f"{gone:,} of its {total:,} files {'is' if gone == 1 else 'are'} no longer where the backup put them in {root} "
             f"(moved, renamed or deleted since)")
+
+
+# T21: a finished backup of this very card is looked for on the drive itself when the card list can't be trusted.
+CARD_KEY = "card-key.json"      # in a backup's records: which card it was made from (its key, how many files, how big)
+LOOK_BACK = 20                  # at most this many finished backups, the newest first
+
+
+def note_card(source, session):
+    """Put this card in the card list, and a small note of which card it was in the backup's own records (T21), so
+    the backup can be known again if the list is ever lost. A list that can't be saved just now is said and never
+    stops a backup whose photos are already copied and checked."""
+    fp = None
+    try:
+        fp = cards.register(source, session)
+    except (OSError, SystemExit):
+        say(OUR_WORDS["not_noted"])
+    try:
+        fp = fp if isinstance(fp, dict) else cards.fingerprint(source)
+        _, studio = locate(session)
+        note = {"key": cards.key(fp), "count": fp["count"], "bytes": fp["bytes"]}
+        if fp.get("listing"):
+            note["listing"] = fp["listing"]
+        if not fp.get("partial") and record_file.look(studio / CARD_KEY, wait=0)[1] != note:
+            record_file.write_whole(studio / CARD_KEY, note)
+    except (OSError, SystemExit, KeyError, TypeError):
+        pass                     # a convenience: without it the backup's own list of files is read instead
+
+
+def card_list_in_doubt():
+    """T21: can the card list not be trusted this run (none yet, put back from its version before, unreadable, or
+    empty)? With a good list: False, and nothing more is ever read. cards.state is the card list's own answer;
+    without it, exactly as before."""
+    state = getattr(cards, "state", None)
+    if state is None:
+        return False
+    try:
+        return state() != "ok" or not (cards.load() or {}).get("cards")
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def on_the_drive(source, dest, fp):
+    """T21: a finished, put-away backup of this very card in the place the card is going ({"root", "studio",
+    "when"}, as cards.check hands one back), or None. Looks only. The card's own photos decide, never a guess: the
+    backup is whole, the count and the total size agree before anything is read, every file of the card is on its
+    list at its size and three of them read the same (backup.not_this_card), nothing is left uncopied, and its
+    photos are in place. One that is only damaged, or half way through a join, is handed back too when there is no
+    whole one, so that is what is said of it."""
+    from backup import inventory_full, not_copied, not_this_card
+    if not fp or fp.get("partial"):
+        return None
+    found = []
+    try:
+        for r in (Path(dest).expanduser() / ".studio").iterdir():
+            try:
+                found.append(((r / "settled.json").stat().st_mtime, str(r)))
+            except OSError:
+                continue         # not a finished backup
+    except OSError:
+        return None
+    files, other = None, None
+    size = (fp["count"], fp["bytes"])
+    for _, r in sorted(found, reverse=True)[:LOOK_BACK]:
+        r = Path(r)
+        note = record_file.look(r / CARD_KEY, wait=0)[1]
+        if note and (note.get("count"), note.get("bytes")) != size:
+            continue
+        state, m = record_file.look(r / "manifest.json")
+        if state != "ok" or m.get("sample") or m.get("problems") or m.get("unlisted") or m.get("not_here"):
+            continue
+        listed = m.get("files") or {}
+        if not listed or (len(listed), sum(e.get("size") or 0 for e in listed.values())) != size:
+            continue
+        if not all((e.get("dest") or {}).get("ok") for e in listed.values()):
+            continue
+        if files is None:
+            inv = inventory_full(source)
+            if not inv["complete"]:
+                return None
+            files = inv["files"]
+        if not_copied(m, Path(source), files) or not_this_card(m, Path(source), files, r.name) is not None:
+            continue
+        root, studio = locate(r)
+        verdict, _ = held_backup(root, studio, card=source)
+        held = {"root": str(root), "studio": str(studio), "folder": str(studio),
+                "when": str((record_file.look(r / "settled.json")[1] or {}).get("when") or m.get("finished") or "")}
+        if verdict == "safe":
+            return held
+        if verdict in ("damaged", "join") and other is None:
+            other = held
+    return other
+
+
+def waiting_for_a_look(studio, source=None, over=False):
+    """T33: note that this chat backup has stopped for the Assistant's look (exit 4 or 7), so a backup started from
+    the home page does not take it over meanwhile; over=True when it carries on. The note is backup_lock's own;
+    without it, and on any trouble with it, exactly as before."""
+    act = getattr(backup_lock, "clear_waiting" if over else "note_waiting", None)
+    if act is None:
+        return
+    try:
+        if not over:
+            act(studio, source)
+            return
+        try:
+            act(studio)
+        except TypeError:        # it takes no folder
+            act()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def finish_settle(studio):
+    """A backup whose records had already moved into <their place>/.studio when putting it away stopped (the power
+    went, or it ended "done with problems"): only that is left to finish, and nothing is copied. Without this the
+    whole card was copied again into a new folder and index.py then stopped on a missing index (found Nov 6)."""
+    code = run("settle.py", studio)
+    if code not in (0, 6):
+        sys.exit(1)
+    run("first_look.py", studio)
+    run("report_page.py", studio)
+    if not put_on_your_backups(studio):
+        say(f"Report: {studio / 'report.html'}")
+        sys.exit(1)
+    say(f"\nDone. Report: {studio / 'report.html'}")
 
 
 def their_own_folder(folder):
@@ -508,7 +655,11 @@ def folder_for(source, dest, date, name, auto, again=False):
     was written into the card ledger as backed up, and not one file of it was copied). A backup is this card's
     only when its own records say so (backup.not_this_card: every file it copied is still on the card at its
     size, three of them read the same, and the card has nothing newer). When the name was not given (auto), the
-    card quietly gets the next free one ("thursday card 2"); a name they gave is never changed: it stops."""
+    card quietly gets the next free one ("thursday card 2"); a name they gave is never changed: it stops.
+
+    D19: that holds for records in .studio that were never finished being put away as well. Before, such a name was
+    handed to whatever card came next, and two backups shared one day folder. This very card's own come back as the
+    records (second value) with no settled.json in them: only putting them away is left to do (finish_settle)."""
     from backup import inventory, not_this_card, not_copied
     files = None
     base = name.strip()
@@ -516,23 +667,22 @@ def folder_for(source, dest, date, name, auto, again=False):
         cand = base if n == 1 else f"{base} {n}"
         session = Path(dest).expanduser() / this_computer.safe_name(f"{date} {cand}", limit=120)
         st = None
-        if session.exists():
-            mpath = session / "_studio" / "manifest.json"
-            if not mpath.exists():
-                if record_file.prev_path(mpath).exists() or not their_own_folder(session):
+        mpath = session / "_studio" / "manifest.json"
+        if not mpath.exists() and not record_file.prev_path(mpath).exists():
+            try:
+                _, st = locate(session)      # D19: does a backup in the hidden records already have this name?
+                if st.parent.name != ".studio":
+                    raise SystemExit         # a folder of theirs with some manifest.json of its own is no backup of ours
+            except SystemExit:
+                st = None
+                if not session.exists() or not their_own_folder(session):
                     return session, None, cand, None
                 # T31: a folder of their own that happens to have this name. The card never goes in among their files.
                 if auto:
                     continue
                 return session, None, cand, OUR_WORDS["their_folder"].format(folder=session.name)
-        else:
-            try:
-                _, st = locate(session)
-            except SystemExit:
-                return session, None, cand, None
             mpath = st / "manifest.json"
-            if not (st / "settled.json").exists():
-                return session, None, cand, None
+        away = st is not None and (st / "settled.json").exists()
         try:   # T19: whole or not at all; damaged, the version saved just before it (a cut-off copy then carries on)
             manifest, _ = record_file.read(mpath)
         except record_file.Unreadable:
@@ -548,8 +698,14 @@ def folder_for(source, dest, date, name, auto, again=False):
             if why is None and st is not None and not_copied(manifest, Path(source), files):
                 why = (f"A finished backup called \"{cand}\" is already on the drive and does not hold everything on this "
                        f"card. Give this card its own name, like \"{cand} 2\", and run it again.")
-            if why is None and st is not None:
-                got = photos_gone(locate(st)[0], st)
+            if why is None and st is not None and not away:
+                if again:
+                    why = "taken" if auto else OUR_WORDS["name_taken"].format(name=cand)
+            elif why is None and st is not None:
+                joining = join_in_hand(st)
+                if joining and not again:      # T34: its photos are between two places; never counted as gone
+                    return session, None, cand, OUR_WORDS["join"]
+                got = (0, 1) if joining else photos_gone(locate(st)[0], st)
                 if got is None:
                     why, cant_tell = "unreadable", True
                 elif got[0]:
@@ -814,6 +970,14 @@ def main():
     if a.gap is None:
         a.gap = str(BY_TIME_GAP_MIN) if a.by_time else "15"
 
+    # T22: the computer's own disk (where the Assistant keeps its lists) is full. Asked first of all: before, the
+    # whole card was copied and the backup then stopped with a Python error.
+    full = studio_file.own_disk_full()
+    if full:
+        say("STOP, before anything is copied:")
+        say(f"  - {full}")
+        sys.exit(2)
+
     # One backup at a time on this computer, whoever started it (Nov 23). Asked before anything touches the card
     # or the drive. A page-started job (backup_job.py) that is alive counts too, unless this run is its own.
     job = backup_lock.job_running()
@@ -861,6 +1025,15 @@ def main():
     second_from_file = bool(a.source and a.second is None and drives.get("second") and not a.no_second)
     if a.source and not a.dest:
         a.dest = drives.get("session")
+    if dest_from_file and a.dest and not this_computer.WINDOWS:
+        # T6, T8: the saved drive is known by its own ID. Plugged in under another name today, it is followed (with
+        # --check, looked at only). A DIFFERENT drive at its path stops the backup below, before anything is written.
+        # A PC is left as it was: there drive_moved() stops and says which letter it has today.
+        today = studio_file.drive_today(drives, "session")
+        if today["state"] == "elsewhere" and today.get("path"):
+            a.dest = (None if a.check else studio_file.follow_drive("session")) or today["path"]
+            drives = dict(drives, session=a.dest)
+            say(studio_file.OUR_WORDS["followed"].format(name=today.get("name") or "Your drive"))
     second_missed = None
     first_choice = None
     if a.source and a.second is None and drives.get("second") and not a.no_second:
@@ -894,7 +1067,7 @@ def main():
             say(f"First backup: your photos {'would ' if a.check else ''}go to {got['drive']}, {got['where']}.")
         elif got["state"] in ("ask-which", "ask-none", "ask-sure"):
             say("5. ONE QUESTION before the first backup: which drive. Nothing is copied and nothing is saved yet.")
-            for ln in studio_file.ask_words(got["state"], got.get("drives", ()), got.get("skipped", ())):
+            for ln in studio_file.ask_words(got["state"], got.get("drives", ()), got.get("skipped", ()), got.get("left_off", ())):
                 say("  " + ln)
             sys.exit(5)
         else:
@@ -914,8 +1087,15 @@ def main():
     # the ledger: a card already backed up is not copied again
     if a.source and not a.session and not a.again:
         fp, held = cards.check(a.source, prefer=a.dest)
+        if not held and a.dest and card_list_in_doubt():
+            held = on_the_drive(a.source, a.dest, fp)          # T21: the list may have forgotten this card
+            if held and not a.check and held_backup(held["root"], held["studio"], card=a.source)[0] == "safe":
+                note_card(a.source, held["studio"])
         if held and (Path(held["studio"]) / "settled.json").exists():
             verdict, detail = held_backup(held["root"], held["studio"], card=a.source)
+            if verdict == "join":
+                say(OUR_WORDS["join"])       # T34: at the start of a line, for the home page's job; nothing is copied
+                sys.exit(2)
             if verdict == "cant-tell":
                 # D17: that backup's list of files can't be read (or the look for its photos failed). "Can't tell"
                 # is never "already safe", and never "copy the whole card again by itself": stop, with the way out.
@@ -955,19 +1135,7 @@ def main():
                 stop_without_pictures()
                 return
             if held_studio.name != "_studio":
-                # The settle had already moved the records into <their place>/.studio/<night> when it stopped (the
-                # power went, or it ended "done with problems"): only the settle is left to finish. Without this,
-                # root is their place itself, which holds no _studio, so the whole card was copied again into a new
-                # folder and index.py then stopped on a missing index (found Nov 6). Nothing is copied here.
-                code = run("settle.py", held_studio)
-                if code not in (0, 6):
-                    sys.exit(1)
-                run("first_look.py", held_studio)
-                run("report_page.py", held_studio)
-                if not put_on_your_backups(held_studio):
-                    say(f"Report: {held_studio / 'report.html'}")
-                    sys.exit(1)
-                say(f"\nDone. Report: {held_studio / 'report.html'}")
+                finish_settle(held_studio)       # its records are already in <their place>/.studio: nothing is copied
                 return
             a.session = str(root)
 
@@ -991,8 +1159,8 @@ def main():
             session, st, a.name, clash = folder_for(a.source, a.dest, a.date, a.name, auto_name, again=a.again)
         else:
             session, st = Path(a.dest).expanduser() / this_computer.safe_name(f"{a.date} {a.name.strip()}", limit=120), None
-        if clash and clash.startswith(SAYS["cant_tell"]):
-            say(clash)       # D17: at the start of a line, so the home page's job can tell which stop this is
+        if clash and clash.startswith((SAYS["cant_tell"], SAYS["join"])):
+            say(clash)       # D17, T34: at the start of a line, so the home page's job can tell which stop this is
             sys.exit(2)
         if clash:
             say("STOP, before anything is copied:")
@@ -1000,10 +1168,21 @@ def main():
             sys.exit(2)
         if a.name != asked:
             first = Path(a.dest).expanduser() / this_computer.safe_name(f"{a.date} {asked.strip()}", limit=120)
-            if first.exists() and not (first / "_studio").exists():
+            if first.exists() and not (first / "_studio").exists() and their_own_folder(first):
                 say(OUR_WORDS["their_folder_auto"].format(folder=first.name, name=a.name))    # T31
             else:
                 say(f"(Another card was backed up today as \"{asked}\", so this one is \"{a.name}\".)")
+        if st is not None and not (st / "settled.json").exists():
+            # D19: this very card's own backup, found by its name, that was cut off while it was being put away
+            say(f"This card is already copied and verified, in {locate(st)[0]}. Picking up where the backup left off.")
+            if a.check:
+                stop_without_pictures()
+                return
+            from backup import whole_records
+            if whole_records(st):
+                note_card(a.source, st)
+            finish_settle(st)
+            return
         if st is not None:
             # The same command again after the settle (the day folder is gone, its records are in .studio): a
             # finished backup of THIS card (folder_for proved it from the records), never a second copy of it.
@@ -1012,6 +1191,9 @@ def main():
             root, _ = locate(st)
             from backup import whole_records
             verdict, detail = held_backup(root, st, card=a.source)
+            if verdict == "join":
+                say(OUR_WORDS["join"])
+                sys.exit(2)
             if verdict == "damaged":
                 # D8: the same care through this door: never called finished and fine, never put in the card list
                 if a.again:
@@ -1028,7 +1210,7 @@ def main():
             not_whole = {} if whole else (read_or_stop(st / "manifest.json", missing={}) or {})
             if whole:
                 if not a.check:
-                    cards.register(a.source, st)
+                    note_card(a.source, st)
                 say(f"{SAYS['settled']}: the shoots are in {root}. The card is in the ledger.")
             elif not_whole.get("unlisted"):
                 # D6: not a sample; a folder on the card could not be read that time
@@ -1059,6 +1241,23 @@ def main():
         # Asked first, so not even the preflight's test file lands on the wrong drive. Never on a Mac (None there).
         moved = [w for w in (studio_file.drive_moved(drives, "session") if dest_from_file else None,
                              studio_file.drive_moved(drives, "second") if second_from_file else None) if w]
+        if not moved and not a.by_time and Path(a.source).is_dir() and Path(a.dest).is_dir():
+            # D4: a drive the Assistant already uses, with a camera folder at its top. The one yes-or-no question,
+            # once (a yes is remembered by the drive's own ID), before the preflight's test file. A backup started
+            # from the home page carries on as always, and so does a drive with no ID to remember a yes by.
+            from backup import onto_itself
+            looks = studio_file.card_like_in_use(a.dest)
+            if looks is not None and this_computer.drive_id(looks) and not onto_itself(Path(a.source), Path(a.dest), "the backup"):
+                name = this_computer.drive_words(looks) or Path(looks).name
+                say(OUR_WORDS["drive_question"])
+                for ln in ("ASK is-this-the-drive",
+                           f"Why: {studio_file.card_line(looks)}",
+                           f'  "Should your photos go on {name}?"  [Yes, on {name}]  [No, I\'ll plug my drive in]',
+                           f'Yes:  studio_file.py set --mine "{looks}"   and run the backup again. It is not asked again.',
+                           "No: wait for them to say their drive is in, then  studio_file.py set --drive \"<that drive's path>\"   "
+                           "and run the backup again. Ask nothing else."):
+                    say("  " + ln)
+                sys.exit(5)
         problems = moved or preflight(Path(a.source), Path(a.dest), Path(a.second) if a.second else None,
                                       as_folder=a.as_folder)
         if Path(a.source).is_dir() and not moved:
@@ -1079,6 +1278,12 @@ def main():
                 say(f"  - {saved.get('why') or 'I could not save where your photos go.'}")
                 sys.exit(2)
             drives = studio_file.load().get("drives", {})
+        if not a.check:
+            try:      # T8: the drive has passed its checks: from now on it is known by its own ID (a Mac; saved once)
+                if same_place(drives.get("session"), a.dest):
+                    studio_file.learn_drive_facts("session")
+            except Exception:  # noqa: BLE001  (a note only; the backup goes on)
+                pass
         if a.check:
             say("PREFLIGHT OK: card readable, drive there with room to spare, Studio File set. You can walk away once it starts.")
             if second_after:
@@ -1105,6 +1310,9 @@ def main():
     # card's layout. The questions above were still asked of it, so a drive that is not there still stops up front.
     if a.second:
         second_after, a.second = second_after or a.second, None
+
+    if not a.check:
+        waiting_for_a_look(studio, over=True)       # T33: it carries on now
 
     # 1. copy and verify (backup.py also builds the index and the report page)
     manifest = studio / "manifest.json"
@@ -1164,7 +1372,7 @@ def main():
             say(OUR_WORDS["unlisted_not_marked"] if unlisted else
                 "   (some files in that folder are only in iCloud, so it is not marked as fully backed up)")
         else:
-            cards.register(a.source, session)  # now the ledger knows this card (it is told only once)
+            note_card(a.source, session)  # now the ledger knows this card (it is told only once)
     if saved_unused and (studio / "manifest.json").exists() and not (studio / "second-missed.json").exists():
         # said once (the Studio File remembers it was said), on this backup's report, beside the button
         try:
@@ -1248,10 +1456,13 @@ def main():
         say('   {"decided_by": "Claude, from the contact sheet", "shoots": [{"id": "s1", "suggested": "<place or subject, no date: the folder naming adds the date>",'
             ' "groups": ["g01", "g02"], "photos": 1234, "recap": "<two or three warm sentences about what is in it>", "why": "<one line>"}, ...]}')
         say("   Then run this command again.")
+        waiting_for_a_look(studio, a.source or m.get("source"))
         sys.exit(4)
     err = check_shoots(studio)
     if err:
         say(f"\n4. shoots.json needs fixing: {err}")
+        if not a.by_time:
+            waiting_for_a_look(studio, a.source or m.get("source"))
         sys.exit(4)
     say("4. Shoots decided")
 
@@ -1325,6 +1536,7 @@ def main():
             say("   Then pick with one checked line per photo, saying what you saw of the eyes and the mouth (hero first):")
             say(f"      python3 {HERE / 'peek_sheets.py'} pick \"{studio}\" s1=14,3,27,9,41,18 s2=... --checked \"s1 14: eyes open to camera, mouth closed, sharp, nothing cut off\" ...")
             say("   A flagged photo is refused (the hero always); the pick says what to fix. Then run this command again.")
+            waiting_for_a_look(studio, a.source or m.get("source"))
             sys.exit(7)
     if (studio / "sneak-peeks.json").exists():
         say("6b. Making the first-look pictures for the report")

@@ -109,15 +109,18 @@ def say(msg):
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
 
 
-def sha256_of(path, past_memory=False):
+def sha256_of(path, past_memory=False, beat=None):
     """The fingerprint of a file's bytes. past_memory (D7, only with READ_BACK_FROM_DRIVE): the computer is asked
-    not to answer this read from its own memory, so it really comes from the drive (a Mac only)."""
+    not to answer this read from its own memory, so it really comes from the drive (a Mac only).
+    beat (T4): called after every block that really came back, so whoever is watching knows a long read is moving."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         if past_memory:
             this_computer.read_past_memory(f)
         for block in iter(lambda: f.read(CHUNK), b""):
             h.update(block)
+            if beat is not None:
+                beat()
     return h.hexdigest()
 
 
@@ -163,13 +166,14 @@ def aside_name(name, ending=""):
     return name + ending
 
 
-def copy_with_hash(src, dst):
+def copy_with_hash(src, dst, beat=None):
     """Copy src to dst, hashing the bytes as they are read, then re-read dst from disk and hash that too.
     With READ_BACK_FROM_DRIVE (off; see the note at the top) the copy is written past the computer's memory, the
     drive is told to write everything down, and the read-back is asked for from the drive itself.
     The copy gets the card file's times and nothing else of it (T2, T28): not the camera's Protect mark, which made a
     locked copy that could never be sorted, and no other mark, since one the drive refuses ("archive" switched off)
-    used to stop a copy that was whole."""
+    used to stop a copy that was whole.
+    beat (T4): called as the read-back goes along (sha256_of)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     with open(src, "rb") as fi:
@@ -188,8 +192,8 @@ def copy_with_hash(src, dst):
     this_computer.copy_times(src, dst)
     if READ_BACK_FROM_DRIVE:
         this_computer.flush_drive(dst)           # the drive's own cache too, before anything is read back
-        return h.hexdigest(), sha256_of(dst, past_memory=True)
-    return h.hexdigest(), sha256_of(dst)
+        return h.hexdigest(), sha256_of(dst, past_memory=True, beat=beat)
+    return h.hexdigest(), sha256_of(dst, beat=beat)
 
 
 def cloud_stub_name(fn):
@@ -561,6 +565,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
     # so the chat's backup prints exactly what it always did. Best effort: a file that can't be written never
     # stops the copy.
     progress = Progress(os.environ.get("STUDIO_BACKUP_PROGRESS") if label == "dest" else None, total)
+    beat = progress.beat if progress.path is not None else None     # T4: a long read is told to the page's job too
     for p, size in files:
         progress.tell(done)
         rel = p.relative_to(src_root)
@@ -583,7 +588,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             # D16: carrying on after a cut-off. Read it once more before it is counted. (One of another size is
             # not read: it can't be the same. It is still asked whose it is, just below.)
             try:
-                same = whole and sha256_of(dst) == entry["sha256"]
+                same = whole and sha256_of(dst, beat=beat) == entry["sha256"]
             except OSError:
                 same = False
             if same:
@@ -606,8 +611,8 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             # something is already there that is not our own failed copy: never overwrite, compare instead,
             # on every run, so it stays at the top of the report until someone has looked at it
             try:
-                if dst.stat().st_size == size and sha256_of(dst) == (entry.get("sha256") or sha256_of(p)):
-                    entry["sha256"] = entry.get("sha256") or sha256_of(p)
+                if dst.stat().st_size == size and sha256_of(dst, beat=beat) == (entry.get("sha256") or sha256_of(p, beat=beat)):
+                    entry["sha256"] = entry.get("sha256") or sha256_of(p, beat=beat)
                     entry[label] = {"ok": True, "note": "already there, identical"}
                     note_protected(p, entry)
                     done += 1
@@ -623,7 +628,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             say(f"  {rel}: the different file on the drive is set aside, as you asked; copying the card's own")
         this_computer.clear_lock_mark(dst)   # only ever our own failed copy by now, or nothing at all (T2)
         try:
-            src_hash, dst_hash = copy_with_hash(p, dst)
+            src_hash, dst_hash = copy_with_hash(p, dst, beat=beat)
         except OSError as e:
             if cloud and not dst.exists() and this_computer.cloud_only(p) and not can_read(p):
                 # D13: a file that is only in iCloud and would not come down. Named, never a failed backup.
@@ -661,12 +666,16 @@ class Progress:
     "last", "at"}. "n", "copied" and "secs" are the files and bytes this run really copied and the time that took, so the time
     left is never thrown off by files skipped as already done. "last" is the last file copied AND checked (its
     place in the backup, as the records spell it), for its small preview. Written whole (a temporary file put in
-    its place), at most about three times a second. No path given: does nothing."""
+    its place), at most about three times a second. No path given: does nothing.
+    "beat" (T4) goes up every few seconds while a file is being read back: reading one very large clip back from a
+    slow drive moves none of the other numbers, and the page's job took that for a drive that had stopped."""
+
+    BEAT_EVERY = 3.0      # seconds
 
     def __init__(self, path, total):
         self.path = Path(path) if path else None
         self.total = total
-        self.copied_bytes = self.n = 0
+        self.copied_bytes = self.n = self.beats = self.done = 0
         self.secs = 0.0
         self.last = None
         self.t0 = time.time()
@@ -685,13 +694,21 @@ class Progress:
         self.last = rel
         self._write(done, False, 0.3)
 
+    def beat(self):
+        """T4: some of a file has just been read (sha256_of). Told at most every BEAT_EVERY seconds."""
+        if self.path is None or time.time() - self.wrote < self.BEAT_EVERY:
+            return
+        self.beats += 1
+        self._write(self.done, False, 0)
+
     def _write(self, done, final, every):
+        self.done = done
         now = time.time()
         if not final and now - self.wrote < every:
             return
         self.wrote = now
         info = {"done": done, "total": self.total, "n": self.n, "copied": self.copied_bytes, "secs": round(self.secs, 2),
-                "last": self.last, "final": bool(final), "at": round(now, 2)}
+                "last": self.last, "final": bool(final), "at": round(now, 2), "beat": self.beats}
         try:
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(info), encoding="utf-8")
@@ -871,6 +888,17 @@ def onto_itself(src, target, what):
             f"a second place: if that drive fails, both are gone.{hint}")
 
 
+def on_a_card(place):
+    """D4: plain words when `place` is on a memory card (studio_file.is_card: the TOP of its drive looks like a card,
+    nobody has said the drive is theirs, and the Assistant does not already use it), else None. Asked before
+    anything at all is written there."""
+    try:
+        import studio_file
+        return studio_file.CARD_WORDS if place is not None and studio_file.is_card(place) is not None else None
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True)
@@ -936,8 +964,8 @@ def main():
     # never onto the card itself, and never into a folder that already holds another card's backup: both are
     # found here, before anything is written anywhere
     for what, place in (("the backup", dest), ("the second copy", second)):
-        why = onto_itself(src, place, what) if place is not None else None
-        if why:
+        why = (onto_itself(src, place, what) or on_a_card(place)) if place is not None else None      # D4
+        if why and why not in problems:
             problems.append(why)
     if held is not None:
         why = not_this_card(held, src, files, a.name)
