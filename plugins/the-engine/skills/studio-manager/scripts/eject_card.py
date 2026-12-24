@@ -11,7 +11,8 @@ computer to let go of it, so it is safe to pull out. Three things are checked fi
   - it is a memory card (a drive of its own with a DCIM folder at the top), never the photo drive or a folder
   - this card's backup is finished: every file copied and checked (the card ledger knows it), and its photos are still on
     the drive. A few that are not where the backup put them (a test shot deleted, a folder renamed in Finder) don't hold
-    the card: it is ejected, and one line says how many
+    the card: it is ejected, and one line says how many. When that can't be told right now, the card is ejected too
+    (ejecting changes nothing on it), and one line says to keep it as it is
   - no second copy is being read from it right now (second_copy.py): then one plain line, and nothing else
   - no backup is running from it right now (night.py's own lock, or a backup started from the home page that is
     between two of its steps): then one plain line, and nothing else. Asked FIRST, before anything else looks at
@@ -45,6 +46,8 @@ GONE = ("Some of this card's photos are no longer where the backup put them (mov
         "again.")   # ours, a draft (B3, D2)
 A_FEW = ("{n} of this card's {total} files {are} no longer where the backup put {them} (moved, renamed or deleted since). If that wasn't "
          "you, keep the card as it is and tell the Assistant.")   # ours, a draft (D2)
+CANT_TELL = ("I can't tell right now whether every photo from this card is still safe on your drive. Keep the card as it is, and tell the "
+             "Assistant before you format it.")   # ours, a draft (BR2)
 COPYING = "A second copy is still being made from this card. It won't be long."   # ours, a draft (Nov 19)
 ON_A_PC = ("I can't eject a card on a PC yet. Click the small USB icon by the clock at the bottom right, "
            "then pick the card. When it says it is safe, pull it out and put the next one in.")
@@ -73,7 +76,9 @@ def is_card(path):
 def standing(path):
     """What this card's backup is today: ("no", 0, 0) not known to be safe; ("gone", n, total) its photos are not on the drive any
     more, all or most of them, or one of the Assistant's own steps lost sight of one (settle.keep_card); ("yes", n, total) it is
-    safe to let go of, with n of its files not where the backup put them (0 on an ordinary day).
+    safe to let go of, with n of its files not where the backup put them (0 on an ordinary day); ("unsure", n, total) the backup
+    was finished and checked, and whether its photos are all still there can't be told right now (one of the backup's records
+    can't be read, or a rename or a join is half done and some are at neither end of it).
     Safe: the card ledger holds a finished backup of this very card (same files, same sizes): every file copied and checked,
     and no problems on record. Never for a card that can't be listed whole right now, or one whose backup could not read a
     folder on it (D6, v26 drive safety), or one whose copies on the drive are known to be damaged by now (D8, B3:
@@ -88,13 +93,19 @@ def standing(path):
         files = m.get("files", {})
         if not (bool(files) and not m.get("problems") and not m.get("unlisted") and all(v.get("dest", {}).get("ok") for v in files.values())):
             return no
-        import backup_job
         import night
+        import settle
         what, more = night.held_backup(root, studio, card=path) if hasattr(night, "held_backup") else ("safe", None)
         if what == "damaged":
             return no
         n, total = more if what == "gone" else (0, len(files))
-        if backup_job.damaged_in(studio):       # T24, D1: found by one of the Assistant's own steps, and it still stands
+        unsure = what == "cant-tell"
+        if what == "join":                      # half done: a file on its way is looked for at both ends, so an ordinary one says nothing
+            left = night.photos_gone(root, studio)
+            unsure = left is None or left[0] > 0
+        kept = settle.keep_card(studio)
+        unsure = unsure or bool(kept.get("unread"))
+        if kept["line"] and not kept.get("unread"):     # T24, D1: found by one of the Assistant's own steps, and it still stands
             return ("gone", n, total) if what == "gone" else no
         if what == "gone":
             # D2: a photo they deleted or a folder they renamed is theirs to do. (held_backup stops at the first thing it
@@ -104,7 +115,7 @@ def standing(path):
                 return no
             if (n - in_a_renamed_folder(Path(root), Path(studio), files)) * 2 > total:
                 return "gone", n, total
-        return "yes", n, total
+        return "unsure" if unsure else "yes", n, total
     except (Exception, SystemExit):  # noqa: BLE001  (anything unreadable means "not known to be safe")
         return no
 
@@ -120,13 +131,26 @@ def in_a_renamed_folder(root, studio, files):
             lost.setdefault(rels[0].parts[0], []).append((Path(*rels[0].parts[1:]), files[key].get("size")))
     beside = [d for d in root.iterdir() if lost and not d.name.startswith(".") and d.is_dir()]
 
+    def named(d, rows):
+        """Those of the files whose name is in that folder: each folder is listed once, so any of them tells, not just the first."""
+        listed, out = {}, []
+        for inside, size in rows:
+            if inside.parent not in listed:
+                try:
+                    listed[inside.parent] = {this_computer.name_key(n).casefold() for n in os.listdir(d / inside.parent)}
+                except OSError:
+                    listed[inside.parent] = set()
+            if this_computer.name_key(inside.name).casefold() in listed[inside.parent]:
+                out.append((inside, size))
+        return out
+
     def there(d, inside, size):
         try:
             return (d / inside).is_file() and os.stat(d / inside).st_size == size
         except OSError:
             return False
 
-    return sum(max([0] + [sum(there(d, *x) for x in rows) for d in beside if any(there(d, *x) for x in rows[:5])])
+    return sum(max([0] + [sum(there(d, *x) for x in named(d, rows)) for d in beside])
                for rows in lost.values())
 
 
@@ -136,7 +160,7 @@ LOOKED = {}       # the card's path -> what backed_up found, so eject() says it 
 def backed_up(path):
     """True when this card may be let go of (standing above)."""
     LOOKED[str(path)] = got = standing(path)
-    return got[0] == "yes"
+    return got[0] in ("yes", "unsure")
 
 
 def copying_from(path):
@@ -189,6 +213,8 @@ def eject(path):
     if copying_from(path):
         return 2, COPYING
     ok, said = let_go(path)
+    if ok and what == "unsure":
+        return 0, OUT + " " + CANT_TELL
     if ok:
         return 0, OUT + (" " + A_FEW.format(n=f"{n:,}", total=f"{total:,}", are="is" if n == 1 else "are",
                                             them="it" if n == 1 else "them") if n else "")

@@ -1783,8 +1783,10 @@ def night_and_job(b, to):
     restore(b, "sorted")
     (b["records"] / "rename-log.json").write_bytes(b"{ cut sho")
     (b["records"] / "rename-log.prev.json").unlink()          # (with it, the version before says what still has to finish)
-    code, out = again(b)
-    check("the list of renames can't be read and every photo is in place: already safe, never 'a rename has to finish'", code == 0 and begins(out, "already"), f"{code} {out[-400:]}")
+    then = look()
+    code, out = again(b)        # (BR1: it is where a photo found damaged would be named, so it is never "already safe" while it can't be read)
+    check("the list of renames can't be read and every photo is in place: can't tell, never 'already safe', never 'a rename has to finish', not one file copied",
+          code == 2 and begins(out, "cant_tell") and look() == then, f"{code} {out[-400:]}")
     lost = next(p for p in sorted(b["drive"].rglob("*.JPG")) if ".studio" not in p.parts)
     os.rename(lost, b["base"] / "moved away.jpg")
     then = look()

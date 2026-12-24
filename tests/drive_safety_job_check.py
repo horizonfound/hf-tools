@@ -1694,10 +1694,37 @@ def j_missing(work):
     check("the card is exactly as it was", on_card(slot) == before)
 
 
+def j_missing_died(work):
+    print("BR4. The same, when the page's own job died in the moment before it wrote how the backup ended")
+    base, home, env, slot, dest = plain_day(work, "j-missing-died")
+    B.card_at(slot, [(D4.replace(hour=16), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
+    hook = base / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(CUT_SETTLE, encoding="utf-8")
+    st = go_job(dict(env, PYTHONPATH=str(hook), CUT_AT="Shoot 2_06-04-26"), slot, dest)
+    p = next((p for p in dest.rglob("IMG_2002.JPG") if p.parent.name.startswith("Shoot 2")), None)
+    check("(cut off while the shoots were put away)", st.get("state") == "problem" and p is not None and not settled_done(dest), str(st))
+    p.unlink()
+    st, v = go_job(env, slot, dest), view(env)
+    line = "1 file from this backup is no longer on your drive: IMG_2002.JPG. Keep the card as it is."
+    check("(alive to its end: the photo is named, with Try again and See the report)", str(v.get("head")).startswith(line) and v.get("again") == "Try again" and (v.get("link") or {}).get("words") == "See the report", str(v))
+    f = home / "backup-job.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    for k in ("gone", "finished", "line", "records"):
+        d.pop(k, None)
+    d["state"] = "running"
+    d["private"]["pid"] = 99999999
+    f.write_text(json.dumps(d), encoding="utf-8")
+    u = view(env)
+    check("the job died first: the very same card, with no word that nothing is copied again (Try again copies the card afresh), and See the report", u == v and "not copied again" not in str(u), f"{u}\n{v}")
+    st, v = go_job(env, slot, dest), view(env)
+    check("... and Try again does copy it afresh: Done and safe", st.get("state") == "done" and v.get("safe_format") is True and len(settled_records(dest)) == 2, f"{st} {v}")
+
+
 def j_eject(work):
     print("D2. Eject my card on an ordinary day: a test shot deleted, a shoot folder renamed in Finder")
     out_line = "Your card is out. Pull it from the reader, and put the next one in."
-    base, home, env, slot, dest = plain_day(work, "j-eject", photos=6)
+    base, home, env, slot, dest = plain_day(work, "j-eject", photos=12)
     B.card_at(slot, [(D4.replace(hour=16), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
     st = go_job(env, slot, dest)
     before = on_card(slot)
@@ -1716,7 +1743,20 @@ def j_eject(work):
           k * 2 > n and r == [0, out_line + few.format(n=k, t=n, are="are", them="them")], f"{k} of {n} {r}")
     shot = big.with_name("Beach finals") / sorted(x.name for x in big.with_name("Beach finals").glob("*.JPG"))[0]
     kept = shot.read_bytes()
-    big.with_name("Beach finals").rename(big)
+    finals = big.with_name("Beach finals")
+    aside = base / "culled"
+    aside.mkdir()
+    names, moved = sorted(x.name for x in finals.glob("*.JPG")), 0
+    for x in names[:-1]:                # every shot but the last: the first frames are the test shots, the ones most often deleted
+        os.rename(finals / x, aside / x)
+        moved += 1
+        r = py(env, ask)
+        check(f"... renamed, and its first {moved} shot{'s' if moved > 1 else ''} deleted too: " + ("the card is out" if moved * 2 <= n else "refused, most of the card is really gone"),
+              r[0] == (0 if moved * 2 <= n else 2), f"{moved} of {n} {r}")
+    check("(that went past the first five)", moved >= 5, str(moved))
+    for x in names[:-1]:
+        os.rename(aside / x, finals / x)
+    finals.rename(big)
     (big / shot.name).unlink()
     r = py(env, ask)
     check("one test shot deleted: the card is out, and it says so", r == [0, out_line + few.format(n=1, t=n, are="is", them="it")], str(r))
@@ -1735,6 +1775,110 @@ def j_eject(work):
     check("all of them gone: refused, and it never says more than it knows", r[0] == 2 and "no longer where the backup put them (moved, renamed or deleted since)" in r[1]
           and "no longer on your drive" not in r[1], str(r))
     check("(nothing on the card changed in any of it)", on_card(slot) == before and bool(kept))
+
+
+# A record that is there and can't be opened (a PC's virus checker, another program), played the same on both computers.
+UNREAD = """import record_file, settle, home_base, night, report_page, serve_report, eject_card, this_computer
+this_computer.WINDOWS, eject_card.is_card, eject_card.let_go = False, (lambda p: True), (lambda p: (True, ''))
+real, shut = record_file.look, {}
+record_file.look = lambda path, *a, **k: (shut[Path(path).name], None) if Path(path).name in shut else real(path, *a, **k)
+s, slot = Path(%r), %r
+def says():
+    k = settle.keep_card(s)
+    return dict(line=k['line'], unread=k.get('unread', False), safe=home_base.backup_status(s)['safe'], held=night.held_backup(s.parent.parent, s, card=slot)[0], eject=list(eject_card.eject(slot)))
+"""
+
+
+def j_unread(work):
+    print("BR1. The record that says to keep the card can't be read for a moment: never safe, and never remembered as safe")
+    base, home, env, slot, dest = plain_day(work, "j-unread", photos=6)
+    st = go_job(env, slot, dest)
+    rec = settled_records(dest)[-1]
+    pre = UNREAD % (str(rec), str(slot))
+    out_line = "Your card is out. Pull it from the reader, and put the next one in."
+    unsure = out_line + " I can't tell right now whether every photo from this card is still safe on your drive. Keep the card as it is, and tell the Assistant before you format it."
+    fine = {"line": "", "unread": False, "safe": True, "held": "safe", "eject": [0, out_line]}
+    r = py(env, pre + "out(says())")
+    check("the ordinary day: nothing to say", st.get("state") == "done" and r == fine, f"{st} {r}")
+    logs = ("rename-log.json", "join-log.json", "clip-rotations.json", "damage-found.json")
+    for name in logs:
+        (rec / name).write_text("{}", encoding="utf-8")
+    r = py(env, pre + "got = {}\nfor n in " + repr(logs) + ":\n    for how in ('busy', 'damaged'):\n        settle._FOUND.clear()\n        shut[n] = how\n        a = says()\n        shut.clear()\n        got[n + ' ' + how] = [a, says()]\nout(got)")
+    want = "I can't read one of my own notes about this backup right now, so I can't tell whether it is still safe. Keep the card as it is"
+    for k, v in r.items():
+        a, b = v if isinstance(v, list) else ({}, {})
+        check(f"{k}: can't tell, never safe, and Eject my card says to keep it as it is; and as ever again the moment it can be read",
+              str(a.get("line")).startswith(want) and a.get("unread") is True and a.get("safe") is False and a.get("held") == "cant-tell" and a.get("eject") == [0, unsure] and b == fine, f"{a} {b}")
+    check("(all of them were asked)", len(r) == 8, str(r))
+    r = py(env, pre + "shut['settled.json'] = 'busy'\nout(says())")
+    check("settled.json can't be read, and the settle's own finished log says nothing is missing: that answers it", r == fine, str(r))
+    r = py(env, pre + "shut.update({'settled.json': 'busy', 'settle-log.json': 'busy'})\nout(says())")
+    check("... neither of the two can be read: can't tell", r.get("unread") is True and r.get("safe") is False, str(r))
+    r = py(env, pre + "shut['rename-log.json'] = 'busy'\nreport_page.write_page(s)\na = (s / 'report.html').read_text(encoding='utf-8')\nshut.clear()\n"
+           "serve_report.say_what_was_found(s)\nb = (s / 'report.html').read_text(encoding='utf-8')\nout([('safe to format' in x.split('<body', 1)[-1], 'my own notes about this backup' in x) for x in (a, b)])")
+    check("a report written in that moment never says safe to format, and is written again when it is next opened", r == [[False, True], [True, False]], str(r))
+    for name in logs:
+        (rec / name).unlink()
+
+    # BR2: a record Eject's look goes by is damaged, and every photo is gone: before, the ordinary words
+    r = py(env, pre + "night.held_backup = lambda *a, **k: ('cant-tell', None)\nout(list(eject_card.eject(slot)))")
+    check("BR2. the look at the backup says \"can't tell\": the card is out, with one line to keep it as it is", r == [0, unsure], str(r))
+    r = py(env, pre + "night.held_backup = lambda *a, **k: ('join', None)\na = list(eject_card.eject(slot))\nnight.photos_gone = lambda *a: (2, 6)\nout([a, list(eject_card.eject(slot))])")
+    check("... a rename at work with every photo in place: the ordinary words; with a photo at neither end of it: that line", r == [[0, out_line], [0, unsure]], str(r))
+    shoots = [d for d in dest.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    aside = base / "aside"
+    aside.mkdir()
+    for d in shoots:
+        d.rename(aside / d.name)
+    kept_index = (rec / "index.json").read_bytes()
+    r1 = py(env, pre + "out(list(eject_card.eject(slot)))")
+    (rec / "index.json").write_bytes(b"")
+    r2 = py(env, pre + "out(list(eject_card.eject(slot)))")
+    (rec / "index.json").write_bytes(kept_index)
+    for d in shoots:
+        (aside / d.name).rename(d)
+    check("... every shoot folder gone: refused; and its list of photos empty as well: never let go without a word", r1[0] == 2 and r2 == [0, unsure], f"{r1} {r2}")
+
+    # the page's job died as the backup ended, and a note can't be read that instant: shown, never kept as how it ended
+    (rec / "rename-log.json").write_text("{}", encoding="utf-8")
+    f = home / "backup-job.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d.pop("finished", None)
+    d["state"] = "running"
+    d["private"]["pid"] = 99999999
+    f.write_text(json.dumps(d), encoding="utf-8")
+    r = py(env, pre + "import backup_job\nshut['rename-log.json'] = 'busy'\na = backup_job.status()\nshut.clear()\nb = backup_job.status()\nout([[x.get('state'), x.get('line')] for x in (a, b)])")
+    check("a page's job that died, asked in that moment: can't tell; asked again: Done", r[0][0] == "problem" and str(r[0][1]).startswith(want) and r[1][0] == "done", str(r))
+    (rec / "rename-log.json").unlink()
+
+    # with something really found: a photo gone since a settle that was cut off, and one cut short
+    p, q = sorted(x for x in dest.rglob("IMG_*.JPG") if ".studio" not in x.parts)[1:3]
+    good, was = p.read_bytes(), (rec / "settled.json").read_text(encoding="utf-8")
+    slog = (rec / "settle-log.json").read_text(encoding="utf-8")
+    gone = p.relative_to(dest).as_posix()
+    p.unlink()
+    (rec / "settled.json").write_text(json.dumps(dict(json.loads(was), gone=[gone])), encoding="utf-8")
+    (rec / "settle-log.json").write_text(json.dumps(dict(json.loads(slog), notes={"gone": [gone], "saved_again": []})), encoding="utf-8")
+    r = py(env, pre + "shut['settled.json'] = 'busy'\na = says()\nshut.clear()\nout([a, says()])")
+    check("a photo is gone and settled.json can't be read: the settle's own log names it, and so does the same page server afterwards",
+          all(p.name in x["line"] and x["safe"] is False for x in r), str(r))
+    (rec / "settle-log.json").write_text(slog, encoding="utf-8")
+    r = py(env, pre + "shut['settled.json'] = 'busy'\nsays()\nshut.clear()\nout(says())")
+    check("... an answer the log gave in its place is not remembered: once settled.json can be read, it is what counts", p.name in r["line"] and r["safe"] is False, str(r))
+    r = py(env, pre + "shut.update({'sort-log.json': 'busy'})\na = says()\nshut.clear()\nout([a, says()])")
+    check("... the list that says which photo that is can't be read: it still stands", all(p.name in x["line"] and x["safe"] is False for x in r), str(r))
+    p.write_bytes(good)
+    (rec / "settled.json").write_text(was, encoding="utf-8")
+    (rec / "settle-log.json").write_text(slog, encoding="utf-8")
+    key = next(k for k in json.loads((rec / "manifest.json").read_text(encoding="utf-8"))["files"] if k.endswith(q.name))
+    s0 = q.stat()
+    q.write_bytes(q.read_bytes()[:-50])
+    os.utime(q, ns=(s0.st_atime_ns, s0.st_mtime_ns))
+    (rec / "damage-found.json").write_text(json.dumps({"files": [key], "when": "2026-12-24"}), encoding="utf-8")
+    r = py(env, pre + "shut['damage-found.json'] = 'busy'\na = says()\nsettle.note_found(s, ['DCIM/another.JPG'])\nshut.clear()\nout([a, says(), real(s / 'damage-found.json')[1]['files']])")
+    check("a photo cut short, its note can't be read: never safe, and told by name of what it is once it can be, by the same page server",
+          r[0]["safe"] is False and r[1]["safe"] is False and "may be damaged" in r[1]["line"], str(r))
+    check("... and a note that can't be read is never saved over with only the newest find", r[2] == [key], str(r[2]))
 
 
 def settled_done(dest):
@@ -1845,7 +1989,7 @@ def j_waits(work):
 
 
 def joined_checks(work):
-    for fn in (j_waits, j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_missing, j_eject, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
+    for fn in (j_waits, j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_missing, j_missing_died, j_eject, j_unread, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
         try:
             fn(work)
         except Exception:  # noqa: BLE001

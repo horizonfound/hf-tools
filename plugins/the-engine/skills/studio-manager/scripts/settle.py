@@ -89,6 +89,11 @@ OUR_WORDS = {
                 "{it} out yourself, nothing is wrong. If not, back the card up again to get {it} back."),
     "missing_folder": ("{n} file{s} from this backup {is_} no longer where the backup put {it}: {names}. Keep the folder you backed "
                        "up as it is. If you took {it} out yourself, nothing is wrong. If not, back that folder up again to get {it} back."),
+    # one of the notes keep_card goes by is there and can't be read, so nothing it may hold is known. Never "safe" then.
+    "unread": ("I can't read one of my own notes about this backup right now, so I can't tell whether it is still safe. Keep the "
+               "card as it is, and look again in a moment. If this keeps showing, tell the Assistant."),
+    "unread_folder": ("I can't read one of my own notes about this backup right now, so I can't tell whether it is still safe. Keep "
+                      "the folder you backed up as it is, and look again in a moment. If this keeps showing, tell the Assistant."),
     # T24: a rename or a join made since this settle was cut off was itself cut off
     "rename_cut": ("A rename or a join of these shoots was cut off part way, so I haven't moved anything more. "
                    "Nothing is lost. Finish that rename first, then say go."),
@@ -414,12 +419,12 @@ SORT_UNPROVED = ("hash mismatch after the move: ", "no hash to check against: ")
 SORT_NOT_THERE = ("after the move, ", " is not there")
 
 
-def unproved_in_sort(studio):
+def unproved_in_sort(studio, unread=None):
     """The photos the sort's own check at its end could not prove (a mismatch, or not there any more), by name. The backup
     stops there, and the report written when the copy ended still said the card was safe. [] on an ordinary day, and
     again once a later run of the sort has proved them."""
     out = []
-    for p in (record_file.look(Path(studio) / "sort-log.json")[1] or {}).get("problems") or []:
+    for p in _record(Path(studio) / "sort-log.json", unread).get("problems") or []:
         p = str(p)
         if p.startswith(SORT_UNPROVED):
             out.append(p.split(": ", 1)[1])
@@ -457,16 +462,31 @@ def _stamp(path):
     try:
         st = os.stat(path)
         return st.st_mtime_ns, st.st_size, st.st_ino
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
+    except OSError:
+        return "can't be asked"         # (there or not, nobody knows: looked at below, never taken for "not there")
 
 
-def _record(path, want=dict):
-    """A record for a look only: the version before when the newest can't be read; {} when neither can."""
+def _record(path, unread=None):
+    """A record for a look only: the version before when the newest can't be read; {} when neither can. With a list handed in as
+    `unread`, the record's name goes on it when what it holds is not known: it is in use this instant (the version before may
+    lack the very thing it says), or it is damaged and there is no version before. {} is then never "it says nothing"."""
     state, obj = record_file.look(path, wait=0.3)
     if record_file.cant_read(state):
         obj = record_file.look(record_file.prev_path(path), wait=0)[1]
+        if unread is not None and (state == "busy" or obj is None):
+            unread.append(Path(path).name)
     return obj or {}
+
+
+def _record_or_stop(path):
+    """The same, for a caller that must not carry on without it: raises when what the record holds is not known."""
+    unread = []
+    obj = _record(path, unread)
+    if unread:
+        raise record_file.Unreadable(path)
+    return obj
 
 
 def note_found(studio, files):
@@ -474,7 +494,7 @@ def note_found(studio, files):
     found damaged by a look that keeps no log of its own (the card put in again). Best effort, never raises."""
     try:
         path = Path(studio) / DAMAGE_FOUND
-        was = _record(path).get("files") or []
+        was = _record_or_stop(path).get("files") or []         # (can't be read: never saved over with only today's names)
         new = [f for f in files if f not in was]
         if new:
             record_file.write_whole(path, {"files": was + new, "when": now()})
@@ -482,16 +502,30 @@ def note_found(studio, files):
         pass
 
 
-def _found_since(studio):
+def _settled(studio, unread, not_read):
+    """settled.json; when that can't be read (it is then on the list `not_read`), what the settle's own finished log says,
+    which it was written from; and when that can't be read either, it goes on `unread`."""
+    obj = _record(studio / "settled.json", not_read)
+    if not_read:
+        log = record_file.look(studio / "settle-log.json", wait=0.3)[1] or {}
+        if log.get("status") == "done":
+            return log.get("notes") or {}
+        unread += not_read
+    return obj
+
+
+def _found_since(studio, unread):
     """What the Assistant's own steps have on record against this backup's copies: [(kind, place or name, the backup's own
     name for it or None)], kind "damaged" or "missing"; [] on an ordinary day. Read again only when one of the
-    records has changed."""
+    records has changed. A record that can't be read right now goes on the list `unread`, and the answer is then not
+    remembered: the record will look just the same (time, size) once it can be read again."""
     names = ("settled.json", "rename-log.json", "join-log.json", "clip-rotations.json", DAMAGE_FOUND)
     key = tuple(_stamp(studio / n) for n in names)
     was = _FOUND.get(str(studio))
     if was and was[0] == key:
         return was[1]
-    out = [("missing", rel, None) for rel in (_record(studio / "settled.json") if key[0] else {}).get("gone") or []]
+    stood_in = []
+    out = [("missing", rel, None) for rel in (_settled(studio, unread, stood_in) if key[0] else {}).get("gone") or []]
 
     def failed(moves, lines, starts):
         for q in map(str, lines):
@@ -509,37 +543,39 @@ def _found_since(studio):
         out.extend(("missing", m["from"], m["original"]) for m in moves or [] if isinstance(m, dict) and m.get("gone")
                    and not m.get("gone_since") and not m.get("phantom") and m.get("original") and m.get("from"))
 
-    for e in (_record(studio / "rename-log.json") if key[1] else {}).get("renames") or []:
+    for e in (_record(studio / "rename-log.json", unread) if key[1] else {}).get("renames") or []:
         if isinstance(e, dict):
             # ("stood": what a later rename looked at again. One it found damaged and that is gone now still counts.)
             failed(e.get("moves"), list(e.get("problems") or []) + [x.get("problem") for x in e.get("stood") or [] if isinstance(x, dict)
                                                                      and x.get("how") == "no longer there"], RENAME_FAILED)
             lost(e.get("moves"))
-    for e in (_record(studio / "join-log.json") if key[2] else {}).get("joins") or []:
+    for e in (_record(studio / "join-log.json", unread) if key[2] else {}).get("joins") or []:
         if isinstance(e, dict):
             failed(e.get("moves"), e.get("problems") or [], JOIN_FAILED)
             # (what a later look cleared: only one that was found damaged and is gone now still counts)
             failed([m for m in e.get("moves") or [] if isinstance(m, dict) and m.get("gone")], e.get("problems_were") or [], JOIN_FAILED)
             lost(e.get("moves"))
-    for t in (_record(studio / "clip-rotations.json") if key[3] else {}).get("turns") or []:
+    for t in (_record(studio / "clip-rotations.json", unread) if key[3] else {}).get("turns") or []:
         if isinstance(t, dict) and t.get("original") and (t.get("problem") in clips.NOT_THE_COPY or t.get("why") in clips.NOT_THE_COPY):
             out.append(("damaged", t.get("file") or t["original"], t["original"]))
-    for name in (_record(studio / DAMAGE_FOUND) if key[4] else {}).get("files") or []:
+    for name in (_record(studio / DAMAGE_FOUND, unread) if key[4] else {}).get("files") or []:
         out.append(("damaged", str(name), str(name)))
+    if unread or stood_in:
+        return out
     if len(_FOUND) > 2000:
         _FOUND.clear()
     _FOUND[str(studio)] = (key, out)
     return out
 
 
-def _still_unsettled(studio):
+def _still_unsettled(studio, unread):
     """(damaged, missing) as the settle's and the sort's own logs have them, while the backup could not be put away
     because of it. The next run of the step decides again, so its word is taken as it is."""
     if (studio / "settled.json").exists():
         return [], []
-    log = record_file.look(studio / "settle-log.json")[1] or {}
+    log = _record(studio / "settle-log.json", unread)
     damaged = list(log.get("damaged") or [])
-    damaged += [f for f in unproved_in_sort(studio) if f not in damaged]
+    damaged += [f for f in unproved_in_sort(studio, unread) if f not in damaged]
     missing = [str(p)[len(NOT_WHERE):] for p in log.get("problems") or [] if str(p).startswith(NOT_WHERE)]
     lost = [f for f in log.get("folders") or [] if any(str(p).startswith(f"{f}: both or neither of ") for p in log.get("problems") or [])]
     if lost and Path(str(log.get("parent"))).is_dir():          # a whole shoot folder that is in neither of its places
@@ -551,10 +587,10 @@ def _still_unsettled(studio):
 def _names_of(studio, on_list):
     """Every place a file of this backup has had in the shoot folders -> the backup's own names for what was there."""
     out, at = {}, {}
-    for m in _record(studio / "sort-log.json").get("moves") or []:
+    for m in _record_or_stop(studio / "sort-log.json").get("moves") or []:
         if m.get("from") and m.get("to"):
             at[on_list(m["from"]) or m["from"]] = m["to"]
-    for p in _record(studio / "index.json").get("photos") or []:
+    for p in _record_or_stop(studio / "index.json").get("photos") or []:
         if p.get("file"):
             at.setdefault(on_list(p.get("original") or p["file"]) or p.get("original") or p["file"], p["file"])
     for k, rel in at.items():
@@ -588,7 +624,7 @@ def _look_now(studio, found):
     if not asked:
         return [], []
     view = second_copy.main_view(root, studio, list(files))
-    owner = {Path(p["file"]).as_posix(): on_list(p.get("original") or p["file"]) for p in _record(studio / "index.json").get("photos") or [] if p.get("file")}
+    owner = {Path(p["file"]).as_posix(): on_list(p.get("original") or p["file"]) for p in _record_or_stop(studio / "index.json").get("photos") or [] if p.get("file")}
     until, damaged, missing = time.monotonic() + READ_AGAIN_SECONDS, [], []
     try:
         finished = int(datetime.fromisoformat(str(manifest.get("finished"))).timestamp() * 1e9)
@@ -622,13 +658,14 @@ def _look_now(studio, found):
 def keep_card(studio):
     """May this backup be called safe today? {"damaged": [...], "missing": [...], "line": ""}: with line "" nothing any of the
     Assistant's steps has found stands against it; else the card must be kept (or the folder it was made from) and line
-    says why, in plain words with no path. Whether the copy itself was finished and checked is the backup's own list of
+    says why, in plain words with no path. "unread": True when nothing is known against it only because one of the records that
+    would say so can't be read right now: the line then says that, and it is no more "safe" than the others. Whether the copy itself was finished and checked is the backup's own list of
     files' to say; both must hold before anything is called safe. Never raises."""
-    out = {"damaged": [], "missing": [], "line": ""}
+    out, unread = {"damaged": [], "missing": [], "line": "", "unread": False}, []
     try:
         studio = Path(studio)
-        damaged, missing = _still_unsettled(studio)
-        found = _found_since(studio)
+        damaged, missing = _still_unsettled(studio, unread)
+        found = _found_since(studio, unread)
         if found:
             was = _KEEP.get(str(studio))
             if was and was[0] is found and time.monotonic() - was[1] < KEEP_SECONDS:
@@ -645,7 +682,9 @@ def keep_card(studio):
         out.update(damaged=damaged, missing=missing,
                    line=" ".join(([damaged_words(damaged, studio)] if damaged else []) + ([missing_words(missing, studio)] if missing else [])))
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
-        pass
+        unread.append("one of them")            # it could not be told: never the same as nothing against it
+    if unread and not out["line"]:
+        out.update(unread=True, line=OUR_WORDS["unread_folder" if from_a_folder(studio) else "unread"])
     return out
 
 
