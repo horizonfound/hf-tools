@@ -83,15 +83,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer  # noqa: E402
 this_computer.utf8_output()
-import studio_file        # noqa: E402
 import posts              # noqa: E402
 if __name__ == "__main__" and sys.argv[1:2] == ["look"]:
     # `look` changes NOTHING, the Studio File included. Reading the Studio File can bring an older one up to date
     # (studio_file.load: the folder naming) and finding the Assistant folder can rename a content folder still
     # called by an earlier name (posts.home). Both are right for a command that does something; neither may happen
-    # in a look. So, in this process only, the two writers do nothing (what is read is still read the new way).
-    studio_file.save = lambda sf: None
-    posts.rename_exact = lambda h, old, new: None
+    # in a look (posts.look_only, the same for the reels' own look; said before the other modules read anything).
+    posts.look_only()
 import arrange            # noqa: E402
 import bring_older as BO  # noqa: E402  (the reels' own: the older folder, the photo numbers, plain reading)
 import design             # noqa: E402
@@ -137,9 +135,7 @@ NAME_ORDER_NOT_PROOF = ("its photos are matched by name order only, which is not
                         "--names-confirmed")
 RECORD_TROUBLE = ("one of {what} here is there but can't be read right now (the drive, or a file cut short). It is "
                   "never taken for nothing and never written over, so none was brought")
-SHEET_TROUBLE = ("this shoot's own numbered list of photos here is there but can't be read right now (the drive, or a "
-                 "file cut short). It is never taken for \"no numbers yet\" and never written over (numbering the photos "
-                 "again could give them other numbers), so nothing was brought for this shoot")
+SHEET_TROUBLE = BO.SHEET_TROUBLE        # our own numbered list, there and not readable: the same words from both commands
 HER_LIST_TROUBLE = "the older page's list of this shoot's photos is there but can't be read as a list of photos"
 NOT_A_DESIGN = "the older record is not laid out as a design"
 WHY = {     # design.validate_state's short reasons, in plain words

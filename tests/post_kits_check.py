@@ -358,13 +358,21 @@ def check_names(w):
 
     def renamed_under(fn, to):
         """Run one of the older writers with a rename landing right after its first read of the record."""
-        state = {"n": 0}
+        state = {"n": 0, "rename": None, "said": []}
+
+        def rename():       # as another program would press it: these writers hold the kit's lock now, so it waits its turn
+            try:
+                kit_mod.set_shown_name(race, to)
+            except Exception as e:  # noqa: BLE001
+                state["said"].append("%s: %s" % (e.__class__.__name__, e))
 
         def load(k):
             rec = real_load(k)
             state["n"] += 1
             if state["n"] == 1:
-                kit_mod.set_shown_name(race, to)
+                state["rename"] = threading.Thread(target=rename)      # N33, v26 drive safety (before: called right here, which now would wait on itself)
+                state["rename"].start()
+                time.sleep(0.3)                                        # N33, v26 drive safety: long enough to land, were nothing holding it back
             return rec
         kit_mod.load_rec = load
         try:
@@ -373,7 +381,9 @@ def check_names(w):
             return "%s: %s" % (e.__class__.__name__, e)
         finally:
             kit_mod.load_rec = real_load
-        return w.rec(race.name).get("shown_name")
+            if state["rename"]:
+                state["rename"].join(60)                               # N33, v26 drive safety
+        return state["said"][0] if state["said"] else w.rec(race.name).get("shown_name")
     said, kit_mod.say = kit_mod.say, (lambda *a, **k: None)
     numbered_was, kit_mod.numbered = kit_mod.numbered, (lambda k: {})     # this pretend kit has no numbered list; the pick itself is empty
     csaid, canva_kit.say = canva_kit.say, (lambda *a, **k: None)
