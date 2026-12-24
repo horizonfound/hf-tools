@@ -1372,7 +1372,10 @@ def build(manifest, studio, card=None):
     finished = manifest.get("finished")
     work = manifest.get("work_seconds")
     took = seconds_text(work) if work else duration(manifest.get("started"), finished)
-    all_good = not problems and ok_dest == total and (ok_second == total if second else True)
+    # D10 (v26 drive safety): only a backup that says it FINISHED, with files in its list. A copy that was cut off lists
+    # just what it had reached, every one of them checked, so "all of them are checked" was true of a card with
+    # most of its photos never copied, and this page called that card safe to format.
+    all_good = bool(finished) and total > 0 and not problems and ok_dest == total and (ok_second == total if second else True)
     # D6, D13 (v26 drive safety): part of the card (or the folder) could not be read at all. What was read is checked,
     # but nothing here says "All N files" or "safe to format"
     unlisted, not_here = as_list(manifest.get("unlisted")), as_list(manifest.get("not_here"))

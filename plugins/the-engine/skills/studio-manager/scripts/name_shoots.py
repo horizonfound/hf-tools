@@ -604,13 +604,14 @@ def facts(studio):
                        "count": clips.words(n_p, n_c), "named": " ".join(str(given or "").split()),
                        "folder": str(s["folder"]), "tpl": tpl(when), "pics": len(shoot_pics(studio, s, groups))})
     note = WORDS["keep_names"] if keep_names else OUR_WORDS["note"].format(example=example or "Name_0001_IMG_4471.JPG")
+    job, half = job_here(studio), half_done(studio)
     return {"ok": True, "backup": backup_name(studio), "safe": st.get("safe") is True, "safe_line": safe_line,
             "shoots": shoots, "mark": MARK, "space": naming.get("space", " "), "mini_tpl": tpl(first_when),
             "mini_all": WORDS["mini_all"].format(count=clips.words(total_p, total_c)), "note": note,
-            "another": ANOTHER_CARD, "job": job_for_page(studio) or standing_job(studio),
+            "another": ANOTHER_CARD, "job": job,
             "from_folder": bool(st.get("folder")), "typed": typed_before(studio, shoots),
-            "half": half_done(studio) == "half", "stuck": half_done(studio) == "stuck",
-            **({"stuck_line": stuck_line(studio)} if half_done(studio) == "stuck" else {})}
+            "half": half == "half", "stuck": half == "stuck",
+            **({"stuck_line": stuck_line(studio)} if half == "stuck" else {})}
 
 
 TYPED_MARK = "Shoot name typed before the backup: "   # night.py's own line in told.json (the by-time backup)
@@ -715,7 +716,10 @@ def half_done(studio):
         out = join_shoots.half_done(studio)
     except (Exception, SystemExit):  # noqa: BLE001  a log half written this instant: asked again in a second
         return None
-    _HALF[str(studio)] = (stamp, out)
+    if out == "stuck":          # never remembered: a log that was only in use for a moment (a PC) reads again with the
+        _HALF.pop(str(studio), None)        # very same time and size, and the page would have said "stuck" for good
+    else:
+        _HALF[str(studio)] = (stamp, out)
     return out
 
 
@@ -737,7 +741,9 @@ def standing_line(studio):
         return had[1]
     try:
         rs = join_shoots.rename_shoot
-        rows = [r for r in rs.standing(studio) if not r.get("unreadable")]    # (a log that can't be read: half_done's to say)
+        rows = rs.standing(studio)
+        if any(r.get("unreadable") for r in rows):      # (half_done's to say; and never remembered, as there)
+            return ""
         line = rs.standing_words(rows)
     except (Exception, SystemExit):  # noqa: BLE001  (an older rename_shoot beside this file: as before)
         return ""
@@ -856,8 +862,8 @@ def job_state(studio):
                  else standing_line(studio) or OUR_WORDS["stopped"])
     elif d.get("state") == "done":
         stand = standing_line(studio)
-        if stand:       # D12: never "All set" over a failed check that still stands; the line, every time
-            d = dict(d, state="problem", line=stand)
+        if stand:       # D12: the renames asked for WERE done; what still stands from an earlier one is said beside that
+            d = dict(d, stands=stand)       # (Your backups says the row is saved; this page's own answer: job_here)
     return d
 
 
@@ -871,6 +877,15 @@ def standing_job(studio):
             "ask": {"names": {}, "mini": False, "mini_name": ""}}
 
 
+def job_here(studio):
+    """The job as the Name your shoots page shows it: never "All set" over a failed check that still stands from an earlier
+    rename of this backup; the line, every time, also with no job on record (D12)."""
+    d = job_for_page(studio)
+    if d and d.get("stands"):
+        d = dict(d, state="problem", line=d["stands"])
+    return d or standing_job(studio)
+
+
 def job_for_page(studio):
     d = job_state(studio)
     if not d:
@@ -878,7 +893,7 @@ def job_for_page(studio):
     ask = d.get("ask") or {}
     return {"state": d.get("state"), "done": int(d.get("done") or 0), "total": int(d.get("total") or 0),
             "now": str(d.get("now") or ""), "mini": bool(ask.get("mini")), "finish": bool(ask.get("finish")),
-            "line": str(d.get("line") or ""),
+            "line": str(d.get("line") or ""), **({"stands": d["stands"]} if d.get("stands") else {}),
             "ask": {"names": ask.get("names") or {}, "mini": bool(ask.get("mini")), "mini_name": ask.get("mini_name") or ""}}
 
 

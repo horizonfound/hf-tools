@@ -388,7 +388,7 @@ def facts(rec):
             # lists just the files it had reached, every one of them checked, so "all of them are checked" was true
             # of a card with most of its photos never copied, and the page called the cards safe to format.
             "short": short,
-            "all_good": bool(m.get("finished")) and not problems and not short and ok_dest == total and (ok_second == total if second else True),
+            "all_good": bool(m.get("finished")) and total > 0 and not problems and not short and ok_dest == total and (ok_second == total if second else True),
             "words": clips.words(media - n_clips, n_clips), "photos": media - n_clips, "name": m.get("session", rec.name)}
 
 

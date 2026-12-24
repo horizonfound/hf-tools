@@ -106,6 +106,16 @@ WORDS = {
                       "may be waiting in it. Nothing was joined. Tell the Assistant, and it will look at where the photos are."),
     "from_before": ("(My notes about this backup's joins could not be read. The copy kept just before them matches where "
                     "the photos are, so I'm carrying on from that. The notes that could not be read are kept.)"),
+    # D12, T36, T19 (v26 drive safety), drafts: the chat's own output, and a refusal a page may show
+    "still": ("STILL NEEDS A LOOK after shoots were put in one folder ({name}): {n} could not be matched with the backup: "
+              "{files}. Nothing was changed."),
+    "saved_again": ("({n} had been saved again since the backup, by you or by an editing program: noted, not a problem. "
+                    "What {it} holds is yours.)"),
+    "refused": "The last rename of {old} ({new}) was not done, and nothing about it has changed. Ask for that rename again.",
+    "not_saved": ("I couldn't save my notes on the photos' drive, so nothing was joined. The drive may be full or "
+                  "unplugged. Check it, then try again."),
+    "not_saved_midway": ("Joining these shoots stopped part way: I couldn't save my notes on the photos' drive. No photo was "
+                         "deleted or written over. The drive may be full or unplugged. Check it, then try again, and I'll finish it."),
 }
 
 
@@ -159,6 +169,29 @@ def read_json(path, default=None):
 _SAID_BEFORE = []
 
 
+def others_gathering(session, studio=None):
+    """The gathering folders next to these shoots that another backup's cut-off join is using, as a drive compares
+    names (this_computer.name_key). Finished backups put their shoots side by side in one place, each with its own
+    records in the hidden folder there, so a folder like that is often no business of this backup. Only looks; a log
+    that can't be read names nothing."""
+    out = set()
+    try:
+        from where import RECORDS
+        rows = sorted((Path(session) / RECORDS).iterdir())
+    except (OSError, ImportError):
+        return out
+    for rec in rows:
+        if studio is not None and this_computer.same_place(rec, studio):
+            continue
+        if not on_disk(rec / LOG):
+            continue
+        state, log = record_file.look(rec / LOG, wait=0.3)
+        for e in (log.get("joins") or []) if state == "ok" else []:
+            if isinstance(e, dict) and not e.get("finished") and isinstance(e.get("staging"), str):
+                out.add(this_computer.name_key(e["staging"]))
+    return out
+
+
 def agrees(session, log):
     """Does the drive look the way this version of the log says? Every gathering folder ("... (joining)") next
     to the shoots belongs to a join the log holds as unfinished, and every file of every unfinished join is at
@@ -170,7 +203,8 @@ def agrees(session, log):
         waiting = {this_computer.name_key(e["staging"]) for e in joins if not e.get("finished")}    # (N15: as the drive may spell it)
         for n in os.listdir(session):
             if n.endswith(STAGING_TAIL) and this_computer.name_key(n) not in waiting and (session / n).is_dir():
-                return False
+                if this_computer.name_key(n) not in others_gathering(session):      # (another backup's own: nothing to do with this log)
+                    return False
         for e in joins:
             if e.get("finished"):
                 continue
@@ -355,6 +389,9 @@ def make_plan(session, studio, ids, name=None, known=()):
                          and this_computer.name_key(n) not in known)
     except OSError:
         waiting = []
+    if waiting:     # another backup's cut-off join, in the same place on the drive, is not in this one's way
+        theirs = others_gathering(session, studio)
+        waiting = [n for n in waiting if this_computer.name_key(n) not in theirs]
     if waiting:
         raise Stop(WORDS["joining_there"].format(folder=waiting[0]))
     for s in chosen:
@@ -604,7 +641,7 @@ def follow_picks(studio, entry, new_path):
     for pk in d.get("picks", []):
         to = new_path.get(pk.get("file"))
         if to and to != pk["file"]:
-            rename_shoot.carry_picture(studio, pk.get("shoot"), entry["kept"], pk["file"], to)      # N8
+            rename_shoot.carry_picture(studio, pk.get("shoot"), entry["kept"], pk["file"], to, d["picks"])      # N8
             pk["file"] = to
         if pk.get("shoot") in gone:
             pk["shoot_was"], pk["shoot"] = pk["shoot"], entry["kept"]
@@ -741,7 +778,11 @@ def culled(session, entry, m, seen=None):
 
     if any(on_disk(p) for p in places(m)):
         return False
+    # The folder it was last in: the joined one; the gathering folder, once the log says it was moved there (by then
+    # its old folder may have come down); else its old one. A file never moved whose old folder is gone is not here.
     home = (session / m["to"]).parent if entry.get("named") else (session / m["from"]).parent
+    if not entry.get("named") and m.get("moved"):
+        home = session / staging / inside(m["to"]).parent
     if not (on_disk(home) and home.is_dir()):
         return False
     shoot = top(m["from"])
@@ -834,13 +875,16 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
         # power went before the log could say so. Told apart by where the files are: named, every file is under
         # its new name and none is left under an old one (an old name that is also some file's new name says
         # nothing, so it is not asked). Whether each is the very file it should be is proved below, never here.
+        # T18 (v26 drive safety): with a file missing, one that IS proved at its new place says the same (the folder
+        # takes its name in one step); and a photo they deleted while the join waited never stops it (culled).
         new_names = {m["to"] for m in moves}
         olds = [m for m in moves if m["from"] not in new_names]
-        all_there = all(on_disk(session / m["to"]) for m in moves)
-        if all_there and olds and not any(on_disk(session / m["from"]) for m in olds):
+        all_there, asked = all(on_disk(session / m["to"]) for m in moves), {}
+        if olds and not any(on_disk(session / m["from"]) for m in olds) and (
+                all_there or any(on_disk(session / m["to"]) and proved(session / m["to"], m)[0] for m in olds)):
             entry["named"] = True
             write_json(log_path, log)
-        elif any(not on_disk(session / m["from"]) for m in moves):
+        elif any(not on_disk(session / m["from"]) and not m.get("gone") and not culled(session, entry, m, asked) for m in moves):
             entry["problems"].append("some photos are not where the log says they were, and the joined folder is not whole; nothing more was moved")
             write_json(log_path, log)
             say(f"  PROBLEMS: {entry['problems'][0]}")
@@ -935,6 +979,12 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
             if not m.get("saved_again"):
                 m["saved_again"] = now()
             same, read = True, False
+        if not same and rename_shoot.saved_since(studio, m, dst):
+            # D12 (v26 drive safety): one of the backup's own files, saved again by them while the join waited (an edited
+            # JPEG): under its new name, and what it holds is theirs. A note, never a problem, as a rename has it.
+            if not m.get("saved_again"):
+                m["saved_again"] = now()
+            same, read = True, False
         if not same:
             entry["problems"].append(f"not the same file after the join: {m['to']}" if m.get("sha256")
                                      else f"no hash to check against: {m['to']}")
@@ -957,7 +1007,10 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     if newly_gone:
         n = len(newly_gone)
         say(GONE_SINCE.format(n=n, is_="is" if n == 1 else "are", their="its" if n == 1 else "their"))
-    again = sum(1 for m in moves if m.get("saved_again"))
+    edited = sum(1 for m in moves if m.get("saved_again") and m.get("original"))       # D12
+    if edited:
+        say("  " + WORDS["saved_again"].format(n=rename_shoot._files(edited), it="it" if edited == 1 else "each"))
+    again = sum(1 for m in moves if m.get("saved_again") and not m.get("original"))
     if again:
         say(f"  ({again} sidecar{'s were' if again != 1 else ' was'} saved again by an editing program since the plan; "
             f"{'each is' if again != 1 else 'it is'} beside its photo under its new name)")
@@ -980,23 +1033,39 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
 
 
 def look_again(session, studio, log, log_path, entry):
-    """A join that ended with a problem at its check: look at its files once more, changing nothing. Only when
-    every file is under exactly its joined name and proved the same file is the problem cleared and the join's
-    last steps (the second copy) done. Otherwise everything is left exactly as it is: no record is written from
-    this entry (a later rename may have moved the shoot on since), and the problem stays on record."""
-    session = Path(session)
-    gone, seen = [], {}
+    """A join that ended with a problem at its check: look at its files once more, changing nothing on the drive. Only
+    when every file is where the backup's records say it is now and is proved the same file (or is one they saved
+    again, or deleted) is the problem cleared and the join's last steps done. Otherwise everything is left exactly
+    as it is: no record is written from this entry, and the problem stays on record.
+    D12 (v26 drive safety): looked for where the records have it NOW, since a later rename may have moved the shoot on."""
+    session, studio = Path(session), Path(studio)
+    try:
+        now_at = {p.get("original"): p["file"] for p in load(studio, "index.json")["photos"] if p.get("original") and p.get("file")}
+        folder = next((s.get("folder") for s in load(studio, "shoots.json")["shoots"] if s["id"] == entry["kept"]), None)
+    except (Exception, SystemExit):  # noqa: BLE001  (the records can't be read: nothing is judged on a guess)
+        return False
+    at = {}
     for m in entry.get("moves", []):
-        dst = session / m["to"]
-        if not on_disk(dst):
+        here = next((x for x in (now_at.get(m.get("original")), m["to"]) if x and on_disk(session / x)), None)
+        if here is None:                        # (a sidecar is on no list: followed through the later renames)
+            rel = rename_shoot.now_named(studio, m["from"])
+            here = rel if on_disk(session / rel) else None
+        at[m["from"]] = here
+    gone, again = [], []
+    for m in entry.get("moves", []):
+        here = at[m["from"]]
+        if here is None:
             # T18: a file that is no longer in the joined folder (deleted or moved by hand since) is theirs to
-            # remove: noted, never the reason this join's problem stands for good. Anything else is as before.
-            if m.get("gone") or culled(session, entry, m, seen):
+            # remove: noted, never the reason this join's problem stands for good. Never a whole shoot of them.
+            if m.get("gone") or culled(session, entry, m) or any(
+                    at[x["from"]] and x is not m and top(x["from"]) == top(m["from"]) and top(at[x["from"]]) == Path(folder or "") for x in entry["moves"]):
                 gone.append(m)
                 continue
             return False
-        same, _ = proved(dst, m)
-        if not same and not (m.get("kind") == "sidecar" and not m.get("original") and dst.is_file()):
+        same, _ = proved(session / here, m)
+        if not same and rename_shoot.saved_since(studio, m, session / here):
+            again.append(m)                     # D12: their own edit since the backup
+        elif not same and not (m.get("kind") == "sidecar" and not m.get("original") and (session / here).is_file()):
             return False
     for m in entry["moves"]:
         if any(m is g for g in gone):
@@ -1004,6 +1073,8 @@ def look_again(session, studio, log, log_path, entry):
         else:
             m.pop("gone", None)
             m["checked"] = True
+            if any(m is x for x in again) and not m.get("saved_again"):
+                m["saved_again"] = now()
     if "gone" in entry:
         entry["gone"] = [g for g in entry["gone"] if not any(x["from"] == g and not x.get("gone") for x in entry["moves"])]
         if not entry["gone"]:
@@ -1012,11 +1083,33 @@ def look_again(session, studio, log, log_path, entry):
     entry["verified"], entry["looked_again"] = len(entry["moves"]) - len(gone), now()
     write_json(log_path, log)
     say(f"A join that ended with a problem checks out now: {entry.get('name')}")
-    if not update_queue(session, Path(studio), entry):
+    if again:
+        say("  " + WORDS["saved_again"].format(n=rename_shoot._files(len(again)), it="it" if len(again) == 1 else "each"))
+    # the editing queue is told only while the shoot still is what this join made it: a later rename told it a newer name
+    if same_text(folder or "", entry["final"]) and not update_queue(session, studio, entry):
         entry["queue_told"] = False         # N16
         write_json(log_path, log)
-    after(session, Path(studio))
+    after(session, studio)
     return True
+
+
+def still_standing(entry):
+    """D12: the plain line for a join that finished with a problem that still stands: said on every run that looks."""
+    names = []
+    for q in map(str, entry.get("problems") or []):
+        m = next((m for m in entry.get("moves") or [] if q.endswith((": " + m["to"], f", {m['to']} is not there"))), None)
+        names.append(Path(m["to"]).name if m else q)
+    names = list(dict.fromkeys(names))
+    return WORDS["still"].format(name=entry.get("name"), n=rename_shoot._files(len(names)),
+                                 files=", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
+
+
+def not_saved(e, midway=True):
+    """T19: the drive would not take the join's own notes (full, or pulled): said in plain words, never a Python error.
+    Whatever moved is where the last saved notes and the drive say, and the next run finishes it."""
+    say(f"  ({e.__class__.__name__}: {e})")
+    say("STOP: " + WORDS["not_saved_midway" if midway else "not_saved"])
+    sys.exit(1 if midway else 2)
 
 
 def finish_unfinished(session, studio):
@@ -1035,11 +1128,19 @@ def finish_unfinished(session, studio):
             # passes (a drive that misread once, a file put back) the problem is cleared and the join's last
             # steps are done; when it does not, the problem stays on record (so nothing settles) and this run
             # carries on with what it was asked, since every file is where the records say.
-            if look_again(session, studio, log, log_path, entry):
-                did = True
+            try:
+                if look_again(session, studio, log, log_path, entry):
+                    did = True
+                else:
+                    say(still_standing(entry))      # D12: never an exit 1 with nothing said
+            except OSError as e:
+                not_saved(e)
             continue
         say(f"Finishing a join that was cut off: {entry.get('name')}")
-        carry_out(session, studio, log, log_path, entry)
+        try:
+            carry_out(session, studio, log, log_path, entry)
+        except OSError as e:
+            not_saved(e)
         did = True
     return did
 
@@ -1059,13 +1160,15 @@ def half_done(studio):
     or twice over, so running it again is not the answer: the Assistant has to look), or None."""
     studio = Path(studio)
     out = None
-    if not log_readable(studio):
+    try:
+        joins = the_log(studio) or {}
+    except Stop:
         return "stuck"          # T37: a join log that can't be read is never "nothing is half done"
     try:                        # T19: nor is a list of renames that can't be (its version before, when the drive agrees with it)
         renames = rename_shoot.the_log(studio, _next_to(studio), look_only=True) or {}
     except OSError:
         return "stuck"
-    for e in (read_json(studio / LOG, {}) or {}).get("joins", []):
+    for e in joins.get("joins", []):
         if not isinstance(e, dict) or e.get("finished"):
             continue                                   # finished with a problem does not stand in a later run's way
         if e.get("problems") or len(e.get("stops") or []) >= STUCK_AFTER:
@@ -1083,6 +1186,25 @@ def half_done(studio):
             return "stuck"
         out = "half"
     return out
+
+
+def refused_last(studio):
+    """T36: a plain line for each shoot whose newest rename was refused with nothing moved (something had its folder
+    open, a locked folder) and which does not have the name that was asked for. Nothing is waiting for it, so a run that
+    only finishes things has nothing to do; but it was not done either, and --finish must not sound as if it was."""
+    try:
+        renames = (rename_shoot.the_log(studio, look_only=True) or {}).get("renames") or []
+        shoots = {s["id"]: s for s in load(Path(studio), "shoots.json")["shoots"]}
+    except (OSError, KeyError, TypeError, SystemExit):
+        return []
+    newest = {e.get("shoot"): e for e in renames if isinstance(e, dict)}
+    for j in (read_json(Path(studio) / LOG, {}) or {}).get("joins", []):        # joined since: that came after it
+        for i in j.get("ids") or []:
+            if str(j.get("started") or "") >= str(((newest.get(i) or {}).get("refused") or {}).get("when") or "~"):
+                newest.pop(i, None)
+    return [WORDS["refused"].format(old=e.get("from_name") or shoots[i].get("name") or i, new=rename_shoot._entry_name(e))
+            for i, e in newest.items() if i in shoots and e.get("refused")
+            and (e.get("files_only") or shoots[i].get("name") != e.get("to_name"))]
 
 
 def unfinished(studio):
@@ -1221,8 +1343,14 @@ def join(session, studio, ids, name=None, dry=False, deep=False):
     log_path = studio / LOG
     log = the_log(studio, session) or {"joins": []}     # T37: never a fresh log saved over one that can't be read
     log["joins"].append(entry)
-    write_json(log_path, log)               # on record before anything moves
-    carry_out(session, studio, log, log_path, entry, deep=deep)
+    try:
+        write_json(log_path, log)           # on record before anything moves
+    except OSError as e:
+        not_saved(e, midway=False)
+    try:
+        carry_out(session, studio, log, log_path, entry, deep=deep)
+    except OSError as e:
+        not_saved(e)
     say("  Joined.")
     return entry
 
@@ -1259,19 +1387,24 @@ def main():
             say("No join is waiting to be finished.")
             return
         if a.finish:
+            was = half_done(studio)
             rename_shoot.finish_unfinished(session, studio)
             try:
                 finished_one = finish_unfinished(session, studio)
             except Stop as e:               # T37: the join log can't be read: said plainly, nothing changed
                 say(f"STOP: {e}")
                 sys.exit(2)
-            if not finished_one and not unfinished(studio):
+            not_done = refused_last(studio) if was is None and not finished_one and not unfinished(studio) else []
+            if not finished_one and not unfinished(studio) and not not_done:
                 say("No join is waiting to be finished.")
             rename_shoot.told_later(session, studio)    # ours (kit points)
             if unfinished(studio):
                 sys.exit(1)                  # one that ended with a problem is still on record
             if rename_shoot.REFUSED_NOW:     # T36: a rename that could not be done was dropped: said, once, last
                 say("STOP: " + rename_shoot.REFUSED_NOW[-1])
+                sys.exit(1)
+            if not_done:                     # T36: nothing waits, but the last rename asked for was refused: never "all done"
+                say("STOP: " + " ".join(not_done))
                 sys.exit(1)
             return
         ids = a.shoots or []

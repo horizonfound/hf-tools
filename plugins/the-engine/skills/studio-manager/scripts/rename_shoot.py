@@ -314,22 +314,35 @@ def peek_picture(studio, shoot_id, file):
     return Path(studio) / "sneak-peeks" / name
 
 
-def carry_picture(studio, shoot_was, shoot_now, old, to):
+def kept_by_another(studio, shoot, name):
+    """Does another shoot of this backup keep a first-look picture of this name in a folder of its own?"""
+    try:
+        return any(d.name != str(shoot) and (d / name).is_file() for d in (Path(studio) / "sneak-peeks").iterdir() if d.is_dir())
+    except OSError:
+        return False
+
+
+def carry_picture(studio, shoot_was, shoot_now, old, to, picks=()):
     """A first-look picture follows its photo from `old` to `to` (the records' places), from wherever it is: in the
     folder all shoots share it stays there, in a shoot's own folder it goes to (or stays in) the shoot's own folder.
-    When another picture already has the new name in the shared folder, this one goes into its shoot's own folder,
-    so no shoot is ever shown another's photo. Never over a picture; a picture that can't be moved stays."""
+    When another shoot's picture already has the new name, each goes into its own shoot's folder, so no shoot is ever
+    shown another's photo and none is left without its own: a name kept in one shoot's own folder makes the shared one
+    doubtful for every other shoot (sneak_peeks.preview_path). picks: the first-look list, which says whose the
+    picture already there is. Never over a picture; a picture that can't be moved stays."""
     pics = Path(studio) / "sneak-peeks"
     src = peek_picture(studio, shoot_was, old)
     if not on_disk(src):
         return
     name = Path(to).stem + ".jpg"
     own = pics / str(shoot_now or "") / name
-    places = [own] if src.parent != pics else [pics / name] + ([own] if own.parent != pics else [])
+    alone = src.parent != pics or (own.parent != pics and kept_by_another(studio, shoot_now, name))
+    places = [own] if alone else [pics / name] + ([own] if own.parent != pics else [])
     for dst in places:
         if same_text(src, dst):
             return
         if dst.exists() and not case_twin(src, dst):
+            if dst.parent == pics:
+                to_its_own_shoot(studio, dst, shoot_now, picks)
             continue
         try:
             dst.parent.mkdir(exist_ok=True)
@@ -337,6 +350,22 @@ def carry_picture(studio, shoot_was, shoot_now, old, to):
         except OSError:  # only the report's small copy; the photo and its record matter, and they move on
             pass
         return
+
+
+def to_its_own_shoot(studio, picture, not_this, picks):
+    """The picture in the shared folder whose name another shoot's photo is about to take goes into the folder of the
+    shoot it belongs to, when the first-look list says which one that is. Never over a picture; otherwise it stays."""
+    key = _fold(picture.stem)
+    owner = next((str(p["shoot"]) for p in picks if isinstance(p, dict) and p.get("shoot") and str(p["shoot"]) != str(not_this)
+                  and _fold(Path(str(p.get("file") or "")).stem) == key and Path(str(p["shoot"])).name == str(p["shoot"])), None)
+    dst = picture.parent / owner / picture.name if owner else None
+    if dst is None or dst.exists():
+        return
+    try:
+        dst.parent.mkdir(exist_ok=True)
+        this_computer.rename(picture, dst)
+    except OSError:     # only the report's small copy: it stays where it is
+        pass
 
 
 def follow_sneak_peeks(studio, new_path):
@@ -353,7 +382,7 @@ def follow_sneak_peeks(studio, new_path):
         to = new_path.get(pk.get("file"))
         if not to:
             continue
-        carry_picture(studio, pk.get("shoot"), pk.get("shoot"), pk["file"], to)
+        carry_picture(studio, pk.get("shoot"), pk.get("shoot"), pk["file"], to, d["picks"])
         pk["file"] = to
         changed = True
     if changed:
@@ -846,11 +875,22 @@ def whose_folder(session, studio, entry, real, old_folder, new_folder):
         except OSError:
             return False
 
-    for same in (is_it, reads_as):          # identity first (instant); reading only when no file has one that says
-        if here_old and any(same(session / m["from"], m) for m in rows):
-            return "in_way"
-        if any(same(p, m) for m in rows for p in in_new(m)):
-            return "moved"
+    # Identity first (instant). A folder is renamed in one step, so one of this shoot's own files in the new folder
+    # means it moved, whatever is in a folder of the old name now (made again by hand, a photo dragged back into
+    # it): asked first, or the rest of the shoot would be left out of the records.
+    if any(is_it(p, m) for m in rows for p in in_new(m)):
+        return "moved"
+    if here_old and any(is_it(session / m["from"], m) for m in rows):
+        return "in_way"
+    # Reading in full only when no file has an identity that says. The bytes alone can't tell the shoot from a second
+    # backup of the same card, so with matches in both the shoot is where more of its files are; as many in each: in the old one.
+    if any(reads_as(p, m) for m in rows for p in in_new(m)):
+        if here_old and any(reads_as(session / m["from"], m) for m in rows):
+            olds = sum(1 for m in rows if on_disk(session / m["from"]))
+            return "moved" if sum(1 for m in rows if any(on_disk(p) for p in in_new(m))) > olds else "in_way"
+        return "moved"
+    if here_old and any(reads_as(session / m["from"], m) for m in rows):
+        return "in_way"
     if here_old:
         named_old = any(on_disk(session / m["from"]) for m in rows)
         return "in_way" if named_old and not any(on_disk(p) for m in rows for p in in_new(m)) else "unsure"
