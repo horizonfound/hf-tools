@@ -1569,10 +1569,38 @@ def _work_alive(d):
         return False
 
 
+# (v26 drive safety, N39) The sound `listen` measures and the stills the face look takes have scratch folders of their
+# own there, and a run that is stopped outright never reaches its own tidy-up.
+LOOK_ID = re.compile(r"(?:listen|face)-[0-9a-f]{8}")
+LOOK_OLD = 3600.0                         # one with no lock in it (made by a version before v26) must be this old
+
+
+def _hold_work(d, until):
+    """Make a scratch folder and hold its own lock, the way a talking job holds its own, so a clean-up never takes it
+    from under a run that is still going. Hand the answer to _drop_work."""
+    d.mkdir(parents=True, exist_ok=True)
+    wf = None
+    try:
+        wf = open(d / ".lock", "a", encoding="utf-8")
+        this_computer.try_lock(wf)
+        (d / "owner.json").write_text(json.dumps({"pid": os.getpid(), "until": until}), encoding="utf-8")
+    except OSError:
+        pass
+    return wf
+
+
+def _drop_work(d, wf):
+    """Let go of a scratch folder and take it away (ours: made a moment ago by this run, by this name)."""
+    if wf is not None:
+        this_computer.unlock(wf)
+        wf.close()
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def clear_stale_work():
     """Take away work folders whose job is no longer alive (a job stopped by the watchdog can't tidy up after
-    itself). Ours by name only: a folder directly inside talking/work whose name is a job's id. Returns the
-    names it removed."""
+    itself). Ours by name only: a folder directly inside talking/work whose name is a job's id, or a listen's or a
+    face look's (N39). Returns the names it removed."""
     out = []
     try:
         names = sorted(os.listdir(WORK))
@@ -1581,7 +1609,10 @@ def clear_stale_work():
     for n in names:
         d = WORK / n
         try:
-            if not JOB_ID.fullmatch(n) or d.is_symlink() or not d.is_dir():
+            look = LOOK_ID.fullmatch(n)
+            if not (look or JOB_ID.fullmatch(n)) or d.is_symlink() or not d.is_dir():
+                continue
+            if look and not (d / ".lock").exists() and time.time() - d.stat().st_mtime < LOOK_OLD:
                 continue
             if time.time() - d.stat().st_mtime < WORK_YOUNG or _work_alive(d):
                 continue
@@ -2011,7 +2042,7 @@ def look_for_face(kit, name=None, wait=FACE_WAIT, patient=True):
     is not waited for again; a long video job would otherwise hold up every drag of the circle by FACE_WAIT
     (the review of Nov 30). Make it in CapCut and `place` always wait their turn."""
     kit = Path(kit)
-    work = None
+    work = held = None
     try:
         if name is None:
             name = _slim(kit).get("video")
@@ -2030,8 +2061,9 @@ def look_for_face(kit, name=None, wait=FACE_WAIT, patient=True):
         face = None
         vm = _vm()
         length = _fnum(f.get("length"))
+        clear_stale_work()                                 # (N39) what a look or a listen that was stopped outright left
         work = WORK / ("face-" + os.urandom(4).hex())
-        work.mkdir(parents=True, exist_ok=True)
+        held = _hold_work(work, time.time() + LOOK_OLD)
         r = vm.stills(talk["path"], [length * t for t in FACE_TIMES], work, name="face", edge=FACE_EDGE, f=f, wait=wait)
         if not r.get("ok") and r.get("state") == "busy":
             _FACE_BUSY[mark] = time.time()
@@ -2071,7 +2103,7 @@ def look_for_face(kit, name=None, wait=FACE_WAIT, patient=True):
         return None
     finally:
         if work is not None:
-            shutil.rmtree(work, ignore_errors=True)
+            _drop_work(work, held)
 
 
 def circle_for(kit, rec):
@@ -3401,9 +3433,10 @@ def cmd_listen(kit, reel=None, off=False):
                        "(gone, or exported again): ask them to press Edit my video again on the page")
         talk = talk_by_name(kit, name)
         work = WORK / ("listen-" + os.urandom(4).hex())
-        heard = None
+        heard = held = None
+        clear_stale_work()                                 # (N39) the sound of a talk is never left by a run stopped outright
         try:
-            work.mkdir(parents=True, exist_ok=True)
+            held = _hold_work(work, time.time() + LOOK_OLD)
             with _vm().turn(SETUP_TURN_WAIT) as ok:
                 if not ok:
                     raise Stop("this computer is busy with another video just now. Try again in a minute")
@@ -3415,7 +3448,7 @@ def cmd_listen(kit, reel=None, off=False):
                     raise Stop(line_for(sound_code(how)) if sound_code(how).startswith("pc_") else LISTEN_NO)
                 heard = measure_quiet(wav, kit)
         finally:
-            shutil.rmtree(work, ignore_errors=True)
+            _drop_work(work, held)
         if pointing(kit):                                  # ours (kit points): measured, so only a file saved again meanwhile spoils it
             now = kit_points.video_by_vname(kit, name, "talking") or {}
             if heard is None or now.get("key") != rec.get("video_key") or now.get("state") == "changed":

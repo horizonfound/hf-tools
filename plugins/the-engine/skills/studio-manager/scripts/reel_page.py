@@ -1135,6 +1135,10 @@ OUR_WORDS = {
     "video_making": "Your video is already being saved. One moment.",
     "video_interrupted": "Saving your video stopped before it finished. Nothing was saved. Press Save my video again.",
     "video_too_long": "Saving your video took too long and was stopped. Nothing was saved. Try again, or press Make this one in CapCut.",
+    # (v26 drive safety, N38; drafts) the job stopped just after the video got its name: when it is the one the job
+    # made, the job ends as saved and pressing again for the same cut says so; when that can't be told, never "nothing"
+    "video_already": "This one is already saved as \"{file}\", in this shoot's Reels folder. I didn't make it again.",
+    "video_unsure": "Saving your video stopped right at the end, and I can't tell whether it was finished. Look for \"{file}\" in this shoot's Reels folder before you save it again.",
     # hers answers any reel; only a B-roll reel is clips only, so only it can be saved whole
     "video_broll_only": "Save my video is for a B-roll reel. For this kind, press Make this one in CapCut.",
     # a file with the chosen name appeared in the Reels folder while the video was being made (never written over)
@@ -1907,6 +1911,7 @@ def _pts_for_page(kit):
 def state(kit, reel=None):
     """Everything the page draws from. No path and no file name is in it. None when the numbered list can't be
     read right now. `reel` (a chat command naming another reel): that reel's choices, read only."""
+    _settle_video(kit)                  # (v26, N38) before the record is read, so a video saved late counts as made here
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
     if not stamp:
@@ -4761,7 +4766,7 @@ def save_from_page(body):
 # job per shoot at a time; one reel made at a time on this computer (the job waits its turn for MAKE_LOCK, as hers
 # waited for her MAKE_LOCK); at most MAKE_LIMIT seconds. Only her kinds of lines reach the page, never a path.
 
-_JOB_ROUTE = threading.Lock()
+_JOB_ROUTE = threading.RLock()      # (v26, N38) entered again by _settle_video while a press holds it
 
 
 def job_path(kit):
@@ -4813,6 +4818,7 @@ def job_for_page(kit):
     # lets go): the old record would say "running", the second look "nobody is", and a job that had just ended with
     # its own line would be told as stopped. So the record is read again after the second look, and that look is
     # only used for a record that did not change meanwhile (the same as talking_rec.make_for_page).
+    _settle_video(kit)                       # (v26, N38) a video that made it into the Reels folder is saved, whatever stopped after
     j, running = None, False
     for _ in range(4):
         j = read_job(kit)
@@ -4836,6 +4842,8 @@ def job_for_page(kit):
             made = _made_by(kit, j["id"])
             if made:              # CapCut has it: never say nothing was made (rule 7)
                 problem = OUR_WORDS["interrupted_made"].replace("{project}", made)
+    if state == "problem" and video and _video_there(kit, j.get("placing")):
+        problem = OUR_WORDS["video_unsure"].replace("{file}", j["placing"]["name"])      # (N38) never "nothing was saved" over it
     words = [w for w in (j.get("words") or []) if isinstance(w, str)]
     out = {"id": j["id"], "state": state, "dry": bool(j.get("dry")), "project": j.get("project") if state == "done" else None,
            "words": words if state == "done" else [], "problem": problem if state == "problem" else None,
@@ -5611,6 +5619,9 @@ def save_video_from_page(body):
         if job_running(kit) or (j.get("state") == "queued" and not j.get("pid") and time.time() - float(j.get("t") or 0) < JOB_BOOT):
             words = OUR_WORDS["video_making"] if j.get("video") else OUR_WORDS["already_making"]
             return 409, {"ok": False, "words": words, "why": "making", "job": job_for_page(kit)}
+        said = _already_saved(kit, page_rec, ask)
+        if said:                               # (N38) the save before was cut off after the video had its name: it is there
+            return 200, {"ok": True, "job": job_for_page(kit), "already": said}
         jid = os.urandom(6).hex()
         write_job(kit, {"id": jid, "state": "queued", "t": time.time(), "dry": True, "video": True, "ask": ask})
         try:
@@ -5622,6 +5633,133 @@ def save_video_from_page(body):
             arrange.log(f"reel page: the video's job could not be started: {e}")
             write_job(kit, {"id": jid, "state": "problem", "t": time.time(), "dry": True, "video": True, "problem": WORDS["went_wrong_make"]})
         return 200, {"ok": True, "job": job_for_page(kit)}
+
+
+# (v26 drive safety, N38) The video gets its real name in one instant, and the made entry and the job's own "done" are
+# written after it. A job stopped in between (the app quit, the power, the time limit, a record that would not open)
+# used to be told as "Nothing was saved", with the finished video sitting in the Reels folder, and the next press made
+# a second one. So just before the name is given the job notes what it is about to name ("placing": the name, the
+# file's size and a hash of its start, and what the made entry needs), and a look at a stopped job goes by the folder.
+
+def _video_there(kit, note):
+    """Is something under the name a job was about to give? (Whose it is, _video_landed says.)"""
+    name = note.get("name") if isinstance(note, dict) else None
+    if not isinstance(name, str) or not name or Path(name).name != name or name.startswith("."):
+        return False
+    return reels_ok(kit) and os.path.lexists(reels_dir(kit) / name)
+
+
+def _video_landed(kit, note):
+    """Is the file under that name the very one the job made, and does it read as a whole video? Only reads."""
+    if not _video_there(kit, note):
+        return False
+    p = reels_dir(kit) / note["name"]
+    if p.is_symlink() or not p.is_file():
+        return False
+    now = recording_print(p)
+    if now is None or not note.get("head") or (now["size"], now["head"]) != (note.get("size"), note["head"]):
+        return False
+    try:
+        return abs(float(_video().facts(p)["length"]) - float(note.get("seconds") or 0)) < 0.1
+    except Exception:  # noqa: BLE001  (not a video that reads: not saved)
+        return False
+
+
+def _note_placing(kit, jid, placing, name, part, seconds):
+    """The job's note of the file it is about to name. Never stops the save: without it things are as before."""
+    try:
+        got = recording_print(part)
+        if got is None:
+            return
+        with _JOB_WRITE:
+            j = read_job(kit) or {}
+            if j.get("id") == jid and j.get("state") == "running":
+                j["placing"] = dict(placing, name=name, seconds=seconds, size=got["size"], head=got["head"], t=time.time())
+                write_job(kit, j)
+    except (OSError, TypeError, ValueError) as e:
+        arrange.log(f"reel page: the video's name could not be noted before it was given ({e.__class__.__name__})")
+
+
+def _note_made(kit, note, when):
+    """The saved video's entry in the record's "made" list, once. True when it is there; False when the record could
+    not be read or saved (nothing is changed then). Never raises."""
+    e = note["entry"]
+    try:
+        with arrange.locked(lock_path(kit)):
+            rec = load_strict(kit)         # (D14) the saved video is noted in the record as it is, never in an empty one
+            t = float(note.get("t") or when)
+            if any(isinstance(m, dict) and m.get("video") == note["name"] and isinstance(m.get("when"), (int, float)) and m["when"] >= t
+                   for m in rec.get("made") or []):
+                return True                # the job wrote it before it was stopped
+            entry = {"video": note["name"], "picks": e["picks"], "vibe": e["vibe"], "footage": e["footage"],
+                     "clips": e["clips"], "song": e["song"], "song_id": e["song_id"],
+                     "when": when, "variation": e["variation"], "song_start": e["song_start"], "seconds": note.get("seconds")}
+            if reels.several(rec):
+                entry["version"] = note.get("which") or reels.current(rec, REEL_FIRST)
+            rec.setdefault("made", []).append(entry)
+            save(kit, rec)
+        return True
+    except (RecordUnreadable, arrange.Busy, OSError, ValueError, TypeError, KeyError, AttributeError) as err:
+        arrange.log(f"reel page: a saved video could not be noted in the reel's record ({err.__class__.__name__})")
+        return False
+
+
+def _settle_video(kit):
+    """A Save my video job that stopped after its video got its name ends as saved: the made entry is written now and
+    the job says done. Nothing is done for a job still at work, or when the file under that name is not the one it
+    made. Never raises, and writes nothing on an ordinary day (a job that ended by itself keeps no note)."""
+    j = read_job(kit)
+    if not j or not j.get("video") or not isinstance(j.get("placing"), dict):
+        return
+    if not _JOB_ROUTE.acquire(timeout=0.5):
+        return                                 # a press is being answered: the next look does it
+    try:
+        if j.get("state") in ("queued", "running") and job_running(kit):
+            return
+        j = read_job(kit) or {}                # as it is now that nobody is writing it
+        note = j.get("placing")
+        if not isinstance(note, dict) or not j.get("video") or not _video_landed(kit, note):
+            return
+        noted = _note_made(kit, note, float(note.get("t") or time.time()))
+        if not noted and j.get("state") == "done":
+            return                             # said as saved already; the note is tried again at the next look
+        words = j.get("words") if j.get("state") == "done" else note.get("words")
+        j.update(state="done", video=note["name"], seconds=note.get("seconds"), words=list(words or []), late=True, cut=note.get("cut"), t=time.time())
+        j.pop("problem", None)
+        if noted:
+            j.pop("placing", None)
+        write_job(kit, j)
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        arrange.log(f"reel page: a video saved by a job that stopped could not be settled ({e.__class__.__name__})")
+    finally:
+        _JOB_ROUTE.release()
+
+
+def _video_cut(kit, page_rec, ask):
+    """What the photographer would call the same video: the press's choices, the clips as they are trimmed now, the
+    words as they stand and the song's trim. A short text to compare, never shown."""
+    want = set(ask.get("clips") or [])
+    saved = page_rec.get("saved") if isinstance(page_rec.get("saved"), dict) else {}
+    ons = ask.get("onscreen") if isinstance(ask.get("onscreen"), dict) else saved.get("onscreen")
+    clips = sorted([m["id"], m.get("video"), m.get("start"), m.get("end")] for m in moments_of(page_rec) if m["id"] in want)
+    try:
+        trim = song_trim(kit, ask["song"]) if ask.get("song") else None
+    except (OSError, ValueError, TypeError):
+        trim = None
+    return hashlib.sha256(json.dumps([ask, ons, clips, trim], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _already_saved(kit, page_rec, ask):
+    """The plain line for a press that asks again for the very video a cut-off job had already put in the Reels
+    folder, while it is still there; "" for every other press (a save that ended by itself can be pressed again for
+    another one, as always)."""
+    _settle_video(kit)
+    j = read_job(kit) or {}
+    if not (j.get("late") and j.get("state") == "done" and isinstance(j.get("video"), str) and j.get("cut")):
+        return ""
+    if j["cut"] != _video_cut(kit, page_rec, ask) or not _video_there(kit, {"name": j["video"]}):
+        return ""
+    return OUR_WORDS["video_already"].replace("{file}", j["video"])
 
 
 def _make_video(kit, ask, jid, t0):
@@ -5668,12 +5806,18 @@ def _make_video(kit, ask, jid, t0):
     name, k = free_video_name(kit, stem)
     if name is None:
         return {"state": "problem", "problem": OUR_WORDS["video_many"].replace("{n}", str(VIDEO_NAME_SPARES + 1))}
+    which = ask.get("reel") if isinstance(ask.get("reel"), str) else None
+    placing = {"cut": _video_cut(kit, page_rec, ask), "words": [w for w in res.get("words") or [] if isinstance(w, str)], "which": which,
+               "entry": {"picks": "", "vibe": ask.get("vibe"), "footage": BROLL_STYLE,
+                         "clips": [c["moment"] for c in clip_list], "song": res.get("song_name") or "", "song_id": ask.get("song") or "",
+                         "variation": res.get("variation"), "song_start": song_from if song_file else None}}
     note = ""
     for _try in range(2):                   # the name was chosen first; if it was taken while rendering, the next one (once)
         left = deadline - time.time()
         if left <= 1:
             return {"state": "problem", "problem": OUR_WORDS["video_too_long"]}
-        r = _video().render_broll(clips, d / name, song_file, song_from, words, timeout=left, work=kit / ".kit" / VIDEO_WORK)
+        r = _video().render_broll(clips, d / name, song_file, song_from, words, timeout=left, work=kit / ".kit" / VIDEO_WORK,
+                                  naming=lambda part, secs, as_name=name: _note_placing(kit, jid, placing, as_name, part, secs))
         if not r.get("ok"):
             if r.get("state") == "exists":
                 name, k = free_video_name(kit, stem, after=k)
@@ -5690,18 +5834,14 @@ def _make_video(kit, ask, jid, t0):
             return {"state": "problem", "problem": OUR_WORDS["video_many"].replace("{n}", str(VIDEO_NAME_SPARES + 1))}
     else:
         return {"state": "problem", "problem": WORDS["went_wrong_make"]}
-    which = ask.get("reel") if isinstance(ask.get("reel"), str) else None
-    with arrange.locked(lock_path(kit)):
-        rec = load_strict(kit)             # (D14) the saved video is noted in the record as it is, never in an empty one
-        entry = {"video": name, "picks": "", "vibe": ask.get("vibe"), "footage": BROLL_STYLE,
-                 "clips": [c["moment"] for c in clip_list], "song": res.get("song_name") or "", "song_id": ask.get("song") or "",
-                 "when": time.time(), "variation": res.get("variation"), "song_start": song_from if song_file else None,
-                 "seconds": r.get("seconds")}
-        if reels.several(rec):
-            entry["version"] = which or reels.current(rec, REEL_FIRST)
-        rec.setdefault("made", []).append(entry)
-        save(kit, rec)
+    placing.update(name=name, seconds=r.get("seconds"))
     out = {"state": "done", "video": name, "seconds": r.get("seconds"), "words": list(res.get("words") or [])}
+    if not _note_made(kit, placing, time.time()):
+        # (N38) the video is in the Reels folder: it is saved, whatever stopped the note. The job keeps what it needs
+        # to write the note the next time the page asks.
+        kept = (read_job(kit) or {}).get("placing")
+        if isinstance(kept, dict) and kept.get("name") == name:
+            out.update(placing=kept, late=True, cut=kept.get("cut"))
     if note:
         out["words"].append(note)
     return out
@@ -5819,6 +5959,9 @@ def cmd_job(kit, jid):
             except Exception as e:  # noqa: BLE001  (whatever happens, the page is told in plain words)
                 arrange.log(f"reel page: the reel's job failed: {e.__class__.__name__}: {str(e)[:300]}")
                 res = {"state": "problem", "problem": WORDS["went_wrong_make"]}
+                note = (read_job(kit) or {}).get("placing") if ask.get("video") else None
+                if isinstance(note, dict):
+                    res["placing"] = note           # (N38) the video may have its name already: the next look says
             with _JOB_WRITE:
                 finished.set()
                 j.update(res, t=time.time())
@@ -10347,11 +10490,11 @@ WATCH_JS = r"""
     // is being saved picks it up again, and a job that was stopped says so.
     var VID = {id: null, t: null, fails: 0};
     function vidSay(html){ $('pvSaved').innerHTML = html; }
-    function vidDone(job){
+    function vidDone(job, already){
       clearTimeout(VID.t); VID.t = null; VID.id = null; $('pvSaveVid').disabled = false;
       if (job.state === 'problem') { $('pvSaved').textContent = job.problem || W.went_wrong; return; }
       var secs = (typeof job.seconds === 'number' ? job.seconds : 0).toFixed(1);
-      vidSay(esc(fill(W.os_saved, {file: job.video || '', secs: secs})) + ' <button class="btn small" id="openReels" type="button">' + esc(W.os_open_folder) + '</button><span class="say sm" id="reelsWent"></span>');
+      vidSay(esc(already || fill(W.os_saved, {file: job.video || '', secs: secs})) + ' <button class="btn small" id="openReels" type="button">' + esc(W.os_open_folder) + '</button><span class="say sm" id="reelsWent"></span>');
       $('openReels').onclick = function(){
         R.post('/reel-open', {kit: R.kit, what: 'reels'}).then(function(res){ $('reelsWent').textContent = (res.j && res.j.words) || ''; }).catch(function(){});
       };
@@ -10392,6 +10535,7 @@ WATCH_JS = r"""
       if (startNow() != null) body.song_start = PV.songStart;
       R.flush().then(function(){ return R.post('/reel-video', R.withReel(body)); }).then(function(res){
         var j = res.j || {};
+        if (j.already && j.job && j.job.state === 'done') { vidDone(j.job, j.already); return; }     // (v26, N38)
         if (j.job && j.job.kind === 'video') { vidFollow(j.job); return; }
         $('pvSaveVid').disabled = false;
         // a PC's line, no clips, another kind, or a reel being made right now (that job is Make my reel's to follow:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The media lane of the drive-safety fixes (Dec 23, 2026; docs/drive-safety-fix-plan-2026-12-23.md, "Lane: media"),
-batch 1: D14, N35, N36, N37, T14. One group per entry, each with the fault it closes and the ordinary day it must
+batch 1: D14, N35, N36, N37, T14; batch 2: N38, N39, N40, N41, N49. One group per entry, each with the fault it closes and the ordinary day it must
 leave alone.
 
     D14   a reel record that can't be read is never "no reels": put back from the earlier copy, or refused in plain words
@@ -9,13 +9,18 @@ leave alone.
     N36   a song's trim is of one song FILE: another song saved under that name is not cut where the old one was
     N37   a recording's sound asked for twice at once is one whole file, never a half file or a twin
     T14   a song or a talking video brought in from another drive is a checked copy that leaves no hidden half file
+    N38   a B-roll video that got its name in the Reels folder is told as saved, whatever stopped after
+    N39   the sound or the stills left by a listen or a face look that was stopped outright are cleared, never a live one's
+    N40   a reel waiting for CapCut's list is never forgotten because the waiting list could not be read
+    N41   a CapCut project whose make was cut off after it got its name goes into CapCut's list later, once
+    N49   the hello line opens the Assistant only at the start of a conversation
 
 Everything is pretend: a pretend post kit (tests/fake_kit.py, drawn with the Mac's own sips) copied afresh for each
 group, a scratch STUDIO_HOME, self-made tones for songs. No browser, no page server, no port, nothing on the screen,
 no drive that is really plugged in. "Another drive" is os.link made to refuse, as a drive with no hard links does.
 Every piece of plugin code runs in a small program of its own and answers in JSON.
 
-    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14]
+    python3 tests/drive_safety_media_check.py [--only d14|n35|n36|n37|t14|n38|n39|n40|n41|n49]
 
 DRIVE_SAFETY_SCRIPTS=<the studio-manager scripts folder of another copy> points the test at that copy (how each
 check was seen to fail on the scripts as they were before the change).
@@ -748,7 +753,357 @@ def t14(top, base):
           got["theirs"] == [["Golden hour.wav"], ["Slow morning.wav"], ["Blue hour.wav"]], got["theirs"])
 
 
-GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14}
+# ---------------------------------------------------------------- N38: Save my video, stopped right after the name
+
+N38 = r"""
+import shutil, subprocess
+import reel_page, arrange, this_computer
+MODE = os.environ.get("T_MODE")
+def queue():
+    st = reel_page.state(KIT)
+    code, ans = reel_page.save_video_from_page({"kit": KIT.name, "stamp": st["stamp"], "song": None, "clips": ["u1-111111", "u2-222222"]})
+    return code, ans, (reel_page.read_job(KIT) or {}).get("id")
+this_computer.popen_detached = lambda *a, **k: None        # the page's route queues the job; this test runs it
+def child(mode, jid):
+    r = subprocess.run([sys.executable, os.environ["T_CHILD"], mode, str(KIT), jid], capture_output=True, text=True, timeout=300)
+    return r.returncode
+def look():
+    j = reel_page.job_for_page(KIT) or {}
+    rec = reel_page.load(KIT)
+    return {"state": j.get("state"), "video": j.get("video"), "seconds": j.get("seconds"), "problem": j.get("problem"),
+            "reels": sorted(os.listdir(KIT / "Reels")), "made": [m.get("video") for m in rec.get("made") or []],
+            "keys": [list(m) for m in rec.get("made") or []], "job": sorted(reel_page.read_job(KIT) or {})}
+def reset():
+    shutil.rmtree(KIT / "Reels", ignore_errors=True)
+    with arrange.locked(reel_page.lock_path(KIT)):
+        rec = reel_page.load(KIT); rec.pop("made", None); reel_page.save(KIT, rec)
+st = reel_page.state(KIT)
+reel_page.save_from_page({"kit": KIT.name, "stamp": st["stamp"], "base": st["rev"], "page": PAGE, "saved": {"kind": "broll"}})
+with arrange.locked(reel_page.lock_path(KIT)):
+    rec = reel_page.load(KIT)
+    rec["moments"] = [{"id": "u1-111111", "video": "Footage/clip.mov", "start": 0.5, "end": 3.0, "label": "One", "photo": None, "keep": True, "by": "you", "named": True},
+                      {"id": "u2-222222", "video": "Footage/clip.mov", "start": 3.0, "end": 5.5, "label": "Two", "photo": None, "keep": True, "by": "you", "named": True}]
+    reel_page.save(KIT, rec)
+got = {}
+# the ordinary day, twice: a second press after a save that ended by itself makes another one, as always
+got["codes"] = [child("job", queue()[2])]; got["plain"] = look()
+c2 = queue(); got["again_said"] = c2[1].get("already"); child("job", c2[2]); got["plain2"] = look()
+# stopped the instant the video had its name
+reset(); got["killed"] = child("killed", queue()[2]); got["cut"] = look(); got["cut_twice"] = look()
+n = queue(); got["press"] = [n[0], n[1].get("already"), (n[1].get("job") or {}).get("state"), look()["reels"]]
+with arrange.locked(reel_page.lock_path(KIT)):             # a clip trimmed since: another video, so it is made
+    rec = reel_page.load(KIT); rec["moments"][0]["end"] = 2.5; reel_page.save(KIT, rec)
+n = queue(); got["other"] = [n[0], n[1].get("already"), (n[1].get("job") or {}).get("state")]
+# the record would not save just after: saved all the same, and noted at the next look
+reset(); got["nosave"] = child("nosave", queue()[2])
+got["nosave_job"] = (reel_page.read_job(KIT) or {}).get("state"); got["noted"] = look()
+# something else under that name: never told as saved, never told as nothing
+reset(); child("killed", queue()[2]); v = KIT / "Reels" / os.listdir(KIT / "Reels")[0]; v.write_bytes(b"something else"); got["not_ours"] = look()
+# stopped before the name was given: nothing is there, and the page says so
+reset(); child("before", queue()[2]); got["before"] = look()
+out(got)
+"""
+
+N38_CHILD = r"""
+import os, sys
+sys.path.insert(0, %r)
+from pathlib import Path
+import reel_page
+mode, kit, jid = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+v = reel_page._video(); real = v.render_broll
+def stopped(*a, **k):
+    if mode == "before":
+        os._exit(137)
+    real(*a, **k); os._exit(137)
+if mode in ("killed", "before"):
+    v.render_broll = stopped
+if mode == "nosave":
+    def no(*a, **k):
+        raise OSError(28, "No space left on device")
+    reel_page.save = no
+sys.exit(reel_page.cmd_job(kit, jid))
+"""
+
+
+def n38(top, base):
+    print("N38: Save my video, stopped after the video has its name")
+    w = World(top, base, "n38")
+    sys.path.insert(0, str(ROOT / "tests"))
+    import reel_footage_check as rfc
+    clips = rfc.make_clips(w.work / "clips")
+    (w.kit / "Footage").mkdir()
+    shutil.copy(clips["clip.mov"], w.kit / "Footage" / "clip.mov")
+    kid = w.work / "job.py"
+    kid.write_text(N38_CHILD % str(SCRIPTS), encoding="utf-8")
+    code, text, got = w.py(N38, {"T_CHILD": kid}, timeout=900)
+    if not got:
+        return check("N38: the program ran", False, text)
+    one, two = got["plain"], got["plain2"]
+    check("ordinary day: a save ends as saved, noted once", got["codes"] == [0] and one["state"] == "done" and len(one["reels"]) == 1 and one["made"] == one["reels"], one)
+    check("ordinary day: the made entry and the job's record hold what they always held",
+          one["keys"] == [["video", "picks", "vibe", "footage", "clips", "song", "song_id", "when", "variation", "song_start", "seconds"]]
+          and not {"placing", "late", "cut"} & set(one["job"]), (one["keys"], one["job"]))
+    check("ordinary day: pressing again after a save that ended by itself makes another video, as before",
+          got["again_said"] is None and len(two["reels"]) == 2 and len(two["made"]) == 2, (got["again_said"], two))
+    cut = got["cut"]
+    check("N38: a job stopped just after the video got its name is told as saved, with its name and length",
+          got["killed"] == 137 and cut["state"] == "done" and [cut["video"]] == cut["reels"] and (cut["seconds"] or 0) > 1 and not cut["problem"], cut)
+    check("N38: and the made entry is written, once however often it is looked at",
+          cut["made"] == cut["reels"] and got["cut_twice"]["made"] == cut["reels"], (cut["made"], got["cut_twice"]["made"]))
+    check("N38: pressing Save my video again for the same cut says it is already saved and makes nothing",
+          got["press"][0] == 200 and "already saved" in (got["press"][1] or "") and got["press"][2] == "done" and got["press"][3] == cut["reels"], got["press"])
+    check("N38: a press for another cut (a clip trimmed since) is a new job, as always", got["other"][:2] == [200, None] and got["other"][2] == "queued", got["other"])
+    check("N38: a record that would not save just after the name does not make a saved video 'went wrong'", got["nosave"] == 0 and got["nosave_job"] == "done", (got["nosave"], got["nosave_job"]))
+    check("N38: and the video is noted at the next look", got["noted"]["made"] == got["noted"]["reels"] and got["noted"]["state"] == "done", got["noted"])
+    no = got["not_ours"]
+    check("N38: another file under that name is never told as saved, and never as 'Nothing was saved'",
+          no["state"] == "problem" and "can't tell" in (no["problem"] or "") and "Nothing was saved" not in (no["problem"] or "") and no["made"] == [], no)
+    check("N38: stopped before the name was given: nothing is in the folder, and the page says nothing was saved, as before",
+          got["before"]["state"] == "problem" and "Nothing was saved" in (got["before"]["problem"] or "") and got["before"]["reels"] == [], got["before"])
+
+
+# ---------------------------------------------------------------- N39: scratch left by a listen or a face look
+
+N39 = r"""
+import subprocess
+import talking_rec as TR
+W = TR.WORK; W.mkdir(parents=True)
+week, ten = time.time() - 7 * 86400, time.time() - 600
+def folder(n, when, f="sound.wav"):
+    d = W / n; d.mkdir(); (d / f).write_bytes(b"x" * 1000); os.utime(d, (when, when)); return d
+for n in ("0123456789ab", "listen-1a2b3c4d", "face-5e6f7a8b"):
+    folder(n, week)
+folder("listen-00000001", ten)                       # no lock in it and ten minutes old: an earlier version may be at work
+folder("listen-notours", week); folder("my notes", week)
+away = WORK / "away"; away.mkdir(); (away / "sound.wav").write_bytes(b"y")
+os.symlink(away, W / "listen-0000000f")
+live = subprocess.Popen([sys.executable, "-c", os.environ["T_LIVE"]], stdout=subprocess.PIPE, text=True)
+live.stdout.readline()
+os.utime(W / "listen-aaaaaaaa", (week, week))
+got = {"first": TR.clear_stale_work(), "left": sorted(os.listdir(W)), "away": (away / "sound.wav").exists()}
+live.kill(); live.wait()                             # our own child, by its own number: a hard stop
+os.utime(W / "listen-aaaaaaaa", (ten, ten))
+# the face look itself: it clears what the stopped one left as it starts, holds its own, and leaves nothing
+import shutil
+(KIT / "Talking").mkdir(exist_ok=True); shutil.copy(os.environ["T_CLIP"], KIT / "Talking" / "talk.mov")
+seen = {}
+class V:
+    def __getattr__(self, n): return getattr(real, n)
+    def stills(self, path, at, work, **k):
+        os.utime(work, (week, week))
+        seen["mine"] = work.name; seen["others"] = sorted(n for n in os.listdir(W) if n.startswith(("listen-a", "face-")) and n != work.name)
+        seen["cleared_mine"] = work.name in TR.clear_stale_work()
+        return {"ok": True, "folder": str(work), "stills": []}
+real = TR._vm(); TR._vm = lambda: V()
+TR.look_for_face(KIT, name="talk.mov")
+got["seen"] = seen; got["end"] = sorted(os.listdir(W))
+# and the listen
+TR._vm = lambda: real
+class Snd:
+    def speech_wav(self, path, to):
+        d = Path(to).parent; os.utime(d, (week, week)); seen["listen"] = [d.name, d.is_dir(), d.name in TR.clear_stale_work(), sorted(n for n in os.listdir(W) if n == "face-bbbbbbbb")]
+        return None, "test"
+folder("face-bbbbbbbb", week)
+TR._sound = lambda: Snd()
+key = TR._key_of(TR.talk_by_name(KIT, "talk.mov")["path"])
+TR.load = lambda kit, reel=None: {"video": "talk.mov", "video_key": key, "words": []}
+class Eng:
+    def _words(self, rec): return [1]
+    def reel_seconds(self, p): return 1.0
+    def pieces(self, rec): return []
+    def is_tight(self, rec): return False
+TR._engine = lambda: Eng()
+TR.video_state = lambda kit, rec: "here"
+try:
+    TR.cmd_listen(KIT)
+except BaseException as e:
+    seen["listen_end"] = e.__class__.__name__
+got["listen_end"] = sorted(os.listdir(W))
+out(got)
+"""
+
+N39_LIVE = """
+import sys, time
+sys.path.insert(0, %r)
+import talking_rec as TR
+d = TR.WORK / "listen-aaaaaaaa"
+if hasattr(TR, "_hold_work"):
+    held = TR._hold_work(d, time.time() + 3600)
+else:
+    d.mkdir()
+(d / "sound.wav").write_bytes(b"z" * 1000)
+print("up", flush=True)
+time.sleep(120)
+"""
+
+
+def n39(top, base):
+    print("N39: scratch of a listen or a face look that was stopped outright")
+    w = World(top, base, "n39")
+    sys.path.insert(0, str(ROOT / "tests"))
+    import reel_footage_check as rfc
+    clips = rfc.make_clips(w.work / "clips")
+    code, text, got = w.py(N39, {"T_LIVE": N39_LIVE % str(SCRIPTS), "T_CLIP": clips["clip.mov"]})
+    if not got:
+        return check("N39: the program ran", False, text)
+    check("ordinary day: a dead talking job's scratch is cleared, as before", "0123456789ab" in got["first"], got["first"])
+    check("N39: a week-old listen's sound and a face look's stills are cleared", {"listen-1a2b3c4d", "face-5e6f7a8b"} <= set(got["first"]), got["first"])
+    check("N39: one that is still running keeps its folder, however old it looks", "listen-aaaaaaaa" in got["left"], got["left"])
+    check("N39: a young one with no lock (an earlier version at work), a name that isn't ours and a link are left alone",
+          {"listen-00000001", "listen-notours", "my notes", "listen-0000000f"} <= set(got["left"]) and got["away"], got["left"])
+    s = got["seen"]
+    check("N39: a face look clears, as it starts, what a stopped listen left", s.get("others") == [], s)
+    check("N39: and its own folder is held while it works, and gone when it ends", s.get("cleared_mine") is False and s.get("mine") not in got["end"], (s, got["end"]))
+    li = s.get("listen") or []
+    check("N39: a listen clears a stopped face look's stills as it starts, holds its own folder, and leaves nothing",
+          li[1:] == [True, False, []] and li[0] not in got["listen_end"], (li, got["listen_end"]))
+
+
+# ---------------------------------------------------------------- N40, N41: CapCut's waiting list, and a make cut off
+
+CAP = r"""
+import shutil, signal, subprocess
+sys.path.insert(0, str(Path(sys.path[0]).parent.parent / "assistant-make-a-reel" / "scripts"))
+import capcut
+HOME = Path(os.environ["STUDIO_HOME"])
+PICS = sorted((KIT / "Photos").glob("*.jpg"))[:3]
+def fresh(name):
+    s = WORK / name / "store"; s.mkdir(parents=True)
+    (s / "Mine").mkdir(); (s / "Mine" / "draft_info.json").write_text("{}")
+    (s / "root_meta_info.json").write_text(json.dumps({"all_draft_store": [{"draft_id": "THEIRS", "draft_name": "Mine"}], "draft_ids": 1, "root_path": str(s)}))
+    return s
+def plan(name="Beach reel"):
+    return {"name": name, "photos": [{"path": str(p), "start": i * 1.0, "dur": 1.0} for i, p in enumerate(PICS)], "song": None, "hook": None}
+def listed(s): return [x.get("draft_name") for x in json.loads((s / "root_meta_info.json").read_text())["all_draft_store"]]
+def ls(s): return sorted(os.listdir(s))
+def entry(s, name, i):
+    (s / name).mkdir(exist_ok=True); (s / name / "draft_info.json").write_text(json.dumps({"id": i}))
+    return {"draft_id": i, "draft_name": name, "tm_draft_create": 1, "draft_json_file": str(s / name / "draft_info.json"), "draft_fold_path": str(s / name)}
+def nm(s): return sorted(x["draft_name"] for x in capcut.waiting(s))
+def notes():
+    try: return len(json.loads((HOME / "capcut-making.json").read_text())["making"])
+    except (OSError, ValueError, KeyError): return None
+"""
+
+N40 = CAP + r"""
+got = {}
+for how in ("damaged", "locked"):
+    s = fresh(how); W = s / capcut.WAITING
+    capcut._wait(s, entry(s, "First", "A1")); capcut._wait(s, entry(s, "Second", "B2"))
+    g = {"bytes": W.read_text() == json.dumps(json.loads(W.read_text()), ensure_ascii=False), "before": nm(s)}
+    if how == "damaged": W.write_text(W.read_text()[:30])
+    else: os.chmod(W, 0)
+    g["cant"] = nm(s); g["noted"] = capcut._wait(s, entry(s, "Third", "C3")); os.chmod(W, 0o644); g["after"] = nm(s)
+    g["ok"] = capcut.add_to_list(s, [])[0]; g["listed"] = listed(s); g["left"] = nm(s); g["kept"] = [x for x in ls(s) if ".damaged-" in x]
+    capcut.add_to_list(s, []); g["twice"] = listed(s)
+    got[how] = g
+# locked while the list is being added to: what couldn't be read is not emptied
+s = fresh("shut"); W = s / capcut.WAITING; capcut._wait(s, entry(s, "First", "A1")); os.chmod(W, 0)
+capcut.write(plan(), s, ignore_open=True); os.chmod(W, 0o644)
+got["shut"] = nm(s); capcut.add_to_list(s, []); got["shut_listed"] = listed(s)
+s = fresh("none"); got["none"] = [capcut.waiting(s), ls(s)]
+s = fresh("hand"); (s / capcut.WAITING).write_text(json.dumps([{"draft_id": 5}, "x", entry(s, "Good", "G1")])); got["hand"] = nm(s)
+out(got)
+"""
+
+N41 = CAP + r"""
+CHILD = '''
+import json, os, sys, time
+from pathlib import Path
+for p in json.loads(sys.argv[3]): sys.path.insert(0, p)
+import capcut
+def stall(*a, **k):
+    print("AT", flush=True); time.sleep(120)
+if sys.argv[4] == "list": capcut.add_to_list = stall
+else: capcut.os.rename = stall
+capcut.write(json.loads(sys.argv[1]), Path(sys.argv[2]), ignore_open=True)
+'''
+def cut(s, where="list", name="Beach reel"):
+    p = subprocess.Popen([sys.executable, "-c", CHILD, json.dumps(plan(name)), str(s), json.dumps(sys.path[:3]), where], stdout=subprocess.PIPE, text=True)
+    p.stdout.readline(); p.kill(); p.wait()          # our own child, by its own number
+got = {}
+s = fresh("ord"); d, _ = capcut.write(plan(), s, ignore_open=True)
+got["ord"] = [listed(s), ls(s), notes(), sorted(os.listdir(d))]
+s = fresh("next"); cut(s); got["cut"] = [listed(s), ls(s)]
+capcut.write(plan(), s, ignore_open=True); got["next"] = [listed(s), notes()]
+capcut.write(plan("Third"), s, ignore_open=True); got["next2"] = listed(s)
+s = fresh("open"); cut(s); capcut.launch = lambda: (True, ""); capcut.capcut_open = lambda: True
+got["open_running"] = [capcut.open_capcut(s)[0], capcut.open_capcut.running, capcut.open_capcut.waiting, listed(s)]
+capcut.capcut_open = lambda: False
+got["open"] = [capcut.open_capcut(s)[0], listed(s), notes()]
+s = fresh("self"); cut(s)                            # CapCut listed it by itself meanwhile, under an id of its own
+r = json.loads((s / "root_meta_info.json").read_text()); r["all_draft_store"].insert(0, {"draft_id": "ITS-OWN", "draft_name": "Beach reel", "draft_fold_path": str(s / "Beach reel")})
+(s / "root_meta_info.json").write_text(json.dumps(r)); capcut.write(plan("Third"), s, ignore_open=True); got["self"] = [listed(s), notes()]
+s = fresh("gone"); cut(s); shutil.rmtree(s / "Beach reel"); capcut.write(plan("Third"), s, ignore_open=True); got["gone"] = [listed(s), notes()]
+s = fresh("early"); cut(s, "rename"); left = [x for x in ls(s) if ".making-" in x]
+capcut.write(plan("Third"), s, ignore_open=True); got["early"] = [listed(s), notes(), len(left), left == [x for x in ls(s) if ".making-" in x]]
+s = fresh("fail")
+try: capcut.write(plan(), s, ignore_open=True, builder=lambda *a: 1 / 0)
+except ZeroDivisionError: pass
+got["fail"] = [ls(s), notes()]
+# a make still going (another program's note) is not listed by this one
+s = fresh("live"); p = subprocess.Popen([sys.executable, "-c", CHILD, json.dumps(plan()), str(s), json.dumps(sys.path[:3]), "list"], stdout=subprocess.PIPE, text=True)
+p.stdout.readline(); capcut.write(plan("Third"), s, ignore_open=True); got["live"] = listed(s); p.kill(); p.wait()
+out(got)
+"""
+
+
+def n40(top, base):
+    print("N40: the list of reels waiting for CapCut")
+    code, text, got = World(top, base, "n40").py(N40)
+    if not got:
+        return check("N40: the program ran", False, text)
+    for how, was in (("damaged", ["First", "Third"]), ("locked", ["First", "Second", "Third"])):
+        g = got[how]
+        check(f"ordinary day ({how} group): the waiting list's bytes are what they were", g["bytes"] and g["before"] == ["First", "Second"], g)
+        check(f"N40: a waiting list that is {how} does not lose the reels in it when the next is noted", g["noted"] is True and set(was) <= set(g["after"]), g)
+        check(f"N40: and with CapCut closed they all go into its list, once ({how})", g["ok"] and sorted(g["listed"]) == sorted(was + ["Mine"]) and g["left"] == [] and g["twice"] == g["listed"], g)
+    check("N40: the damaged list's bytes are kept beside it", len(got["damaged"]["kept"]) == 1, got["damaged"])
+    check("N40: a list that would not open while a reel was made is not emptied, and is added the next time", got["shut"] == ["First"] and "First" in got["shut_listed"], (got["shut"], got["shut_listed"]))
+    check("ordinary day: nothing waiting is nothing waiting, and looking makes no file", got["none"][0] == [] and got["none"][1] == ["Mine", "root_meta_info.json"], got["none"])
+    check("ordinary day: a list edited by hand still gives only the entries that make sense", got["hand"] == ["Good"], got["hand"])
+
+
+def n41(top, base):
+    print("N41: a CapCut project whose make was cut off")
+    code, text, got = World(top, base, "n41").py(N41)
+    if not got:
+        return check("N41: the program ran", False, text)
+    o = got["ord"]
+    check("ordinary day: a make lists the reel and leaves only what it always left in CapCut's folder",
+          o[0] == ["Beach reel", "Mine"] and o[1] == ["Beach reel", "Mine", "root_meta_info.before-studio.json", "root_meta_info.json", "root_meta_info.studio-backup.json"]
+          and o[3] == ["draft_cover.jpg", "draft_info.json", "draft_meta_info.json", "draft_settings"], o)
+    check("N41: and no note is left behind", o[2] == 0, o[2])
+    check("the cut itself: the project is there and CapCut's list does not have it", got["cut"][0] == ["Mine"] and "Beach reel" in got["cut"][1], got["cut"])
+    check("N41: the next reel puts the cut-off one in CapCut's list too, the newest on top, and the note is cleared", got["next"] == [["Beach reel 2", "Beach reel", "Mine"], 0], got["next"])
+    check("N41: once only", got["next2"] == ["Third", "Beach reel 2", "Beach reel", "Mine"], got["next2"])
+    if sys.platform == "darwin":
+        check("N41: with CapCut open on a Mac nothing is touched or told (it adds a project by itself)", got["open_running"] == [True, False, [], ["Mine"]], got["open_running"])
+    check("N41: `capcut.py open` with CapCut closed adds it", got["open"] == [True, ["Beach reel", "Mine"], 0], got["open"])
+    check("N41: a project CapCut has listed by itself is not listed twice", got["self"] == [["Third", "Beach reel", "Mine"], 0], got["self"])
+    check("N41: a project they have since taken away is not listed", got["gone"] == [["Third", "Mine"], 0], got["gone"])
+    check("N41: a make cut off before its project had its name lists nothing, and CapCut's folder is not tidied", got["early"] == [["Third", "Mine"], 0, 1, True], got["early"])
+    check("N41: a make that fails leaves no note", got["fail"] == [["Mine", "root_meta_info.json"], 0], got["fail"])
+    check("N41: a make still going is left to itself", got["live"] == ["Third", "Mine"], got["live"])
+
+
+# ---------------------------------------------------------------- N49: the hello line
+
+def n49(top, base):
+    print("N49: the hello line")
+    hook = SCRIPTS.parents[2] / "hooks" / "hello.sh"
+    def says(t):
+        r = subprocess.run(["sh", str(hook)], input=json.dumps({"prompt": t}).encode(), capture_output=True, timeout=20)
+        return r.stdout.decode("utf-8") if r.returncode == 0 and not r.stderr else "failed"
+    lines = {t: says(t) for t in ("hi", "ready", "Start!", "let's go", "Help me", "get started", "good morning")}
+    one = set(lines.values())
+    check("N49: the line is for the start of a conversation, and says to carry on when in the middle of something",
+          len(one) == 1 and all(t.startswith("If this is the start of the conversation") and "in the middle of something" in t and "carry on" in t for t in one), one)
+    check("ordinary day: every greeting still gets the line, naming the skill and its hello", all("studio-manager" in t and "parts/hello.md" in t and t.count("\n") == 1 for t in one), lines)
+    check("ordinary day: anything else gets nothing", [says(t) for t in ("backup now", "yes", "Card 2 is in", "ready to swap", "go")] == [""] * 5)
+
+
+GROUPS = {"d14": d14, "n35": n35, "n36": n36, "n37": n37, "t14": t14, "n38": n38, "n39": n39, "n40": n40, "n41": n41, "n49": n49}
 
 
 def main():

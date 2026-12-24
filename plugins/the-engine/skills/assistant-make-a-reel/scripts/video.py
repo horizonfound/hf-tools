@@ -1323,14 +1323,16 @@ def words_plan(words):
             "line": WORDS_LINE, "color": list(color), "box": list(box) if box else None}
 
 
-def render_broll(clips, out, song=None, song_from=0.0, words=None, timeout=None, wait=TURN_WAIT, work=None):
+def render_broll(clips, out, song=None, song_from=0.0, words=None, timeout=None, wait=TURN_WAIT, work=None, naming=None):
     """The finished B-roll video (hers: broll_video.render): `clips` in play order, each {path, src, dur}; the
     song (a path) from song_from with a half-second fade; the words (her onscreen record) over the whole reel.
     Written at `out` (an .mp4), which must not be there: it is made under a hidden ".<name>.part-<number>.mp4"
     beside it and only then given its real name, never over a file (the caller chooses a free name first; if
     that name appeared meanwhile, "placed" is False and the part file is taken away). The plan goes to the
     Mac's video program as a small JSON file in `work` (or beside the video). Made in its turn (turn()), held to
-    `timeout` seconds (RENDER_LIMIT, or three seconds a second of reel at least).
+    `timeout` seconds (RENDER_LIMIT, or three seconds a second of reel at least). `naming(part, seconds)` (v26 drive
+    safety, N38) is told the finished file just before it gets its real name, so a caller that is cut off right after
+    can tell that the file under that name is the one it made.
     Answer: {"ok": True, "seconds", "w", "h", "clips", "lines", "took", "placed"} or
     {"ok": False, "state": "pc" | "busy" | "exists" | "failed", "words": plain words}."""
     out = Path(out)
@@ -1377,6 +1379,8 @@ def render_broll(clips, out, song=None, song_from=0.0, words=None, timeout=None,
             _remove_ours(part)
             return {"ok": False, "state": "failed", "detail": "length %s for %s, %sx%s" % (f["length"], total, f["w"], f["h"]),
                     "words": "I couldn't save the video. Make this one in CapCut still works, and your words go with it."}
+        if naming is not None:
+            naming(part, round(f["length"], 3))
         try:
             placed = this_computer.rename_new(str(part), str(out))
         except OSError as e:

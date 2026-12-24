@@ -3,7 +3,8 @@
 # A bare greeting ("hi", "morning", "what can you do") is the photographer opening the Assistant, but
 # Claude does not always load the skill for a word that short (Dustin's first run, Dec 16: "hi" got plain
 # Claude). So for a greeting alone, this prints one line that Claude reads beside the message, telling it
-# to open the Assistant. Anything else: nothing printed, nothing changed.
+# to open the Assistant when the conversation is only starting ("ready" and "start" are also what people say
+# in the middle of a backup: v26 drive safety, N49). Anything else: nothing printed, nothing changed.
 #
 # Plain sh, no Python: a new Mac with no Python yet must still get the hello (the hello says how to get it).
 # It can only ever end 0, silently or with the one line.
@@ -26,7 +27,7 @@ else
 fi
 case "$word" in
   hi|hii|hiii|hey|heyy|heya|hiya|hello|hellothere|hithere|heythere|howdy|yo|sup|whatsup|wassup|morning|goodmorning|gm|afternoon|goodafternoon|evening|goodevening|hiassistant|heyassistant|helloassistant|whatcanyoudo|whatdoyoudo|helpme|imback|ready|letsgo|letsstart|getstarted|start)
-    printf '%s\n' "The person has just greeted the Assistant (the photographer's Assistant by Horizon Found). Before you reply, call the studio-manager skill and follow its first row (\"hi\": read parts/hello.md), so they get the Assistant's own hello and its home page, not a plain reply."
+    printf '%s\n' "If this is the start of the conversation, the person has just greeted the Assistant (the photographer's Assistant by Horizon Found): before you reply, call the studio-manager skill and follow its first row (\"hi\": read parts/hello.md), so they get the Assistant's own hello and its home page, not a plain reply. If you are in the middle of something with them (a backup, a question you asked), carry on with that instead: their message is about it."
     ;;
 esac
 exit 0
